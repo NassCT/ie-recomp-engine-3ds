@@ -4,7 +4,8 @@
 //!
 //! Writes exheader.bin, exefs/*, code.bin (decompressed .code), romfs/**,
 //! and info.txt with the memory layout and anything relevant to recompilation.
-//! With --code-only, the RomFS's files aren't written: the recompiler needs only the code.
+//! With --code-only, the RomFS's files aren't written but for the code modules (CRO, CRS, CRR):
+//! the recompiler needs only the code.
 
 mod lz;
 mod ncch;
@@ -99,11 +100,13 @@ fn run(input: &Path, out: &Path, code_only: bool) -> Result<(), String> {
         let files = romfs::list(romfs)?;
         let mut modules = Vec::new();
         for f in &files {
-            if !code_only {
+            let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            // code modules are code: the recompiler reads them even when the rest of the RomFS stays packed
+            let module = matches!(ext, "cro" | "crs" | "crr");
+            if !code_only || module {
                 write(&out.join("romfs").join(&f.path), &romfs[f.offset..f.offset + f.size])?;
             }
-            let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if matches!(ext, "cro" | "crs" | "crr") {
+            if module {
                 modules.push(f.path.display().to_string());
             }
         }
