@@ -26,6 +26,10 @@ struct Input {
 // latest input; callable from any thread
 Input input();
 
+// counts a top-screen frame the game finished (a buffer swap), and reads the count; any thread
+void game_frame();
+int game_frame_count();
+
 // hands a finished frame of one screen (0 top, 1 bottom) to the window: RGBA bytes, row-major,
 // `width` x `height` (larger than 400x240 / 320x240 when enhanced). Any thread.
 void present(int screen, const uint8_t *rgba, int width, int height);

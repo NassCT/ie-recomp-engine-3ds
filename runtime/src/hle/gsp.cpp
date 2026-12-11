@@ -86,6 +86,7 @@ struct Gsp : Service {
             uint32_t info[7];
             std::memcpy(info, u + 4 + (u[0] & 1) * 0x1C, sizeof info);
             set_buffer(screen, info);
+            if (screen == 0) frontend::game_frame();
             u[1] = 0;
         }
     }
@@ -277,6 +278,7 @@ struct Gsp : Service {
         }
         case 0x0005: // SetBufferSwap(screen, framebuffer info)
             set_buffer(req.arg(0), &req.in[2]);
+            if (req.arg(0) == 0) frontend::game_frame();
             req.reply(1, 0);
             break;
         case 0x0008: // FlushDataCache(address, size, process)

@@ -81,6 +81,13 @@ struct FrameDump {
     }
 } frame_dump;
 
+// 64-bit FNV-1a of a screen's RGBA bytes: the frame hashes of checkpoints and of YW2_CONTROL
+uint64_t screen_hash(const uint8_t *rgba, size_t size) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < size; i++) h = (h ^ rgba[i]) * 0x100000001b3ull;
+    return h;
+}
+
 // YW2_FRAME_HASHES=<file>[:every]: writes "<screen> <frame> <hash>" for every `every`th frame of
 // each screen (default 300), a 64-bit FNV-1a of its pixels: checkpoints to compare runs against
 // after a change (regression checks)
@@ -105,8 +112,7 @@ struct FrameHashes {
         if (!out) return;
         int n = count[screen]++;
         if (n % every) return;
-        uint64_t h = 0xcbf29ce484222325ull;
-        for (size_t i = 0, size = size_t(width) * size_t(height) * 4; i < size; i++) h = (h ^ rgba[i]) * 0x100000001b3ull;
+        uint64_t h = screen_hash(rgba, size_t(width) * size_t(height) * 4);
         std::fprintf(out, "%s %d %016llx\n", screen ? "bottom" : "top", n, (unsigned long long)h);
         std::fflush(out);
     }
@@ -225,18 +231,51 @@ struct InputScript {
     }
 } input_script;
 
+std::atomic<int> game_frames{0}; // top-screen frames the game drew (buffer swaps)
+
 // YW2_CONTROL=<dir>: input driven step by step from outside, for unattended play. Lines appended to
 // <dir>/cmd run in order: "hold <buttons> <frames>" (buttons joined by +: a b x y l r start select
 // up down left right, cup cdown cleft cright), "tap <x> <y> <frames>" (bottom screen), "wait <frames>",
-// "shot <name>" (the window, as <dir>/<name>.png) and "log <text>" (a marker in the log).
-// <dir>/status says how many lines are done.
+// "shot <name>" (the window, or both screens with no window, as <dir>/<name>.png) and "log <text>"
+// (a marker in the log). Frames are VBlanks (60 a second); with a "g" after the number
+// ("tap 50 80 3g") they are frames the game drew, which is what its menus count: a slow machine
+// draws fewer of them a second. Two more, for scripts that check where the game is (with no
+// window, where the screens are exact):
+// - "until <top|bottom> <hash> <frames>" waits until that screen's hash (as in YW2_FRAME_HASHES)
+//   is the one given, for at most <frames>;
+// - "mark <name>" writes "<name> <frame> <top hash> <bottom hash>" to <dir>/marks, as does an
+//   "until" that times out ("timeout:<hash> ...");
+// - "until?" is the same wait, but a time-out is no failure: the lines that follow and start with
+//   "? " run only when the last "until?" timed out (to tap again when a tap came too early).
+// <dir>/status says how many lines are done, the VBlank and the game frame.
 struct Control {
     std::filesystem::path dir;
     std::mutex lock;
     Input held;
     std::vector<std::string> lines;
     size_t next = 0, read_bytes = 0;
-    int until = -1; // the frame the current hold or wait ends at
+    int until = -1;            // the frame the current hold or wait ends at
+    bool until_game = false;   // ... counted in game frames instead of VBlanks
+    int until_screen = -1;     // "until": the screen, the hash and the last VBlank to wait for
+    uint64_t until_hash = 0;
+    bool until_soft = false;   // "until?"
+    bool reached = true;       // the last "until?" saw its screen
+
+    // "<n>" or "<n>g" after the first `skip` words of a line: sets the end of a hold or wait
+    bool set_until(const std::string &line, int skip, int frame) {
+        size_t pos = 0;
+        for (int i = 0; i <= skip; i++) {
+            pos = line.find_first_not_of(' ', pos);
+            if (i < skip) pos = line.find(' ', pos);
+            if (pos == std::string::npos) return false;
+        }
+        char *end = nullptr;
+        long n = std::strtol(line.c_str() + pos, &end, 10);
+        if (end == line.c_str() + pos) return false;
+        until_game = *end == 'g';
+        until = int(n) + (until_game ? game_frames.load() : frame);
+        return true;
+    }
     std::string pending_shot;
 
     Control() {
@@ -274,8 +313,18 @@ struct Control {
         if (held.touching) in.touching = true, in.touch_x = held.touch_x, in.touch_y = held.touch_y;
     }
 
-    // render thread, each window frame: reads new commands, advances them, takes a due screenshot
-    void tick(int frame, SDL_Renderer *renderer) {
+    // each window frame (headless: each game frame): reads new commands, advances them, takes a due
+    // screenshot with `shoot`
+    void mark(const std::string &name, int frame, uint64_t top, uint64_t bottom) {
+        if (std::FILE *f = std::fopen((dir / "marks").string().c_str(), "a")) {
+            std::fprintf(f, "%s %d %016llx %016llx\n", name.c_str(), frame, (unsigned long long)top,
+                         (unsigned long long)bottom);
+            std::fclose(f);
+        }
+    }
+
+    // `hash(screen)`: the hash of what a screen shows now
+    template <typename Shoot, typename Hash> void tick(int frame, Shoot &&shoot, Hash &&hash) {
         if (std::ifstream f{dir / "cmd", std::ios::binary}) {
             f.seekg(0, std::ios::end);
             size_t size = size_t(f.tellg());
@@ -297,7 +346,23 @@ struct Control {
         }
         bool changed = false;
         while (true) {
-            if (until >= 0 && frame < until) break;
+            if (until_screen >= 0) {
+                if (hash(until_screen) == until_hash) {
+                    LOG("control: reached %016llx at frame %d", (unsigned long long)until_hash, frame);
+                    reached = true;
+                } else if (frame < until) {
+                    break;
+                } else if (until_soft) {
+                    reached = false;
+                } else {
+                    char name[32];
+                    std::snprintf(name, sizeof name, "timeout:%016llx", (unsigned long long)until_hash);
+                    mark(name, frame, hash(0), hash(1));
+                    LOG("control: %s at frame %d", name, frame);
+                }
+                until_screen = -1, until = -1, changed = true;
+            }
+            if (until >= 0 && (until_game ? game_frames.load() : frame) < until) break;
             if (until >= 0) {
                 std::lock_guard lk(lock);
                 held = {}, until = -1, changed = true;
@@ -305,33 +370,38 @@ struct Control {
             if (next >= lines.size()) break;
             std::string line = lines[next++];
             changed = true;
+            if (line.rfind("? ", 0) == 0) {
+                if (reached) continue;
+                line.erase(0, 2);
+            }
             char word[16] = {}, arg[64] = {};
-            int a = 0, b = 0, c = 0;
+            int a = 0, b = 0;
             if (std::sscanf(line.c_str(), "%15s", word) != 1) continue;
             std::string w = word;
-            if (w == "hold" && std::sscanf(line.c_str(), "%*s %63s %d", arg, &a) == 2) {
+            if (w == "hold" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1 && set_until(line, 2, frame)) {
                 std::lock_guard lk(lock);
-                held = parse_buttons(arg), until = frame + a;
-            } else if (w == "tap" && std::sscanf(line.c_str(), "%*s %d %d %d", &a, &b, &c) == 3) {
+                held = parse_buttons(arg);
+            } else if (w == "tap" && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2 && set_until(line, 3, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, held.touching = true, held.touch_x = uint16_t(a), held.touch_y = uint16_t(b);
-                until = frame + c;
-            } else if (w == "wait" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
-                until = frame + a;
+            } else if (w == "wait" && set_until(line, 1, frame)) {
+            } else if (unsigned long long h; (w == "until" || w == "until?") &&
+                                             std::sscanf(line.c_str(), "%*s %63s %llx %d", arg, &h, &a) == 3) {
+                until_screen = std::string(arg) == "bottom" ? 1 : 0, until_hash = h, until = frame + a;
+                until_soft = w == "until?";
+            } else if (w == "mark" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                mark(arg, frame, hash(0), hash(1));
             } else if (w == "log") {
                 LOG("control: %s", line.c_str() + std::min<size_t>(line.size(), 4));
             } else if (w == "shot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
-                std::string file = (dir / (std::string(arg) + ".png")).string();
-                if (!surface || !SDL_SavePNG(surface, file.c_str())) LOG("control shot %s: %s", file.c_str(), SDL_GetError());
-                if (surface) SDL_DestroySurface(surface);
+                shoot((dir / (std::string(arg) + ".png")).string());
             }
         }
         static int last_frame = -1000;
         if (changed || frame - last_frame >= 60) {
             last_frame = frame;
             std::ofstream st{dir / "status.tmp"};
-            st << "done " << next << " of " << lines.size() << " frame " << frame << "\n";
+            st << "done " << next << " of " << lines.size() << " frame " << frame << " game " << game_frames.load() << "\n";
             st.close();
             std::error_code ec;
             std::filesystem::rename(dir / "status.tmp", dir / "status", ec);
@@ -339,6 +409,28 @@ struct Control {
     }
 } control;
 std::atomic<int> top_frames{0};
+bool headless = false;
+
+// the hash of what a screen shows (frame_lock held)
+uint64_t frame_hash(int screen) {
+    return screen_hash(frames[screen].data(), size_t(frame_width[screen]) * frame_height[screen] * 4);
+}
+
+// both screens as one PNG, the bottom one centred under the top one (frame_lock held)
+void save_screens(const std::string &file) {
+    int w = std::max(frame_width[0], frame_width[1]), h = frame_height[0] + frame_height[1];
+    std::vector<uint8_t> rgba(size_t(w) * h * 4, 0);
+    for (size_t i = 0; i < size_t(w) * h; i++) rgba[i * 4 + 3] = 255;
+    for (int screen = 0; screen < 2; screen++) {
+        int x0 = (w - frame_width[screen]) / 2, y0 = screen ? frame_height[0] : 0;
+        for (int y = 0; y < frame_height[screen]; y++)
+            std::memcpy(&rgba[(size_t(y0 + y) * w + x0) * 4], &frames[screen][size_t(y) * frame_width[screen] * 4],
+                        size_t(frame_width[screen]) * 4);
+    }
+    SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4);
+    if (!s || !SDL_SavePNG(s, file.c_str())) LOG("control shot %s: %s", file.c_str(), SDL_GetError());
+    if (s) SDL_DestroySurface(s);
+}
 
 // audio: an SDL stream that resamples the DSP's 32728 Hz output to the device rate
 SDL_AudioStream *audio_stream = nullptr;
@@ -624,6 +716,9 @@ void show_fatal(const char *message) {
 
 } // namespace
 
+void game_frame() { game_frames++; }
+int game_frame_count() { return game_frames.load(); }
+
 Input input() {
     std::lock_guard lk(input_lock);
     Input in = current_input;
@@ -672,6 +767,8 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     frame_width[screen] = width, frame_height[screen] = height;
     gpu_frame[screen] = nullptr;
     frame_dirty[screen] = true;
+    // with no window, YW2_CONTROL runs once both screens of a frame are in
+    if (headless && screen == 1 && control) control.tick(top_frames, save_screens, frame_hash);
 }
 
 void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {
@@ -712,6 +809,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         nullptr);
     Settings &s = settings();
     if (std::getenv("YW2_HEADLESS")) {
+        headless = true;
         if (!cli_dump) fatal("headless mode needs the dump path on the command line");
         if (std::string problem; !hand_off_or_explain(cli_dump, &problem)) fatal("%s", problem.c_str());
         if (std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(true);
@@ -1088,7 +1186,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (++shots_taken >= count) std::_Exit(0);
             }
         }
-        if (control) control.tick(top_frames, renderer);
+        if (control)
+            control.tick(top_frames, [&](const std::string &file) {
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                if (!surface || !SDL_SavePNG(surface, file.c_str())) LOG("control shot %s: %s", file.c_str(), SDL_GetError());
+                if (surface) SDL_DestroySurface(surface);
+            }, [&](int screen) {
+                std::lock_guard lk(frame_lock);
+                return frame_hash(screen);
+            });
         if (burst_left > 0) {
             if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
                 char file[16];
