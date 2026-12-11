@@ -1,0 +1,36 @@
+# Journal des modifications : moteur IE Recomp 3DS (Inazuma Eleven 3)
+
+Ce fichier liste les modifications notables du moteur 3DS. Il est tenu au format [Keep a Changelog](https://keepachangelog.com/fr/) ; les versions suivent [SemVer](https://semver.org/lang/fr/).
+
+Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) (licence MIT), commit `422e07e`. La feuille de route, les décisions et les règles de travail sont dans le dépôt chapeau, [NassCT/ie-recomp-projet](https://github.com/NassCT/ie-recomp-projet) (point 7.1).
+
+## [Non publié]
+
+### Ajouté
+- **Inazuma Eleven 3 (Europe)** : nouvel exécutable `ie3_eur` pour les cartouches anglais, français et allemand de *Bomb Blast*, *Lightning Bolt* et *Team Ogre Attacks!*. Il les reconnaît par leur title ID (`games.h`, `config/ie3_eur/dumps.json`). *Team Ogre Attacks!* va jusqu'à la première scène :
+  - logo Level-5 ;
+  - écran titre ;
+  - Nouvelle partie ;
+  - saisie du nom ;
+  - rue du futur.
+- **Modules CRO** : le jeu charge son code principal (`ina_main3ogre`) et ses menus (`ina_menu`) comme modules.
+  - `ctrx --code-only` garde les modules de la RomFS.
+  - `recomp` les traduit en C indépendant de la position. Chaque module est compilé comme s'il était chargé à 0, et le C passe par un pointeur de base.
+  - Le runtime a un service `ldr:ro` : LoadCRO, UnloadCRO, relocations, imports et exports entre modules, `__aeabi_atexit` lié à `nnroAeabiAtexit_`. Le chargeur vient de Zakuro (MIT, `THIRD_PARTY.md`).
+- **Système de tâches de Level-5** : le jeu change de pile pour passer d'une tâche à l'autre. `recomp` reconnaît ses fonctions et le runtime fait tourner chaque tâche dans une fibre (`ucontext` ; fibres Win32 sous Windows).
+- **Préemption dans les boucles** : une boucle qui attend un autre thread rend la main quand un thread plus prioritaire est prêt. Avant, le jeu restait bloqué après le chargement d'`ina_menu`.
+- **ControlMemory MAP et UNMAP** : utilisés par le jeu pour les piles de ses threads.
+- **APT** : réponses à GetStartupArgument et GetSharedFont.
+- **Empreintes d'images** : `YW2_FRAME_HASHES=fichier[:n]` écrit une empreinte de chaque écran toutes les n images. `tools/check_hashes.py` vérifie les points de contrôle de `config/ie3_eur/checkpoints.json` : écran noir au démarrage, puis écran titre avant l'image 3000.
+- **Organisation du dépôt**, comme le moteur DS :
+  - `VERSION` ;
+  - `tools/check_package.py` (aucune donnée du jeu dans un paquet ni dans le dépôt) ;
+  - tests `tools/tests` et `cargo test` ;
+  - CI de compilation et de tests sous Linux et Windows (macOS seulement avec la variable `MACOS_KIT`) ;
+  - README en anglais et en français ;
+  - `docs/development/DEVELOPMENT.md`.
+
+### Modifié
+- Le texte de l'agrandissement des textures nomme Real-ESRGAN.
+- Les notes de conception de Clockwork sont déplacées dans `docs/clockwork/`.
+- Le workflow de publication de Clockwork est retiré : les versions du moteur se publient avec le feu vert du porteur.

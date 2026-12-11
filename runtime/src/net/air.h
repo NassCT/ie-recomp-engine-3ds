@@ -4,7 +4,7 @@
 // in the room, the way a radio frame reaches every console in range. The relay and room are chosen
 // in the launcher's Rooms tab (CLOCKWORK_RELAY=host:port overrides the relay). Without one the hub
 // is on this PC: the first process that needs it runs it, so two windows play together.
-// See docs/PLAN.md, Rooms.
+// See docs/clockwork/PLAN.md, Rooms.
 
 #include <cstddef>
 #include <cstdint>

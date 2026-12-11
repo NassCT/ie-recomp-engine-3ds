@@ -1,0 +1,129 @@
+# Development
+
+The 3DS engine of IE Recomp: Inazuma Eleven 3 (Europe) by static recompilation, built on
+[Clockwork](https://github.com/watchmakerers/clockwork). This page is for people working on the engine. Players
+use the [IE Recomp launcher](https://github.com/NassCT/ie-recomp).
+
+## Branches
+
+- `dev` receives every change and the pull requests.
+- `main` holds the published versions. It is moved forward from `dev` (fast-forward) at each release, only with
+  the project owner's go-ahead.
+- Never force-push. Commits follow Conventional Commits, in English, with a `Roadmap: X.Y` line (the roadmap lives
+  in [NassCT/ie-recomp-projet](https://github.com/NassCT/ie-recomp-projet)).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `tools/ctrx` | Rust: unpacks a decrypted dump (`.3ds`, `.cxi`, `.cia`): exheader, `code.bin`, RomFS; `--code-only` keeps just the code and the CRO/CRS/CRR modules |
+| `tools/recomp` | Rust: the static recompiler (ARM/Thumb to C) for `code.bin` and each CRO module |
+| `runtime/` | C++20: kernel, HLE services, PICA200, DSP, frontend (SDL3), launcher UI (Dear ImGui) |
+| `runtime/module` | what a game's generated C is linked with to make its module |
+| `config/ie3_eur` | the accepted dumps (`dumps.json`) and frame-hash checkpoints (`checkpoints.json`) |
+| `tools/tests` | Python tests (no dump needed); the Rust unit tests are in the crates (`cargo test`) |
+| `tools/check_package.py` | refuses game data in a package or in the repository (`--git`) |
+| `tools/check_hashes.py` | checks a run's frame hashes against the checkpoints |
+| `docs/clockwork` | the upstream project's design notes (Yo-kai Watch), kept for reference |
+| `dump/`, `build/` | your dump and everything made from it: ignored by git, never committed |
+
+The Yo-kai Watch targets inherited from Clockwork stay in `CMakeLists.txt` and `games.h`; this engine works on
+`ie3_eur`.
+
+## Building
+
+```sh
+cargo build --release
+target/release/ctrx --code-only dump/ie3.3ds build/extracted-ie3
+target/release/recomp emit build/extracted-ie3 build/generated-ie3_eur
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release        # -DIE3_EUR_GENERATED_DIR=<dir> for another folder
+cmake --build build --target ie3_eur
+./build/ie3_eur --play dump/ie3.3ds
+```
+
+The generated C is about 200 MB (9,600 functions for `code.bin`, 14,000 for `ina_main3ogre`, 650 for `ina_menu`),
+and a full build takes a few minutes. The runtime reads the RomFS straight from the dump. The system font goes in
+`<data>/yw2-recomp/sysdata/shared_font.bin`, where `<data>` is `XDG_DATA_HOME` on Linux. The real one is dumped
+from a 3DS; any font in the same format works as a stand-in.
+
+## Architecture
+
+### Recompiler (`tools/recomp`)
+
+1. **Discovery** (`discover.rs`): it follows the code from the entry point, the CRS exports and each module's
+   exports and relocations, and splits it into functions.
+2. **Emission** (`emit.rs`): one C function per guest function. Guest calls become C calls, `bx lr` becomes a
+   return, and indirect calls go through `recomp_call_indirect`, which looks the address up. Backward branches
+   carry `RECOMP_PREEMPT(ctx)`, so a loop that waits for another thread gives way to a higher-priority one.
+3. **CRO modules** (`cro.rs`): each module is compiled as if it were loaded at 0. Its addresses are file offsets
+   and BSS goes after the file. The generated C writes them as `(recomp_cro_base_<module> + offset)`.
+   - The relocations inside the module are applied at 0, so that pointers to code in its data lead to functions.
+   - Import slots are "dynamic": they are never folded into direct calls, since the loader fills them at run time.
+   - `cro_lookup.c` lists each module's functions for `cro::lookup`.
+4. **Level-5 tasks** (`tasks.rs`): the game's task system switches stacks between tasks, which C calls cannot
+   follow. Its functions are recognized by their instructions (RunAll, Yield, YieldSaving, Exit) and replaced
+   with calls to `recomp_task`.
+
+### Runtime (`runtime/src`)
+
+- **Memory** (`memory.cpp`): the 4 GiB guest space is one host reservation, committed lazily; a guest address is
+  an offset in it.
+- **Kernel** (`kernel/`):
+  - threads are host threads, with one running at a time in priority order;
+  - mutexes, events, semaphores, timers and address arbiters;
+  - `ControlMemory`, including MAP and UNMAP, which copy because guest memory has no aliases;
+  - `preempt_pending` is set when a thread that outranks the running one becomes ready; `RECOMP_PREEMPT` reads it.
+- **HLE services** (`hle/`): `srv`, `apt`, `fs`, `gsp`, `hid`, `cfg`, `ptm`, `dsp`, `ldr:ro` and others,
+  answered natively.
+- **CRO loading** (`hle/cro.cpp`, `hle/ldr_ro.cpp`), ported from Zakuro:
+  1. LoadCRO rebases the module at the address the game maps it to, applies its relocations and links its
+     imports and exports with the modules already loaded (by name, by index and anonymously);
+  2. it binds `__aeabi_atexit` to the static module's `nnroAeabiAtexit_`;
+  3. it hands the module's base to the recompiled code (`recomp_cro_base_<module>`);
+  4. UnloadCRO undoes all of this.
+- **Tasks** (`hle/task.cpp`): each Level-5 task runs on a host fiber (`ucontext`, or Win32 fibers), with the
+  guest stack pointer and registers saved and restored as the game expects.
+- **PICA200** (`video/`):
+  - `pica.cpp` reads the command lists;
+  - `shader.cpp` runs the vertex shaders;
+  - drawing goes either to a software rasterizer (`raster.cpp`) or to SDL_GPU (`gpu/`, Vulkan or Direct3D 12).
+- **DSP** (`audio/dsp_hle.cpp`): the DSP firmware's interface, mixed on the CPU and played through SDL audio.
+  Not checked on Inazuma Eleven 3 yet.
+- **Frontend** (`frontend/`): the SDL3 window, input, launcher, settings and frame dumps.
+
+## Testing
+
+```sh
+cargo test --workspace                                   # CRO parser and the other unit tests
+python3 -m unittest discover -s tools/tests -t tools     # Python tests
+python3 tools/check_package.py --git                     # no game data tracked
+```
+
+### Environment variables (headless runs)
+
+| Variable | Effect |
+|---|---|
+| `YW2_HEADLESS=1` | no window, software renderer |
+| `YW2_DUMP_FRAMES=dir:n` | writes `top_<i>.png` and `bottom_<i>.png` every n frames |
+| `YW2_FRAME_HASHES=file[:n]` | writes `<top\|bottom> <frame> <hash>` every n frames (default 300): a 64-bit FNV-1a of the screen |
+| `YW2_PRESS=a@600,touch:160:118@900` | presses buttons or touches the bottom screen at given frames |
+| `XDG_DATA_HOME` | the data folder (`<dir>/yw2-recomp`: saves, `sysdata`) |
+
+### Frame-hash checkpoints
+
+The game's threads run against the clock, so the frame at which a screen appears changes a little from one run to
+the next. A checkpoint is therefore a pair of hashes of a still screen that must appear **by** a given frame.
+
+```sh
+YW2_HEADLESS=1 YW2_FRAME_HASHES=build/hashes.txt timeout 100 ./build/ie3_eur --play dump/ie3.3ds
+python3 tools/check_hashes.py config/ie3_eur/checkpoints.json build/hashes.txt
+```
+
+Use a fresh data folder for these runs, never a real save. Checkpoints hold only hashes, never pictures of the game.
+
+## CI
+
+- `build.yml` builds the tools (with clippy) and the runtime (`clockwork`, `clockwork-relay`) on Linux and
+  Windows. macOS runs only when the repository variable `MACOS_KIT` is `true`.
+- `tests.yml` runs `cargo test`, the Python tests and `check_package.py --git` on Linux and Windows.
+- Neither workflow reads game data. There is no release workflow yet.

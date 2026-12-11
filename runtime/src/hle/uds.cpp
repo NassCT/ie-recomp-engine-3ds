@@ -1,6 +1,6 @@
 // nwm::UDS: local wireless (download play aside), what every game here uses for battles, trades
 // and co-op with players nearby. "Nearby" is everyone on the air (net/air.cpp): other Clockwork
-// windows on this PC, or a room on a relay (see docs/PLAN.md, Rooms). The 802.11 side isn't
+// windows on this PC, or a room on a relay (see docs/clockwork/PLAN.md, Rooms). The 802.11 side isn't
 // emulated: hosts announce their network and node list, we build the beacon frames games parse
 // from that, and joining, node lists and data travel as our own small messages. Encryption is
 // skipped too, since both ends are us. Every call the game makes is logged ("uds:").

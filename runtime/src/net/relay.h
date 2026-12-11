@@ -1,7 +1,7 @@
 #pragma once
 // The relay: carries local wireless frames among the players in a room. The same code is the hub
 // a game runs on this PC for two windows (net/air.cpp) and the standalone server, clockwork-relay
-// (relay_main.cpp), that players anywhere reach over the internet. See docs/PLAN.md, Rooms.
+// (relay_main.cpp), that players anywhere reach over the internet. See docs/clockwork/PLAN.md, Rooms.
 // The server has its own repository, clockwork-relay, with these files (relay.h, relay.cpp,
 // socket.h, relay_main.cpp) and the scripts to run it: keep the two copies the same.
 //
