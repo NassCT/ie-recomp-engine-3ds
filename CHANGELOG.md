@@ -35,6 +35,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - README en anglais et en français ;
   - `docs/development/DEVELOPMENT.md`.
 
+- **Jeu scripté sans fenêtre** : `YW2_CONTROL` marche aussi sans fenêtre (captures des deux écrans). Les durées peuvent se compter en images dessinées par le jeu (`3g`) ; `until` attend qu'un écran ait une empreinte donnée, `mark` note les empreintes des deux écrans. `tools/ie3_play.py` joue un script avec une sauvegarde neuve et vérifie les empreintes attendues ; premier script : `config/ie3_eur/scripts/name_entry.txt` (Nouvelle partie, nom « Mark », Valider).
+
+### Corrigé
+- **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Un appui dure maintenant au moins trois images du jeu, et un relâchement deux (0,4 s au plus) : 62 appuis d'une seule image ont tous tapé leur lettre.
+
 ### Modifié
 - Le texte de l'agrandissement des textures nomme Real-ESRGAN.
 - Les notes de conception de Clockwork sont déplacées dans `docs/clockwork/`.

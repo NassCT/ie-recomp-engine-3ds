@@ -1,0 +1,18 @@
+# New game on Team Ogre Attacks! (English): title screen, New Game, the name keyboard, "Mark",
+# Confirm. Run with tools/ie3_play.py; hashes from the headless software renderer at 1x.
+until bottom 9a8085416cf739cf 4000
+# New Game (a tap may come before the title screen takes them)
+tap-until 160 120 bottom 52552693a3794e84 5
+mark keyboard
+expect keyboard bottom 52552693a3794e84
+# Abc: a capital for the next letter, then the lowercase keyboard
+tap 100 180 3g
+wait 6g
+type 49 79 20 20 mark
+wait 10g
+mark named
+expect named bottom ed43237ca8d86441
+# Confirm: the notice that the story is fiction
+tap 99 216 3g
+until bottom 3f6722140eba2ce8 900
+mark notice

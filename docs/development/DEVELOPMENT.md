@@ -117,6 +117,7 @@ python3 tools/check_package.py --git                     # no game data tracked
 | `YW2_DUMP_FRAMES=dir:n` | writes `top_<i>.png` and `bottom_<i>.png` every n frames |
 | `YW2_FRAME_HASHES=file[:n]` | writes `<top\|bottom> <frame> <hash>` every n frames (default 300): a 64-bit FNV-1a of the screen |
 | `YW2_PRESS=a@600,touch:160:118@900` | presses buttons or touches the bottom screen at given frames |
+| `YW2_CONTROL=dir` | plays the commands appended to `dir/cmd`, one a line (see below); works with no window |
 | `YW2_DUMP_AUDIO=file.wav` | writes everything the DSP plays to a WAV file (stereo, 16-bit, 32728 Hz) |
 | `XDG_DATA_HOME` | the data folder (`<dir>/yw2-recomp`: saves, `sysdata`) |
 
@@ -131,6 +132,41 @@ python3 tools/check_hashes.py config/ie3_eur/checkpoints.json build/hashes.txt
 ```
 
 Use a fresh data folder for these runs, never a real save. Checkpoints hold only hashes, never pictures of the game.
+
+### Scripted play
+
+`YW2_CONTROL` plays commands one after the other; `tools/ie3_play.py` runs a script of them with a new data
+folder and checks where the game got to.
+
+```sh
+python3 tools/ie3_play.py config/ie3_eur/scripts/name_entry.txt --dump dump/ie3.3ds --out build/play
+```
+
+| Command | Effect |
+|---|---|
+| `hold a+up 30` | holds buttons (`a b x y l r start select up down left right`, `cup cdown cleft cright` for the circle pad) |
+| `tap 160 120 3g` | touches the bottom screen at (x, y) |
+| `wait 60` | waits |
+| `until bottom <hash> 900` | waits until the screen's hash (as in `YW2_FRAME_HASHES`) is this one; a time-out fails the script |
+| `until? …`, then `? <command>` | the same wait without failing: the `?` lines run only if it timed out |
+| `mark <name>` | writes both screens' hashes to `dir/marks` |
+| `shot <name>` | saves `dir/<name>.png` (both screens with no window) |
+| `log <text>` | writes a line to the log |
+
+- A number of frames counts VBlanks (60 a second). With `g` after it (`3g`), it counts the frames the game drew.
+  On a slow machine the game draws fewer frames than VBlanks (about 15 a second headless on a busy machine), and its
+  menus count their own frames.
+- `ie3_play.py` adds `expect <mark> <top|bottom> <hash>`, `type <x0> <y0> <dx> <dy> <letters>` (keys of the name
+  keyboard) and `tap-until <x> <y> <screen> <hash> <tries>` (taps again while the screen does not change).
+- Scripts hold coordinates and hashes, never pictures. The screenshots stay in `--out`.
+
+### Touch
+
+The game's menus take a touch only once they have read it in two of their frames. The HID service therefore holds
+a touch for at least three frames the game draws (buffer swaps), and a lift for at least two, or 0.4 s at most
+(`TouchLatch` in `hle/hid.cpp`). Without it, a quick click on a slow machine (the game at 15 frames a second) fell
+between two frames, and a scripted tap of two frames was lost one time in three. With it, 62 taps of a single
+VBlank all typed their letter.
 
 ### Sound
 
