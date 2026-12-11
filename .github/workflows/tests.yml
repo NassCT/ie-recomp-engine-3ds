@@ -1,0 +1,32 @@
+# Tests: the recompiler's unit tests (cargo test) and the Python suite (tools/tests) on every push
+# and pull request, on Linux and Windows. No game data on GitHub: the tests use hand-made inputs,
+# and the frame-hash checkpoints are checked on the developer's PC with their own dump.
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Recompiler and unpacker unit tests
+        run: cargo test --workspace
+      - name: Python tests
+        run: python -m unittest discover -s tools/tests -t tools -v
+      - name: No game data in the repository
+        run: python tools/check_package.py --git

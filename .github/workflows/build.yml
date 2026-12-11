@@ -1,19 +1,80 @@
-name: build
+# Build: the tools (ctrx, recomp) and the runtime (the clockwork program, no game) on every push
+# and pull request, on Linux and Windows. No game data on GitHub: nothing here reads a dump.
+# macOS stays off unless the repository variable MACOS_KIT is "true".
+name: Build
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  SDL_VERSION: release-3.4.16
 
 jobs:
-  tools:
+  build:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple Silicon (arm64)
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Skip macOS unless MACOS_KIT is set
+        id: gate
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && [ "${{ vars.MACOS_KIT }}" != true ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.skip != 'true'
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.gate.outputs.skip != 'true'
         with:
           components: clippy
-      - run: cargo clippy --workspace --release -- -D warnings
-      - run: cargo build --workspace --release
+      - name: Tools
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          cargo clippy --workspace --release -- -D warnings
+          cargo build --workspace --release
+
+      - name: Libraries (Linux)
+        if: steps.gate.outputs.skip != 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libcurl4-openssl-dev libarchive-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev \
+            libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libibus-1.0-dev
+          git clone --depth 1 -b "$SDL_VERSION" https://github.com/libsdl-org/SDL.git sdl
+          cmake -S sdl -B sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/sdl-install"
+          cmake --build sdl/build
+          cmake --install sdl/build
+          echo "CMAKE_PREFIX_PATH=$PWD/sdl-install" >> "$GITHUB_ENV"
+      - name: Libraries (macOS)
+        if: steps.gate.outputs.skip != 'true' && runner.os == 'macOS'
+        run: |
+          brew install ninja sdl3 libarchive
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix libarchive):$(brew --prefix sdl3)" >> "$GITHUB_ENV"
+      - name: Libraries (Windows)
+        if: steps.gate.outputs.skip != 'true' && runner.os == 'Windows'
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "sdl3[vulkan]" curl libarchive --triplet x64-windows
+          echo "CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows" >> "$GITHUB_ENV"
+
+      - name: Runtime
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            cmake -B build $CMAKE_ARGS
+            cmake --build build --config Release --target clockwork clockwork-relay
+          else
+            cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --target clockwork clockwork-relay
+          fi
