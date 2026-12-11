@@ -26,7 +26,8 @@ The Nintendo DS games (Inazuma Eleven 1 and 2) have their own engine.
 > - name entry;
 > - the first scene in the street.
 >
-> Sound, the other versions and the launcher integration come next. Screenshots will come with the first release.
+> The sound plays: the title music, checked against the game's own files in an offline recording. The other
+> versions and the launcher integration come next. Screenshots will come with the first release.
 
 ## Accepted dumps
 

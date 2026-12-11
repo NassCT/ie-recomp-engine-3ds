@@ -24,6 +24,7 @@ use the [IE Recomp launcher](https://github.com/NassCT/ie-recomp).
 | `tools/tests` | Python tests (no dump needed); the Rust unit tests are in the crates (`cargo test`) |
 | `tools/check_package.py` | refuses game data in a package or in the repository (`--git`) |
 | `tools/check_hashes.py` | checks a run's frame hashes against the checkpoints |
+| `tools/check_audio.py` | checks a run's sound from its WAV dump: level, silence, spectrum, length, skips |
 | `docs/clockwork` | the upstream project's design notes (Yo-kai Watch), kept for reference |
 | `dump/`, `build/` | your dump and everything made from it: ignored by git, never committed |
 
@@ -87,8 +88,17 @@ from a 3DS; any font in the same format works as a stand-in.
   - `pica.cpp` reads the command lists;
   - `shader.cpp` runs the vertex shaders;
   - drawing goes either to a software rasterizer (`raster.cpp`) or to SDL_GPU (`gpu/`, Vulkan or Direct3D 12).
-- **DSP** (`audio/dsp_hle.cpp`): the DSP firmware's interface, mixed on the CPU and played through SDL audio.
-  Not checked on Inazuma Eleven 3 yet.
+- **DSP** (`audio/dsp_hle.cpp`, `hle/dsp.cpp`): the DSP firmware's interface, mixed on the CPU and played
+  through SDL audio.
+  - Inazuma Eleven 3 mixes its music, effects and voices on the CPU (Level-5's Procyon sound driver; the streams
+    are `.SAD` files) into a ring of 1920 samples per channel. Voices 0 and 1 play it, looping, in PCM16. A few
+    effects play straight from DSP-ADPCM buffers.
+  - Each audio frame (160 samples) interrupts the game's sound thread, which answers by writing the next frame,
+    with a new frame counter. When two frames go by without an answer, the game loses a lap of the ring and the
+    music skips 1920 samples. So the frame clock (`Dsp::pump`) waits for the answer to the previous frame. It
+    checks eight times a frame and catches up after a wait, so it keeps real time while the game keeps up. After
+    100 ms with no answer (loading, or before the game uses the DSP) it goes on without one.
+  - `RECOMP_TRACE=dsp` logs the voices' settings and, every 2000 frames, the time they took and the waits.
 - **Frontend** (`frontend/`): the SDL3 window, input, launcher, settings and frame dumps.
 
 ## Testing
@@ -107,6 +117,7 @@ python3 tools/check_package.py --git                     # no game data tracked
 | `YW2_DUMP_FRAMES=dir:n` | writes `top_<i>.png` and `bottom_<i>.png` every n frames |
 | `YW2_FRAME_HASHES=file[:n]` | writes `<top\|bottom> <frame> <hash>` every n frames (default 300): a 64-bit FNV-1a of the screen |
 | `YW2_PRESS=a@600,touch:160:118@900` | presses buttons or touches the bottom screen at given frames |
+| `YW2_DUMP_AUDIO=file.wav` | writes everything the DSP plays to a WAV file (stereo, 16-bit, 32728 Hz) |
 | `XDG_DATA_HOME` | the data folder (`<dir>/yw2-recomp`: saves, `sysdata`) |
 
 ### Frame-hash checkpoints
@@ -120,6 +131,30 @@ python3 tools/check_hashes.py config/ie3_eur/checkpoints.json build/hashes.txt
 ```
 
 Use a fresh data folder for these runs, never a real save. Checkpoints hold only hashes, never pictures of the game.
+
+### Sound
+
+The test machines have no sound card: the run writes its sound to a WAV file, and `tools/check_audio.py` checks it.
+
+```sh
+YW2_HEADLESS=1 YW2_DUMP_AUDIO=build/run.wav YW2_FRAME_HASHES=build/hashes.txt timeout 120 ./build/ie3_eur --play dump/ie3.3ds
+python3 tools/check_audio.py build/run.wav --hashes build/hashes.txt
+```
+
+- It prints the level every 5 seconds, the share of silence and the spectrum (energy per band, centroid).
+- It fails when the sound is silent, too quiet, clipped, a bare tone, or much shorter or longer than the run's
+  frames.
+- `--reference piece.wav --at <seconds>` (with numpy) lines the run up with a recording of the same piece, in
+  windows of 2 seconds, and reports each skip or repeat. Make the reference from your own dump (the title music
+  is `en/inazuma3_ogre/data_iz/sound/TITLE.SAD`, Procyon ADPCM) and keep it in `build/`.
+
+What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a busy machine):
+- the Level-5 jingle, the opening song and the title music follow the game's files (correlation 0.98 to 0.99 in
+  each 2-second window);
+- before the frame clock waited for the game, the music skipped 1920 samples every few seconds; with it, 42
+  seconds of title music play without a skip;
+- with a loaded machine the game's flow changes: the opening may play in full, be cut short, or be skipped
+  straight to the title screen. The frame-hash checkpoints still pass.
 
 ## CI
 

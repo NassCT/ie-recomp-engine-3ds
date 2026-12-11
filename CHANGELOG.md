@@ -22,6 +22,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **ControlMemory MAP et UNMAP** : utilisés par le jeu pour les piles de ses threads.
 - **APT** : réponses à GetStartupArgument et GetSharedFont.
 - **Empreintes d'images** : `YW2_FRAME_HASHES=fichier[:n]` écrit une empreinte de chaque écran toutes les n images. `tools/check_hashes.py` vérifie les points de contrôle de `config/ie3_eur/checkpoints.json` : écran noir au démarrage, puis écran titre avant l'image 3000.
+- **Son** : la musique et les effets d'Inazuma Eleven 3 passent par le DSP émulé.
+  - Le jeu mélange tout sur le processeur, dans un anneau de 1920 échantillons que le DSP joue en boucle.
+  - L'horloge du DSP attend maintenant que le jeu ait répondu à l'image audio précédente avant de jouer la suivante, puis rattrape son retard. Avant, quand le thread du son du jeu répondait en retard, la musique sautait 1920 échantillons toutes les quelques secondes.
+  - Vérifié sans carte son, sur un enregistrement (`YW2_DUMP_AUDIO`) : le jingle Level-5, la chanson d'ouverture et la musique de l'écran titre suivent les fichiers du jeu, et 42 secondes de musique titre passent sans saut.
+- **`tools/check_audio.py`** : vérifie le son d'un essai à partir de son WAV (niveau, silence, spectre, durée comparée aux images jouées) et, avec numpy, le compare à un enregistrement du même morceau pour trouver les sauts. Testé sur des sons fabriqués, sans données du jeu.
 - **Organisation du dépôt**, comme le moteur DS :
   - `VERSION` ;
   - `tools/check_package.py` (aucune donnée du jeu dans un paquet ni dans le dépôt) ;

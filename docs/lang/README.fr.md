@@ -20,8 +20,8 @@ Les jeux DS (Inazuma Eleven 1 et 2) ont leur propre moteur.
 > [!NOTE]
 > **Début du travail (0.1.0, pas encore publiée).** La cartouche *Team Ogre Attacks!* (anglais, français, allemand)
 > passe le logo Level-5, l'écran titre, « Nouvelle partie » et la saisie du nom. Elle arrive jusqu'à la première
-> scène dans la rue. La suite :
-> - le son ;
+> scène dans la rue. Le son marche : la musique de l'écran titre a été vérifiée sur un enregistrement, en la
+> comparant aux fichiers du jeu. La suite :
 > - les autres versions ;
 > - le lien avec le launcher.
 
