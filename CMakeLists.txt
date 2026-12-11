@@ -28,6 +28,7 @@ set(CLOCKWORK_EXECUTABLES
     "yw2bf_eur|Yo-kai Watch 2: Bony Spirits and Fleshy Souls (Europe)"
     "blasters_eur|Yo-kai Watch Blasters: Red Cat Corps and White Dog Squad (Europe)"
     "yw3_eur|Yo-kai Watch 3 (Europe)"
+    "ie3_eur|Inazuma Eleven 3: Bomb Blast, Lightning Bolt and Team Ogre Attacks! (Europe)"
     "yw1_jpn|Yo-kai Watch (Japan)"
     "yw2_jpn|Yo-kai Watch 2: Shin'uchi (Japan)"
     "yw2bf_jpn|Yo-kai Watch 2: Ganso and Honke (Japan)"

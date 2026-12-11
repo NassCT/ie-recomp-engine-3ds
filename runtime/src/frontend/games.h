@@ -21,6 +21,8 @@ inline constexpr GameInfo GAMES[] = {
     {"blasters", "Yo-kai Watch Blasters", "Red Cat Corps / White Dog Squad"},
     {"yw3", "Yo-kai Watch 3", "Sushi / Tempura / Sukiyaki"},
     {"busters2", "Yo-kai Watch Busters 2", "Sword / Magnum"},
+    // Level-5's 3DS port of Inazuma Eleven 3, released in Europe only. Not yet tried with a dump
+    {"ie3", "Inazuma Eleven 3", "Bomb Blast / Lightning Bolt / Team Ogre Attacks!", "Not tested yet"},
 };
 inline constexpr int GAME_COUNT = int(sizeof GAMES / sizeof GAMES[0]);
 
@@ -55,6 +57,12 @@ inline constexpr KnownDump KNOWN_DUMPS[] = {
     {0x00040000001CEC00, "blasters", "Red Cat Corps", "blasters_eur", Region::EUR},
     {0x00040000001CF000, "blasters", "White Dog Squad", "blasters_eur", Region::EUR},
     {0x00040000001D6800, "yw3", "", "yw3_eur", Region::EUR},
+    // Inazuma Eleven 3: the English, French and German cartridges (CTR-P-AXBP, AXSP, AXGP). Each
+    // version also has an English, Spanish and Italian cartridge (CTR-P-AXBZ, AXSZ, AXGZ) whose
+    // program ids are still to be read from a dump. The three versions share one executable
+    {0x00040000000F7B00, "ie3", "Bomb Blast", "ie3_eur", Region::EUR},
+    {0x00040000000F7D00, "ie3", "Lightning Bolt", "ie3_eur", Region::EUR},
+    {0x00040000000F7F00, "ie3", "Team Ogre Attacks!", "ie3_eur", Region::EUR},
     // Japan (Ganso, Honke and Shin'uchi are Bony Spirits, Fleshy Souls and Psychic Specters; Busters
     // is Blasters)
     {0x00040000000CF400, "yw1", "", "yw1_jpn", Region::JPN},
