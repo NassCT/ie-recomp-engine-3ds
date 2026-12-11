@@ -7,3 +7,33 @@
 /target/
 /build/
 /dist/
+
+# 3DS game files: cartridge and title images, never in the repository
+*.3ds
+*.cci
+*.cia
+*.cxi
+*.app
+*.cro
+*.crs
+*.crr
+*.3dsx
+# Unpacked dumps (RomFS, ExeFS, code.bin) and the C made from them
+romfs/
+exefs/
+code.bin
+exheader.bin
+/generated*/
+**/generated/
+cro_lookup.c
+# Saves, savestates, frame dumps
+*.sav
+*.state
+*.savestate
+saves/
+savestates/
+frames-*/
+# Local data folder (sysdata, logs)
+/data/
+__pycache__/
+*.pyc
