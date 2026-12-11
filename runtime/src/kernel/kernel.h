@@ -197,6 +197,7 @@ struct Kernel {
         uint32_t state;
     };
     std::map<uint32_t, Region> regions; // by base address
+    std::map<uint32_t, uint32_t> mirrors; // ControlMemory MAP: mirror address -> its source
 
     // timer queue: deadline (ticks) -> action
     std::multimap<uint64_t, std::function<void()>> timers;

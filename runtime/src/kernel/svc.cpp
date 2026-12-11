@@ -18,9 +18,9 @@ int64_t s64(uint32_t lo, uint32_t hi) { return int64_t((uint64_t(hi) << 32) | lo
 
 // ---- memory ----
 
-constexpr uint32_t MEMOP_FREE = 1, MEMOP_COMMIT = 3, MEMOP_PROTECT = 6; // MAP (4) / UNMAP (5) not supported
+constexpr uint32_t MEMOP_FREE = 1, MEMOP_COMMIT = 3, MEMOP_MAP = 4, MEMOP_UNMAP = 5, MEMOP_PROTECT = 6;
 constexpr uint32_t MEMOP_LINEAR = 0x10000;
-constexpr uint32_t MEMSTATE_FREE = 0, MEMSTATE_PRIVATE = 5, MEMSTATE_CONTINUOUS = 6;
+constexpr uint32_t MEMSTATE_FREE = 0, MEMSTATE_PRIVATE = 5, MEMSTATE_CONTINUOUS = 6, MEMSTATE_ALIASED = 9;
 
 uint32_t control_memory(Ctx *c) {
     uint32_t op = c->r[0], addr0 = c->r[1], size = c->r[3], perm = c->r[4];
@@ -55,6 +55,31 @@ uint32_t control_memory(Ctx *c) {
     case MEMOP_PROTECT:
         c->r[1] = addr0;
         return RESULT_OK;
+    case MEMOP_MAP: {
+        // mirrors addr1's pages at addr0 (thread stacks from the heap, in the stack region). On the
+        // console the source can't be reached while mirrored, so the pages move: a copy at addr0,
+        // and back on unmapping. Guest memory has no aliases
+        uint32_t addr1 = c->r[2];
+        mem::commit(addr0, size);
+        std::memcpy(mem::ptr(addr0), mem::ptr(addr1), size);
+        kk.regions[addr0] = {size, perm, MEMSTATE_ALIASED};
+        kk.mirrors[addr0] = addr1;
+        c->r[1] = addr0;
+        LOG_SVC("ControlMemory map %08x+%08x from %08x", addr0, size, addr1);
+        return RESULT_OK;
+    }
+    case MEMOP_UNMAP: {
+        auto it = kk.mirrors.find(addr0);
+        if (it != kk.mirrors.end()) {
+            std::memcpy(mem::ptr(it->second), mem::ptr(addr0), size);
+            kk.mirrors.erase(it);
+        }
+        mem::decommit(addr0, size);
+        kk.regions.erase(addr0);
+        c->r[1] = addr0;
+        LOG_SVC("ControlMemory unmap %08x+%08x", addr0, size);
+        return RESULT_OK;
+    }
     default:
         fatal("ControlMemory op %#x (addr0=%08x addr1=%08x size=%08x) not implemented", op, addr0, c->r[2], size);
     }
