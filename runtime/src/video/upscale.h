@@ -1,5 +1,5 @@
 #pragma once
-// AI texture upscaling: each texture the game uses (and no HD pack replaces) is upscaled in the
+// Real-ESRGAN texture upscaling: each texture the game uses (and no HD pack replaces) is upscaled in the
 // background by Real-ESRGAN (realesrgan-ncnn-vulkan, a separate program the launcher downloads to
 // tools/realesrgan/), once, into upscaled/<game>/<hash>_x<factor>.png in the data folder. The GPU
 // renderer draws those like an HD texture pack (see gpu.cpp), packs winning.

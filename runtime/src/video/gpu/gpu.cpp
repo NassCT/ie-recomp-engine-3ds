@@ -481,7 +481,7 @@ void index_hd_textures() {
     hd_indexed = true;
     namespace fs = std::filesystem;
     std::error_code ec;
-    // AI-upscaled textures first, so that a pack's own wins
+    // Upscaled textures first, so that a pack's own wins
     std::vector<fs::path> folders;
     if (upscale::on()) folders.push_back(upscale::cache_folder());
     for (const fs::path &folder : mods::texture_folders()) folders.push_back(folder);
@@ -1180,7 +1180,7 @@ bool fit_viewport(DrawRec &d);
 
 void begin_list() {
     list_hashes.clear();
-    // AI-upscaled textures that are ready: drawn in place of the originals from their next use
+    // Upscaled textures that are ready: drawn in place of the originals from their next use
     if (!upscale::on()) return;
     if (!hd_indexed) index_hd_textures();
     for (auto &[h, path] : upscale::take_ready()) {

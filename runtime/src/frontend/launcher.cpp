@@ -43,7 +43,7 @@
 namespace frontend {
 namespace {
 
-// Graphics: AI texture upscaling, and Real-ESRGAN's one-time download
+// Graphics: Real-ESRGAN texture upscaling, and Real-ESRGAN's one-time download
 #if defined(_WIN32)
 const char *const REALESRGAN_URL =
     "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
@@ -59,7 +59,7 @@ void ai_upscale_settings(Settings &s) {
     static std::atomic<float> progress{0};
     static std::atomic<int> state{0}; // 0 idle, 1 downloading, 2 failed
     static std::string error;
-    ImGui::Checkbox("AI-upscale textures (Real-ESRGAN)", &s.ai_upscale);
+    ImGui::Checkbox("Upscale textures (Real-ESRGAN)", &s.ai_upscale);
     ImGui::TextDisabled("GPU renderer: each texture is upscaled once in the background and drawn sharper from then "
                         "on. HD texture packs win over it. Takes effect the next time the game starts.");
     if (!s.ai_upscale) return;

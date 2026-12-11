@@ -108,7 +108,7 @@ void upscale_batch(const std::vector<Job> &batch, int factor) {
     LOG("upscale: %d of %zu texture%s at %dx in %.1f s", done, batch.size(), batch.size() == 1 ? "" : "s", factor, s);
     std::lock_guard lk(lock);
     if (!ok && done == 0 && ++failures >= 2) {
-        LOG("upscale: Real-ESRGAN keeps failing; AI upscaling is off until the game restarts");
+        LOG("upscale: Real-ESRGAN keeps failing; upscaling is off until the game restarts");
         enabled = false;
     } else if (done) {
         failures = 0;
@@ -159,13 +159,13 @@ void configure(bool on, int factor) {
     want_factor = factor >= 4 ? 4 : 2;
     if (!on) return void(enabled = false);
     if (tool().empty()) {
-        LOG("upscale: AI upscaling is on but Real-ESRGAN isn't installed (Graphics settings in the launcher)");
+        LOG("upscale: Real-ESRGAN upscaling is on but Real-ESRGAN isn't installed (Graphics settings in the launcher)");
         return void(enabled = false);
     }
     std::error_code ec;
     fs::create_directories(cache_folder(), ec);
     enabled = true;
-    LOG("upscale: AI upscaling at %dx with %s", want_factor, tool().string().c_str());
+    LOG("upscale: Real-ESRGAN upscaling at %dx with %s", want_factor, tool().string().c_str());
 }
 
 bool on() { return enabled; }
