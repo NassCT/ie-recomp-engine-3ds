@@ -81,6 +81,37 @@ struct FrameDump {
     }
 } frame_dump;
 
+// YW2_FRAME_HASHES=<file>[:every]: writes "<screen> <frame> <hash>" for every `every`th frame of
+// each screen (default 300), a 64-bit FNV-1a of its pixels: checkpoints to compare runs against
+// after a change (regression checks)
+struct FrameHashes {
+    std::FILE *out = nullptr;
+    int every = 300;
+    int count[2] = {0, 0};
+
+    FrameHashes() {
+        const char *env = std::getenv("YW2_FRAME_HASHES");
+        if (!env || !*env) return;
+        std::string path = env;
+        if (auto colon = path.rfind(':'); colon != std::string::npos && colon > 1) {
+            every = std::max(1, std::atoi(path.c_str() + colon + 1));
+            path.resize(colon);
+        }
+        out = std::fopen(path.c_str(), "w");
+        if (!out) LOG("frame hashes: can't write %s", path.c_str());
+    }
+
+    void frame(int screen, const uint8_t *rgba, int width, int height) {
+        if (!out) return;
+        int n = count[screen]++;
+        if (n % every) return;
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (size_t i = 0, size = size_t(width) * size_t(height) * 4; i < size; i++) h = (h ^ rgba[i]) * 0x100000001b3ull;
+        std::fprintf(out, "%s %d %016llx\n", screen ? "bottom" : "top", n, (unsigned long long)h);
+        std::fflush(out);
+    }
+} frame_hashes;
+
 // YW2_CAPTURE_TITLE=<file.png> (headless): finds the game's title screen and saves it, for the
 // launcher's cards. The games open with logos (plain) and then their opening movie (colourful),
 // which a press skips to the title screen. So: wait until the screen has been colourful for a
@@ -634,6 +665,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
         if (trace_from >= 0 && top_frames == trace_from + 12) log_cfg::gpu = false;
     }
     frame_dump.frame(screen, rgba, width, height);
+    frame_hashes.frame(screen, rgba, width, height);
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
