@@ -3,8 +3,14 @@
 #include "service.h"
 
 #include "log.h"
+#include "memory.h"
+#include "platform.h"
 
 #include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 namespace hle {
 namespace {
@@ -29,7 +35,55 @@ struct Apt : Service {
     Parameter parameter;
     uint32_t cpu_time_limit = 0;
 
+    std::shared_ptr<kernel::SharedMemory> shared_font;
+
     Apt() : Service("APT") {}
+
+    // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder,
+    // a dump of the console's own or a stand-in. Its pointers are absolute, so they are moved to
+    // where the block goes (as ctrnative and Zakuro do it, both MIT)
+    bool load_shared_font() {
+        constexpr uint32_t ADDRESS = 0x18000000; // where the console's linear mapping shows it
+        std::ifstream in(platform::data_dir() / "sysdata" / "shared_font.bin", std::ios::binary);
+        std::vector<uint8_t> font{std::istreambuf_iterator<char>(in), {}};
+        if (font.size() <= 0x84 || (std::memcmp(&font[0x80], "CFNU", 4) && std::memcmp(&font[0x80], "CFNT", 4))) {
+            LOG("APT: no shared font (sysdata/shared_font.bin in the data folder)");
+            return false;
+        }
+        auto get = [&](uint32_t at) { uint32_t v = 0; if (at + 4 <= font.size()) std::memcpy(&v, &font[at], 4); return v; };
+        auto put = [&](uint32_t at, uint32_t v) { if (at + 4 <= font.size()) std::memcpy(&font[at], &v, 4); };
+        put(0, 2); // loaded
+        uint16_t header_size = 0;
+        std::memcpy(&header_size, &font[0x86], 2);
+        uint32_t finf = 0, tglp = 0;
+        for (uint32_t at = 0x80 + header_size, n = 0; n < std::min(get(0x90), 16u) && at + 8 <= font.size(); ++n) {
+            if (!std::memcmp(&font[at], "FINF", 4) && !finf) finf = at;
+            if (!std::memcmp(&font[at], "TGLP", 4) && !tglp) tglp = at;
+            if (!get(at + 4) || (finf && tglp)) break;
+            at += get(at + 4);
+        }
+        if (finf && tglp) {
+            const uint32_t delta = ADDRESS - (get(finf + 16) - (tglp + 8));
+            auto moved = [&](uint32_t at) { put(at, get(at) + delta); return get(at); };
+            for (uint32_t f : {16u, 20u, 24u}) moved(finf + f);
+            moved(tglp + 28);
+            for (auto [first, link] : {std::pair{finf + 20, 4u}, std::pair{finf + 24, 8u}}) {
+                uint32_t body = get(first);
+                for (int i = 0; i < 256 && body - ADDRESS + link + 4 <= font.size() && get(body - ADDRESS + link); ++i)
+                    body = moved(body - ADDRESS + link);
+            }
+        }
+        const uint32_t size = uint32_t(mem::page_up(font.size()));
+        mem::commit(ADDRESS, size);
+        std::memcpy(mem::ptr(ADDRESS), font.data(), font.size());
+        shared_font = std::make_shared<kernel::SharedMemory>();
+        shared_font->address = ADDRESS;
+        shared_font->size = size;
+        shared_font->mapped = true;
+        shared_font->name = "shared font";
+        LOG("APT: shared font, %zu KiB at %08x", font.size() / 1024, ADDRESS);
+        return true;
+    }
 
     void send_parameter(Parameter p) {
         parameter = p;
@@ -106,6 +160,25 @@ struct Apt : Service {
         case 0x0050: { // GetAppCpuTimeLimit
             auto r = req.reply(2, 0);
             r.push(cpu_time_limit);
+            break;
+        }
+        case 0x0044: { // GetSharedFont -> address, block
+            if (!shared_font && !load_shared_font()) {
+                req.reply(1, 0, 0xFFFFFFFF);
+                break;
+            }
+            auto r = req.reply(2, 2);
+            r.push(shared_font->address);
+            r.push_handles({kernel::add_handle(shared_font)});
+            break;
+        }
+        case 0x0051: { // GetStartupArgument(size, type) -> exists, argument: started from the HOME Menu, none
+            uint32_t size = std::min<uint32_t>(req.arg(0), 0x1000);
+            static const uint8_t zeros[0x1000] = {};
+            auto r = req.reply(2, 2);
+            r.push(0);
+            req.push_static_buffer(r, 0, zeros, size);
+            LOG_IPC("APT GetStartupArgument (type %u, %u bytes)", req.arg(1), size);
             break;
         }
         case 0x0055: // SetScreenCapPostPermission(permission)
