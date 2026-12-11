@@ -481,8 +481,10 @@ extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
         t->last_svc_addr = addr;
         t->last_svc_lr = ctx->r[14];
     }
+    if (kernel::fixed_clock()) kernel::k().virtual_ticks += kernel::SVC_COST;
     uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
     ctx->r[0] = r;
     LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
+    if (kernel::fixed_clock()) kernel::run_due_timers();
     kernel::maybe_preempt(lk);
 }

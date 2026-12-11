@@ -37,8 +37,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 - **Jeu scripté sans fenêtre** : `YW2_CONTROL` marche aussi sans fenêtre (captures des deux écrans). Les durées peuvent se compter en images dessinées par le jeu (`3g`) ; `until` attend qu'un écran ait une empreinte donnée, `mark` note les empreintes des deux écrans. `tools/ie3_play.py` joue un script avec une sauvegarde neuve et vérifie les empreintes attendues ; premier script : `config/ie3_eur/scripts/name_entry.txt` (Nouvelle partie, nom « Mark », Valider).
 
+- **Horloge fixe pour les tests** (`YW2_FIXED_CLOCK=1`) : l'horloge du système est celle du jeu. Elle avance de 1 µs à chaque SVC et de 40 cycles à chaque tour de boucle du code du jeu ; les minuteries (VBlank, HID, DSP, attentes du jeu) se déclenchent là où en est le thread qui tourne ; quand tous les threads attendent, elle saute à la minuterie suivante. Trois essais lancés en même temps sur une machine chargée donnent les mêmes empreintes d'images, à l'octet près, et l'ouverture complète (écran titre à l'image 6848).
+
 ### Corrigé
 - **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Un appui dure maintenant au moins trois images du jeu, et un relâchement deux (0,4 s au plus) : 62 appuis d'une seule image ont tous tapé leur lettre.
+- **Ouverture coupée ou sautée** sur une machine chargée : le jeu décode lui-même la vidéo et l'abandonne quand il prend du retard sur l'heure réelle, comme le ferait une console trop lente. Ce n'est pas un bug du moteur ; les essais automatiques utilisent l'horloge fixe.
 
 ### Modifié
 - Le texte de l'agrandissement des textures nomme Real-ESRGAN.

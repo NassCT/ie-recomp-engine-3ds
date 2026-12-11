@@ -118,6 +118,7 @@ python3 tools/check_package.py --git                     # no game data tracked
 | `YW2_FRAME_HASHES=file[:n]` | writes `<top\|bottom> <frame> <hash>` every n frames (default 300): a 64-bit FNV-1a of the screen |
 | `YW2_PRESS=a@600,touch:160:118@900` | presses buttons or touches the bottom screen at given frames |
 | `YW2_CONTROL=dir` | plays the commands appended to `dir/cmd`, one a line (see below); works with no window |
+| `YW2_FIXED_CLOCK=1` | the game's own clock, for tests: a run gives the same frames whatever the machine's load (see below) |
 | `YW2_DUMP_AUDIO=file.wav` | writes everything the DSP plays to a WAV file (stereo, 16-bit, 32728 Hz) |
 | `XDG_DATA_HOME` | the data folder (`<dir>/yw2-recomp`: saves, `sysdata`) |
 
@@ -132,6 +133,24 @@ python3 tools/check_hashes.py config/ie3_eur/checkpoints.json build/hashes.txt
 ```
 
 Use a fresh data folder for these runs, never a real save. Checkpoints hold only hashes, never pictures of the game.
+
+### Fixed clock
+
+By default the system clock is real time. On a slow or busy machine the game falls behind it, and its flow changes:
+the opening movie (decoded by the game's own code) plays in full, is cut short or is skipped. With
+`YW2_FIXED_CLOCK=1` the clock is the game's:
+- it moves on by 1 µs at each SVC and by 40 CPU ticks at each loop turn of the game's code (every backward branch
+  calls `recomp_preempt`);
+- the timers (VBlank, HID, DSP frames, the game's waits) fire where the running thread is: at its SVCs and loop
+  turns;
+- when every thread waits, the clock jumps to the next timer;
+- rendering takes no time on it, and the GPU keeps the CPU (as with `YW2_GPU_HOLD_CPU`), so the threads run in the
+  same order every time.
+
+Three runs at once on a busy machine gave the same frame hashes, bit for bit, and the full opening (title screen at
+frame 6848). The game never falls behind, so a run takes as long as the machine needs: about 2 minutes headless on a
+busy machine for the 1 min 54 s of game time to the title screen. The sound written by `YW2_DUMP_AUDIO` follows the same
+clock.
 
 ### Scripted play
 
@@ -190,7 +209,9 @@ What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a bus
 - before the frame clock waited for the game, the music skipped 1920 samples every few seconds; with it, 42
   seconds of title music play without a skip;
 - with a loaded machine the game's flow changes: the opening may play in full, be cut short, or be skipped
-  straight to the title screen. The frame-hash checkpoints still pass.
+  straight to the title screen. The frame-hash checkpoints still pass. The cause: the game decodes the movie
+  itself and gives up on it when it falls behind real time, as a slow console would. `YW2_FIXED_CLOCK` makes
+  test runs independent of it.
 
 ## CI
 

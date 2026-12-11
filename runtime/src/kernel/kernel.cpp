@@ -46,6 +46,8 @@ void switch_to(Thread *next) {
     if (next) {
         next->state = ThreadState::Running;
         next->cv.notify_one();
+    } else if (fixed_clock()) {
+        k().timer_cv.notify_one(); // every thread waits: the clock may move on
     }
 }
 
@@ -60,6 +62,11 @@ void rotate_to_back(Thread *t) {
     if (it != ts.end()) std::rotate(it, it + 1, ts.end());
 }
 
+// the earliest timer, for recomp_preempt to check without the lock (fixed clock)
+void note_next_due() {
+    k().next_due.store(k().timers.empty() ? UINT64_MAX : k().timers.begin()->first, std::memory_order_relaxed);
+}
+
 void timer_loop() {
     std::unique_lock lk(k().lock);
     for (;;) {
@@ -69,6 +76,18 @@ void timer_loop() {
             continue;
         }
         uint64_t now = ticks(), due = timers.begin()->first;
+        if (fixed_clock()) {
+            // The clock jumps to the next timer when every thread waits. While a thread runs, the
+            // timers fire where it is (run_due_timers, from its SVCs and loops), so they come at
+            // the same point of the game's code every time; host work (the renderer) takes no time.
+            if (k().current || k().released) {
+                k().timer_cv.wait(lk);
+                continue;
+            }
+            if (due > now) k().virtual_ticks = due;
+            run_due_timers();
+            continue;
+        }
         if (due > now) {
             auto wait = std::chrono::nanoseconds(std::min<uint64_t>(ticks_to_ns(due - now), 1000000000ull));
             k().timer_cv.wait_for(lk, wait);
@@ -98,7 +117,27 @@ Kernel &k() {
     return kernel;
 }
 
+void run_due_timers() {
+    auto &timers = k().timers;
+    while (!timers.empty() && timers.begin()->first <= ticks()) {
+        auto fn = std::move(timers.begin()->second);
+        timers.erase(timers.begin());
+        note_next_due();
+        fn();
+    }
+    note_next_due();
+}
+
+bool fixed_clock() {
+    static const bool fixed = [] {
+        const char *env = std::getenv("YW2_FIXED_CLOCK");
+        return env && *env && *env != '0';
+    }();
+    return fixed;
+}
+
 uint64_t ticks() {
+    if (fixed_clock()) return k().virtual_ticks.load();
     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_time);
     return ns_to_ticks(uint64_t(ns.count()));
 }
@@ -201,10 +240,12 @@ void release_cpu() {
     if (!cur) return;
     cur->state = ThreadState::Waiting; // on no wait object: only reacquire_cpu makes it ready
     cur->wait_id = k().next_wait_id++; // so the timeout of an earlier wait that ended early can't wake it
+    k().released++;
     switch_to(pick_next());
 }
 
 void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
+    k().released--;
     t->state = ThreadState::Ready;
     if (!k().current) switch_to(pick_next());
     else if (t->priority < k().current->priority) preempt_pending = 1;
@@ -237,6 +278,7 @@ void yield(std::unique_lock<std::mutex> &lk) {
 void schedule_timer(uint64_t ns, std::function<void()> fn) {
     uint64_t due = ticks() + ns_to_ticks(ns);
     k().timers.emplace(due, std::move(fn));
+    note_next_due();
     k().timer_cv.notify_one();
 }
 
@@ -254,8 +296,10 @@ void schedule_periodic(uint64_t ns, std::function<void()> fn) {
         uint64_t now = ticks();
         if (now > p->due + 8 * p->period) p->due = now + p->period;
         k().timers.emplace(p->due, *tick);
+        note_next_due();
     };
     k().timers.emplace(p->due, *tick);
+    note_next_due();
     k().timer_cv.notify_one();
 }
 
@@ -402,10 +446,22 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
     fn(ctx);
 }
 
-volatile uint32_t *recomp_preempt_flag = &kernel::preempt_pending;
+// With the fixed clock, every backward branch of guest code calls recomp_preempt: guest code that
+// runs on moves the clock by LOOP_COST per loop turn, and fires the timers that come due
+static volatile uint32_t always = 1;
+volatile uint32_t *recomp_preempt_flag = kernel::fixed_clock() ? &always : &kernel::preempt_pending;
 
 // a loop in guest code saw a higher-priority thread ready: hand it the CPU, as an SVC would
 void recomp_preempt(Ctx *) {
+    if (kernel::fixed_clock()) {
+        auto &k = kernel::k();
+        uint64_t now = k.virtual_ticks.fetch_add(kernel::LOOP_COST, std::memory_order_relaxed) + kernel::LOOP_COST;
+        if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::preempt_pending) return;
+        std::unique_lock lk(k.lock);
+        kernel::run_due_timers();
+        kernel::maybe_preempt(lk);
+        return;
+    }
     std::unique_lock lk(kernel::k().lock);
     kernel::maybe_preempt(lk);
 }

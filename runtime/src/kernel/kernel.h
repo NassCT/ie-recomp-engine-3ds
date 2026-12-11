@@ -12,6 +12,7 @@
 #include "loader.h"
 #include "recomp.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -58,6 +59,17 @@ constexpr uint64_t ticks_to_ns(uint64_t t) {
     return s * 1000000000ull + (t % TICKS_PER_SECOND) * 1000000000ull / TICKS_PER_SECOND;
 }
 uint64_t ticks();
+
+// YW2_FIXED_CLOCK=1 (tests): the system clock is the game's own. It moves on by SVC_COST at each
+// SVC and LOOP_COST at each loop turn of guest code, and jumps to the next timer once every thread
+// waits. A run then no longer depends on the speed or the load of the machine: the game sees a
+// console that never falls behind, and the same inputs give the same frames.
+bool fixed_clock();
+// fires the timers that are due (kernel lock held); with the fixed clock, the running thread calls
+// it at its SVCs and loop turns
+void run_due_timers();
+constexpr uint64_t SVC_COST = TICKS_PER_SECOND / 1000000; // 1 us
+constexpr uint64_t LOOP_COST = 40;                          // a turn of a loop in guest code, in CPU ticks
 
 struct Thread;
 
@@ -203,6 +215,9 @@ struct Kernel {
     std::multimap<uint64_t, std::function<void()>> timers;
     std::condition_variable timer_cv;
     std::thread timer_thread;
+    int released = 0;                  // threads that gave up the CPU for host work (release_cpu)
+    std::atomic<uint64_t> virtual_ticks{0}; // the fixed clock
+    std::atomic<uint64_t> next_due{UINT64_MAX}; // the earliest timer (fixed clock)
 };
 
 Kernel &k();

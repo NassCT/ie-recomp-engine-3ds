@@ -195,8 +195,9 @@ struct Gsp : Service {
             break;
         case 0x01: // ProcessCommandList(address, size, flags)
             if (command_lists++ == 0) LOG("gsp: first GPU command list (%08x, %#x bytes)", c[1], c[2]);
-            if (static const bool hold = std::getenv("YW2_GPU_HOLD_CPU") != nullptr; hold) {
-                // old behavior: this thread stays current while the GPU works
+            if (static const bool hold = std::getenv("YW2_GPU_HOLD_CPU") != nullptr || kernel::fixed_clock(); hold) {
+                // old behavior: this thread stays current while the GPU works (and with the fixed
+                // clock, so that the game's threads run in the same order every time)
                 lk.unlock();
                 pica::run_command_list(c[1], c[2]);
                 lk.lock();

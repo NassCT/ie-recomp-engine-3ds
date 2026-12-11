@@ -50,20 +50,19 @@ struct Dsp : Service {
     // answered for MAX_WAIT (loading, or not using the DSP yet) gets its frames anyway until it
     // answers again.
     static constexpr uint64_t MAX_OWED = 8 * FRAME_NS, MAX_WAIT = 20 * FRAME_NS;
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point last_pump{}, wait_start{}, stats_start{};
+    // times in ns of the kernel clock (real time, or the fixed clock of tests)
+    uint64_t last_pump = 0, wait_start = 0, stats_start = 0;
     uint64_t owed_ns = 0;
     bool waiting = false, free_running = false;
     struct {
         int frames = 0, waits = 0, unanswered = 0;
     } stats; // for RECOMP_TRACE=dsp
 
-    static uint64_t ns_between(Clock::time_point a, Clock::time_point b) {
-        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
-    }
+    static uint64_t ns_between(uint64_t a, uint64_t b) { return b > a ? b - a : 0; }
+    static uint64_t clock_ns() { return kernel::ticks_to_ns(kernel::ticks()); }
 
     void pump() {
-        auto now = Clock::now();
+        uint64_t now = clock_ns();
         uint64_t elapsed = ns_between(last_pump, now);
         last_pump = now;
         if (!running) {
@@ -97,7 +96,7 @@ struct Dsp : Service {
     void start_clock() {
         if (clock_started) return;
         clock_started = true;
-        last_pump = stats_start = Clock::now();
+        last_pump = stats_start = clock_ns();
         kernel::schedule_periodic(FRAME_NS / 8, [this] { pump(); });
     }
 
