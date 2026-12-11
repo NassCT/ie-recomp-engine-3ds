@@ -11,6 +11,9 @@
 // clockwork program
 extern "C" const RecompEntry *const clockwork_linked_functions;
 extern "C" const size_t *const clockwork_linked_function_count;
+// its CRO modules' recompiled code (null when it has none, or in the clockwork program)
+extern "C" const RecompModule *const clockwork_linked_cro_modules;
+extern "C" const size_t *const clockwork_linked_cro_module_count;
 
 namespace game_code {
 
@@ -18,6 +21,9 @@ namespace game_code {
 // module is loaded)
 const RecompEntry *functions();
 size_t function_count();
+// the recompiled code of the game's CRO modules
+const RecompModule *cro_modules();
+size_t cro_module_count();
 
 // whether this executable has a game's code in it
 bool linked();

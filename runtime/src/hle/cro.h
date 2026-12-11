@@ -1,0 +1,26 @@
+#pragma once
+// CRO modules: the 3DS's dynamic code modules, loaded by ldr:ro (hle/ldr_ro.cpp).
+//
+// Copyright (c) 2026 NassCT. The loading, rebasing and linking logic is ported from Zakuro
+// (fearkov, MIT; zakuro-core/src/cro), see THIRD_PARTY.md.
+//
+// A module's code was recompiled ahead of time as position-independent C (tools/recomp,
+// cro_lookup.c); loading one points that code at the address it runs from.
+
+#include "recomp.h"
+
+#include <cstdint>
+#include <string>
+
+namespace cro {
+
+// the recompiled function at guest address `addr` in a loaded module, or null
+RecompFn lookup(uint32_t addr);
+
+// ldr:ro's work; all return a result code (0 for success). Call with the kernel lock held.
+uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address);
+uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,
+              uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size);
+uint32_t unload(uint32_t address);
+
+} // namespace cro

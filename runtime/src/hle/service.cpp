@@ -25,6 +25,7 @@ void register_uds();
 void register_frd();
 void register_offline();
 void register_soc();
+void register_ldr_ro();
 
 namespace {
 // a service the game asked for that has no implementation yet
@@ -57,6 +58,7 @@ void register_all() {
     register_frd();
     register_offline();
     register_soc();
+    register_ldr_ro();
 }
 } // namespace
 

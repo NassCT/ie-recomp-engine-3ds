@@ -1,0 +1,518 @@
+// CRO modules: loading, rebasing and linking, as ldr:ro does it.
+//
+// Copyright (c) 2026 NassCT. Ported from Zakuro (fearkov, MIT; zakuro-core/src/cro/mod.rs and
+// services/ldr_ro.rs), see THIRD_PARTY.md.
+#include "cro.h"
+
+#include "game_code.h"
+#include "log.h"
+#include "memory.h"
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <shared_mutex>
+#include <vector>
+
+namespace cro {
+namespace {
+
+// header fields
+constexpr uint32_t MAGIC = 0x080, NAME_OFFSET = 0x084, NEXT_CRO = 0x088, PREVIOUS_CRO = 0x08C, FIXED_SIZE = 0x098,
+                   ON_UNRESOLVED = 0x0AC, CODE_OFFSET = 0x0B0, CODE_SIZE = 0x0B4, MODULE_NAME = 0x0C0,
+                   SEGMENT_TABLE = 0x0C8, SEGMENT_NUM = 0x0CC, EXPORT_NAMED = 0x0D0, EXPORT_NAMED_NUM = 0x0D4,
+                   EXPORT_INDEXED = 0x0D8, EXPORT_INDEXED_NUM = 0x0DC, IMPORT_MODULE = 0x0F0,
+                   IMPORT_MODULE_NUM = 0x0F4, EXTERNAL_RELOCATION = 0x0F8, EXTERNAL_RELOCATION_NUM = 0x0FC,
+                   IMPORT_NAMED = 0x100, IMPORT_NAMED_NUM = 0x104, IMPORT_INDEXED = 0x108,
+                   IMPORT_ANONYMOUS = 0x110, STATIC_ANONYMOUS = 0x120, INTERNAL_RELOCATION = 0x128,
+                   INTERNAL_RELOCATION_NUM = 0x12C, STATIC_RELOCATION = 0x130, HEADER_SIZE = 0x138;
+// the header's (offset, size) pairs from the code on hold file offsets that become addresses
+constexpr uint32_t FIRST_REBASED = CODE_OFFSET, LAST_REBASED = STATIC_RELOCATION;
+
+constexpr uint32_t SEGMENT_ENTRY = 12, RELOCATION_ENTRY = 12, IMPORT_MODULE_ENTRY = 20;
+enum SegmentKind : uint32_t { CODE = 0, RODATA = 1, DATA = 2, BSS = 3 };
+
+constexpr uint32_t RESULT_NOT_LOADED = 0xD9012402; // the buffer isn't a valid CRO
+
+uint32_t r32(uint32_t a) { return mem::read32(a); }
+void w32(uint32_t a, uint32_t v) { mem::write32(a, v); }
+uint8_t r8(uint32_t a) { return *mem::ptr(a); }
+void w8(uint32_t a, uint8_t v) { *mem::ptr(a) = v; }
+uint32_t field(uint32_t base, uint32_t f) { return r32(base + f); }
+void set_field(uint32_t base, uint32_t f, uint32_t v) { w32(base + f, v); }
+
+std::string read_string(uint32_t a) {
+    if (!a || !mem::is_committed(a)) return {};
+    std::string s;
+    for (uint32_t i = 0; i < 512; i++) {
+        char c = char(r8(a + i));
+        if (!c) break;
+        s += c;
+    }
+    return s;
+}
+
+struct Segment {
+    uint32_t offset, size, kind;
+};
+
+bool segment(uint32_t base, uint32_t index, Segment *out) {
+    if (index >= field(base, SEGMENT_NUM)) return false;
+    uint32_t e = field(base, SEGMENT_TABLE) + index * SEGMENT_ENTRY;
+    *out = {r32(e), r32(e + 4), r32(e + 8)};
+    return true;
+}
+
+void set_segment(uint32_t base, uint32_t index, const Segment &s) {
+    uint32_t e = field(base, SEGMENT_TABLE) + index * SEGMENT_ENTRY;
+    w32(e, s.offset), w32(e + 4, s.size), w32(e + 8, s.kind);
+}
+
+// a segment tag (segment index in the low 4 bits, offset in the rest) to an address; 0 if invalid
+uint32_t tag_address(uint32_t base, uint32_t tag) {
+    Segment s;
+    if (!segment(base, tag & 0xF, &s) || (tag >> 4) >= s.size) return 0;
+    return s.offset + (tag >> 4);
+}
+
+// relocation types: 2 and 10 store an address, 3 an address relative to the word itself
+void apply_relocation(uint32_t target, uint8_t kind, uint32_t addend, uint32_t symbol, uint32_t target_final) {
+    if (!mem::is_committed(target)) {
+        LOG("cro: relocation targets unmapped %08x", target);
+        return;
+    }
+    switch (kind) {
+    case 0: break;
+    case 2:
+    case 10: w32(target, symbol + addend); break;
+    case 3: w32(target, symbol + addend - target_final); break;
+    default: LOG("cro: relocation type %u is not implemented", kind);
+    }
+}
+
+// a batch of external relocations (one imported symbol's uses), all pointed at `symbol`
+void apply_batch(uint32_t base, uint32_t batch, uint32_t symbol, bool resolved) {
+    for (uint32_t a = batch;; a += RELOCATION_ENTRY) {
+        uint32_t target = tag_address(base, r32(a));
+        if (target) apply_relocation(target, r8(a + 4), r32(a + 8), symbol, target);
+        if (r8(a + 5)) break;
+        if (a > batch + RELOCATION_ENTRY * 0x1000) {
+            LOG("cro: relocation batch at %08x has no end", batch);
+            break;
+        }
+    }
+    w8(batch + 6, resolved); // the first entry says whether the batch is resolved
+}
+bool batch_resolved(uint32_t batch) { return r8(batch + 6) != 0; }
+
+uint32_t unresolved_symbol(uint32_t base) { return tag_address(base, field(base, ON_UNRESOLVED)); }
+
+struct Module {
+    std::string name;
+    uint32_t base = 0, size = 0;
+    std::map<std::string, uint32_t> exports;
+    std::vector<uint32_t> indexed_exports;
+    std::vector<uint32_t> segments;
+    bool auto_link = true;
+};
+
+// a module running from its own memory (a copy of the buffer the game loaded it into)
+struct Copy {
+    uint32_t buffer, committed, fixed;
+};
+
+struct Loader {
+    uint32_t crs = 0;
+    std::vector<Module> modules; // the static module first
+    std::map<uint32_t, Copy> copies;
+};
+Loader &loader() {
+    static Loader l;
+    return l;
+}
+
+// the recompiled code of the loaded modules, by where it runs (read without the kernel lock by
+// indirect calls, so it has its own)
+struct Running {
+    uint32_t start, end, base;
+    const RecompModule *code;
+};
+std::shared_mutex running_lock;
+std::vector<Running> running;
+
+void place_code(const std::string &name, uint32_t base, uint32_t size) {
+    const RecompModule *mods = game_code::cro_modules();
+    size_t n = game_code::cro_module_count();
+    const RecompModule *code = nullptr;
+    for (size_t i = 0; i < n; i++)
+        if (mods[i].name && name == mods[i].name) code = &mods[i];
+    if (!code) {
+        LOG("cro: no recompiled code for module %s; calls into it will stop", name.c_str());
+        return;
+    }
+    if (code->code_end > size) LOG("cro: module %s is smaller than the one recompiled", name.c_str());
+    std::unique_lock lk(running_lock);
+    *code->base = base;
+    running.push_back({base + code->code_start, base + code->code_end, base, code});
+    LOG("cro: %s at %08x (%zu recompiled functions)", name.c_str(), base, code->function_count);
+}
+
+void remove_code(uint32_t base) {
+    std::unique_lock lk(running_lock);
+    running.erase(std::remove_if(running.begin(), running.end(), [&](const Running &r) { return r.base == base; }),
+                  running.end());
+}
+
+// the lists the game walks: the static module's next field heads the auto-linked modules, its
+// previous field the others; a list's head keeps its tail in its previous field
+void link_in(uint32_t crs, uint32_t base, bool auto_link) {
+    uint32_t head_field = auto_link ? NEXT_CRO : PREVIOUS_CRO;
+    uint32_t head = field(crs, head_field);
+    if (!head) {
+        set_field(crs, head_field, base);
+        set_field(base, PREVIOUS_CRO, base);
+    } else {
+        uint32_t tail = field(head, PREVIOUS_CRO);
+        set_field(tail, NEXT_CRO, base);
+        set_field(base, PREVIOUS_CRO, tail);
+        set_field(head, PREVIOUS_CRO, base);
+    }
+    set_field(base, NEXT_CRO, 0);
+}
+
+void link_out(uint32_t crs, uint32_t base) {
+    uint32_t next = field(base, NEXT_CRO), previous = field(base, PREVIOUS_CRO);
+    if (!previous) return; // in no list
+    const uint32_t heads[] = {NEXT_CRO, PREVIOUS_CRO};
+    uint32_t head_field = 0;
+    for (uint32_t h : heads)
+        if (field(crs, h) == base) head_field = h;
+    if (head_field) {
+        if (next) set_field(next, PREVIOUS_CRO, previous);
+        set_field(crs, head_field, next);
+    } else if (next) {
+        set_field(previous, NEXT_CRO, next);
+        set_field(next, PREVIOUS_CRO, previous);
+    } else {
+        set_field(previous, NEXT_CRO, 0);
+        for (uint32_t h : heads) {
+            uint32_t head = field(crs, h);
+            if (head && field(head, PREVIOUS_CRO) == base) set_field(head, PREVIOUS_CRO, previous);
+        }
+    }
+    set_field(base, NEXT_CRO, 0);
+    set_field(base, PREVIOUS_CRO, 0);
+}
+
+// adds (or takes back) `base` to the words at `offsets` of each entry of a table
+void move_table(uint32_t base, uint32_t table_field, uint32_t entry_size, std::initializer_list<uint32_t> offsets,
+                bool forward) {
+    uint32_t table = field(base, table_field), count = field(base, table_field + 4);
+    if (!table) return;
+    for (uint32_t i = 0; i < count; i++)
+        for (uint32_t o : offsets) {
+            uint32_t a = table + i * entry_size + o, v = r32(a);
+            if (v) w32(a, forward ? v + base : v - base);
+        }
+}
+
+struct PointerTable {
+    uint32_t field, entry;
+    std::initializer_list<uint32_t> offsets;
+};
+const PointerTable POINTER_TABLES[] = {
+    {EXPORT_NAMED, 8, {0}},     {IMPORT_MODULE, IMPORT_MODULE_ENTRY, {0, 4, 12}}, {IMPORT_NAMED, 8, {0, 4}},
+    {IMPORT_INDEXED, 8, {4}},   {IMPORT_ANONYMOUS, 8, {4}},
+};
+
+void apply_internal_relocations(uint32_t base, uint32_t old_data) {
+    uint32_t table = field(base, INTERNAL_RELOCATION), count = field(base, INTERNAL_RELOCATION_NUM);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t e = table + i * RELOCATION_ENTRY, tag = r32(e);
+        Segment target, symbol;
+        if (!segment(base, tag & 0xF, &target) || (tag >> 4) >= target.size) continue;
+        if (!segment(base, r8(e + 5), &symbol)) continue;
+        uint32_t final_addr = target.offset + (tag >> 4);
+        // the data segment is still in the module's memory: the game copies it out afterwards
+        uint32_t at = target.kind == DATA ? old_data + (tag >> 4) : final_addr;
+        apply_relocation(at, r8(e + 4), r32(e + 8), symbol.offset, final_addr);
+    }
+}
+
+// turns the module's stored offsets into addresses and applies its internal relocations
+bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss, uint32_t bss_size,
+            bool is_static) {
+    if (std::memcmp(mem::ptr(base + MAGIC), "CRO0", 4) && std::memcmp(mem::ptr(base + MAGIC), "CRS0", 4)) return false;
+    if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name + base);
+    for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8)
+        if (uint32_t v = field(base, f)) set_field(base, f, v + base);
+
+    uint32_t old_data = 0;
+    for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n && !is_static; i++) {
+        Segment s{};
+        segment(base, i, &s);
+        if (s.kind == DATA && s.size) {
+            if (s.size > data_size) {
+                LOG("cro: data segment of %#x bytes, but %#x given", s.size, data_size);
+                return false;
+            }
+            old_data = s.offset + base;
+            s.offset = data;
+        } else if (s.kind == BSS && s.size) {
+            if (s.size > bss_size) {
+                LOG("cro: BSS of %#x bytes, but %#x given", s.size, bss_size);
+                return false;
+            }
+            s.offset = bss;
+        } else if (s.offset) {
+            s.offset += base;
+            if (s.offset > base + size) return false;
+        }
+        set_segment(base, i, s);
+    }
+    for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, true);
+    apply_internal_relocations(base, old_data);
+    return true;
+}
+
+// a fresh module's imports all point at its own handler for missing symbols
+void reset_imports(uint32_t base) {
+    uint32_t unresolved = unresolved_symbol(base);
+    uint32_t table = field(base, EXTERNAL_RELOCATION), count = field(base, EXTERNAL_RELOCATION_NUM);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t e = table + i * RELOCATION_ENTRY;
+        if (unresolved)
+            if (uint32_t target = tag_address(base, r32(e))) apply_relocation(target, r8(e + 4), r32(e + 8), unresolved, target);
+        w8(e + 6, 0);
+    }
+}
+
+// drops the tables the fix level says aren't needed any more; returns the size left
+uint32_t fix(uint32_t base, uint32_t size, uint32_t level) {
+    static const uint32_t ENTRY_SIZES[15] = {1, SEGMENT_ENTRY, 8, 4, 1, 8, IMPORT_MODULE_ENTRY, RELOCATION_ENTRY,
+                                             8, 8, 8, 1, 8, RELOCATION_ENTRY, RELOCATION_ENTRY};
+    static const uint32_t BARRIERS[4] = {HEADER_SIZE, STATIC_ANONYMOUS, IMPORT_MODULE, EXPORT_NAMED};
+    if (level == 0 || level > 3) return 0;
+    uint32_t barrier = BARRIERS[level];
+    uint32_t end = field(base, CODE_OFFSET) + field(base, CODE_SIZE);
+    uint32_t f = MODULE_NAME;
+    for (uint32_t entry : ENTRY_SIZES) {
+        uint32_t table = field(base, f), count = field(base, f + 4);
+        if (f < barrier) {
+            if (count) end = std::max(end, table + count * entry);
+        } else {
+            set_field(base, f + 4, 0);
+        }
+        f += 8;
+    }
+    uint32_t fixed = std::min(uint32_t(mem::page_up(end - base)), size);
+    for (uint32_t g = barrier; g <= STATIC_RELOCATION; g += 8) set_field(base, g, base + fixed);
+    set_field(base, FIXED_SIZE, fixed);
+    return fixed;
+}
+
+Module describe(uint32_t base, uint32_t size, bool auto_link) {
+    Module m;
+    m.base = base, m.size = size, m.auto_link = auto_link;
+    m.name = read_string(field(base, MODULE_NAME));
+    for (uint32_t i = 0, t = field(base, EXPORT_NAMED), n = field(base, EXPORT_NAMED_NUM); i < n; i++)
+        if (uint32_t a = tag_address(base, r32(t + i * 8 + 4))) m.exports[read_string(r32(t + i * 8))] = a;
+    for (uint32_t i = 0, t = field(base, EXPORT_INDEXED), n = field(base, EXPORT_INDEXED_NUM); i < n; i++)
+        m.indexed_exports.push_back(tag_address(base, r32(t + i * 4)));
+    for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n; i++) {
+        Segment s{};
+        segment(base, i, &s);
+        m.segments.push_back(s.offset);
+    }
+    return m;
+}
+
+// a symbol by name, in the auto-linked modules in load order (the static module first)
+uint32_t find_symbol(const std::string &name) {
+    for (const Module &m : loader().modules)
+        if (m.auto_link)
+            if (auto it = m.exports.find(name); it != m.exports.end()) return it->second;
+    return 0;
+}
+
+const Module *module_named(const std::string &name) {
+    for (const Module &m : loader().modules)
+        if (m.name == name) return &m;
+    return nullptr;
+}
+
+// links what `base` imports from `from` (by index and anonymously)
+void import_from(uint32_t base, uint32_t entry, const Module &from) {
+    uint32_t indexed = r32(entry + 4), indexed_n = r32(entry + 8);
+    uint32_t anonymous = r32(entry + 12), anonymous_n = r32(entry + 16);
+    for (uint32_t j = 0; j < indexed_n; j++) {
+        uint32_t e = indexed + j * 8, index = r32(e), batch = r32(e + 4);
+        if (!batch || batch_resolved(batch) || index >= from.indexed_exports.size()) continue;
+        apply_batch(base, batch, from.indexed_exports[index], true);
+    }
+    for (uint32_t j = 0; j < anonymous_n; j++) {
+        uint32_t e = anonymous + j * 8, tag = r32(e), batch = r32(e + 4);
+        if (!batch || batch_resolved(batch) || (tag & 0xF) >= from.segments.size()) continue;
+        apply_batch(base, batch, from.segments[tag & 0xF] + (tag >> 4), true);
+    }
+}
+
+// links a module's imports against what's loaded
+void link_imports(uint32_t base) {
+    for (uint32_t i = 0, t = field(base, IMPORT_NAMED), n = field(base, IMPORT_NAMED_NUM); i < n; i++) {
+        uint32_t e = t + i * 8, batch = r32(e + 4);
+        if (!batch || batch_resolved(batch)) continue;
+        std::string name = read_string(r32(e));
+        // as ldr:ro does: a module's __aeabi_atexit is the static module's nnroAeabiAtexit_, which
+        // runs its destructors when it unloads (Inazuma Eleven 3's loader thread outlives its module)
+        uint32_t found = name == "__aeabi_atexit" ? find_symbol("nnroAeabiAtexit_") : 0;
+        if (!found) found = find_symbol(name);
+        if (found) apply_batch(base, batch, found, true);
+    }
+    for (uint32_t i = 0, t = field(base, IMPORT_MODULE), n = field(base, IMPORT_MODULE_NUM); i < n; i++) {
+        uint32_t e = t + i * IMPORT_MODULE_ENTRY;
+        if (const Module *from = module_named(read_string(r32(e)))) import_from(base, e, *from);
+    }
+}
+
+// links the loaded modules' imports that the new one provides
+void link_exports(const Module &added) {
+    for (const Module &m : loader().modules) {
+        if (m.base == added.base) continue;
+        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
+            uint32_t e = t + i * 8, batch = r32(e + 4);
+            if (!batch || batch_resolved(batch)) continue;
+            std::string name = read_string(r32(e));
+            if (auto it = added.exports.find(name); it != added.exports.end()) apply_batch(m.base, batch, it->second, true);
+        }
+        for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
+            uint32_t e = t + i * IMPORT_MODULE_ENTRY;
+            if (read_string(r32(e)) == added.name) import_from(m.base, e, added);
+        }
+    }
+}
+
+// puts a module back as its file has it (offsets, not addresses), as ldr:ro hands it back
+void unrebase(uint32_t base) {
+    for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, false);
+    for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n; i++) {
+        Segment s{};
+        segment(base, i, &s);
+        s.offset = s.kind == BSS ? 0 : s.offset ? s.offset - base : 0;
+        set_segment(base, i, s);
+    }
+    if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name - base);
+    for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8)
+        if (uint32_t v = field(base, f)) set_field(base, f, v - base);
+    set_field(base, FIXED_SIZE, 0);
+}
+
+// gives a module its own memory at the address the game runs it from, a copy of its buffer.
+// ldr:ro takes the buffer's pages from the game while the module is loaded, so what the game
+// later writes to that memory (another module) must not reach this one
+uint32_t copy_in(uint32_t address, uint32_t buffer, uint32_t size) {
+    if (!address || address == buffer) return buffer;
+    uint32_t committed = uint32_t(mem::page_up(size));
+    mem::commit(address, committed);
+    std::memmove(mem::ptr(address), mem::ptr(buffer), size);
+    loader().copies[address] = {buffer, committed, size};
+    return address;
+}
+
+} // namespace
+
+RecompFn lookup(uint32_t addr) {
+    std::shared_lock lk(running_lock);
+    for (const Running &r : running) {
+        if (addr < r.start || addr >= r.end) continue;
+        uint32_t off = addr - r.base;
+        const RecompEntry *b = r.code->functions, *e = b + r.code->function_count;
+        auto it = std::lower_bound(b, e, off, [](const RecompEntry &x, uint32_t a) { return x.addr < a; });
+        return it != e && it->addr == off ? it->fn : nullptr;
+    }
+    return nullptr;
+}
+
+uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
+    uint32_t base = copy_in(address, buffer, size);
+    if (!rebase(base, size, 0, 0, 0, 0, true)) return RESULT_NOT_LOADED;
+    reset_imports(base);
+    set_field(base, NEXT_CRO, 0);
+    set_field(base, PREVIOUS_CRO, 0);
+    Loader &l = loader();
+    l.crs = base;
+    l.modules.clear();
+    l.modules.push_back(describe(base, size, true));
+    LOG("ldr:ro: static module at %08x exports %zu symbols", base, l.modules[0].exports.size());
+    return 0;
+}
+
+uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,
+              uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size) {
+    Loader &l = loader();
+    uint32_t base = copy_in(address, buffer, size);
+    if (!rebase(base, size, data, data_size, bss, bss_size, false)) {
+        LOG("ldr:ro: the buffer at %08x is not a CRO it can load", buffer);
+        return RESULT_NOT_LOADED;
+    }
+    reset_imports(base);
+    l.modules.push_back(describe(base, size, auto_link));
+    Module added = l.modules.back();
+    if (l.crs) link_in(l.crs, base, auto_link);
+    link_imports(base);
+    link_exports(added);
+    uint32_t fixed = fix(base, size, fix_level);
+    *fixed_size = fixed;
+    // the game copies the module's (relocated) data out of its buffer: on the console the buffer
+    // and the module are the same memory by now
+    if (auto it = l.copies.find(base); it != l.copies.end()) {
+        std::memmove(mem::ptr(it->second.buffer), mem::ptr(base), size);
+        uint32_t keep = uint32_t(mem::page_up(fixed ? fixed : size));
+        if (keep < it->second.committed) {
+            mem::decommit(base + keep, it->second.committed - keep);
+            it->second.committed = keep;
+        }
+        it->second.fixed = fixed ? fixed : size;
+    }
+    place_code(added.name, base, size);
+    LOG("ldr:ro: loaded %s at %08x (data %08x, bss %08x, fixed %#x)", added.name.c_str(), base, data, bss, fixed);
+    return 0;
+}
+
+uint32_t unload(uint32_t address) {
+    Loader &l = loader();
+    auto it = std::find_if(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == address; });
+    if (it == l.modules.end() || it == l.modules.begin()) return 0;
+    Module gone = *it;
+    l.modules.erase(it);
+    remove_code(address);
+    LOG("ldr:ro: unloaded %s", gone.name.c_str());
+    // what was linked against it goes back to its own handler for missing symbols
+    for (const Module &m : l.modules) {
+        if (!m.auto_link) continue;
+        uint32_t unresolved = unresolved_symbol(m.base);
+        auto reset = [&](uint32_t batch) {
+            if (batch && batch_resolved(batch)) apply_batch(m.base, batch, unresolved, false);
+        };
+        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++)
+            if (gone.exports.count(read_string(r32(t + i * 8)))) reset(r32(t + i * 8 + 4));
+        for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
+            uint32_t e = t + i * IMPORT_MODULE_ENTRY;
+            if (read_string(r32(e)) != gone.name) continue;
+            for (uint32_t j = 0; j < r32(e + 8); j++) reset(r32(r32(e + 4) + j * 8 + 4));
+            for (uint32_t j = 0; j < r32(e + 16); j++) reset(r32(r32(e + 12) + j * 8 + 4));
+        }
+    }
+    if (l.crs) link_out(l.crs, address);
+    unrebase(address);
+    // hands the module back to the game in its buffer, and lets its memory go
+    if (auto c = l.copies.find(address); c != l.copies.end()) {
+        std::memmove(mem::ptr(c->second.buffer), mem::ptr(address), std::min(c->second.fixed, c->second.committed));
+        mem::decommit(address, c->second.committed);
+        l.copies.erase(c);
+    }
+    return 0;
+}
+
+} // namespace cro

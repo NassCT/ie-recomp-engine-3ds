@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 /* bumped whenever ClockworkHost, ClockworkGame or recomp.h's contract changes */
-#define CLOCKWORK_MODULE_VERSION 1
+#define CLOCKWORK_MODULE_VERSION 2
 
 typedef struct ClockworkHost {
     uint32_t version;
@@ -24,12 +24,18 @@ typedef struct ClockworkHost {
     void (*unhandled)(Ctx *ctx, uint32_t addr, const char *what);
     void (*coproc)(Ctx *ctx, uint32_t addr, uint32_t raw);
     void (*trace_enter)(const Ctx *ctx, uint32_t addr);
+    volatile uint32_t *preempt_flag;
+    void (*preempt)(Ctx *ctx);
+    void (*task)(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t table);
 } ClockworkHost;
 
 typedef struct ClockworkGame {
     uint32_t version;
     const RecompEntry *functions;
     size_t function_count;
+    /* the game's CRO modules (none for most games) */
+    const RecompModule *cro_modules;
+    size_t cro_module_count;
 } ClockworkGame;
 
 /* the one symbol a module exports: takes the host and returns the game (NULL if the versions

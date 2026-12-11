@@ -46,6 +46,18 @@ typedef struct RecompEntry {
 extern const RecompEntry recomp_functions[];
 extern const size_t recomp_function_count;
 
+/* a CRO module's recompiled code (generated cro_lookup.c): its functions by offset in its file,
+   run from wherever the module loader put it (*base, set when it loads) */
+typedef struct RecompModule {
+    const char *name;
+    uint32_t *base;
+    const RecompEntry *functions;
+    size_t function_count;
+    uint32_t code_start, code_end; /* its code segment, as offsets in its file */
+} RecompModule;
+extern const RecompModule recomp_cro_modules[];
+extern const size_t recomp_cro_module_count;
+
 extern uint8_t *recomp_mem;
 
 /* runtime entry points used by generated code */
@@ -55,6 +67,17 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target);
 /* unsupported instruction reached (e.g. privileged ops); never returns */
 void recomp_unhandled(Ctx *ctx, uint32_t addr, const char *what);
 void recomp_coproc(Ctx *ctx, uint32_t addr, uint32_t raw);
+
+/* non-zero while a thread of higher priority than the running one is ready: loops check it and
+   hand the CPU over (recomp_preempt), so a game busy-waiting on another thread doesn't hang */
+extern volatile uint32_t *recomp_preempt_flag;
+void recomp_preempt(Ctx *ctx);
+#define RECOMP_PREEMPT(ctx) do { if (*recomp_preempt_flag) recomp_preempt(ctx); } while (0)
+
+/* Level-5's task system (tools/recomp/src/tasks.rs): `kind` is 1 run all, 2 yield, 3 exit,
+   4 yield keeping r0-r11; `current` and `table` the guest addresses of the running task's index
+   and of the saved stack pointers */
+void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t table);
 
 /* records each function entry in a per-thread ring buffer, printed on fatal errors;
    compiled out unless RECOMP_TRACE_CALLS is defined */

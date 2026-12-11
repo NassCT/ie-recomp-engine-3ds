@@ -1,5 +1,7 @@
 #include "kernel.h"
 
+#include "hle/cro.h"
+
 #include "game_code.h"
 #include "log.h"
 #include "memory.h"
@@ -24,7 +26,8 @@ RecompFn lookup(uint32_t addr) {
     const RecompEntry *begin = game_code::functions(), *end = begin + game_code::function_count();
     auto it = std::lower_bound(begin, end, addr,
                                [](const RecompEntry &e, uint32_t a) { return e.addr < a; });
-    return it != end && it->addr == addr ? it->fn : nullptr;
+    if (it != end && it->addr == addr) return it->fn;
+    return cro::lookup(addr); // in a CRO module
 }
 
 Thread *pick_next() {
@@ -34,8 +37,12 @@ Thread *pick_next() {
     return best;
 }
 
+// set while a ready thread outranks the running one (see recomp_preempt)
+volatile uint32_t preempt_pending = 0;
+
 void switch_to(Thread *next) {
     k().current = next;
+    preempt_pending = 0; // the best ready thread runs now
     if (next) {
         next->state = ThreadState::Running;
         next->cv.notify_one();
@@ -179,6 +186,7 @@ void make_ready(Thread *t) {
     t->arbiter = nullptr;
     t->arbiter_addr = 0;
     if (!k().current) switch_to(pick_next());
+    else if (t->priority < k().current->priority) preempt_pending = 1;
 }
 
 void block_current(std::unique_lock<std::mutex> &lk) {
@@ -199,6 +207,7 @@ void release_cpu() {
 void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
     t->state = ThreadState::Ready;
     if (!k().current) switch_to(pick_next());
+    else if (t->priority < k().current->priority) preempt_pending = 1;
     // otherwise the running thread hands over at its next SVC if `t` has priority
     wait_until_current(t, lk);
 }
@@ -391,6 +400,14 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
         fatal("jump to %08x, which was not recompiled (lr=%08x). Add it as a manual entry point.", target,
               ctx->r[14]);
     fn(ctx);
+}
+
+volatile uint32_t *recomp_preempt_flag = &kernel::preempt_pending;
+
+// a loop in guest code saw a higher-priority thread ready: hand it the CPU, as an SVC would
+void recomp_preempt(Ctx *) {
+    std::unique_lock lk(kernel::k().lock);
+    kernel::maybe_preempt(lk);
 }
 
 void recomp_unhandled(Ctx *ctx, uint32_t addr, const char *what) {
