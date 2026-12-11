@@ -265,6 +265,20 @@ impl<'a> Discoverer<'a> {
         self.trusted.push((addr, thumb));
     }
 
+    /// Queues entry points known from outside the code (bit 0 set for Thumb) as candidates: a
+    /// module's exports can be data (its control object), so each must look like code.
+    pub fn add_candidates(&mut self, seeds: &[u32]) {
+        for &v in seeds {
+            let (addr, thumb) = (v & !1, v & 1 != 0);
+            if !self.image.in_text(addr) || (!thumb && addr % 4 != 0) || self.analysis.functions.contains_key(&addr) {
+                continue;
+            }
+            if self.plausible_entry(addr, thumb, true) {
+                self.untrusted.push((addr, thumb));
+            }
+        }
+    }
+
     /// Functions reached from trusted entries (the entry point and its direct calls).
     pub fn trusted_count(&self) -> usize {
         self.trusted_count
@@ -529,7 +543,7 @@ impl<'a> Discoverer<'a> {
                         size: MemSize::Word,
                         addr: MemAddr::Abs(lit),
                         ..
-                    } => self.image.u32(lit).map(Value::Const),
+                    } => self.image.value(lit).map(Value::Const),
                     _ => None,
                 };
                 let is_call = matches!(flow(&insn), Flow::IndirectCall);
@@ -683,7 +697,7 @@ impl<'a> Discoverer<'a> {
                     rt,
                     addr: MemAddr::Abs(a),
                     ..
-                } if *rt == reg => Some(Value::Const(self.image.u32(*a)?)),
+                } if *rt == reg => Some(Value::Const(self.image.value(*a)?)),
                 Op::Multi {
                     load: true,
                     rn: SP,
@@ -1047,7 +1061,7 @@ impl<'a> Discoverer<'a> {
                 // each slot is a branch instruction, decoded as part of the function
                 targets.push(slot);
             } else {
-                let target = self.image.u32(slot)?;
+                let target = self.image.value(slot)?;
                 if target & 1 != 0 {
                     return None; // interworking into Thumb; not this idiom
                 }
@@ -1080,7 +1094,12 @@ pub fn discover(image: &Image) -> Discovery {
     loop {
         passes += 1;
         let mut d = Discoverer::new(image, &noreturn);
-        d.add_entry(image.text.addr, false);
+        if let Some(entry) = image.entry {
+            d.add_entry(entry, false);
+        }
+        d.run();
+        // exports: what other modules call, found by no call in this code
+        d.add_candidates(&image.seeds);
         d.run();
 
         // ARM candidates first: their evidence is stronger, and ARM code read as Thumb

@@ -15,8 +15,31 @@ const C: u8 = 4;
 const V: u8 = 8;
 const NZCV: u8 = N | Z | C | V;
 
+thread_local! {
+    /// While a CRO module is emitted: its function name prefix and the C variable holding the
+    /// address it was loaded at. Its code is position-independent: every address in it is an
+    /// offset in the module's file, added to that variable at run time.
+    static MODULE: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Emits the following code for a CRO module (prefix, base variable), or for the executable (None).
+pub fn set_module(module: Option<(String, String)>) {
+    MODULE.with(|m| *m.borrow_mut() = module);
+}
+
 pub fn fn_name(addr: u32) -> String {
-    format!("f_{addr:08x}")
+    MODULE.with(|m| match &*m.borrow() {
+        Some((prefix, _)) => format!("{prefix}f_{addr:08x}"),
+        None => format!("f_{addr:08x}"),
+    })
+}
+
+/// A guest address as a C expression: a constant, or in a module, an offset from where it loaded.
+pub fn addr_c(addr: u32) -> String {
+    MODULE.with(|m| match &*m.borrow() {
+        Some((_, base)) => format!("({base} + 0x{addr:08x}u)"),
+        None => format!("0x{addr:08x}u"),
+    })
 }
 
 fn label(addr: u32) -> String {
@@ -198,9 +221,12 @@ impl<'a> Emitter<'a> {
                 let resume = self.exit(f, site, Exit::Goto(ret));
                 format!("recomp_call_indirect(ctx, {v}); {resume}")
             }
+            // a loop: lets a higher-priority thread that became ready take over, as the console's
+            // kernel would (a game polling memory another thread writes waits for it there)
+            Exit::Goto(t) if f.insns.contains_key(&t) && t <= site => format!("RECOMP_PREEMPT(ctx); goto {};", label(t)),
             Exit::Goto(t) if f.insns.contains_key(&t) => format!("goto {};", label(t)),
             Exit::Goto(t) | Exit::TailCall(t) if self.is_function(t) => format!("{}(ctx); return;", fn_name(t)),
-            Exit::Goto(t) | Exit::TailCall(t) => format!("recomp_call_indirect(ctx, 0x{t:08x}u); return;"),
+            Exit::Goto(t) | Exit::TailCall(t) => format!("recomp_call_indirect(ctx, {}); return;", addr_c(t)),
             Exit::Indirect(v) => format!("recomp_call_indirect(ctx, {v}); return;"),
             Exit::Return => "return;".to_string(),
         }
@@ -263,7 +289,7 @@ impl<'a> Emitter<'a> {
 
         let mut out = String::new();
         writeln!(out, "void {}(Ctx *RECOMP_RESTRICT ctx) {{", fn_name(f.entry)).unwrap();
-        writeln!(out, "    RECOMP_ENTER(ctx, 0x{:08x}u);", f.entry).unwrap();
+        writeln!(out, "    RECOMP_ENTER(ctx, {});", addr_c(f.entry)).unwrap();
         // code absorbed from below the entry (e.g. a tail-called veneer) is emitted first
         // in address order, so start at the entry explicitly
         if insns.first().is_some_and(|i| i.addr != f.entry) {
@@ -346,8 +372,8 @@ impl<'a> Emitter<'a> {
             }
             writeln!(
                 o,
-                "default: recomp_unhandled(ctx, 0x{:08x}u, \"jump table index\");",
-                insn.addr
+                "default: recomp_unhandled(ctx, {}, \"jump table index\");",
+                addr_c(insn.addr)
             )
             .unwrap();
             writeln!(o, "}}").unwrap();
@@ -355,7 +381,7 @@ impl<'a> Emitter<'a> {
         }
         let rd = |r: Reg| -> String {
             if r == PC {
-                format!("0x{:08x}u", insn.pc_value())
+                addr_c(insn.pc_value())
             } else {
                 format!("ctx->r[{r}]")
             }
@@ -556,7 +582,7 @@ impl<'a> Emitter<'a> {
             Op::Mem { load, size, rt, addr, .. } => self.mem(f, insn, *load, *size, *rt, addr, &mut o),
             Op::Multi { load, rn, regs, mode, writeback, psr } => {
                 if *psr {
-                    writeln!(o, "recomp_unhandled(ctx, 0x{:08x}u, \"ldm/stm ^\");", insn.addr).unwrap();
+                    writeln!(o, "recomp_unhandled(ctx, {}, \"ldm/stm ^\");", addr_c(insn.addr)).unwrap();
                 } else {
                     self.multi(f, insn, *load, *rn, *regs, *mode, *writeback, &mut o);
                 }
@@ -586,13 +612,13 @@ impl<'a> Emitter<'a> {
             Op::Branch { target, link: true, exchange } => {
                 let ret = insn.addr + insn.size as u32;
                 let ret = if insn.thumb { ret | 1 } else { ret };
-                writeln!(o, "ctx->r[14] = 0x{ret:08x}u;").unwrap();
+                writeln!(o, "ctx->r[14] = {};", addr_c(ret)).unwrap();
                 let callee_thumb = insn.thumb ^ exchange;
                 if self.is_function(*target) {
                     writeln!(o, "{}(ctx);", fn_name(*target)).unwrap();
                 } else {
                     let t = target | callee_thumb as u32;
-                    writeln!(o, "recomp_call_indirect(ctx, 0x{t:08x}u);").unwrap();
+                    writeln!(o, "recomp_call_indirect(ctx, {});", addr_c(t)).unwrap();
                 }
                 // the helper already returned on the caller's behalf
                 if self.analysis.pops_caller.contains(target) {
@@ -605,7 +631,7 @@ impl<'a> Emitter<'a> {
                     if self.is_function(*target) {
                         writeln!(o, "{}(ctx);", fn_name(*target)).unwrap();
                     } else {
-                        writeln!(o, "recomp_call_indirect(ctx, 0x{target:08x}u);").unwrap();
+                        writeln!(o, "recomp_call_indirect(ctx, {});", addr_c(*target)).unwrap();
                     }
                     writeln!(o, "{}", self.exit(f, insn.addr, Exit::Goto(ret))).unwrap();
                 }
@@ -618,13 +644,13 @@ impl<'a> Emitter<'a> {
                     let ret = if insn.thumb { ret | 1 } else { ret };
                     match resolved {
                         Some(Resolved::Target(t)) if self.is_function(t & !1) => {
-                            writeln!(o, "ctx->r[14] = 0x{ret:08x}u;").unwrap();
+                            writeln!(o, "ctx->r[14] = {};", addr_c(ret)).unwrap();
                             writeln!(o, "{}(ctx);", fn_name(t & !1)).unwrap()
                         }
                         _ => {
                             // read the target before LR is overwritten (blx lr)
                             writeln!(o, "uint32_t t = {};", rd(*rm)).unwrap();
-                            writeln!(o, "ctx->r[14] = 0x{ret:08x}u;").unwrap();
+                            writeln!(o, "ctx->r[14] = {};", addr_c(ret)).unwrap();
                             writeln!(o, "recomp_call_indirect(ctx, t);").unwrap()
                         }
                     }
@@ -644,13 +670,13 @@ impl<'a> Emitter<'a> {
                 }
             }
             Op::Svc(n) => {
-                writeln!(o, "recomp_svc(ctx, 0x{n:x}u, 0x{:08x}u);", insn.addr).unwrap();
+                writeln!(o, "recomp_svc(ctx, 0x{n:x}u, {});", addr_c(insn.addr)).unwrap();
                 if matches!(flow(insn), Flow::Stop) {
                     writeln!(o, "return;").unwrap();
                 }
             }
             Op::Bkpt(_) | Op::Udf => {
-                writeln!(o, "recomp_unhandled(ctx, 0x{:08x}u, \"{}\");", insn.addr, insn).unwrap();
+                writeln!(o, "recomp_unhandled(ctx, {}, \"{}\");", addr_c(insn.addr), insn).unwrap();
             }
             Op::Mrs { spsr: false, rd: d } => writeln!(
                 o,
@@ -675,7 +701,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             Op::Mrs { .. } | Op::Msr { .. } | Op::Cps | Op::Setend { .. } => {
-                writeln!(o, "recomp_unhandled(ctx, 0x{:08x}u, \"{}\");", insn.addr, insn).unwrap();
+                writeln!(o, "recomp_unhandled(ctx, {}, \"{}\");", addr_c(insn.addr), insn).unwrap();
             }
             Op::CoprocReg { load: true, coproc: 15, opc1: 0, rt, crn: 13, crm: 0, opc2: 3 } => {
                 writeln!(o, "ctx->r[{rt}] = ctx->tls;").unwrap();
@@ -701,7 +727,7 @@ impl<'a> Emitter<'a> {
                 ..
             } => {}
             Op::CoprocReg { .. } => {
-                writeln!(o, "recomp_coproc(ctx, 0x{:08x}u, 0x{:08x}u);", insn.addr, insn.raw).unwrap();
+                writeln!(o, "recomp_coproc(ctx, {}, 0x{:08x}u);", addr_c(insn.addr), insn.raw).unwrap();
             }
             Op::VfpBinary { op, d, n, m } => {
                 let (dv, nv, mv) = (fget(*d), fget(*n), fget(*m));
@@ -820,7 +846,7 @@ impl<'a> Emitter<'a> {
             }
             Op::VMem { load, d, addr } => {
                 let ea = match addr {
-                    MemAddr::Abs(a) => format!("0x{a:08x}u"),
+                    MemAddr::Abs(a) => addr_c(*a),
                     MemAddr::Base { rn, offset: MemOffset::Imm(imm), add, .. } => {
                         format!("{} {} {imm}u", rd(*rn), if *add { "+" } else { "-" })
                     }
@@ -890,7 +916,7 @@ impl<'a> Emitter<'a> {
         }
         let rd = |r: Reg| -> String {
             if r == PC {
-                format!("0x{:08x}u", insn.pc_value())
+                addr_c(insn.pc_value())
             } else {
                 format!("ctx->r[{r}]")
             }
@@ -961,13 +987,13 @@ impl<'a> Emitter<'a> {
     fn mem(&self, f: &Function, insn: &Insn, load: bool, size: MemSize, rt: Reg, addr: &MemAddr, o: &mut String) {
         let rd = |r: Reg| -> String {
             if r == PC {
-                format!("0x{:08x}u", insn.pc_value())
+                addr_c(insn.pc_value())
             } else {
                 format!("ctx->r[{r}]")
             }
         };
         let (ea, writeback) = match addr {
-            MemAddr::Abs(a) => (format!("0x{a:08x}u"), None),
+            MemAddr::Abs(a) => (addr_c(*a), None),
             MemAddr::Base {
                 rn,
                 offset,
@@ -1050,7 +1076,7 @@ impl<'a> Emitter<'a> {
     ) {
         let count = regs.count_ones();
         let base = if rn == PC {
-            format!("0x{:08x}u", insn.pc_value())
+            addr_c(insn.pc_value())
         } else {
             format!("ctx->r[{rn}]")
         };
@@ -1104,7 +1130,7 @@ impl<'a> Emitter<'a> {
         } else {
             for (i, r) in list.iter().enumerate() {
                 let v = if *r == PC {
-                    format!("0x{:08x}u", insn.pc_value())
+                    addr_c(insn.pc_value())
                 } else if *r == rn {
                     "base".to_string()
                 } else {
@@ -1185,7 +1211,7 @@ fn fset(r: FReg, value: &str) -> String {
 /// A shifted register's value (no carry), for addressing and saturation operands.
 fn shifted_value(insn: &Insn, s: &Shifted) -> String {
     let rm = if s.rm == PC {
-        format!("0x{:08x}u", insn.pc_value())
+        addr_c(insn.pc_value())
     } else {
         format!("ctx->r[{}]", s.rm)
     };
@@ -1227,7 +1253,7 @@ fn operand2(insn: &Insn, op2: &Operand2, need_carry: bool, o: &mut String) -> (S
                 return (shifted_value(insn, s), None);
             }
             let rm = if s.rm == PC {
-                format!("0x{:08x}u", insn.pc_value())
+                addr_c(insn.pc_value())
             } else {
                 format!("ctx->r[{}]", s.rm)
             };
@@ -1348,36 +1374,136 @@ pub fn write_all(
     analysis: &Analysis,
     noreturn: &HashSet<u32>,
     variants: &Variants,
+    hooks: &Hooks,
     out_dir: &std::path::Path,
+) -> Result<EmitStats, String> {
+    set_module(None);
+    write_code(analysis, noreturn, variants, hooks, out_dir, None)
+}
+
+/// Functions replaced by a call into the runtime (the task system, tasks.rs).
+pub type Hooks = BTreeMap<u32, crate::tasks::Hook>;
+
+fn hooked_function(entry: u32, hook: &crate::tasks::Hook) -> String {
+    format!(
+        "void {}(Ctx *RECOMP_RESTRICT ctx) {{\n    RECOMP_ENTER(ctx, {});\n    /* {:?}: the task system, on host fibers */\n    \
+         recomp_task(ctx, {}, rd32({}), rd32({}));\n}}\n",
+        fn_name(entry),
+        addr_c(entry),
+        hook.kind,
+        hook.kind as u32,
+        addr_c(hook.current_literal),
+        addr_c(hook.table_literal)
+    )
+}
+
+/// Writes a CRO module's code: `cro_<name>.h` and `cro_<name>_NNNN.c`, its functions named
+/// `cro_<name>_f_<offset>` and its addresses offsets from `recomp_cro_base_<name>`. Its table of
+/// functions goes in `cro_lookup.c` (write_module_table).
+pub fn write_module(
+    analysis: &Analysis,
+    noreturn: &HashSet<u32>,
+    hooks: &Hooks,
+    out_dir: &std::path::Path,
+    name: &str,
+) -> Result<EmitStats, String> {
+    let c = crate::cro::c_name(name);
+    set_module(Some((format!("cro_{c}_"), format!("recomp_cro_base_{c}"))));
+    let result = write_code(analysis, noreturn, &Variants::new(), hooks, out_dir, Some(&c));
+    set_module(None);
+    result
+}
+
+/// One loadable module in `cro_lookup.c`: its name, its functions by offset, and its code's range.
+pub struct ModuleTable {
+    pub name: String,
+    pub functions: Vec<u32>,
+    pub code: (u32, u32),
+}
+
+/// Writes `cro_lookup.c`: every module's table of functions (none for a game without modules).
+pub fn write_module_table(modules: &[ModuleTable], out_dir: &std::path::Path) -> Result<(), String> {
+    let mut o = String::from("/* generated by tools/recomp; do not edit */\n#include \"recomp.h\"\n");
+    for m in modules {
+        let c = crate::cro::c_name(&m.name);
+        writeln!(o, "#include \"cro_{c}.h\"").unwrap();
+    }
+    for m in modules {
+        let c = crate::cro::c_name(&m.name);
+        writeln!(o, "\nuint32_t recomp_cro_base_{c};\nstatic const RecompEntry cro_{c}_functions[] = {{").unwrap();
+        set_module(Some((format!("cro_{c}_"), String::new())));
+        for &addr in &m.functions {
+            writeln!(o, "    {{0x{addr:08x}u, {}}},", fn_name(addr)).unwrap();
+        }
+        set_module(None);
+        o.push_str("};\n");
+    }
+    o.push_str("\nconst RecompModule recomp_cro_modules[] = {\n");
+    for m in modules {
+        let c = crate::cro::c_name(&m.name);
+        writeln!(
+            o,
+            "    {{\"{}\", &recomp_cro_base_{c}, cro_{c}_functions, {}, 0x{:08x}u, 0x{:08x}u}},",
+            m.name,
+            m.functions.len(),
+            m.code.0,
+            m.code.1
+        )
+        .unwrap();
+    }
+    if modules.is_empty() {
+        o.push_str("    {0, 0, 0, 0, 0, 0}, /* C has no empty arrays */\n");
+    }
+    writeln!(o, "}};\nconst size_t recomp_cro_module_count = {};", modules.len()).unwrap();
+    write_if_changed(&out_dir.join("cro_lookup.c"), o.as_bytes())
+}
+
+fn write_code(
+    analysis: &Analysis,
+    noreturn: &HashSet<u32>,
+    variants: &Variants,
+    hooks: &Hooks,
+    out_dir: &std::path::Path,
+    module: Option<&str>,
 ) -> Result<EmitStats, String> {
     let io = |e: std::io::Error| format!("{}: {e}", out_dir.display());
     std::fs::create_dir_all(out_dir).map_err(io)?;
     check_variants(analysis, variants)?;
     let emitter = Emitter::new(analysis, noreturn, variants);
     let header = "/* generated by tools/recomp; do not edit */\n";
+    let (header_name, chunk_prefix, guard) = match module {
+        None => ("funcs.h".to_string(), "recomp_".to_string(), "FUNCS_H".to_string()),
+        Some(c) => (format!("cro_{c}.h"), format!("cro_{c}_"), format!("CRO_{}_H", c.to_uppercase())),
+    };
 
     let mut funcs_h = format!(
-        "{header}#ifndef FUNCS_H\n#define FUNCS_H\n#include \"recomp.h\"\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n"
+        "{header}#ifndef {guard}\n#define {guard}\n#include \"recomp.h\"\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n"
     );
+    if let Some(c) = module {
+        writeln!(funcs_h, "/* where the module is loaded (set by the module loader) */\nextern uint32_t recomp_cro_base_{c};").unwrap();
+    }
     for &addr in analysis.functions.keys() {
         writeln!(funcs_h, "void {}(Ctx *RECOMP_RESTRICT ctx);", fn_name(addr)).unwrap();
     }
     funcs_h.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
-    write_if_changed(&out_dir.join("funcs.h"), funcs_h.as_bytes())?;
+    write_if_changed(&out_dir.join(&header_name), funcs_h.as_bytes())?;
 
     // VMLA etc. round the product separately; forbid the compiler from fusing it
-    let prelude = format!("{header}#include \"funcs.h\"\n#pragma STDC FP_CONTRACT OFF\n\n");
+    let prelude = format!("{header}#include \"{header_name}\"\n#pragma STDC FP_CONTRACT OFF\n\n");
     let (mut files, mut bytes) = (0usize, funcs_h.len());
     // one file per 64 KiB of guest code, so a newly discovered function only changes its file
     let mut chunks: BTreeMap<u32, String> = BTreeMap::new();
     for f in analysis.functions.values() {
         let chunk = chunks.entry(f.entry >> 16).or_insert_with(|| prelude.clone());
-        chunk.push_str(&emitter.function(f));
+        match hooks.get(&f.entry) {
+            Some(hook) => chunk.push_str(&hooked_function(f.entry, hook)),
+            None => chunk.push_str(&emitter.function(f)),
+        }
         chunk.push('\n');
     }
     let mut keep = HashSet::new();
     for (bucket, chunk) in &chunks {
-        let name = format!("recomp_{bucket:04x}.c");
+        let name = format!("{chunk_prefix}{bucket:04x}.c");
         write_if_changed(&out_dir.join(&name), chunk.as_bytes())?;
         bytes += chunk.len();
         files += 1;
@@ -1386,24 +1512,28 @@ pub fn write_all(
     // drop files from earlier runs that no longer have functions
     for entry in std::fs::read_dir(out_dir).map_err(io)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("recomp_") && name.ends_with(".c") && !keep.contains(&name) {
+        let rest = name.strip_prefix(&chunk_prefix).and_then(|r| r.strip_suffix(".c"));
+        // only this code's chunks (recomp_NNNN.c, cro_<name>_NNNN.c), not another module's
+        if rest.is_some_and(|r| r.len() == 4 && r.chars().all(|c| c.is_ascii_hexdigit())) && !keep.contains(&name) {
             std::fs::remove_file(entry.path()).map_err(io)?;
         }
     }
 
-    let mut lookup =
-        format!("{header}#include \"funcs.h\"\n#include <stddef.h>\n\nconst RecompEntry recomp_functions[] = {{\n");
-    for &addr in analysis.functions.keys() {
-        writeln!(lookup, "    {{0x{addr:08x}u, {}}},", fn_name(addr)).unwrap();
+    if module.is_none() {
+        let mut lookup =
+            format!("{header}#include \"funcs.h\"\n#include <stddef.h>\n\nconst RecompEntry recomp_functions[] = {{\n");
+        for &addr in analysis.functions.keys() {
+            writeln!(lookup, "    {{0x{addr:08x}u, {}}},", fn_name(addr)).unwrap();
+        }
+        writeln!(
+            lookup,
+            "}};\nconst size_t recomp_function_count = {};",
+            analysis.functions.len()
+        )
+        .unwrap();
+        write_if_changed(&out_dir.join("lookup.c"), lookup.as_bytes())?;
+        bytes += lookup.len();
     }
-    writeln!(
-        lookup,
-        "}};\nconst size_t recomp_function_count = {};",
-        analysis.functions.len()
-    )
-    .unwrap();
-    write_if_changed(&out_dir.join("lookup.c"), lookup.as_bytes())?;
-    bytes += lookup.len();
 
     Ok(EmitStats {
         functions: analysis.functions.len(),

@@ -1,5 +1,7 @@
 //! The game executable as laid out in memory, built from ctrx's `code.bin` + `exheader.bin`.
 
+use crate::cro;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub struct Segment {
@@ -8,8 +10,14 @@ pub struct Segment {
 }
 
 pub struct Image {
-    /// Base address of `bytes` (the start of .text).
+    /// Base address of `bytes` (the start of .text; 0 for a CRO module).
     pub base: u32,
+    /// Where execution starts (none for a CRO module, entered only through its exports).
+    pub entry: Option<u32>,
+    /// Likely entry points known from outside the code (a module's exports), bit 0 set for Thumb.
+    pub seeds: Vec<u32>,
+    /// Words the module loader fills in with other modules' addresses: unknown until run time.
+    pub dynamic: BTreeSet<u32>,
     /// .text, .rodata and .data back to back, each padded to whole pages.
     pub bytes: Vec<u8>,
     pub text: Segment,
@@ -34,8 +42,11 @@ impl Image {
             addr: u32_at(&exheader, at),
             size: u32_at(&exheader, at + 8),
         };
-        let image = Image {
+        let mut image = Image {
             base: u32_at(&exheader, 0x10),
+            entry: Some(u32_at(&exheader, 0x10)),
+            seeds: Vec::new(),
+            dynamic: BTreeSet::new(),
             text: seg(0x10),
             rodata: seg(0x20),
             data: seg(0x30),
@@ -45,7 +56,62 @@ impl Image {
         if (end - image.base) as usize > image.bytes.len() {
             return Err("code.bin is smaller than the exheader's segments".into());
         }
+        // a game with CRO modules describes its own code in static.crs: what the modules take from
+        // it (exports, found only through the modules) and where the loader writes theirs
+        let modules = module_files(extracted);
+        if let Some(crs) = modules.iter().find(|p| p.extension().is_some_and(|e| e == "crs")) {
+            let file = std::fs::read(crs).map_err(|e| format!("{}: {e}", crs.display()))?;
+            let m = cro::Module::parse(&file).map_err(|e| format!("{}: {e}", crs.display()))?;
+            let absolute = |s: &cro::Segment| s.offset;
+            image.seeds = m.code_exports(absolute);
+            image.dynamic = m.import_slots.iter().filter_map(|&t| m.resolve(t, absolute)).collect();
+            // what the modules import from it without a name
+            for other in modules.iter().filter(|p| p.extension().is_some_and(|e| e == "cro")) {
+                let file = std::fs::read(other).map_err(|e| format!("{}: {e}", other.display()))?;
+                let o = cro::Module::parse(&file).map_err(|e| format!("{}: {e}", other.display()))?;
+                for (from, tag) in &o.anonymous_imports {
+                    if *from == m.name && m.segments.get((tag & 0xF) as usize).is_some_and(|s| s.kind == cro::CODE) {
+                        image.seeds.extend(m.resolve(*tag, absolute));
+                    }
+                }
+            }
+        }
         Ok(image)
+    }
+
+    /// A CRO module's file, as if loaded at address 0. `imported` are its code addresses other
+    /// modules take without a name.
+    pub fn module(file: &[u8], imported: &[u32]) -> Result<(Image, cro::Module), String> {
+        let m = cro::Module::parse(file)?;
+        let code = m.code().ok_or("the module has no code")?;
+        let segment = |kind: u32| {
+            m.segments
+                .iter()
+                .find(|s| s.kind == kind && s.size > 0)
+                .map_or(Segment { addr: 0, size: 0 }, |s| Segment { addr: s.offset, size: s.size })
+        };
+        let (bytes, dynamic) = cro::image_bytes(&m, file);
+        let mut seeds = m.code_exports(cro::file_place(file.len()));
+        seeds.extend_from_slice(imported);
+        let image = Image {
+            base: 0,
+            entry: None,
+            seeds,
+            dynamic,
+            bytes,
+            text: Segment { addr: code.offset, size: code.size },
+            rodata: segment(cro::RODATA),
+            data: segment(cro::DATA),
+        };
+        Ok((image, m))
+    }
+
+    /// A word discovery may take as known: not one the module loader fills in.
+    pub fn value(&self, addr: u32) -> Option<u32> {
+        if self.dynamic.contains(&addr) {
+            return None;
+        }
+        self.u32(addr)
     }
 
     pub fn in_text(&self, addr: u32) -> bool {
@@ -65,4 +131,23 @@ impl Image {
             .get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
     }
+}
+
+/// The extracted CRO, CRS files (ctrx writes them under romfs/), sorted by path.
+pub fn module_files(extracted: &Path) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "cro" || x == "crs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&extracted.join("romfs"), &mut out);
+    out.sort();
+    out
 }

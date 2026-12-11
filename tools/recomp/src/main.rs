@@ -1,10 +1,12 @@
 mod arm;
+mod cro;
 mod difftest;
 mod discover;
 mod emit;
 mod fmt;
 mod image;
 mod insn;
+mod tasks;
 mod thumb;
 
 use image::Image;
@@ -278,7 +280,9 @@ fn emit_c(extracted: &Path, out_dir: &Path, others: &[String]) -> Result<(), Str
         }
         println!("{other}: {differ} instruction(s) differ");
     }
-    let stats = emit::write_all(&discovery.analysis, &discovery.noreturn, &variants, out_dir)?;
+    let hooks = tasks::find(&image, &discovery.analysis);
+    report_tasks("the executable", &hooks);
+    let stats = emit::write_all(&discovery.analysis, &discovery.noreturn, &variants, &hooks, out_dir)?;
     println!(
         "wrote {} functions in {} files ({:.1} MB) to {}",
         stats.functions,
@@ -286,7 +290,47 @@ fn emit_c(extracted: &Path, out_dir: &Path, others: &[String]) -> Result<(), Str
         stats.bytes as f64 / 1e6,
         out_dir.display()
     );
-    Ok(())
+    emit_modules(extracted, out_dir)
+}
+
+/// The game's CRO modules (if it has any), each recompiled on its own as position-independent code,
+/// and the table the module loader finds them in.
+fn emit_modules(extracted: &Path, out_dir: &Path) -> Result<(), String> {
+    let mut files = Vec::new();
+    for path in image::module_files(extracted).into_iter().filter(|p| p.extension().is_some_and(|e| e == "cro")) {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let m = cro::Module::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        files.push((path, bytes, m));
+    }
+    let mut tables = Vec::new();
+    for (path, bytes, m) in &files {
+        // what the other modules take from it without a name
+        let place = cro::file_place(bytes.len());
+        let imported: Vec<u32> = files
+            .iter()
+            .flat_map(|(_, _, o)| o.anonymous_imports.iter())
+            .filter(|(from, tag)| *from == m.name && m.segments.get((tag & 0xF) as usize).is_some_and(|s| s.kind == cro::CODE))
+            .filter_map(|(_, tag)| m.resolve(*tag, place))
+            .collect();
+        let (image, _) = Image::module(bytes, &imported).map_err(|e| format!("{}: {e}", path.display()))?;
+        let discovery = discover::discover(&image);
+        let hooks = tasks::find(&image, &discovery.analysis);
+        report_tasks(&m.name, &hooks);
+        let stats = emit::write_module(&discovery.analysis, &discovery.noreturn, &hooks, out_dir, &m.name)?;
+        println!(
+            "module {}: {} functions in {} files ({:.1} MB)",
+            m.name,
+            stats.functions,
+            stats.files,
+            stats.bytes as f64 / 1e6
+        );
+        tables.push(emit::ModuleTable {
+            name: m.name.clone(),
+            functions: discovery.analysis.functions.keys().copied().collect(),
+            code: (image.text.addr, image.text.addr + image.text.size),
+        });
+    }
+    emit::write_module_table(&tables, out_dir)
 }
 
 fn difftest_gen(args: &[String]) -> Result<(), String> {
@@ -302,4 +346,10 @@ fn difftest_gen(args: &[String]) -> Result<(), String> {
     )?;
     println!("wrote {n} tests to {}", args[1]);
     Ok(())
+}
+
+fn report_tasks(what: &str, hooks: &emit::Hooks) {
+    for (addr, h) in hooks {
+        println!("{what}: task system {:?} at {addr:08x}, run on host fibers", h.kind);
+    }
 }
