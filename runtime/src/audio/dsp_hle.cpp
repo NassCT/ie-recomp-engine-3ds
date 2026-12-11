@@ -431,15 +431,26 @@ bool region1_is_current() {
 
 int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
 
+uint16_t current_counter() {
+    uint32_t region = region1_is_current() ? REGION1 : REGION0;
+    return Region{mem::ptr(region)}.u16(FRAME_COUNTER);
+}
+
+uint16_t consumed_counter = 0; // the frame counter of the region the last tick() read
+
 } // namespace
 
 void reset() {
     for (Voice &v : voices) v = Voice{};
     mixer = Mixer{};
+    consumed_counter = current_counter();
 }
+
+bool game_answered() { return current_counter() != consumed_counter; }
 
 void tick() {
     bool one = region1_is_current();
+    consumed_counter = Region{mem::ptr(one ? REGION1 : REGION0)}.u16(FRAME_COUNTER);
     Region read{mem::ptr(one ? REGION1 : REGION0)}, write{mem::ptr(one ? REGION0 : REGION1)};
 
     std::array<std::array<Quad, SAMPLES_PER_FRAME>, 3> mixes{};

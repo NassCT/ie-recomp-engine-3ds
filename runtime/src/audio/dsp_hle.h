@@ -14,5 +14,8 @@ constexpr int SAMPLE_RATE = 32728;
 void reset();
 // produces one audio frame; called with the kernel lock held
 void tick();
+// whether the game has written a new frame (a larger frame counter) since the last tick(): it
+// answers each frame's interrupt by filling the next one
+bool game_answered();
 
 } // namespace audio

@@ -39,24 +39,66 @@ struct Dsp : Service {
         if (it != interrupts.end() && it->second) it->second->signal();
     }
 
+    // The audio frame clock. The game mixes its music, effects and voices on the CPU into a short
+    // ring that the DSP plays (Inazuma Eleven 3: 1920 samples, 12 frames). Each frame interrupt
+    // wakes its sound thread, which answers by writing the next frame (a new frame counter). On
+    // the console it always answers before the next frame; here it is a host thread that may
+    // wait for the one running, and when two frames go by unanswered the game loses a whole lap
+    // of the ring (1920 samples of music skipped). So a frame waits for the game's answer to the
+    // previous one. The clock checks eight times a frame and catches up after a wait (at most
+    // MAX_OWED frames), so it keeps real time while the game keeps up. A game that has not
+    // answered for MAX_WAIT (loading, or not using the DSP yet) gets its frames anyway until it
+    // answers again.
+    static constexpr uint64_t MAX_OWED = 8 * FRAME_NS, MAX_WAIT = 20 * FRAME_NS;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last_pump{}, wait_start{}, stats_start{};
+    uint64_t owed_ns = 0;
+    bool waiting = false, free_running = false;
+    struct {
+        int frames = 0, waits = 0, unanswered = 0;
+    } stats; // for RECOMP_TRACE=dsp
+
+    static uint64_t ns_between(Clock::time_point a, Clock::time_point b) {
+        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
+    }
+
+    void pump() {
+        auto now = Clock::now();
+        uint64_t elapsed = ns_between(last_pump, now);
+        last_pump = now;
+        if (!running) {
+            owed_ns = 0;
+            return;
+        }
+        owed_ns = std::min(owed_ns + elapsed, MAX_OWED);
+        while (owed_ns >= FRAME_NS) {
+            if (audio::game_answered()) {
+                free_running = false;
+            } else if (!free_running) {
+                if (!waiting) waiting = true, wait_start = now, stats.waits++;
+                if (ns_between(wait_start, now) < MAX_WAIT) break;
+                free_running = true;
+            }
+            waiting = false;
+            if (free_running) stats.unanswered++;
+            audio::tick();
+            signal(2, PIPE_AUDIO); // "pipe" interrupt on the audio pipe each frame
+            owed_ns -= FRAME_NS;
+            if (++stats.frames == 2000) {
+                LOG_DSP("2000 audio frames in %.2f s (9.78 s due): waited %d times for the game, played %d frames "
+                        "without its answer",
+                        double(ns_between(stats_start, now)) / 1e9, stats.waits, stats.unanswered);
+                stats = {};
+                stats_start = now;
+            }
+        }
+    }
+
     void start_clock() {
         if (clock_started) return;
         clock_started = true;
-        kernel::schedule_periodic(FRAME_NS, [this] {
-            if (running) {
-                if (log_cfg::dsp) { // audio clock jitter: the longest gap between frames, per second
-                    static auto last = std::chrono::steady_clock::now();
-                    static double worst = 0;
-                    static int n = 0;
-                    auto now = std::chrono::steady_clock::now();
-                    worst = std::max(worst, std::chrono::duration<double, std::milli>(now - last).count());
-                    last = now;
-                    if (++n % 200 == 0) LOG_DSP("longest gap between audio frames: %.1f ms", worst), worst = 0;
-                }
-                audio::tick();
-                signal(2, PIPE_AUDIO); // "pipe" interrupt on the audio pipe each frame
-            }
-        });
+        last_pump = stats_start = Clock::now();
+        kernel::schedule_periodic(FRAME_NS / 8, [this] { pump(); });
     }
 
     void write_audio_pipe(uint32_t src, uint32_t size) {
