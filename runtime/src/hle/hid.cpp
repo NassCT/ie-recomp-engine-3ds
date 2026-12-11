@@ -20,6 +20,31 @@ constexpr uint64_t UPDATE_NS = 1000000000ull / 60;
 // shared memory layout (offsets into the block)
 constexpr uint32_t PAD = 0x000, TOUCH = 0x0A8, ACCEL = 0x108, GYRO = 0x158;
 
+// A touch lasts at least three of the game's frames (buffer swaps), and a lift at least two, or
+// 0.4 s. The game's menus (the name keyboard first) take a touch only once they have read it in two
+// frames in a row, and a touch that spans N swaps is read in N - 1 frames at least. A game slowed
+// down by the machine may draw only 15 frames a second: a quick click then fell between two reads
+// and did nothing, and a scripted tap of 2 frames was lost one time in three.
+struct TouchLatch {
+    static constexpr int PRESS_FRAMES = 3, RELEASE_FRAMES = 2;
+    static constexpr uint64_t MAX_NS = 400000000;
+    bool shown = false;            // what the game is told
+    uint16_t x = 0, y = 0;         // where, while shown
+    int since_frame = 0;           // the game frame the current state began at
+    uint64_t since_ns = 0;
+
+    void apply(frontend::Input &in, uint64_t now_ns) {
+        int frame = frontend::game_frame_count();
+        bool held_long_enough = frame - since_frame >= (shown ? PRESS_FRAMES : RELEASE_FRAMES) || now_ns - since_ns >= MAX_NS;
+        if (in.touching != shown && held_long_enough) {
+            shown = in.touching, since_frame = frame, since_ns = now_ns;
+        }
+        if (shown && in.touching) x = in.touch_x, y = in.touch_y;
+        in.touching = shown;
+        if (shown) in.touch_x = x, in.touch_y = y;
+    }
+};
+
 // platform input, plus the circle-pad direction bits the HID module derives from the stick
 frontend::Input current_input() {
     frontend::Input in = frontend::input();
@@ -40,6 +65,7 @@ struct Hid : Service {
     std::shared_ptr<kernel::Event> debug = std::make_shared<kernel::Event>(kernel::ResetType::OneShot, "HID debug pad");
     uint32_t pad_index = 7, touch_index = 7, accel_index = 7, gyro_index = 7;
     uint32_t previous_buttons = 0;
+    TouchLatch touch_latch;
     bool started = false;
 
     Hid() : Service("hid") {
@@ -55,6 +81,7 @@ struct Hid : Service {
         if (!shared->mapped) return;
         uint64_t now = kernel::ticks();
         frontend::Input in = current_input();
+        touch_latch.apply(in, kernel::ticks_to_ns(now));
 
         // pad: header (ticks, index, raw state, circle pad) and 8 entries of 0x10 bytes at 0x28
         pad_index = (pad_index + 1) % 8;
