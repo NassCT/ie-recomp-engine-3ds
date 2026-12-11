@@ -1,0 +1,11 @@
+{
+  "comment": "Cartridges of Inazuma Eleven 3 (Europe) recognized by the ie3_eur executable (runtime/src/frontend/games.h). program_id: the title id in the NCSD/NCCH header; product: the product code. sha1: of the trimmed, decrypted .3ds, when one was checked.",
+  "dumps": [
+    {"version": "Team Ogre Attacks!", "program_id": "00040000000F7F00", "product": "CTR-P-AXGP", "languages": ["en", "fr", "de"], "sha1": "1622f3d8143b5e719089c641b67c441a3bca6492", "status": "boots to the first scene"},
+    {"version": "Bomb Blast", "program_id": "00040000000F7B00", "product": "CTR-P-AXBP", "languages": ["en", "fr", "de"], "status": "untested"},
+    {"version": "Lightning Bolt", "program_id": "00040000000F7D00", "product": "CTR-P-AXSP", "languages": ["en", "fr", "de"], "status": "untested"},
+    {"version": "Team Ogre Attacks!", "program_id": null, "product": "CTR-P-AXGZ", "languages": ["en", "es", "it"], "status": "program id unknown"},
+    {"version": "Bomb Blast", "program_id": null, "product": "CTR-P-AXBZ", "languages": ["en", "es", "it"], "status": "program id unknown"},
+    {"version": "Lightning Bolt", "program_id": null, "product": "CTR-P-AXSZ", "languages": ["en", "es", "it"], "status": "program id unknown"}
+  ]
+}

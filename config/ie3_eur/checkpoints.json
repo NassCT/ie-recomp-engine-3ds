@@ -1,0 +1,7 @@
+{
+  "comment": "Frame-hash checkpoints for tools/check_hashes.py: still screens that a run with no input reaches by a frame (headless software renderer, YW2_FRAME_HASHES every 300 frames). Hashes only, no pictures.",
+  "checkpoints": [
+    {"name": "boot (both screens black)", "by_frame": 0, "top": "0f97342e324fbb25", "bottom": "8399a64385ad0325"},
+    {"name": "title screen (New Game)", "by_frame": 3000, "top": "534feb62dce9e717", "bottom": "9a8085416cf739cf"}
+  ]
+}
