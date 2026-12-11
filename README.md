@@ -76,6 +76,7 @@ covers the architecture, the environment variables and the frame-hash checkpoint
 | Document | Contents |
 |---|---|
 | [Development](docs/development/DEVELOPMENT.md) | layout, recompiler, runtime, HLE services, PICA200, DSP, CRO loading, tests |
+| [Launcher integration](docs/development/LAUNCHER.md) | how the IE Recomp launcher will prepare the game from your dump (plan) |
 | [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | the upstream project's architecture and plan |
 | [Changelog](CHANGELOG.md) | what changed (in French) |
 | [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui |

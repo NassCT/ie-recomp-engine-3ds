@@ -213,6 +213,10 @@ What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a bus
   itself and gives up on it when it falls behind real time, as a slow console would. `YW2_FIXED_CLOCK` makes
   test runs independent of it.
 
+## Launcher
+
+[`LAUNCHER.md`](LAUNCHER.md) is the plan for preparing and starting the game from the IE Recomp launcher.
+
 ## CI
 
 - `build.yml` builds the tools (with clippy) and the runtime (`clockwork`, `clockwork-relay`) on Linux and

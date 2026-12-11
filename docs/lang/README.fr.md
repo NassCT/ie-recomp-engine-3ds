@@ -43,7 +43,8 @@ Pour faire le dump :
 ## Compiler
 
 Les commandes sont dans le [README anglais](../../README.md#building). Les détails sont dans
-[`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md).
+[`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md). Le plan d'intégration au launcher est dans
+[`docs/development/LAUNCHER.md`](../development/LAUNCHER.md).
 
 ## Remerciements
 
