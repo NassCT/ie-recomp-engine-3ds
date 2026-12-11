@@ -41,13 +41,12 @@ fn shape(image: &Image, analysis: &Analysis, entry: u32, n: usize) -> Option<(Ve
     let mut literals = Vec::new();
     for insn in f.insns.values().take(n) {
         let mut t = insn.to_string();
-        if let Some(rest) = t.strip_prefix("ldr ") {
-            if let Some((reg, addr)) = rest.split_once(", [0x") {
-                if let Ok(a) = u32::from_str_radix(addr.trim_end_matches(']'), 16) {
-                    literals.push(a);
-                    t = format!("ldr {reg}, [L]");
-                }
-            }
+        if let Some(rest) = t.strip_prefix("ldr ")
+            && let Some((reg, addr)) = rest.split_once(", [0x")
+            && let Ok(a) = u32::from_str_radix(addr.trim_end_matches(']'), 16)
+        {
+            literals.push(a);
+            t = format!("ldr {reg}, [L]");
         }
         text.push(t);
     }

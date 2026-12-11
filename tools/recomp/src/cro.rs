@@ -166,3 +166,94 @@ pub fn image_bytes(m: &Module, file: &[u8]) -> (Vec<u8>, BTreeSet<u32>) {
 pub fn c_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(b: &mut [u8], at: usize, v: u32) {
+        b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A small module made by hand: code at 0x300, data at 0x340, one export, one import slot
+    /// and one internal relocation.
+    fn sample() -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[0x80..0x84].copy_from_slice(b"CRO0");
+        b[0x3F0] = b'm';
+        put(&mut b, 0xC0, 0x3F0);
+        // segments: code, rodata, data, bss
+        put(&mut b, 0xC8, 0x180);
+        put(&mut b, 0xCC, 4);
+        for (i, (offset, size, kind)) in [(0x300, 0x40, CODE), (0, 0, RODATA), (0x340, 0x20, DATA), (0, 0x10, BSS)]
+            .into_iter()
+            .enumerate()
+        {
+            put(&mut b, 0x180 + i * 12, offset);
+            put(&mut b, 0x184 + i * 12, size);
+            put(&mut b, 0x188 + i * 12, kind);
+        }
+        // one named export: code + 0x10
+        put(&mut b, 0xD0, 0x1B0);
+        put(&mut b, 0xD4, 1);
+        put(&mut b, 0x1B4, 0x10 << 4);
+        // one import slot: data + 4
+        put(&mut b, 0xF8, 0x1C0);
+        put(&mut b, 0xFC, 1);
+        put(&mut b, 0x1C0, (4 << 4) | 2);
+        // one absolute relocation: data + 0 = code + 0x20
+        put(&mut b, 0x128, 0x1D0);
+        put(&mut b, 0x12C, 1);
+        put(&mut b, 0x1D0, 2);
+        b[0x1D4] = 2;
+        b[0x1D5] = 0;
+        put(&mut b, 0x1D8, 0x20);
+        b
+    }
+
+    #[test]
+    fn parses_the_tables() {
+        let m = Module::parse(&sample()).unwrap();
+        assert_eq!(m.name, "m");
+        assert_eq!(m.segments.len(), 4);
+        assert_eq!(m.exports, vec![0x10 << 4]);
+        assert_eq!(m.import_slots, vec![(4 << 4) | 2]);
+        assert_eq!(m.relocations, vec![(2, 0, 0x20)]);
+        assert!(m.anonymous_imports.is_empty());
+    }
+
+    #[test]
+    fn refuses_other_files() {
+        assert!(Module::parse(&[0u8; 0x200]).is_err());
+        let mut b = sample();
+        put(&mut b, 0xC8, 0x3FC); // segment table past the end
+        assert!(Module::parse(&b).is_err());
+    }
+
+    #[test]
+    fn places_segments_as_loaded_at_zero() {
+        let b = sample();
+        let m = Module::parse(&b).unwrap();
+        let place = file_place(b.len());
+        assert_eq!(m.code_exports(place), vec![0x310]);
+        assert_eq!(m.resolve((4 << 4) | 3, place), Some(0x1004)); // BSS after the file
+        assert_eq!(m.resolve(0x40 << 4, place), None); // past the code segment
+    }
+
+    #[test]
+    fn applies_relocations_and_hides_import_slots() {
+        let mut b = sample();
+        put(&mut b, 0x344, 0xDEAD_BEEF);
+        let m = Module::parse(&b).unwrap();
+        let (bytes, dynamic) = image_bytes(&m, &b);
+        assert_eq!(word(&bytes, 0x340), Some(0x320));
+        assert_eq!(word(&bytes, 0x344), Some(0));
+        assert_eq!(dynamic.into_iter().collect::<Vec<_>>(), vec![0x344]);
+    }
+
+    #[test]
+    fn c_names() {
+        assert_eq!(c_name("ina_main3ogre"), "ina_main3ogre");
+        assert_eq!(c_name("a-b.c"), "a_b_c");
+    }
+}
