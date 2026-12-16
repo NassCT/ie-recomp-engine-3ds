@@ -197,18 +197,18 @@ std::vector<Piece> arc0_patch(const Arc0 &arc,
 
     std::vector<Piece> pieces;
     auto zeros = [&](uint64_t n) {
-        if (n) pieces.push_back({n, std::vector<uint8_t>(n, 0)});
+        if (n) pieces.push_back({n, std::vector<uint8_t>(n, 0), ~0ull, {}});
     };
-    pieces.push_back({header.size(), header});
-    pieces.push_back({arc.file_table_offset - sizeof arc.header, {}, sizeof arc.header});
+    pieces.push_back({header.size(), header, ~0ull, {}});
+    pieces.push_back({arc.file_table_offset - sizeof arc.header, {}, sizeof arc.header, {}});
     std::vector<uint8_t> files(names_at - arc.file_table_offset, 0);
     uint32_t stored = uint32_t(table.size() << 3); // size << 3 | method 0
     std::memcpy(files.data(), &stored, 4);
     std::memcpy(files.data() + 4, table.data(), table.size());
-    pieces.push_back({files.size(), std::move(files)});
-    pieces.push_back({names_len, {}, arc.name_table_offset});
+    pieces.push_back({files.size(), std::move(files), ~0ull, {}});
+    pieces.push_back({names_len, {}, arc.name_table_offset, {}});
     zeros(data_at - (names_at + names_len));
-    pieces.push_back({data_len, {}, arc.data_offset});
+    pieces.push_back({data_len, {}, arc.data_offset, {}});
     uint64_t at = data_len;
     for (const Added &a : added) {
         zeros(a.rel - at);

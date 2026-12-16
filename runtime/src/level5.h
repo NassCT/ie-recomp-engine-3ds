@@ -36,10 +36,10 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size);
 // A modded archive, as pieces in order: bytes held here, ranges of the original archive, and
 // replacement files (host paths).
 struct Piece {
-    uint64_t size;
-    std::vector<uint8_t> bytes;    // if not empty: these
+    uint64_t size = 0;
+    std::vector<uint8_t> bytes{};     // if not empty: these
     uint64_t original_offset = ~0ull; // else if set: the original archive from here
-    std::string file;              // else: this host file
+    std::string file{};               // else: this host file
 };
 // the archive with `replacements` (archive path -> host file of `size` bytes) swapped in: the file
 // table is rewritten (uncompressed) and the new files placed after the original data
