@@ -1,6 +1,7 @@
 //! RomFS (IVFC level 3) directory walk and extraction.
 
 use crate::util::{u32_at, u64_at};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const NONE: u32 = 0xFFFF_FFFF;
@@ -24,14 +25,27 @@ pub fn list(romfs: &[u8]) -> Result<Vec<RomFile>, String> {
         return Err("RomFS missing IVFC magic".into());
     }
     let master_hash_size = u32_at(romfs, 0x08) as usize;
-    let block_size = 1usize << u32_at(romfs, 0x4C);
-    let l3_off = (0x60 + master_hash_size).next_multiple_of(block_size);
+    let block_shift = u32_at(romfs, 0x4C);
+    if block_shift >= 31 {
+        return Err(format!("RomFS IVFC block shift out of range ({block_shift})"));
+    }
+    let block_size = 1usize
+        .checked_shl(block_shift)
+        .ok_or("RomFS IVFC block size overflow")?;
+    let l3_off = 0x60usize
+        .checked_add(master_hash_size)
+        .and_then(|v| v.checked_next_multiple_of(block_size))
+        .ok_or("RomFS level 3 offset overflow")?;
     let base = romfs.get(l3_off..).ok_or("RomFS level 3 offset out of range")?;
+    if base.len() < 0x28 {
+        return Err("RomFS level 3 header truncated".into());
+    }
 
     let slice = |at: usize| -> Result<&[u8], String> {
         let off = u32_at(base, at) as usize;
         let len = u32_at(base, at + 4) as usize;
-        base.get(off..off + len)
+        let end = off.checked_add(len).ok_or("RomFS level 3 table overflow")?;
+        base.get(off..end)
             .ok_or_else(|| "RomFS level 3 table out of range".to_string())
     };
     let l3 = Level3 {
@@ -42,45 +56,69 @@ pub fn list(romfs: &[u8]) -> Result<Vec<RomFile>, String> {
     };
 
     let mut out = Vec::new();
-    walk_dir(&l3, 0, Path::new(""), &mut out, 0)?;
+    let mut visited_dirs = HashSet::new();
+    let mut visited_files = HashSet::new();
+    walk_dir(&l3, 0, Path::new(""), &mut out, 0, &mut visited_dirs, &mut visited_files)?;
     for f in &mut out {
-        f.offset += l3_off;
+        f.offset = f
+            .offset
+            .checked_add(l3_off)
+            .ok_or("RomFS file offset overflow")?;
     }
     Ok(out)
 }
 
 fn name_at(meta: &[u8], at: usize, len: usize) -> Result<String, String> {
-    let raw = meta.get(at..at + len).ok_or("RomFS name out of range")?;
+    let end = at.checked_add(len).ok_or("RomFS name offset overflow")?;
+    let raw = meta.get(at..end).ok_or("RomFS name out of range")?;
     let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
     let name = String::from_utf16_lossy(&units);
     // names become output paths, so refuse anything that could escape the output dir
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
         return Err(format!("RomFS entry has an unsafe name: {name:?}"));
     }
     Ok(name)
 }
 
-fn walk_dir(l3: &Level3, dir: u32, path: &Path, out: &mut Vec<RomFile>, depth: u32) -> Result<(), String> {
+fn walk_dir(
+    l3: &Level3,
+    dir: u32,
+    path: &Path,
+    out: &mut Vec<RomFile>,
+    depth: u32,
+    visited_dirs: &mut HashSet<u32>,
+    visited_files: &mut HashSet<u32>,
+) -> Result<(), String> {
     if depth > 64 {
         return Err("RomFS directory tree too deep (corrupt?)".into());
     }
+    if !visited_dirs.insert(dir) {
+        return Err("RomFS directory cycle detected".into());
+    }
     let d = dir as usize;
-    if d + 0x18 > l3.dir_meta.len() {
+    if d.checked_add(0x18).is_none_or(|e| e > l3.dir_meta.len()) {
         return Err("RomFS directory entry out of range".into());
     }
 
     let mut file = u32_at(l3.dir_meta, d + 0x0C);
     while file != NONE {
+        if !visited_files.insert(file) {
+            return Err("RomFS file list cycle detected".into());
+        }
         let f = file as usize;
-        if f + 0x20 > l3.file_meta.len() {
+        if f.checked_add(0x20).is_none_or(|e| e > l3.file_meta.len()) {
             return Err("RomFS file entry out of range".into());
         }
-        let data_off = u64_at(l3.file_meta, f + 0x08) as usize;
-        let size = u64_at(l3.file_meta, f + 0x10) as usize;
+        let data_off = usize::try_from(u64_at(l3.file_meta, f + 0x08)).map_err(|_| "RomFS file offset overflow")?;
+        let size = usize::try_from(u64_at(l3.file_meta, f + 0x10)).map_err(|_| "RomFS file size overflow")?;
         let name_len = u32_at(l3.file_meta, f + 0x1C) as usize;
         let name = name_at(l3.file_meta, f + 0x20, name_len)?;
-        let offset = l3.file_data + data_off;
-        if offset + size > l3.base.len() {
+        let offset = l3
+            .file_data
+            .checked_add(data_off)
+            .ok_or("RomFS file offset overflow")?;
+        let end = offset.checked_add(size).ok_or("RomFS file range overflow")?;
+        if end > l3.base.len() {
             return Err(format!("RomFS file {name} extends past the RomFS"));
         }
         out.push(RomFile {
@@ -94,13 +132,26 @@ fn walk_dir(l3: &Level3, dir: u32, path: &Path, out: &mut Vec<RomFile>, depth: u
     let mut child = u32_at(l3.dir_meta, d + 0x08);
     while child != NONE {
         let c = child as usize;
-        if c + 0x18 > l3.dir_meta.len() {
+        if c.checked_add(0x18).is_none_or(|e| e > l3.dir_meta.len()) {
             return Err("RomFS directory entry out of range".into());
         }
         let name_len = u32_at(l3.dir_meta, c + 0x14) as usize;
         let name = name_at(l3.dir_meta, c + 0x18, name_len)?;
-        walk_dir(l3, child, &path.join(name), out, depth + 1)?;
+        walk_dir(l3, child, &path.join(name), out, depth + 1, visited_dirs, visited_files)?;
         child = u32_at(l3.dir_meta, c + 0x04);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_ivfc_block_shift() {
+        let mut ivfc = vec![0u8; 0x100];
+        ivfc[0..4].copy_from_slice(b"IVFC");
+        ivfc[0x4C..0x50].copy_from_slice(&40u32.to_le_bytes());
+        assert!(list(&ivfc).is_err());
+    }
 }
