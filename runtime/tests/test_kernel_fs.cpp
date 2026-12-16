@@ -1,0 +1,859 @@
+#include "dump.h"
+#include "game_code.h"
+#include "hle/cro.h"
+#include "hle/fs.h"
+#include "hle/service.h"
+#include "kernel/kernel.h"
+#include "log.h"
+#include "memory.h"
+#include "platform.h"
+#include "recomp.h"
+#include "video/gpu/gpu.h"
+
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
+
+// Internal testable helpers defined in runtime/src/hle/fs.cpp
+namespace hle::fs {
+std::optional<std::filesystem::path> resolve_archive_path(const std::filesystem::path &root, uint32_t path_type,
+                                                          const std::vector<uint8_t> &raw);
+bool is_safe_delete_target(const std::filesystem::path &root, const std::filesystem::path &target);
+void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_out[3]);
+bool should_migrate_yw2_saves(uint64_t program_id, bool ie_recomp_mode);
+} // namespace hle::fs
+
+namespace hle {
+void register_fs();
+}
+
+// ---- minimal runtime stubs for standalone CLOCKWORK_TESTS_ONLY linking ----
+
+namespace log_cfg {
+bool svc = false;
+bool ipc = false;
+bool gpu = false;
+bool dsp = false;
+bool diagnostic = false;
+bool recent = false;
+void init() {}
+void remember(const char *, ...) {}
+void save_recent(const char *) {}
+} // namespace log_cfg
+
+void (*fatal_hook)(const char *) = nullptr;
+
+[[noreturn]] void fatal(const char *fmt, ...) {
+    std::va_list ap;
+    va_start(ap, fmt);
+    std::fprintf(stderr, "fatal in test_kernel_fs: ");
+    std::vfprintf(stderr, fmt, ap);
+    std::fputc('\n', stderr);
+    va_end(ap);
+    std::abort();
+}
+
+void print_trace() {}
+
+namespace cro {
+RecompFn lookup(uint32_t) { return nullptr; }
+} // namespace cro
+
+namespace pica::gpu {
+void invalidate(uint32_t, uint32_t) {}
+} // namespace pica::gpu
+
+struct Dump::Update {};
+Dump::Dump(const std::filesystem::path &, const std::filesystem::path &) {}
+Dump::~Dump() = default;
+uint64_t Dump::update_romfs_size() const { return 0; }
+uint64_t Dump::read_update_romfs(uint64_t, void *, uint64_t) { return 0; }
+uint64_t Dump::read_romfs(uint64_t, void *, uint64_t) { return 0; }
+
+namespace {
+std::filesystem::path g_test_state_dir;
+bool g_test_ie_recomp_mode = true;
+std::map<std::string, std::shared_ptr<hle::Service>> g_services;
+} // namespace
+
+Dump &dump() {
+    static Dump d({}, {});
+    return d;
+}
+
+namespace platform {
+std::filesystem::path state_dir() { return g_test_state_dir; }
+std::filesystem::path game_dir(uint64_t) { return g_test_state_dir / "game"; }
+bool ie_recomp_mode() { return g_test_ie_recomp_mode; }
+} // namespace platform
+
+namespace hle {
+void register_service(std::initializer_list<const char *> names, std::shared_ptr<Service> service) {
+    for (const char *n : names) g_services[n] = service;
+}
+std::shared_ptr<Service> find_port(const std::string &name) {
+    auto it = g_services.find(name);
+    return it == g_services.end() ? nullptr : it->second;
+}
+std::shared_ptr<Service> get_service(const std::string &name) { return find_port(name); }
+void handle_request(std::unique_lock<std::mutex> &, Ctx *, Service &) {}
+[[noreturn]] void unimplemented(const Service &s, const Request &req) {
+    fatal("unimplemented %s %#x", s.name.c_str(), req.id());
+}
+void Request::push_static_buffer(Response &, uint32_t, const void *, uint32_t) {}
+uint32_t Request::static_buffer_size(uint32_t) const { return 0; }
+} // namespace hle
+
+// ---- synthetic guest code table for live svcCreateThread / svcExitThread tests ----
+
+namespace {
+
+constexpr uint32_t GUEST_SCRATCH_BASE = 0x08000000u;
+constexpr uint32_t GUEST_WORKER_SVC_EXIT = 0x00101000u;
+constexpr uint32_t GUEST_WORKER_RETURN_EXIT = 0x00101010u;
+constexpr uint32_t GUEST_WORKER_HOLD_MUTEX = 0x00101020u;
+constexpr uint32_t GUEST_WORKER_WAIT_EVENT_EXIT = 0x00101030u;
+
+std::atomic<uint32_t> g_worker_runs{0};
+std::atomic<uint32_t> g_last_worker_tls{0};
+
+void guest_worker_svc_exit(Ctx *ctx) {
+    // r0 holds a guest address to write our TLS into, proving guest code ran and exited via svc 0x09.
+    if (ctx->r[0]) mem::write32(ctx->r[0], ctx->tls);
+    g_last_worker_tls.store(ctx->tls, std::memory_order_release);
+    g_worker_runs.fetch_add(1, std::memory_order_acq_rel);
+    recomp_svc(ctx, 0x09, GUEST_WORKER_SVC_EXIT + 4);
+    // Unreachable: svcExitThread must unwind and terminate this host thread.
+    std::abort();
+}
+
+void guest_worker_return_exit(Ctx *ctx) {
+    if (ctx->r[0]) mem::write32(ctx->r[0], ctx->tls);
+    g_last_worker_tls.store(ctx->tls, std::memory_order_release);
+    g_worker_runs.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void guest_worker_hold_mutex_and_exit(Ctx *ctx) {
+    // r0 = mutex handle; acquire it via WaitSynchronization1, then exit via svcExitThread without releasing.
+    uint32_t mutex_h = ctx->r[0];
+    ctx->r[0] = mutex_h;
+    ctx->r[2] = 0xFFFFFFFFu;
+    ctx->r[3] = 0xFFFFFFFFu;
+    recomp_svc(ctx, 0x24, GUEST_WORKER_HOLD_MUTEX + 4);
+    CHECK(ctx->r[0] == kernel::RESULT_OK);
+    recomp_svc(ctx, 0x09, GUEST_WORKER_HOLD_MUTEX + 8);
+    std::abort();
+}
+
+void guest_worker_wait_event_then_exit(Ctx *ctx) {
+    // r0 = event handle; block on it, then exit via svcExitThread once signaled.
+    uint32_t ev_h = ctx->r[0];
+    ctx->r[0] = ev_h;
+    ctx->r[2] = 0xFFFFFFFFu;
+    ctx->r[3] = 0xFFFFFFFFu;
+    recomp_svc(ctx, 0x24, GUEST_WORKER_WAIT_EVENT_EXIT + 4);
+    CHECK(ctx->r[0] == kernel::RESULT_OK);
+    g_worker_runs.fetch_add(1, std::memory_order_acq_rel);
+    recomp_svc(ctx, 0x09, GUEST_WORKER_WAIT_EVENT_EXIT + 8);
+    std::abort();
+}
+
+const RecompEntry g_test_functions[] = {
+    {GUEST_WORKER_SVC_EXIT, guest_worker_svc_exit},
+    {GUEST_WORKER_RETURN_EXIT, guest_worker_return_exit},
+    {GUEST_WORKER_HOLD_MUTEX, guest_worker_hold_mutex_and_exit},
+    {GUEST_WORKER_WAIT_EVENT_EXIT, guest_worker_wait_event_then_exit},
+};
+
+} // namespace
+
+namespace game_code {
+const RecompEntry *functions() { return g_test_functions; }
+size_t function_count() { return sizeof(g_test_functions) / sizeof(g_test_functions[0]); }
+} // namespace game_code
+
+// ---- unit tests ----
+
+namespace {
+
+std::vector<uint8_t> ascii_bytes(const char *s, size_t n) {
+    return std::vector<uint8_t>(reinterpret_cast<const uint8_t *>(s), reinterpret_cast<const uint8_t *>(s) + n);
+}
+
+std::vector<uint8_t> ascii_str(const std::string &s) {
+    return std::vector<uint8_t>(s.begin(), s.end());
+}
+
+std::vector<uint8_t> utf16_str(const std::string &s) {
+    std::vector<uint8_t> out;
+    out.reserve((s.size() + 1) * 2);
+    for (unsigned char c : s) {
+        out.push_back(c);
+        out.push_back(0);
+    }
+    out.push_back(0);
+    out.push_back(0);
+    return out;
+}
+
+void test_memory_safety_before_and_after_init() {
+    // 3DS-12: before mem::init(), is_committed and guest_address must safely return false.
+    CHECK(!mem::is_committed(GUEST_SCRATCH_BASE));
+    uint32_t guest_out = 0xDEADBEEFu;
+    int dummy = 0;
+    CHECK(!mem::guest_address(&dummy, &guest_out));
+    CHECK(!mem::guest_address(nullptr, &guest_out));
+
+    // page_up overflow guards.
+    CHECK(mem::page_up(0) == 0);
+    CHECK(mem::page_up(1) == mem::PAGE);
+    CHECK(mem::page_up(mem::PAGE) == mem::PAGE);
+    CHECK(mem::page_up(UINT64_MAX) == (UINT64_MAX & ~uint64_t(mem::PAGE - 1)));
+    CHECK(mem::page_up(UINT64_MAX - 10) == (UINT64_MAX & ~uint64_t(mem::PAGE - 1)));
+
+    // Initialize guest memory (and verify idempotency).
+    mem::init();
+    mem::init();
+    CHECK(recomp_mem != nullptr);
+    CHECK(mem::guest_address(mem::ptr(GUEST_SCRATCH_BASE + 0x123u), &guest_out));
+    CHECK(guest_out == GUEST_SCRATCH_BASE + 0x123u);
+    CHECK(!mem::guest_address(&dummy, &guest_out));
+
+    // Commit/decommit concurrent stress across distinct pages.
+    constexpr uint32_t BASE_A = GUEST_SCRATCH_BASE + 0x10000u;
+    constexpr uint32_t BASE_B = GUEST_SCRATCH_BASE + 0x20000u;
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            (void)mem::is_committed(BASE_A);
+            (void)mem::is_committed(BASE_B);
+        }
+    });
+    std::thread mutator([&] {
+        for (int i = 0; i < 64; i++) {
+            mem::commit(BASE_B, mem::PAGE);
+            CHECK(mem::is_committed(BASE_B));
+            mem::write32(BASE_B, uint32_t(i + 1));
+            CHECK(mem::read32(BASE_B) == uint32_t(i + 1));
+            mem::decommit(BASE_B, mem::PAGE);
+            CHECK(!mem::is_committed(BASE_B));
+        }
+    });
+    for (int i = 0; i < 64; i++) {
+        mem::commit(BASE_A, mem::PAGE);
+        CHECK(mem::is_committed(BASE_A));
+        mem::write32(BASE_A, 0xCAFE0000u + uint32_t(i));
+        CHECK(mem::read32(BASE_A) == 0xCAFE0000u + uint32_t(i));
+        mem::decommit(BASE_A, mem::PAGE);
+        CHECK(!mem::is_committed(BASE_A));
+    }
+    mutator.join();
+    stop.store(true, std::memory_order_release);
+    reader.join();
+
+    // Commit scratch space and TLS page 0 for subsequent kernel/FS tests.
+    mem::commit(GUEST_SCRATCH_BASE, 4 * mem::PAGE);
+    mem::commit(mem::TLS_BASE, mem::PAGE);
+}
+
+void test_fs_hardening() {
+    namespace stdfs = std::filesystem;
+    const stdfs::path root = stdfs::temp_directory_path() / "ie3_test_kernel_fs_archive";
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
+    stdfs::create_directories(root / "sdmc" / "subdir", ec);
+    CHECK(!ec);
+
+    const stdfs::path sdmc = root / "sdmc";
+
+    // 3DS-16: path sanitization — valid paths
+    auto p_ok = hle::fs::resolve_archive_path(sdmc, 3 /*PATH_ASCII*/, ascii_str("/subdir/save.bin"));
+    CHECK(p_ok.has_value() && *p_ok == (sdmc / "subdir" / "save.bin"));
+
+    auto p_utf16 = hle::fs::resolve_archive_path(sdmc, 4 /*PATH_UTF16*/, utf16_str("/slot1.sav"));
+    CHECK(p_utf16.has_value() && *p_utf16 == (sdmc / "slot1.sav"));
+
+    auto p_empty = hle::fs::resolve_archive_path(sdmc, 1 /*PATH_EMPTY*/, {});
+    CHECK(p_empty.has_value() && *p_empty == sdmc);
+
+    // Reject Windows backslash traversal, drive letters, POSIX parent traversal, control chars, invalid path types
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("..\\secret")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("foo\\..\\bar")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("\\etc\\passwd")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("C:\\Windows\\win.ini")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("C:/foo")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("file:stream")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("..")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("/../outside")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("a/../../outside")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 3, ascii_str("bad\nname")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 0 /*PATH_INVALID*/, ascii_str("/a")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(sdmc, 2 /*PATH_BINARY*/, ascii_str("/a")).has_value());
+    CHECK(!hle::fs::resolve_archive_path(stdfs::path{}, 3, ascii_str("/a")).has_value());
+
+    // Embedded NUL in PATH_ASCII stops parsing at first NUL (cannot smuggle "..")
+    auto p_nul = hle::fs::resolve_archive_path(sdmc, 3, ascii_bytes(".\0.", 3));
+    CHECK(p_nul.has_value() && *p_nul == sdmc);
+    auto p_nul2 = hle::fs::resolve_archive_path(sdmc, 3, ascii_bytes("good\0/../evil", 13));
+    CHECK(p_nul2.has_value() && *p_nul2 == (sdmc / "good"));
+
+    // Reject DeleteDirectoryRecursively on root, empty, ".", or parent-escaping paths
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, sdmc));
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, sdmc / ""));
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, sdmc / "."));
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, stdfs::path{}));
+    CHECK(!hle::fs::is_safe_delete_target(stdfs::path{}, sdmc / "subdir"));
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, sdmc.parent_path()));
+    CHECK(!hle::fs::is_safe_delete_target(sdmc, sdmc.parent_path() / "other"));
+    CHECK(hle::fs::is_safe_delete_target(sdmc, sdmc / "subdir"));
+
+    // Live FsUser IPC test for DeleteDirectoryRecursively (0x0807) on a real temporary SDMC archive
+    g_test_state_dir = root;
+    g_test_ie_recomp_mode = true;
+    {
+        std::ofstream(sdmc / "keep.txt") << "alive";
+        std::ofstream(sdmc / "subdir" / "nested.txt") << "nested";
+    }
+    hle::register_fs();
+    auto fs_svc = hle::find_port("fs:USER");
+    CHECK(fs_svc != nullptr);
+
+    auto run_fs_ipc = [&](const std::vector<uint32_t> &words, uint32_t *out_words) {
+        uint32_t cmd_buf[64]{};
+        for (size_t i = 0; i < words.size() && i < 64; i++) cmd_buf[i] = words[i];
+        hle::Request req{};
+        req.cmd = cmd_buf;
+        std::memcpy(req.in, cmd_buf, sizeof cmd_buf);
+        fs_svc->handle(req);
+        if (out_words) std::memcpy(out_words, cmd_buf, sizeof cmd_buf);
+        return cmd_buf[1]; // result code
+    };
+
+    // OpenArchive(SDMC = 9, PATH_EMPTY = 1, size = 0)
+    uint32_t out[64]{};
+    uint32_t r = run_fs_ipc({(0x080Cu << 16) | (3u << 6) | 2u, 9u /*SDMC*/, 1u, 0u, 0u, 0u}, out);
+    CHECK(r == kernel::RESULT_OK);
+    uint32_t arch_lo = out[2], arch_hi = out[3];
+
+    auto try_delete_recursive = [&](const std::string &guest_path, uint32_t path_type = 3u) {
+        uint32_t path_addr = GUEST_SCRATCH_BASE + 0x100u;
+        std::memset(mem::ptr(path_addr), 0, 128);
+        if (!guest_path.empty()) std::memcpy(mem::ptr(path_addr), guest_path.data(), guest_path.size());
+        uint32_t size = uint32_t(guest_path.size() + 1);
+        return run_fs_ipc(
+            {(0x0807u << 16) | (5u << 6) | 2u, 0u, arch_lo, arch_hi, path_type, size, 0u, path_addr}, nullptr);
+    };
+
+    // Every dangerous delete path must fail and leave archive root intact!
+    CHECK(try_delete_recursive("/") != kernel::RESULT_OK);
+    CHECK(try_delete_recursive("", 1u /*PATH_EMPTY*/) != kernel::RESULT_OK);
+    CHECK(try_delete_recursive(".") != kernel::RESULT_OK);
+    CHECK(try_delete_recursive("/.") != kernel::RESULT_OK);
+    CHECK(try_delete_recursive("..") != kernel::RESULT_OK);
+    CHECK(try_delete_recursive("..\\") != kernel::RESULT_OK);
+    CHECK(try_delete_recursive("/../sdmc") != kernel::RESULT_OK);
+    CHECK(stdfs::exists(sdmc / "keep.txt", ec) && !ec);
+    CHECK(stdfs::exists(sdmc / "subdir" / "nested.txt", ec) && !ec);
+
+    // Legitimate child directory deletion succeeds without harming sibling files.
+    CHECK(try_delete_recursive("/subdir") == kernel::RESULT_OK);
+    CHECK(!stdfs::exists(sdmc / "subdir", ec));
+    CHECK(stdfs::exists(sdmc / "keep.txt", ec) && !ec);
+
+    // CreateDirectory (0x0809) on archive root returns ERR_DIR_ALREADY_EXISTS (used by IE3 save init)
+    // without mutating disk, rejects traversal, and creates valid child directories.
+    auto try_create_dir = [&](const std::string &guest_path, uint32_t path_type = 3u) {
+        uint32_t path_addr = GUEST_SCRATCH_BASE + 0x100u;
+        std::memset(mem::ptr(path_addr), 0, 128);
+        if (!guest_path.empty()) std::memcpy(mem::ptr(path_addr), guest_path.data(), guest_path.size());
+        uint32_t size = uint32_t(guest_path.size() + 1);
+        return run_fs_ipc(
+            {(0x0809u << 16) | (6u << 6) | 2u, 0u, arch_lo, arch_hi, path_type, size, 0u, 0u, path_addr}, nullptr);
+    };
+    constexpr uint32_t kErrDirAlreadyExists = 0xC82044B9u;
+    constexpr uint32_t kErrPathNotFound = 0xC8804478u;
+    CHECK(try_create_dir("/") == kErrDirAlreadyExists);
+    CHECK(try_create_dir("", 1u /*PATH_EMPTY*/) == kErrDirAlreadyExists);
+    CHECK(try_create_dir("/../escape") == kErrPathNotFound);
+    CHECK(try_create_dir("/created_dir") == kernel::RESULT_OK);
+    CHECK(stdfs::is_directory(sdmc / "created_dir", ec) && !ec);
+    CHECK(try_create_dir("/created_dir") == kErrDirAlreadyExists);
+
+    // YW2 save migration must be completely disabled for IE3 and in IE Recomp mode.
+    constexpr uint64_t kPsychicSpecters = 0x00040000001B2700ull;
+    constexpr uint64_t kIe3OgreEur = 0x00040000000F4800ull;
+    constexpr uint64_t kIe3LightningEur = 0x00040000000F4700ull;
+    constexpr uint64_t kIe3BombEur = 0x00040000000F4600ull;
+    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3OgreEur, true));
+    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3OgreEur, false));
+    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3LightningEur, false));
+    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3BombEur, false));
+    CHECK(!hle::fs::should_migrate_yw2_saves(kPsychicSpecters, true));
+    CHECK(hle::fs::should_migrate_yw2_saves(kPsychicSpecters, false));
+
+    // unsigned char case handling for 8.3 short names (no signed char UB on 0x80..0xFF)
+    uint8_t stem[8]{}, ext[3]{};
+    hle::fs::format_short_name_83("save01.dat", stem, ext);
+    CHECK(std::memcmp(stem, "SAVE01\0\0", 8) == 0);
+    CHECK(std::memcmp(ext, "DAT", 3) == 0);
+
+    std::string high_bytes;
+    high_bytes.push_back(char(0xE9));
+    high_bytes.push_back(char(0xFF));
+    high_bytes.push_back(char(0x80));
+    high_bytes += "ab.";
+    high_bytes.push_back(char(0xFE));
+    high_bytes += "z";
+    hle::fs::format_short_name_83(high_bytes, stem, ext);
+    CHECK(stem[0] == 0xE9 && stem[1] == 0xFF && stem[2] == 0x80 && stem[3] == 'A' && stem[4] == 'B');
+    CHECK(ext[0] == 0xFE && ext[1] == 'Z' && ext[2] == 0);
+
+    stdfs::remove_all(root, ec);
+}
+
+void test_tls_allocator_and_validation_helpers() {
+    // Pure TlsSlotAllocator checks
+    kernel::TlsSlotAllocator alloc;
+    CHECK(alloc.active_count() == 0);
+
+    std::vector<uint32_t> slots;
+    for (uint32_t i = 0; i < kernel::MAX_TLS_SLOTS; i++) {
+        auto r = alloc.alloc();
+        CHECK(r.has_value());
+        CHECK(r->slot == i);
+        CHECK(r->address == mem::TLS_BASE + i * kernel::TLS_SLOT_SIZE);
+        CHECK(r->needs_commit == ((i % 8) == 0));
+        slots.push_back(r->slot);
+    }
+    CHECK(alloc.active_count() == kernel::MAX_TLS_SLOTS);
+    CHECK(!alloc.alloc().has_value()); // exhausted
+
+    // Freeing all 8 slots of page 0 must NEVER request decommit of page 0.
+    for (uint32_t i = 0; i < 8; i++) {
+        auto fr = alloc.release(i);
+        CHECK(!fr.can_decommit);
+    }
+    // Re-allocating reuses lowest free slot 0.
+    auto reused = alloc.alloc();
+    CHECK(reused.has_value() && reused->slot == 0);
+    alloc.release(0);
+
+    // Freeing slots 8..15 (page 1): can_decommit fires ONLY on the last slot of page 1!
+    for (uint32_t i = 8; i < 15; i++) {
+        auto fr = alloc.release(i);
+        CHECK(!fr.can_decommit);
+    }
+    auto fr_last = alloc.release(15);
+    CHECK(fr_last.can_decommit && fr_last.page_addr == mem::TLS_BASE + mem::PAGE);
+
+    // WaitSynchronizationN validator
+    CHECK(kernel::validate_wait_sync_n(GUEST_SCRATCH_BASE, 0) == kernel::RESULT_OK);
+    CHECK(kernel::validate_wait_sync_n(GUEST_SCRATCH_BASE, kernel::MAX_WAIT_HANDLES) == kernel::RESULT_OK);
+    CHECK(kernel::validate_wait_sync_n(GUEST_SCRATCH_BASE, kernel::MAX_WAIT_HANDLES + 1) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(kernel::validate_wait_sync_n(GUEST_SCRATCH_BASE, 256) == kernel::RESULT_INVALID_COMBINATION);
+    CHECK(kernel::validate_wait_sync_n(GUEST_SCRATCH_BASE, 0xFFFFFFFFu) == kernel::RESULT_INVALID_COMBINATION);
+    CHECK(kernel::validate_wait_sync_n(0xFFFFFFFCu, 2) == kernel::RESULT_INVALID_COMBINATION);
+
+    // Semaphore overflow guard
+    kernel::Semaphore sem(INT32_MAX - 1, INT32_MAX);
+    int32_t prev = 0;
+    CHECK(sem.release(100, &prev) == kernel::RESULT_OK);
+    CHECK(prev == INT32_MAX - 1);
+    CHECK(sem.count == INT32_MAX);
+    CHECK(sem.release(-1, &prev) == kernel::RESULT_INVALID_COMBINATION);
+    CHECK(sem.release(INT32_MIN, &prev) == kernel::RESULT_INVALID_COMBINATION);
+    CHECK(sem.count == INT32_MAX);
+}
+
+int64_t query_active_threads_via_svc(Ctx &ctx, kernel::Handle res_limit) {
+    uint32_t names_addr = GUEST_SCRATCH_BASE + 0x200u;
+    uint32_t out_addr = GUEST_SCRATCH_BASE + 0x220u;
+    mem::write32(names_addr, 2u); // ResourceLimit thread count
+    ctx.r[0] = out_addr;
+    ctx.r[1] = res_limit;
+    ctx.r[2] = names_addr;
+    ctx.r[3] = 1u;
+    recomp_svc(&ctx, 0x3A, 0x100000); // GetResourceLimitCurrentValues
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    int64_t val = 0;
+    std::memcpy(&val, mem::ptr(out_addr), sizeof val);
+    return val;
+}
+
+void test_kernel_svcs_threads_and_pause() {
+    // Establish a main thread in the kernel for live SVC tests.
+    std::shared_ptr<kernel::Thread> main_thread;
+    {
+        std::unique_lock lk(kernel::k().lock);
+        main_thread = kernel::create_thread(0, 0, GUEST_SCRATCH_BASE + 0x4000u, 0x30, /*spawn_host=*/false);
+        CHECK(main_thread != nullptr);
+        kernel::k().current = main_thread.get();
+        main_thread->state = kernel::ThreadState::Running;
+    }
+    Ctx &ctx = main_thread->ctx;
+
+    // Acquire ResourceLimit handle
+    ctx.r[0] = 0;
+    ctx.r[1] = kernel::CURRENT_PROCESS;
+    recomp_svc(&ctx, 0x38, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle res_limit = ctx.r[1];
+    CHECK(query_active_threads_via_svc(ctx, res_limit) == 1);
+
+    // ---- 3DS-11: WaitSynchronizationN cap & zero-timeout ----
+    ctx.r[0] = 0;
+    ctx.r[1] = GUEST_SCRATCH_BASE;
+    ctx.r[2] = kernel::MAX_WAIT_HANDLES + 1;
+    ctx.r[3] = 0;
+    ctx.r[4] = 0;
+    recomp_svc(&ctx, 0x25, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[0] = 0;
+    ctx.r[1] = 0xFFFFFFFCu;
+    ctx.r[2] = 2;
+    ctx.r[3] = 0;
+    ctx.r[4] = 0;
+    recomp_svc(&ctx, 0x25, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[0] = 0;
+    ctx.r[1] = GUEST_SCRATCH_BASE;
+    ctx.r[2] = 0;
+    ctx.r[3] = 0;
+    ctx.r[4] = 0;
+    recomp_svc(&ctx, 0x25, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_TIMEOUT);
+
+    // ---- 3DS-11: ReleaseSemaphore signed overflow guard & validation ----
+    ctx.r[1] = uint32_t(-1);
+    ctx.r[2] = 10;
+    recomp_svc(&ctx, 0x15, 0x100000); // invalid negative initial
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[1] = uint32_t(INT32_MAX - 1);
+    ctx.r[2] = uint32_t(INT32_MAX);
+    recomp_svc(&ctx, 0x15, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle sem_h = ctx.r[1];
+
+    ctx.r[1] = sem_h;
+    ctx.r[2] = 1000; // would overflow int32_t if unguarded
+    recomp_svc(&ctx, 0x16, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(ctx.r[1] == uint32_t(INT32_MAX - 1));
+
+    ctx.r[1] = sem_h;
+    ctx.r[2] = uint32_t(-5);
+    recomp_svc(&ctx, 0x16, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[0] = sem_h;
+    recomp_svc(&ctx, 0x23, 0x100000); // CloseHandle
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    // ---- 3DS-11: ArbitrateAddress timeout == 0 non-blocking ----
+    recomp_svc(&ctx, 0x21, 0x100000); // CreateAddressArbiter
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle arb_h = ctx.r[1];
+    uint32_t arb_addr = GUEST_SCRATCH_BASE + 0x300u;
+    mem::write32(arb_addr, 0u);
+
+    // type 3 (WAIT_IF_LESS_THAN_TIMEOUT), timeout == 0 -> RESULT_TIMEOUT immediately, value unchanged
+    ctx.r[0] = arb_h;
+    ctx.r[1] = arb_addr;
+    ctx.r[2] = 3u;
+    ctx.r[3] = 1u;
+    ctx.r[4] = 0u;
+    ctx.r[5] = 0u;
+    recomp_svc(&ctx, 0x22, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_TIMEOUT);
+    CHECK(mem::read32(arb_addr) == 0u);
+
+    // type 4 (DECREMENT_AND_WAIT_IF_LESS_THAN_TIMEOUT), timeout == 0 -> decrements and returns RESULT_TIMEOUT
+    ctx.r[0] = arb_h;
+    ctx.r[1] = arb_addr;
+    ctx.r[2] = 4u;
+    ctx.r[3] = 1u;
+    ctx.r[4] = 0u;
+    ctx.r[5] = 0u;
+    recomp_svc(&ctx, 0x22, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_TIMEOUT);
+    CHECK(mem::read32(arb_addr) == 0xFFFFFFFFu);
+
+    // Unaligned address rejected
+    ctx.r[0] = arb_h;
+    ctx.r[1] = arb_addr + 1u;
+    ctx.r[2] = 3u;
+    ctx.r[3] = 1u;
+    ctx.r[4] = 0u;
+    ctx.r[5] = 0u;
+    recomp_svc(&ctx, 0x22, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[0] = arb_h;
+    recomp_svc(&ctx, 0x23, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    // ---- 3DS-11: MapMemoryBlock + real UnmapMemoryBlock ----
+    kernel::Handle shm_h = 0;
+    constexpr uint32_t SHM_ADDR = 0x10010000u;
+    {
+        std::unique_lock lk(kernel::k().lock);
+        auto sm = std::make_shared<kernel::SharedMemory>();
+        sm->size = 2 * mem::PAGE;
+        sm->name = "test_shm";
+        shm_h = kernel::add_handle(sm);
+    }
+    ctx.r[0] = shm_h;
+    ctx.r[1] = SHM_ADDR;
+    ctx.r[2] = 3u;
+    ctx.r[3] = 3u;
+    recomp_svc(&ctx, 0x1F, 0x100000); // MapMemoryBlock
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(mem::is_committed(SHM_ADDR));
+    CHECK(mem::is_committed(SHM_ADDR + mem::PAGE));
+
+    // Wrong address rejected on UnmapMemoryBlock
+    ctx.r[0] = shm_h;
+    ctx.r[1] = SHM_ADDR + mem::PAGE;
+    recomp_svc(&ctx, 0x20, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+    CHECK(mem::is_committed(SHM_ADDR));
+
+    // Proper UnmapMemoryBlock decommits pages and removes region
+    ctx.r[0] = shm_h;
+    ctx.r[1] = SHM_ADDR;
+    recomp_svc(&ctx, 0x20, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(!mem::is_committed(SHM_ADDR));
+    CHECK(!mem::is_committed(SHM_ADDR + mem::PAGE));
+
+    ctx.r[2] = SHM_ADDR;
+    recomp_svc(&ctx, 0x02, 0x100000); // QueryMemory -> MEMSTATE_FREE (0)
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(ctx.r[4] == 0u);
+
+    ctx.r[0] = shm_h;
+    recomp_svc(&ctx, 0x23, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    // ---- 3DS-01: Sequential thread create/exit recycling (OS exit + TLS reuse + ResourceLimit) ----
+    uint32_t marker_addr = GUEST_SCRATCH_BASE + 0x400u;
+    g_worker_runs.store(0, std::memory_order_relaxed);
+    std::weak_ptr<kernel::Thread> last_weak;
+    for (int i = 0; i < 60; i++) {
+        mem::write32(marker_addr, 0u);
+        ctx.r[0] = 0x28u; // higher priority than main (0x30)
+        ctx.r[1] = (i % 2 == 0) ? GUEST_WORKER_SVC_EXIT : GUEST_WORKER_RETURN_EXIT;
+        ctx.r[2] = marker_addr;
+        ctx.r[3] = GUEST_SCRATCH_BASE + 0x3000u;
+        ctx.r[4] = 0u;
+        recomp_svc(&ctx, 0x08, 0x100000); // CreateThread
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        kernel::Handle th_h = ctx.r[1];
+
+        {
+            std::unique_lock lk(kernel::k().lock);
+            last_weak = kernel::get<kernel::Thread>(th_h);
+        }
+
+        // Wait on thread completion
+        ctx.r[0] = th_h;
+        ctx.r[2] = 0xFFFFFFFFu;
+        ctx.r[3] = 0xFFFFFFFFu;
+        recomp_svc(&ctx, 0x24, 0x100000); // WaitSynchronization1
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+        // TLS slot 1 must be recycled every single time (never creeping up unboundedly!)
+        CHECK(mem::read32(marker_addr) == mem::TLS_BASE + kernel::TLS_SLOT_SIZE);
+        // Active thread count must drop right back to 1 (main thread only)
+        CHECK(query_active_threads_via_svc(ctx, res_limit) == 1);
+
+        ctx.r[0] = th_h;
+        recomp_svc(&ctx, 0x23, 0x100000); // CloseHandle
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+    }
+    CHECK(g_worker_runs.load(std::memory_order_acquire) == 60u);
+
+    // Wait briefly for detached OS thread to unwind & release its local shared_ptr<Thread>.
+    for (int spin = 0; spin < 200 && !last_weak.expired(); spin++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(last_weak.expired());
+
+    // ---- 3DS-01: Concurrent threads across multiple TLS pages -> page decommit on exit ----
+    ctx.r[1] = 1u; // Sticky event
+    recomp_svc(&ctx, 0x17, 0x100000); // CreateEvent
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle gate_ev = ctx.r[1];
+
+    std::vector<kernel::Handle> concurrent_threads;
+    std::vector<std::weak_ptr<kernel::Thread>> concurrent_weak;
+    g_worker_runs.store(0, std::memory_order_relaxed);
+    for (int i = 0; i < 16; i++) {
+        ctx.r[0] = 0x28u;
+        ctx.r[1] = GUEST_WORKER_WAIT_EVENT_EXIT;
+        ctx.r[2] = gate_ev;
+        ctx.r[3] = GUEST_SCRATCH_BASE + 0x3000u;
+        ctx.r[4] = 0u;
+        recomp_svc(&ctx, 0x08, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        concurrent_threads.push_back(ctx.r[1]);
+        std::unique_lock lk(kernel::k().lock);
+        concurrent_weak.push_back(kernel::get<kernel::Thread>(ctx.r[1]));
+    }
+    CHECK(query_active_threads_via_svc(ctx, res_limit) == 17);
+    // 17 live threads occupy slots 0..16 -> TLS pages 0, 1, and 2 are committed!
+    CHECK(mem::is_committed(mem::TLS_BASE));
+    CHECK(mem::is_committed(mem::TLS_BASE + mem::PAGE));
+    CHECK(mem::is_committed(mem::TLS_BASE + 2 * mem::PAGE));
+
+    // Signal event so all 16 worker threads wake and exit via svcExitThread.
+    ctx.r[0] = gate_ev;
+    recomp_svc(&ctx, 0x18, 0x100000); // SignalEvent
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    for (kernel::Handle th_h : concurrent_threads) {
+        ctx.r[0] = th_h;
+        ctx.r[2] = 0xFFFFFFFFu;
+        ctx.r[3] = 0xFFFFFFFFu;
+        recomp_svc(&ctx, 0x24, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        ctx.r[0] = th_h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+    }
+    CHECK(g_worker_runs.load(std::memory_order_acquire) == 16u);
+    CHECK(query_active_threads_via_svc(ctx, res_limit) == 1);
+    // Higher TLS pages 1 and 2 must be cleanly decommitted once their slots are all released!
+    CHECK(mem::is_committed(mem::TLS_BASE));
+    CHECK(!mem::is_committed(mem::TLS_BASE + mem::PAGE));
+    CHECK(!mem::is_committed(mem::TLS_BASE + 2 * mem::PAGE));
+    for (auto &w : concurrent_weak) {
+        for (int spin = 0; spin < 200 && !w.expired(); spin++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(w.expired());
+    }
+
+    ctx.r[0] = gate_ev;
+    recomp_svc(&ctx, 0x23, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    // ---- 3DS-01: Thread exiting via svcExitThread releases held Mutex ----
+    ctx.r[1] = 0u; // initially unlocked
+    recomp_svc(&ctx, 0x13, 0x100000); // CreateMutex
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle mtx_h = ctx.r[1];
+
+    ctx.r[0] = 0x28u;
+    ctx.r[1] = GUEST_WORKER_HOLD_MUTEX;
+    ctx.r[2] = mtx_h;
+    ctx.r[3] = GUEST_SCRATCH_BASE + 0x3000u;
+    ctx.r[4] = 0u;
+    recomp_svc(&ctx, 0x08, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle holder_h = ctx.r[1];
+
+    ctx.r[0] = holder_h;
+    ctx.r[2] = 0xFFFFFFFFu;
+    ctx.r[3] = 0xFFFFFFFFu;
+    recomp_svc(&ctx, 0x24, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    // Mutex must be free for main thread to acquire with timeout == 0!
+    ctx.r[0] = mtx_h;
+    ctx.r[2] = 0u;
+    ctx.r[3] = 0u;
+    recomp_svc(&ctx, 0x24, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    ctx.r[0] = mtx_h;
+    recomp_svc(&ctx, 0x14, 0x100000); // ReleaseMutex
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    ctx.r[0] = holder_h;
+    recomp_svc(&ctx, 0x23, 0x100000);
+    ctx.r[0] = mtx_h;
+    recomp_svc(&ctx, 0x23, 0x100000);
+
+    // ---- 3DS-01: Stale arm_wait_timeout after thread destruction must not UAF ----
+    {
+        std::unique_lock lk(kernel::k().lock);
+        auto temp_t = std::make_shared<kernel::Thread>();
+        temp_t->wait_id = 42;
+        temp_t->state = kernel::ThreadState::Waiting;
+        kernel::arm_wait_timeout(temp_t.get(), 0); // immediately due
+        temp_t.reset(); // destroy Thread before timer fires!
+        kernel::run_due_timers(); // must safely lock weak_ptr -> null and skip!
+    }
+
+    // ---- 3DS-10: set_paused() does NOT take k().lock, sets atomic preempt flag, and ticks() is monotonic ----
+    {
+        std::unique_lock lk(kernel::k().lock);
+        std::atomic<bool> pause_done{false};
+        std::thread ui_thread([&] {
+            kernel::set_paused(true);
+            CHECK(kernel::is_paused());
+            CHECK(recomp_load_preempt(recomp_preempt_flag) != 0u);
+            kernel::set_paused(false);
+            CHECK(!kernel::is_paused());
+            pause_done.store(true, std::memory_order_release);
+        });
+        ui_thread.join();
+        CHECK(pause_done.load(std::memory_order_acquire));
+    }
+
+    // Monotonicity of kernel::ticks() under concurrent pause/unpause churn
+    {
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            uint64_t prev = kernel::ticks();
+            while (!stop.load(std::memory_order_acquire)) {
+                uint64_t now = kernel::ticks();
+                CHECK(now >= prev);
+                prev = now;
+            }
+        });
+        for (int i = 0; i < 200; i++) {
+            kernel::set_paused(true);
+            kernel::set_paused(false);
+        }
+        stop.store(true, std::memory_order_release);
+        reader.join();
+        CHECK(!kernel::is_paused());
+    }
+
+    ctx.r[0] = res_limit;
+    recomp_svc(&ctx, 0x23, 0x100000);
+}
+
+} // namespace
+
+int main() {
+    test_memory_safety_before_and_after_init();
+    test_fs_hardening();
+    test_tls_allocator_and_validation_helpers();
+    test_kernel_svcs_threads_and_pause();
+    std::printf("test_kernel_fs: ok\n");
+    return 0;
+}

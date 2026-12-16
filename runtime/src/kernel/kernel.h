@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,6 +46,70 @@ constexpr uint32_t RESULT_INVALID_COMBINATION = 0xE0E01BEE;
 constexpr uint32_t RESULT_OUT_OF_MEMORY = 0xD86007F3;
 constexpr uint32_t RESULT_NOT_FOUND = 0xD88007FA;
 constexpr uint32_t RESULT_NOT_AUTHORIZED = 0xD9001BEA;
+
+constexpr uint32_t MAX_WAIT_HANDLES = 64;
+constexpr uint32_t TLS_SLOT_SIZE = 0x200;
+constexpr uint32_t MAX_TLS_SLOTS = (0x20000000u - mem::TLS_BASE) / TLS_SLOT_SIZE;
+constexpr uint32_t RESOURCE_LIMIT_MAX_THREADS = 32;
+
+inline uint32_t validate_wait_sync_n(uint32_t list, uint32_t count) {
+    if (int32_t(count) < 0 || count > MAX_WAIT_HANDLES) return RESULT_INVALID_COMBINATION;
+    if (count && uint64_t(list) + uint64_t(count) * 4ull > (uint64_t(1) << 32)) return RESULT_INVALID_COMBINATION;
+    return RESULT_OK;
+}
+
+inline uint32_t validate_semaphore_init(int32_t initial, int32_t max) {
+    if (initial < 0 || max < 0 || initial > max) return RESULT_INVALID_COMBINATION;
+    return RESULT_OK;
+}
+
+class TlsSlotAllocator {
+public:
+    struct AllocResult {
+        uint32_t slot;
+        uint32_t address;
+        bool needs_commit;
+    };
+    struct FreeResult {
+        uint32_t page_addr;
+        bool can_decommit;
+    };
+
+    TlsSlotAllocator()
+        : in_use_(MAX_TLS_SLOTS, false), page_refs_((MAX_TLS_SLOTS + SLOTS_PER_PAGE - 1) / SLOTS_PER_PAGE, 0) {}
+
+    std::optional<AllocResult> alloc() {
+        for (uint32_t i = 0; i < MAX_TLS_SLOTS; i++) {
+            if (!in_use_[i]) {
+                in_use_[i] = true;
+                active_++;
+                uint32_t page_idx = i / SLOTS_PER_PAGE;
+                bool needs_commit = (++page_refs_[page_idx] == 1);
+                return AllocResult{i, mem::TLS_BASE + i * TLS_SLOT_SIZE, needs_commit};
+            }
+        }
+        return std::nullopt;
+    }
+
+    FreeResult release(uint32_t slot) {
+        if (slot >= MAX_TLS_SLOTS || !in_use_[slot]) return {0, false};
+        in_use_[slot] = false;
+        active_--;
+        uint32_t page_idx = slot / SLOTS_PER_PAGE;
+        uint32_t refs = --page_refs_[page_idx];
+        // Keep TLS page 0 committed (committed alongside CONFIG_PAGE/SHARED_PAGE in kernel::init).
+        bool can_decommit = (page_idx > 0 && refs == 0);
+        return {mem::TLS_BASE + page_idx * mem::PAGE, can_decommit};
+    }
+
+    uint32_t active_count() const { return active_; }
+
+private:
+    static constexpr uint32_t SLOTS_PER_PAGE = mem::PAGE / TLS_SLOT_SIZE;
+    std::vector<bool> in_use_;
+    std::vector<uint32_t> page_refs_;
+    uint32_t active_ = 0;
+};
 
 constexpr uint64_t TICKS_PER_SECOND = 268111856; // ARM11 clock
 
@@ -119,6 +184,15 @@ struct Semaphore : WaitObject {
     const char *type_name() const override { return "Semaphore"; }
     bool should_wait(const Thread *) const override { return count <= 0; }
     void acquire(Thread *) override { count--; }
+    uint32_t release(int32_t release_count, int32_t *prev_count = nullptr) {
+        if (release_count < 0) return RESULT_INVALID_COMBINATION;
+        if (prev_count) *prev_count = count;
+        int64_t next = int64_t(count) + int64_t(release_count);
+        if (next > int64_t(max)) next = int64_t(max);
+        if (next < 0) next = 0;
+        count = int32_t(next);
+        return RESULT_OK;
+    }
 };
 
 struct Timer : WaitObject {
@@ -169,9 +243,9 @@ struct Thread : WaitObject {
     uint32_t id = 0;
     int32_t priority = 0;
     uint32_t entry = 0;
+    uint32_t tls_slot = UINT32_MAX;
     ThreadState state = ThreadState::Ready;
     std::condition_variable cv;
-    std::thread host;
 
     // current wait
     std::vector<std::shared_ptr<WaitObject>> wait_objects;
@@ -218,11 +292,17 @@ struct Kernel {
     std::multimap<uint64_t, std::function<void()>> timers;
     std::condition_variable timer_cv;
     std::thread timer_thread;
-    int released = 0;                  // threads that gave up the CPU for host work (release_cpu)
+    TlsSlotAllocator tls_alloc;
+    std::condition_variable all_threads_cv;
+    int released = 0;                       // threads that gave up the CPU for host work (release_cpu)
     std::atomic<uint64_t> virtual_ticks{0}; // the fixed clock
     std::atomic<uint64_t> next_due{UINT64_MAX}; // the earliest timer (fixed clock)
-    std::atomic<bool> paused{false};   // suspended while the in-game pause menu is open
+    // Pause and clock state use a dedicated mutex + seqlock so set_paused() on the UI thread
+    // never blocks on k().lock and ticks() reads a consistent snapshot without taking any lock.
+    std::mutex pause_lock;
     std::condition_variable pause_cv;
+    std::atomic<bool> paused{false}; // suspended while the in-game pause menu is open
+    std::atomic<uint64_t> clock_seq{0};
     uint64_t pause_started_ns = 0;
     std::atomic<uint64_t> paused_offset_ns{0};
     std::atomic<uint64_t> frozen_ns{0};
@@ -269,7 +349,12 @@ void schedule_periodic(uint64_t ns, std::function<void()> fn);
 // prints every guest thread and what it's waiting on (debugging hangs)
 void dump_threads(std::FILE *to = stderr);
 
-std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority);
-[[noreturn]] void exit_current_thread(std::unique_lock<std::mutex> &lk);
+uint32_t active_thread_count();
+std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority,
+                                      bool spawn_host = true);
+// Marks the current thread exited, releases held mutexes/TLS/live-table slot, and schedules the next
+// thread. Returns true if an exit jump target is active (caller must unlock `lk` then call finish).
+bool exit_current_thread_prepare(std::unique_lock<std::mutex> &lk);
+[[noreturn]] void exit_current_thread_finish();
 
 } // namespace kernel

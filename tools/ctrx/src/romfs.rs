@@ -147,11 +147,137 @@ fn walk_dir(
 mod tests {
     use super::*;
 
+    fn utf16le(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    fn build_romfs(dir_meta: &[u8], file_meta: &[u8], data: &[u8]) -> Vec<u8> {
+        let block_shift = 12u32; // 0x1000
+        let l3_off = 0x1000usize;
+        let dir_off = 0x40usize;
+        let file_off = (dir_off + dir_meta.len() + 3) & !3;
+        let data_off = (file_off + file_meta.len() + 15) & !15;
+        let mut buf = vec![0u8; l3_off + data_off + data.len()];
+        buf[0..4].copy_from_slice(b"IVFC");
+        buf[0x08..0x0C].copy_from_slice(&0x20u32.to_le_bytes()); // master_hash_size
+        buf[0x4C..0x50].copy_from_slice(&block_shift.to_le_bytes());
+        // Level 3 header at l3_off
+        buf[l3_off + 0x0C..l3_off + 0x10].copy_from_slice(&(dir_off as u32).to_le_bytes());
+        buf[l3_off + 0x10..l3_off + 0x14].copy_from_slice(&(dir_meta.len() as u32).to_le_bytes());
+        buf[l3_off + 0x1C..l3_off + 0x20].copy_from_slice(&(file_off as u32).to_le_bytes());
+        buf[l3_off + 0x20..l3_off + 0x24].copy_from_slice(&(file_meta.len() as u32).to_le_bytes());
+        buf[l3_off + 0x24..l3_off + 0x28].copy_from_slice(&(data_off as u32).to_le_bytes());
+        buf[l3_off + dir_off..l3_off + dir_off + dir_meta.len()].copy_from_slice(dir_meta);
+        buf[l3_off + file_off..l3_off + file_off + file_meta.len()].copy_from_slice(file_meta);
+        buf[l3_off + data_off..l3_off + data_off + data.len()].copy_from_slice(data);
+        buf
+    }
+
+    fn push_dir(meta: &mut Vec<u8>, parent: u32, sibling: u32, child: u32, file: u32, name: &str) -> u32 {
+        let off = meta.len() as u32;
+        let nb = utf16le(name);
+        meta.extend_from_slice(&parent.to_le_bytes());
+        meta.extend_from_slice(&sibling.to_le_bytes());
+        meta.extend_from_slice(&child.to_le_bytes());
+        meta.extend_from_slice(&file.to_le_bytes());
+        meta.extend_from_slice(&NONE.to_le_bytes());
+        meta.extend_from_slice(&(nb.len() as u32).to_le_bytes());
+        meta.extend_from_slice(&nb);
+        while meta.len() % 4 != 0 {
+            meta.push(0);
+        }
+        off
+    }
+
+    fn push_file(meta: &mut Vec<u8>, parent: u32, sibling: u32, data_off: u64, size: u64, name: &str) -> u32 {
+        let off = meta.len() as u32;
+        let nb = utf16le(name);
+        meta.extend_from_slice(&parent.to_le_bytes());
+        meta.extend_from_slice(&sibling.to_le_bytes());
+        meta.extend_from_slice(&data_off.to_le_bytes());
+        meta.extend_from_slice(&size.to_le_bytes());
+        meta.extend_from_slice(&NONE.to_le_bytes());
+        meta.extend_from_slice(&(nb.len() as u32).to_le_bytes());
+        meta.extend_from_slice(&nb);
+        while meta.len() % 4 != 0 {
+            meta.push(0);
+        }
+        off
+    }
+
     #[test]
-    fn rejects_invalid_ivfc_block_shift() {
+    fn lists_nested_romfs_files_with_exact_offsets() {
+        let mut dm = Vec::new();
+        let mut fm = Vec::new();
+        let f_root = push_file(&mut fm, 0, NONE, 0, 5, "a.bin");
+        let f_sub = push_file(&mut fm, 0x18, NONE, 5, 4, "b.cro");
+        let _root = push_dir(&mut dm, 0, NONE, 0x18, f_root, "");
+        let sub_off = push_dir(&mut dm, 0, NONE, NONE, f_sub, "sub");
+        assert_eq!(sub_off, 0x18);
+
+        let payload = b"HELLO1234";
+        let romfs = build_romfs(&dm, &fm, payload);
+        let files = list(&romfs).expect("valid romfs");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, PathBuf::from("a.bin"));
+        assert_eq!(&romfs[files[0].offset..files[0].offset + files[0].size], b"HELLO");
+        assert_eq!(files[1].path, PathBuf::from("sub").join("b.cro"));
+        assert_eq!(&romfs[files[1].offset..files[1].offset + files[1].size], b"1234");
+    }
+
+    #[test]
+    fn rejects_invalid_ivfc_block_shift_and_magic() {
+        assert!(list(&[0u8; 0x20]).is_err());
         let mut ivfc = vec![0u8; 0x100];
         ivfc[0..4].copy_from_slice(b"IVFC");
         ivfc[0x4C..0x50].copy_from_slice(&40u32.to_le_bytes());
         assert!(list(&ivfc).is_err());
+    }
+
+    #[test]
+    fn rejects_directory_and_file_cycles() {
+        // Directory cycle: root -> child (0x18) -> child (0x18)
+        let mut dm = Vec::new();
+        let _root = push_dir(&mut dm, 0, NONE, 0x18, NONE, "");
+        let child = push_dir(&mut dm, 0, NONE, 0x18, NONE, "loop");
+        assert_eq!(child, 0x18);
+        let romfs = build_romfs(&dm, &[], &[]);
+        assert!(list(&romfs).is_err());
+
+        // File linked-list cycle: file 0 -> sibling 0
+        let mut dm2 = Vec::new();
+        let mut fm2 = Vec::new();
+        let f0 = push_file(&mut fm2, 0, 0, 0, 1, "x");
+        let _root2 = push_dir(&mut dm2, 0, NONE, NONE, f0, "");
+        let romfs2 = build_romfs(&dm2, &fm2, b"Z");
+        assert!(list(&romfs2).is_err());
+    }
+
+    #[test]
+    fn rejects_traversal_names_and_oob_file_ranges() {
+        for bad in ["..", ".", "a/b", "a\\b", "C:x", "bad\0name"] {
+            let mut dm = Vec::new();
+            let mut fm = Vec::new();
+            let f = push_file(&mut fm, 0, NONE, 0, 1, bad);
+            let _root = push_dir(&mut dm, 0, NONE, NONE, f, "");
+            let romfs = build_romfs(&dm, &fm, b"X");
+            assert!(list(&romfs).is_err(), "expected rejection for {bad:?}");
+        }
+
+        // File size extends past RomFS end
+        let mut dm = Vec::new();
+        let mut fm = Vec::new();
+        let f = push_file(&mut fm, 0, NONE, 0, 1024, "big.bin");
+        let _root = push_dir(&mut dm, 0, NONE, NONE, f, "");
+        let romfs = build_romfs(&dm, &fm, b"tiny");
+        assert!(list(&romfs).is_err());
+
+        // File offset overflow
+        let mut dm2 = Vec::new();
+        let mut fm2 = Vec::new();
+        let f2 = push_file(&mut fm2, 0, NONE, u64::MAX - 2, 16, "ovf.bin");
+        let _root2 = push_dir(&mut dm2, 0, NONE, NONE, f2, "");
+        let romfs2 = build_romfs(&dm2, &fm2, b"tiny");
+        assert!(list(&romfs2).is_err());
     }
 }

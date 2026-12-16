@@ -86,7 +86,14 @@ uint32_t control_memory(Ctx *c) {
         // mirrors addr1's pages at addr0 (thread stacks from the heap, in the stack region). On the
         // console the source can't be reached while mirrored, so the pages move: a copy at addr0,
         // and back on unmapping. Guest memory has no aliases
+        if (size == 0) {
+            c->r[1] = addr0;
+            return RESULT_OK;
+        }
         uint32_t addr1 = c->r[2];
+        if ((addr0 % mem::PAGE) != 0 || (addr1 % mem::PAGE) != 0 ||
+            uint64_t(addr0) + size > (uint64_t(1) << 32) || uint64_t(addr1) + size > (uint64_t(1) << 32))
+            return RESULT_INVALID_COMBINATION;
         mem::commit(addr0, size);
         std::memcpy(mem::ptr(addr0), mem::ptr(addr1), size);
         kk.regions[addr0] = {size, perm, MEMSTATE_ALIASED};
@@ -96,13 +103,20 @@ uint32_t control_memory(Ctx *c) {
         return RESULT_OK;
     }
     case MEMOP_UNMAP: {
+        if (size == 0) {
+            c->r[1] = addr0;
+            return RESULT_OK;
+        }
+        if ((addr0 % mem::PAGE) != 0 || uint64_t(addr0) + size > (uint64_t(1) << 32))
+            return RESULT_INVALID_COMBINATION;
         auto it = kk.mirrors.find(addr0);
         if (it != kk.mirrors.end()) {
-            std::memcpy(mem::ptr(it->second), mem::ptr(addr0), size);
+            if (uint64_t(it->second) + size <= (uint64_t(1) << 32))
+                std::memcpy(mem::ptr(it->second), mem::ptr(addr0), size);
             kk.mirrors.erase(it);
         }
         mem::decommit(addr0, size);
-        kk.regions.erase(addr0);
+        erase_region_range(kk.regions, addr0, size);
         c->r[1] = addr0;
         LOG_SVC("ControlMemory unmap %08x+%08x", addr0, size);
         return RESULT_OK;
@@ -174,9 +188,7 @@ uint32_t wait_sync_n(Lock &lk, Ctx *c) {
     uint32_t list = c->r[1], count = c->r[2];
     bool wait_all = c->r[3] != 0;
     int64_t timeout = s64(c->r[0], c->r[4]);
-    constexpr uint32_t MAX_WAIT_HANDLES = 256;
-    if (int32_t(count) < 0 || count > MAX_WAIT_HANDLES) return RESULT_INVALID_COMBINATION;
-    if (count && uint64_t(list) + uint64_t(count) * 4 > (uint64_t(1) << 32)) return RESULT_INVALID_COMBINATION;
+    if (uint32_t err = validate_wait_sync_n(list, count); err != RESULT_OK) return err;
     std::vector<std::shared_ptr<WaitObject>> objs;
     objs.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
@@ -208,6 +220,7 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
     uint32_t addr = c->r[1], type = c->r[2];
     int32_t value = int32_t(c->r[3]);
     int64_t timeout = s64(c->r[4], c->r[5]);
+    if ((addr & 3u) != 0) return RESULT_INVALID_COMBINATION;
     Thread *t = current_thread();
     switch (type) {
     case 0: { // signal: wake up to `value` waiters (all if negative), highest priority first
@@ -226,7 +239,7 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
     case 1: case 2: case 3: case 4: {
         int32_t current = int32_t(mem::read32(addr));
         if (current >= value) return RESULT_OK;
-        if (type == 2 || type == 4) mem::write32(addr, uint32_t(current - 1));
+        if (type == 2 || type == 4) mem::write32(addr, uint32_t(current) - 1u);
         if (type >= 3 && timeout == 0) return RESULT_TIMEOUT;
         t->arbiter = arb.get();
         t->arbiter_addr = addr;
@@ -236,7 +249,7 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
         return t->wait_result;
     }
     default:
-        fatal("ArbitrateAddress type %u", type);
+        return RESULT_INVALID_COMBINATION;
     }
 }
 
@@ -244,13 +257,17 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
 
 uint32_t resource_limit_values(Ctx *c, bool current) {
     uint32_t out = c->r[0], names = c->r[2], count = c->r[3];
+    if (int32_t(count) < 0 || count > 64) return RESULT_INVALID_COMBINATION;
+    if (count && (uint64_t(names) + uint64_t(count) * 4ull > (uint64_t(1) << 32) ||
+                  uint64_t(out) + uint64_t(count) * 8ull > (uint64_t(1) << 32)))
+        return RESULT_INVALID_COMBINATION;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t name = mem::read32(names + i * 4);
         int64_t v = 0;
         switch (name) {
         case 0: v = current ? 0 : 0x18; break;                        // priority
         case 1: v = current ? int64_t(k().heap_size) + int64_t(k().linear_alloc.used()) : 0x04000000; break; // commit (memory)
-        case 2: v = current ? int64_t(k().threads.size()) : 32; break; // threads
+        case 2: v = current ? int64_t(active_thread_count()) : int64_t(RESOURCE_LIMIT_MAX_THREADS); break; // threads
         case 3: v = current ? 0 : 32; break;                          // events
         case 4: v = current ? 0 : 32; break;                          // mutexes
         case 5: v = current ? 0 : 8; break;                           // semaphores
@@ -285,14 +302,18 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         std::fflush(nullptr);
         std::_Exit(0);
     case 0x08: {
+        if (c->r[1] == 0) return RESULT_INVALID_COMBINATION;
         int32_t prio = int32_t(c->r[0]);
         auto t = create_thread(c->r[1], c->r[2], c->r[3], prio);
+        if (!t) return RESULT_OUT_OF_MEMORY;
         LOG_SVC("CreateThread entry=%08x arg=%08x stack=%08x prio=%#x core=%d -> thread %u", c->r[1], c->r[2],
                 c->r[3], prio, int32_t(c->r[4]), t->id);
         c->r[1] = add_handle(t);
         return RESULT_OK;
     }
-    case 0x09: exit_current_thread(lk);
+    case 0x09:
+        // Handled in recomp_svc so k().lock is destroyed before unwinding the guest stack.
+        return RESULT_OK;
     case 0x0A: {
         int64_t ns = s64(c->r[0], c->r[1]);
         if (ns <= 0) {
@@ -334,18 +355,18 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         return RESULT_OK;
     }
     case 0x15: {
-        auto s = std::make_shared<Semaphore>(int32_t(c->r[1]), int32_t(c->r[2]));
+        int32_t initial = int32_t(c->r[1]), max = int32_t(c->r[2]);
+        if (uint32_t err = validate_semaphore_init(initial, max); err != RESULT_OK) return err;
+        auto s = std::make_shared<Semaphore>(initial, max);
         c->r[1] = add_handle(s);
         return RESULT_OK;
     }
     case 0x16: {
         auto s = get<Semaphore>(c->r[1]);
         if (!s) return RESULT_INVALID_HANDLE;
-        int32_t release = int32_t(c->r[2]);
-        if (release < 0) return RESULT_INVALID_COMBINATION;
-        c->r[1] = uint32_t(s->count);
-        int64_t next = int64_t(s->count) + int64_t(release);
-        s->count = int32_t(std::min<int64_t>(s->max, next));
+        int32_t prev = 0;
+        if (uint32_t err = s->release(int32_t(c->r[2]), &prev); err != RESULT_OK) return err;
+        c->r[1] = uint32_t(prev);
         s->wake_waiters();
         return RESULT_OK;
     }
@@ -422,13 +443,20 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
                       sm->name.c_str(), at, sm->address);
         } else {
             // a service's block: place it where the game asks, or pick a spot in the shared region
+            uint64_t bytes64 = mem::page_up(sm->size);
+            if (bytes64 > 0xFFFFFFFFull) return RESULT_INVALID_COMBINATION;
+            uint32_t bytes = uint32_t(bytes64);
             if (!at) {
+                if (uint64_t(k().next_shared) + bytes > (uint64_t(1) << 32)) return RESULT_OUT_OF_MEMORY;
                 at = k().next_shared;
-                k().next_shared += uint32_t(mem::page_up(sm->size));
+                k().next_shared += bytes;
+            } else if ((at % mem::PAGE) != 0 || uint64_t(at) + bytes > (uint64_t(1) << 32)) {
+                return RESULT_INVALID_COMBINATION;
             }
-            uint32_t bytes = uint32_t(mem::page_up(sm->size));
-            mem::commit(at, bytes);
-            k().regions[at] = {bytes, c->r[2], 6};
+            if (bytes) {
+                mem::commit(at, bytes);
+                k().regions[at] = {bytes, c->r[2], 6};
+            }
             sm->address = at;
             sm->mapped = true;
             sm->owns_memory = true;
@@ -440,10 +468,14 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         auto sm = get<SharedMemory>(c->r[0]);
         if (!sm) return RESULT_INVALID_HANDLE;
         uint32_t at = c->r[1];
-        if (sm->mapped && sm->owns_memory && (!at || at == sm->address)) {
-            uint32_t bytes = uint32_t(mem::page_up(sm->size));
-            mem::decommit(sm->address, bytes);
-            k().regions.erase(sm->address);
+        if (sm->mapped && at && at != sm->address) return RESULT_INVALID_COMBINATION;
+        if (sm->mapped && sm->owns_memory) {
+            uint64_t bytes64 = mem::page_up(sm->size);
+            uint32_t bytes = bytes64 <= 0xFFFFFFFFull ? uint32_t(bytes64) : 0;
+            if (bytes && uint64_t(sm->address) + bytes <= (uint64_t(1) << 32)) {
+                mem::decommit(sm->address, bytes);
+                erase_region_range(k().regions, sm->address, bytes);
+            }
             LOG_SVC("UnmapMemoryBlock %s at %08x+%08x", sm->name.c_str(), sm->address, sm->size);
             sm->address = 0;
             sm->mapped = false;
@@ -542,16 +574,24 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
 } // namespace kernel
 
 extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
-    std::unique_lock lk(kernel::k().lock);
-    if (auto *t = kernel::current_thread()) {
-        t->last_svc = imm;
-        t->last_svc_addr = addr;
-        t->last_svc_lr = ctx->r[14];
+    bool exiting = false;
+    {
+        std::unique_lock lk(kernel::k().lock);
+        if (auto *t = kernel::current_thread()) {
+            t->last_svc = imm;
+            t->last_svc_addr = addr;
+            t->last_svc_lr = ctx->r[14];
+        }
+        if (kernel::fixed_clock()) kernel::k().virtual_ticks.fetch_add(kernel::SVC_COST, std::memory_order_acq_rel);
+        if (imm == 0x09) {
+            exiting = kernel::exit_current_thread_prepare(lk);
+        } else {
+            uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
+            ctx->r[0] = r;
+            LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
+            if (kernel::fixed_clock()) kernel::run_due_timers();
+            kernel::maybe_preempt(lk);
+        }
     }
-    if (kernel::fixed_clock()) kernel::k().virtual_ticks += kernel::SVC_COST;
-    uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
-    ctx->r[0] = r;
-    LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
-    if (kernel::fixed_clock()) kernel::run_due_timers();
-    kernel::maybe_preempt(lk);
+    if (exiting) kernel::exit_current_thread_finish();
 }

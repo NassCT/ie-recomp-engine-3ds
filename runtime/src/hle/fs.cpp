@@ -55,8 +55,10 @@ struct Path {
     std::string text() const {
         std::string s;
         if (type == PATH_ASCII) {
-            for (uint8_t c : data)
-                if (c) s.push_back(char(c));
+            for (uint8_t c : data) {
+                if (!c) break;
+                s.push_back(char(c));
+            }
         } else if (type == PATH_UTF16) {
             for (size_t i = 0; i + 1 < data.size(); i += 2) {
                 uint16_t c = uint16_t(data[i] | (data[i + 1] << 8));
@@ -71,15 +73,48 @@ struct Path {
 
 Path read_path(uint32_t type, uint32_t size, uint32_t addr) {
     Path p{type, {}};
-    p.data.assign(mem::ptr(addr), mem::ptr(addr) + size);
+    uint32_t clamped = std::min<uint32_t>(size, 0x10000u);
+    if (clamped && uint64_t(addr) + clamped <= (uint64_t(1) << 32))
+        p.data.assign(mem::ptr(addr), mem::ptr(addr) + clamped);
     return p;
 }
 
-// Maps a guest path under `root`, refusing anything that would escape it.
+stdfs::path strip_trailing_sep(const stdfs::path &p) {
+    stdfs::path norm = p.lexically_normal();
+    if (norm.filename().empty() && norm.has_parent_path() && norm != norm.root_path())
+        norm = norm.parent_path();
+    return norm;
+}
+
+bool is_archive_root(const stdfs::path &root, const stdfs::path &p) {
+    if (root.empty() || p.empty()) return true;
+    if (strip_trailing_sep(p) == strip_trailing_sep(root)) return true;
+    std::error_code ec;
+    return stdfs::equivalent(p, root, ec) && !ec;
+}
+
+// Rejects empty, root, or parent-escaping paths before destructive or mutating archive ops.
+bool is_safe_archive_child(const stdfs::path &root, const stdfs::path &target) {
+    if (root.empty() || target.empty() || is_archive_root(root, target)) return false;
+    stdfs::path r = strip_trailing_sep(root);
+    stdfs::path t = strip_trailing_sep(target);
+    stdfs::path rel = t.lexically_relative(r);
+    if (rel.empty() || rel == ".") return false;
+    auto first = rel.begin();
+    if (first == rel.end() || *first == "..") return false;
+    return true;
+}
+
+// Maps a guest path under `root`, refusing anything that could traverse or escape it.
 std::optional<stdfs::path> host_path(const stdfs::path &root, const Path &p) {
+    if (root.empty()) return std::nullopt;
+    if (p.type != PATH_EMPTY && p.type != PATH_ASCII && p.type != PATH_UTF16) return std::nullopt;
     std::string text = p.text();
-    if (text.find('\\') != std::string::npos || text.find(':') != std::string::npos) return std::nullopt;
-    stdfs::path out = root;
+    for (unsigned char ch : text) {
+        if (ch < 0x20 || ch == '\\' || ch == ':') return std::nullopt;
+    }
+    stdfs::path base = strip_trailing_sep(root);
+    stdfs::path out = base;
     size_t start = 0;
     while (start <= text.size()) {
         size_t end = text.find('/', start);
@@ -89,13 +124,21 @@ std::optional<stdfs::path> host_path(const stdfs::path &root, const Path &p) {
         if (!part.empty() && part != ".") out /= part;
         start = end + 1;
     }
+    out = strip_trailing_sep(out);
+    if (out != base && !is_safe_archive_child(base, out)) return std::nullopt;
     return out;
 }
 
-bool is_archive_root(const stdfs::path &root, const stdfs::path &p) {
-    if (p == root) return true;
-    std::error_code ec;
-    return stdfs::equivalent(p, root, ec) && !ec;
+void format_short_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_out[3]) {
+    std::memset(stem_out, 0, 8);
+    std::memset(ext_out, 0, 3);
+    std::string stem = stdfs::path(name).stem().string();
+    std::string ext = stdfs::path(name).extension().string();
+    if (!ext.empty()) ext = ext.substr(1);
+    for (size_t i = 0; i < 8 && i < stem.size(); i++)
+        stem_out[i] = uint8_t(std::toupper(static_cast<unsigned char>(stem[i])));
+    for (size_t i = 0; i < 3 && i < ext.size(); i++)
+        ext_out[i] = uint8_t(std::toupper(static_cast<unsigned char>(ext[i])));
 }
 
 // ---- files ----
@@ -266,12 +309,7 @@ struct Directory : Service {
                     e[i * 2] = uint8_t(name[i]); // UTF-16LE
                 }
                 // 8.3 short name and extension, upper case
-                std::string stem = stdfs::path(name).stem().string(), ext = stdfs::path(name).extension().string();
-                if (!ext.empty()) ext = ext.substr(1);
-                for (size_t i = 0; i < 8 && i < stem.size(); i++)
-                    e[0x20C + i] = uint8_t(std::toupper(static_cast<unsigned char>(stem[i])));
-                for (size_t i = 0; i < 3 && i < ext.size(); i++)
-                    e[0x215 + i] = uint8_t(std::toupper(static_cast<unsigned char>(ext[i])));
+                format_short_83(name, e + 0x20C, e + 0x215);
                 e[0x219] = 1;
                 bool dir = en.dir;
                 e[0x21B] = dir;
@@ -378,25 +416,33 @@ stdfs::path fill_version(const Archive &a, const stdfs::path &p) {
     return p;
 }
 
+bool should_migrate_yw2_saves_impl(uint64_t program_id, bool ie_recomp_mode) {
+    return !ie_recomp_mode && program_id == PSYCHIC_SPECTERS;
+}
+
 // moves the save from before per-game folders into Psychic Specters' (the only game there was)
 void move_old_saves() {
     stdfs::path top = platform::state_dir(), to = platform::game_dir(PSYCHIC_SPECTERS);
     std::error_code ec;
-    if (!stdfs::exists(top / "save", ec)) return;
-    if (stdfs::exists(to / "save", ec)) {
+    if (!stdfs::exists(top / "save", ec) || ec) return;
+    if (stdfs::exists(to / "save", ec) && !ec) {
         LOG("fs: both %s and %s exist; leaving the old one alone", (top / "save").string().c_str(),
             (to / "save").string().c_str());
         return;
     }
     stdfs::create_directories(to, ec);
+    if (ec) return;
     auto move = [&](const stdfs::path &from, const stdfs::path &dest) {
-        stdfs::rename(from, dest, ec);
-        if (ec) LOG("fs: could not move %s: %s", from.string().c_str(), ec.message().c_str());
+        std::error_code rec;
+        stdfs::rename(from, dest, rec);
+        if (rec) LOG("fs: could not move %s (%d)", from.string().c_str(), rec.value());
     };
     std::vector<std::pair<stdfs::path, stdfs::path>> moves{{top / "save", to / "save"}}; // listed first, then moved
-    for (auto &e : stdfs::directory_iterator(top, ec))
-        if (e.path().filename().string().starts_with("save_secure_value_"))
-            moves.push_back({e.path(), to / e.path().filename()});
+    for (auto it = stdfs::directory_iterator(top, ec), end = stdfs::directory_iterator(); !ec && it != end;
+         it.increment(ec)) {
+        if (it->path().filename().string().starts_with("save_secure_value_"))
+            moves.push_back({it->path(), to / it->path().filename()});
+    }
     for (auto &[from, dest] : moves) move(from, dest);
     LOG("fs: moved Psychic Specters' save data to %s", to.string().c_str());
 }
@@ -404,7 +450,7 @@ void move_old_saves() {
 // this game's own data folder
 const stdfs::path &game_root() {
     static const stdfs::path root = [] {
-        if (dump().program_id() == PSYCHIC_SPECTERS && !platform::ie_recomp_mode()) move_old_saves();
+        if (should_migrate_yw2_saves_impl(dump().program_id(), platform::ie_recomp_mode())) move_old_saves();
         stdfs::path r = platform::game_dir(dump().program_id());
         std::error_code ec;
         stdfs::create_directories(r, ec);
@@ -446,7 +492,7 @@ struct FsUser : Service {
             uint32_t w[3] = {};
             std::memcpy(w, path.data.data(), std::min<size_t>(path.data.size(), sizeof w));
             stdfs::path root = extdata_root(w[1], w[2]);
-            if (!stdfs::exists(root, ec) && w[2] == 0)
+            if (!platform::ie_recomp_mode() && !stdfs::exists(root, ec) && w[2] == 0)
                 for (const ExtdataBridge &b : EXTDATA_BRIDGES)
                     if (w[1] == b.wanted && stdfs::exists(extdata_root(b.instead, 0), ec)) {
                         LOG("fs: extdata %08x isn't here; linking with %08x instead (%s)", b.wanted, b.instead, b.what);
@@ -454,11 +500,13 @@ struct FsUser : Service {
                     }
             if (!stdfs::exists(root, ec)) return ERR_EXTDATA_NOT_FOUND;
             *out = {id, root};
-            uint32_t self = uint32_t(dump().program_id() >> 8) & 0xFFFFF; // the running game's unique id
-            for (const VersionFamily &v : VERSION_FAMILIES)
-                if (w[2] == 0 && root == extdata_root(v.extdata, 0) &&
-                    std::find(std::begin(v.own), std::end(v.own), self) == std::end(v.own))
-                    out->versions = &v;
+            if (!platform::ie_recomp_mode()) {
+                uint32_t self = uint32_t(dump().program_id() >> 8) & 0xFFFFF; // the running game's unique id
+                for (const VersionFamily &v : VERSION_FAMILIES)
+                    if (w[2] == 0 && root == extdata_root(v.extdata, 0) &&
+                        std::find(std::begin(v.own), std::end(v.own), self) == std::end(v.own))
+                        out->versions = &v;
+            }
             return kernel::RESULT_OK;
         }
         case SDMC: {
@@ -521,11 +569,11 @@ struct FsUser : Service {
             return kernel::RESULT_OK;
         }
         auto p = host_path(a.root, path);
-        if (!p) return ERR_PATH_NOT_FOUND;
+        if (!p || !is_safe_archive_child(a.root, *p)) return ERR_PATH_NOT_FOUND;
         std::error_code ec;
         bool write = flags & 2, create = flags & 4;
         if (!write && !create) p = fill_version(a, *p);
-        if (!stdfs::exists(*p, ec)) {
+        if (!stdfs::exists(*p, ec) || ec) {
             if (!create) return ERR_FILE_NOT_FOUND;
             std::ofstream(*p, std::ios::binary);
         }
@@ -619,7 +667,7 @@ struct FsUser : Service {
             auto p = a && !a->root.empty() ? host_path(a->root, path) : std::nullopt;
             uint32_t result;
             std::error_code ec;
-            if (!p || is_archive_root(a->root, *p) || !stdfs::exists(*p, ec)) {
+            if (!p || !is_safe_archive_child(a->root, *p) || !stdfs::exists(*p, ec) || ec) {
                 result = req.id() == 0x0804 ? ERR_FILE_NOT_FOUND : ERR_PATH_NOT_FOUND;
             } else {
                 if (req.id() == 0x0807) stdfs::remove_all(*p, ec);
@@ -639,11 +687,12 @@ struct FsUser : Service {
             auto dp = da && !da->root.empty() ? host_path(da->root, dst) : std::nullopt;
             uint32_t result = ERR_PATH_NOT_FOUND;
             std::error_code ec;
-            if (sp && dp && !is_archive_root(sa->root, *sp) && !is_archive_root(da->root, *dp) &&
-                stdfs::exists(*sp, ec)) {
-                if (stdfs::exists(*dp, ec)) {
+            if (sp && dp && is_safe_archive_child(sa->root, *sp) && is_safe_archive_child(da->root, *dp) &&
+                stdfs::exists(*sp, ec) && !ec) {
+                if (stdfs::exists(*dp, ec) && !ec) {
                     result = ERR_ALREADY_EXISTS;
                 } else {
+                    ec.clear();
                     stdfs::rename(*sp, *dp, ec);
                     result = ec ? ERR_PATH_NOT_FOUND : kernel::RESULT_OK;
                 }
@@ -658,15 +707,21 @@ struct FsUser : Service {
             auto p = a && !a->root.empty() ? host_path(a->root, path) : std::nullopt;
             uint32_t result;
             std::error_code ec;
-            if (!p || is_archive_root(a->root, *p) || !stdfs::exists(p->parent_path(), ec)) {
+            if (!p || !is_safe_archive_child(a->root, *p) || !stdfs::exists(p->parent_path(), ec) || ec) {
                 result = ERR_PATH_NOT_FOUND;
-            } else if (stdfs::exists(*p, ec)) {
+            } else if (stdfs::exists(*p, ec) && !ec) {
                 result = ERR_ALREADY_EXISTS;
             } else {
                 std::ofstream out(*p, std::ios::binary);
+                bool opened = bool(out);
                 out.close();
-                stdfs::resize_file(*p, size, ec);
-                result = ec ? ERR_PATH_NOT_FOUND : kernel::RESULT_OK;
+                if (!opened) {
+                    result = ERR_PATH_NOT_FOUND;
+                } else {
+                    ec.clear();
+                    stdfs::resize_file(*p, size, ec);
+                    result = ec ? ERR_PATH_NOT_FOUND : kernel::RESULT_OK;
+                }
             }
             LOG_IPC("fs CreateFile \"%s\" (%llu bytes) -> %08x", path.text().c_str(), (unsigned long long)size,
                     result);
@@ -678,10 +733,12 @@ struct FsUser : Service {
             Path path = read_path(req.arg(3), req.arg(4), req.arg(7));
             auto p = a && !a->root.empty() ? host_path(a->root, path) : std::nullopt;
             std::error_code ec;
-            uint32_t result = !p                             ? ERR_PATH_NOT_FOUND
-                              : stdfs::exists(*p, ec)        ? ERR_DIR_ALREADY_EXISTS
-                              : stdfs::create_directory(*p, ec) && !ec ? kernel::RESULT_OK
-                                                                       : ERR_PATH_NOT_FOUND;
+            uint32_t result = !p                                         ? ERR_PATH_NOT_FOUND
+                              : is_archive_root(a->root, *p)             ? ERR_DIR_ALREADY_EXISTS
+                              : !is_safe_archive_child(a->root, *p)      ? ERR_PATH_NOT_FOUND
+                              : (stdfs::exists(*p, ec) && !ec)           ? ERR_DIR_ALREADY_EXISTS
+                              : (stdfs::create_directory(*p, ec) && !ec) ? kernel::RESULT_OK
+                                                                         : ERR_PATH_NOT_FOUND;
             req.reply(1, 0, result);
             break;
         }
@@ -691,14 +748,29 @@ struct FsUser : Service {
             auto p = a && !a->root.empty() ? host_path(a->root, path) : std::nullopt;
             if (p) p = fill_version(*a, *p);
             std::error_code ec;
-            if (!p || !stdfs::is_directory(*p, ec)) {
+            if (!p || !stdfs::is_directory(*p, ec) || ec) {
                 req.reply(1, 0, ERR_PATH_NOT_FOUND);
                 break;
             }
             auto d = std::make_shared<Directory>();
-            for (auto &e : stdfs::directory_iterator(*p, ec))
-                d->entries.push_back({e.path().filename().string(), e.is_directory(ec), e.is_directory(ec) ? 0 : e.file_size(ec)});
+            auto it = stdfs::directory_iterator(*p, ec);
+            if (ec) {
+                req.reply(1, 0, ERR_PATH_NOT_FOUND);
+                break;
+            }
+            for (auto end = stdfs::directory_iterator(); !ec && it != end; it.increment(ec)) {
+                std::error_code eec;
+                bool is_dir = it->is_directory(eec);
+                if (eec) continue;
+                uint64_t sz = 0;
+                if (!is_dir) {
+                    auto fsz = it->file_size(eec);
+                    sz = eec ? 0 : uint64_t(fsz);
+                }
+                d->entries.push_back({it->path().filename().string(), is_dir, sz});
+            }
             // another game's link data: every version's folder, if any one is there
+            ec.clear();
             if (a->versions && stdfs::equivalent(*p, a->root, ec) && !ec) {
                 std::string prefix = a->versions->prefix;
                 bool any = std::any_of(d->entries.begin(), d->entries.end(), [&](auto &e) {
@@ -784,8 +856,15 @@ struct FsUser : Service {
                 fs::flush_all();
                 std::error_code ec;
                 stdfs::remove_all(save_root(), ec);
-                for (auto &e : stdfs::directory_iterator(game_root(), ec))
-                    if (e.path().filename().string().starts_with("save_secure_value_")) stdfs::remove(e.path(), ec);
+                ec.clear();
+                for (auto it = stdfs::directory_iterator(game_root(), ec), end = stdfs::directory_iterator();
+                     !ec && it != end; it.increment(ec)) {
+                    if (it->path().filename().string().starts_with("save_secure_value_")) {
+                        std::error_code rec;
+                        stdfs::remove(it->path(), rec);
+                    }
+                }
+                ec.clear();
                 stdfs::create_directories(save_root(), ec);
                 LOG("fs: formatted save data at %s", save_root().string().c_str());
             }
@@ -803,6 +882,23 @@ namespace fs {
 void flush_all() {
     std::lock_guard lk(host_files_lock);
     for (File *f : open_host_files) f->flush_locked();
+}
+
+std::optional<std::filesystem::path> resolve_archive_path(const std::filesystem::path &root, uint32_t path_type,
+                                                          const std::vector<uint8_t> &raw) {
+    return host_path(root, Path{path_type, raw});
+}
+
+bool is_safe_delete_target(const std::filesystem::path &root, const std::filesystem::path &target) {
+    return is_safe_archive_child(root, target);
+}
+
+void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_out[3]) {
+    format_short_83(name, stem_out, ext_out);
+}
+
+bool should_migrate_yw2_saves(uint64_t program_id, bool ie_recomp_mode) {
+    return should_migrate_yw2_saves_impl(program_id, ie_recomp_mode);
 }
 } // namespace fs
 

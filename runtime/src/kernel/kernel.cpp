@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <chrono>
-#include <ctime>
+#include <csetjmp>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <random>
 
 namespace kernel {
@@ -38,22 +40,69 @@ Thread *pick_next() {
     return best;
 }
 
-// set while a ready thread outranks the running one (see recomp_preempt)
-volatile uint32_t preempt_pending = 0;
+// set while a ready thread outranks the running one (see recomp_preempt); kept as aligned uint32_t
+// storage so recomp_preempt_flag preserves the volatile uint32_t* module ABI while all C++ accesses
+// are atomic.
+alignas(alignof(std::atomic<uint32_t>)) uint32_t preempt_pending_storage = 0;
+
+inline uint32_t load_preempt() {
+#if defined(__cpp_lib_atomic_ref) && __cpp_lib_atomic_ref >= 201806L
+    return std::atomic_ref<uint32_t>(preempt_pending_storage).load(std::memory_order_acquire);
+#elif defined(__clang__) || defined(__GNUC__)
+    return __atomic_load_n(&preempt_pending_storage, __ATOMIC_ACQUIRE);
+#else
+    return reinterpret_cast<const std::atomic<uint32_t> &>(preempt_pending_storage).load(std::memory_order_acquire);
+#endif
+}
+
+inline void store_preempt(uint32_t v) {
+#if defined(__cpp_lib_atomic_ref) && __cpp_lib_atomic_ref >= 201806L
+    std::atomic_ref<uint32_t>(preempt_pending_storage).store(v, std::memory_order_release);
+#elif defined(__clang__) || defined(__GNUC__)
+    __atomic_store_n(&preempt_pending_storage, v, __ATOMIC_RELEASE);
+#else
+    reinterpret_cast<std::atomic<uint32_t> &>(preempt_pending_storage).store(v, std::memory_order_release);
+#endif
+}
+
+struct ThreadExitJump {
+    std::jmp_buf env{};
+    bool active = false;
+};
+thread_local ThreadExitJump tls_exit_jmp;
+
+// Runs guest entry `fn(ctx)` with a setjmp trap so svcExitThread can unwind pure C guest frames
+// cleanly and let the host OS thread return without leaking its stack or skipping C++ destructors.
+bool run_guest_with_exit_trap(RecompFn fn, Ctx *ctx) {
+    tls_exit_jmp.active = true;
+    if (setjmp(tls_exit_jmp.env) == 0) {
+        fn(ctx);
+        tls_exit_jmp.active = false;
+        return false;
+    }
+    tls_exit_jmp.active = false;
+    return true;
+}
 
 uint64_t raw_ns() {
     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_time);
     return ns.count() > 0 ? uint64_t(ns.count()) : 0;
 }
 
+// Releases k().lock while paused so set_paused() on the UI thread never contends with k().lock.
 void wait_if_paused(std::unique_lock<std::mutex> &lk) {
     if (!k().paused.load(std::memory_order_acquire)) return;
-    k().pause_cv.wait(lk, [] { return !k().paused.load(std::memory_order_acquire); });
+    lk.unlock();
+    {
+        std::unique_lock plk(k().pause_lock);
+        k().pause_cv.wait(plk, [] { return !k().paused.load(std::memory_order_acquire); });
+    }
+    lk.lock();
 }
 
 void switch_to(Thread *next) {
     k().current = next;
-    preempt_pending = k().paused.load(std::memory_order_relaxed) ? 1 : 0; // the best ready thread runs now
+    store_preempt(k().paused.load(std::memory_order_acquire) ? 1u : 0u); // the best ready thread runs now
     if (next) {
         next->state = ThreadState::Running;
         next->cv.notify_one();
@@ -63,8 +112,11 @@ void switch_to(Thread *next) {
 }
 
 void wait_until_current(Thread *t, std::unique_lock<std::mutex> &lk) {
-    t->cv.wait(lk, [t] { return k().current == t; });
-    wait_if_paused(lk);
+    for (;;) {
+        t->cv.wait(lk, [t] { return k().current == t; });
+        if (!k().paused.load(std::memory_order_acquire)) return;
+        wait_if_paused(lk);
+    }
 }
 
 // moves t to the back of the thread list so equal-priority threads take turns
@@ -83,7 +135,7 @@ void timer_loop() {
     std::unique_lock lk(k().lock);
     for (;;) {
         if (k().paused.load(std::memory_order_acquire)) {
-            k().pause_cv.wait(lk, [] { return !k().paused.load(std::memory_order_acquire); });
+            wait_if_paused(lk);
             continue;
         }
         auto &timers = k().timers;
@@ -100,7 +152,7 @@ void timer_loop() {
                 k().timer_cv.wait(lk);
                 continue;
             }
-            if (due > now) k().virtual_ticks = due;
+            if (due > now) k().virtual_ticks.store(due, std::memory_order_release);
             run_due_timers();
             continue;
         }
@@ -116,15 +168,20 @@ void timer_loop() {
 }
 
 void thread_main(std::shared_ptr<Thread> t) {
-    std::unique_lock lk(k().lock);
-    wait_until_current(t.get(), lk);
-    RecompFn fn = lookup(t->entry);
-    if (!fn) fatal("thread entry %08x was not recompiled", t->entry);
-    lk.unlock();
-    fn(&t->ctx);
-    // returning from the entry function ends the thread
-    lk.lock();
-    exit_current_thread(lk);
+    RecompFn fn = nullptr;
+    Ctx *ctx = &t->ctx;
+    {
+        std::unique_lock lk(k().lock);
+        wait_until_current(t.get(), lk);
+        fn = lookup(t->entry);
+        if (!fn) fatal("thread entry %08x was not recompiled", t->entry);
+    }
+    bool exited_via_svc = run_guest_with_exit_trap(fn, ctx);
+    if (!exited_via_svc) {
+        // returning from the entry function ends the thread
+        std::unique_lock lk(k().lock);
+        exit_current_thread_prepare(lk);
+    }
 }
 } // namespace
 
@@ -134,25 +191,28 @@ Kernel &k() {
 }
 
 void set_paused(bool paused) {
-    std::lock_guard lk(k().lock);
-    bool was = k().paused.load(std::memory_order_relaxed);
-    if (paused == was) return;
-    if (paused) {
-        uint64_t raw = raw_ns();
-        uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
-        k().pause_started_ns = raw;
-        k().frozen_ns.store(raw > off ? raw - off : 0, std::memory_order_release);
-        k().paused.store(true, std::memory_order_release);
-        preempt_pending = 1;
-        k().timer_cv.notify_all();
-    } else {
-        uint64_t raw = raw_ns();
-        if (raw > k().pause_started_ns)
-            k().paused_offset_ns.fetch_add(raw - k().pause_started_ns, std::memory_order_release);
-        k().paused.store(false, std::memory_order_release);
-        k().pause_cv.notify_all();
-        k().timer_cv.notify_all();
+    {
+        std::lock_guard plk(k().pause_lock);
+        bool was = k().paused.load(std::memory_order_relaxed);
+        if (paused == was) return;
+        k().clock_seq.fetch_add(1, std::memory_order_acq_rel); // odd: clock update in progress
+        if (paused) {
+            uint64_t raw = raw_ns();
+            uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
+            k().pause_started_ns = raw;
+            k().frozen_ns.store(raw > off ? raw - off : 0, std::memory_order_relaxed);
+            k().paused.store(true, std::memory_order_relaxed);
+            store_preempt(1u);
+        } else {
+            uint64_t raw = raw_ns();
+            if (raw > k().pause_started_ns)
+                k().paused_offset_ns.fetch_add(raw - k().pause_started_ns, std::memory_order_relaxed);
+            k().paused.store(false, std::memory_order_relaxed);
+        }
+        k().clock_seq.fetch_add(1, std::memory_order_release); // even: snapshot consistent
+        if (!paused) k().pause_cv.notify_all();
     }
+    k().timer_cv.notify_all();
 }
 
 bool is_paused() { return k().paused.load(std::memory_order_acquire); }
@@ -177,12 +237,23 @@ bool fixed_clock() {
 }
 
 uint64_t ticks() {
-    if (fixed_clock()) return k().virtual_ticks.load();
-    if (k().paused.load(std::memory_order_acquire))
-        return ns_to_ticks(k().frozen_ns.load(std::memory_order_acquire));
-    uint64_t raw = raw_ns();
-    uint64_t off = k().paused_offset_ns.load(std::memory_order_acquire);
-    return ns_to_ticks(raw > off ? raw - off : 0);
+    if (fixed_clock()) return k().virtual_ticks.load(std::memory_order_acquire);
+    for (;;) {
+        uint64_t s1 = k().clock_seq.load(std::memory_order_acquire);
+        if (s1 & 1u) continue; // pause transition in progress
+        bool p = k().paused.load(std::memory_order_relaxed);
+        uint64_t ns;
+        if (p) {
+            ns = k().frozen_ns.load(std::memory_order_relaxed);
+        } else {
+            uint64_t raw = raw_ns();
+            uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
+            ns = raw > off ? raw - off : 0;
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        uint64_t s2 = k().clock_seq.load(std::memory_order_relaxed);
+        if (s1 == s2) return ns_to_ticks(ns);
+    }
 }
 
 // ---- wait objects ----
@@ -268,7 +339,7 @@ void make_ready(Thread *t) {
     t->arbiter = nullptr;
     t->arbiter_addr = 0;
     if (!k().current) switch_to(pick_next());
-    else if (t->priority < k().current->priority) preempt_pending = 1;
+    else if (t->priority < k().current->priority) store_preempt(1u);
 }
 
 void block_current(std::unique_lock<std::mutex> &lk) {
@@ -291,7 +362,7 @@ void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
     k().released--;
     t->state = ThreadState::Ready;
     if (!k().current) switch_to(pick_next());
-    else if (t->priority < k().current->priority) preempt_pending = 1;
+    else if (t->priority < k().current->priority) store_preempt(1u);
     // otherwise the running thread hands over at its next SVC if `t` has priority
     wait_until_current(t, lk);
 }
@@ -301,7 +372,7 @@ void maybe_preempt(std::unique_lock<std::mutex> &lk) {
     Thread *cur = k().current;
     Thread *best = pick_next();
     if (!cur || !best || best->priority >= cur->priority) {
-        if (!k().paused.load(std::memory_order_relaxed)) preempt_pending = 0;
+        if (!k().paused.load(std::memory_order_acquire)) store_preempt(0u);
         return;
     }
     cur->state = ThreadState::Ready;
@@ -354,12 +425,14 @@ void schedule_periodic(uint64_t ns, std::function<void()> fn) {
 void arm_wait_timeout(Thread *t, int64_t ns) {
     if (ns < 0) return; // wait forever
     uint64_t id = t->wait_id;
-    schedule_timer(uint64_t(ns), [t, id] {
-        if (t->state != ThreadState::Waiting || t->wait_id != id) return;
-        for (auto &o : t->wait_objects) std::erase(o->waiters, t);
-        t->wait_objects.clear();
-        t->wait_result = RESULT_TIMEOUT;
-        make_ready(t);
+    std::weak_ptr<Thread> weak = std::static_pointer_cast<Thread>(t->shared_from_this());
+    schedule_timer(uint64_t(ns), [weak, id] {
+        auto th = weak.lock();
+        if (!th || th->state != ThreadState::Waiting || th->wait_id != id) return;
+        for (auto &o : th->wait_objects) std::erase(o->waiters, th.get());
+        th->wait_objects.clear();
+        th->wait_result = RESULT_TIMEOUT;
+        make_ready(th.get());
     });
 }
 
@@ -385,40 +458,73 @@ void dump_threads(std::FILE *to) {
 
 // ---- threads ----
 
-std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority) {
+uint32_t active_thread_count() {
+    uint32_t n = 0;
+    for (const auto &t : k().threads)
+        if (t && t->state != ThreadState::Dead) n++;
+    return n;
+}
+
+std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority,
+                                      bool spawn_host) {
+    auto slot = k().tls_alloc.alloc();
+    if (!slot) {
+        LOG("kernel: TLS slot pool exhausted (%u active threads)", active_thread_count());
+        return nullptr;
+    }
+    if (!mem::is_committed(slot->address)) mem::commit(mem::page_down(slot->address), mem::PAGE);
+    std::memset(mem::ptr(slot->address), 0, TLS_SLOT_SIZE);
+
     auto t = std::make_shared<Thread>();
     t->id = k().next_thread_id++;
     t->priority = priority;
     t->entry = entry;
+    t->tls_slot = slot->slot;
     t->ctx.r[0] = arg;
     t->ctx.r[13] = stack_top;
     t->ctx.r[15] = entry;
-    t->ctx.tls = mem::TLS_BASE + (t->id - 1) * 0x200;
-    if (!mem::is_committed(t->ctx.tls)) mem::commit(mem::page_down(t->ctx.tls), mem::PAGE);
+    t->ctx.tls = slot->address;
     t->state = ThreadState::Ready;
     k().threads.push_back(t);
-    if (entry) {
-        t->host = std::thread(thread_main, t);
-        t->host.detach();
+    if (spawn_host && entry) {
+        std::thread(thread_main, t).detach();
     }
     return t;
 }
 
-void exit_current_thread(std::unique_lock<std::mutex> &lk) {
+bool exit_current_thread_prepare(std::unique_lock<std::mutex> &) {
     Thread *cur = k().current;
+    if (!cur) return false;
     cur->state = ThreadState::Dead;
     LOG_SVC("thread %u exited", cur->id);
     for (auto &w : cur->held)
         if (auto m = w.lock(); m && m->owner == cur) {
             LOG_SVC("thread %u exited holding a mutex: released", cur->id);
-            m->owner = nullptr, m->lock_count = 0;
+            m->owner = nullptr;
+            m->lock_count = 0;
             m->wake_waiters();
         }
     cur->held.clear();
+    for (auto &o : cur->wait_objects) std::erase(o->waiters, cur);
+    cur->wait_objects.clear();
+    if (cur->tls_slot != UINT32_MAX) {
+        if (mem::is_committed(cur->ctx.tls)) std::memset(mem::ptr(cur->ctx.tls), 0, TLS_SLOT_SIZE);
+        auto freed = k().tls_alloc.release(cur->tls_slot);
+        cur->tls_slot = UINT32_MAX;
+        if (freed.can_decommit && mem::is_committed(freed.page_addr)) mem::decommit(freed.page_addr, mem::PAGE);
+    }
     cur->wake_waiters();
+    // Drop from live scheduler table so ResourceLimit and pick_next never accumulate exited threads;
+    // any open Thread handle keeps the object alive via shared_ptr until CloseHandle.
+    std::erase_if(k().threads, [cur](const std::shared_ptr<Thread> &p) { return p.get() == cur; });
+    if (k().threads.empty()) k().all_threads_cv.notify_all();
     switch_to(pick_next());
-    // the host thread parks forever; the guest stack frames above it are abandoned
-    for (;;) cur->cv.wait(lk);
+    return tls_exit_jmp.active;
+}
+
+[[noreturn]] void exit_current_thread_finish() {
+    if (tls_exit_jmp.active) std::longjmp(tls_exit_jmp.env, 1);
+    std::abort();
 }
 
 // ---- process ----
@@ -468,16 +574,26 @@ void init(const GameImage &game) {
 }
 
 void run(const GameImage &game) {
-    std::unique_lock lk(k().lock);
-    auto main = create_thread(0, 0, mem::STACK_TOP, game.main_priority);
-    add_handle(main);
-    switch_to(main.get());
-    RecompFn fn = lookup(game.entry);
-    if (!fn) fatal("entry point %08x was not recompiled", game.entry);
-    LOG("starting main thread at %08x", game.entry);
-    lk.unlock();
-    fn(&main->ctx);
-    LOG("main thread returned from its entry point");
+    std::shared_ptr<Thread> main;
+    RecompFn fn = nullptr;
+    {
+        std::unique_lock lk(k().lock);
+        main = create_thread(0, 0, mem::STACK_TOP, game.main_priority, false);
+        if (!main) fatal("could not create main thread");
+        add_handle(main);
+        switch_to(main.get());
+        fn = lookup(game.entry);
+        if (!fn) fatal("entry point %08x was not recompiled", game.entry);
+        LOG("starting main thread at %08x", game.entry);
+    }
+    bool exited_via_svc = run_guest_with_exit_trap(fn, &main->ctx);
+    if (exited_via_svc) {
+        std::unique_lock lk(k().lock);
+        k().all_threads_cv.wait(lk, [] { return k().threads.empty(); });
+        LOG("all guest threads exited");
+    } else {
+        LOG("main thread returned from its entry point");
+    }
     hle::fs::flush_all();
     std::fflush(nullptr);
     std::_Exit(0);
@@ -497,15 +613,16 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
 
 // With the fixed clock, every backward branch of guest code calls recomp_preempt: guest code that
 // runs on moves the clock by LOOP_COST per loop turn, and fires the timers that come due
-static volatile uint32_t always = 1;
-volatile uint32_t *recomp_preempt_flag = kernel::fixed_clock() ? &always : &kernel::preempt_pending;
+static uint32_t always_preempt_storage = 1;
+volatile uint32_t *recomp_preempt_flag =
+    kernel::fixed_clock() ? &always_preempt_storage : &kernel::preempt_pending_storage;
 
 // a loop in guest code saw a higher-priority thread ready: hand it the CPU, as an SVC would
 void recomp_preempt(Ctx *) {
     if (kernel::fixed_clock()) {
         auto &k = kernel::k();
         uint64_t now = k.virtual_ticks.fetch_add(kernel::LOOP_COST, std::memory_order_relaxed) + kernel::LOOP_COST;
-        if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::preempt_pending &&
+        if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::load_preempt() &&
             !k.paused.load(std::memory_order_relaxed))
             return;
         std::unique_lock lk(k.lock);

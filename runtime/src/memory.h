@@ -33,6 +33,9 @@ void write32(uint32_t addr, uint32_t value);
 bool guest_address(const void *host, uint32_t *out);
 
 inline uint32_t page_down(uint32_t a) { return a & ~(PAGE - 1); }
-inline uint64_t page_up(uint64_t a) { return (a + PAGE - 1) & ~uint64_t(PAGE - 1); }
+inline uint64_t page_up(uint64_t a) {
+    if (a > UINT64_MAX - (PAGE - 1)) return UINT64_MAX & ~uint64_t(PAGE - 1);
+    return (a + PAGE - 1) & ~uint64_t(PAGE - 1);
+}
 
 } // namespace mem
