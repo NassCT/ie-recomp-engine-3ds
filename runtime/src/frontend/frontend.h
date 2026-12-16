@@ -39,6 +39,10 @@ void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height);
 
 // queues `frames` stereo s16 samples at the DSP rate (32728 Hz) for playback; any thread
 void play_audio(const int16_t *samples, int frames);
+// fades out queued audio smoothly (e.g. DSP sleep/shutdown) without locking pause state; any thread
+void audio_fade_out();
+// marks an intentional audio gap (e.g. DSP init/wakeup) so playback resumes with a fade-in; any thread
+void audio_restart();
 
 // Shows the launcher (unless turned off, or `play` is set), then runs `start(dump path)` on its own
 // thread while this (main) thread runs the window; never returns. `cli_dump` (may be null)

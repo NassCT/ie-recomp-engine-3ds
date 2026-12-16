@@ -97,7 +97,6 @@ void put(std::vector<uint8_t> &v, const void *p, size_t n) {
     v.insert(v.end(), b, b + n);
 }
 void put16(std::vector<uint8_t> &v, uint16_t x) { put(v, &x, 2); }
-void put32(std::vector<uint8_t> &v, uint32_t x) { put(v, &x, 4); }
 uint16_t get16(const uint8_t *p) { return uint16_t(p[0] | p[1] << 8); }
 
 // The beacon frame body (after the 802.11 header) a host on hardware would send: fixed fields,

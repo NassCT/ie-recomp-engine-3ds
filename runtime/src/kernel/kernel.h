@@ -9,7 +9,9 @@
 // Kernel state is protected by one mutex (`lock`), held only while handling an SVC or a
 // host-side event (timers, service interrupts), never while guest code runs.
 
+#include "linear_alloc.h"
 #include "loader.h"
+#include "memory.h"
 #include "recomp.h"
 
 #include <atomic>
@@ -203,7 +205,7 @@ struct Kernel {
     // heap bookkeeping for ControlMemory / QueryMemory
     uint32_t heap_size = 0;
     uint32_t next_shared = 0x10000000; // where unplaced shared memory blocks get mapped
-    uint32_t linear_used = 0;
+    LinearAllocator linear_alloc{mem::LINEAR_BASE, mem::LINEAR_SIZE, mem::PAGE};
     struct Region {
         uint32_t size;
         uint32_t perm;

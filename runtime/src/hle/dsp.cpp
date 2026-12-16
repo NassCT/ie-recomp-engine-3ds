@@ -3,6 +3,7 @@
 #include "service.h"
 
 #include "audio/dsp_hle.h"
+#include "frontend/frontend.h"
 #include "log.h"
 #include "memory.h"
 
@@ -114,9 +115,11 @@ struct Dsp : Service {
             for (uint16_t a : STRUCT_ADDRESSES) push16(a);
             if (state == 0) audio::reset();
             running = true;
+            frontend::audio_restart();
             LOG("dsp: audio %s", state == 0 ? "initialized" : "woken up");
             signal(2, PIPE_AUDIO);
         } else if (state == 1 || state == 3) {
+            if (running) frontend::audio_fade_out();
             running = false;
         }
     }
@@ -143,6 +146,7 @@ struct Dsp : Service {
             req.reply(1, 0);
             break;
         case 0x0012: // UnloadComponent
+            if (running) frontend::audio_fade_out();
             running = false;
             owed_ns = 0;
             pipes.clear();

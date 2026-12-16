@@ -1,10 +1,18 @@
 #include "audio/bcstm.h"
 
-#include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
 
 namespace {
 
@@ -61,46 +69,46 @@ std::vector<uint8_t> make_pcm16_bcstm(uint32_t rate, const std::vector<int16_t> 
 static void test_valid_pcm16() {
     auto raw = make_pcm16_bcstm(32728, {100, -200, 300, -400}, {10, -20, 30, -40});
     auto st = audio::decode_bcstm(raw);
-    assert(st.has_value());
-    assert(st->rate == 32728);
-    assert(st->loops == true);
-    assert(st->loop_start == 1);
-    assert(st->frames.size() == 8);
-    assert(st->frames[0] == 100 && st->frames[1] == 10);
-    assert(st->frames[2] == -200 && st->frames[3] == -20);
-    assert(st->frames[6] == -400 && st->frames[7] == -40);
+    CHECK(st.has_value());
+    CHECK(st->rate == 32728);
+    CHECK(st->loops == true);
+    CHECK(st->loop_start == 1);
+    CHECK(st->frames.size() == 8);
+    CHECK(st->frames[0] == 100 && st->frames[1] == 10);
+    CHECK(st->frames[2] == -200 && st->frames[3] == -20);
+    CHECK(st->frames[6] == -400 && st->frames[7] == -40);
 }
 
 static void test_rejects_malformed_headers() {
     // Empty / short
-    assert(!audio::decode_bcstm({}).has_value());
-    assert(!audio::decode_bcstm(std::vector<uint8_t>(0x30, 0)).has_value());
+    CHECK(!audio::decode_bcstm({}).has_value());
+    CHECK(!audio::decode_bcstm(std::vector<uint8_t>(0x30, 0)).has_value());
 
     // INFO offset past end of file (previously clamped to file.size() - 4)
     auto bad_info = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
     put32(bad_info, 0x18, 0x7FFFFFFFu);
-    assert(!audio::decode_bcstm(bad_info).has_value());
+    CHECK(!audio::decode_bcstm(bad_info).has_value());
 
     // Negative relative stream offset
     auto neg_rel = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
     put32(neg_rel, 0x40 + 8 + 4, 0xFFFFFFF0u);
-    assert(!audio::decode_bcstm(neg_rel).has_value());
+    CHECK(!audio::decode_bcstm(neg_rel).has_value());
 
     // Huge total sample count (OOM attempt)
     auto huge_total = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
     put32(huge_total, 0x40 + 8 + 0x20 + 12, 0xFFFFFFFFu);
-    assert(!audio::decode_bcstm(huge_total).has_value());
+    CHECK(!audio::decode_bcstm(huge_total).has_value());
 
     // Many blocks with block_size == 0 (DoS loop attempt)
     auto zero_stride = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
     put32(zero_stride, 0x40 + 8 + 0x20 + 16, 1000000u);
     put32(zero_stride, 0x40 + 8 + 0x20 + 20, 0u);
-    assert(!audio::decode_bcstm(zero_stride).has_value());
+    CHECK(!audio::decode_bcstm(zero_stride).has_value());
 
     // Truncated DATA block
     auto truncated = make_pcm16_bcstm(32728, {1, 2, 3, 4}, {5, 6, 7, 8});
     truncated.resize(truncated.size() - 4);
-    assert(!audio::decode_bcstm(truncated).has_value());
+    CHECK(!audio::decode_bcstm(truncated).has_value());
 }
 
 int main() {
