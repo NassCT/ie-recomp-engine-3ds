@@ -98,15 +98,19 @@ struct Filters {
     void process(std::array<Sample, SAMPLES_PER_FRAME> &frame) {
         for (Sample &x : frame) {
             if (simple_on) {
-                for (int c = 0; c < 2; c++) x[c] = int16_t(std::clamp((s_b0 * x[c] + s_a1 * s_y1[c]) >> 15, -32768, 32767));
+                for (int c = 0; c < 2; c++) {
+                    int64_t v = (int64_t(s_b0) * x[c] + int64_t(s_a1) * s_y1[c]) >> 15;
+                    x[c] = int16_t(std::clamp<int64_t>(v, -32768, 32767));
+                }
                 s_y1 = x;
             }
             if (biquad_on) {
                 Sample y;
-                for (int c = 0; c < 2; c++)
-                    y[c] = int16_t(std::clamp(
-                        (b_b0 * x[c] + b_b1 * b_x1[c] + b_b2 * b_x2[c] + b_a1 * b_y1[c] + b_a2 * b_y2[c]) >> 14, -32768,
-                        32767));
+                for (int c = 0; c < 2; c++) {
+                    int64_t v = (int64_t(b_b0) * x[c] + int64_t(b_b1) * b_x1[c] + int64_t(b_b2) * b_x2[c] +
+                                 int64_t(b_a1) * b_y1[c] + int64_t(b_a2) * b_y2[c]) >> 14;
+                    y[c] = int16_t(std::clamp<int64_t>(v, -32768, 32767));
+                }
                 b_x2 = b_x1, b_x1 = x, b_y2 = b_y1, b_y1 = y;
                 x = y;
             }
@@ -132,9 +136,15 @@ struct Buffer {
 std::vector<Sample> decode(uint8_t format, bool stereo, uint32_t addr, uint32_t count, const int16_t coeffs[16],
                            int16_t &yn1, int16_t &yn2) {
     std::vector<Sample> out;
+    if (!count) return out;
     uint32_t channels = stereo ? 2 : 1;
-    uint32_t bytes = format == PCM8 ? count * channels : format == PCM16 ? count * channels * 2 : (count + 13) / 14 * 8;
-    const uint8_t *p = pica::phys(addr & ~3u, bytes);
+    uint64_t bytes64 = format == PCM8 ? uint64_t(count) * channels
+                     : format == PCM16 ? uint64_t(count) * channels * 2
+                                       : (uint64_t(count) + 13) / 14 * 8;
+    constexpr uint64_t MAX_DECODE_BYTES = 64ull * 1024u * 1024u;
+    if (!bytes64 || bytes64 > MAX_DECODE_BYTES) return out;
+    uint32_t aligned = format == ADPCM ? (addr & ~3u) : format == PCM16 ? (addr & ~1u) : addr;
+    const uint8_t *p = pica::phys(aligned, uint32_t(bytes64));
     if (!p) return out;
     out.resize(count);
     if (format == PCM8) {
@@ -145,23 +155,25 @@ std::vector<Sample> decode(uint8_t format, bool stereo, uint32_t addr, uint32_t 
     } else if (format == PCM16) {
         for (uint32_t i = 0; i < count; i++) {
             int16_t l, r;
-            std::memcpy(&l, p + i * channels * 2, 2);
+            std::memcpy(&l, p + size_t(i) * channels * 2, 2);
             if (stereo)
-                std::memcpy(&r, p + i * 4 + 2, 2);
+                std::memcpy(&r, p + size_t(i) * 4 + 2, 2);
             else
                 r = l;
             out[i] = {l, r};
         }
     } else { // DSP-ADPCM: 8-byte frames of a scale/predictor byte and 14 4-bit samples
-        int y1 = yn1, y2 = yn2;
+        int64_t y1 = yn1, y2 = yn2;
         for (uint32_t i = 0; i < count; i++) {
-            const uint8_t *frame = p + (i / 14) * 8;
-            int scale = 1 << (frame[0] & 0xF), idx = (frame[0] >> 4) & 7;
+            const uint8_t *frame = p + (size_t(i) / 14) * 8;
+            int64_t scale = int64_t(1) << (frame[0] & 0xF);
+            int idx = (frame[0] >> 4) & 7;
             uint32_t k = i % 14;
             int nibble = (k & 1) ? frame[1 + k / 2] & 0xF : frame[1 + k / 2] >> 4;
             if (nibble >= 8) nibble -= 16;
-            int v = (((nibble * scale) << 11) + 0x400 + coeffs[idx * 2] * y1 + coeffs[idx * 2 + 1] * y2) >> 11;
-            v = std::clamp(v, -32768, 32767);
+            int64_t v = (((int64_t(nibble) * scale) << 11) + 0x400 + int64_t(coeffs[idx * 2]) * y1 +
+                         int64_t(coeffs[idx * 2 + 1]) * y2) >> 11;
+            v = std::clamp<int64_t>(v, -32768, 32767);
             y2 = y1, y1 = v;
             out[i] = {int16_t(v), int16_t(v)};
         }
@@ -204,7 +216,8 @@ struct Voice {
     bool empty() const { return pos >= samples.size(); }
 
     void enqueue(const Buffer &b) {
-        auto it = std::upper_bound(queue.begin(), queue.end(), b.id, [](uint16_t id, const Buffer &x) { return id < x.id; });
+        auto it = std::upper_bound(queue.begin(), queue.end(), b.id,
+                                   [](uint16_t id, const Buffer &x) { return int16_t(uint16_t(id - x.id)) < 0; });
         queue.insert(it, b);
     }
 
@@ -346,9 +359,13 @@ struct Voice {
         if (cur_looping && cur_format == PCM16 && cur_addr && sample_number < cur_length && !samples.empty()) {
             uint32_t channels = cur_stereo ? 2 : 1;
             int16_t a = 0, b = 0;
-            auto fresh = decode(PCM16, cur_stereo, (cur_addr & ~3u) + sample_number * channels * 2,
-                                cur_length - sample_number, coeffs, a, b);
-            if (!fresh.empty()) samples = std::move(fresh), pos = 0;
+            uint32_t base_addr = cur_addr & ~1u;
+            uint64_t byte_off = uint64_t(sample_number) * channels * 2;
+            if (byte_off <= 0xFFFFFFFFull - base_addr) {
+                auto fresh = decode(PCM16, cur_stereo, uint32_t(base_addr + byte_off),
+                                    cur_length - sample_number, coeffs, a, b);
+                if (!fresh.empty()) samples = std::move(fresh), pos = 0;
+            }
         }
         if (empty()) {
             if (dequeue()) return;
@@ -421,12 +438,10 @@ struct Mixer {
 Voice voices[SOURCES];
 Mixer mixer;
 
-// the region the game wrote most recently (larger frame counter, with wraparound)
+// the region the game wrote most recently (larger frame counter, with modular 16-bit wraparound)
 bool region1_is_current() {
     uint16_t f0 = Region{mem::ptr(REGION0)}.u16(FRAME_COUNTER), f1 = Region{mem::ptr(REGION1)}.u16(FRAME_COUNTER);
-    if (f0 == 0xFFFF && f1 != 0xFFFE) return true;
-    if (f1 == 0xFFFF && f0 != 0xFFFE) return false;
-    return f0 <= f1;
+    return int16_t(uint16_t(f1 - f0)) >= 0;
 }
 
 int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
@@ -471,8 +486,8 @@ void tick() {
             for (int s = 0; s < SAMPLES_PER_FRAME; s++)
                 for (int ch = 0; ch < 4; ch++) {
                     uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
-                    mixer.buffers[a + 1][s][ch] = int32_t(read.u32le(off));
-                    write.put32le(off, uint32_t(mixes[a + 1][s][ch]));
+                    mixer.buffers[a + 1][s][ch] = int32_t(read.u32dsp(off));
+                    write.put32dsp(off, uint32_t(mixes[a + 1][s][ch]));
                 }
         } else {
             mixer.buffers[a + 1] = mixes[a + 1];

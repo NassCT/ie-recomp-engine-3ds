@@ -75,15 +75,18 @@ bool load_wav(const std::filesystem::path &path, audio::Stream &out) {
     return true;
 }
 
+struct LoadParams {
+    std::vector<std::filesystem::path> blasters_dumps;
+    std::string audio_device;
+    bool mono = false;
+};
+
 // Blasters' theme from a Blasters dump the launcher knows (any version or region)
-bool load_from_dump(audio::Stream &out) {
-    const Settings &s = settings();
+bool load_from_dump(const std::vector<std::filesystem::path> &dumps, audio::Stream &out) {
     std::error_code ec;
-    for (const KnownDump &d : KNOWN_DUMPS) {
-        if (std::strcmp(d.game, "blasters") != 0) continue;
-        auto it = s.dumps.find(d.program_id);
-        if (it == s.dumps.end() || !std::filesystem::is_regular_file(it->second, ec)) continue;
-        Dump dump(it->second);
+    for (const std::filesystem::path &path : dumps) {
+        if (!std::filesystem::is_regular_file(path, ec)) continue;
+        Dump dump(path);
         auto file = dump.romfs_file(BLASTERS_MENU);
         if (!file) continue;
         std::vector<uint8_t> data(file->size);
@@ -97,23 +100,40 @@ bool load_from_dump(audio::Stream &out) {
     return false;
 }
 
-void load() {
+void load(LoadParams params) {
     audio::Stream music;
     std::filesystem::path own = platform::data_dir() / "menu-music.wav";
     std::error_code ec;
-    bool found = (std::filesystem::is_regular_file(own, ec) && load_wav(own, music)) || load_from_dump(music);
+    bool found = (std::filesystem::is_regular_file(own, ec) && load_wav(own, music)) ||
+                 load_from_dump(params.blasters_dumps, music);
     if (!found || music.frames.empty()) {
         LOG("menu music: none (no Blasters dump, and no menu-music.wav in the data folder)");
         return;
+    }
+    if (params.mono) {
+        for (size_t i = 0; i + 1 < music.frames.size(); i += 2) {
+            int16_t avg = int16_t((int(music.frames[i]) + int(music.frames[i + 1])) / 2);
+            music.frames[i] = avg;
+            music.frames[i + 1] = avg;
+        }
     }
     std::lock_guard lk(player.lock);
     if (player.stopping) return;
     player.frames = std::move(music.frames);
     player.loop_start = music.loop_start, player.pos = 0;
+    SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!params.audio_device.empty()) {
+        int n = 0;
+        if (SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n)) {
+            for (int i = 0; i < n; i++)
+                if (const char *name = SDL_GetAudioDeviceName(ids[i]); name && params.audio_device == name) device = ids[i];
+            SDL_free(ids);
+        }
+    }
     SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(music.rate)};
-    player.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, nullptr);
+    player.stream = SDL_OpenAudioDeviceStream(device, &spec, feed, nullptr);
     if (!player.stream) {
-        LOG("menu music: no audio device: %s", SDL_GetError());
+        LOG("menu music: no audio device");
         return;
     }
     SDL_SetAudioStreamGain(player.stream, player.volume.load());
@@ -125,10 +145,21 @@ void load() {
 } // namespace
 
 void start() {
+    LoadParams params;
+    {
+        const Settings &s = settings();
+        params.audio_device = s.audio_device;
+        params.mono = s.mono;
+        for (const KnownDump &d : KNOWN_DUMPS) {
+            if (std::strcmp(d.game, "blasters") != 0) continue;
+            if (auto it = s.dumps.find(d.program_id); it != s.dumps.end())
+                params.blasters_dumps.emplace_back(it->second);
+        }
+    }
     std::lock_guard lk(player.lock);
     if (player.running) return;
     player.running = true, player.stopping = false;
-    player.loader = std::thread(load);
+    player.loader = std::thread(load, std::move(params));
 }
 
 bool started() {

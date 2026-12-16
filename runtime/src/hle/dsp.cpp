@@ -136,11 +136,16 @@ struct Dsp : Service {
         }
         case 0x0003: // SendData
         case 0x0007: // SetSemaphore
-        case 0x0012: // UnloadComponent
         case 0x0013: // FlushDataCache
         case 0x0014: // InvalidateDataCache
         case 0x0017: // SetSemaphoreMask
         case 0x0021: // ForceHeadphoneOut
+            req.reply(1, 0);
+            break;
+        case 0x0012: // UnloadComponent
+            running = false;
+            owed_ns = 0;
+            pipes.clear();
             req.reply(1, 0);
             break;
         case 0x000C: { // ConvertProcessAddressFromDspDram(dsp address)
@@ -152,6 +157,13 @@ struct Dsp : Service {
             if (req.arg(0) == PIPE_AUDIO) write_audio_pipe(req.arg(3), req.arg(1));
             req.reply(1, 0);
             break;
+        case 0x000F: { // GetPipeReadableSize(channel, peer) -> readable byte count
+            auto it = pipes.find(req.arg(0));
+            uint32_t avail = it == pipes.end() ? 0u : uint32_t(std::min<size_t>(it->second.size(), 0xFFFFu));
+            auto r = req.reply(2, 0);
+            r.push(avail);
+            break;
+        }
         case 0x000E:   // ReadPipe(channel, peer, size)
         case 0x0010: { // ReadPipeIfPossible(channel, peer, size) -> bytes read, static buffer
             auto &pipe = pipes[req.arg(0)];
