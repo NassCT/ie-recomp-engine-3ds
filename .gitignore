@@ -33,7 +33,13 @@ cro_lookup.c
 saves/
 savestates/
 frames-*/
-# Local data folder (sysdata, logs)
+# Built game modules and native libraries
+*.so
+*.dll
+*.dylib
+# Local data folder (sysdata, logs) and secrets/environment files
 /data/
+.env
+.env.*
 __pycache__/
 *.pyc
