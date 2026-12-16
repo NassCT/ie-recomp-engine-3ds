@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 extern "C" const char *const clockwork_binary; // this executable's name (generated per game by CMake)
 
@@ -39,6 +40,68 @@ std::filesystem::path executable_for(const Route &r);
 
 // a sentence saying why a dump can't be played (UNKNOWN, NOT_BUILT, UNREADABLE)
 std::string route_problem(const Route &r);
+
+// Escapes a single argument for Windows CommandLineToArgvW / CRT _execv parsing
+// (handles empty strings, whitespace, embedded quotes, backslashes before quotes, and trailing backslashes).
+inline std::string quote_win_arg(const std::string &s) {
+    if (!s.empty() && s.find_first_of(" \t\r\n\v\"") == std::string::npos) return s;
+    std::string out = "\"";
+    size_t slashes = 0;
+    for (char c : s) {
+        if (c == '\\') {
+            slashes++;
+        } else if (c == '"') {
+            out.append(slashes * 2 + 1, '\\');
+            out.push_back('"');
+            slashes = 0;
+        } else {
+            out.append(slashes, '\\');
+            out.push_back(c);
+            slashes = 0;
+        }
+    }
+    out.append(slashes * 2, '\\');
+    out.push_back('"');
+    return out;
+}
+
+struct HandoffOptions {
+    std::filesystem::path data_dir;
+    std::filesystem::path shots_dir;
+    std::filesystem::path config_path;
+    std::filesystem::path module_dir;
+    std::string update;
+};
+
+// Builds the argv vector for relaunching/handing off a dump while preserving launcher CLI options.
+inline std::vector<std::string> build_play_args(const std::string &exe, const std::string &dump_path,
+                                                const HandoffOptions &opts) {
+    std::vector<std::string> args;
+    args.push_back(exe);
+    args.push_back("--play");
+    if (!opts.data_dir.empty()) {
+        args.push_back("--data-dir");
+        args.push_back(opts.data_dir.string());
+    }
+    if (!opts.shots_dir.empty()) {
+        args.push_back("--shots-dir");
+        args.push_back(opts.shots_dir.string());
+    }
+    if (!opts.config_path.empty()) {
+        args.push_back("--config");
+        args.push_back(opts.config_path.string());
+    }
+    if (!opts.module_dir.empty()) {
+        args.push_back("--module-dir");
+        args.push_back(opts.module_dir.string());
+    }
+    if (!opts.update.empty()) {
+        args.push_back("--update");
+        args.push_back(opts.update);
+    }
+    args.push_back(dump_path);
+    return args;
+}
 
 // replaces this process with executable `name`, playing `dump_path` without the launcher; returns
 // only if that fails

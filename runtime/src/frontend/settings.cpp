@@ -49,7 +49,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 };
 
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
-    "menu", "fullscreen", "screenshot", "swap_screens",
+    "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
 };
 
 void Settings::sync_primary_bindings() {
@@ -87,10 +87,14 @@ void Settings::reset_controls() {
     shortcut_keys[SC_FULLSCREEN] = {SDL_SCANCODE_F11};
     shortcut_keys[SC_SCREENSHOT] = {SDL_SCANCODE_F12};
     shortcut_keys[SC_SWAP_SCREENS] = {SDL_SCANCODE_F4};
+    shortcut_keys[SC_FAST_FORWARD] = {SDL_SCANCODE_TAB};
+    shortcut_keys[SC_FAST_FORWARD_TOGGLE] = {SDL_SCANCODE_F2};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
     shortcut_pad[SC_SWAP_SCREENS] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    shortcut_pad[SC_FAST_FORWARD] = {PAD_RIGHT_TRIGGER};
+    shortcut_pad[SC_FAST_FORWARD_TOGGLE] = {};
 }
 
 void Settings::reset_ie_controls() {
@@ -297,20 +301,12 @@ namespace {
 
 std::filesystem::path file() { return platform::data_dir() / "settings.ini"; }
 
-std::string pad_id(int code) {
-    if (code == PAD_NONE) return "";
-    if (code == PAD_LEFT_TRIGGER) return "lefttrigger";
-    if (code == PAD_RIGHT_TRIGGER) return "righttrigger";
-    const char *n = SDL_GetGamepadStringForButton(SDL_GamepadButton(code));
-    return n ? n : "";
-}
+std::string pad_id(int code) { return pad_code_to_ie_name(code); }
 
-int pad_from_id(const std::string &s) {
-    if (s.empty()) return PAD_NONE;
-    if (s == "lefttrigger") return PAD_LEFT_TRIGGER;
-    if (s == "righttrigger") return PAD_RIGHT_TRIGGER;
-    SDL_GamepadButton b = SDL_GetGamepadButtonFromString(s.c_str());
-    return b == SDL_GAMEPAD_BUTTON_INVALID ? PAD_NONE : int(b);
+int pad_from_id(const std::string &s) { return pad_code_from_ie_name(s); }
+
+void append_unique(std::vector<int> &dst, int val) {
+    if (std::find(dst.begin(), dst.end(), val) == dst.end()) dst.push_back(val);
 }
 
 } // namespace
@@ -362,18 +358,25 @@ void Settings::load() {
         else if (k == "room_password") room_password = v;
         else if (k == "online") online = b;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
+        else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
         else
             for (int i = 0; i < CONTROL_COUNT; i++) {
                 if (k == std::string("key_") + CONTROLS[i].id) {
-                    keys[i] = SDL_GetScancodeFromName(v.c_str());
                     key_list[i].clear();
-                    if (keys[i] != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(keys[i]);
+                    for (const std::string &item : parse_binding_list(v)) {
+                        int sc = int(SDL_GetScancodeFromName(item.c_str()));
+                        if (sc != SDL_SCANCODE_UNKNOWN) append_unique(key_list[i], sc);
+                    }
+                    keys[i] = key_list[i].empty() ? SDL_SCANCODE_UNKNOWN : key_list[i][0];
                 }
                 if (k == std::string("pad_") + CONTROLS[i].id) {
-                    pad[i] = pad_from_id(v);
                     pad_list[i].clear();
-                    if (pad[i] != PAD_NONE) pad_list[i].push_back(pad[i]);
+                    for (const std::string &item : parse_binding_list(v)) {
+                        int code = pad_from_id(item);
+                        if (code != PAD_NONE) append_unique(pad_list[i], code);
+                    }
+                    pad[i] = pad_list[i].empty() ? PAD_NONE : pad_list[i][0];
                 }
             }
     }
@@ -427,6 +430,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     ui_language = v.ui_language;
     game_language = v.game_language;
     language = v.ctr_language;
+    fast_forward_speed = v.fast_forward_speed;
     button_icons = v.button_icons;
     achievement_popups = v.achievement_popups;
     keys_by_position = v.keys_by_position;
@@ -437,24 +441,24 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
         key_list[i].clear();
         for (const std::string &name : v.keyboard[CONTROL_IE_KEYS[i]]) {
             int sc = scancode_from_ie_name(name, keys_by_position);
-            if (sc != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(sc);
+            if (sc != SDL_SCANCODE_UNKNOWN) append_unique(key_list[i], sc);
         }
         pad_list[i].clear();
         for (const std::string &name : v.gamepad[CONTROL_IE_KEYS[i]]) {
             int code = pad_code_from_ie_name(name);
-            if (code != PAD_NONE) pad_list[i].push_back(code);
+            if (code != PAD_NONE) append_unique(pad_list[i], code);
         }
     }
     for (int i = 0; i < SHORTCUT_COUNT; i++) {
         shortcut_keys[i].clear();
         for (const std::string &name : v.keyboard[SHORTCUT_IE_KEYS[i]]) {
             int sc = scancode_from_ie_name(name, keys_by_position);
-            if (sc != SDL_SCANCODE_UNKNOWN) shortcut_keys[i].push_back(sc);
+            if (sc != SDL_SCANCODE_UNKNOWN) append_unique(shortcut_keys[i], sc);
         }
         shortcut_pad[i].clear();
         for (const std::string &name : v.gamepad[SHORTCUT_IE_KEYS[i]]) {
             int code = pad_code_from_ie_name(name);
-            if (code != PAD_NONE) shortcut_pad[i].push_back(code);
+            if (code != PAD_NONE) append_unique(shortcut_pad[i], code);
         }
     }
     sync_primary_bindings();
@@ -496,6 +500,7 @@ void Settings::save() const {
 
         v.game_language = game_language;
         v.ctr_language = language;
+        v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.ui_language = ui_language;
         v.button_icons = button_icons;
         v.achievement_popups = achievement_popups;
@@ -585,6 +590,7 @@ void Settings::save() const {
           << "mono=" << mono << "\n"
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
+          << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
           << "relay=" << relay << "\n"
           << "player_name=" << player_name << "\n"
           << "room=" << room << "\n"
@@ -592,8 +598,18 @@ void Settings::save() const {
           << "online=" << online << "\n";
         for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
         for (int i = 0; i < CONTROL_COUNT; i++) {
-            f << "key_" << CONTROLS[i].id << "=" << (keys[i] ? SDL_GetScancodeName(SDL_Scancode(keys[i])) : "") << "\n";
-            f << "pad_" << CONTROLS[i].id << "=" << pad_id(pad[i]) << "\n";
+            std::vector<std::string> kb;
+            for (int sc : key_list[i]) {
+                std::string n = scancode_to_ie_name(sc);
+                if (!n.empty()) kb.push_back(std::move(n));
+            }
+            std::vector<std::string> gp;
+            for (int code : pad_list[i]) {
+                std::string n = pad_id(code);
+                if (!n.empty()) gp.push_back(std::move(n));
+            }
+            f << "key_" << CONTROLS[i].id << "=" << join_binding_list(kb) << "\n";
+            f << "pad_" << CONTROLS[i].id << "=" << join_binding_list(gp) << "\n";
         }
         f.flush();
         if (!f.good()) {

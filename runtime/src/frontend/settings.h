@@ -30,6 +30,8 @@ enum Shortcut : int {
     SC_FULLSCREEN,
     SC_SCREENSHOT,
     SC_SWAP_SCREENS,
+    SC_FAST_FORWARD,
+    SC_FAST_FORWARD_TOGGLE,
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
@@ -92,6 +94,7 @@ struct Settings {
     bool mute = false;
     std::string ui_language = "en";       // en, fr, it, ja
     std::string game_language = "auto";   // auto, en, fr, de, it, es
+    int fast_forward_speed = kFastForwardDefault; // 2..10
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
     bool keys_by_position = true;

@@ -26,6 +26,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -456,6 +457,7 @@ bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio
 bool audio_gap = true;                 // protected by audio_lock
 bool audio_mono = false;               // protected by audio_lock
 bool audio_paused = false;             // protected by audio_lock
+bool audio_fast_forward = false;       // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
@@ -546,6 +548,7 @@ void open_audio() {
     audio_pacer.reset_target(audio::AudioPacer::target_for_latency(audio_latency_setting, AUDIO_RATE));
     audio_mono = s.mono;
     audio_paused = false;
+    audio_fast_forward = false;
     audio_period_underruns = 0;
     audio_period_min_queued = 1 << 30;
     audio_last_log_ms = SDL_GetTicks();
@@ -890,6 +893,7 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
     for (int i = 0; i < CONTROL_COUNT; i++) {
         bool down = false;
         for (int code : s.pad_list[i]) {
+            if ((i == C_ZL || i == C_ZR) && matches_shortcut_pad(s, SC_FAST_FORWARD, code)) continue;
             if (pad_pressed(g, code)) {
                 down = true;
                 break;
@@ -950,7 +954,7 @@ const char *sdl_renderer_driver_for_api(const std::string &api) {
 }
 
 SDL_Window *fatal_window = nullptr;
-std::string fatal_title = "Clockwork: game stopped";
+std::string fatal_title = "IE Recomp: game stopped";
 void show_fatal(const char *message) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fatal_title.c_str(), message, fatal_window);
 }
@@ -974,6 +978,11 @@ void play_audio(const int16_t *samples, int frames) {
     std::lock_guard lk(audio_lock);
     wav_dump.write(samples, frames);
     if (!audio_stream || audio_paused) return;
+    if (audio_fast_forward) {
+        audio_pacer.next(audio_pacer.target(), frames, 0, true);
+        audio_underrun_samples.store(0, std::memory_order_relaxed);
+        return;
+    }
 
     const int underrun = audio_underrun_samples.exchange(0, std::memory_order_relaxed);
     const bool was_gap = std::exchange(audio_gap, false);
@@ -1137,9 +1146,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::_Exit(0);
     }
     const bool ie_mode = platform::ie_recomp_mode();
-    fatal_title = ie_mode ? "IE Recomp: game stopped" : "Clockwork: game stopped";
-    SDL_SetAppMetadata(ie_mode ? "IE Recomp" : "Clockwork", nullptr,
-                       ie_mode ? "io.github.nassct.ierecomp" : "io.github.yw2recomp");
+    fatal_title = "IE Recomp: game stopped";
+    SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         headless = true;
         LOG("no window available; running headless");
@@ -1164,7 +1172,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Rect usable;
     if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
         scale = std::clamp(std::min(float(usable.w) / layout.w, float(usable.h) / layout.h) * 0.85f, 1.0f, 6.0f);
-    SDL_Window *window = SDL_CreateWindow(ie_mode ? "Inazuma Eleven 3" : "Clockwork",
+    SDL_Window *window = SDL_CreateWindow("Inazuma Eleven 3",
                                           int(layout.w * scale), int(layout.h * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
@@ -1239,7 +1247,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::string problem;
         if (hand_off_or_explain(s.game_path, &problem)) break;
         LOG("%s", problem.c_str());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, ie_mode ? "IE Recomp" : "Clockwork", problem.c_str(), window);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "IE Recomp", problem.c_str(), window);
         if (no_launcher) {
             hle::fs::flush_all();
             std::fflush(nullptr);
@@ -1419,18 +1427,28 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                         : (rname ? std::string(rname) : std::string()));
 
     bool paused = false;
+    bool ff_toggle = false;
+    bool ff_active = false;
+    uint64_t ff_present_counter = 0;
+    uint64_t ff_last_present_ns = 0;
     auto set_game_paused = [&](bool p) {
         if (paused == p) return;
         paused = p;
         pip_dragging = false;
         next_present_ns = 0;
         last_present_ns = 0;
+        if (p && ff_active) {
+            ff_active = false;
+            ff_present_counter = 0;
+            SDL_SetWindowTitle(window, title.c_str());
+        }
         kernel::set_paused(p);
         pause_menu::set_open(p);
         discord::set_paused(p);
         if (audio_stream) {
             std::lock_guard lk(audio_lock);
             if (p) {
+                audio_fast_forward = false;
                 audio_paused = true;
                 fade_out_audio_locked();
             } else {
@@ -1471,8 +1489,50 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         SDL_free(ids);
     }
-    bool lt_shortcut_down = false, rt_shortcut_down = false;
-    const bool clockwork_debug_keys = !ie_mode && !s.ie_ini_active;
+    // Per-gamepad rising-edge hysteresis for all 10 analog trigger and stick shortcut codes.
+    std::map<SDL_JoystickID, std::array<bool, 10>> axis_shortcut_down;
+    auto poll_axis_shortcut = [&](const SDL_GamepadAxisEvent &ev) -> int {
+        auto &st = axis_shortcut_down[ev.which];
+        auto check_dir = [&](int idx, bool high, bool low, int code) -> int {
+            if (!st[size_t(idx)] && high) {
+                st[size_t(idx)] = true;
+                return code;
+            }
+            if (st[size_t(idx)] && low) st[size_t(idx)] = false;
+            return PAD_NONE;
+        };
+        const int v = ev.value;
+        constexpr int kRelease = TRIGGER_THRESHOLD / 2;
+        switch (ev.axis) {
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+            return check_dir(0, v > TRIGGER_THRESHOLD, v < kRelease, PAD_LEFT_TRIGGER);
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+            return check_dir(1, v > TRIGGER_THRESHOLD, v < kRelease, PAD_RIGHT_TRIGGER);
+        case SDL_GAMEPAD_AXIS_LEFTX: {
+            int neg = check_dir(2, v < -TRIGGER_THRESHOLD, v > -kRelease, PAD_LEFTX_NEG);
+            int pos = check_dir(3, v > TRIGGER_THRESHOLD, v < kRelease, PAD_LEFTX_POS);
+            return neg != PAD_NONE ? neg : pos;
+        }
+        case SDL_GAMEPAD_AXIS_LEFTY: {
+            int neg = check_dir(4, v < -TRIGGER_THRESHOLD, v > -kRelease, PAD_LEFTY_NEG);
+            int pos = check_dir(5, v > TRIGGER_THRESHOLD, v < kRelease, PAD_LEFTY_POS);
+            return neg != PAD_NONE ? neg : pos;
+        }
+        case SDL_GAMEPAD_AXIS_RIGHTX: {
+            int neg = check_dir(6, v < -TRIGGER_THRESHOLD, v > -kRelease, PAD_RIGHTX_NEG);
+            int pos = check_dir(7, v > TRIGGER_THRESHOLD, v < kRelease, PAD_RIGHTX_POS);
+            return neg != PAD_NONE ? neg : pos;
+        }
+        case SDL_GAMEPAD_AXIS_RIGHTY: {
+            int neg = check_dir(8, v < -TRIGGER_THRESHOLD, v > -kRelease, PAD_RIGHTY_NEG);
+            int pos = check_dir(9, v > TRIGGER_THRESHOLD, v < kRelease, PAD_RIGHTY_POS);
+            return neg != PAD_NONE ? neg : pos;
+        }
+        default:
+            return PAD_NONE;
+        }
+    };
+    const bool clockwork_debug_keys = !ie_mode && !s.ie_ini_active && !(known && std::strcmp(known->game, "ie3") == 0);
     auto handle_unpaused_pad_shortcut = [&](int code) {
         if (matches_shortcut_pad(s, SC_SWAP_SCREENS, code))
             s.swap_screens = !s.swap_screens, relayout();
@@ -1482,6 +1542,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.save();
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
+        if (matches_shortcut_pad(s, SC_FAST_FORWARD_TOGGLE, code)) ff_toggle = !ff_toggle;
     };
 
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
@@ -1606,6 +1667,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                axis_shortcut_down.erase(e.gdevice.which);
                 std::erase_if(pads, [&](SDL_Gamepad *g) {
                     if (SDL_GetGamepadID(g) != e.gdevice.which) return false;
                     SDL_CloseGamepad(g);
@@ -1641,25 +1703,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
 
-            // Rising-edge detection for analog trigger axes bound to shortcuts
-            int trigger_shortcut = PAD_NONE;
-            if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-                if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
-                    if (!lt_shortcut_down && e.gaxis.value > TRIGGER_THRESHOLD) {
-                        lt_shortcut_down = true;
-                        trigger_shortcut = PAD_LEFT_TRIGGER;
-                    } else if (lt_shortcut_down && e.gaxis.value < TRIGGER_THRESHOLD / 2) {
-                        lt_shortcut_down = false;
-                    }
-                } else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-                    if (!rt_shortcut_down && e.gaxis.value > TRIGGER_THRESHOLD) {
-                        rt_shortcut_down = true;
-                        trigger_shortcut = PAD_RIGHT_TRIGGER;
-                    } else if (rt_shortcut_down && e.gaxis.value < TRIGGER_THRESHOLD / 2) {
-                        rt_shortcut_down = false;
-                    }
-                }
-            }
+            // Rising-edge detection for analog triggers and sticks bound to shortcuts
+            int axis_shortcut = PAD_NONE;
+            if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) axis_shortcut = poll_axis_shortcut(e.gaxis);
 
             if (!pause_menu::is_capturing_binding()) {
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
@@ -1672,7 +1718,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     set_game_paused(!paused);
                     continue;
                 }
-                if (trigger_shortcut != PAD_NONE && matches_shortcut_pad(s, SC_MENU, trigger_shortcut)) {
+                if (axis_shortcut != PAD_NONE && matches_shortcut_pad(s, SC_MENU, axis_shortcut)) {
                     set_game_paused(!paused);
                     continue;
                 }
@@ -1693,6 +1739,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_SetWindowFullscreen(window, s.fullscreen);
                     s.save();
                 }
+                if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                    matches_shortcut_key(s, SC_FAST_FORWARD_TOGGLE, int(e.key.scancode)))
+                    ff_toggle = !ff_toggle;
                 if (matches_shortcut_key(s, SC_SWAP_SCREENS, int(e.key.scancode)) ||
                     (clockwork_debug_keys && e.key.scancode == SDL_SCANCODE_TAB))
                     s.swap_screens = !s.swap_screens, relayout();
@@ -1739,7 +1788,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 handle_unpaused_pad_shortcut(int(e.gbutton.button));
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                if (trigger_shortcut != PAD_NONE) handle_unpaused_pad_shortcut(trigger_shortcut);
+                if (axis_shortcut != PAD_NONE) handle_unpaused_pad_shortcut(axis_shortcut);
                 break;
             default: break;
             }
@@ -1783,11 +1832,61 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
+        // Fast-forward (hold R2 / Tab or toggle F2): smoothly accelerate presentation pacing
+        // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
+        const int ff_speed = clamp_fast_forward_speed(s.fast_forward_speed);
+        auto is_ff_held = [&]() -> bool {
+            if (!window_focused) return false;
+            const SDL_Keymod mods = SDL_GetModState();
+            if (!(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                const bool *ks = SDL_GetKeyboardState(nullptr);
+                for (int sc : s.shortcut_keys[SC_FAST_FORWARD]) {
+                    if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]) return true;
+                }
+            }
+            for (SDL_Gamepad *g : pads) {
+                for (int code : s.shortcut_pad[SC_FAST_FORWARD]) {
+                    if (pad_pressed(g, code)) return true;
+                }
+            }
+            return false;
+        };
+        const bool want_ff = !paused && (ff_toggle || is_ff_held());
+        if (want_ff != ff_active) {
+            ff_active = want_ff;
+            ff_present_counter = 0;
+            ff_last_present_ns = frame_start_ns;
+            next_present_ns = 0;
+            last_present_ns = 0;
+            SDL_SetWindowTitle(window, (ff_active ? (title + ui::L(" [>> fast forward]")) : title).c_str());
+            if (audio_stream) {
+                std::lock_guard lk(audio_lock);
+                audio_fast_forward = ff_active;
+                if (ff_active) {
+                    fade_out_audio_locked();
+                } else if (!audio_paused) {
+                    restart_audio_locked();
+                }
+            }
+        }
+
         // Presentation cap ([video] fps_cap = 30): present at steady 30 FPS while guest timing,
-        // audio and input polling continue at full 60 Hz+. Pause menu stays at 60 FPS.
+        // audio and input polling continue at full 60 Hz+. Pause menu stays at 60 FPS;
+        // fast-forward skips intermediate presents at ff_speed without stalling on VSync.
         constexpr uint64_t kCap60Ns = 16'666'667ull;
         constexpr uint64_t kCap30Ns = 33'333'333ull;
-        if (!paused && s.fps_cap == 30 && !capture_requested && burst_left == 0) {
+        if (ff_active && !capture_requested && burst_left == 0) {
+            const uint64_t now_ns = SDL_GetTicksNS();
+            const bool skip_present = (++ff_present_counter % uint64_t(ff_speed) != 0) &&
+                                      (now_ns - ff_last_present_ns < 50'000'000ull);
+            if (skip_present) {
+                const uint64_t slice_ns = hw_vsync ? 1'000'000ull : (kCap60Ns / uint64_t(ff_speed));
+                const uint64_t elapsed_ns = now_ns - frame_start_ns;
+                if (elapsed_ns < slice_ns) SDL_DelayNS(slice_ns - elapsed_ns);
+                continue;
+            }
+        }
+        if (!paused && !ff_active && s.fps_cap == 30 && !capture_requested && burst_left == 0) {
             const uint64_t now_ns = SDL_GetTicksNS();
             bool present_due = true;
             uint64_t rem_ns = 0;
@@ -1993,6 +2092,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         SDL_RenderPresent(renderer);
         last_present_ns = SDL_GetTicksNS();
+        if (ff_active) ff_last_present_ns = last_present_ns;
         // Safely destroy wrappers and release GPU LCD textures retired by the GPU thread once no
         // screen references them (prevents both cross-thread UAF and wrapped/VRAM leaks).
         pica::gpu::take_retired_lcd_textures(pending_retire);
@@ -2023,13 +2123,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pending_retire.swap(still_in_use);
         }
         if (!hw_vsync) {
-            if (!paused && s.fps_cap == 30) {
+            if (!paused && !ff_active && s.fps_cap == 30) {
                 if (next_present_ns == 0 || last_present_ns > next_present_ns + kCap30Ns * 2)
                     next_present_ns = last_present_ns + kCap30Ns;
                 else
                     next_present_ns += kCap30Ns;
             } else {
-                const uint64_t target_ns = kCap60Ns;
+                const uint64_t target_ns = ff_active ? (kCap60Ns / uint64_t(ff_speed)) : kCap60Ns;
                 if (next_present_ns == 0 || last_present_ns > next_present_ns + target_ns * 2)
                     next_present_ns = frame_start_ns + target_ns;
                 else

@@ -390,7 +390,7 @@ bool update_controls(const updater::Status &u) {
     case State::READY:
         ImGui::TextColored({0.5f, 1, 0.6f, 1}, "Updated to %s.", u.latest.c_str());
         ImGui::SameLine();
-        return ImGui::Button("Restart Clockwork");
+        return ImGui::Button("Restart IE Recomp");
     case State::FAILED: ImGui::TextColored({1, 0.5f, 0.3f, 1}, "%s", u.error.c_str()); break;
     default: break;
     }
@@ -404,7 +404,7 @@ bool update_banner() {
         u.state != updater::State::READY && !u.install_failed)
         return false;
     if (u.state == updater::State::AVAILABLE) {
-        ImGui::TextColored({1, 0.85f, 0.3f, 1}, "A newer Clockwork is out: %s (you have %s).", u.latest.c_str(),
+        ImGui::TextColored({1, 0.85f, 0.3f, 1}, "A newer IE Recomp build is out: %s (you have %s).", u.latest.c_str(),
                            updater::build_label().c_str());
         ImGui::SameLine();
     }
@@ -414,7 +414,7 @@ bool update_banner() {
 // Settings > Updates; true to restart
 bool update_settings(Settings &s, bool nightly) {
     section("Updates");
-    ImGui::Text("This is Clockwork %s.", updater::build_label().c_str());
+    ImGui::Text("This is IE Recomp 3DS %s.", updater::build_label().c_str());
     if (!updater::enabled()) {
         ImGui::TextDisabled("Built from source, so it doesn't update itself: pull and build again.");
         return false;
@@ -434,7 +434,7 @@ bool update_settings(Settings &s, bool nightly) {
         ImGui::Button("Look for updates now"))
         updater::check(nightly);
     bool restart = update_controls(u);
-    ImGui::TextDisabled("Updates replace the files in Clockwork's folder; saves, settings and built games stay.");
+    ImGui::TextDisabled("Updates replace the files in IE Recomp's folder; saves, settings and built games stay.");
     return restart;
 }
 
@@ -787,7 +787,7 @@ void mods_tab(const std::shared_ptr<ModsState> &st, const std::string &game, con
     section("On GameBanana");
     int gb = gamebanana::game_id(game);
     if (!gb) {
-        ImGui::TextDisabled("Clockwork doesn't know this game's GameBanana page.");
+        ImGui::TextDisabled("IE Recomp doesn't know this game's GameBanana page.");
         return;
     }
     if (st->busy) {
@@ -875,7 +875,7 @@ void mods_tab(const std::shared_ptr<ModsState> &st, const std::string &game, con
     if (st->loading) ImGui::TextDisabled("Loading...");
     else if (!st->list.empty() && st->more && ImGui::Button("More")) load_page();
     ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
-    ImGui::TextWrapped("From gamebanana.com; each mod is its author's. Clockwork installs mods with include/ or romfs/ "
+    ImGui::TextWrapped("From gamebanana.com; each mod is its author's. IE Recomp installs mods with include/ or romfs/ "
                        "folders; ones that need their own tools or change the game's code won't work.");
     ImGui::PopStyleColor();
 }
@@ -1082,7 +1082,7 @@ void online_tab(const std::shared_ptr<OnlineState> &st, Settings &s) {
             }).detach();
         }
         ImGui::EndDisabled();
-        note("Clockwork has no 3DS console behind it, so it gets its own account on the server.");
+        note("IE Recomp has no 3DS console behind it, so it gets its own account on the server.");
     }
     if (!st->message.empty()) {
         if (st->failed) ImGui::TextColored(WARN, "%s", st->message.c_str());
@@ -1218,21 +1218,38 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
             // a binding capture takes the next key / controller input before the UI sees it
             if (capture.control >= 0) {
                 if (!capture.pad && e.type == SDL_EVENT_KEY_DOWN) {
-                    if (e.key.scancode != SDL_SCANCODE_ESCAPE) s.keys[capture.control] = e.key.scancode;
+                    if (e.key.scancode != SDL_SCANCODE_ESCAPE) {
+                        s.key_list[capture.control] = {int(e.key.scancode)};
+                        s.sync_primary_bindings();
+                    }
                     capture.control = -1;
                     continue;
                 }
                 if (capture.pad && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                    s.pad[capture.control] = e.gbutton.button;
+                    s.pad_list[capture.control] = {int(e.gbutton.button)};
+                    s.sync_primary_bindings();
                     capture.control = -1;
                     continue;
                 }
-                if (capture.pad && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.value > 20000 &&
-                    (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
-                    s.pad[capture.control] =
-                        e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PAD_LEFT_TRIGGER : PAD_RIGHT_TRIGGER;
-                    capture.control = -1;
-                    continue;
+                if (capture.pad && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 20000) {
+                    int code = PAD_NONE;
+                    if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER && e.gaxis.value > 20000) code = PAD_LEFT_TRIGGER;
+                    else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER && e.gaxis.value > 20000)
+                        code = PAD_RIGHT_TRIGGER;
+                    else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX)
+                        code = e.gaxis.value < 0 ? PAD_LEFTX_NEG : PAD_LEFTX_POS;
+                    else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)
+                        code = e.gaxis.value < 0 ? PAD_LEFTY_NEG : PAD_LEFTY_POS;
+                    else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX)
+                        code = e.gaxis.value < 0 ? PAD_RIGHTX_NEG : PAD_RIGHTX_POS;
+                    else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY)
+                        code = e.gaxis.value < 0 ? PAD_RIGHTY_NEG : PAD_RIGHTY_POS;
+                    if (code != PAD_NONE) {
+                        s.pad_list[capture.control] = {code};
+                        s.sync_primary_bindings();
+                        capture.control = -1;
+                        continue;
+                    }
                 }
                 if (capture.pad && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) {
                     capture.control = -1;
@@ -1372,8 +1389,8 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
             ImVec2 p = ImGui::GetCursorScreenPos();
             draw_logo(dl, {p.x + logo / 2, p.y + logo / 2}, logo / 2);
             float x = p.x + logo + style.ItemSpacing.x * 1.2f;
-            ImVec2 ts = display_size(title_size, "CLOCKWORK");
-            outlined_text(dl, title_size, {x, p.y + (logo - ts.y) / 2}, col(WHITE), col(NAVY_DARK), "CLOCKWORK", display_font);
+            ImVec2 ts = display_size(title_size, "IE RECOMP");
+            outlined_text(dl, title_size, {x, p.y + (logo - ts.y) / 2}, col(WHITE), col(NAVY_DARK), "IE RECOMP", display_font);
             float bh = logo * 0.6f, bw = ImGui::GetFontSize() * 6.4f, gap = style.ItemSpacing.x * 0.5f;
             float right = p.x + ImGui::GetContentRegionAvail().x, row = bw * 5 + gap * 4;
             bool beside = right - row >= x + ts.x + gap * 4;
@@ -1629,8 +1646,9 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                             label += "##" + std::to_string(i * 2 + col);
                             if (ImGui::Button(label.c_str(), {-1, 0})) capture = {i, pad};
                             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { // right click clears
-                                if (pad) s.pad[i] = PAD_NONE;
-                                else s.keys[i] = SDL_SCANCODE_UNKNOWN;
+                                if (pad) s.pad_list[i].clear();
+                                else s.key_list[i].clear();
+                                s.sync_primary_bindings();
                             }
                         }
                     }
