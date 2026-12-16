@@ -67,16 +67,35 @@ struct Cfg : Service {
         blocks[0x00090002] = bytes_of<uint32_t>({uint32_t(id >> 48)});
     }
 
+    static bool range_committed(uint32_t addr, uint32_t size) {
+        if (size == 0) return true;
+        uint64_t end = uint64_t(addr) + uint64_t(size);
+        if (end > (uint64_t(1) << 32)) return false;
+        for (uint64_t p = mem::page_down(addr); p < end; p += mem::PAGE)
+            if (!mem::is_committed(uint32_t(p))) return false;
+        return true;
+    }
+
     void handle(Request &req) override {
         switch (req.id()) {
         case 0x0001: { // GetConfigInfoBlk2(size, block id) -> data into a mapped buffer
             uint32_t size = req.arg(0), id = req.arg(1), desc = req.arg(2), dest = req.arg(3);
+            if (size > 0 && !range_committed(dest, size)) {
+                auto r = req.reply(1, 2, kernel::RESULT_INVALID_COMBINATION);
+                r.push(desc);
+                r.push(dest);
+                break;
+            }
             if (id == 0x00070001) blocks[id] = {uint8_t(frontend::settings().mono ? 0 : 1)};
             auto it = blocks.find(id);
-            std::memset(mem::ptr(dest), 0, size);
-            if (it != blocks.end()) {
-                std::memcpy(mem::ptr(dest), it->second.data(), std::min<size_t>(size, it->second.size()));
-            } else if (logged.insert(id).second) {
+            if (size > 0) {
+                std::memset(mem::ptr(dest), 0, size);
+                if (it != blocks.end()) {
+                    std::memcpy(mem::ptr(dest), it->second.data(), std::min<size_t>(size, it->second.size()));
+                } else if (logged.insert(id).second) {
+                    LOG("cfg: block %08x (%u bytes) has no default; returning zeros", id, size);
+                }
+            } else if (it == blocks.end() && logged.insert(id).second) {
                 LOG("cfg: block %08x (%u bytes) has no default; returning zeros", id, size);
             }
             auto r = req.reply(1, 2);

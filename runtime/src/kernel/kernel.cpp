@@ -580,25 +580,33 @@ void init(const GameImage &game) {
         for (int i = 0; i < 6; i++) mac[i] = uint8_t(rd());
         mac[0] = uint8_t((mac[0] & 0xFC) | 0x02); // unicast, locally administered
     }
-    // DATETIME_0: the console clock, local time in ms since 1900, and the tick it was read at;
-    // games add the ticks since (without it, the date reads as 1 Jan 1900)
+    // DATETIME_0 / DATETIME_1: the console clock, local time in ms since 1900, and the tick it was
+    // read at; games add the ticks since (without it, the date reads as 1 Jan 1900).
     {
         auto now = std::chrono::system_clock::now();
         std::time_t t = std::chrono::system_clock::to_time_t(now);
-        std::tm utc{};
+        int64_t offset = 0;
+        std::tm local{};
 #ifdef _WIN32
-        gmtime_s(&utc, &t);
+        if (localtime_s(&local, &t) == 0) {
+            std::time_t as_utc = _mkgmtime(&local);
+            if (as_utc != std::time_t(-1)) offset = int64_t(as_utc) - int64_t(t);
+        }
 #else
-        gmtime_r(&t, &utc);
+        if (localtime_r(&t, &local) != nullptr) {
+            offset = int64_t(local.tm_gmtoff);
+        }
 #endif
-        utc.tm_isdst = -1;
-        int64_t offset = int64_t(t) - int64_t(std::mktime(&utc)); // local time minus UTC
         int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        uint64_t date_time = uint64_t(ms + (offset + 2208988800ll) * 1000); // 1900 to 1970: 2208988800 s
+        uint64_t date_time = compute_datetime_ms(ms, offset);
         uint64_t tick = ticks();
         uint32_t words[8] = {uint32_t(date_time), uint32_t(date_time >> 32), uint32_t(tick), uint32_t(tick >> 32),
-                             uint32_t(TICKS_PER_SECOND), 0, 0, 0}; // then the tick rate and a tick offset
-        for (int i = 0; i < 8; i++) mem::write32(mem::SHARED_PAGE + 0x20 + 4 * i, words[i]);
+                             uint32_t(TICKS_PER_SECOND), uint32_t(TICKS_PER_SECOND >> 32), 0, 0};
+        mem::write32(mem::SHARED_PAGE + 0x00, 0); // date_time_counter (even -> DATETIME_0)
+        for (int i = 0; i < 8; i++) {
+            mem::write32(mem::SHARED_PAGE + 0x20 + 4 * i, words[i]); // DATETIME_0
+            mem::write32(mem::SHARED_PAGE + 0x40 + 4 * i, words[i]); // DATETIME_1
+        }
     }
     k().timer_thread = std::thread(timer_loop);
     k().timer_thread.detach();

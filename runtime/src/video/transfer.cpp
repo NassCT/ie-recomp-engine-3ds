@@ -91,7 +91,13 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     wide_display_transfer(in, out, in_w, in_h, out_w, flags);
     convert_transfer(src, in_w, in_h, dst, out_w, out_h, flags);
     gpu::invalidate(out, uint32_t(dst_bytes));
-    time_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    const int64_t xfer_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    time_transfer += xfer_ns;
+    if (in_h == 400) {
+        int margin = 0, s = 1;
+        requested_enhancement(&margin, &s);
+        finish_top_frame_timing(xfer_ns, s, top_has_3d());
+    }
 }
 
 void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line, uint32_t) {

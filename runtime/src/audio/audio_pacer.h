@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 namespace audio {
 
@@ -296,6 +298,66 @@ inline void downmix_mono(const int16_t *src, int16_t *dst, int frames) {
         const int16_t avg = int16_t((int32_t(src[i * 2]) + int32_t(src[i * 2 + 1])) / 2);
         dst[i * 2] = avg;
         dst[i * 2 + 1] = avg;
+    }
+}
+
+constexpr int kAudioChunkFrames = 512;
+
+// Processes an arbitrary-length stereo s16 block in bounded chunks using a persistent work buffer,
+// optionally downmixing to mono and applying linear fade-in / fade-out across the entire block.
+// Never truncates blocks larger than `chunk_frames` and avoids repeated heap allocations.
+template <typename Emit>
+inline void for_each_audio_chunk(const int16_t *samples, int frames, bool mono, bool fade_in, bool fade_out,
+                                 std::vector<int16_t> &work_buf, Emit &&emit, int chunk_frames = kAudioChunkFrames,
+                                 int fade_len = kDefaultFadeSamples) {
+    if (!samples || frames <= 0) return;
+    if (chunk_frames <= 0) chunk_frames = kAudioChunkFrames;
+
+    int eff_fade_len = 0;
+    if ((fade_in || fade_out) && fade_len > 0) {
+        const int limit = (fade_in && fade_out) ? frames / 2 : frames;
+        eff_fade_len = std::min(fade_len, limit);
+    }
+
+    const int fo_start = frames - eff_fade_len;
+    for (int offset = 0; offset < frames;) {
+        const int n = std::min(frames - offset, chunk_frames);
+        const int16_t *src = samples + size_t(offset) * 2;
+        const bool chunk_fi = fade_in && eff_fade_len > 0 && offset < eff_fade_len;
+        const bool chunk_fo = fade_out && eff_fade_len > 0 && offset + n > fo_start;
+
+        if (!mono && !chunk_fi && !chunk_fo) {
+            emit(src, n);
+            offset += n;
+            continue;
+        }
+
+        const size_t needed = size_t(n) * 2;
+        if (work_buf.size() < needed) work_buf.resize(needed);
+        int16_t *dst = work_buf.data();
+        if (mono) {
+            downmix_mono(src, dst, n);
+        } else {
+            std::memcpy(dst, src, size_t(n) * 4);
+        }
+        if (chunk_fi) {
+            const int end_i = std::min(n, eff_fade_len - offset);
+            for (int i = 0; i < end_i; i++) {
+                const int g = offset + i;
+                dst[i * 2] = int16_t(int64_t(dst[i * 2]) * g / eff_fade_len);
+                dst[i * 2 + 1] = int16_t(int64_t(dst[i * 2 + 1]) * g / eff_fade_len);
+            }
+        }
+        if (chunk_fo) {
+            const int start_i = std::max(0, fo_start - offset);
+            for (int i = start_i; i < n; i++) {
+                const int dist = frames - 1 - (offset + i);
+                dst[i * 2] = int16_t(int64_t(dst[i * 2]) * dist / eff_fade_len);
+                dst[i * 2 + 1] = int16_t(int64_t(dst[i * 2 + 1]) * dist / eff_fade_len);
+            }
+        }
+        emit(dst, n);
+        offset += n;
     }
 }
 

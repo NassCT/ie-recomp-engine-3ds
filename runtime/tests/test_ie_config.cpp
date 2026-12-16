@@ -245,6 +245,7 @@ static void test_preserves_comments_and_unknown_keys() {
     v.volume = 60;
     v.widescreen_mode = "21:9";
     v.fps_cap = 30;
+    v.resolution_3d = 4; // even if runtime scale changed dynamically, auto must stay "auto" on disk
     v.keyboard["A"] = {"Space", "V"};
     store_ie_values(ini, v);
 

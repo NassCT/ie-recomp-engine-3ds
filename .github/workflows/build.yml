@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   SDL_VERSION: release-3.4.16
 
@@ -71,7 +75,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             cmake -B build $CMAKE_ARGS
-            cmake --build build --config Release --target clockwork clockwork-relay test_ie_config test_audio_bcstm
+            cmake --build build --config Release --parallel
             ctest --test-dir build -C Release --output-on-failure
             LIB_ARGS=()
             for dll in build/Release/*.dll; do
@@ -86,7 +90,7 @@ jobs:
             python tools/check_package.py dist/ie-recomp-kit-3ds-windows-x86_64.zip
           else
             cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build --target clockwork clockwork-relay test_ie_config test_audio_bcstm
+            cmake --build build --parallel
             ctest --test-dir build --output-on-failure
             LIB_ARGS=()
             if [ "$RUNNER_OS" = Linux ]; then

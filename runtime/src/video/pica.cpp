@@ -728,6 +728,40 @@ SceneInfo scene_info() {
     return scene_published;
 }
 
+namespace {
+std::atomic<uint64_t> auto_cmd_ns{0};
+std::atomic<uint64_t> auto_raster_ns{0};
+FrameTiming published_timing;
+} // namespace
+
+void record_command_timing(int64_t cmd_ns, int64_t raster_ns) {
+    if (cmd_ns > 0) auto_cmd_ns.fetch_add(uint64_t(cmd_ns), std::memory_order_relaxed);
+    if (raster_ns > 0) auto_raster_ns.fetch_add(uint64_t(raster_ns), std::memory_order_relaxed);
+}
+
+void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d) {
+    const uint64_t cmd = auto_cmd_ns.exchange(0, std::memory_order_relaxed);
+    const uint64_t raster = auto_raster_ns.exchange(0, std::memory_order_relaxed);
+    const uint64_t xfer = transfer_ns > 0 ? uint64_t(transfer_ns) : 0ull;
+    constexpr uint64_t kCapNs = 2'000'000'000ull;
+    std::lock_guard lk(scene_lock);
+    published_timing.serial++;
+    published_timing.cmd_ns = std::min(kCapNs, published_timing.cmd_ns + cmd);
+    published_timing.scaled_ns = std::min(kCapNs, published_timing.scaled_ns + raster + xfer);
+    published_timing.work_ns = std::min(kCapNs, published_timing.work_ns + cmd + raster + xfer);
+    published_timing.scale = std::clamp(scale, 1, 4);
+    published_timing.drew_3d = drew_3d;
+}
+
+FrameTiming take_frame_timing() {
+    std::lock_guard lk(scene_lock);
+    FrameTiming snap = published_timing;
+    published_timing.cmd_ns = 0;
+    published_timing.scaled_ns = 0;
+    published_timing.work_ns = 0;
+    return snap;
+}
+
 void run_command_list(uint32_t addr, uint32_t size) {
     auto t0 = std::chrono::steady_clock::now();
     if (gpu::active()) gpu::begin_list();
@@ -739,6 +773,7 @@ void run_command_list(uint32_t addr, uint32_t size) {
     int64_t raster = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
     time_commands += commands;
     time_raster += raster;
+    record_command_timing(commands, raster);
     // YW2_FPS: name what a slow list (over half a 60 fps frame) spent its time on
     static const bool stats = std::getenv("YW2_FPS") != nullptr;
     gpu::Costs &c = gpu::costs;
