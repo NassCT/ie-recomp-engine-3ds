@@ -264,3 +264,26 @@ else()
 endif()
 add_test(NAME test_shared_font COMMAND test_shared_font)
 
+add_executable(test_audio_pacer
+    runtime/tests/test_audio_pacer.cpp
+)
+target_include_directories(test_audio_pacer PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_audio_pacer PRIVATE /W4)
+else()
+    target_compile_options(test_audio_pacer PRIVATE -Wall -Wextra)
+    target_link_libraries(test_audio_pacer PRIVATE m)
+endif()
+add_test(NAME test_audio_pacer COMMAND test_audio_pacer)
+
+add_executable(test_linear_alloc
+    runtime/tests/test_linear_alloc.cpp
+)
+target_include_directories(test_linear_alloc PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_linear_alloc PRIVATE /W4)
+else()
+    target_compile_options(test_linear_alloc PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_linear_alloc COMMAND test_linear_alloc)
+

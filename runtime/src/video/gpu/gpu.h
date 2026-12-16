@@ -5,6 +5,7 @@
 #include "video/internal.h"
 
 #include <cstdint>
+#include <vector>
 
 struct SDL_GPUDevice;
 struct SDL_GPUTexture;
@@ -41,6 +42,11 @@ SDL_GPUTexture *top_frame(int *width, int *height);
 
 // the latest GPU-rendered image in an LCD framebuffer (upright, screen orientation), if any
 SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height);
+
+// Drains LCD/top-queue GPU textures retired by the GPU thread once no blit is in flight.
+// The main SDL render thread destroys any wrapping SDL_Texture first, then calls release_lcd_texture().
+void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out);
+void release_lcd_texture(SDL_GPUTexture *texture);
 
 // where a command list's time went, for YW2_FPS's slow-list report (counts and nanoseconds)
 struct Costs {

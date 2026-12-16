@@ -4,6 +4,7 @@
 // Rendering is done by the software PICA200 rasterizer into guest memory; this side only
 // uploads the two finished 400x240/320x240 images each frame, so SDL_Renderer on whichever
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
+#include "audio/audio_pacer.h"
 #include "discord.h"
 #include "dump.h"
 #include "frontend.h"
@@ -35,6 +36,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace frontend {
@@ -440,15 +442,23 @@ void save_screens(const std::string &file) {
     if (s) SDL_DestroySurface(s);
 }
 
-// audio: an SDL stream that resamples the DSP's 32728 Hz output to the device rate
+// audio: an SDL stream that resamples the DSP's 32728 Hz output to the device rate, paced by
+// AudioPacer with 4-5 ms anti-click fades and a mirrored underrun tail.
+// Lock order: audio_lock -> SDL_LockAudioStream(audio_stream). SDL's get callback runs with the
+// stream lock held and NEVER acquires audio_lock.
 SDL_AudioStream *audio_stream = nullptr;
 constexpr int AUDIO_RATE = 32728;
-// jitter buffer: play once some is queued (~50 ms at normal latency), refill after running dry (a
-// short gap instead of crackling), and drop frames beyond three times that so latency stays low
-int start_queued_bytes = AUDIO_RATE / 20 * 4;
-int max_queued_bytes = AUDIO_RATE * 3 / 20 * 4;
-bool audio_mono = false;
-bool audio_playing = false;
+audio::AudioPacer audio_pacer{audio::AudioPacer::target_for_latency(1, AUDIO_RATE), 1.0, AUDIO_RATE};
+audio::AudioHistory audio_history; // protected by SDL_LockAudioStream(audio_stream)
+std::atomic<int> audio_underrun_samples{0};
+bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio_stream)
+bool audio_gap = true;                 // protected by audio_lock
+bool audio_mono = false;               // protected by audio_lock
+bool audio_paused = false;             // protected by audio_lock
+int audio_latency_setting = 1;         // protected by audio_lock
+uint32_t audio_period_underruns = 0;   // protected by audio_lock
+int audio_period_min_queued = 1 << 30; // protected by audio_lock
+uint64_t audio_last_log_ms = 0;        // protected by audio_lock
 std::mutex audio_lock;
 
 // YW2_DUMP_AUDIO=<file.wav>: also writes everything played to a WAV file
@@ -478,12 +488,66 @@ struct WavDump {
     }
 } wav_dump;
 
+// Called inside SDL's stream get callback (stream lock already held): appends a short mirrored
+// fade-to-zero tail when the device runs dry so audio never hard-cuts.
+void play_audio_tail(SDL_AudioStream *stream) {
+    if (audio_tail_played) return;
+    audio_tail_played = true;
+    const int n = std::min(audio_history.filled(), audio::kTailSamples);
+    if (n <= 0) return;
+    int16_t last[audio::kTailSamples * 2];
+    int16_t tail[audio::kTailSamples * 2];
+    audio_history.copy(n, n, last);
+    audio::audio_tail(last, n, tail, audio::kTailSamples);
+    SDL_PutAudioStreamData(stream, tail, int(sizeof tail));
+}
+
+void fit_audio_device_locked() {
+    if (!audio_stream) return;
+    SDL_AudioSpec spec{};
+    int frames = 0;
+    const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(audio_stream);
+    if (!dev || !SDL_GetAudioDeviceFormat(dev, &spec, &frames) || spec.freq <= 0) return;
+    const double block = double(frames) * double(AUDIO_RATE) / double(spec.freq);
+    audio_pacer.set_min_target(int(2.0 * block + double(AUDIO_RATE) / 60.0));
+    const char *driver = SDL_GetCurrentAudioDriver();
+    const char *name = SDL_GetAudioDeviceName(dev);
+    LOG("audio: %s, %s, %d Hz, %d ch, blocks of %d samples (%.1f ms), target %.0f ms",
+        driver ? driver : "?", name ? name : "?", spec.freq, spec.channels, frames,
+        double(frames) * 1e3 / double(spec.freq), double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+}
+
+// Replaces any queued audio with a 4-5 ms linear fade-out so pause/menu open and DSP sleep never click.
+void fade_out_audio_locked() {
+    if (!audio_stream) return;
+    SDL_LockAudioStream(audio_stream);
+    if (!audio_tail_played) {
+        const int queued = std::min(SDL_GetAudioStreamQueued(audio_stream) / 4, audio::AudioHistory::kSize);
+        SDL_ClearAudioStream(audio_stream);
+        int16_t fade[audio::kDefaultFadeSamples * 2];
+        const int len = audio::prepare_pause_fade(audio_history, queued, fade, audio::kDefaultFadeSamples);
+        if (len > 0) SDL_PutAudioStreamData(audio_stream, fade, len * 4);
+        audio_tail_played = true;
+    }
+    SDL_UnlockAudioStream(audio_stream);
+}
+
+void restart_audio_locked() {
+    audio_pacer.restart();
+    audio_underrun_samples.store(0, std::memory_order_relaxed);
+    audio_gap = true;
+}
+
 void open_audio() {
     const Settings &s = settings();
-    static const int START_MS[3] = {25, 50, 100}; // low, normal, high latency
-    start_queued_bytes = AUDIO_RATE * START_MS[std::clamp(s.audio_latency, 0, 2)] / 1000 * 4;
-    max_queued_bytes = start_queued_bytes * 3;
+    std::lock_guard lk(audio_lock);
+    audio_latency_setting = std::clamp(s.audio_latency, 0, 2);
+    audio_pacer.reset_target(audio::AudioPacer::target_for_latency(audio_latency_setting, AUDIO_RATE));
     audio_mono = s.mono;
+    audio_paused = false;
+    audio_period_underruns = 0;
+    audio_period_min_queued = 1 << 30;
+    audio_last_log_ms = SDL_GetTicks();
     // the chosen device, by name, if it's there
     SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     if (!s.audio_device.empty()) {
@@ -501,6 +565,22 @@ void open_audio() {
         LOG("no audio output (%s)", SDL_GetError());
         return;
     }
+    SDL_LockAudioStream(audio_stream);
+    audio_history.clear();
+    audio_tail_played = true;
+    SDL_UnlockAudioStream(audio_stream);
+    SDL_SetAudioStreamGetCallback(
+        audio_stream,
+        [](void *, SDL_AudioStream *stream, int additional, int) {
+            if (additional < 256) return;
+            if (audio_underrun_samples.load(std::memory_order_relaxed) < (1 << 28))
+                audio_underrun_samples.fetch_add(additional / 4, std::memory_order_relaxed);
+            play_audio_tail(stream);
+        },
+        nullptr);
+    fit_audio_device_locked();
+    restart_audio_locked();
+    SDL_ResumeAudioStreamDevice(audio_stream);
 }
 
 // Screen layout from the settings: both screens stacked like the console, or one large
@@ -795,32 +875,87 @@ Input input() {
 }
 
 void play_audio(const int16_t *samples, int frames) {
-    if (frames <= 0) return;
+    if (!samples || frames <= 0) return;
     std::lock_guard lk(audio_lock);
     wav_dump.write(samples, frames);
-    if (!audio_stream) return;
-    int queued = SDL_GetAudioStreamQueued(audio_stream);
-    if (queued > max_queued_bytes) return;
-    int16_t mono_stack[512];
-    std::vector<int16_t> mono_heap;
-    if (audio_mono) { // both sides the average
-        int16_t *dst = frames <= 256 ? mono_stack : (mono_heap.resize(size_t(frames) * 2), mono_heap.data());
-        for (int i = 0; i < frames; i++) {
-            int16_t avg = int16_t((int(samples[i * 2]) + int(samples[i * 2 + 1])) / 2);
-            dst[i * 2] = avg;
-            dst[i * 2 + 1] = avg;
+    if (!audio_stream || audio_paused) return;
+
+    const int underrun = audio_underrun_samples.exchange(0, std::memory_order_relaxed);
+    const bool was_gap = std::exchange(audio_gap, false);
+    const int effective_underrun = was_gap ? 0 : underrun;
+    if (effective_underrun > 0) audio_period_underruns++;
+
+    // Prepare mono/work storage before taking the stream lock (zero heap allocation under stream lock).
+    int16_t work_stack[512 * 2];
+    std::vector<int16_t> work_heap;
+    if (frames > 512) work_heap.resize(size_t(frames) * 2);
+    int16_t *work_buf = frames <= 512 ? work_stack : work_heap.data();
+    bool has_work = false;
+    if (audio_mono) {
+        audio::downmix_mono(samples, work_buf, frames);
+        has_work = true;
+    }
+
+    SDL_LockAudioStream(audio_stream);
+    const int queued = SDL_GetAudioStreamQueued(audio_stream) / 4;
+    audio_period_min_queued = std::min(audio_period_min_queued, queued);
+    const audio::AudioPacer::Decision d = audio_pacer.next(queued, frames, effective_underrun);
+    SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
+    if (d.push) {
+        if (d.silence > 0) {
+            static constexpr int kZeroChunk = 512;
+            static constexpr int16_t kZeros[kZeroChunk * 2] = {};
+            int rem = d.silence;
+            while (rem > 0) {
+                const int chunk = std::min(rem, kZeroChunk);
+                SDL_PutAudioStreamData(audio_stream, kZeros, chunk * 4);
+                audio_history.push(kZeros, chunk);
+                rem -= chunk;
+            }
         }
-        samples = dst;
+        const int16_t *to_push = has_work ? work_buf : samples;
+        if (d.fade_in || d.fade_out) {
+            if (!has_work) {
+                std::memcpy(work_buf, samples, size_t(frames) * 4);
+                has_work = true;
+            }
+            audio::audio_fade(work_buf, frames, d.fade_in, d.fade_out);
+            to_push = work_buf;
+        }
+        SDL_PutAudioStreamData(audio_stream, to_push, frames * 4);
+        audio_history.push(to_push, frames);
+        audio_tail_played = false;
     }
-    if (audio_playing && queued == 0) { // ran dry: refill before resuming
-        SDL_PauseAudioStreamDevice(audio_stream);
-        audio_playing = false;
+    SDL_UnlockAudioStream(audio_stream);
+
+    static const bool audio_log = [] {
+        const char *e = std::getenv("YW2_AUDIO_LOG");
+        return e && *e && std::strcmp(e, "0") != 0;
+    }();
+    const uint64_t now_ms = SDL_GetTicks();
+    if (now_ms - audio_last_log_ms >= 5000) {
+        if (audio_log || audio_period_underruns > 0) {
+            const audio::AudioPacer::Stats &st = audio_pacer.stats();
+            LOG("audio: %u underruns (%.0f ms of silence), %u refills, %u dropped; queue min %.1f ms, target %.0f ms",
+                st.underruns, double(st.silence_samples) * 1e3 / double(AUDIO_RATE), st.refills, st.dropped,
+                audio_period_min_queued == (1 << 30) ? 0.0
+                                                     : double(audio_period_min_queued) * 1e3 / double(AUDIO_RATE),
+                double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+        }
+        audio_period_underruns = 0;
+        audio_period_min_queued = 1 << 30;
+        audio_last_log_ms = now_ms;
     }
-    SDL_PutAudioStreamData(audio_stream, samples, frames * 4);
-    if (!audio_playing && queued + frames * 4 >= start_queued_bytes) {
-        SDL_ResumeAudioStreamDevice(audio_stream);
-        audio_playing = true;
-    }
+}
+
+void audio_fade_out() {
+    std::lock_guard lk(audio_lock);
+    fade_out_audio_locked();
+}
+
+void audio_restart() {
+    std::lock_guard lk(audio_lock);
+    restart_audio_locked();
 }
 
 void present(int screen, const uint8_t *rgba, int width, int height) {
@@ -1095,7 +1230,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     std::map<SDL_GPUTexture *, Wrapped> wrapped;
     SDL_Texture *shown_gpu[2] = {nullptr, nullptr};
-    auto gpu_texture = [&](SDL_GPUTexture *t, int w, int h) {
+    SDL_GPUTexture *shown_gpu_raw[2] = {nullptr, nullptr};
+    std::vector<SDL_GPUTexture *> pending_retire;
+    auto gpu_texture = [&](SDL_GPUTexture *t, int w, int h) -> SDL_Texture * {
         Wrapped &wr = wrapped[t];
         if (wr.tex && (wr.w != w || wr.h != h)) SDL_DestroyTexture(wr.tex), wr.tex = nullptr;
         SDL_Texture *&tex = wr.tex;
@@ -1109,8 +1246,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
             tex = SDL_CreateTextureWithProperties(renderer, p);
             SDL_DestroyProperties(p);
-            if (!tex) LOG("cannot show a GPU frame: %s", SDL_GetError());
-            else SDL_SetTextureScaleMode(tex, scale_mode());
+            if (!tex) {
+                LOG("cannot show a GPU frame: %s", SDL_GetError());
+                wrapped.erase(t);
+                return nullptr;
+            }
+            SDL_SetTextureScaleMode(tex, scale_mode());
         }
         return tex;
     };
@@ -1139,6 +1280,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     menu_cb.on_audio_changed = [&] {
         std::lock_guard lk(audio_lock);
         audio_mono = s.mono;
+        const int new_lat = std::clamp(s.audio_latency, 0, 2);
+        if (new_lat != audio_latency_setting) {
+            audio_latency_setting = new_lat;
+            audio_pacer.reset_target(audio::AudioPacer::target_for_latency(new_lat, AUDIO_RATE));
+            fit_audio_device_locked();
+        }
         if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
     };
     menu_cb.on_language_changed = [&] { discord::refresh_language(); };
@@ -1154,14 +1301,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (audio_stream) {
             std::lock_guard lk(audio_lock);
             if (p) {
-                SDL_PauseAudioStreamDevice(audio_stream);
-                audio_playing = false;
+                audio_paused = true;
+                fade_out_audio_locked();
             } else {
                 SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
-                if (SDL_GetAudioStreamQueued(audio_stream) >= start_queued_bytes) {
-                    SDL_ResumeAudioStreamDevice(audio_stream);
-                    audio_playing = true;
-                }
+                audio_paused = false;
+                restart_audio_locked();
             }
         }
         if (p) {
@@ -1238,6 +1383,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
                 }
                 if (paused) pause_menu::handle_event(e);
+                continue;
+            }
+            if (e.type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED && !e.adevice.recording) {
+                std::lock_guard lk(audio_lock);
+                if (audio_stream && e.adevice.which == SDL_GetAudioStreamDevice(audio_stream))
+                    fit_audio_device_locked();
                 continue;
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
@@ -1397,10 +1548,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
                     float logical = float(frame_width[i]) * SCREEN_HEIGHT / float(frame_height[i]);
                     if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
+                    shown_gpu_raw[i] = gpu_frame[i];
                     shown_gpu[i] = gpu_texture(gpu_frame[i], frame_width[i], frame_height[i]);
+                    if (!shown_gpu[i]) shown_gpu_raw[i] = nullptr;
                     frame_dirty[i] = false;
                     continue;
                 }
+                shown_gpu_raw[i] = nullptr;
                 shown_gpu[i] = nullptr;
                 if (textures[i]->w != frame_width[i] || textures[i]->h != frame_height[i]) { // new size
                     SDL_DestroyTexture(textures[i]);
@@ -1426,6 +1580,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i]) continue;
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
+            if (!t) continue;
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
@@ -1563,6 +1718,35 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         SDL_RenderPresent(renderer);
+        // Safely destroy wrappers and release GPU LCD textures retired by the GPU thread once no
+        // screen references them (prevents both cross-thread UAF and wrapped/VRAM leaks).
+        pica::gpu::take_retired_lcd_textures(pending_retire);
+        if (!pending_retire.empty()) {
+            std::vector<SDL_GPUTexture *> still_in_use;
+            {
+                std::lock_guard lk(frame_lock);
+                for (SDL_GPUTexture *t : pending_retire) {
+                    for (int i = 0; i < 2; i++) {
+                        if (gpu_frame[i] == t) {
+                            gpu_frame[i] = nullptr;
+                            frame_dirty[i] = false;
+                        }
+                    }
+                }
+            }
+            for (SDL_GPUTexture *t : pending_retire) {
+                if (t == shown_gpu_raw[0] || t == shown_gpu_raw[1]) {
+                    still_in_use.push_back(t);
+                    continue;
+                }
+                if (auto it = wrapped.find(t); it != wrapped.end()) {
+                    if (it->second.tex) SDL_DestroyTexture(it->second.tex);
+                    wrapped.erase(it);
+                }
+                pica::gpu::release_lcd_texture(t);
+            }
+            pending_retire.swap(still_in_use);
+        }
         if (!s.vsync) {
             const uint64_t target_ns =
                 paused ? 16'666'667ull : (1'000'000'000ull / uint64_t(std::clamp(disp_hz, 60.0f, 120.0f)));

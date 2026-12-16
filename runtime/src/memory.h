@@ -12,6 +12,7 @@ constexpr uint32_t CODE_BASE = 0x00100000;
 constexpr uint32_t HEAP_BASE = 0x08000000;
 constexpr uint32_t STACK_TOP = 0x10000000;
 constexpr uint32_t LINEAR_BASE = 0x14000000; // FCRAM linear heap (old 3DS mapping)
+constexpr uint32_t LINEAR_SIZE = 0x04000000; // 64 MiB (ends right before shared font at 0x18000000)
 constexpr uint32_t VRAM_BASE = 0x1F000000;
 constexpr uint32_t VRAM_SIZE = 0x00600000;
 constexpr uint32_t CONFIG_PAGE = 0x1FF80000; // kernel config memory (read-only to apps)

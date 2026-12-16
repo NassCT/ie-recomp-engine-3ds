@@ -6,6 +6,7 @@
 #include "kernel.h"
 #include "log.h"
 #include "memory.h"
+#include "video/gpu/gpu.h"
 
 #include <algorithm>
 #include <cstring>
@@ -24,21 +25,36 @@ constexpr uint32_t MEMOP_LINEAR = 0x10000;
 constexpr uint32_t MEMSTATE_FREE = 0, MEMSTATE_PRIVATE = 5, MEMSTATE_CONTINUOUS = 6, MEMSTATE_ALIASED = 9;
 
 uint32_t control_memory(Ctx *c) {
-    uint32_t op = c->r[0], addr0 = c->r[1], size = c->r[3], perm = c->r[4];
+    uint32_t op = c->r[0], addr0 = c->r[1], perm = c->r[4];
     uint32_t kind = op & 0xFF;
-    size = uint32_t(mem::page_up(size));
+    uint64_t size64 = mem::page_up(c->r[3]);
+    if (size64 > 0xFFFFFFFFull) return RESULT_INVALID_COMBINATION;
+    uint32_t size = uint32_t(size64);
     auto &kk = k();
     switch (kind) {
     case MEMOP_COMMIT: {
+        if (size == 0) {
+            c->r[1] = addr0;
+            return RESULT_OK;
+        }
         uint32_t addr;
         if (op & MEMOP_LINEAR) {
-            // linear heap: physically contiguous memory the GPU/DSP can use
-            addr = addr0 ? addr0 : mem::LINEAR_BASE + kk.linear_used;
-            if (!addr0) kk.linear_used += size;
+            // linear heap: physically contiguous memory the GPU/DSP can use (64 MiB bounded before 0x18000000)
+            if (addr0) {
+                if (!kk.linear_alloc.alloc_at(addr0, size))
+                    return kk.linear_alloc.contains(addr0, size) ? RESULT_OUT_OF_MEMORY : RESULT_INVALID_COMBINATION;
+                addr = addr0;
+            } else {
+                auto got = kk.linear_alloc.alloc(size);
+                if (!got) return RESULT_OUT_OF_MEMORY;
+                addr = *got;
+            }
             kk.regions[addr] = {size, perm, MEMSTATE_CONTINUOUS};
         } else {
             addr = addr0;
-            if (addr < mem::HEAP_BASE || addr + size > mem::STACK_TOP - 0x01000000) return RESULT_INVALID_COMBINATION;
+            if ((addr % mem::PAGE) != 0 || addr < mem::HEAP_BASE ||
+                uint64_t(addr) + size > mem::STACK_TOP - 0x01000000)
+                return RESULT_INVALID_COMBINATION;
             kk.regions[addr] = {size, perm, MEMSTATE_PRIVATE};
             kk.heap_size = std::max(kk.heap_size, addr + size - mem::HEAP_BASE);
         }
@@ -48,8 +64,18 @@ uint32_t control_memory(Ctx *c) {
         return RESULT_OK;
     }
     case MEMOP_FREE:
+        if (size == 0) {
+            c->r[1] = addr0;
+            return RESULT_OK;
+        }
+        if ((addr0 % mem::PAGE) != 0 || uint64_t(addr0) + size > (uint64_t(1) << 32))
+            return RESULT_INVALID_COMBINATION;
         mem::decommit(addr0, size);
-        kk.regions.erase(addr0);
+        erase_region_range(kk.regions, addr0, size);
+        if (uint64_t(addr0) < kk.linear_alloc.end() && uint64_t(addr0) + size > kk.linear_alloc.base()) {
+            kk.linear_alloc.free(addr0, size);
+            pica::gpu::invalidate(addr0, size);
+        }
         c->r[1] = addr0;
         LOG_SVC("ControlMemory free %08x+%08x", addr0, size);
         return RESULT_OK;
@@ -223,7 +249,7 @@ uint32_t resource_limit_values(Ctx *c, bool current) {
         int64_t v = 0;
         switch (name) {
         case 0: v = current ? 0 : 0x18; break;                        // priority
-        case 1: v = current ? k().heap_size + k().linear_used : 0x04000000; break; // commit (memory)
+        case 1: v = current ? int64_t(k().heap_size) + int64_t(k().linear_alloc.used()) : 0x04000000; break; // commit (memory)
         case 2: v = current ? int64_t(k().threads.size()) : 32; break; // threads
         case 3: v = current ? 0 : 32; break;                          // events
         case 4: v = current ? 0 : 32; break;                          // mutexes

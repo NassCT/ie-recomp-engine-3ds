@@ -46,6 +46,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - Menu pause en jeu au style IE Recomp (Dear ImGui, polices Kanit / Barlow / Noto Sans JP, icônes vectorielles, 4 langues EN/FR/IT/JA, pause propre du noyau et du son, réattribution clavier/manette, redémarrage et fermeture).
   - Présence Discord (RPC) toujours active via IPC local, sans option de désactivation.
   - Outil d'empaquetage de kit 3DS (`tools/kit.py` et tests `tools/tests/test_kit.py`), vérifié par `tools/check_package.py`.
+- **Cadenceur audio adaptatif 3DS (`AudioPacer`)** (`runtime/src/audio/audio_pacer.h`, `sdl.cpp`, `dsp.cpp`) :
+  - Profondeur de file adaptative basée sur `[audio] latency` (50 / 67 / 100 ms), ajustement fin de vitesse (±0,5 %) contre la dérive d'horloge, croissance douce sur coupure et redescente progressive après lecture propre prolongée.
+  - Fondus linéaires 4–5 ms à l'ouverture du menu pause, à la reprise et après coupure (plus queue miroir anti-clic sur vidage du flux) afin d'éviter tout craquement.
+  - Journal périodique des statistiques audio activé par `YW2_AUDIO_LOG=1` (ou en cas de coupure), formulé en « ms of silence » sans aucun mot déclencheur RecompLauncher.
+  - Suite de tests unitaires C++ dédiée (`test_audio_pacer`) couvrant rampes, transitions pause/reprise, adaptation de file et mixage mono/stéréo.
 
 ### Corrigé
 - **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Le verrouillage tactile (`TouchLatch`) est désormais limité aux modes sans fenêtre et scriptés (`YW2_HEADLESS`, `YW2_CONTROL`, `YW2_PRESS`) afin de supprimer toute latence en jeu interactif.
@@ -55,6 +60,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - Restauration exacte de l'offset original du segment DATA lors de `cro::unrebase`.
   - Implémentation de `svcUnmapMemoryBlock`, bornes sur `svcWaitSynchronizationN`, retour immédiat `RESULT_TIMEOUT` sur `svcArbitrateAddress` avec délai nul, calcul 64 bits sans débordement dans `svcReleaseSemaphore`.
   - Table des pages validées (`memory.cpp`) passée en bitset atomique sans verrou, vérification des retours d'erreur de décommit et garde contre `recomp_mem == nullptr`.
+  - Allocateur linéaire 64 Mio (`runtime/src/kernel/linear_alloc.h`, `svc.cpp`) remplacé par un allocateur à liste libre avec fusion des blocs adjacents, découpage exact des libérations partielles, borne stricte avant la police partagée (`0x18000000`), invalidation GPU à la libération et tests unitaires dédiés (`test_linear_alloc`).
   - Bornes sûres sur `snprintf` dans `log.cpp`, vérifications de décalages IVFC et tailles de dump dans `dump.cpp`, plafond de décompression dans `level5.cpp`.
 - **Services HLE (FS, GSP, APT, CFG, FRD)** :
   - Vidage systématique des flux de sauvegarde (`hle::fs::flush_all()`) sur écriture, `ControlArchive` et avant tout `std::_Exit`, avec contrôle d'erreur `!host.fail()`.
@@ -65,10 +71,14 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Vidéo** :
   - Boucles de pages 64 bits (`pica::phys`, `any_ptr`), calcul exact des plages dans `texture_copy`, borne `immediate_count < 16`.
   - Gardes `std::isfinite` sur les tables de brouillard/éclairage et `MOVA`, vérifications nulles sur `SDL_MapGPUTransferBuffer`, fermeture de fichier en erreur dans `dump_texture`, destruction propre du pool de threads du rastériseur.
+  - Synchronisation du cycle de vie des textures GPU LCD (`gpu.cpp`, `sdl.cpp`) : retrait différé libéré sur le thread SDL après détachement des wrappers (suppression de la fuite VRAM dans `invalidate()` et du use-after-free inter-threads), et file d'invalidation différée sans course sur `surfaces`.
   - Prise en charge réelle de l'écran large `21:9` (marge 80 colonnes) et conservation de `resolution_3d = auto` avec libellé natif 3DS.
 - **Audio** :
   - Endianness DSP middle-endian sur les bus AUX, alignement 2 octets pour le PCM16 mono et garde anti-débordement, calculs 64 bits dans les filtres, gestion modulaire `uint16_t` des IDs de tampons et du compteur d'images DSP.
   - Durcissement complet du décodeur BCSTM (tests C++ dédiés `test_audio_bcstm`), arrêt propre dans `UnloadComponent` + implémentation de `GetPipeReadableSize`, copie des chemins avant le thread `menu_music`, tampon pile pour le mixage mono dans `play_audio`.
+- **Tests C++ et qualité de compilation** :
+  - Remplacement de `assert()` par une macro inconditionnelle `CHECK(...)` active en build Release (`-DNDEBUG`) dans `test_ie_config.cpp` et `test_audio_bcstm.cpp`.
+  - Suppression des deux derniers avertissements compilateur dans `clockwork` (`put32` inutilisée dans `uds.cpp` et initialiseurs manquants sur `level5::Piece` dans `level5.cpp` — 0 avertissement sur toute la compilation Release).
 - **Interface, raccourcis, Discord et sécurité** :
   - Cadencement de la boucle principale quand la VSync est désactivée, séparation `apply_layout()` / `relayout()` hors de `frame_lock`, sauvegarde unique après `sync_effective_display()`, respect de `smart_layout` et `keys_by_position`, propagation des commandes aux fichiers frères `ie3*.ini`, sauvegarde atomique `.tmp` + renommage, `localtime_r`/`localtime_s`.
   - Verrouillage de `audio_lock` au changement de focus, raccourcis manette sur les gâchettes analogiques, désactivation des touches de débogage `F5`–`F10` en mode IE Recomp.

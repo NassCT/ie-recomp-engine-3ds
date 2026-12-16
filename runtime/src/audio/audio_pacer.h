@@ -1,0 +1,302 @@
+#pragma once
+// Adaptive audio pacing, anti-click fade ramps, and history tail for the 3DS audio output.
+//
+// The 3DS DSP produces 160 stereo samples per frame at 32728 Hz (~204.55 frames/s, ~4.89 ms).
+// The host audio device drains on its own hardware clock, which never matches the game's pacing
+// to the last part per million. AudioPacer keeps the stream queue near an adaptive target:
+//   - smoothly bends playback ratio by at most +-0.5 % (inaudible, ~9 cents) using a sample-rate-
+//     invariant PI controller so clock drift never piles up latency or drains the queue;
+//   - on a genuine underrun, raises the target gently (bounded by max_target_) and applies a
+//     4-5 ms linear fade-in on resumption; while the queue was running dry, audio_tail() plays a
+//     short mirrored fade-out instead of a hard click;
+//   - after sustained clean playback with spare headroom, gently shrinks the target back toward
+//     the initial latency target;
+//   - on pause/menu open, prepare_pause_fade() emits a 4-5 ms linear fade-out from AudioHistory,
+//     and restart() refills cleanly on resume without counting an underrun or growing the target.
+//
+// Pure header with zero SDL dependencies, tested standalone by runtime/tests/test_audio_pacer.cpp.
+
+#include <algorithm>
+#include <cstdint>
+
+namespace audio {
+
+constexpr int kPacerDefaultSampleRate = 32728;
+constexpr int kDefaultFadeSamples = 160; // ~4.89 ms at 32728 Hz (one DSP frame)
+constexpr int kTailSamples = 128;        // ~3.91 ms at 32728 Hz (underrun tail)
+
+class AudioPacer {
+public:
+    // Initial queue target in stereo samples for [audio] latency (0 low, 1 normal, 2 high).
+    static int target_for_latency(int latency, int sample_rate = kPacerDefaultSampleRate) {
+        static constexpr int kMs[3] = {50, 67, 100};
+        const int idx = std::clamp(latency, 0, 2);
+        return std::max(1, sample_rate * kMs[idx] / 1000);
+    }
+
+    explicit AudioPacer(int target, double base_ratio = 1.0, int sample_rate = kPacerDefaultSampleRate)
+        : sample_rate_(std::max(1, sample_rate)),
+          min_target_(std::max(1, target)),
+          max_target_(std::max(min_target_ * 3, sample_rate_ / 5)),
+          target_(min_target_),
+          calm_window_samples_(int64_t(sample_rate_) * kCalmSeconds),
+          base_ratio_(base_ratio > 0.0 ? base_ratio : 1.0) {}
+
+    struct Stats {
+        uint32_t underruns = 0;        // genuine device underruns (not intentional pause/restart)
+        uint32_t refills = 0;          // intentional queue refills after pause/restart
+        uint32_t dropped = 0;          // frames dropped because the queue grew far above target
+        uint64_t silence_samples = 0;  // stereo samples the device lacked during genuine underruns
+    };
+
+    struct Decision {
+        bool push = true;       // push this frame to the audio stream
+        int silence = 0;        // stereo samples of silence to queue before this frame
+        bool fade_in = false;   // apply a linear fade-in at the start of this frame
+        bool fade_out = false;  // apply a linear fade-out at the end of this frame
+        double ratio = 1.0;     // playback frequency ratio for the stream
+    };
+
+    // One chunk of `count` stereo samples is ready; `queued` stereo samples are still waiting
+    // in the stream; `underrun_samples` were requested by the device beyond what was queued since
+    // the previous call; `coming` stereo samples are immediately following in a catch-up burst.
+    Decision next(int queued, int count, int underrun_samples, bool fast_forward = false, int coming = 0) {
+        queued = std::max(0, queued);
+        count = std::max(1, count);
+        underrun_samples = std::max(0, underrun_samples);
+        coming = std::max(0, coming);
+
+        const bool starved = underrun_samples > 0;
+        const double base = base_ratio_ * speed_;
+        Decision d;
+        d.ratio = base;
+
+        if (fast_forward) {
+            d.push = queued < target_;
+            d.fade_in = d.fade_out = true;
+            smoothed_ = -1.0;
+            dropped_ = true;
+            restart_ = false;
+            return d;
+        }
+
+        if (queued > target_ * 3) {
+            d.push = false;
+            dropped_ = true;
+            stats_.dropped++;
+            d.ratio = base * (1.0 + kMaxAdjust);
+            return d;
+        }
+
+        d.fade_in = dropped_;
+        dropped_ = false;
+        const int step = std::max(count, sample_rate_ / 60); // ~16.6 ms pacing step
+
+        if (starved || restart_) {
+            const bool on_purpose = restart_;
+            if (!on_purpose) {
+                const int grow = std::max(step, underrun_samples) + count;
+                target_ = std::min(target_ + grow, std::max(max_target_, min_target_));
+                stats_.underruns++;
+                stats_.silence_samples += uint64_t(underrun_samples);
+            } else {
+                stats_.refills++;
+            }
+            calm_samples_ = 0;
+            calm_min_ = 1 << 30;
+            restart_ = false;
+            d.silence = on_purpose ? std::max(0, target_ - count - queued)
+                                   : std::max(0, min_target_ / 2 - count - queued - coming);
+            d.fade_in = true;
+            smoothed_ = -1.0;
+            integral_ = std::min(integral_, 0.0);
+        } else {
+            calm_min_ = std::min(calm_min_, queued);
+            calm_samples_ += count;
+            if (calm_samples_ >= calm_window_samples_) {
+                if (target_ > min_target_ && calm_min_ >= step)
+                    target_ = std::max(min_target_, target_ - step / 2);
+                calm_samples_ = 0;
+                calm_min_ = 1 << 30;
+            }
+        }
+
+        const double after = double(queued + d.silence + count);
+        const double dt = double(count) / double(sample_rate_);
+        const double alpha = std::min(1.0, dt / kSmoothTauSec);
+        smoothed_ = smoothed_ < 0.0 ? after : smoothed_ + (after - smoothed_) * alpha;
+        const double err = (smoothed_ - target_) / target_;
+        integral_ = std::clamp(integral_ + err * kIntegralPerSec * dt, -kMaxAdjust, kMaxAdjust);
+        d.ratio = base * (1.0 + std::clamp(err * kGain + integral_, -kMaxAdjust, kMaxAdjust));
+        return d;
+    }
+
+    // Marks an intentional gap (startup, pause/resume, DSP reset): the next frame refills up to
+    // target with a fade-in and does not count as an underrun or raise the target.
+    void restart() { restart_ = true; }
+
+    void set_speed(double speed) {
+        if (speed > 0.0) speed_ = speed;
+    }
+
+    // Raises the minimum target (for devices that pull audio in large blocks), never below the
+    // initial latency target.
+    void set_min_target(int samples) {
+        min_target_ = std::max(min_target_, samples);
+        max_target_ = std::max(max_target_, min_target_ * 3);
+        target_ = std::max(target_, min_target_);
+    }
+
+    // Applies a new user latency setting cleanly.
+    void reset_target(int target) {
+        min_target_ = std::max(1, target);
+        max_target_ = std::max(min_target_ * 3, sample_rate_ / 5);
+        target_ = min_target_;
+        calm_samples_ = 0;
+        calm_min_ = 1 << 30;
+        smoothed_ = -1.0;
+        integral_ = 0.0;
+        restart_ = true;
+    }
+
+    int target() const { return target_; }
+    int min_target() const { return min_target_; }
+    int max_target() const { return max_target_; }
+    int sample_rate() const { return sample_rate_; }
+    const Stats &stats() const { return stats_; }
+
+    static constexpr double kMaxAdjust = 0.005;      // +-0.5 % (~9 cents)
+    static constexpr double kGain = 0.005;           // proportional gain
+    static constexpr double kSmoothTauSec = 0.85;    // ~0.85 s queue level averaging
+    static constexpr double kIntegralPerSec = 6e-4;  // settles steady clock drift smoothly
+    static constexpr int kCalmSeconds = 300;         // 5 minutes clean before stepping target down
+
+private:
+    int sample_rate_;
+    int min_target_;
+    int max_target_;
+    int target_;
+    int64_t calm_window_samples_;
+    int64_t calm_samples_ = 0;
+    int calm_min_ = 1 << 30;
+    double base_ratio_;
+    double speed_ = 1.0;
+    double smoothed_ = -1.0;
+    double integral_ = 0.0;
+    bool dropped_ = false;
+    bool restart_ = false;
+    Stats stats_;
+};
+
+// Ring buffer of the most recent stereo samples pushed to the stream, so sudden underruns or
+// pause/menu transitions can fade out smoothly from the exact waveform instead of clicking.
+class AudioHistory {
+public:
+    static constexpr int kSize = 16384; // ~500 ms at 32728 Hz
+
+    void push(const int16_t *frames, int count) {
+        if (!frames || count <= 0) return;
+        for (int i = 0; i < count; i++) {
+            buf_[pos_ * 2] = frames[i * 2];
+            buf_[pos_ * 2 + 1] = frames[i * 2 + 1];
+            pos_ = (pos_ + 1) % kSize;
+        }
+        filled_ = std::min(kSize, filled_ + count);
+    }
+
+    // Copies `len` stereo samples starting `back` samples before the newest pushed sample
+    // (oldest first; back == len reads the newest `len` samples). Unpushed history reads as 0.
+    void copy(int back, int len, int16_t *out) const {
+        if (!out || len <= 0) return;
+        for (int i = 0; i < len; i++) {
+            const int age = back - i; // 1 = newest sample
+            if (age < 1 || age > filled_) {
+                out[i * 2] = 0;
+                out[i * 2 + 1] = 0;
+                continue;
+            }
+            const int at = ((pos_ - age) % kSize + kSize) % kSize;
+            out[i * 2] = buf_[at * 2];
+            out[i * 2 + 1] = buf_[at * 2 + 1];
+        }
+    }
+
+    void clear() { filled_ = 0; }
+    int filled() const { return filled_; }
+
+private:
+    int16_t buf_[kSize * 2] = {};
+    int pos_ = 0;
+    int filled_ = 0;
+};
+
+// Generates a smooth fade-to-zero tail when the device runs dry, mirroring the newest `n` stereo
+// samples so the waveform turns back smoothly without a step discontinuity.
+inline void audio_tail(const int16_t *last, int n, int16_t *out, int len) {
+    if (!out || len <= 0) return;
+    for (int i = 0; i < len; i++) {
+        if (!last || n <= 0) {
+            out[i * 2] = 0;
+            out[i * 2 + 1] = 0;
+            continue;
+        }
+        const int from = n - 1 - (i % n);
+        const int gain = len - i; // len/len at start -> 1/len at end
+        out[i * 2] = int16_t(int64_t(last[from * 2]) * gain / len);
+        out[i * 2 + 1] = int16_t(int64_t(last[from * 2 + 1]) * gain / len);
+    }
+}
+
+// Linearly ramps the first (fade_in) and/or last (fade_out) `len` stereo samples from/to 0.
+inline void audio_fade(int16_t *frames, int count, bool fade_in, bool fade_out, int len = kDefaultFadeSamples) {
+    if (!frames || count <= 0 || len <= 0 || (!fade_in && !fade_out)) return;
+    const int limit = (fade_in && fade_out) ? count / 2 : count;
+    len = std::min(len, limit);
+    if (len <= 0) return;
+    for (int i = 0; i < len; i++) {
+        if (fade_in) {
+            frames[i * 2] = int16_t(int64_t(frames[i * 2]) * i / len);
+            frames[i * 2 + 1] = int16_t(int64_t(frames[i * 2 + 1]) * i / len);
+        }
+        if (fade_out) {
+            const int j = count - 1 - i;
+            frames[j * 2] = int16_t(int64_t(frames[j * 2]) * i / len);
+            frames[j * 2 + 1] = int16_t(int64_t(frames[j * 2 + 1]) * i / len);
+        }
+    }
+}
+
+// Builds a smooth 4-5 ms fade-out buffer for pause/menu open from the unplayed queue head (or
+// mirrored tail if the queue was already drained). Returns the number of stereo frames written.
+inline int prepare_pause_fade(const AudioHistory &history, int queued_samples, int16_t *out,
+                              int max_len = kDefaultFadeSamples) {
+    if (!out || max_len <= 0) return 0;
+    const int queued = std::min(std::max(0, queued_samples), AudioHistory::kSize);
+    if (queued > 0 && history.filled() > 0) {
+        const int len = std::min(queued, max_len);
+        history.copy(queued, len, out);
+        audio_fade(out, len, false, true, len);
+        return len;
+    }
+    if (history.filled() > 0) {
+        const int n = std::min(history.filled(), kTailSamples);
+        const int len = std::min(max_len, kTailSamples);
+        int16_t last[kTailSamples * 2];
+        history.copy(n, n, last);
+        audio_tail(last, n, out, len);
+        return len;
+    }
+    return 0;
+}
+
+// Mixes stereo s16 frames to mono (averaged into both L and R). Safe when src == dst.
+inline void downmix_mono(const int16_t *src, int16_t *dst, int frames) {
+    if (!src || !dst || frames <= 0) return;
+    for (int i = 0; i < frames; i++) {
+        const int16_t avg = int16_t((int32_t(src[i * 2]) + int32_t(src[i * 2 + 1])) / 2);
+        dst[i * 2] = avg;
+        dst[i * 2 + 1] = avg;
+    }
+}
+
+} // namespace audio

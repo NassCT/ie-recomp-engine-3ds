@@ -882,6 +882,31 @@ struct LcdFrames {
 };
 std::map<uint32_t, LcdFrames> lcd; // by guest virtual address of the LCD framebuffer
 SDL_Mutex *lcd_lock;
+// Retired LCD/top-queue textures wait for the main SDL thread to drop its wrapping SDL_Texture
+// before SDL_ReleaseGPUTexture, preventing cross-thread UAF and VRAM leaks (all under lcd_lock).
+std::vector<SDL_GPUTexture *> retired_lcd_textures;
+int lcd_blits_in_flight = 0;
+// CPU writes (e.g. Y2R or ControlMemory free) enqueue surface invalidations under lcd_lock and
+// the GX thread applies them on its own thread before touching `surfaces` or `list_hashes`.
+std::vector<std::pair<uint32_t, uint32_t>> pending_invalidations;
+
+void retire_lcd_texture_locked(SDL_GPUTexture *t) {
+    if (t) retired_lcd_textures.push_back(t);
+}
+
+void apply_pending_invalidations() {
+    if (!ok) return;
+    std::vector<std::pair<uint32_t, uint32_t>> inv;
+    SDL_LockMutex(lcd_lock);
+    inv.swap(pending_invalidations);
+    SDL_UnlockMutex(lcd_lock);
+    if (inv.empty()) return;
+    list_hashes.clear();
+    for (const auto &[p, size] : inv) {
+        for (auto &s : surfaces)
+            if (p < s->addr + s->bytes() && s->addr < p + size) s->reload = true, s->drawn = false;
+    }
+}
 
 // ---- frame interpolation ----
 //
@@ -1195,6 +1220,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = pass_count.exchange
 bool fit_viewport(DrawRec &d);
 
 void begin_list() {
+    apply_pending_invalidations();
     list_hashes.clear();
     // Upscaled textures that are ready: drawn in place of the originals from their next use
     if (!upscale::on()) return;
@@ -1868,8 +1894,9 @@ void flush() {
 }
 
 bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
-    list_hashes.clear();
     if (!ok || !start || end <= start) return false;
+    apply_pending_invalidations();
+    list_hashes.clear();
     uint32_t p = to_physical(start);
     bool hit = false;
     SDL_GPUCommandBuffer *cmd = nullptr;
@@ -1913,6 +1940,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                       uint32_t flags) {
     if (!ok) return false;
+    apply_pending_invalidations();
     list_hashes.clear();
     if (in_h == 400) { // a top-screen frame is done
         anchor_groups();
@@ -1945,36 +1973,55 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     SDL_LockMutex(lcd_lock);
     LcdFrames &f = lcd[out];
     if (f.w != w || f.h != h) {
-        for (auto *t : f.tex)
-            if (t) SDL_ReleaseGPUTexture(dev, t);
-        for (auto *&t : f.tex)
+        for (auto *&t : f.tex) {
+            retire_lcd_texture_locked(t);
             t = make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                              SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        }
         f.w = w, f.h = h, f.latest = -1;
     }
     int slot = f.next;
     f.next = (f.next + 1) % 3;
+    SDL_GPUTexture *lcd_target = f.tex[slot];
     // while interpolating, the top screen's frames also go to its queue: an in-between frame, unless
     // the camera cut (most of the 3D jumped)
     bool queue = top && interp_on;
     bool mid = queue && interp_this && twin_live(src) && !(jumped_3d * 2 > moved_3d);
     TopQueue &q = top_queue;
     int qslot = -1, qmid = -1;
+    SDL_GPUTexture *q_mid_tex = nullptr, *q_slot_tex = nullptr;
     if (queue) {
         if (q.w != w || q.h != h) {
-            for (auto *t : q.tex)
-                if (t) SDL_ReleaseGPUTexture(dev, t);
-            for (auto *&t : q.tex)
+            for (auto *&t : q.tex) {
+                retire_lcd_texture_locked(t);
                 t = make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            }
             q.w = w, q.h = h, q.reset();
         }
-        if (mid) qmid = q.next, q.next = (q.next + 1) % 8;
+        if (mid) {
+            qmid = q.next, q.next = (q.next + 1) % 8;
+            q_mid_tex = q.tex[qmid];
+        }
         qslot = q.next, q.next = (q.next + 1) % 8;
+        q_slot_tex = q.tex[qslot];
     }
+    if (!lcd_target) {
+        SDL_UnlockMutex(lcd_lock);
+        if (top) end_interp_frame();
+        return false;
+    }
+    ++lcd_blits_in_flight;
     SDL_UnlockMutex(lcd_lock);
 
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    if (!cmd) {
+        SDL_LockMutex(lcd_lock);
+        --lcd_blits_in_flight;
+        SDL_UnlockMutex(lcd_lock);
+        if (top) end_interp_frame();
+        return false;
+    }
     auto blit = [&](SDL_GPUTexture *from, SDL_GPUTexture *target) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = target;
@@ -1988,14 +2035,16 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     };
-    blit(src->tex, f.tex[slot]);
-    if (mid) blit(src->twin, q.tex[qmid]);
-    if (queue) blit(src->tex, q.tex[qslot]);
+    blit(src->tex, lcd_target);
+    if (mid && q_mid_tex) blit(src->twin, q_mid_tex);
+    if (queue && q_slot_tex) blit(src->tex, q_slot_tex);
     SDL_SubmitGPUCommandBuffer(cmd);
 
     SDL_LockMutex(lcd_lock);
-    f.latest = slot;
-    if (queue) {
+    --lcd_blits_in_flight;
+    if (auto it = lcd.find(out); it != lcd.end() && it->second.tex[slot] == lcd_target)
+        it->second.latest = slot;
+    if (queue && q_slot_tex && q.tex[qslot] == q_slot_tex && (!mid || (q_mid_tex && q.tex[qmid] == q_mid_tex))) {
         if (mid) interp_stats.mids++;
         else if (!interp_this) interp_stats.not_planned++;
         else if (!twin_live(src)) interp_stats.no_twin++;
@@ -2017,6 +2066,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
 
 void before_cpu_read(uint32_t addr, uint32_t size) {
     if (!ok || !size) return;
+    apply_pending_invalidations();
     uint32_t p = to_physical(addr);
     // draws still in the batch are what the read wants, and a surface only counts as drawn once
     // they're sent: the Yo-kai Lens copies its view out right after drawing it, which otherwise
@@ -2038,13 +2088,22 @@ void before_cpu_read(uint32_t addr, uint32_t size) {
 
 void invalidate(uint32_t addr, uint32_t size) {
     if (!ok) return;
-    list_hashes.clear();
-    uint32_t p = to_physical(addr);
-    for (auto &s : surfaces)
-        if (p < s->addr + s->bytes() && s->addr < p + size) s->reload = true, s->drawn = false; // guest is newer
+    const uint32_t p = to_physical(addr);
+    const uint64_t inv_end = uint64_t(addr) + size;
     SDL_LockMutex(lcd_lock);
-    lcd.erase(addr); // an LCD buffer written by the CPU shows that, not an older GPU frame
-    if (addr == top_queue.addr) top_queue.reset();
+    // Queue surface reload for the GX thread (avoids racing on `surfaces` / `list_hashes`).
+    pending_invalidations.push_back({p, size});
+    // Retire and drop any GPU LCD framebuffers written/freed on the CPU side so no VRAM leaks.
+    for (auto it = lcd.begin(); it != lcd.end();) {
+        if (it->first == addr || (size > 0 && it->first >= addr && uint64_t(it->first) < inv_end)) {
+            for (auto *t : it->second.tex) retire_lcd_texture_locked(t);
+            it = lcd.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (top_queue.addr == addr || (size > 0 && top_queue.addr >= addr && uint64_t(top_queue.addr) < inv_end))
+        top_queue.reset();
     SDL_UnlockMutex(lcd_lock);
 }
 
@@ -2079,6 +2138,20 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height) {
     }
     SDL_UnlockMutex(lcd_lock);
     return t;
+}
+
+void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out) {
+    if (!ok) return;
+    SDL_LockMutex(lcd_lock);
+    if (lcd_blits_in_flight == 0 && !retired_lcd_textures.empty()) {
+        out.insert(out.end(), retired_lcd_textures.begin(), retired_lcd_textures.end());
+        retired_lcd_textures.clear();
+    }
+    SDL_UnlockMutex(lcd_lock);
+}
+
+void release_lcd_texture(SDL_GPUTexture *texture) {
+    if (ok && dev && texture) SDL_ReleaseGPUTexture(dev, texture);
 }
 
 } // namespace pica::gpu
