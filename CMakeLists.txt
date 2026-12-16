@@ -101,6 +101,7 @@ add_library(runtime OBJECT
     runtime/src/hle/offline.cpp
     runtime/src/hle/ptm.cpp
     runtime/src/hle/service.cpp
+    runtime/src/hle/shared_font.cpp
     runtime/src/hle/soc.cpp
     runtime/src/hle/srv.cpp
     runtime/src/hle/stubs.cpp
@@ -232,4 +233,18 @@ else()
     target_compile_options(test_ie_config PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_ie_config COMMAND test_ie_config)
+
+add_executable(test_shared_font
+    runtime/tests/test_shared_font.cpp
+    runtime/src/hle/shared_font.cpp
+)
+target_include_directories(test_shared_font PRIVATE runtime/src runtime/third_party/imgui)
+if(MSVC)
+    target_compile_options(test_shared_font PRIVATE /W4)
+else()
+    target_compile_options(test_shared_font PRIVATE -Wall -Wextra)
+    target_link_libraries(test_shared_font PRIVATE m)
+endif()
+add_test(NAME test_shared_font COMMAND test_shared_font)
+
 

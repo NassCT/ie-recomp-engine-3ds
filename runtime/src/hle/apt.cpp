@@ -5,6 +5,7 @@
 #include "log.h"
 #include "memory.h"
 #include "platform.h"
+#include "shared_font.h"
 
 #include <SDL3/SDL.h>
 
@@ -43,10 +44,11 @@ struct Apt : Service {
     Apt() : Service("APT") {}
 
     // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder
-    // or beside the executable, a dump of the console's own or a stand-in. Its pointers are
-    // absolute, so they are moved to where the block goes (as ctrnative and Zakuro do it, both MIT)
+    // or beside the executable, or a clean-room in-memory fallback synthesized from the embedded
+    // SIL OFL 1.1 font when no dump is present on disk. Its pointers are absolute, so they are
+    // moved to where the block goes (as ctrnative and Zakuro do it, both MIT).
     bool load_shared_font() {
-        constexpr uint32_t ADDRESS = 0x18000000; // where the console's linear mapping shows it
+        constexpr uint32_t ADDRESS = SHARED_FONT_ADDRESS;
         std::filesystem::path font_path = platform::data_dir() / "sysdata" / "shared_font.bin";
         std::error_code ec;
         if (!std::filesystem::is_regular_file(font_path, ec)) {
@@ -55,34 +57,23 @@ struct Apt : Service {
                 if (std::filesystem::is_regular_file(bundled, ec)) font_path = bundled;
             }
         }
-        std::ifstream in(font_path, std::ios::binary);
-        std::vector<uint8_t> font{std::istreambuf_iterator<char>(in), {}};
-        if (font.size() <= 0x84 || (std::memcmp(&font[0x80], "CFNU", 4) && std::memcmp(&font[0x80], "CFNT", 4))) {
-            LOG("APT: no shared font (sysdata/shared_font.bin in the data folder)");
-            return false;
+        std::vector<uint8_t> font;
+        bool using_fallback = false;
+        if (std::filesystem::is_regular_file(font_path, ec)) {
+            std::ifstream in(font_path, std::ios::binary);
+            font.assign(std::istreambuf_iterator<char>(in), {});
         }
-        auto get = [&](uint32_t at) { uint32_t v = 0; if (at + 4 <= font.size()) std::memcpy(&v, &font[at], 4); return v; };
-        auto put = [&](uint32_t at, uint32_t v) { if (at + 4 <= font.size()) std::memcpy(&font[at], &v, 4); };
-        put(0, 2); // loaded
-        uint16_t header_size = 0;
-        std::memcpy(&header_size, &font[0x86], 2);
-        uint32_t finf = 0, tglp = 0;
-        for (uint32_t at = 0x80 + header_size, n = 0; n < std::min(get(0x90), 16u) && at + 8 <= font.size(); ++n) {
-            if (!std::memcmp(&font[at], "FINF", 4) && !finf) finf = at;
-            if (!std::memcmp(&font[at], "TGLP", 4) && !tglp) tglp = at;
-            if (!get(at + 4) || (finf && tglp)) break;
-            at += get(at + 4);
-        }
-        if (finf && tglp) {
-            const uint32_t delta = ADDRESS - (get(finf + 16) - (tglp + 8));
-            auto moved = [&](uint32_t at) { put(at, get(at) + delta); return get(at); };
-            for (uint32_t f : {16u, 20u, 24u}) moved(finf + f);
-            moved(tglp + 28);
-            for (auto [first, link] : {std::pair{finf + 20, 4u}, std::pair{finf + 24, 8u}}) {
-                uint32_t body = get(first);
-                for (int i = 0; i < 256 && body - ADDRESS + link + 4 <= font.size() && get(body - ADDRESS + link); ++i)
-                    body = moved(body - ADDRESS + link);
+        if (!is_valid_shared_font(font)) {
+            font = synthesize_shared_font();
+            using_fallback = true;
+            if (!is_valid_shared_font(font)) {
+                LOG("APT: could not prepare fallback shared font");
+                return false;
             }
+        }
+        if (!relocate_shared_font(font, ADDRESS)) {
+            LOG("APT: could not relocate shared font");
+            return false;
         }
         const uint32_t size = uint32_t(mem::page_up(font.size()));
         mem::commit(ADDRESS, size);
@@ -92,7 +83,10 @@ struct Apt : Service {
         shared_font->size = size;
         shared_font->mapped = true;
         shared_font->name = "shared font";
-        LOG("APT: shared font, %zu KiB at %08x", font.size() / 1024, ADDRESS);
+        if (using_fallback)
+            LOG("APT: using built-in fallback shared font, %zu KiB at %08x", font.size() / 1024, ADDRESS);
+        else
+            LOG("APT: shared font, %zu KiB at %08x", font.size() / 1024, ADDRESS);
         return true;
     }
 
