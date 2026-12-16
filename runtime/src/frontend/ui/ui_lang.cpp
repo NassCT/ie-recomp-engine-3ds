@@ -46,6 +46,7 @@ constexpr ExtraText kExtra[] = {
     {"Small screen", "Petit écran", "Schermo piccolo", "小画面"},
     {"Smart layout", "Disposition adaptative", "Layout adattivo", "自動レイアウト"},
     {"3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度"},
+    {"Native 3DS (400x240)", "3DS d'origine (400x240)", "3DS originale (400x240)", "3DSオリジナル (400x240)"},
     {"Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター"},
     {"Pixel", "Pixel", "Pixel", "ピクセル"},
     {"Smooth", "Lissé", "Morbido", "スムース"},

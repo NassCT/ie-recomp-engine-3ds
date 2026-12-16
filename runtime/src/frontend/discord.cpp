@@ -27,6 +27,7 @@
 #else
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -41,10 +42,10 @@ namespace {
 constexpr const char *kDefaultAppId = "1579259552942260304";
 constexpr const char *kLogoUrl = "https://raw.githubusercontent.com/NassCT/ie-recomp/main/assets/discord/logo.png";
 constexpr int64_t kRetryNs = 20'000'000'000;
+constexpr int64_t kMaxRetryNs = 300'000'000'000;
 constexpr int64_t kSendGapNs = 4'000'000'000;
 constexpr int64_t kReadyWaitNs = 3'000'000'000;
 constexpr uint32_t kMaxMessage = 64 * 1024;
-constexpr int kPartyMax = 4;
 
 enum Op : uint32_t { kHandshake = 0, kFrame = 1, kClose = 2, kPing = 3, kPong = 4 };
 
@@ -172,6 +173,10 @@ public:
                         const int one = 1;
                         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
+                        timeval tv{};
+                        tv.tv_sec = 2;
+                        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+                        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
                         fd_ = fd;
                         return true;
                     }
@@ -256,9 +261,10 @@ public:
             }
             const int64_t now = now_ns();
             if (!channel_.is_open()) {
-                if (refused_ || now < next_attempt) continue;
-                next_attempt = now + kRetryNs;
+                if (now < next_attempt) continue;
+                next_attempt = now + retry_ns_;
                 if (!connect()) continue;
+                retry_ns_ = kRetryNs;
                 sent_version = kNothingSent;
             }
             if (!handle_incoming()) {
@@ -327,7 +333,7 @@ private:
                 return true;
             }
             if (op == kClose) {
-                refused_ = true;
+                retry_ns_ = std::min(retry_ns_ * 2, kMaxRetryNs);
                 break;
             }
         }
@@ -343,7 +349,6 @@ private:
         }
         std::string state = clip_field(st.paused ? ui::L("Paused") : ui::L("Playing"));
         std::string large_text = st.subtitle.empty() ? "IE Recomp" : st.subtitle;
-        std::string secret = "ier-" + std::to_string(shared_.started);
 #ifdef _WIN32
         unsigned long pid = GetCurrentProcessId();
 #else
@@ -355,9 +360,6 @@ private:
             << ",\"state\":" << json_escape(state)
             << ",\"assets\":{\"large_image\":" << json_escape(kLogoUrl)
             << ",\"large_text\":" << json_escape(clip_field(large_text)) << "}"
-            << ",\"party\":{\"id\":" << json_escape(secret + "-party")
-            << ",\"size\":[1," << kPartyMax << "]}"
-            << ",\"secrets\":{\"join\":" << json_escape(secret) << "}"
             << ",\"timestamps\":{\"start\":" << shared_.started << "}"
             << "}},\"nonce\":" << json_escape(std::to_string(++nonce_)) << "}";
         return out.str();
@@ -366,7 +368,7 @@ private:
     Shared &shared_;
     IpcChannel channel_;
     uint64_t nonce_ = 0;
-    bool refused_ = false;
+    int64_t retry_ns_ = kRetryNs;
 };
 
 template <typename Fn> void mutate(Fn &&fn) {

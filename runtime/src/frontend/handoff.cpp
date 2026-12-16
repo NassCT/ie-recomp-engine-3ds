@@ -2,13 +2,16 @@
 
 #include "dump.h"
 #include "game_code.h"
+#include "hle/fs.h"
 #include "log.h"
+#include "platform.h"
 #include "settings.h"
 
 #include <SDL3/SDL.h>
 
 #include <cstdio>
 #include <filesystem>
+#include <vector>
 
 #ifdef _WIN32
 #include <process.h>
@@ -97,23 +100,79 @@ std::string route_problem(const Route &r) {
     }
 }
 
+#ifdef _WIN32
+namespace {
+std::string quote_win_arg(const std::string &s) {
+    if (!s.empty() && s.find_first_of(" \t\n\v\"") == std::string::npos) return s;
+    std::string out = "\"";
+    size_t slashes = 0;
+    for (char c : s) {
+        if (c == '\\') {
+            slashes++;
+        } else if (c == '"') {
+            out.append(slashes * 2 + 1, '\\');
+            out.push_back('"');
+            slashes = 0;
+        } else {
+            out.append(slashes, '\\');
+            out.push_back(c);
+            slashes = 0;
+        }
+    }
+    out.append(slashes * 2, '\\');
+    out.push_back('"');
+    return out;
+}
+} // namespace
+#endif
+
 void play_in(const char *name, const std::string &dump_path) {
     std::string exe = binary_path(name).string();
     LOG("handing %s to %s", dump_path.c_str(), exe.c_str());
+    hle::fs::flush_all();
     std::fflush(nullptr);
     // --update goes along, or the other program falls back to the update in the settings
     auto id = peek_program_id(dump_path);
     std::string update = id && update_override.first == *id ? update_override.second : "";
+    std::vector<std::string> args;
+    args.push_back(exe);
+    args.push_back("--play");
+    if (auto d = platform::data_dir_override(); !d.empty()) {
+        args.push_back("--data-dir");
+        args.push_back(d.string());
+    }
+    if (auto sh = platform::shots_dir_override(); !sh.empty()) {
+        args.push_back("--shots-dir");
+        args.push_back(sh.string());
+    }
+    if (auto cfg = platform::config_path(); !cfg.empty()) {
+        args.push_back("--config");
+        args.push_back(cfg.string());
+    }
+    if (auto mod = platform::module_dir(); !mod.empty()) {
+        args.push_back("--module-dir");
+        args.push_back(mod.string());
+    }
+    if (!update.empty()) {
+        args.push_back("--update");
+        args.push_back(update);
+    }
+    args.push_back(dump_path);
 #ifdef _WIN32
-    // quoted, as the C runtime joins the arguments into one command line
-    std::string q_exe = "\"" + exe + "\"", q_dump = "\"" + dump_path + "\"", q_update = "\"" + update + "\"";
-    const char *argv[] = {q_exe.c_str(), "--play", q_dump.c_str(), nullptr, nullptr, nullptr};
-    if (!update.empty()) argv[3] = "--update", argv[4] = q_update.c_str();
-    _execv(exe.c_str(), argv);
+    std::vector<std::string> quoted;
+    quoted.reserve(args.size());
+    for (const std::string &a : args) quoted.push_back(quote_win_arg(a));
+    std::vector<const char *> argv;
+    argv.reserve(quoted.size() + 1);
+    for (const std::string &a : quoted) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    _execv(exe.c_str(), argv.data());
 #else
-    const char *argv[] = {exe.c_str(), "--play", dump_path.c_str(), nullptr, nullptr, nullptr};
-    if (!update.empty()) argv[3] = "--update", argv[4] = update.c_str();
-    execv(exe.c_str(), const_cast<char *const *>(argv));
+    std::vector<const char *> argv;
+    argv.reserve(args.size() + 1);
+    for (const std::string &a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    execv(exe.c_str(), const_cast<char *const *>(argv.data()));
 #endif
     LOG("could not start %s", exe.c_str());
 }

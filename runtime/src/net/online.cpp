@@ -93,6 +93,7 @@ constexpr size_t MAX_REPLY = 64 * 1024; // more than any answer needs; a bigger 
 // over MAX_REPLY are cut off as failures.
 bool post(const char *path, const std::string &body, const char *content_type, long &status, std::string &out,
           std::string &error) {
+    if (platform::ie_recomp_mode()) return error = "online client disabled in IE Recomp mode", false;
     const std::string url = std::string(SERVER) + path;
     static std::once_flag once;
     std::call_once(once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
@@ -249,6 +250,7 @@ bool game_supported() {
 }
 
 bool enabled() {
+    if (platform::ie_recomp_mode()) return false;
     static const bool supported = game_supported();
     if (!supported) return false;
     const auto &s = frontend::settings();
@@ -257,6 +259,7 @@ bool enabled() {
 }
 
 bool register_account(Account &out, std::string &error) {
+    if (platform::ie_recomp_mode()) return error = "online client disabled in IE Recomp mode", false;
     long status = 0;
     std::string body;
     // the key goes in the body, never the address, so it stays out of server logs
@@ -287,8 +290,8 @@ bool register_account(Account &out, std::string &error) {
 
 GameAuth login(uint32_t game_server_id, uint64_t title_id, uint32_t sdk_major, uint32_t sdk_minor) {
     GameAuth auth;
+    if (platform::ie_recomp_mode() || !enabled()) return auth;
     const Account &a = account();
-    if (!enabled()) return auth;
 
     char gameid[16], titleid[24], sdkver[16], devtime[16];
     std::snprintf(gameid, sizeof gameid, "%08X", game_server_id);

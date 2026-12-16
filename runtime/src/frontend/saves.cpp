@@ -18,7 +18,13 @@ bool is_secure_value(const fs::path &p) { return p.filename().string().starts_wi
 std::string timestamp() {
     char buf[32];
     std::time_t now = std::time(nullptr);
-    std::strftime(buf, sizeof buf, "%Y%m%d-%H%M%S", std::localtime(&now));
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::strftime(buf, sizeof buf, "%Y%m%d-%H%M%S", &local);
     return buf;
 }
 

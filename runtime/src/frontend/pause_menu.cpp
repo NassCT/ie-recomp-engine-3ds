@@ -532,9 +532,13 @@ void draw_display_page() {
         changed = true;
     }
 
-    int ws_idx = (s.widescreen_mode == "16:9") ? 1 : (s.widescreen_mode == "off" ? 2 : 0);
-    if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:9", ui::L("Off")})) {
-        s.widescreen_mode = ws_idx == 1 ? "16:9" : (ws_idx == 2 ? "off" : "auto");
+    int ws_idx = (s.widescreen_mode == "16:9") ? 1
+                 : (s.widescreen_mode == "21:9") ? 2
+                 : (s.widescreen_mode == "off") ? 3
+                                                : 0;
+    if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:9", "21:9", ui::L("Off")})) {
+        static const char *const kWs[] = {"auto", "16:9", "21:9", "off"};
+        s.widescreen_mode = kWs[ws_idx];
         changed = true;
     }
 
@@ -546,16 +550,23 @@ void draw_display_page() {
                    {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")})) {
         static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side", "single"};
         s.screen_layout = kLayouts[lay_idx];
+        s.smart_layout = (lay_idx == 0);
         changed = true;
     }
 
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens);
     changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture);
 
-    int res_idx = std::clamp(s.resolution, 1, 4) - 1;
+    int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
     if (choice_row("disp_res", ui::L("3D resolution"), res_idx,
-                   {"400x240 (1x)", "800x480 (2x)", "1200x720 (3x)", "1600x960 (4x)"})) {
-        s.resolution = res_idx + 1;
+                   {ui::L("Auto"), ui::L("Native 3DS (400x240)"), "800x480 (2x)", "1200x720 (3x)", "1600x960 (4x)"})) {
+        if (res_idx == 0) {
+            s.resolution_auto = true;
+            s.resolution = 2;
+        } else {
+            s.resolution_auto = false;
+            s.resolution = res_idx;
+        }
         changed = true;
     }
 
@@ -571,8 +582,8 @@ void draw_display_page() {
     changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%");
 
     if (changed) {
-        s.save();
         if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
+        else s.save();
     }
 }
 

@@ -35,6 +35,8 @@ void set_data_dir(const std::filesystem::path &dir) { g_data_override = dir; }
 void set_shots_dir(const std::filesystem::path &dir) { g_shots_override = dir; }
 void set_config_path(const std::filesystem::path &path) { g_config_override = path; }
 void set_module_dir(const std::filesystem::path &dir) { g_module_override = dir; }
+std::filesystem::path data_dir_override() { return g_data_override; }
+std::filesystem::path shots_dir_override() { return g_shots_override; }
 
 bool ie_recomp_mode() {
     return !g_data_override.empty() || !g_config_override.empty() || non_empty_env("NTR_DATA_DIR") != nullptr ||
