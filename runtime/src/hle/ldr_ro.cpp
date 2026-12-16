@@ -7,11 +7,6 @@
 #include "cro.h"
 #include "log.h"
 
-namespace cro {
-uint32_t link(uint32_t address);
-uint32_t unlink(uint32_t address);
-} // namespace cro
-
 namespace hle {
 namespace {
 

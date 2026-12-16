@@ -121,9 +121,11 @@ void apply_external_target(uint32_t base, uint32_t tag, uint8_t kind, uint32_t a
                            uint32_t old_data) {
     Segment s{};
     uint32_t off = tag >> 4;
-    if (!segment(base, tag & 0xF, &s) || off >= s.size) return;
+    if (!segment(base, tag & 0xF, &s) || s.size < 4 || off > s.size - 4) return;
+    if (uint64_t(s.offset) + uint64_t(off) + 4 > (uint64_t(1) << 32)) return;
     uint32_t final_addr = s.offset + off;
     if (s.kind == DATA && old_data) {
+        if (uint64_t(old_data) + uint64_t(off) + 4 > (uint64_t(1) << 32)) return;
         // During LoadCRO, the game copies .data out of the CRO buffer afterwards, so patch the
         // in-buffer .data image (and mirror to `data` if already committed).
         apply_relocation(old_data + off, kind, addend, symbol, final_addr);
@@ -216,6 +218,8 @@ void remove_code(uint32_t base) {
 // the lists the game walks: the static module's next field heads the auto-linked modules, its
 // previous field the others; a list's head keeps its tail in its previous field
 void link_in(uint32_t crs, uint32_t base, bool auto_link) {
+    if (!crs || !base || !range_committed(crs, HEADER_SIZE) || !range_committed(base, HEADER_SIZE)) return;
+    if (field(base, PREVIOUS_CRO) != 0) return; // already linked into a CRS list
     uint32_t head_field = auto_link ? NEXT_CRO : PREVIOUS_CRO;
     uint32_t head = field(crs, head_field);
     if (!head) {
@@ -286,28 +290,55 @@ void apply_internal_relocations(uint32_t base, uint32_t old_data) {
         uint32_t e = uint32_t(e64);
         if (!range_committed(e, RELOCATION_ENTRY)) break;
         uint32_t tag = r32(e);
+        uint32_t off = tag >> 4;
         Segment target, symbol;
-        if (!segment(base, tag & 0xF, &target) || (tag >> 4) >= target.size) continue;
+        if (!segment(base, tag & 0xF, &target) || target.size < 4 || off > target.size - 4) continue;
         if (!segment(base, r8(e + 5), &symbol)) continue;
-        uint32_t final_addr = target.offset + (tag >> 4);
-        // the data segment is still in the module's memory: the game copies it out afterwards
-        uint32_t at = (target.kind == DATA && old_data) ? old_data + (tag >> 4) : final_addr;
-        apply_relocation(at, r8(e + 4), r32(e + 8), symbol.offset, final_addr);
+        if (uint64_t(target.offset) + uint64_t(off) + 4 > (uint64_t(1) << 32)) continue;
+        uint32_t final_addr = target.offset + off;
+        uint8_t kind = r8(e + 4);
+        uint32_t addend = r32(e + 8);
+        if (target.kind == DATA && old_data) {
+            if (uint64_t(old_data) + uint64_t(off) + 4 > (uint64_t(1) << 32)) continue;
+            // the data segment is still in the module's memory: the game copies it out afterwards
+            apply_relocation(old_data + off, kind, addend, symbol.offset, final_addr);
+            if (final_addr != old_data + off && range_committed(final_addr, 4))
+                apply_relocation(final_addr, kind, addend, symbol.offset, final_addr);
+        } else {
+            apply_relocation(final_addr, kind, addend, symbol.offset, final_addr);
+        }
     }
 }
 
+bool validate_table_range(uint32_t base, uint32_t size, uint32_t table_off, uint32_t count, uint32_t entry_size) {
+    if (!count) return true;
+    if (!table_off || count > 0x100000u) return false;
+    uint64_t bytes = uint64_t(count) * uint64_t(entry_size);
+    if (uint64_t(table_off) + bytes > size) return false;
+    if (uint64_t(base) + uint64_t(table_off) + bytes > (uint64_t(1) << 32)) return false;
+    return range_committed(base + table_off, uint32_t(bytes));
+}
+
 // turns the module's stored offsets into addresses and applies its internal relocations.
-// Validates header and segments before mutating any bytes so a failure leaves the buffer intact.
+// Validates header, segments, and pointer/relocation tables before mutating any bytes so a
+// failure leaves the buffer 100% intact.
 bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss, uint32_t bss_size,
             bool is_static, uint32_t *orig_data_offset = nullptr, uint32_t *out_old_data = nullptr) {
     if (size < HEADER_SIZE || !range_committed(base, HEADER_SIZE)) return false;
     if (std::memcmp(mem::ptr(base + MAGIC), "CRO0", 4) && std::memcmp(mem::ptr(base + MAGIC), "CRS0", 4)) return false;
 
+    auto valid_rel_offset = [&](uint32_t v) {
+        return v == 0 || (v <= size && uint64_t(base) + uint64_t(v) < (uint64_t(1) << 32));
+    };
+    if (!valid_rel_offset(field(base, NAME_OFFSET))) return false;
+    for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8) {
+        if (!valid_rel_offset(field(base, f))) return false;
+    }
+
     uint32_t seg_table = field(base, SEGMENT_TABLE);
     uint32_t seg_num = field(base, SEGMENT_NUM);
     if (seg_num > 0) {
-        if (seg_num > 64 || uint64_t(seg_table) + uint64_t(seg_num) * SEGMENT_ENTRY > size) return false;
-        if (!range_committed(base + seg_table, seg_num * SEGMENT_ENTRY)) return false;
+        if (seg_num > 64 || !validate_table_range(base, size, seg_table, seg_num, SEGMENT_ENTRY)) return false;
     }
 
     if (!is_static) {
@@ -315,24 +346,47 @@ bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uin
             uint32_t e = base + seg_table + i * SEGMENT_ENTRY;
             Segment s{r32(e), r32(e + 4), r32(e + 8)};
             if (s.kind == DATA && s.size) {
-                if (s.size > data_size) {
+                if (!data || s.size > data_size) {
                     LOG("cro: data segment of %#x bytes, but %#x given", s.size, data_size);
                     return false;
                 }
+                if (uint64_t(data) + uint64_t(s.size) > (uint64_t(1) << 32)) return false;
                 if (uint64_t(s.offset) + uint64_t(s.size) > size) {
                     LOG("cro: data segment %#x+%#x exceeds module size %#x", s.offset, s.size, size);
                     return false;
                 }
             } else if (s.kind == BSS && s.size) {
-                if (s.size > bss_size) {
+                if (!bss || s.size > bss_size) {
                     LOG("cro: BSS of %#x bytes, but %#x given", s.size, bss_size);
                     return false;
                 }
-            } else if (s.offset) {
-                if (s.offset > size || uint64_t(base) + uint64_t(s.offset) > (uint64_t(1) << 32)) return false;
+                if (uint64_t(bss) + uint64_t(s.size) > (uint64_t(1) << 32)) return false;
+            } else if (s.kind != BSS && (s.offset || s.size)) {
+                if (uint64_t(s.offset) + uint64_t(s.size) > size) return false;
+                if (uint64_t(base) + uint64_t(s.offset) + uint64_t(s.size) > (uint64_t(1) << 32)) return false;
             }
         }
     }
+
+    // Pre-validate every table before modifying any header or table entry.
+    for (const PointerTable &t : POINTER_TABLES) {
+        uint32_t tbl = field(base, t.field), cnt = field(base, t.field + 4);
+        if (!validate_table_range(base, size, tbl, cnt, t.entry)) return false;
+        for (uint32_t i = 0; i < cnt; i++) {
+            uint32_t row = base + tbl + i * t.entry;
+            for (uint32_t o : t.offsets) {
+                if (!valid_rel_offset(r32(row + o))) return false;
+            }
+        }
+    }
+    if (!validate_table_range(base, size, field(base, EXPORT_INDEXED), field(base, EXPORT_INDEXED_NUM), 4))
+        return false;
+    if (!validate_table_range(base, size, field(base, EXTERNAL_RELOCATION), field(base, EXTERNAL_RELOCATION_NUM),
+                              RELOCATION_ENTRY))
+        return false;
+    if (!validate_table_range(base, size, field(base, INTERNAL_RELOCATION), field(base, INTERNAL_RELOCATION_NUM),
+                              RELOCATION_ENTRY))
+        return false;
 
     if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name + base);
     for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8)
@@ -528,6 +582,12 @@ void unlink_dependents(const Module &gone) {
     }
 }
 
+void relink_remaining_imports(uint32_t exclude_base) {
+    for (const Module &m : loader().modules) {
+        if (m.base != exclude_base && m.linked) link_imports(m.base);
+    }
+}
+
 // puts a module back as its file has it (offsets, not addresses), as ldr:ro hands it back
 void unrebase(uint32_t base, uint32_t orig_data_offset) {
     for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, false);
@@ -545,6 +605,11 @@ void unrebase(uint32_t base, uint32_t orig_data_offset) {
     set_field(base, FIXED_SIZE, 0);
 }
 
+bool module_loaded_at(uint32_t base) {
+    const Loader &l = loader();
+    return std::any_of(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == base; });
+}
+
 // gives a module its own memory at the address the game runs it from, a copy of its buffer.
 // ldr:ro takes the buffer's pages from the game while the module is loaded, so what the game
 // later writes to that memory (another module) must not reach this one
@@ -552,11 +617,19 @@ uint32_t copy_in(uint32_t address, uint32_t buffer, uint32_t size, bool *created
     *created_copy = false;
     if (size < HEADER_SIZE || !range_committed(buffer, size)) return 0;
     if (!address || address == buffer) return buffer;
+    if ((address % mem::PAGE) != 0) return 0;
     Loader &l = loader();
-    if (l.copies.count(address)) return 0;
     uint64_t committed64 = mem::page_up(size);
     if (!committed64 || uint64_t(address) + committed64 > (uint64_t(1) << 32)) return 0;
     uint32_t committed = uint32_t(committed64);
+    uint64_t end = uint64_t(address) + committed;
+    for (const auto &[existing_base, c] : l.copies) {
+        uint64_t existing_end = uint64_t(existing_base) + c.committed;
+        if (uint64_t(existing_base) < end && uint64_t(address) < existing_end) return 0;
+    }
+    for (uint64_t page = address; page < end; page += mem::PAGE) {
+        if (mem::is_committed(uint32_t(page))) return 0;
+    }
     mem::commit(address, committed);
     std::memmove(mem::ptr(address), mem::ptr(buffer), size);
     l.copies[address] = {buffer, committed, size};
@@ -609,10 +682,12 @@ uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
 
 uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,
               uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size) {
+    if (fix_level > 3) return RESULT_NOT_LOADED;
     Loader &l = loader();
     bool created_copy = false;
     uint32_t base = copy_in(address, buffer, size, &created_copy);
-    if (!base) {
+    if (!base || module_loaded_at(base)) {
+        discard_copy(base, created_copy);
         LOG("ldr:ro: the buffer at %08x is not a CRO it can load", buffer);
         return RESULT_NOT_LOADED;
     }
@@ -652,10 +727,12 @@ uint32_t link(uint32_t address) {
     Loader &l = loader();
     auto it = std::find_if(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == address; });
     if (it == l.modules.end() || (l.crs && it->base == l.crs)) return RESULT_NOT_LOADED;
+    const bool was_linked = it->linked;
     it->linked = true;
     Module target = *it;
+    if (!was_linked && l.crs) link_in(l.crs, target.base, target.auto_link);
     link_imports(target.base);
-    link_exports(target, true);
+    link_exports(target, target.auto_link);
     return 0;
 }
 
@@ -666,7 +743,9 @@ uint32_t unlink(uint32_t address) {
     if (!it->linked) return 0;
     Module target = *it;
     it->linked = false;
+    if (l.crs) link_out(l.crs, target.base);
     unlink_dependents(target);
+    relink_remaining_imports(target.base);
     reset_imports(target.base);
     return 0;
 }
@@ -679,7 +758,10 @@ uint32_t unload(uint32_t address) {
     l.modules.erase(it);
     remove_code(address);
     LOG("ldr:ro: unloaded %s", gone.name.c_str());
-    if (gone.linked) unlink_dependents(gone);
+    if (gone.linked) {
+        unlink_dependents(gone);
+        relink_remaining_imports(address);
+    }
     if (l.crs) link_out(l.crs, address);
     unrebase(address, gone.orig_data_offset);
     // hands the module back to the game in its buffer, and lets its memory go

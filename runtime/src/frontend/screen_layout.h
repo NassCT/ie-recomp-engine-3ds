@@ -1,0 +1,239 @@
+#pragma once
+// Pure 3DS screen layout geometry and touch-coordinate transformation (SDL-independent).
+// Supports Hybrid (widescreen side-by-side: large primary screen beside smaller secondary screen
+// without overlap or aspect distortion), Stacked, Side by side, and Single screen with PiP inset.
+
+#include "frontend.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <string>
+
+namespace frontend {
+
+struct Rect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+};
+
+struct PipSpot {
+    const char *name;
+    float fx, fy;
+};
+
+inline constexpr PipSpot kPipSpots[] = {
+    {"top-left", 0.0f, 0.0f},     {"top-center", 0.5f, 0.0f},    {"top-right", 1.0f, 0.0f},
+    {"middle-left", 0.0f, 0.5f},  {"middle-right", 1.0f, 0.5f},
+    {"bottom-left", 0.0f, 1.0f},  {"bottom-center", 0.5f, 1.0f}, {"bottom-right", 1.0f, 1.0f},
+};
+
+inline bool point_in_rect(const Rect &r, float x, float y) {
+    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+inline bool rects_overlap(const Rect &a, const Rect &b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+inline Rect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h,
+                              int size_pct) {
+    constexpr float kMargin = 4.0f;
+    float h = canvas_h * (float(std::clamp(size_pct, 10, 60)) / 100.0f);
+    float w = h * (small_w / small_h);
+    const float max_w = std::max(16.0f, canvas_w - 2.0f * kMargin);
+    const float max_h = std::max(16.0f, canvas_h - 2.0f * kMargin);
+    if (w > max_w) {
+        h *= max_w / w;
+        w = max_w;
+    }
+    if (h > max_h) {
+        w *= max_h / h;
+        h = max_h;
+    }
+    const float free_x = std::max(0.0f, canvas_w - w - 2.0f * kMargin);
+    const float free_y = std::max(0.0f, canvas_h - h - 2.0f * kMargin);
+    const PipSpot &sp = kPipSpots[std::clamp(spot_idx, 0, int(std::size(kPipSpots)) - 1)];
+    return {kMargin + sp.fx * free_x, kMargin + sp.fy * free_y, w, h};
+}
+
+inline Rect pip_rect_from_params(const std::string &pip_spot, float pip_x, float pip_y, int pip_size, float canvas_w,
+                                 float canvas_h, float small_w, float small_h) {
+    constexpr float kMargin = 4.0f;
+    if (pip_spot == "custom") {
+        Rect base = pip_rect_for_spot(7, canvas_w, canvas_h, small_w, small_h, pip_size);
+        const float max_x = std::max(kMargin, canvas_w - base.w - kMargin);
+        const float max_y = std::max(kMargin, canvas_h - base.h - kMargin);
+        base.x = std::clamp((pip_x / 100.0f) * canvas_w, kMargin, max_x);
+        base.y = std::clamp((pip_y / 100.0f) * canvas_h, kMargin, max_y);
+        return base;
+    }
+    int spot_idx = 7; // bottom-right
+    for (int i = 0; i < int(std::size(kPipSpots)); ++i) {
+        if (pip_spot == kPipSpots[i].name) {
+            spot_idx = i;
+            break;
+        }
+    }
+    return pip_rect_for_spot(spot_idx, canvas_w, canvas_h, small_w, small_h, pip_size);
+}
+
+struct ScreenLayoutInput {
+    std::string layout = "hybrid";         // hybrid, stacked, side-by-side, single
+    std::string widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
+    float top_width = float(TOP_WIDTH);    // 400 (native/16:10), 428 (16:9), 560 (21:9)
+    bool swap_screens = false;
+    bool pip = true;
+    std::string pip_spot = "bottom-right";
+    float pip_x = 70.0f;
+    float pip_y = 65.0f;
+    int pip_size = 30;
+};
+
+struct ScreenLayoutResult {
+    float w = 0.0f;
+    float h = 0.0f;
+    Rect rect[2]{};
+    Rect src[2]{};
+    float alpha[2] = {1.0f, 1.0f};
+    bool shown[2] = {true, true};
+    bool framed = false;
+    int first = 0;
+};
+
+inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
+    ScreenLayoutResult out;
+    const float top_w = (in.top_width >= 1.0f && std::isfinite(in.top_width)) ? in.top_width : float(TOP_WIDTH);
+    const float W[2] = {top_w, float(BOTTOM_WIDTH)};
+    const float H = float(SCREEN_HEIGHT);
+    out.src[0] = {0.0f, 0.0f, W[0], H};
+    out.src[1] = {0.0f, 0.0f, W[1], H};
+    out.alpha[0] = out.alpha[1] = 1.0f;
+    out.framed = false;
+
+    if (in.layout == "stacked") {
+        const int top = in.swap_screens ? 1 : 0;
+        const int bot = 1 - top;
+        out.w = std::max(W[0], W[1]);
+        out.h = 2.0f * H;
+        out.rect[top] = {(out.w - W[top]) * 0.5f, 0.0f, W[top], H};
+        out.rect[bot] = {(out.w - W[bot]) * 0.5f, H, W[bot], H};
+        out.shown[0] = out.shown[1] = true;
+        out.first = top;
+        return out;
+    }
+
+    if (in.layout == "side-by-side") {
+        constexpr float kGap = 4.0f;
+        const int left = in.swap_screens ? 1 : 0;
+        const int right = 1 - left;
+        out.w = W[left] + kGap + W[right];
+        out.h = H;
+        out.rect[left] = {0.0f, 0.0f, W[left], H};
+        out.rect[right] = {W[left] + kGap, 0.0f, W[right], H};
+        out.shown[0] = out.shown[1] = true;
+        out.first = left;
+        return out;
+    }
+
+    if (in.layout == "single") {
+        const int big = in.swap_screens ? 1 : 0;
+        const int small = 1 - big;
+        out.w = W[0];
+        out.h = H;
+        out.rect[big] = {(out.w - W[big]) * 0.5f, 0.0f, W[big], H};
+        out.rect[small] = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
+        out.shown[big] = true;
+        out.shown[small] = in.pip;
+        out.first = big;
+        out.framed = true;
+        return out;
+    }
+
+    // Dedicated widescreen 3DS Hybrid layout: large primary screen on the left beside a smaller
+    // secondary screen on the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap and
+    // exact aspect ratio preservation for both screens.
+    if (in.widescreen_shape == "21:9") {
+        out.w = 840.0f;
+        out.h = 360.0f;
+    } else if (in.widescreen_shape == "16:10") {
+        out.w = 576.0f;
+        out.h = 360.0f;
+    } else {
+        // 16:9 (also the default canvas when widescreen is off, matching the DS Hybrid window).
+        out.w = 640.0f;
+        out.h = 360.0f;
+    }
+
+    constexpr float kPad = 4.0f;
+    constexpr float kGap = 6.0f;
+    constexpr float kMinSmallRatio = 0.50f;
+    constexpr float kMaxSmallRatio = 0.65f;
+
+    const float avail_w = out.w - 2.0f * kPad;
+    const float avail_h = out.h - 2.0f * kPad;
+    const int big = in.swap_screens ? 1 : 0;
+    const int small = 1 - big;
+    const float a_big = W[big] / H;
+    const float a_small = W[small] / H;
+
+    const float h_big = std::min(avail_h, (avail_w - kGap) / (a_big + kMinSmallRatio * a_small));
+    const float w_big = h_big * a_big;
+    const float rem_w = std::max(0.0f, avail_w - kGap - w_big);
+    const float h_small = std::min(h_big * kMaxSmallRatio, rem_w / a_small);
+    const float w_small = h_small * a_small;
+
+    const float total_w = w_big + kGap + w_small;
+    const float x0 = (out.w - total_w) * 0.5f;
+    const float y_big = (out.h - h_big) * 0.5f;
+    const float y_small = y_big + h_big - h_small;
+
+    out.rect[big] = {x0, y_big, w_big, h_big};
+    out.rect[small] = {x0 + w_big + kGap, y_small, w_small, h_small};
+    out.shown[0] = out.shown[1] = true;
+    out.first = big;
+    out.framed = false;
+    return out;
+}
+
+// Converts window pixel coordinates to logical canvas coordinates under letterbox presentation.
+// Returns false if the point lies in the black letterbox/pillarbox bars.
+inline bool window_to_logical(float win_w, float win_h, float canvas_w, float canvas_h, float wx, float wy, float &lx,
+                              float &ly) {
+    if (win_w <= 0.0f || win_h <= 0.0f || canvas_w <= 0.0f || canvas_h <= 0.0f) return false;
+    const float scale = std::min(win_w / canvas_w, win_h / canvas_h);
+    const float vp_w = canvas_w * scale;
+    const float vp_h = canvas_h * scale;
+    const float vp_x = (win_w - vp_w) * 0.5f;
+    const float vp_y = (win_h - vp_h) * 0.5f;
+    if (wx < vp_x || wy < vp_y || wx >= vp_x + vp_w || wy >= vp_y + vp_h) return false;
+    lx = (wx - vp_x) / scale;
+    ly = (wy - vp_y) / scale;
+    return true;
+}
+
+// Maps logical canvas coordinates to native bottom-screen touch coordinates [0, 320) x [0, 240).
+// Returns false if the bottom screen is hidden, occluded by a top-screen PiP, or missed.
+inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, float &tx, float &ty) {
+    if (!layout.shown[1]) return false;
+    if (layout.framed && layout.first == 1 && layout.shown[0] && point_in_rect(layout.rect[0], lx, ly)) return false;
+    const Rect &r = layout.rect[1];
+    const Rect &c = layout.src[1];
+    if (r.w <= 0.0f || r.h <= 0.0f || !point_in_rect(r, lx, ly)) return false;
+    const float nx = (lx - r.x) / r.w;
+    const float ny = (ly - r.y) / r.h;
+    tx = std::clamp(c.x + nx * c.w, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    ty = std::clamp(c.y + ny * c.h, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
+    return true;
+}
+
+inline bool map_window_touch(const ScreenLayoutResult &layout, float win_w, float win_h, float wx, float wy, float &tx,
+                             float &ty) {
+    float lx = 0.0f, ly = 0.0f;
+    if (!window_to_logical(win_w, win_h, layout.w, layout.h, wx, wy, lx, ly)) return false;
+    return map_touch(layout, lx, ly, tx, ty);
+}
+
+} // namespace frontend

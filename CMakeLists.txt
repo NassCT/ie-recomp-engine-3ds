@@ -397,3 +397,27 @@ else()
     target_compile_options(test_proc_exec PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_proc_exec COMMAND test_proc_exec)
+
+add_executable(test_screen_layout
+    runtime/tests/test_screen_layout.cpp
+)
+target_include_directories(test_screen_layout PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_screen_layout PRIVATE /W4)
+else()
+    target_compile_options(test_screen_layout PRIVATE -Wall -Wextra)
+    target_link_libraries(test_screen_layout PRIVATE m)
+endif()
+add_test(NAME test_screen_layout COMMAND test_screen_layout)
+
+add_executable(test_ui_lang
+    runtime/tests/test_ui_lang.cpp
+    runtime/src/frontend/ui/ui_lang.cpp
+)
+target_include_directories(test_ui_lang PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_ui_lang PRIVATE /W4)
+else()
+    target_compile_options(test_ui_lang PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ui_lang COMMAND test_ui_lang)

@@ -17,6 +17,7 @@
 #include "ui/ui_lang.h"
 #include "kernel/kernel.h"
 #include "log.h"
+#include "screen_layout.h"
 #include "settings.h"
 #include "video/gpu/gpu.h"
 #include "video/pica.h"
@@ -689,62 +690,18 @@ LayoutKind layout_for(const std::string &game, Context c) {
     return profile_layout(game, c);
 }
 
-struct PipSpot {
-    const char *name;
-    float fx, fy;
-};
-constexpr PipSpot kPipSpots[] = {
-    {"top-left", 0.0f, 0.0f},     {"top-center", 0.5f, 0.0f},    {"top-right", 1.0f, 0.0f},
-    {"middle-left", 0.0f, 0.5f},  {"middle-right", 1.0f, 0.5f},
-    {"bottom-left", 0.0f, 1.0f},  {"bottom-center", 0.5f, 1.0f}, {"bottom-right", 1.0f, 1.0f},
-};
+SDL_FRect to_sdl_rect(const Rect &r) { return {r.x, r.y, r.w, r.h}; }
+Rect from_sdl_rect(const SDL_FRect &r) { return {r.x, r.y, r.w, r.h}; }
 
-bool point_in_rect(const SDL_FRect &r, float x, float y) {
-    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
+bool point_in_sdl_rect(const SDL_FRect &r, float x, float y) { return point_in_rect(from_sdl_rect(r), x, y); }
 
 bool pip_has_custom_placement(const Settings &s) {
     return s.pip_spot != "bottom-right" || s.pip_size != 30;
 }
 
-SDL_FRect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h, int size_pct) {
-    constexpr float kMargin = 4.0f;
-    float h = canvas_h * (float(std::clamp(size_pct, 10, 60)) / 100.0f);
-    float w = h * (small_w / small_h);
-    const float max_w = std::max(16.0f, canvas_w - 2.0f * kMargin);
-    const float max_h = std::max(16.0f, canvas_h - 2.0f * kMargin);
-    if (w > max_w) {
-        h *= max_w / w;
-        w = max_w;
-    }
-    if (h > max_h) {
-        w *= max_h / h;
-        h = max_h;
-    }
-    const float free_x = std::max(0.0f, canvas_w - w - 2.0f * kMargin);
-    const float free_y = std::max(0.0f, canvas_h - h - 2.0f * kMargin);
-    const PipSpot &sp = kPipSpots[std::clamp(spot_idx, 0, int(std::size(kPipSpots)) - 1)];
-    return {kMargin + sp.fx * free_x, kMargin + sp.fy * free_y, w, h};
-}
-
 SDL_FRect pip_rect_from_settings(const Settings &s, float canvas_w, float canvas_h, float small_w, float small_h) {
-    constexpr float kMargin = 4.0f;
-    if (s.pip_spot == "custom") {
-        SDL_FRect base = pip_rect_for_spot(7, canvas_w, canvas_h, small_w, small_h, s.pip_size);
-        float max_x = std::max(kMargin, canvas_w - base.w - kMargin);
-        float max_y = std::max(kMargin, canvas_h - base.h - kMargin);
-        base.x = std::clamp((s.pip_x / 100.0f) * canvas_w, kMargin, max_x);
-        base.y = std::clamp((s.pip_y / 100.0f) * canvas_h, kMargin, max_y);
-        return base;
-    }
-    int spot_idx = 7; // bottom-right
-    for (int i = 0; i < int(std::size(kPipSpots)); ++i) {
-        if (s.pip_spot == kPipSpots[i].name) {
-            spot_idx = i;
-            break;
-        }
-    }
-    return pip_rect_for_spot(spot_idx, canvas_w, canvas_h, small_w, small_h, s.pip_size);
+    return to_sdl_rect(pip_rect_from_params(s.pip_spot, s.pip_x, s.pip_y, s.pip_size, canvas_w, canvas_h, small_w,
+                                            small_h));
 }
 
 struct Layout {
@@ -764,13 +721,43 @@ struct Layout {
     bool has_pip() const { return framed && shown[1 - first]; }
     int pip_screen() const { return 1 - first; }
 
+    ScreenLayoutResult as_result() const {
+        ScreenLayoutResult r;
+        r.w = w;
+        r.h = h;
+        for (int i = 0; i < 2; ++i) {
+            r.rect[i] = from_sdl_rect(rect[i]);
+            r.src[i] = from_sdl_rect(src[i]);
+            r.alpha[i] = alpha[i];
+            r.shown[i] = shown[i];
+        }
+        r.framed = framed;
+        r.first = first;
+        return r;
+    }
+
+    void apply_result(const ScreenLayoutResult &r) {
+        w = r.w;
+        h = r.h;
+        for (int i = 0; i < 2; ++i) {
+            rect[i] = to_sdl_rect(r.rect[i]);
+            src[i] = to_sdl_rect(r.src[i]);
+            alpha[i] = r.alpha[i];
+            shown[i] = r.shown[i];
+        }
+        framed = r.framed;
+        first = r.first;
+    }
+
     void update() {
         const Settings &s = settings();
         const float W[2] = {top_width, float(BOTTOM_WIDTH)}, H = float(SCREEN_HEIGHT);
         src[0] = {0, 0, W[0], H}, src[1] = {0, 0, W[1], H};
         alpha[0] = alpha[1] = 1;
         framed = false;
-        LayoutKind kind = s.single_screen && s.smart_layout && !s.swap_screens ? layout_for(game, context) : L_DEFAULT;
+        // Legacy Clockwork scene-adaptive one-screen mode (non-IE Recomp standalone games only).
+        const bool use_legacy_smart = !s.ie_ini_active && s.single_screen && s.smart_layout && !s.swap_screens;
+        LayoutKind kind = use_legacy_smart ? layout_for(game, context) : L_DEFAULT;
         if (kind != L_DEFAULT) {
             w = W[0], h = H;
             shown[0] = shown[1] = true;
@@ -812,41 +799,27 @@ struct Layout {
             framed = true;
             return;
         }
-        if (!s.single_screen) {
-            if (s.screen_layout == "side-by-side") {
-                float gap = 4.0f;
-                int left = s.swap_screens ? 1 : 0, right = 1 - left;
-                w = W[left] + gap + W[right];
-                h = H;
-                rect[left] = {0, 0, W[left], H};
-                rect[right] = {W[left] + gap, 0, W[right], H};
-                shown[0] = shown[1] = true;
-                first = left;
-                return;
-            }
-            int top = s.swap_screens ? 1 : 0, bot = 1 - top;
-            w = std::max(W[0], W[1]), h = 2 * H;
-            rect[top] = {(w - W[top]) / 2, 0, W[top], H};
-            rect[bot] = {(w - W[bot]) / 2, H, W[bot], H};
-            shown[0] = shown[1] = true;
-            first = top;
-            return;
+
+        ScreenLayoutInput in;
+        if (s.ie_ini_active || platform::ie_recomp_mode()) {
+            in.layout = s.screen_layout;
+        } else {
+            in.layout = s.single_screen ? "single" : s.screen_layout;
         }
-        int big = s.swap_screens ? 1 : 0, small = 1 - big;
-        w = W[0], h = H;
-        rect[big] = {(w - W[big]) / 2, 0, W[big], H};
-        rect[small] = pip_rect_from_settings(s, w, h, W[small], H);
-        shown[big] = true, shown[small] = s.picture_in_picture;
-        first = big;
-        framed = true;
+        in.widescreen_shape = s.widescreen_shape;
+        in.top_width = top_width;
+        in.swap_screens = s.swap_screens;
+        in.pip = s.picture_in_picture;
+        in.pip_spot = s.pip_spot;
+        in.pip_x = s.pip_x;
+        in.pip_y = s.pip_y;
+        in.pip_size = s.pip_size;
+        apply_result(compute_screen_layout(in));
     }
 
-    // a window point to bottom-screen coordinates; false if it isn't on the bottom screen
+    // a logical canvas point to bottom-screen coordinates; false if it isn't on the bottom screen
     bool touch_at(float lx, float ly, float &tx, float &ty) const {
-        const SDL_FRect &r = rect[1], &c = src[1];
-        if (!shown[1] || lx < r.x || ly < r.y || lx >= r.x + r.w || ly >= r.y + r.h) return false;
-        tx = c.x + (lx - r.x) * c.w / r.w, ty = c.y + (ly - r.y) * c.h / r.h;
-        return tx >= 0 && ty >= 0 && tx < BOTTOM_WIDTH && ty < SCREEN_HEIGHT;
+        return map_touch(as_result(), lx, ly, tx, ty);
     }
 };
 
@@ -1397,10 +1370,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto show_message = [&](std::string text) { message = std::move(text), message_until = SDL_GetTicks() + 2500; };
     // applies a layout change without touching disk; relayout() also persists explicit user edits
     auto apply_layout = [&] {
-        float old_h = layout.h;
+        float old_w = layout.w, old_h = layout.h;
         layout.update();
         SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        if (old_h != layout.h && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) {
+        if ((old_w != layout.w || old_h != layout.h) && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) {
             int ww, wh;
             SDL_GetWindowSize(window, &ww, &wh);
             SDL_SetWindowSize(window, ww, int(float(ww) * layout.h / layout.w));
@@ -1683,7 +1656,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         switch (ev.type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             SDL_RenderCoordinatesFromWindow(renderer, ev.button.x, ev.button.y, &lx, &ly);
-            if (!point_in_rect(small, lx, ly)) return false;
+            if (!point_in_sdl_rect(small, lx, ly)) return false;
             // Right button always moves/resets PiP; left button also grabs when the small screen is the top screen.
             const bool grab = ev.button.button == SDL_BUTTON_RIGHT ||
                               (ev.button.button == SDL_BUTTON_LEFT && small_idx == 0);
@@ -1723,7 +1696,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const float reach = std::min(layout.w, layout.h) * 0.06f;
             s.pip_spot = "custom";
             for (int i = 0; i < int(std::size(kPipSpots)); ++i) {
-                const SDL_FRect at = pip_rect_for_spot(i, layout.w, layout.h, small_native_w, float(SCREEN_HEIGHT), s.pip_size);
+                const SDL_FRect at =
+                    to_sdl_rect(pip_rect_for_spot(i, layout.w, layout.h, small_native_w, float(SCREEN_HEIGHT), s.pip_size));
                 if (std::fabs(at.x - cur.x) < reach && std::fabs(at.y - cur.y) < reach) {
                     s.pip_spot = kPipSpots[i].name;
                     break;
@@ -1739,7 +1713,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         case SDL_EVENT_MOUSE_WHEEL: {
             SDL_RenderCoordinatesFromWindow(renderer, ev.wheel.mouse_x, ev.wheel.mouse_y, &lx, &ly);
-            if (!point_in_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
+            if (!point_in_sdl_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
             if (!pip_has_custom_placement(s)) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
                 s.pip_spot = (small.y < layout.h * 0.4f) ? "top-right" : "bottom-right";
@@ -1930,8 +1904,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
-        // smart layout: follow what the game shows, once it has shown it for a few frames
-        if (!paused && s.single_screen && s.smart_layout) {
+        // smart layout: follow what the game shows, once it has shown it for a few frames (standalone Clockwork only)
+        if (!paused && !s.ie_ini_active && s.single_screen && s.smart_layout) {
             pica::SceneInfo scene = pica::scene_info();
             if (scene.serial != last_scene) {
                 last_scene = scene.serial;

@@ -144,9 +144,7 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
 
     fps_cap = (fps_cap == 30) ? 30 : 60;
 
-    if (screen_layout == "hybrid") {
-        single_screen = true;
-    } else if (screen_layout == "single") {
+    if (screen_layout == "single") {
         single_screen = true;
         smart_layout = false;
     } else {
@@ -330,6 +328,9 @@ void Settings::load() {
         else if (k == "check_updates") check_updates = b;
         else if (k == "update_channel") update_channel = v;
         else if (k == "single_screen") single_screen = b;
+        else if (k == "screen_layout" &&
+                 (v == "hybrid" || v == "stacked" || v == "side-by-side" || v == "single"))
+            screen_layout = v;
         else if (k == "swap_screens") swap_screens = b;
         else if (k == "picture_in_picture") picture_in_picture = b;
         else if (k == "smart_layout") smart_layout = b;
@@ -570,6 +571,7 @@ void Settings::save() const {
           << "check_updates=" << check_updates << "\n"
           << "update_channel=" << update_channel << "\n"
           << "single_screen=" << single_screen << "\n"
+          << "screen_layout=" << screen_layout << "\n"
           << "swap_screens=" << swap_screens << "\n"
           << "picture_in_picture=" << picture_in_picture << "\n"
           << "smart_layout=" << smart_layout << "\n"
