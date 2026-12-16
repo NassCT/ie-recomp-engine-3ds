@@ -1,6 +1,7 @@
 #include "kernel.h"
 
 #include "hle/cro.h"
+#include "hle/fs.h"
 
 #include "game_code.h"
 #include "log.h"
@@ -477,6 +478,7 @@ void run(const GameImage &game) {
     lk.unlock();
     fn(&main->ctx);
     LOG("main thread returned from its entry point");
+    hle::fs::flush_all();
     std::fflush(nullptr);
     std::_Exit(0);
 }

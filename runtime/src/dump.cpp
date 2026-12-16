@@ -26,7 +26,9 @@ std::vector<uint8_t> blz_decompress(const std::vector<uint8_t> &in) {
     if (len < 8) fatal(".code is too short to be compressed");
     uint32_t info = u32(&in[len - 8]), extra = u32(&in[len - 4]);
     size_t footer = info >> 24, region = info & 0xFFFFFF;
-    if (footer > len || region > len) fatal(".code compression footer is invalid");
+    constexpr size_t MAX_CODE_BYTES = 64u * 1024u * 1024u;
+    if (footer < 8 || footer > len || region > len) fatal(".code compression footer is invalid");
+    if (extra > MAX_CODE_BYTES || len > MAX_CODE_BYTES - extra) fatal(".code decompressed size exceeds limit");
     std::vector<uint8_t> out(len + extra);
     std::memcpy(out.data(), in.data(), len);
     size_t src = len - footer, stop = len - region, dst = out.size();
@@ -55,11 +57,16 @@ std::vector<uint8_t> blz_decompress(const std::vector<uint8_t> &in) {
 
 // where the game's NCCH starts: a .3ds/.cci's first partition, a .cxi's start, or a .cia's first
 // content; nullopt (and why) if there's none to read
-std::optional<uint64_t> find_ncch(std::istream &f, std::string *why) {
+std::optional<uint64_t> find_ncch(std::istream &f, std::string *why, uint64_t *partition_end = nullptr) {
     uint8_t header[0x200];
     f.clear();
     if (!f.seekg(0) || !f.read(reinterpret_cast<char *>(header), sizeof header)) return std::nullopt;
-    if (std::memcmp(header + 0x100, "NCSD", 4) == 0) return uint64_t(u32(header + 0x120)) * MEDIA_UNIT;
+    if (std::memcmp(header + 0x100, "NCSD", 4) == 0) {
+        uint64_t off = uint64_t(u32(header + 0x120)) * MEDIA_UNIT;
+        uint64_t sz = uint64_t(u32(header + 0x124)) * MEDIA_UNIT;
+        if (partition_end) *partition_end = off + sz;
+        return off;
+    }
     if (std::memcmp(header + 0x100, "NCCH", 4) == 0) return 0;
     // CIA: header, certificates, ticket, TMD and contents, each 64-byte aligned
     if (u32(header) != 0x2020) return std::nullopt;
@@ -90,7 +97,14 @@ struct Ncch {
 };
 
 Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
+    file.clear();
+    file.seekg(0, std::ios::end);
+    std::streampos end_pos = file.tellg();
+    if (end_pos <= 0) fatal("%s is empty or unreadable", path.string().c_str());
+    const uint64_t file_size = uint64_t(end_pos);
     auto read_at = [&](uint64_t offset, void *out, uint64_t size) {
+        if (offset > file_size || size > file_size - offset)
+            fatal("%s is truncated (read at %#llx)", path.string().c_str(), (unsigned long long)offset);
         file.clear();
         file.seekg(std::streamoff(offset));
         file.read(static_cast<char *>(out), std::streamsize(size));
@@ -98,8 +112,11 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
             fatal("%s is truncated (read at %#llx)", path.string().c_str(), (unsigned long long)offset);
     };
     std::string why;
-    auto at = find_ncch(file, &why);
+    uint64_t partition_end = 0;
+    auto at = find_ncch(file, &why, &partition_end);
     if (!at) fatal("%s: %s", path.string().c_str(), why.empty() ? "not a .3ds/.cci, .cxi or .cia dump" : why.c_str());
+    if (partition_end > file_size)
+        fatal("%s is truncated (partition 0 extends past end of file)", path.string().c_str());
     uint64_t ncch = *at;
     uint8_t h[0x200];
     read_at(ncch, h, sizeof h);
@@ -115,13 +132,21 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
 
     // ExeFS: find .code
     uint64_t exefs = ncch + uint64_t(u32(h + 0x1A0)) * MEDIA_UNIT;
+    uint64_t exefs_size = uint64_t(u32(h + 0x1A4)) * MEDIA_UNIT;
+    if (exefs_size < 0x200 || exefs > file_size || exefs_size > file_size - exefs)
+        fatal("%s is truncated (ExeFS extends past end of file)", path.string().c_str());
     uint8_t exefs_header[0x200];
     read_at(exefs, exefs_header, sizeof exefs_header);
     for (int i = 0; i < 10; i++) {
         const uint8_t *e = exefs_header + i * 16;
         if (std::strncmp(reinterpret_cast<const char *>(e), ".code", 8) != 0) continue;
-        std::vector<uint8_t> packed(u32(e + 12));
-        read_at(exefs + 0x200 + u32(e + 8), packed.data(), packed.size());
+        uint64_t code_off = uint64_t(u32(e + 8));
+        uint64_t code_size = uint64_t(u32(e + 12));
+        constexpr uint64_t MAX_CODE_BYTES = 64ull * 1024u * 1024u;
+        if (code_size > MAX_CODE_BYTES || 0x200 + code_off > exefs_size || code_size > exefs_size - (0x200 + code_off))
+            fatal("%s has an invalid .code range", path.string().c_str());
+        std::vector<uint8_t> packed(static_cast<size_t>(code_size));
+        read_at(exefs + 0x200 + code_off, packed.data(), packed.size());
         bool compressed = n.exheader[0xD] & 1;
         n.code = compressed ? blz_decompress(packed) : std::move(packed);
     }
@@ -131,15 +156,24 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
     uint64_t romfs = ncch + uint64_t(u32(h + 0x1B0)) * MEDIA_UNIT;
     uint64_t romfs_total = uint64_t(u32(h + 0x1B4)) * MEDIA_UNIT;
     if (!romfs_total) return n;
+    if (romfs > file_size || romfs_total > file_size - romfs)
+        fatal("%s is truncated (RomFS extends past end of file)", path.string().c_str());
     uint8_t ivfc[0x60];
     read_at(romfs, ivfc, sizeof ivfc);
     if (std::memcmp(ivfc, "IVFC", 4) != 0) fatal("%s's RomFS doesn't read", path.string().c_str());
-    uint64_t master_hash = u32(ivfc + 0x08), block = uint64_t(1) << u32(ivfc + 0x4C);
+    uint32_t block_shift = u32(ivfc + 0x4C);
+    if (block_shift >= 32)
+        fatal("%s's RomFS has an invalid IVFC block shift (%u)", path.string().c_str(), block_shift);
+    uint64_t master_hash = u32(ivfc + 0x08), block = uint64_t(1) << block_shift;
     uint64_t level3 = (0x60 + master_hash + block - 1) / block * block;
+    if (level3 > romfs_total)
+        fatal("%s's RomFS level 3 offset exceeds its RomFS region", path.string().c_str());
     uint64_t level3_size;
     std::memcpy(&level3_size, ivfc + 0x44, 8);
     n.romfs_offset = romfs + level3;
     n.romfs_size = std::min(level3_size, romfs_total - level3);
+    if (n.romfs_offset > file_size || n.romfs_size > file_size - n.romfs_offset)
+        fatal("%s is truncated (RomFS level 3 extends past end of file)", path.string().c_str());
     return n;
 }
 } // namespace
@@ -205,6 +239,7 @@ uint64_t Dump::read_update_romfs(uint64_t offset, void *out, uint64_t size) {
 }
 
 void Dump::read_at(uint64_t offset, void *out, uint64_t size) {
+    file_.clear();
     file_.seekg(std::streamoff(offset));
     file_.read(static_cast<char *>(out), std::streamsize(size));
     if (uint64_t(file_.gcount()) != size) fatal("dump is truncated (read at %#llx)", (unsigned long long)offset);
@@ -286,6 +321,10 @@ bool Dump::index_romfs() {
     read_at(romfs_offset_, h, sizeof h);
     uint32_t dir_meta_off = u32(h + 0x0C), dir_meta_size = u32(h + 0x10);
     uint32_t file_meta_off = u32(h + 0x1C), file_meta_size = u32(h + 0x20);
+    constexpr uint64_t MAX_META_BYTES = 64ull * 1024u * 1024u;
+    if (uint64_t(dir_meta_off) + dir_meta_size > romfs_size_ || dir_meta_size > MAX_META_BYTES ||
+        uint64_t(file_meta_off) + file_meta_size > romfs_size_ || file_meta_size > MAX_META_BYTES)
+        return false;
     std::vector<uint8_t> dirs(dir_meta_size);
     file_meta_.resize(file_meta_size);
     read_at(romfs_offset_ + dir_meta_off, dirs.data(), dirs.size());

@@ -148,6 +148,7 @@ struct SharedMemory : Object {
     uint32_t address = 0;
     uint32_t size = 0;
     bool mapped = false;
+    bool owns_memory = false;
     std::string name;
     const char *type_name() const override { return "SharedMemory"; }
 };

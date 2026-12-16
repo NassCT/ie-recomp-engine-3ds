@@ -111,6 +111,7 @@ uint32_t unresolved_symbol(uint32_t base) { return tag_address(base, field(base,
 struct Module {
     std::string name;
     uint32_t base = 0, size = 0;
+    uint32_t orig_data_offset = 0;
     std::map<std::string, uint32_t> exports;
     std::vector<uint32_t> indexed_exports;
     std::vector<uint32_t> segments;
@@ -242,7 +243,7 @@ void apply_internal_relocations(uint32_t base, uint32_t old_data) {
 
 // turns the module's stored offsets into addresses and applies its internal relocations
 bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss, uint32_t bss_size,
-            bool is_static) {
+            bool is_static, uint32_t *orig_data_offset = nullptr) {
     if (std::memcmp(mem::ptr(base + MAGIC), "CRO0", 4) && std::memcmp(mem::ptr(base + MAGIC), "CRS0", 4)) return false;
     if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name + base);
     for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8)
@@ -257,6 +258,7 @@ bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uin
                 LOG("cro: data segment of %#x bytes, but %#x given", s.size, data_size);
                 return false;
             }
+            if (orig_data_offset) *orig_data_offset = s.offset;
             old_data = s.offset + base;
             s.offset = data;
         } else if (s.kind == BSS && s.size) {
@@ -394,12 +396,14 @@ void link_exports(const Module &added) {
 }
 
 // puts a module back as its file has it (offsets, not addresses), as ldr:ro hands it back
-void unrebase(uint32_t base) {
+void unrebase(uint32_t base, uint32_t orig_data_offset) {
     for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, false);
     for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n; i++) {
         Segment s{};
         segment(base, i, &s);
-        s.offset = s.kind == BSS ? 0 : s.offset ? s.offset - base : 0;
+        if (s.kind == BSS) s.offset = 0;
+        else if (s.kind == DATA && s.size) s.offset = orig_data_offset;
+        else s.offset = s.offset ? s.offset - base : 0;
         set_segment(base, i, s);
     }
     if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name - base);
@@ -452,12 +456,15 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
               uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size) {
     Loader &l = loader();
     uint32_t base = copy_in(address, buffer, size);
-    if (!rebase(base, size, data, data_size, bss, bss_size, false)) {
+    uint32_t orig_data_offset = 0;
+    if (!rebase(base, size, data, data_size, bss, bss_size, false, &orig_data_offset)) {
         LOG("ldr:ro: the buffer at %08x is not a CRO it can load", buffer);
         return RESULT_NOT_LOADED;
     }
     reset_imports(base);
-    l.modules.push_back(describe(base, size, auto_link));
+    Module mod = describe(base, size, auto_link);
+    mod.orig_data_offset = orig_data_offset;
+    l.modules.push_back(std::move(mod));
     Module added = l.modules.back();
     if (l.crs) link_in(l.crs, base, auto_link);
     link_imports(base);
@@ -505,7 +512,7 @@ uint32_t unload(uint32_t address) {
         }
     }
     if (l.crs) link_out(l.crs, address);
-    unrebase(address);
+    unrebase(address, gone.orig_data_offset);
     // hands the module back to the game in its buffer, and lets its memory go
     if (auto c = l.copies.find(address); c != l.copies.end()) {
         std::memmove(mem::ptr(c->second.buffer), mem::ptr(address), std::min(c->second.fixed, c->second.committed));

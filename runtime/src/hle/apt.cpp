@@ -51,8 +51,15 @@ struct Apt : Service {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(font_path, ec)) {
             if (const char *base = SDL_GetBasePath()) {
-                auto bundled = std::filesystem::path(base) / "sysdata" / "shared_font.bin";
-                if (std::filesystem::is_regular_file(bundled, ec)) font_path = bundled;
+                std::filesystem::path base_dir(base);
+                if (base_dir.filename().empty()) base_dir = base_dir.parent_path();
+                for (const auto &candidate : {base_dir / "sysdata" / "shared_font.bin",
+                                              base_dir.parent_path() / "sysdata" / "shared_font.bin"}) {
+                    if (std::filesystem::is_regular_file(candidate, ec)) {
+                        font_path = candidate;
+                        break;
+                    }
+                }
             }
         }
         std::ifstream in(font_path, std::ios::binary);
@@ -80,12 +87,16 @@ struct Apt : Service {
             moved(tglp + 28);
             for (auto [first, link] : {std::pair{finf + 20, 4u}, std::pair{finf + 24, 8u}}) {
                 uint32_t body = get(first);
-                for (int i = 0; i < 256 && body - ADDRESS + link + 4 <= font.size() && get(body - ADDRESS + link); ++i)
-                    body = moved(body - ADDRESS + link);
+                for (int i = 0; i < 256 && body >= ADDRESS; ++i) {
+                    uint64_t off = uint64_t(body - ADDRESS) + link;
+                    if (off + 4 > font.size() || !get(uint32_t(off))) break;
+                    body = moved(uint32_t(off));
+                }
             }
         }
         const uint32_t size = uint32_t(mem::page_up(font.size()));
         mem::commit(ADDRESS, size);
+        kernel::k().regions[ADDRESS] = {size, 1, 6}; // R, Shared
         std::memcpy(mem::ptr(ADDRESS), font.data(), font.size());
         shared_font = std::make_shared<kernel::SharedMemory>();
         shared_font->address = ADDRESS;

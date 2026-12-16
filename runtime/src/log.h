@@ -10,6 +10,7 @@ extern bool svc;
 extern bool ipc;
 extern bool gpu;
 extern bool dsp;
+extern bool diagnostic;
 void init();
 
 // svc and ipc lines not printed are kept in memory (the last minute or so), for a capture to save:

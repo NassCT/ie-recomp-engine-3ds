@@ -38,6 +38,7 @@ struct Gsp : Service {
     uint32_t threads = 0;
     std::map<uint32_t, uint32_t> regs; // written GPU registers, for the renderer
     bool vblank_started = false;
+    bool force_black = false;
     uint32_t command_lists = 0;
 
     // what each LCD scans out (top, bottom), from SetBufferSwap or the shared-memory info
@@ -80,14 +81,17 @@ struct Gsp : Service {
     // block per screen); GSP applies them at VBlank
     void apply_swaps() {
         if (!shared->mapped || !threads) return;
-        for (uint32_t screen = 0; screen < 2; screen++) {
-            uint8_t *u = shm(0x200 + screen * 0x40);
-            if (!u[1]) continue;
-            uint32_t info[7];
-            std::memcpy(info, u + 4 + (u[0] & 1) * 0x1C, sizeof info);
-            set_buffer(screen, info);
-            if (screen == 0) frontend::game_frame();
-            u[1] = 0;
+        uint32_t n = std::min<uint32_t>(threads, 4);
+        for (uint32_t t = 0; t < n; t++) {
+            for (uint32_t screen = 0; screen < 2; screen++) {
+                uint8_t *u = shm(0x200 + t * 0x80 + screen * 0x40);
+                if (!u[1]) continue;
+                uint32_t info[7];
+                std::memcpy(info, u + 4 + (u[0] & 1) * 0x1C, sizeof info);
+                set_buffer(screen, info);
+                if (screen == 0) frontend::game_frame();
+                u[1] = 0;
+            }
         }
     }
 
@@ -113,6 +117,15 @@ struct Gsp : Service {
             frames_rendered = 0;
         }
         static const int widths[2] = {frontend::TOP_WIDTH, frontend::BOTTOM_WIDTH};
+        if (force_black) {
+            for (int screen = 0; screen < 2; screen++) {
+                size_t n = size_t(widths[screen]) * frontend::SCREEN_HEIGHT;
+                pixels.assign(n * 4, 0);
+                for (size_t i = 0; i < n; i++) pixels[i * 4 + 3] = 255;
+                frontend::present(screen, pixels.data(), widths[screen], frontend::SCREEN_HEIGHT);
+            }
+            return;
+        }
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
             int gw, gh;
@@ -240,29 +253,34 @@ struct Gsp : Service {
     }
 
     void process_queue(uint32_t thread, std::unique_lock<std::mutex> &lk) {
-        uint8_t *q = shm(0x800 + thread * 0x200);
-        uint8_t index = q[0], count = q[1];
-        for (uint8_t i = 0; i < count; i++) {
+        if (!shared->mapped) return;
+        for (int guard = 0; guard < 256; guard++) {
+            if (!shared->mapped) return;
+            uint8_t *q = shm(0x800 + thread * 0x200);
+            uint8_t count = q[1];
+            if (!count) break;
+            uint8_t index = q[0] % 15;
             uint32_t c[8];
-            std::memcpy(c, q + 0x20 + ((index + i) % 15) * 0x20, sizeof c);
+            std::memcpy(c, q + 0x20 + index * 0x20, sizeof c);
+            // pop under kernel lock before run_command() can release lk for ProcessCommandList
+            q[0] = uint8_t((index + 1) % 15);
+            q[1] = uint8_t(count - 1);
             run_command(c, lk);
         }
-        q[0] = uint8_t((index + count) % 15);
-        q[1] = 0;
     }
 
     void handle(Request &req) override {
         switch (req.id()) {
         case 0x0001: { // WriteHWRegs(reg offset, size, data in a static buffer)
             uint32_t base = req.arg(0), size = req.arg(1), src = req.arg(3);
-            LOG_GPU("WriteHWRegs %#x (%u bytes): %08x", base, size, mem::read32(src));
-            for (uint32_t i = 0; i < size; i += 4) regs[REG_BASE + base + i] = mem::read32(src + i);
+            LOG_GPU("WriteHWRegs %#x (%u bytes): %08x", base, size, size >= 4 ? mem::read32(src) : 0u);
+            for (uint32_t i = 0; i + 4 <= size; i += 4) regs[REG_BASE + base + i] = mem::read32(src + i);
             req.reply(1, 0);
             break;
         }
         case 0x0002: { // WriteHWRegsWithMask(reg offset, size, data, mask)
             uint32_t base = req.arg(0), size = req.arg(1), data = req.arg(3), mask = req.arg(5);
-            for (uint32_t i = 0; i < size; i += 4) {
+            for (uint32_t i = 0; i + 4 <= size; i += 4) {
                 uint32_t &r = regs[REG_BASE + base + i], m = mem::read32(mask + i);
                 r = (r & ~m) | (mem::read32(data + i) & m);
             }
@@ -272,7 +290,7 @@ struct Gsp : Service {
         case 0x0004: { // ReadHWRegs(reg offset, size) -> static buffer
             uint32_t base = req.arg(0), size = std::min<uint32_t>(req.arg(1), 0x80);
             uint32_t data[0x20] = {};
-            for (uint32_t i = 0; i < size; i += 4) data[i / 4] = regs[REG_BASE + base + i];
+            for (uint32_t i = 0; i + 4 <= size; i += 4) data[i / 4] = regs[REG_BASE + base + i];
             auto r = req.reply(1, 2);
             req.push_static_buffer(r, 0, data, size);
             break;
@@ -282,10 +300,13 @@ struct Gsp : Service {
             if (req.arg(0) == 0) frontend::game_frame();
             req.reply(1, 0);
             break;
+        case 0x000B: // SetLcdForceBlack(enable)
+            force_black = (req.arg(0) & 0xFF) != 0;
+            req.reply(1, 0);
+            break;
         case 0x0008: // FlushDataCache(address, size, process)
         case 0x0009: // InvalidateDataCache
         case 0x000A: // RegisterInterruptEvents
-        case 0x000B: // SetLcdForceBlack
         case 0x0010: // SetAxiConfigQoSMode
         case 0x0014: // UnregisterInterruptRelayQueue
         case 0x0016: // AcquireRight
