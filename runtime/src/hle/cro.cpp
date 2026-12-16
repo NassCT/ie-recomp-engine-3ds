@@ -117,6 +117,10 @@ void apply_relocation(uint32_t target, uint8_t kind, uint32_t addend, uint32_t s
     }
 }
 
+bool relocation_writes_word(uint8_t kind) {
+    return kind == 2 || kind == 3 || kind == 10 || kind == 38 || kind == 42;
+}
+
 void apply_external_target(uint32_t base, uint32_t tag, uint8_t kind, uint32_t addend, uint32_t symbol,
                            uint32_t old_data) {
     Segment s{};
@@ -127,10 +131,11 @@ void apply_external_target(uint32_t base, uint32_t tag, uint8_t kind, uint32_t a
     if (s.kind == DATA && old_data) {
         if (uint64_t(old_data) + uint64_t(off) + 4 > (uint64_t(1) << 32)) return;
         // During LoadCRO, the game copies .data out of the CRO buffer afterwards, so patch the
-        // in-buffer .data image (and mirror to `data` if already committed).
+        // in-buffer .data image (and mirror the patched word to `data` if already committed).
         apply_relocation(old_data + off, kind, addend, symbol, final_addr);
-        if (final_addr != old_data + off && range_committed(final_addr, 4))
-            apply_relocation(final_addr, kind, addend, symbol, final_addr);
+        if (relocation_writes_word(kind) && final_addr != old_data + off && range_committed(old_data + off, 4) &&
+            range_committed(final_addr, 4))
+            w32(final_addr, r32(old_data + off));
     } else {
         apply_relocation(final_addr, kind, addend, symbol, final_addr);
     }
@@ -166,6 +171,7 @@ struct Module {
     std::vector<uint32_t> segments;
     bool auto_link = true;
     bool linked = true;
+    bool exports_named = true;
 };
 
 // a module running from its own memory (a copy of the buffer the game loaded it into)
@@ -235,6 +241,7 @@ void link_in(uint32_t crs, uint32_t base, bool auto_link) {
 }
 
 void link_out(uint32_t crs, uint32_t base) {
+    if (!crs || !base || !range_committed(crs, HEADER_SIZE) || !range_committed(base, HEADER_SIZE)) return;
     uint32_t next = field(base, NEXT_CRO), previous = field(base, PREVIOUS_CRO);
     if (!previous) return; // in no list
     const uint32_t heads[] = {NEXT_CRO, PREVIOUS_CRO};
@@ -302,8 +309,9 @@ void apply_internal_relocations(uint32_t base, uint32_t old_data) {
             if (uint64_t(old_data) + uint64_t(off) + 4 > (uint64_t(1) << 32)) continue;
             // the data segment is still in the module's memory: the game copies it out afterwards
             apply_relocation(old_data + off, kind, addend, symbol.offset, final_addr);
-            if (final_addr != old_data + off && range_committed(final_addr, 4))
-                apply_relocation(final_addr, kind, addend, symbol.offset, final_addr);
+            if (relocation_writes_word(kind) && final_addr != old_data + off && range_committed(old_data + off, 4) &&
+                range_committed(final_addr, 4))
+                w32(final_addr, r32(old_data + off));
         } else {
             apply_relocation(final_addr, kind, addend, symbol.offset, final_addr);
         }
@@ -453,7 +461,7 @@ uint32_t fix(uint32_t base, uint32_t size, uint32_t level) {
 
 Module describe(uint32_t base, uint32_t size, bool auto_link) {
     Module m;
-    m.base = base, m.size = size, m.auto_link = auto_link, m.linked = true;
+    m.base = base, m.size = size, m.auto_link = auto_link, m.linked = true, m.exports_named = auto_link;
     m.name = read_string(field(base, MODULE_NAME));
     for (uint32_t i = 0, t = field(base, EXPORT_NAMED), n = field(base, EXPORT_NAMED_NUM); i < n; i++) {
         uint32_t e = t + i * 8;
@@ -473,10 +481,10 @@ Module describe(uint32_t base, uint32_t size, bool auto_link) {
     return m;
 }
 
-// a symbol by name, in the linked auto-link modules in load order (the static module first)
+// a symbol by name, in linked modules whose named exports are active (the static module first)
 uint32_t find_symbol(const std::string &name) {
     for (const Module &m : loader().modules)
-        if (m.linked && m.auto_link)
+        if (m.linked && m.exports_named)
             if (auto it = m.exports.find(name); it != m.exports.end()) return it->second;
     return 0;
 }
@@ -559,10 +567,12 @@ void unlink_dependents(const Module &gone) {
         auto reset = [&](uint32_t batch) {
             if (batch && batch_resolved(batch)) apply_batch(m.base, batch, unresolved, false);
         };
-        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
-            uint32_t e = t + i * 8;
-            if (!range_committed(e, 8)) break;
-            if (gone.exports.count(read_string(r32(e)))) reset(r32(e + 4));
+        if (gone.exports_named) {
+            for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
+                uint32_t e = t + i * 8;
+                if (!range_committed(e, 8)) break;
+                if (gone.exports.count(read_string(r32(e)))) reset(r32(e + 4));
+            }
         }
         for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
             uint32_t e = t + i * IMPORT_MODULE_ENTRY;
@@ -702,6 +712,8 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
     mod.orig_data_offset = orig_data_offset;
     l.modules.push_back(std::move(mod));
     Module added = l.modules.back();
+    set_field(base, NEXT_CRO, 0);
+    set_field(base, PREVIOUS_CRO, 0);
     if (l.crs) link_in(l.crs, base, auto_link);
     link_imports(base, old_data);
     link_exports(added, auto_link);
@@ -729,10 +741,13 @@ uint32_t link(uint32_t address) {
     if (it == l.modules.end() || (l.crs && it->base == l.crs)) return RESULT_NOT_LOADED;
     const bool was_linked = it->linked;
     it->linked = true;
+    it->exports_named = true;
     Module target = *it;
     if (!was_linked && l.crs) link_in(l.crs, target.base, target.auto_link);
     link_imports(target.base);
-    link_exports(target, target.auto_link);
+    // Explicit LinkCRO always publishes named exports, including for auto_link=false modules
+    // (e.g. IE3 loads ina_menu / ina_main3ogre with auto_link=0 and then invokes LinkCRO).
+    link_exports(target, true);
     return 0;
 }
 
@@ -743,6 +758,7 @@ uint32_t unlink(uint32_t address) {
     if (!it->linked) return 0;
     Module target = *it;
     it->linked = false;
+    it->exports_named = false;
     if (l.crs) link_out(l.crs, target.base);
     unlink_dependents(target);
     relink_remaining_imports(target.base);
