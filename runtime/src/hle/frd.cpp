@@ -48,7 +48,7 @@ struct Frd : Service {
             std::snprintf(buf, sizeof buf, " %08x", req.arg(int(i)));
             args += buf;
         }
-        LOG("frd: %s (%#06x)%s", what, req.id(), args.c_str());
+        LOG_IPC("frd: %s (%#06x)%s", what, req.id(), args.c_str());
     }
 
     void handle(Request &req) override {
