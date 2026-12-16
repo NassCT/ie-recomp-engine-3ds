@@ -6,8 +6,11 @@
 #include "memory.h"
 #include "platform.h"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -39,12 +42,20 @@ struct Apt : Service {
 
     Apt() : Service("APT") {}
 
-    // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder,
-    // a dump of the console's own or a stand-in. Its pointers are absolute, so they are moved to
-    // where the block goes (as ctrnative and Zakuro do it, both MIT)
+    // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder
+    // or beside the executable, a dump of the console's own or a stand-in. Its pointers are
+    // absolute, so they are moved to where the block goes (as ctrnative and Zakuro do it, both MIT)
     bool load_shared_font() {
         constexpr uint32_t ADDRESS = 0x18000000; // where the console's linear mapping shows it
-        std::ifstream in(platform::data_dir() / "sysdata" / "shared_font.bin", std::ios::binary);
+        std::filesystem::path font_path = platform::data_dir() / "sysdata" / "shared_font.bin";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(font_path, ec)) {
+            if (const char *base = SDL_GetBasePath()) {
+                auto bundled = std::filesystem::path(base) / "sysdata" / "shared_font.bin";
+                if (std::filesystem::is_regular_file(bundled, ec)) font_path = bundled;
+            }
+        }
+        std::ifstream in(font_path, std::ios::binary);
         std::vector<uint8_t> font{std::istreambuf_iterator<char>(in), {}};
         if (font.size() <= 0x84 || (std::memcmp(&font[0x80], "CFNU", 4) && std::memcmp(&font[0x80], "CFNT", 4))) {
             LOG("APT: no shared font (sysdata/shared_font.bin in the data folder)");

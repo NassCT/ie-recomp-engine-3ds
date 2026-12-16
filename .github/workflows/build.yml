@@ -21,30 +21,25 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
+    if: ${{ matrix.os != 'macos-latest' || vars.MACOS_KIT == 'true' }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
-      - name: Skip macOS unless MACOS_KIT is set
-        id: gate
-        run: |
-          if [ "$RUNNER_OS" = macOS ] && [ "${{ vars.MACOS_KIT }}" != true ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.skip != 'true'
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.gate.outputs.skip != 'true'
         with:
           components: clippy
       - name: Tools
-        if: steps.gate.outputs.skip != 'true'
         run: |
           cargo clippy --workspace --release -- -D warnings
           cargo build --workspace --release
 
       - name: Libraries (Linux)
-        if: steps.gate.outputs.skip != 'true' && runner.os == 'Linux'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libcurl4-openssl-dev libarchive-dev \
@@ -58,23 +53,53 @@ jobs:
           cmake --install sdl/build
           echo "CMAKE_PREFIX_PATH=$PWD/sdl-install" >> "$GITHUB_ENV"
       - name: Libraries (macOS)
-        if: steps.gate.outputs.skip != 'true' && runner.os == 'macOS'
+        if: runner.os == 'macOS'
         run: |
           brew install ninja sdl3 libarchive
           echo "CMAKE_PREFIX_PATH=$(brew --prefix libarchive):$(brew --prefix sdl3)" >> "$GITHUB_ENV"
       - name: Libraries (Windows)
-        if: steps.gate.outputs.skip != 'true' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         run: |
           "$VCPKG_INSTALLATION_ROOT/vcpkg" install "sdl3[vulkan]" curl libarchive --triplet x64-windows
           echo "CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Runtime
-        if: steps.gate.outputs.skip != 'true'
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             cmake -B build $CMAKE_ARGS
-            cmake --build build --config Release --target clockwork clockwork-relay
+            cmake --build build --config Release --target clockwork clockwork-relay test_ie_config
+            ctest --test-dir build -C Release --output-on-failure
+            LIB_ARGS=()
+            for dll in build/Release/*.dll; do
+              [ -f "$dll" ] && LIB_ARGS+=(--lib "$dll")
+            done
+            python tools/kit.py \
+              --clockwork build/Release/clockwork.exe \
+              --ctrx target/release/ctrx.exe \
+              --recomp target/release/recomp.exe \
+              "${LIB_ARGS[@]}" \
+              --out dist/ie-recomp-kit-3ds-windows-x86_64.zip
+            python tools/check_package.py dist/ie-recomp-kit-3ds-windows-x86_64.zip
           else
             cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build --target clockwork clockwork-relay
+            cmake --build build --target clockwork clockwork-relay test_ie_config
+            ctest --test-dir build --output-on-failure
+            LIB_ARGS=()
+            if [ "$RUNNER_OS" = Linux ]; then
+              for so in "$PWD"/sdl-install/lib/libSDL3.so*; do
+                [ -f "$so" ] && [ ! -L "$so" ] && LIB_ARGS+=(--lib "$so")
+              done
+            fi
+            python tools/kit.py \
+              --clockwork build/clockwork \
+              --ctrx target/release/ctrx \
+              --recomp target/release/recomp \
+              "${LIB_ARGS[@]}" \
+              --out "dist/ie-recomp-kit-3ds-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).zip"
+            python tools/check_package.py dist/ie-recomp-kit-3ds-*.zip
           fi
+

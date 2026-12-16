@@ -1,0 +1,458 @@
+#include "ie_config.h"
+
+#include "games.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+namespace frontend {
+
+namespace {
+
+std::string make_key(const std::string &section, const std::string &key) {
+    return to_lower_ascii(section) + "." + to_lower_ascii(key);
+}
+
+struct DefaultBinding {
+    const char *name;
+    const char *keyboard;
+    const char *gamepad;
+};
+
+constexpr DefaultBinding kDefaultBindings[] = {
+    {"A", "V", "east"},
+    {"B", "C", "south"},
+    {"X", "X", "north"},
+    {"Y", "Z", "west"},
+    {"L", "Q", "leftshoulder"},
+    {"R", "E", "rightshoulder"},
+    {"ZL", "1", "lefttrigger"},
+    {"ZR", "3", "righttrigger"},
+    {"START", "Return", "start"},
+    {"SELECT", "Left Shift, Right Shift, Backspace", "back"},
+    {"UP", "Up", "dpup"},
+    {"DOWN", "Down", "dpdown"},
+    {"LEFT", "Left", "dpleft"},
+    {"RIGHT", "Right", "dpright"},
+    {"CIRCLE_UP", "W", ""},
+    {"CIRCLE_DOWN", "S", ""},
+    {"CIRCLE_LEFT", "A", ""},
+    {"CIRCLE_RIGHT", "D", ""},
+    {"menu", "Escape", "guide"},
+    {"fullscreen", "F11", ""},
+    {"screenshot", "F12", ""},
+    {"swap_screens", "F4", "rightstick"},
+};
+
+} // namespace
+
+std::string to_lower_ascii(std::string s) {
+    for (char &c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string trim_ascii(const std::string &s) {
+    size_t a = 0, b = s.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::vector<std::string> parse_binding_list(const std::string &value) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= value.size()) {
+        size_t comma = value.find(',', pos);
+        if (comma == std::string::npos) comma = value.size();
+        std::string item = trim_ascii(value.substr(pos, comma - pos));
+        if (!item.empty()) out.push_back(std::move(item));
+        if (comma == value.size()) break;
+        pos = comma + 1;
+    }
+    return out;
+}
+
+std::string join_binding_list(const std::vector<std::string> &items) {
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        std::string item = trim_ascii(items[i]);
+        if (item.empty()) continue;
+        if (!out.empty()) out += ", ";
+        out += item;
+    }
+    return out;
+}
+
+void IniFile::parse(const std::string &text) {
+    lines.clear();
+    index.clear();
+    std::istringstream in(text);
+    std::string raw;
+    std::string current_section;
+    int line_no = 0;
+    while (std::getline(in, raw)) {
+        ++line_no;
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+        if (line_no == 1 && raw.rfind("\xEF\xBB\xBF", 0) == 0) raw.erase(0, 3);
+        std::string stripped = trim_ascii(raw);
+        if (stripped.empty() || stripped[0] == ';' || stripped[0] == '#') {
+            lines.push_back({Line::Raw, raw, "", "", "", ""});
+            continue;
+        }
+        if (stripped.front() == '[' && stripped.back() == ']') {
+            current_section = to_lower_ascii(trim_ascii(stripped.substr(1, stripped.size() - 2)));
+            lines.push_back({Line::Section, raw, current_section, "", "", ""});
+            continue;
+        }
+        size_t eq = raw.find('=');
+        if (eq == std::string::npos) {
+            lines.push_back({Line::Raw, raw, "", "", "", ""});
+            continue;
+        }
+        std::string key = trim_ascii(raw.substr(0, eq));
+        std::string key_lc = to_lower_ascii(key);
+        std::string value = trim_ascii(raw.substr(eq + 1));
+        size_t idx = lines.size();
+        lines.push_back({Line::Entry, raw, current_section, key, key_lc, value});
+        index[current_section + "." + key_lc] = idx;
+    }
+}
+
+bool IniFile::load(const std::filesystem::path &path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    parse(ss.str());
+    return true;
+}
+
+std::string IniFile::serialize() const {
+    std::string out;
+    for (const Line &l : lines) {
+        if (l.kind == Line::Entry) {
+            out += l.key;
+            out += l.value.empty() ? " =\n" : (" = " + l.value + "\n");
+        } else {
+            out += l.raw;
+            out += '\n';
+        }
+    }
+    return out;
+}
+
+bool IniFile::save(const std::filesystem::path &path) const {
+    std::error_code ec;
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    std::string data = serialize();
+    f.write(data.data(), std::streamsize(data.size()));
+    return f.good();
+}
+
+bool IniFile::has(const std::string &section, const std::string &key) const {
+    return index.find(make_key(section, key)) != index.end();
+}
+
+std::string IniFile::get(const std::string &section, const std::string &key, const std::string &fallback) const {
+    auto it = index.find(make_key(section, key));
+    return it == index.end() ? fallback : lines[it->second].value;
+}
+
+bool IniFile::get_bool(const std::string &section, const std::string &key, bool fallback) const {
+    auto it = index.find(make_key(section, key));
+    if (it == index.end()) return fallback;
+    std::string v = to_lower_ascii(lines[it->second].value);
+    if (v == "true" || v == "1" || v == "yes" || v == "on" || v == "oui") return true;
+    if (v == "false" || v == "0" || v == "no" || v == "off" || v == "non") return false;
+    return fallback;
+}
+
+int IniFile::get_int(const std::string &section, const std::string &key, int min_v, int max_v, int fallback) const {
+    auto it = index.find(make_key(section, key));
+    if (it == index.end()) return fallback;
+    int v = 0;
+    if (std::sscanf(lines[it->second].value.c_str(), "%d", &v) != 1) return fallback;
+    return std::clamp(v, min_v, max_v);
+}
+
+void IniFile::set(const std::string &section, const std::string &key, const std::string &value) {
+    std::string sec_lc = to_lower_ascii(section);
+    std::string key_lc = to_lower_ascii(key);
+    std::string full = sec_lc + "." + key_lc;
+    std::string trimmed = trim_ascii(value);
+    if (auto it = index.find(full); it != index.end()) {
+        lines[it->second].value = trimmed;
+        return;
+    }
+
+    // Find the end of the target section so we insert right after its last entry (before trailing blank lines).
+    size_t insert_at = lines.size();
+    bool found_section = false;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].kind == Line::Section) {
+            if (found_section) {
+                insert_at = i;
+                while (insert_at > 0 && lines[insert_at - 1].kind == Line::Raw &&
+                       trim_ascii(lines[insert_at - 1].raw).empty()) {
+                    --insert_at;
+                }
+                break;
+            }
+            if (lines[i].section == sec_lc) found_section = true;
+        }
+    }
+
+    if (!found_section) {
+        if (!lines.empty() && !(lines.back().kind == Line::Raw && trim_ascii(lines.back().raw).empty())) {
+            lines.push_back({Line::Raw, "", "", "", "", ""});
+        }
+        lines.push_back({Line::Section, "[" + section + "]", sec_lc, "", "", ""});
+        insert_at = lines.size();
+    }
+
+    lines.insert(lines.begin() + std::ptrdiff_t(insert_at),
+                 {Line::Entry, "", sec_lc, key, key_lc, trimmed});
+    // Rebuild index offsets after insertion.
+    index.clear();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].kind == Line::Entry) index[lines[i].section + "." + lines[i].key_lc] = i;
+    }
+}
+
+std::string auto_widescreen_for_aspect(float aspect_ratio) {
+    if (aspect_ratio <= 0.0f) return "16:9";
+    return aspect_ratio >= 1.5f ? "16:9" : "off";
+}
+
+bool auto_vsync_for_refresh(float refresh_hz) {
+    if (refresh_hz <= 0.0f) return true;
+    return (refresh_hz >= 55.0f && refresh_hz <= 65.0f) || (refresh_hz >= 115.0f && refresh_hz <= 125.0f);
+}
+
+int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang) {
+    std::string g = to_lower_ascii(trim_ascii(game_lang));
+    if (g.empty() || g == "auto") {
+        std::string u = to_lower_ascii(trim_ascii(ui_lang));
+        if (u.rfind("fr", 0) == 0) return 2;
+        if (u.rfind("de", 0) == 0) return 3;
+        if (u.rfind("it", 0) == 0) return 4;
+        if (u.rfind("es", 0) == 0) return 5;
+        return 1;
+    }
+    if (g == "en" || g == "english") return 1;
+    if (g == "fr" || g == "french") return 2;
+    if (g == "de" || g == "german") return 3;
+    if (g == "it" || g == "italian") return 4;
+    if (g == "es" || g == "spanish") return 5;
+    return 1;
+}
+
+std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::filesystem::path &explicit_config,
+                                              const std::filesystem::path &data_dir, bool ie_recomp_mode) {
+    if (!explicit_config.empty()) return explicit_config;
+    if (!ie_recomp_mode) return {};
+    if (const char *stem = ie_stem(program_id)) return data_dir / (std::string(stem) + ".ini");
+    return {};
+}
+
+std::string default_ie3_ini(const std::string &game_title) {
+    std::ostringstream s;
+    s << "; Settings of the " << (game_title.empty() ? "Inazuma Eleven 3" : game_title) << " port.\n"
+      << "; Created on the first run. Delete this file to go back to the defaults.\n"
+      << "\n"
+      << "[video]\n"
+      << "; Widescreen: auto, 16:9, 21:9 or off. auto enables 16:9 on widescreen monitors.\n"
+      << "widescreen = auto\n"
+      << "; Screen layout: hybrid (adaptive one-screen), stacked, side-by-side or single.\n"
+      << "layout = hybrid\n"
+      << "swap_screens = false\n"
+      << "pip = true\n"
+      << "smart_layout = true\n"
+      << "; Internal 3D resolution scale: 1 (native 3DS) to 4.\n"
+      << "resolution_3d = 2\n"
+      << "; 60 FPS frame interpolation on the GPU renderer.\n"
+      << "interpolate_3d = false\n"
+      << "fullscreen = true\n"
+      << "; Image scaling: nearest, linear or sharp.\n"
+      << "filter = nearest\n"
+      << "; Graphics API: auto, vulkan, d3d12, d3d11 or opengl.\n"
+      << "api = auto\n"
+      << "; VSync: auto, on or off.\n"
+      << "vsync = auto\n"
+      << "; Top screen 2D HUD size and widescreen camera zoom (percent).\n"
+      << "hud_size = 80\n"
+      << "camera_zoom = 90\n"
+      << "\n"
+      << "[audio]\n"
+      << "volume = 35\n"
+      << "mute = false\n"
+      << "mute_unfocused = false\n"
+      << "mono = false\n"
+      << "latency = 1\n"
+      << "\n"
+      << "[game]\n"
+      << "; Console language for European releases: auto, en, fr, de, it or es.\n"
+      << "language = auto\n"
+      << "\n"
+      << "[ui]\n"
+      << "; Language of the pause menu: en, fr, it or ja.\n"
+      << "language = en\n"
+      << "achievement_popups = true\n"
+      << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
+      << "button_icons = auto\n"
+      << "\n"
+      << "[keyboard]\n"
+      << "by_position = true\n";
+    for (const DefaultBinding &b : kDefaultBindings) {
+        s << b.name << (b.keyboard[0] ? std::string(" = ") + b.keyboard : " =") << "\n";
+    }
+    s << "\n[gamepad]\n";
+    for (const DefaultBinding &b : kDefaultBindings) {
+        s << b.name << (b.gamepad[0] ? std::string(" = ") + b.gamepad : " =") << "\n";
+    }
+    return s.str();
+}
+
+IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz) {
+    IeConfigValues v;
+
+    v.fullscreen = ini.get_bool("video", "fullscreen", true);
+
+    std::string vs = to_lower_ascii(ini.get("video", "vsync", "auto"));
+    if (vs == "on" || vs == "true" || vs == "1") {
+        v.vsync_mode = "on";
+        v.effective_vsync = true;
+    } else if (vs == "off" || vs == "false" || vs == "0") {
+        v.vsync_mode = "off";
+        v.effective_vsync = false;
+    } else {
+        v.vsync_mode = "auto";
+        v.effective_vsync = auto_vsync_for_refresh(display_refresh_hz);
+    }
+
+    std::string ws = to_lower_ascii(ini.get("video", "widescreen", "auto"));
+    if (ws == "16:9" || ws == "21:9") {
+        v.widescreen_mode = ws;
+        v.effective_widescreen = true;
+    } else if (ws == "off" || ws == "false" || ws == "0") {
+        v.widescreen_mode = "off";
+        v.effective_widescreen = false;
+    } else {
+        v.widescreen_mode = "auto";
+        v.effective_widescreen = auto_widescreen_for_aspect(display_aspect) != "off";
+    }
+
+    std::string lay = to_lower_ascii(ini.get("video", "layout", "hybrid"));
+    if (lay == "stacked" || lay == "side-by-side" || lay == "single" || lay == "hybrid") {
+        v.layout = lay;
+    } else {
+        v.layout = "hybrid";
+    }
+
+    v.swap_screens = ini.get_bool("video", "swap_screens", false);
+    v.pip = ini.get_bool("video", "pip", true);
+    v.smart_layout = ini.get_bool("video", "smart_layout", true);
+
+    std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "2"));
+    if (res == "auto") {
+        v.resolution_3d = 2;
+    } else {
+        v.resolution_3d = ini.get_int("video", "resolution_3d", 1, 4, 2);
+    }
+
+    std::string flt = to_lower_ascii(ini.get("video", "filter", "nearest"));
+    if (flt == "nearest" || flt == "linear" || flt == "sharp" || flt == "lcd") {
+        v.filter = flt;
+    } else {
+        v.filter = "nearest";
+    }
+
+    v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
+
+    std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
+    if (api == "auto" || api == "vulkan" || api == "d3d12" || api == "d3d11" || api == "opengl") {
+        v.api = api;
+    } else {
+        v.api = "auto";
+    }
+    v.gpu_renderer = (v.api != "opengl" && v.api != "d3d11");
+
+    v.hud_size = ini.get_int("video", "hud_size", 50, 120, 80);
+    v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 90);
+
+    v.volume = ini.get_int("audio", "volume", 0, 100, 35);
+    v.mute = ini.get_bool("audio", "mute", false);
+    v.mute_unfocused = ini.get_bool("audio", "mute_unfocused", false);
+    v.mono = ini.get_bool("audio", "mono", false);
+    v.audio_latency = ini.get_int("audio", "latency", 0, 2, 1);
+
+    std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
+    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja") v.ui_language = ul;
+    else v.ui_language = "en";
+
+    std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
+    if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
+    else v.game_language = "auto";
+    v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
+
+    std::string icons = to_lower_ascii(ini.get("ui", "button_icons", "auto"));
+    if (icons == "auto" || icons == "xbox" || icons == "playstation" || icons == "nintendo" || icons == "keyboard")
+        v.button_icons = icons;
+    else
+        v.button_icons = "auto";
+
+    v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
+    v.keys_by_position = ini.get_bool("keyboard", "by_position", true);
+
+    for (const DefaultBinding &b : kDefaultBindings) {
+        std::string kb = ini.has("keyboard", b.name) ? ini.get("keyboard", b.name) : std::string(b.keyboard);
+        std::string gp = ini.has("gamepad", b.name) ? ini.get("gamepad", b.name) : std::string(b.gamepad);
+        v.keyboard[b.name] = parse_binding_list(kb);
+        v.gamepad[b.name] = parse_binding_list(gp);
+    }
+    return v;
+}
+
+void store_ie_values(IniFile &ini, const IeConfigValues &v) {
+    ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
+    ini.set("video", "vsync", v.vsync_mode);
+    ini.set("video", "widescreen", v.widescreen_mode);
+    ini.set("video", "layout", v.layout);
+    ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
+    ini.set("video", "pip", v.pip ? "true" : "false");
+    ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
+    ini.set("video", "resolution_3d", std::to_string(std::clamp(v.resolution_3d, 1, 4)));
+    ini.set("video", "filter", v.filter);
+    ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
+    ini.set("video", "api", v.api);
+    ini.set("video", "hud_size", std::to_string(std::clamp(v.hud_size, 50, 120)));
+    ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
+
+    ini.set("audio", "volume", std::to_string(std::clamp(v.volume, 0, 100)));
+    ini.set("audio", "mute", v.mute ? "true" : "false");
+    ini.set("audio", "mute_unfocused", v.mute_unfocused ? "true" : "false");
+    ini.set("audio", "mono", v.mono ? "true" : "false");
+    ini.set("audio", "latency", std::to_string(std::clamp(v.audio_latency, 0, 2)));
+
+    ini.set("game", "language", v.game_language);
+
+    ini.set("ui", "language", v.ui_language);
+    ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");
+    ini.set("ui", "button_icons", v.button_icons);
+
+    ini.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
+    for (const DefaultBinding &b : kDefaultBindings) {
+        if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())
+            ini.set("keyboard", b.name, join_binding_list(it->second));
+        if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
+            ini.set("gamepad", b.name, join_binding_list(it->second));
+    }
+}
+
+} // namespace frontend

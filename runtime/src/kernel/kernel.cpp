@@ -40,9 +40,19 @@ Thread *pick_next() {
 // set while a ready thread outranks the running one (see recomp_preempt)
 volatile uint32_t preempt_pending = 0;
 
+uint64_t raw_ns() {
+    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_time);
+    return ns.count() > 0 ? uint64_t(ns.count()) : 0;
+}
+
+void wait_if_paused(std::unique_lock<std::mutex> &lk) {
+    if (!k().paused.load(std::memory_order_acquire)) return;
+    k().pause_cv.wait(lk, [] { return !k().paused.load(std::memory_order_acquire); });
+}
+
 void switch_to(Thread *next) {
     k().current = next;
-    preempt_pending = 0; // the best ready thread runs now
+    preempt_pending = k().paused.load(std::memory_order_relaxed) ? 1 : 0; // the best ready thread runs now
     if (next) {
         next->state = ThreadState::Running;
         next->cv.notify_one();
@@ -53,6 +63,7 @@ void switch_to(Thread *next) {
 
 void wait_until_current(Thread *t, std::unique_lock<std::mutex> &lk) {
     t->cv.wait(lk, [t] { return k().current == t; });
+    wait_if_paused(lk);
 }
 
 // moves t to the back of the thread list so equal-priority threads take turns
@@ -70,6 +81,10 @@ void note_next_due() {
 void timer_loop() {
     std::unique_lock lk(k().lock);
     for (;;) {
+        if (k().paused.load(std::memory_order_acquire)) {
+            k().pause_cv.wait(lk, [] { return !k().paused.load(std::memory_order_acquire); });
+            continue;
+        }
         auto &timers = k().timers;
         if (timers.empty()) {
             k().timer_cv.wait(lk);
@@ -117,6 +132,30 @@ Kernel &k() {
     return kernel;
 }
 
+void set_paused(bool paused) {
+    std::lock_guard lk(k().lock);
+    bool was = k().paused.load(std::memory_order_relaxed);
+    if (paused == was) return;
+    if (paused) {
+        uint64_t raw = raw_ns();
+        uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
+        k().pause_started_ns = raw;
+        k().frozen_ns.store(raw > off ? raw - off : 0, std::memory_order_release);
+        k().paused.store(true, std::memory_order_release);
+        preempt_pending = 1;
+        k().timer_cv.notify_all();
+    } else {
+        uint64_t raw = raw_ns();
+        if (raw > k().pause_started_ns)
+            k().paused_offset_ns.fetch_add(raw - k().pause_started_ns, std::memory_order_release);
+        k().paused.store(false, std::memory_order_release);
+        k().pause_cv.notify_all();
+        k().timer_cv.notify_all();
+    }
+}
+
+bool is_paused() { return k().paused.load(std::memory_order_acquire); }
+
 void run_due_timers() {
     auto &timers = k().timers;
     while (!timers.empty() && timers.begin()->first <= ticks()) {
@@ -138,8 +177,11 @@ bool fixed_clock() {
 
 uint64_t ticks() {
     if (fixed_clock()) return k().virtual_ticks.load();
-    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start_time);
-    return ns_to_ticks(uint64_t(ns.count()));
+    if (k().paused.load(std::memory_order_acquire))
+        return ns_to_ticks(k().frozen_ns.load(std::memory_order_acquire));
+    uint64_t raw = raw_ns();
+    uint64_t off = k().paused_offset_ns.load(std::memory_order_acquire);
+    return ns_to_ticks(raw > off ? raw - off : 0);
 }
 
 // ---- wait objects ----
@@ -254,15 +296,20 @@ void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
 }
 
 void maybe_preempt(std::unique_lock<std::mutex> &lk) {
+    wait_if_paused(lk);
     Thread *cur = k().current;
     Thread *best = pick_next();
-    if (!cur || !best || best->priority >= cur->priority) return;
+    if (!cur || !best || best->priority >= cur->priority) {
+        if (!k().paused.load(std::memory_order_relaxed)) preempt_pending = 0;
+        return;
+    }
     cur->state = ThreadState::Ready;
     switch_to(best);
     wait_until_current(cur, lk);
 }
 
 void yield(std::unique_lock<std::mutex> &lk) {
+    wait_if_paused(lk);
     Thread *cur = k().current;
     cur->state = ThreadState::Ready;
     rotate_to_back(cur);
@@ -456,7 +503,9 @@ void recomp_preempt(Ctx *) {
     if (kernel::fixed_clock()) {
         auto &k = kernel::k();
         uint64_t now = k.virtual_ticks.fetch_add(kernel::LOOP_COST, std::memory_order_relaxed) + kernel::LOOP_COST;
-        if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::preempt_pending) return;
+        if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::preempt_pending &&
+            !k.paused.load(std::memory_order_relaxed))
+            return;
         std::unique_lock lk(k.lock);
         kernel::run_due_timers();
         kernel::maybe_preempt(lk);

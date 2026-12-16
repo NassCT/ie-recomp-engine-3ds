@@ -1,9 +1,13 @@
 #pragma once
-// User settings (settings.ini in the user data folder), edited in the launcher and by the
-// in-game hotkeys.
+// User settings (settings.ini in the user data folder, or IE Recomp's <stem>.ini when launched
+// through the IE Recomp launcher / --config / NTR_CONFIG).
+#include "ie_config.h"
+
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace frontend {
 
@@ -18,8 +22,30 @@ struct ControlInfo {
 };
 extern const ControlInfo CONTROLS[CONTROL_COUNT];
 
+// IE Recomp INI key names matching Control indices ("A", "B", ..., "CIRCLE_RIGHT")
+extern const char *const CONTROL_IE_KEYS[CONTROL_COUNT];
+
+enum Shortcut : int {
+    SC_MENU = 0,
+    SC_FULLSCREEN,
+    SC_SCREENSHOT,
+    SC_SWAP_SCREENS,
+    SHORTCUT_COUNT
+};
+extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
+
 // controller binding codes: SDL_GamepadButton values, or these
-constexpr int PAD_NONE = -1, PAD_LEFT_TRIGGER = 100, PAD_RIGHT_TRIGGER = 101;
+constexpr int PAD_NONE = -1;
+constexpr int PAD_LEFT_TRIGGER = 100;
+constexpr int PAD_RIGHT_TRIGGER = 101;
+constexpr int PAD_LEFTX_NEG = 102;
+constexpr int PAD_LEFTX_POS = 103;
+constexpr int PAD_LEFTY_NEG = 104;
+constexpr int PAD_LEFTY_POS = 105;
+constexpr int PAD_RIGHTX_NEG = 106;
+constexpr int PAD_RIGHTX_POS = 107;
+constexpr int PAD_RIGHTY_NEG = 108;
+constexpr int PAD_RIGHTY_POS = 109;
 
 enum Filter : int { FILTER_SHARP = 0, FILTER_SMOOTH = 1, FILTER_NEAREST = 2 };
 
@@ -50,6 +76,19 @@ struct Settings {
     // one-screen layouts chosen with F5: "<game>.<kind of scene>" -> layout (see sdl.cpp)
     std::map<std::string, std::string> layouts;
 
+    // IE Recomp display / UI / language mode choices
+    std::string widescreen_mode = "auto"; // auto, 16:9, 21:9, off
+    std::string vsync_mode = "auto";      // auto, on, off
+    std::string screen_layout = "hybrid"; // hybrid, stacked, side-by-side, single
+    std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
+    std::string video_api = "auto";       // auto, vulkan, d3d12, d3d11, opengl
+    bool mute = false;
+    std::string ui_language = "en";       // en, fr, it, ja
+    std::string game_language = "auto";   // auto, en, fr, de, it, es
+    std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
+    bool achievement_popups = true;
+    bool keys_by_position = true;
+
     // audio
     int volume = 100;            // percent
     std::string audio_device;    // a playback device by name; empty: the system's default
@@ -69,18 +108,37 @@ struct Settings {
     // 3 German, 4 Italian, 5 Spanish), which the game is shown in
     int language = 1;
 
-    int keys[CONTROL_COUNT]; // SDL_Scancode
-    int pad[CONTROL_COUNT];  // controller binding codes
+    int keys[CONTROL_COUNT]; // primary SDL_Scancode (kept synced with key_list[i])
+    int pad[CONTROL_COUNT];  // primary controller binding code (kept synced with pad_list[i])
+    std::vector<int> key_list[CONTROL_COUNT];
+    std::vector<int> pad_list[CONTROL_COUNT];
+    std::vector<int> shortcut_keys[SHORTCUT_COUNT];
+    std::vector<int> shortcut_pad[SHORTCUT_COUNT];
+
+    // IE Recomp INI file state (active when launched with --config / NTR_CONFIG or in IE Recomp mode)
+    bool ie_ini_active = false;
+    std::filesystem::path ie_ini_path;
+    mutable IniFile ie_ini;
 
     Settings() { reset_controls(); }
     void reset_controls();
+    void reset_ie_controls();
+    void sync_primary_bindings();
+    void sync_effective_display(float display_aspect, float display_refresh_hz);
     void load();
+    void load_ie_config(const std::filesystem::path &path, const std::string &game_title,
+                        float display_aspect, float display_refresh_hz);
     void save() const;
 };
 Settings &settings();
 
-// display names for bindings
+// display names and INI encoding helpers for bindings
 std::string key_name(int scancode);
+std::string key_display_name(int scancode);
 std::string pad_name(int code);
+std::string pad_code_to_ie_name(int code);
+int pad_code_from_ie_name(const std::string &name);
+int scancode_from_ie_name(const std::string &name, bool by_position);
+std::string scancode_to_ie_name(int scancode);
 
 } // namespace frontend

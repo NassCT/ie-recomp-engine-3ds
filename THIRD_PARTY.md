@@ -72,3 +72,8 @@ SOFTWARE.
 ## Dear ImGui (MIT)
 
 Vendored in `runtime/third_party/imgui`, with its own [licence](runtime/third_party/imgui/LICENSE.txt).
+
+## Interface fonts (SIL OFL 1.1)
+
+The in-game pause menu embeds Kanit, Barlow Semi Condensed, and a subset of Noto Sans JP in `runtime/src/frontend/ui/fonts_embedded.h`, under the SIL Open Font License 1.1 (`runtime/src/frontend/ui/fonts/OFL-*.txt`).
+

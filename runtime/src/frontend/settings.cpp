@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "frontend.h"
+#include "log.h"
 #include "platform.h"
 
 #include <SDL3/SDL.h>
@@ -34,6 +35,23 @@ const ControlInfo CONTROLS[CONTROL_COUNT] = {
     {"circle_right", "Circle Pad Right", 0},
 };
 
+const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
+    "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "START", "SELECT",
+    "UP", "DOWN", "LEFT", "RIGHT",
+    "CIRCLE_UP", "CIRCLE_DOWN", "CIRCLE_LEFT", "CIRCLE_RIGHT",
+};
+
+const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
+    "menu", "fullscreen", "screenshot", "swap_screens",
+};
+
+void Settings::sync_primary_bindings() {
+    for (int i = 0; i < CONTROL_COUNT; i++) {
+        keys[i] = key_list[i].empty() ? SDL_SCANCODE_UNKNOWN : key_list[i][0];
+        pad[i] = pad_list[i].empty() ? PAD_NONE : pad_list[i][0];
+    }
+}
+
 void Settings::reset_controls() {
     static constexpr int KEYS[CONTROL_COUNT] = {
         SDL_SCANCODE_K,      SDL_SCANCODE_J,         SDL_SCANCODE_I,    SDL_SCANCODE_U,    SDL_SCANCODE_Q,
@@ -50,7 +68,89 @@ void Settings::reset_controls() {
         SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_NONE,
         PAD_NONE,                     PAD_NONE,                     PAD_NONE,
     };
-    for (int i = 0; i < CONTROL_COUNT; i++) keys[i] = KEYS[i], pad[i] = PAD[i];
+    for (int i = 0; i < CONTROL_COUNT; i++) {
+        keys[i] = KEYS[i];
+        pad[i] = PAD[i];
+        key_list[i].clear();
+        if (KEYS[i] != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(KEYS[i]);
+        pad_list[i].clear();
+        if (PAD[i] != PAD_NONE) pad_list[i].push_back(PAD[i]);
+    }
+    shortcut_keys[SC_MENU] = {SDL_SCANCODE_ESCAPE};
+    shortcut_keys[SC_FULLSCREEN] = {SDL_SCANCODE_F11};
+    shortcut_keys[SC_SCREENSHOT] = {SDL_SCANCODE_F12};
+    shortcut_keys[SC_SWAP_SCREENS] = {SDL_SCANCODE_F4};
+    shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
+    shortcut_pad[SC_FULLSCREEN] = {};
+    shortcut_pad[SC_SCREENSHOT] = {};
+    shortcut_pad[SC_SWAP_SCREENS] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+}
+
+void Settings::reset_ie_controls() {
+    IniFile defaults;
+    defaults.parse(default_ie3_ini("Inazuma Eleven 3"));
+    IeConfigValues v = load_ie_values(defaults, 16.0f / 9.0f, 60.0f);
+    keys_by_position = true;
+    for (int i = 0; i < CONTROL_COUNT; i++) {
+        key_list[i].clear();
+        for (const std::string &name : v.keyboard[CONTROL_IE_KEYS[i]]) {
+            int sc = scancode_from_ie_name(name, true);
+            if (sc != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(sc);
+        }
+        pad_list[i].clear();
+        for (const std::string &name : v.gamepad[CONTROL_IE_KEYS[i]]) {
+            int code = pad_code_from_ie_name(name);
+            if (code != PAD_NONE) pad_list[i].push_back(code);
+        }
+    }
+    for (int i = 0; i < SHORTCUT_COUNT; i++) {
+        shortcut_keys[i].clear();
+        for (const std::string &name : v.keyboard[SHORTCUT_IE_KEYS[i]]) {
+            int sc = scancode_from_ie_name(name, true);
+            if (sc != SDL_SCANCODE_UNKNOWN) shortcut_keys[i].push_back(sc);
+        }
+        shortcut_pad[i].clear();
+        for (const std::string &name : v.gamepad[SHORTCUT_IE_KEYS[i]]) {
+            int code = pad_code_from_ie_name(name);
+            if (code != PAD_NONE) shortcut_pad[i].push_back(code);
+        }
+    }
+    sync_primary_bindings();
+}
+
+void Settings::sync_effective_display(float display_aspect, float display_refresh_hz) {
+    if (widescreen_mode == "16:9" || widescreen_mode == "21:9") {
+        widescreen = true;
+    } else if (widescreen_mode == "off") {
+        widescreen = false;
+    } else {
+        widescreen = auto_widescreen_for_aspect(display_aspect) != "off";
+    }
+
+    if (vsync_mode == "on") {
+        vsync = true;
+    } else if (vsync_mode == "off") {
+        vsync = false;
+    } else {
+        vsync = auto_vsync_for_refresh(display_refresh_hz);
+    }
+
+    if (screen_layout == "hybrid") {
+        single_screen = true;
+        smart_layout = true;
+    } else if (screen_layout == "single") {
+        single_screen = true;
+        smart_layout = false;
+    } else {
+        single_screen = false;
+        smart_layout = false;
+    }
+
+    if (filter_mode == "nearest") filter = FILTER_NEAREST;
+    else if (filter_mode == "linear") filter = FILTER_SMOOTH;
+    else filter = FILTER_SHARP;
+
+    language = ie_language_to_ctr(game_language, ui_language);
 }
 
 std::string key_name(int scancode) {
@@ -59,14 +159,55 @@ std::string key_name(int scancode) {
     return n && *n ? n : "?";
 }
 
+std::string key_display_name(int scancode) {
+    if (scancode == SDL_SCANCODE_UNKNOWN) return "-";
+    SDL_Keycode kc = SDL_GetKeyFromScancode(SDL_Scancode(scancode), SDL_KMOD_NONE, false);
+    if (kc != SDLK_UNKNOWN) {
+        const char *kn = SDL_GetKeyName(kc);
+        if (kn && *kn) return kn;
+    }
+    return key_name(scancode);
+}
+
+std::string scancode_to_ie_name(int scancode) {
+    if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT) return "";
+    const char *n = SDL_GetScancodeName(SDL_Scancode(scancode));
+    return n ? n : "";
+}
+
+int scancode_from_ie_name(const std::string &name, bool by_position) {
+    std::string trimmed = trim_ascii(name);
+    if (trimmed.empty()) return SDL_SCANCODE_UNKNOWN;
+    if (by_position) {
+        SDL_Scancode sc = SDL_GetScancodeFromName(trimmed.c_str());
+        if (sc != SDL_SCANCODE_UNKNOWN) return int(sc);
+    }
+    SDL_Keycode kc = SDL_GetKeyFromName(trimmed.c_str());
+    if (kc != SDLK_UNKNOWN) {
+        SDL_Scancode sc = SDL_GetScancodeFromKey(kc, nullptr);
+        if (sc != SDL_SCANCODE_UNKNOWN) return int(sc);
+    }
+    SDL_Scancode sc = SDL_GetScancodeFromName(trimmed.c_str());
+    return int(sc);
+}
+
 std::string pad_name(int code) {
     if (code == PAD_NONE) return "-";
     if (code == PAD_LEFT_TRIGGER) return "Left Trigger";
     if (code == PAD_RIGHT_TRIGGER) return "Right Trigger";
+    if (code == PAD_LEFTX_NEG) return "Left Stick Left";
+    if (code == PAD_LEFTX_POS) return "Left Stick Right";
+    if (code == PAD_LEFTY_NEG) return "Left Stick Up";
+    if (code == PAD_LEFTY_POS) return "Left Stick Down";
+    if (code == PAD_RIGHTX_NEG) return "Right Stick Left";
+    if (code == PAD_RIGHTX_POS) return "Right Stick Right";
+    if (code == PAD_RIGHTY_NEG) return "Right Stick Up";
+    if (code == PAD_RIGHTY_POS) return "Right Stick Down";
     static const std::map<int, const char *> names = {
         {SDL_GAMEPAD_BUTTON_SOUTH, "South (B/Cross)"}, {SDL_GAMEPAD_BUTTON_EAST, "East (A/Circle)"},
         {SDL_GAMEPAD_BUTTON_WEST, "West (Y/Square)"},  {SDL_GAMEPAD_BUTTON_NORTH, "North (X/Triangle)"},
         {SDL_GAMEPAD_BUTTON_BACK, "Back/Select"},      {SDL_GAMEPAD_BUTTON_START, "Start"},
+        {SDL_GAMEPAD_BUTTON_GUIDE, "Guide/Home"},
         {SDL_GAMEPAD_BUTTON_LEFT_STICK, "Left Stick"}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, "Right Stick"},
         {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "Left Bumper"}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "Right Bumper"},
         {SDL_GAMEPAD_BUTTON_DPAD_UP, "D-Pad Up"},      {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "D-Pad Down"},
@@ -76,6 +217,73 @@ std::string pad_name(int code) {
     if (it != names.end()) return it->second;
     const char *n = SDL_GetGamepadStringForButton(SDL_GamepadButton(code));
     return n ? n : "?";
+}
+
+std::string pad_code_to_ie_name(int code) {
+    if (code == PAD_NONE) return "";
+    if (code == PAD_LEFT_TRIGGER) return "lefttrigger";
+    if (code == PAD_RIGHT_TRIGGER) return "righttrigger";
+    if (code == PAD_LEFTX_NEG) return "leftx-";
+    if (code == PAD_LEFTX_POS) return "leftx+";
+    if (code == PAD_LEFTY_NEG) return "lefty-";
+    if (code == PAD_LEFTY_POS) return "lefty+";
+    if (code == PAD_RIGHTX_NEG) return "rightx-";
+    if (code == PAD_RIGHTX_POS) return "rightx+";
+    if (code == PAD_RIGHTY_NEG) return "righty-";
+    if (code == PAD_RIGHTY_POS) return "righty+";
+    switch (code) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return "south";
+    case SDL_GAMEPAD_BUTTON_EAST: return "east";
+    case SDL_GAMEPAD_BUTTON_WEST: return "west";
+    case SDL_GAMEPAD_BUTTON_NORTH: return "north";
+    case SDL_GAMEPAD_BUTTON_BACK: return "back";
+    case SDL_GAMEPAD_BUTTON_GUIDE: return "guide";
+    case SDL_GAMEPAD_BUTTON_START: return "start";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "leftstick";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "rightstick";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "leftshoulder";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "rightshoulder";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "dpup";
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "dpdown";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "dpleft";
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "dpright";
+    default: {
+        const char *n = SDL_GetGamepadStringForButton(SDL_GamepadButton(code));
+        return n ? n : "";
+    }
+    }
+}
+
+int pad_code_from_ie_name(const std::string &name) {
+    std::string s = to_lower_ascii(trim_ascii(name));
+    if (s.empty()) return PAD_NONE;
+    if (s == "lefttrigger" || s == "lefttrigger+") return PAD_LEFT_TRIGGER;
+    if (s == "righttrigger" || s == "righttrigger+") return PAD_RIGHT_TRIGGER;
+    if (s == "leftx-") return PAD_LEFTX_NEG;
+    if (s == "leftx+") return PAD_LEFTX_POS;
+    if (s == "lefty-") return PAD_LEFTY_NEG;
+    if (s == "lefty+") return PAD_LEFTY_POS;
+    if (s == "rightx-") return PAD_RIGHTX_NEG;
+    if (s == "rightx+") return PAD_RIGHTX_POS;
+    if (s == "righty-") return PAD_RIGHTY_NEG;
+    if (s == "righty+") return PAD_RIGHTY_POS;
+    if (s == "south" || s == "a") return SDL_GAMEPAD_BUTTON_SOUTH;
+    if (s == "east" || s == "b") return SDL_GAMEPAD_BUTTON_EAST;
+    if (s == "west" || s == "x") return SDL_GAMEPAD_BUTTON_WEST;
+    if (s == "north" || s == "y") return SDL_GAMEPAD_BUTTON_NORTH;
+    if (s == "back") return SDL_GAMEPAD_BUTTON_BACK;
+    if (s == "guide") return SDL_GAMEPAD_BUTTON_GUIDE;
+    if (s == "start") return SDL_GAMEPAD_BUTTON_START;
+    if (s == "leftstick") return SDL_GAMEPAD_BUTTON_LEFT_STICK;
+    if (s == "rightstick") return SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+    if (s == "leftshoulder") return SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+    if (s == "rightshoulder") return SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    if (s == "dpup") return SDL_GAMEPAD_BUTTON_DPAD_UP;
+    if (s == "dpdown") return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+    if (s == "dpleft") return SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+    if (s == "dpright") return SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+    SDL_GamepadButton b = SDL_GetGamepadButtonFromString(s.c_str());
+    return b == SDL_GAMEPAD_BUTTON_INVALID ? PAD_NONE : int(b);
 }
 
 namespace {
@@ -147,13 +355,162 @@ void Settings::load() {
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
         else
             for (int i = 0; i < CONTROL_COUNT; i++) {
-                if (k == std::string("key_") + CONTROLS[i].id) keys[i] = SDL_GetScancodeFromName(v.c_str());
-                if (k == std::string("pad_") + CONTROLS[i].id) pad[i] = pad_from_id(v);
+                if (k == std::string("key_") + CONTROLS[i].id) {
+                    keys[i] = SDL_GetScancodeFromName(v.c_str());
+                    key_list[i].clear();
+                    if (keys[i] != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(keys[i]);
+                }
+                if (k == std::string("pad_") + CONTROLS[i].id) {
+                    pad[i] = pad_from_id(v);
+                    pad_list[i].clear();
+                    if (pad[i] != PAD_NONE) pad_list[i].push_back(pad[i]);
+                }
             }
     }
 }
 
+void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
+                              float display_aspect, float display_refresh_hz) {
+    ie_ini_path = path;
+    ie_ini_active = true;
+    bool loaded = ie_ini.load(path);
+    if (!loaded) {
+        ie_ini.parse(default_ie3_ini(game_title));
+        ie_ini.save(path);
+        LOG("config: wrote default settings to %s", path.string().c_str());
+    } else {
+        LOG("config: loaded settings from %s", path.string().c_str());
+    }
+
+    IeConfigValues v = load_ie_values(ie_ini, display_aspect, display_refresh_hz);
+    fullscreen = v.fullscreen;
+    vsync_mode = v.vsync_mode;
+    vsync = v.effective_vsync;
+    widescreen_mode = v.widescreen_mode;
+    widescreen = v.effective_widescreen;
+    screen_layout = v.layout;
+    swap_screens = v.swap_screens;
+    picture_in_picture = v.pip;
+    smart_layout = v.smart_layout;
+    resolution = v.resolution_3d;
+    filter_mode = v.filter;
+    frame_interpolation = v.interpolate_3d;
+    video_api = v.api;
+    gpu_renderer = v.gpu_renderer;
+    hud_size = v.hud_size;
+    camera_zoom = v.camera_zoom;
+
+    volume = v.volume;
+    mute = v.mute;
+    mute_in_background = v.mute_unfocused;
+    mono = v.mono;
+    audio_latency = v.audio_latency;
+
+    ui_language = v.ui_language;
+    game_language = v.game_language;
+    language = v.ctr_language;
+    button_icons = v.button_icons;
+    achievement_popups = v.achievement_popups;
+    keys_by_position = v.keys_by_position;
+
+    sync_effective_display(display_aspect, display_refresh_hz);
+
+    for (int i = 0; i < CONTROL_COUNT; i++) {
+        key_list[i].clear();
+        for (const std::string &name : v.keyboard[CONTROL_IE_KEYS[i]]) {
+            int sc = scancode_from_ie_name(name, keys_by_position);
+            if (sc != SDL_SCANCODE_UNKNOWN) key_list[i].push_back(sc);
+        }
+        pad_list[i].clear();
+        for (const std::string &name : v.gamepad[CONTROL_IE_KEYS[i]]) {
+            int code = pad_code_from_ie_name(name);
+            if (code != PAD_NONE) pad_list[i].push_back(code);
+        }
+    }
+    for (int i = 0; i < SHORTCUT_COUNT; i++) {
+        shortcut_keys[i].clear();
+        for (const std::string &name : v.keyboard[SHORTCUT_IE_KEYS[i]]) {
+            int sc = scancode_from_ie_name(name, keys_by_position);
+            if (sc != SDL_SCANCODE_UNKNOWN) shortcut_keys[i].push_back(sc);
+        }
+        shortcut_pad[i].clear();
+        for (const std::string &name : v.gamepad[SHORTCUT_IE_KEYS[i]]) {
+            int code = pad_code_from_ie_name(name);
+            if (code != PAD_NONE) shortcut_pad[i].push_back(code);
+        }
+    }
+    sync_primary_bindings();
+}
+
 void Settings::save() const {
+    if (ie_ini_active && !ie_ini_path.empty()) {
+        IeConfigValues v;
+        v.fullscreen = fullscreen;
+        v.vsync_mode = vsync_mode;
+        v.effective_vsync = vsync;
+        v.widescreen_mode = widescreen_mode;
+        v.effective_widescreen = widescreen;
+        v.layout = screen_layout;
+        v.swap_screens = swap_screens;
+        v.pip = picture_in_picture;
+        v.smart_layout = smart_layout;
+        v.resolution_3d = resolution;
+        v.filter = filter_mode;
+        v.interpolate_3d = frame_interpolation;
+        v.api = video_api;
+        v.gpu_renderer = gpu_renderer;
+        v.hud_size = hud_size;
+        v.camera_zoom = camera_zoom;
+
+        v.volume = volume;
+        v.mute = mute;
+        v.mute_unfocused = mute_in_background;
+        v.mono = mono;
+        v.audio_latency = audio_latency;
+
+        v.game_language = game_language;
+        v.ctr_language = language;
+        v.ui_language = ui_language;
+        v.button_icons = button_icons;
+        v.achievement_popups = achievement_popups;
+        v.keys_by_position = true;
+
+        for (int i = 0; i < CONTROL_COUNT; i++) {
+            std::vector<std::string> kb;
+            for (int sc : key_list[i]) {
+                std::string n = scancode_to_ie_name(sc);
+                if (!n.empty()) kb.push_back(std::move(n));
+            }
+            v.keyboard[CONTROL_IE_KEYS[i]] = std::move(kb);
+
+            std::vector<std::string> gp;
+            for (int code : pad_list[i]) {
+                std::string n = pad_code_to_ie_name(code);
+                if (!n.empty()) gp.push_back(std::move(n));
+            }
+            v.gamepad[CONTROL_IE_KEYS[i]] = std::move(gp);
+        }
+        for (int i = 0; i < SHORTCUT_COUNT; i++) {
+            std::vector<std::string> kb;
+            for (int sc : shortcut_keys[i]) {
+                std::string n = scancode_to_ie_name(sc);
+                if (!n.empty()) kb.push_back(std::move(n));
+            }
+            v.keyboard[SHORTCUT_IE_KEYS[i]] = std::move(kb);
+
+            std::vector<std::string> gp;
+            for (int code : shortcut_pad[i]) {
+                std::string n = pad_code_to_ie_name(code);
+                if (!n.empty()) gp.push_back(std::move(n));
+            }
+            v.gamepad[SHORTCUT_IE_KEYS[i]] = std::move(gp);
+        }
+
+        store_ie_values(ie_ini, v);
+        ie_ini.save(ie_ini_path);
+        return;
+    }
+
     std::ofstream f(file());
     f << "game_path=" << game_path << "\n"
       << "dump_folder=" << dump_folder << "\n";

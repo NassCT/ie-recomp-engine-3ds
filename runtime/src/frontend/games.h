@@ -120,4 +120,24 @@ inline const GameInfo *find_game(const char *id) {
     return nullptr;
 }
 
+// File stem used by the IE Recomp launcher (ie3ogre.ini, ie3bomb.ini, ie3spark.ini, saves/<stem>/).
+// Returns nullptr for non-IE3 dumps.
+inline const char *ie_stem(uint64_t program_id) {
+    switch (program_id) {
+    case 0x00040000000F7F00ull: return "ie3ogre";
+    case 0x00040000000F7B00ull: return "ie3bomb";
+    case 0x00040000000F7D00ull: return "ie3spark";
+    default: return nullptr;
+    }
+}
+
+// Window title for a recognized dump.
+inline std::string window_title(const KnownDump *d) {
+    if (!d) return "Inazuma Eleven 3";
+    const GameInfo *g = find_game(d->game);
+    std::string base = g ? g->title : d->game;
+    if (d->version && *d->version) return base + " - " + d->version;
+    return base;
+}
+
 } // namespace frontend

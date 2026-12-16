@@ -1,5 +1,6 @@
 #include "platform.h"
 
+#include "frontend/games.h"
 #include "log.h"
 
 #include <cstdio>
@@ -16,21 +17,61 @@
 #endif
 
 namespace platform {
+namespace {
+
+const char *non_empty_env(const char *name) {
+    const char *v = std::getenv(name);
+    return v && *v ? v : nullptr;
+}
+
+std::filesystem::path g_data_override;
+std::filesystem::path g_shots_override;
+std::filesystem::path g_config_override;
+std::filesystem::path g_module_override;
+
+} // namespace
+
+void set_data_dir(const std::filesystem::path &dir) { g_data_override = dir; }
+void set_shots_dir(const std::filesystem::path &dir) { g_shots_override = dir; }
+void set_config_path(const std::filesystem::path &path) { g_config_override = path; }
+void set_module_dir(const std::filesystem::path &dir) { g_module_override = dir; }
+
+bool ie_recomp_mode() {
+    return !g_data_override.empty() || !g_config_override.empty() || non_empty_env("NTR_DATA_DIR") != nullptr ||
+           non_empty_env("NTR_CONFIG") != nullptr;
+}
+
+std::filesystem::path config_path() {
+    if (!g_config_override.empty()) return g_config_override;
+    if (auto p = non_empty_env("NTR_CONFIG")) return std::filesystem::path(p);
+    return {};
+}
+
+std::filesystem::path module_dir() {
+    if (!g_module_override.empty()) return g_module_override;
+    if (auto p = non_empty_env("IE3_MODULE_DIR")) return std::filesystem::path(p);
+    return {};
+}
 
 std::filesystem::path data_dir() {
     static std::filesystem::path dir = [] {
+        if (!g_data_override.empty()) {
+            std::filesystem::create_directories(g_data_override);
+            return g_data_override;
+        }
+        if (auto ntr = non_empty_env("NTR_DATA_DIR")) {
+            std::filesystem::path d(ntr);
+            std::filesystem::create_directories(d);
+            return d;
+        }
         std::filesystem::path base;
-        auto env = [](const char *name) -> const char * {
-            const char *v = std::getenv(name);
-            return v && *v ? v : nullptr;
-        };
 #if defined(_WIN32)
-        if (auto appdata = env("APPDATA")) base = appdata;
+        if (auto appdata = non_empty_env("APPDATA")) base = appdata;
 #elif defined(__APPLE__)
-        if (auto home = env("HOME")) base = std::filesystem::path(home) / "Library" / "Application Support";
+        if (auto home = non_empty_env("HOME")) base = std::filesystem::path(home) / "Library" / "Application Support";
 #else
-        if (auto xdg = env("XDG_DATA_HOME")) base = xdg;
-        else if (auto home = env("HOME")) base = std::filesystem::path(home) / ".local" / "share";
+        if (auto xdg = non_empty_env("XDG_DATA_HOME")) base = xdg;
+        else if (auto home = non_empty_env("HOME")) base = std::filesystem::path(home) / ".local" / "share";
 #endif
         if (base.empty()) fatal("could not find a user data directory");
         auto d = base / "yw2-recomp";
@@ -40,10 +81,16 @@ std::filesystem::path data_dir() {
     return dir;
 }
 
+std::filesystem::path shots_dir() {
+    if (!g_shots_override.empty()) return g_shots_override;
+    if (auto p = non_empty_env("NTR_SHOTS_DIR")) return std::filesystem::path(p);
+    return data_dir() / "captures";
+}
+
 std::filesystem::path state_dir() {
     static std::filesystem::path dir = [] {
-        const char *v = std::getenv("YW2_STATE_DIR");
-        if (!v || !*v) return data_dir();
+        const char *v = non_empty_env("YW2_STATE_DIR");
+        if (!v) return data_dir();
         std::filesystem::path d = v;
         std::filesystem::create_directories(d);
         return d;
@@ -52,6 +99,11 @@ std::filesystem::path state_dir() {
 }
 
 std::filesystem::path game_dir(uint64_t program_id) {
+    if (!non_empty_env("YW2_STATE_DIR") && ie_recomp_mode()) {
+        if (const char *stem = frontend::ie_stem(program_id)) {
+            return state_dir() / "saves" / stem;
+        }
+    }
     char id[17];
     std::snprintf(id, sizeof id, "%016llx", (unsigned long long)program_id);
     return state_dir() / "games" / id;

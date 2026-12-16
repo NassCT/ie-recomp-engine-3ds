@@ -4,11 +4,15 @@
 // Rendering is done by the software PICA200 rasterizer into guest memory; this side only
 // uploads the two finished 400x240/320x240 images each frame, so SDL_Renderer on whichever
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
+#include "discord.h"
 #include "dump.h"
 #include "frontend.h"
+#include "games.h"
 #include "handoff.h"
-
+#include "ie_config.h"
 #include "launcher.h"
+#include "pause_menu.h"
+#include "ui/ui_lang.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "settings.h"
@@ -24,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -626,11 +631,23 @@ struct Layout {
             return;
         }
         if (!s.single_screen) {
-            w = W[0], h = 2 * H;
-            rect[0] = {0, 0, W[0], H};
-            rect[1] = {(W[0] - W[1]) / 2, H, W[1], H};
+            if (s.screen_layout == "side-by-side") {
+                float gap = 4.0f;
+                int left = s.swap_screens ? 1 : 0, right = 1 - left;
+                w = W[left] + gap + W[right];
+                h = H;
+                rect[left] = {0, 0, W[left], H};
+                rect[right] = {W[left] + gap, 0, W[right], H};
+                shown[0] = shown[1] = true;
+                first = left;
+                return;
+            }
+            int top = s.swap_screens ? 1 : 0, bot = 1 - top;
+            w = std::max(W[0], W[1]), h = 2 * H;
+            rect[top] = {(w - W[top]) / 2, 0, W[top], H};
+            rect[bot] = {(w - W[bot]) / 2, H, W[bot], H};
             shown[0] = shown[1] = true;
-            first = 0;
+            first = top;
             return;
         }
         int big = s.swap_screens ? 1 : 0, small = 1 - big;
@@ -664,8 +681,14 @@ uint32_t keyboard_buttons(const bool *k, int16_t &cx, int16_t &cy) {
     uint32_t b = 0;
     bool dir[4] = {};
     for (int i = 0; i < CONTROL_COUNT; i++) {
-        int sc = s.keys[i];
-        if (sc <= SDL_SCANCODE_UNKNOWN || sc >= SDL_SCANCODE_COUNT || !k[sc]) continue;
+        bool down = false;
+        for (int sc : s.key_list[i]) {
+            if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && k[sc]) {
+                down = true;
+                break;
+            }
+        }
+        if (!down) continue;
         if (CONTROLS[i].button) b |= CONTROLS[i].button;
         else dir[i - C_CIRCLE_UP] = true;
     }
@@ -677,7 +700,39 @@ uint32_t keyboard_buttons(const bool *k, int16_t &cx, int16_t &cy) {
 bool pad_pressed(SDL_Gamepad *g, int code) {
     if (code == PAD_LEFT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_THRESHOLD;
     if (code == PAD_RIGHT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_THRESHOLD;
+    if (code == PAD_LEFTX_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX) < -TRIGGER_THRESHOLD;
+    if (code == PAD_LEFTX_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX) > TRIGGER_THRESHOLD;
+    if (code == PAD_LEFTY_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY) < -TRIGGER_THRESHOLD;
+    if (code == PAD_LEFTY_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY) > TRIGGER_THRESHOLD;
+    if (code == PAD_RIGHTX_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) < -TRIGGER_THRESHOLD;
+    if (code == PAD_RIGHTX_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) > TRIGGER_THRESHOLD;
+    if (code == PAD_RIGHTY_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) < -TRIGGER_THRESHOLD;
+    if (code == PAD_RIGHTY_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) > TRIGGER_THRESHOLD;
     return code >= 0 && SDL_GetGamepadButton(g, SDL_GamepadButton(code));
+}
+
+bool matches_shortcut_key(const Settings &s, Shortcut sc, int scancode) {
+    return std::find(s.shortcut_keys[sc].begin(), s.shortcut_keys[sc].end(), scancode) != s.shortcut_keys[sc].end();
+}
+
+bool matches_shortcut_pad(const Settings &s, Shortcut sc, int code) {
+    return std::find(s.shortcut_pad[sc].begin(), s.shortcut_pad[sc].end(), code) != s.shortcut_pad[sc].end();
+}
+
+float audio_effective_gain(const Settings &s, bool focused) {
+    if (s.mute || (s.mute_in_background && !focused)) return 0.0f;
+    return float(std::clamp(s.volume, 0, 100)) / 100.0f;
+}
+
+void display_metrics(SDL_Window *window, float &aspect, float &refresh_hz) {
+    aspect = 16.0f / 9.0f;
+    refresh_hz = 60.0f;
+    SDL_DisplayID disp = window ? SDL_GetDisplayForWindow(window) : SDL_GetPrimaryDisplay();
+    if (!disp) disp = SDL_GetPrimaryDisplay();
+    if (const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(disp)) {
+        if (mode->w > 0 && mode->h > 0) aspect = float(mode->w) / float(mode->h);
+        if (mode->refresh_rate > 0.0f) refresh_hz = mode->refresh_rate;
+    }
 }
 
 uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
@@ -685,7 +740,14 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
     uint32_t b = 0;
     bool dir[4] = {};
     for (int i = 0; i < CONTROL_COUNT; i++) {
-        if (!pad_pressed(g, s.pad[i])) continue;
+        bool down = false;
+        for (int code : s.pad_list[i]) {
+            if (pad_pressed(g, code)) {
+                down = true;
+                break;
+            }
+        }
+        if (!down) continue;
         if (CONTROLS[i].button) b |= CONTROLS[i].button;
         else dir[i - C_CIRCLE_UP] = true;
     }
@@ -710,8 +772,9 @@ SDL_ScaleMode scale_mode() {
 }
 
 SDL_Window *fatal_window = nullptr;
+std::string fatal_title = "Clockwork: game stopped";
 void show_fatal(const char *message) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Clockwork: Yo-kai Watch 2 stopped", message, fatal_window);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fatal_title.c_str(), message, fatal_window);
 }
 
 } // namespace
@@ -898,9 +961,27 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     game_path = s.game_path;
     std::string game_id; // for its layouts
-    if (auto id = peek_program_id(game_path))
-        if (const KnownDump *d = find_dump(*id)) game_id = d->game;
-    if (s.gpu_renderer != (device != nullptr)) { // changed in the launcher
+    uint64_t program_id = 0;
+    const KnownDump *known = nullptr;
+    if (auto id = peek_program_id(game_path)) {
+        program_id = *id;
+        known = find_dump(program_id);
+        if (known) game_id = known->game;
+    }
+    const std::string title = window_title(known);
+    fatal_title = title + " stopped";
+    SDL_SetWindowTitle(window, title.c_str());
+
+    float disp_aspect = 16.0f / 9.0f, disp_hz = 60.0f;
+    display_metrics(window, disp_aspect, disp_hz);
+    const std::filesystem::path ie_cfg_path =
+        resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
+    if (!ie_cfg_path.empty()) {
+        s.load_ie_config(ie_cfg_path, title, disp_aspect, disp_hz);
+    }
+    ui::set_language_code(s.ui_language);
+
+    if (s.gpu_renderer != (device != nullptr)) { // changed in the launcher or IE Recomp config
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         if (device) SDL_DestroyGPUDevice(device), device = nullptr;
@@ -925,7 +1006,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (const char *e = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(e)); // test overrides
     if (const char *e = std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(std::atoi(e) != 0);
     open_audio();
-    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, float(s.volume) / 100.0f);
+    bool window_focused = true;
+    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
     layout.game = game_id;
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -956,17 +1038,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetTextureScaleMode(textures[i], scale_mode());
     }
 
-    // the game gets a large host stack: recompiled code nests as deeply as the guest's calls
-    SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, reinterpret_cast<void *>(game_thread));
-    SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "game");
-    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);
-    if (!SDL_CreateThreadWithProperties(props)) fatal("cannot start the game thread: %s", SDL_GetError());
-    SDL_DestroyProperties(props);
-
-    bool capture_requested = false;
-    int burst_left = 0; // Shift+F12: frames still to save, one after another
-    std::filesystem::path burst_dir;
     // renderer textures wrapping the GPU renderer's frame textures
     // and the size each was made for: the GPU renderer remakes its frame textures when a frame's
     // size changes, and a new one can come back at a freed one's address; shown with the old
@@ -997,6 +1068,73 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return tex;
     };
 
+    // Always-on Discord Rich Presence and IE Recomp in-game pause menu
+    discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
+    pause_menu::Callbacks menu_cb;
+    menu_cb.on_display_changed = [&] {
+        float aspect = 16.0f / 9.0f, hz = 60.0f;
+        display_metrics(window, aspect, hz);
+        s.sync_effective_display(aspect, hz);
+        SDL_SetWindowFullscreen(window, s.fullscreen);
+        SDL_SetRenderVSync(renderer, s.vsync ? 1 : 0);
+        pica::set_widescreen(s.widescreen);
+        pica::set_resolution_scale(s.resolution);
+        pica::set_hud_scale(float(s.hud_size) / 100.0f);
+        pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
+        pica::set_frame_interpolation(s.frame_interpolation);
+        SDL_ScaleMode sm = scale_mode();
+        for (int i = 0; i < 2; i++)
+            if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
+        for (auto &[k, wr] : wrapped)
+            if (wr.tex) SDL_SetTextureScaleMode(wr.tex, sm);
+        relayout();
+    };
+    menu_cb.on_audio_changed = [&] {
+        std::lock_guard lk(audio_lock);
+        audio_mono = s.mono;
+        if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+    };
+    menu_cb.on_language_changed = [&] { discord::refresh_language(); };
+    pause_menu::init(window, renderer, title, menu_cb);
+
+    bool paused = false;
+    auto set_game_paused = [&](bool p) {
+        if (paused == p) return;
+        paused = p;
+        kernel::set_paused(p);
+        pause_menu::set_open(p);
+        discord::set_paused(p);
+        if (audio_stream) {
+            std::lock_guard lk(audio_lock);
+            if (p) {
+                SDL_PauseAudioStreamDevice(audio_stream);
+                audio_playing = false;
+            } else {
+                SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+                if (SDL_GetAudioStreamQueued(audio_stream) >= start_queued_bytes) {
+                    SDL_ResumeAudioStreamDevice(audio_stream);
+                    audio_playing = true;
+                }
+            }
+        }
+        if (p) {
+            std::lock_guard lk(input_lock);
+            current_input = {};
+        }
+    };
+
+    // the game gets a large host stack: recompiled code nests as deeply as the guest's calls
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, reinterpret_cast<void *>(game_thread));
+    SDL_SetStringProperty(props, SDL_PROP_THREAD_CREATE_NAME_STRING, "game");
+    SDL_SetNumberProperty(props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 64 << 20);
+    if (!SDL_CreateThreadWithProperties(props)) fatal("cannot start the game thread: %s", SDL_GetError());
+    SDL_DestroyProperties(props);
+
+    bool capture_requested = false;
+    int burst_left = 0; // Shift+F12: frames still to save, one after another
+    std::filesystem::path burst_dir;
+
     uint64_t last_scene = 0;
     Context candidate = CTX_OTHER;
     int candidate_frames = 0;
@@ -1011,28 +1149,61 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     for (;;) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            switch (e.type) {
-            case SDL_EVENT_QUIT: std::_Exit(0);
-            case SDL_EVENT_GAMEPAD_ADDED:
-                if (std::none_of(pads.begin(), pads.end(), [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
+            if (e.type == SDL_EVENT_QUIT) {
+                pause_menu::shutdown();
+                std::_Exit(0);
+            }
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+                if (std::none_of(pads.begin(), pads.end(),
+                                 [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(g);
-                break;
-            case SDL_EVENT_GAMEPAD_REMOVED:
+                if (paused) pause_menu::handle_event(e);
+                continue;
+            }
+            if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 std::erase_if(pads, [&](SDL_Gamepad *g) {
                     if (SDL_GetGamepadID(g) != e.gdevice.which) return false;
                     SDL_CloseGamepad(g);
                     return true;
                 });
-                break;
-            case SDL_EVENT_WINDOW_FOCUS_LOST:
-                if (s.mute_in_background && audio_stream) SDL_SetAudioStreamGain(audio_stream, 0);
-                break;
-            case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                if (audio_stream) SDL_SetAudioStreamGain(audio_stream, float(s.volume) / 100.0f);
-                break;
+                if (paused) pause_menu::handle_event(e);
+                continue;
+            }
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                window_focused = false;
+                if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+                if (paused) pause_menu::handle_event(e);
+                continue;
+            }
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+                window_focused = true;
+                if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+                if (paused) pause_menu::handle_event(e);
+                continue;
+            }
+
+            if (!pause_menu::is_capturing_binding()) {
+                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+                    matches_shortcut_key(s, SC_MENU, int(e.key.scancode))) {
+                    set_game_paused(!paused);
+                    continue;
+                }
+                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                    matches_shortcut_pad(s, SC_MENU, int(e.gbutton.button))) {
+                    set_game_paused(!paused);
+                    continue;
+                }
+            }
+
+            if (paused) {
+                pause_menu::handle_event(e);
+                continue;
+            }
+
+            switch (e.type) {
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.repeat) break;
-                if (e.key.scancode == SDL_SCANCODE_F11) {
+                if (matches_shortcut_key(s, SC_FULLSCREEN, int(e.key.scancode))) {
                     s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
                     SDL_SetWindowFullscreen(window, s.fullscreen);
                     s.save();
@@ -1041,7 +1212,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (e.key.scancode == SDL_SCANCODE_F10)
                     show_message(pica::toggle_texture_dump() ? "Saving textures to dump/textures (F10 to stop)"
                                                              : "Stopped saving textures");
-                if (e.key.scancode == SDL_SCANCODE_TAB) s.swap_screens = !s.swap_screens, relayout();
+                if (matches_shortcut_key(s, SC_SWAP_SCREENS, int(e.key.scancode)) ||
+                    (!s.ie_ini_active && e.key.scancode == SDL_SCANCODE_TAB))
+                    s.swap_screens = !s.swap_screens, relayout();
                 if (e.key.scancode == SDL_SCANCODE_F8) s.picture_in_picture = !s.picture_in_picture, relayout();
                 if (e.key.scancode == SDL_SCANCODE_F6) s.smart_layout = !s.smart_layout, relayout();
                 if (e.key.scancode == SDL_SCANCODE_F5) { // the next layout for this kind of scene, in this game
@@ -1055,30 +1228,40 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         show_message(std::string(CONTEXT_LABELS[c]) + ": " + LAYOUT_LABELS[next]);
                     }
                 }
-                if (e.key.scancode == SDL_SCANCODE_F12 && (e.key.mod & SDL_KMOD_SHIFT)) { // a burst: animations
-                    burst_dir = platform::data_dir() / "captures" / ("burst" + std::to_string(SDL_GetTicks()));
-                    std::error_code ec;
-                    std::filesystem::create_directories(burst_dir, ec);
-                    burst_left = 90;
-                    pica::request_draw_burst(burst_dir.string(), 60);
-                } else if (e.key.scancode == SDL_SCANCODE_F12) {
-                    capture_requested = true;
+                if (matches_shortcut_key(s, SC_SCREENSHOT, int(e.key.scancode))) {
+                    if (!platform::ie_recomp_mode() && (e.key.mod & SDL_KMOD_SHIFT)) { // a burst: animations
+                        burst_dir = platform::data_dir() / "captures" / ("burst" + std::to_string(SDL_GetTicks()));
+                        std::error_code ec;
+                        std::filesystem::create_directories(burst_dir, ec);
+                        burst_left = 90;
+                        pica::request_draw_burst(burst_dir.string(), 60);
+                    } else {
+                        capture_requested = true;
+                    }
                 }
                 if (e.key.scancode == SDL_SCANCODE_F7) {
                     s.widescreen = !s.widescreen;
+                    s.widescreen_mode = s.widescreen ? "16:9" : "off";
                     pica::set_widescreen(s.widescreen);
                     s.save();
                 }
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) s.swap_screens = !s.swap_screens, relayout();
+                if (matches_shortcut_pad(s, SC_SWAP_SCREENS, int(e.gbutton.button)))
+                    s.swap_screens = !s.swap_screens, relayout();
+                if (matches_shortcut_pad(s, SC_FULLSCREEN, int(e.gbutton.button))) {
+                    s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+                    SDL_SetWindowFullscreen(window, s.fullscreen);
+                    s.save();
+                }
+                if (matches_shortcut_pad(s, SC_SCREENSHOT, int(e.gbutton.button))) capture_requested = true;
                 break;
             default: break;
             }
         }
 
         // smart layout: follow what the game shows, once it has shown it for a few frames
-        if (s.single_screen && s.smart_layout) {
+        if (!paused && s.single_screen && s.smart_layout) {
             pica::SceneInfo scene = pica::scene_info();
             if (scene.serial != last_scene) {
                 last_scene = scene.serial;
@@ -1096,21 +1279,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
-        Input in;
-        in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
-        for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
-        float mx, my, lx, ly;
-        if (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) {
-            SDL_RenderCoordinatesFromWindow(renderer, mx, my, &lx, &ly);
-            float tx, ty;
-            if (layout.touch_at(lx, ly, tx, ty)) {
-                in.touching = true;
-                in.touch_x = uint16_t(tx), in.touch_y = uint16_t(ty);
+        if (!paused) {
+            Input in;
+            in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
+            for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
+            float mx, my, lx, ly;
+            if (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) {
+                SDL_RenderCoordinatesFromWindow(renderer, mx, my, &lx, &ly);
+                float tx, ty;
+                if (layout.touch_at(lx, ly, tx, ty)) {
+                    in.touching = true;
+                    in.touch_x = uint16_t(tx), in.touch_y = uint16_t(ty);
+                }
             }
-        }
-        {
-            std::lock_guard lk(input_lock);
-            current_input = in;
+            {
+                std::lock_guard lk(input_lock);
+                current_input = in;
+            }
         }
 
         {
@@ -1157,7 +1342,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (!message.empty() && SDL_GetTicks() < message_until) { // in logical units, over the bottom edge
+        if (!paused && !message.empty() && SDL_GetTicks() < message_until) { // in logical units, over the bottom edge
             float tw = float(message.size()) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE, th = SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE;
             float x = std::max(2.0f, (layout.w - tw) / 2), y = layout.h - th - 8;
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -1204,31 +1389,78 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (--burst_left == 0) LOG("captured %s", burst_dir.string().c_str());
         }
-        if (capture_requested) { // F12: a screenshot plus what the scene detection saw, for tuning it
+        if (capture_requested) { // F12: clean PNG in shots_dir() in IE Recomp mode, or debug dump in Clockwork mode
             capture_requested = false;
-            auto dir = platform::data_dir() / "captures";
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            std::string name = std::to_string(SDL_GetTicks());
-            if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
-                SDL_SavePNG(surface, (dir / (name + ".png")).string().c_str());
-                SDL_DestroySurface(surface);
+            if (platform::ie_recomp_mode() || s.ie_ini_active) {
+                auto dir = platform::shots_dir();
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                std::time_t now = std::time(nullptr);
+                std::tm local{};
+#ifdef _WIN32
+                localtime_s(&local, &now);
+#else
+                localtime_r(&now, &local);
+#endif
+                char stamp[32];
+                std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+                const char *stem = ie_stem(program_id);
+                std::string base = std::string(stem ? stem : "ie3") + "-" + stamp;
+                auto file = dir / (base + ".png");
+                if (std::filesystem::exists(file, ec))
+                    file = dir / (base + "-" + std::to_string(SDL_GetTicks()) + ".png");
+                if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (SDL_SavePNG(surface, file.string().c_str()))
+                        LOG("screenshot saved to %s", file.string().c_str());
+                    SDL_DestroySurface(surface);
+                }
+            } else {
+                auto dir = platform::data_dir() / "captures";
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                std::string name = std::to_string(SDL_GetTicks());
+                if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+                    SDL_SavePNG(surface, (dir / (name + ".png")).string().c_str());
+                    SDL_DestroySurface(surface);
+                }
+                pica::request_draw_log((dir / (name + "_draws.txt")).string());
+                log_cfg::save_recent((dir / (name + "_recent.txt")).string().c_str());
+                if (std::FILE *f = std::fopen((dir / (name + "_threads.txt")).string().c_str(), "w")) {
+                    kernel::dump_threads(f);
+                    std::fclose(f);
+                }
+                pica::SceneInfo scene = pica::scene_info();
+                std::ofstream f(dir / (name + ".txt"));
+                f << "context " << CONTEXT_NAMES[classify(scene)] << "\ntop_draws " << scene.top_draws << "\ntop_3d_draws "
+                  << scene.top_3d_draws << "\nbottom_draws " << scene.bottom_draws << "\nbottom_textures";
+                for (uint64_t t : scene.bottom_textures) f << " " << std::hex << t << std::dec;
+                f << "\n";
+                LOG("captured %s", (dir / name).string().c_str());
             }
-            pica::request_draw_log((dir / (name + "_draws.txt")).string());
-            // what the game did lately and what each of its threads waits on, for bugs that build up
-            // over a session (the map's missing chunks)
-            log_cfg::save_recent((dir / (name + "_recent.txt")).string().c_str());
-            if (std::FILE *f = std::fopen((dir / (name + "_threads.txt")).string().c_str(), "w")) {
-                kernel::dump_threads(f);
-                std::fclose(f);
+        }
+        if (paused) {
+            SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+            pause_menu::Action act = pause_menu::render(window, renderer);
+            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+            if (act == pause_menu::Action::Resume) {
+                set_game_paused(false);
+            } else if (act == pause_menu::Action::Restart) {
+                pause_menu::shutdown();
+                if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
+                    int code = std::atoi(rc);
+                    if (code > 0) {
+                        std::fflush(nullptr);
+                        std::_Exit(code);
+                    }
+                }
+                play_in(clockwork_binary, game_path);
+                std::fflush(nullptr);
+                std::_Exit(0);
+            } else if (act == pause_menu::Action::Quit) {
+                pause_menu::shutdown();
+                std::fflush(nullptr);
+                std::_Exit(0);
             }
-            pica::SceneInfo scene = pica::scene_info();
-            std::ofstream f(dir / (name + ".txt"));
-            f << "context " << CONTEXT_NAMES[classify(scene)] << "\ntop_draws " << scene.top_draws << "\ntop_3d_draws "
-              << scene.top_3d_draws << "\nbottom_draws " << scene.bottom_draws << "\nbottom_textures";
-            for (uint64_t t : scene.bottom_textures) f << " " << std::hex << t << std::dec;
-            f << "\n";
-            LOG("captured %s", (dir / name).string().c_str());
         }
         SDL_RenderPresent(renderer); // paced by vsync
     }

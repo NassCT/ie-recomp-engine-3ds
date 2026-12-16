@@ -35,6 +35,14 @@ std::filesystem::path module_path(const std::string &binary) {
 #else
     const char *ext = ".so";
 #endif
+    std::error_code ec;
+    if (auto dir = platform::module_dir(); !dir.empty()) {
+        return dir / (binary + ext);
+    }
+    if (const char *base = SDL_GetBasePath()) {
+        auto beside = std::filesystem::path(base) / (binary + ext);
+        if (std::filesystem::is_regular_file(beside, ec)) return beside;
+    }
     return platform::data_dir() / "modules" / (binary + ext);
 }
 
