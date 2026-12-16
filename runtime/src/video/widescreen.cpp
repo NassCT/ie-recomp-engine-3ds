@@ -86,6 +86,7 @@ void set_widescreen(bool on) { requested_margin = on ? 14 : 0; } // 428 columns:
 // Extra columns per side: 0 = off or 16:10 (native 5:3, 400x240), 14 = 16:9 (428x240), 80 = 21:9 (560x240).
 void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
 void set_resolution_scale(int s) { requested_scale = s < 1 ? 1 : s > 4 ? 4 : s; }
+int resolution_scale() { return requested_scale.load(std::memory_order_relaxed); }
 void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = requested_scale; }
 
 namespace {

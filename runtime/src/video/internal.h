@@ -178,6 +178,9 @@ float camera_zoom();
 // whether the top screen shows 3D (last frame, or so far in this one): on the game thread. Without
 // it, the top screen is a menu, all of it UI, and the HUD size leaves it alone
 bool top_has_3d();
+// per-frame render timing hooks for AutoResolution (separate from YW2_FPS counters)
+void record_command_timing(int64_t cmd_ns, int64_t raster_ns);
+void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d);
 
 // display transfer between host buffers (dims as in the GX command; output dims pre-scaling)
 void convert_transfer(const uint8_t *src, uint32_t in_w, uint32_t in_h, uint8_t *dst, uint32_t out_w, uint32_t out_h,

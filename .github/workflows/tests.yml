@@ -1,6 +1,6 @@
-# Tests: the recompiler's unit tests (cargo test) and the Python suite (tools/tests) on every push
-# and pull request, on Linux and Windows. No game data on GitHub: the tests use hand-made inputs,
-# and the frame-hash checkpoints are checked on the developer's PC with their own dump.
+# Tests: the recompiler/unpacker unit tests (cargo test), standalone C++ unit tests (CTest),
+# Python tool & log-hygiene tests (tools/tests), and game-data check on every push and pull
+# request, on Linux and Windows (free public CI; no macOS runner). No game data on GitHub.
 name: Tests
 
 on:
@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     strategy:
@@ -18,7 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,13 +32,17 @@ jobs:
         with:
           python-version: "3.13"
       - name: Recompiler and unpacker unit tests
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          cargo build --bin ctrx
       - name: C++ unit tests
         run: |
-          cmake -B build-tests -DCLOCKWORK_TESTS_ONLY=ON
-          cmake --build build-tests --config Release
+          cmake -B build-tests -DCLOCKWORK_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-tests --config Release --parallel
           ctest --test-dir build-tests -C Release --output-on-failure
       - name: Python tests
+        env:
+          PYTHONPATH: tools
         run: python -m unittest discover -s tools/tests -t tools -v
       - name: No game data in the repository
         run: python tools/check_package.py --git

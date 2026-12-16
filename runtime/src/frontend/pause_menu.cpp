@@ -62,6 +62,7 @@ struct State {
     bool controls_tab_chosen = false;
     std::string game_title;
     std::string active_renderer;
+    int auto_res_scale = 0;
     bool last_was_gamepad = false;
     SDL_GamepadType detected_pad_type = SDL_GAMEPAD_TYPE_STANDARD;
     Callbacks cb;
@@ -730,12 +731,15 @@ void draw_display_page() {
 
     int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
     const std::string orig_3ds = std::string(ui::L("Original 3DS")) + " (400 × 240)";
+    const std::string auto_label =
+        (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4)
+            ? (std::string(ui::L("Auto")) + " (×" + std::to_string(g_st.auto_res_scale) + ")")
+            : std::string(ui::L("Auto"));
     if (choice_row("disp_res", ui::L("3D resolution"), res_idx,
-                   {ui::L("Auto"), orig_3ds, "800 × 480 (×2)", "1200 × 720 (×3)", "1600 × 960 (×4)"},
+                   {auto_label, orig_3ds, "800 × 480 (×2)", "1200 × 720 (×3)", "1600 × 960 (×4)"},
                    ui::L("Internal 3D resolution: Original 3DS is 400 × 240, higher choices multiply it for a sharper image."))) {
         if (res_idx == 0) {
             s.resolution_auto = true;
-            s.resolution = 2;
         } else {
             s.resolution_auto = false;
             s.resolution = res_idx;
@@ -1106,6 +1110,7 @@ void shutdown() {
 }
 
 void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
+void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
 
 void track_input_device(const SDL_Event &e) {
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {

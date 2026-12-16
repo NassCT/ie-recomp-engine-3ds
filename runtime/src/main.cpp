@@ -41,7 +41,7 @@ void game_main(const char *dump_path) {
     mem::init();
     if (!game_code::linked()) { // the clockwork program: the game's code is its module
         std::string why;
-        if (!known) fatal("Clockwork doesn't recognize this game.");
+        if (!known) fatal("IE Recomp doesn't recognize this game.");
         if (!game_code::load_module(frontend::code_binary(*known, dump().has_update()), &why)) fatal("%s", why.c_str());
     }
     game = load_game();
@@ -157,30 +157,68 @@ void install_fault_handler() {}
 int main(int argc, char **argv) {
     log_cfg::init();
     install_fault_handler();
+    auto print_usage = [&](std::FILE *out) {
+        std::fprintf(out,
+                     "IE Recomp 3DS engine\n"
+                     "usage: %s [--launcher | --play] [--headless] [--data-dir <dir>] [--shots-dir <dir>] "
+                     "[--config <file.ini>] [--module-dir <dir>] [--update <update (.cia/.cxi)>] "
+                     "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
+                     argv[0]);
+    };
     const char *dump = nullptr;
-    bool force_launcher = false, play = false;
+    bool force_launcher = false, play = false, end_of_opts = false;
     for (int i = 1; i < argc; i++) {
-        if (std::strcmp(argv[i], "--launcher") == 0) force_launcher = true;
-        else if (std::strcmp(argv[i], "--play") == 0) play = true; // straight into the game
-        else if (std::strcmp(argv[i], "--headless") == 0) frontend::set_headless(true);
-        else if (std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) platform::set_data_dir(argv[++i]);
-        else if (std::strcmp(argv[i], "--shots-dir") == 0 && i + 1 < argc) platform::set_shots_dir(argv[++i]);
-        else if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) platform::set_config_path(argv[++i]);
-        else if (std::strcmp(argv[i], "--module-dir") == 0 && i + 1 < argc) platform::set_module_dir(argv[++i]);
-        else if (std::strcmp(argv[i], "--update") == 0 && i + 1 < argc) {
-            if (!frontend::use_update(argv[++i])) {
-                std::fprintf(stderr, "%s isn't a decrypted update Clockwork can read\n", argv[i]);
+        const char *arg = argv[i];
+        if (!end_of_opts && std::strcmp(arg, "--") == 0) {
+            end_of_opts = true;
+            continue;
+        }
+        if (end_of_opts || arg[0] != '-' || arg[1] == '\0') {
+            dump = arg;
+            continue;
+        }
+        auto next_val = [&](const char *opt) -> const char * {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "option %s requires a value\n", opt);
+                print_usage(stderr);
+                return nullptr;
+            }
+            return argv[++i];
+        };
+        if (std::strcmp(arg, "--launcher") == 0) force_launcher = true;
+        else if (std::strcmp(arg, "--play") == 0) play = true; // straight into the game
+        else if (std::strcmp(arg, "--headless") == 0) frontend::set_headless(true);
+        else if (std::strcmp(arg, "--data-dir") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            platform::set_data_dir(v);
+        } else if (std::strcmp(arg, "--shots-dir") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            platform::set_shots_dir(v);
+        } else if (std::strcmp(arg, "--config") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            platform::set_config_path(v);
+        } else if (std::strcmp(arg, "--module-dir") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            platform::set_module_dir(v);
+        } else if (std::strcmp(arg, "--update") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            if (!frontend::use_update(v)) {
+                std::fprintf(stderr, "%s isn't a decrypted update IE Recomp can read\n", v);
                 return 1;
             }
-        }
-        else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            std::printf("IE Recomp 3DS engine (based on Clockwork)\n"
-                        "usage: %s [--launcher | --play] [--headless] [--data-dir <dir>] [--shots-dir <dir>] "
-                        "[--config <file.ini>] [--module-dir <dir>] [--update <update (.cia/.cxi)>] "
-                        "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
-                        argv[0]);
+        } else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
+            print_usage(stdout);
             return 0;
-        } else dump = argv[i];
+        } else {
+            std::fprintf(stderr, "unknown option: %s\n", arg);
+            print_usage(stderr);
+            return 2;
+        }
     }
     frontend::run(game_main, dump, force_launcher, play);
 }

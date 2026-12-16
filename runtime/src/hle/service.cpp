@@ -97,18 +97,26 @@ std::shared_ptr<Service> get_service(const std::string &name) {
 }
 
 uint32_t Request::static_buffer_size(uint32_t id) const {
-    if (id >= 16) return 0;
-    return mem::read32(ctx->tls + 0x180 + id * 8) >> 14;
+    if (!ctx || id >= 16) return 0;
+    uint64_t desc_addr = uint64_t(ctx->tls) + 0x180u + uint64_t(id) * 8u;
+    if (desc_addr + 8u > (uint64_t(1) << 32) || !mem::is_committed(mem::page_down(uint32_t(desc_addr)))) return 0;
+    return mem::read32(uint32_t(desc_addr)) >> 14;
 }
 
 void Request::push_static_buffer(Response &r, uint32_t id, const void *data, uint32_t size) {
-    if (id >= 16) {
+    if (!ctx || id >= 16) {
         r.push(2);
         r.push(0);
         return;
     }
+    uint64_t desc_addr = uint64_t(ctx->tls) + 0x180u + uint64_t(id) * 8u;
+    if (desc_addr + 8u > (uint64_t(1) << 32) || !mem::is_committed(mem::page_down(uint32_t(desc_addr)))) {
+        r.push((id << 10) | 2);
+        r.push(0);
+        return;
+    }
     uint32_t cap = static_buffer_size(id);
-    uint32_t dest = mem::read32(ctx->tls + 0x180 + id * 8 + 4);
+    uint32_t dest = mem::read32(uint32_t(desc_addr) + 4u);
     uint32_t n = (data && dest) ? std::min(size, cap) : 0;
     if (n && uint64_t(dest) + n <= (uint64_t(1) << 32)) {
         for (uint64_t p = mem::page_down(dest); p < uint64_t(dest) + n; p += mem::PAGE) {

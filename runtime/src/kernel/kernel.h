@@ -130,6 +130,12 @@ constexpr uint64_t scale_wait_ns(uint64_t wait_ns, int scale) {
     int s = scale < 1 ? 1 : (scale > 10 ? 10 : scale);
     return (wait_ns + uint64_t(s) - 1) / uint64_t(s);
 }
+// Local 3DS shared-page DATETIME value: milliseconds since 1900-01-01 00:00:00 local time.
+constexpr uint64_t compute_datetime_ms(int64_t unix_ms, int64_t utc_offset_sec) {
+    constexpr int64_t kEpoch1900To1970Sec = 2208988800ll;
+    const int64_t total_ms = unix_ms + (utc_offset_sec + kEpoch1900To1970Sec) * 1000ll;
+    return total_ms > 0 ? uint64_t(total_ms) : 0ull;
+}
 uint64_t ticks();
 
 // YW2_FIXED_CLOCK=1 (tests): the system clock is the game's own. It moves on by SVC_COST at each

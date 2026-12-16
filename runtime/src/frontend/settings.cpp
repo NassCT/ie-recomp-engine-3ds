@@ -340,7 +340,8 @@ void Settings::load() {
         else if (k == "fullscreen") fullscreen = b;
         else if (k == "vsync") vsync = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
-        else if (k == "resolution") resolution = std::atoi(v.c_str());
+        else if (k == "resolution_auto") resolution_auto = b;
+        else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
         else if (k == "camera_zoom") camera_zoom = std::atoi(v.c_str());
         else if (k == "gpu_renderer") gpu_renderer = b;
@@ -576,6 +577,7 @@ void Settings::save() const {
           << "fullscreen=" << fullscreen << "\n"
           << "vsync=" << vsync << "\n"
           << "filter=" << filter << "\n"
+          << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
           << "camera_zoom=" << camera_zoom << "\n"

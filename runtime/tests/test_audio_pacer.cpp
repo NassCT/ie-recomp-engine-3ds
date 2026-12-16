@@ -261,6 +261,73 @@ void test_mono_and_stereo_handling() {
     for (int i = 0; i < kDspFrame; i++) CHECK(buf[i * 2] == buf[i * 2 + 1]);
 }
 
+void test_mono_chunked_no_truncation() {
+    std::vector<int16_t> scratch;
+    scratch.reserve(size_t(audio::kAudioChunkFrames) * 2);
+
+    // Null / empty inputs emit nothing.
+    int calls = 0;
+    audio::for_each_audio_chunk(nullptr, 100, true, false, false, scratch, [&](const int16_t *, int) { calls++; });
+    int16_t dummy[4] = {10, 20, 30, 40};
+    audio::for_each_audio_chunk(dummy, 0, true, false, false, scratch, [&](const int16_t *, int) { calls++; });
+    CHECK(calls == 0);
+
+    // Blocks exceeding the fixed 512-frame chunk size must never be truncated in mono mode,
+    // and must match monolithic downmix + fade sample-for-sample even when fades span chunks.
+    for (int total : {1, 160, 512, 513, 1920, 2500}) {
+        std::vector<int16_t> src(size_t(total) * 2);
+        for (int i = 0; i < total; i++) {
+            src[size_t(i) * 2] = int16_t(((i * 73) % 20000) - 10000);
+            src[size_t(i) * 2 + 1] = int16_t(((i * 197) % 20000) - 10000);
+        }
+
+        for (int mode = 0; mode < 4; mode++) {
+            const bool fi = (mode & 1) != 0;
+            const bool fo = (mode & 2) != 0;
+            for (bool mono : {false, true}) {
+                std::vector<int16_t> expected = src;
+                if (mono) audio::downmix_mono(expected.data(), expected.data(), total);
+                audio::audio_fade(expected.data(), total, fi, fo, audio::kDefaultFadeSamples);
+
+                std::vector<int16_t> got;
+                got.reserve(size_t(total) * 2);
+                int chunk_count = 0;
+                // Use small chunk size (64) so fades (160) cross multiple chunk boundaries.
+                audio::for_each_audio_chunk(
+                    src.data(), total, mono, fi, fo, scratch,
+                    [&](const int16_t *chunk, int n) {
+                        CHECK(n > 0 && n <= 64);
+                        chunk_count++;
+                        got.insert(got.end(), chunk, chunk + size_t(n) * 2);
+                    },
+                    64, audio::kDefaultFadeSamples);
+
+                CHECK(got.size() == expected.size());
+                CHECK(chunk_count == (total + 63) / 64);
+                for (size_t i = 0; i < expected.size(); i++) CHECK(got[i] == expected[i]);
+            }
+        }
+    }
+
+    // Persistent scratch buffer stays bounded at kAudioChunkFrames * 2 across repeated large mono blocks.
+    std::vector<int16_t> persistent(size_t(audio::kAudioChunkFrames) * 2, 0);
+    const size_t initial_cap = persistent.capacity();
+    std::vector<int16_t> big(4096 * 2);
+    for (int i = 0; i < 4096; i++) {
+        big[size_t(i) * 2] = 16000;
+        big[size_t(i) * 2 + 1] = -8000;
+    }
+    int emitted = 0;
+    audio::for_each_audio_chunk(big.data(), 4096, true, false, false, persistent,
+                                [&](const int16_t *chunk, int n) {
+                                    CHECK(n <= audio::kAudioChunkFrames);
+                                    for (int i = 0; i < n; i++) CHECK(chunk[i * 2] == 4000 && chunk[i * 2 + 1] == 4000);
+                                    emitted += n;
+                                });
+    CHECK(emitted == 4096);
+    CHECK(persistent.capacity() == initial_cap);
+}
+
 } // namespace
 
 int main() {
@@ -270,6 +337,7 @@ int main() {
     test_adaptive_growth_and_recovery();
     test_clock_drift_and_overfull();
     test_mono_and_stereo_handling();
+    test_mono_chunked_no_truncation();
     std::printf("test_audio_pacer: ok\n");
     return 0;
 }

@@ -38,11 +38,24 @@ void run_command_list(uint32_t addr, uint32_t size);
 void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_dims, uint32_t flags);
 void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line, uint32_t flags);
 
+// Per-top-screen-frame render timings for automatic 3D resolution scaling.
+struct FrameTiming {
+    uint64_t serial = 0;
+    uint64_t work_ns = 0;
+    uint64_t scaled_ns = 0;
+    uint64_t cmd_ns = 0;
+    int scale = 1;
+    bool drew_3d = false;
+};
+// Returns accumulated render timing since the last call and resets the nanosecond accumulators.
+FrameTiming take_frame_timing();
+
 // Enhanced top screen (see widescreen.cpp): 16:9 / 21:9 instead of 5:3, and an internal resolution
 // of 1-4x the native 400x240
 void set_widescreen(bool on);
 void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
+int resolution_scale();
 // the size of the top screen's 2D HUD (dialogue boxes etc.), 0.4-1 (GPU renderer)
 void set_hud_scale(float scale);
 // widescreen: the 3D camera's zoom, 0.6-1 (1: the game's own; less pulls back to show more of the

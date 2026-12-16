@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "video/gpu/gpu.h"
 #include "video/pica.h"
+#include "video/res_auto.h"
 #include "video/upscale.h"
 #include "platform.h"
 
@@ -464,6 +465,7 @@ int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
+std::vector<int16_t> audio_work_buf;   // protected by audio_lock (persistent chunk scratch)
 std::mutex audio_lock;
 
 // YW2_DUMP_AUDIO=<file.wav>: also writes everything played to a WAV file
@@ -578,6 +580,8 @@ void open_audio() {
     audio_period_underruns = 0;
     audio_period_min_queued = 1 << 30;
     audio_last_log_ms = SDL_GetTicks();
+    if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
+        audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
     // the chosen device, by name, if it's there
     SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     if (!s.audio_device.empty()) {
@@ -981,8 +985,55 @@ const char *sdl_renderer_driver_for_api(const std::string &api) {
 
 SDL_Window *fatal_window = nullptr;
 std::string fatal_title = "IE Recomp: game stopped";
+std::atomic<SDL_ThreadID> main_thread_id{0};
+std::atomic<bool> main_loop_active{false};
+std::atomic<bool> in_main_fatal_box{false};
+enum FatalState : int { FATAL_IDLE = 0, FATAL_WRITING = 1, FATAL_READY = 2, FATAL_DISPLAYING = 3 };
+std::atomic<int> fatal_state{FATAL_IDLE};
+char fatal_buf[1024] = {};
+
+void copy_fatal_message(const char *message) {
+    const char *src = message ? message : "The game stopped.";
+    size_t i = 0;
+    for (; i + 1 < sizeof(fatal_buf) && src[i] != '\0'; ++i) fatal_buf[i] = src[i];
+    fatal_buf[i] = '\0';
+}
+
+// Always displays SDL_ShowSimpleMessageBox on the main thread (never from worker/game threads).
 void show_fatal(const char *message) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fatal_title.c_str(), message, fatal_window);
+    const char *msg = message ? message : "The game stopped.";
+    const SDL_ThreadID main_id = main_thread_id.load(std::memory_order_acquire);
+    if (main_id != 0 && SDL_GetCurrentThreadID() == main_id) {
+        if (!in_main_fatal_box.exchange(true, std::memory_order_acq_rel)) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fatal_title.c_str(), msg, fatal_window);
+        }
+        return;
+    }
+    // Off-main thread: hand the message off lock-free to the main event loop without calling SDL UI here.
+    if (!main_loop_active.load(std::memory_order_acquire)) return;
+    int expected = FATAL_IDLE;
+    if (fatal_state.compare_exchange_strong(expected, FATAL_WRITING, std::memory_order_acq_rel)) {
+        copy_fatal_message(msg);
+        fatal_state.store(FATAL_READY, std::memory_order_release);
+    }
+    for (int i = 0; i < 100; ++i) {
+        if (fatal_state.load(std::memory_order_acquire) == FATAL_DISPLAYING) {
+            // Main thread owns the message box and will terminate the process once dismissed.
+            for (;;) SDL_Delay(100);
+        }
+        SDL_Delay(5);
+    }
+}
+
+void handle_pending_fatal() {
+    if (fatal_state.load(std::memory_order_acquire) != FATAL_READY) return;
+    fatal_state.store(FATAL_DISPLAYING, std::memory_order_release);
+    main_loop_active.store(false, std::memory_order_release);
+    std::fflush(nullptr);
+    if (!in_main_fatal_box.exchange(true, std::memory_order_acq_rel)) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fatal_title.c_str(), fatal_buf, fatal_window);
+    }
+    std::_Exit(1);
 }
 
 } // namespace
@@ -1019,16 +1070,9 @@ void play_audio(const int16_t *samples, int frames) {
     const int effective_underrun = was_gap ? 0 : underrun;
     if (effective_underrun > 0) audio_period_underruns++;
 
-    // Prepare mono/work storage before taking the stream lock (zero heap allocation under stream lock).
-    int16_t work_stack[512 * 2];
-    std::vector<int16_t> work_heap;
-    if (frames > 512) work_heap.resize(size_t(frames) * 2);
-    int16_t *work_buf = frames <= 512 ? work_stack : work_heap.data();
-    bool has_work = false;
-    if (audio_mono) {
-        audio::downmix_mono(samples, work_buf, frames);
-        has_work = true;
-    }
+    // Keep the persistent mono/fade scratch buffer warm before taking the stream lock.
+    if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
+        audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
 
     SDL_LockAudioStream(audio_stream);
     const int queued = SDL_GetAudioStreamQueued(audio_stream) / 4;
@@ -1047,17 +1091,11 @@ void play_audio(const int16_t *samples, int frames) {
                 rem -= chunk;
             }
         }
-        const int16_t *to_push = has_work ? work_buf : samples;
-        if (d.fade_in || d.fade_out) {
-            if (!has_work) {
-                std::memcpy(work_buf, samples, size_t(frames) * 4);
-                has_work = true;
-            }
-            audio::audio_fade(work_buf, frames, d.fade_in, d.fade_out);
-            to_push = work_buf;
-        }
-        SDL_PutAudioStreamData(audio_stream, to_push, frames * 4);
-        audio_history.push(to_push, frames);
+        audio::for_each_audio_chunk(samples, frames, audio_mono, d.fade_in, d.fade_out, audio_work_buf,
+                                    [&](const int16_t *chunk, int n) {
+                                        SDL_PutAudioStreamData(audio_stream, chunk, n * 4);
+                                        audio_history.push(chunk, n);
+                                    });
         audio_tail_played = false;
     }
     SDL_UnlockAudioStream(audio_stream);
@@ -1194,6 +1232,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::fflush(nullptr);
         std::_Exit(0);
     }
+    main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     s.load();
     if (cli_dump) {
         std::error_code ec;
@@ -1328,7 +1367,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution);
+    pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -1338,11 +1377,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (const char *e = std::getenv("YW2_INTERP")) pica::set_frame_interpolation(std::atoi(e) != 0);
     if (const char *e = std::getenv("YW2_ZOOM")) pica::set_camera_zoom(float(std::atoi(e)) / 100.0f);
     if (const char *e = std::getenv("YW2_HUD")) pica::set_hud_scale(float(std::atoi(e)) / 100.0f);
+    const bool env_scale_override = std::getenv("YW2_SCALE") != nullptr;
     if (const char *e = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(e)); // test overrides
     if (const char *e = std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(std::atoi(e) != 0);
     open_audio();
     bool window_focused = true;
-    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+    {
+        std::lock_guard lk(audio_lock);
+        if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+    }
     layout.game = game_id;
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -1419,6 +1462,44 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool pip_dragging = false;
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
 
+    pica::AutoResolution auto_res;
+    bool auto_res_configured = false;
+    uint64_t auto_prev_present_ns = 0;
+    auto apply_resolution_setting = [&](bool is_startup) {
+        auto_prev_present_ns = 0;
+        if (env_scale_override) {
+            auto_res_configured = false;
+            pause_menu::set_auto_resolution_scale(0);
+            return;
+        }
+        if (s.resolution_auto) {
+            if (kernel::fixed_clock()) {
+                auto_res_configured = false;
+                const int fixed_s = pica::AutoResolution::kStartScale;
+                pica::set_resolution_scale(fixed_s);
+                pause_menu::set_auto_resolution_scale(fixed_s);
+            } else {
+                const uint64_t now_ns = SDL_GetTicksNS();
+                if (!auto_res_configured) {
+                    const int start_s = is_startup ? pica::AutoResolution::kStartScale : pica::resolution_scale();
+                    auto_res.configure(now_ns, start_s);
+                    auto_res_configured = true;
+                    (void)pica::take_frame_timing();
+                    LOG("video: 3D resolution: auto, starting at x%d", auto_res.scale());
+                } else {
+                    auto_res.restart(now_ns);
+                    (void)pica::take_frame_timing();
+                }
+                pica::set_resolution_scale(auto_res.scale());
+                pause_menu::set_auto_resolution_scale(auto_res.scale());
+            }
+        } else {
+            auto_res_configured = false;
+            pica::set_resolution_scale(s.resolution);
+            pause_menu::set_auto_resolution_scale(0);
+        }
+    };
+
     // Always-on Discord Rich Presence and IE Recomp in-game pause menu
     discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
     pause_menu::Callbacks menu_cb;
@@ -1431,7 +1512,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         next_present_ns = 0;
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
-        pica::set_resolution_scale(s.resolution);
+        apply_resolution_setting(false);
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -1463,6 +1544,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pause_menu::set_active_renderer(!gpu_description.empty()
                                         ? ("SDL_GPU (" + gpu_description + ")")
                                         : (rname ? std::string(rname) : std::string()));
+    apply_resolution_setting(true);
 
     bool paused = false;
     bool ff_toggle = false;
@@ -1475,6 +1557,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pip_dragging = false;
         next_present_ns = 0;
         last_present_ns = 0;
+        auto_prev_present_ns = 0;
+        if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
         if (p) {
             kernel::set_speed(1);
             if (ff_active) {
@@ -1486,14 +1570,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         kernel::set_paused(p);
         pause_menu::set_open(p);
         discord::set_paused(p);
-        if (audio_stream) {
+        {
             std::lock_guard lk(audio_lock);
             if (p) {
                 audio_fast_forward = false;
                 audio_paused = true;
                 fade_out_audio_locked();
             } else {
-                SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
+                if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
                 audio_paused = false;
                 restart_audio_locked();
             }
@@ -1674,12 +1758,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
+    main_loop_active.store(true, std::memory_order_release);
     for (;;) {
+        handle_pending_fatal();
         const uint64_t frame_start_ns = SDL_GetTicksNS();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             pause_menu::track_input_device(e);
             if (e.type == SDL_EVENT_QUIT) {
+                main_loop_active.store(false, std::memory_order_release);
                 kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
@@ -1696,6 +1783,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
                 next_present_ns = 0;
                 last_present_ns = 0;
+                auto_prev_present_ns = 0;
+                if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
                 apply_layout();
                 continue;
             }
@@ -1723,6 +1812,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 window_focused = false;
                 pip_dragging = false;
+                auto_prev_present_ns = 0;
+                if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
                 {
                     std::lock_guard lk(audio_lock);
                     if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
@@ -1738,6 +1829,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
                 window_focused = true;
+                auto_prev_present_ns = 0;
+                if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
                 {
                     std::lock_guard lk(audio_lock);
                     if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
@@ -1901,9 +1994,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ff_last_present_ns = frame_start_ns;
             next_present_ns = 0;
             last_present_ns = 0;
+            auto_prev_present_ns = 0;
+            if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
             kernel::set_speed(ff_active ? ff_speed : 1);
             SDL_SetWindowTitle(window, (ff_active ? (title + ui::L(" [>> fast forward]")) : title).c_str());
-            if (audio_stream) {
+            {
                 std::lock_guard lk(audio_lock);
                 audio_fast_forward = ff_active;
                 if (ff_active) {
@@ -1956,6 +2051,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
+        const uint64_t render_start_ns = SDL_GetTicksNS();
         bool need_layout = false;
         {
             std::lock_guard lk(frame_lock);
@@ -2117,6 +2213,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
             } else if (act == pause_menu::Action::Restart) {
+                main_loop_active.store(false, std::memory_order_release);
                 kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
@@ -2133,6 +2230,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::fflush(nullptr);
                 std::_Exit(0);
             } else if (act == pause_menu::Action::Quit) {
+                main_loop_active.store(false, std::memory_order_release);
                 kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
@@ -2142,9 +2240,30 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::_Exit(0);
             }
         }
+        const uint64_t pre_present_ns = SDL_GetTicksNS() - render_start_ns;
         SDL_RenderPresent(renderer);
         last_present_ns = SDL_GetTicksNS();
         if (ff_active) ff_last_present_ns = last_present_ns;
+        const uint64_t sdl_total_present_ns = last_present_ns - render_start_ns;
+        const uint64_t present_elapsed_ns = auto_prev_present_ns ? (last_present_ns - auto_prev_present_ns) : 0;
+        auto_prev_present_ns = last_present_ns;
+        if (s.resolution_auto && auto_res_configured && !env_scale_override && !kernel::fixed_clock() && !paused &&
+            !ff_active && window_focused) {
+            const pica::FrameTiming ft = pica::take_frame_timing();
+            const uint64_t budget_ns = (s.fps_cap == 30) ? kCap30Ns : kCap60Ns;
+            uint64_t work_ns = 0, scaled_ns = 0;
+            pica::effective_auto_work_ns(ft.work_ns, ft.scaled_ns, ft.cmd_ns, pre_present_ns, sdl_total_present_ns,
+                                         present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
+            const int shown_scale = ft.serial != 0 ? ft.scale : pica::resolution_scale();
+            const int prev_scale = auto_res.scale();
+            if (auto_res.frame(last_present_ns, work_ns, scaled_ns, ft.drew_3d, shown_scale, budget_ns)) {
+                pica::set_resolution_scale(auto_res.scale());
+                pause_menu::set_auto_resolution_scale(auto_res.scale());
+                LOG("video: 3D resolution (auto): x%d -> x%d (work %.1f ms, scaled %.1f ms, budget %.1f ms)",
+                    prev_scale, auto_res.scale(), auto_res.work_ns() / 1e6, auto_res.scaled_ns() / 1e6,
+                    double(budget_ns) / 1e6);
+            }
+        }
         // Safely destroy wrappers and release GPU LCD textures retired by the GPU thread once no
         // screen references them (prevents both cross-thread UAF and wrapped/VRAM leaks).
         pica::gpu::take_retired_lcd_textures(pending_retire);

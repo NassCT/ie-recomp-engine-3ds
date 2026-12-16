@@ -20,6 +20,8 @@ void shutdown();
 
 // Updates the active graphics backend description shown in Display > Renderer.
 void set_active_renderer(const std::string &name);
+// Updates the currently active scale chosen by resolution_3d = auto (0 when fixed).
+void set_auto_resolution_scale(int scale);
 // Tracks the last input device (keyboard/mouse vs gamepad) for button_icons = auto.
 void track_input_device(const SDL_Event &e);
 // Records the connected controller type so button_icons = auto picks Xbox/PlayStation/Nintendo labels.

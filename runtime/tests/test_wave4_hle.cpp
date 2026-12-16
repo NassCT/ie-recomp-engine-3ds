@@ -8,12 +8,14 @@
 #include "audio/dsp_hle.h"
 #include "dump.h"
 #include "frontend/frontend.h"
+#include "frontend/settings.h"
 #include "hle/service.h"
 #include "hle/shared_font.h"
 #include "kernel/kernel.h"
 #include "level5.h"
 #include "log.h"
 #include "memory.h"
+#include "net/online.h"
 #include "platform.h"
 #include "video/pica.h"
 
@@ -41,6 +43,8 @@
 
 namespace hle {
 void register_apt();
+void register_cfg();
+void register_frd();
 void register_hid();
 void register_dsp();
 } // namespace hle
@@ -73,7 +77,18 @@ bool g_audio_fade_out_saw_unlocked_kernel = false;
 
 namespace platform {
 std::filesystem::path data_dir() { return g_test_data_dir; }
+uint64_t console_id() { return 0x1122334455667788ull; }
 } // namespace platform
+
+namespace online {
+bool enabled() { return false; }
+const Account &account() {
+    static Account a;
+    return a;
+}
+GameAuth login(uint32_t, uint64_t, uint32_t, uint32_t) { return {}; }
+uint64_t friend_code_of(uint32_t pid) { return uint64_t(pid) | (uint64_t(0x55AAu) << 32); }
+} // namespace online
 
 namespace pica {
 uint8_t *phys(uint32_t paddr, uint32_t size) {
@@ -110,6 +125,12 @@ void audio_restart() {
     g_audio_restart_calls++;
     std::unique_lock lk(kernel::k().lock, std::try_to_lock);
     g_audio_restart_saw_unlocked_kernel = lk.owns_lock();
+}
+
+void Settings::reset_controls() {}
+Settings &settings() {
+    static Settings s;
+    return s;
 }
 
 void audio_fade_out() {
@@ -719,6 +740,162 @@ void test_dump_and_level5_hardening() {
     CHECK(!level5::read_arc0(huge_reader, 0x20000000ull).has_value());
 }
 
+// ---- 3DS-45: cfg:u, frd:u, and service.h IPC nominal replies & bounds guards ----
+
+void test_cfg_frd_and_service_stubs() {
+    // Open a tiny synthetic IE3 Team Ogre Attacks! (EUR) dump so dump().program_id() is valid.
+    const std::filesystem::path tmp_dir = std::filesystem::temp_directory_path() / "ie3_wave5_cfg_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+    const std::filesystem::path cxi_path = tmp_dir / "ie3_eur_stub.cxi";
+    {
+        std::vector<uint8_t> romfs(0x1200u, 0);
+        std::memcpy(&romfs[0], "IVFC", 4);
+        uint32_t mh = 0x20u, bs = 12u;
+        uint64_t l3_sz = 0x200u;
+        std::memcpy(&romfs[0x08], &mh, 4);
+        std::memcpy(&romfs[0x44], &l3_sz, 8);
+        std::memcpy(&romfs[0x4C], &bs, 4);
+        uint32_t l3_off = 0x1000u, dir_off = 0x40u, dir_sz = 0x18u, file_off = 0x58u, data_off = 0x60u;
+        std::memcpy(&romfs[l3_off + 0x0C], &dir_off, 4);
+        std::memcpy(&romfs[l3_off + 0x10], &dir_sz, 4);
+        std::memcpy(&romfs[l3_off + 0x1C], &file_off, 4);
+        std::memcpy(&romfs[l3_off + 0x24], &data_off, 4);
+        uint32_t none = 0xFFFFFFFFu;
+        std::memcpy(&romfs[l3_off + dir_off + 4], &none, 4);
+        std::memcpy(&romfs[l3_off + dir_off + 8], &none, 4);
+        std::memcpy(&romfs[l3_off + dir_off + 12], &none, 4);
+        std::memcpy(&romfs[l3_off + dir_off + 16], &none, 4);
+
+        const size_t exefs_off = 0x600u, exefs_size = 0x400u, romfs_off = exefs_off + exefs_size;
+        std::vector<uint8_t> cxi(romfs_off + romfs.size(), 0);
+        std::memcpy(&cxi[0x100], "NCCH", 4);
+        const uint64_t ie3_ogre_eur_id = 0x00040000000F7F00ull;
+        std::memcpy(&cxi[0x118], &ie3_ogre_eur_id, 8);
+        cxi[0x18D] = 0x2; // Executable
+        cxi[0x18F] = 0x4; // NoCrypto
+        uint32_t exefs_off_u = uint32_t(exefs_off / 0x200), exefs_sz_u = uint32_t(exefs_size / 0x200);
+        uint32_t romfs_off_u = uint32_t(romfs_off / 0x200), romfs_sz_u = uint32_t(romfs.size() / 0x200);
+        std::memcpy(&cxi[0x1A0], &exefs_off_u, 4);
+        std::memcpy(&cxi[0x1A4], &exefs_sz_u, 4);
+        std::memcpy(&cxi[0x1B0], &romfs_off_u, 4);
+        std::memcpy(&cxi[0x1B4], &romfs_sz_u, 4);
+        std::memcpy(&cxi[exefs_off], ".code", 5);
+        uint32_t code_sz = 8u;
+        std::memcpy(&cxi[exefs_off + 12], &code_sz, 4);
+        std::memcpy(&cxi[romfs_off], romfs.data(), romfs.size());
+        std::ofstream f(cxi_path, std::ios::binary);
+        f.write(reinterpret_cast<const char *>(cxi.data()), std::streamsize(cxi.size()));
+    }
+    frontend::settings().language = 2; // French (EUR)
+    open_dump(cxi_path);
+
+    hle::register_cfg();
+    hle::register_frd();
+    auto cfg = hle::get_service("cfg:u");
+    auto frd = hle::get_service("frd:u");
+    CHECK(cfg != nullptr);
+    CHECK(frd != nullptr);
+
+    // IE3 EUR console identity: region 2 (EUR), country 77 (France), language 2 (French)
+    CHECK(hle::console_identity().region == 2u);
+    CHECK(hle::console_identity().country == 77u);
+    CHECK(hle::console_identity().language == 2u);
+
+    uint32_t out[64]{};
+
+    // cfg:u nominal system info replies
+    CHECK(run_ipc(*cfg, {(0x0002u << 16)}, out) == kernel::RESULT_OK); // SecureInfoGetRegion
+    CHECK(out[2] == 2u);
+
+    CHECK(run_ipc(*cfg, {(0x0003u << 16) | (1u << 6), 0x1234u}, out) == kernel::RESULT_OK); // GenHashConsoleUnique
+    const uint32_t h_lo1 = out[2], h_hi1 = out[3];
+    CHECK((h_hi1 & ~0xFFFFFu) == 0);
+    CHECK(run_ipc(*cfg, {(0x0003u << 16) | (1u << 6), 0x1234u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == h_lo1 && out[3] == h_hi1); // deterministic for same salt
+
+    CHECK(run_ipc(*cfg, {(0x0004u << 16)}, out) == kernel::RESULT_OK); // GetRegionCanadaUSA
+    CHECK(out[2] == 0u);
+
+    CHECK(run_ipc(*cfg, {(0x0005u << 16)}, out) == kernel::RESULT_OK); // GetSystemModel -> 0 (3DS)
+    CHECK(out[2] == 0u);
+
+    CHECK(run_ipc(*cfg, {(0x0006u << 16)}, out) == kernel::RESULT_OK); // GetModelNintendo2DS -> 1 (not 2DS)
+    CHECK(out[2] == 1u);
+
+    // cfg:u GetConfigInfoBlk2: live mono toggle + committed buffer validation
+    constexpr uint32_t kCfgBuf = 0x08040000u;
+    mem::commit(kCfgBuf, mem::PAGE);
+    frontend::settings().mono = false;
+    CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 1u, 0x00070001u, 0x1Cu, kCfgBuf}, out) == kernel::RESULT_OK);
+    CHECK(mem::ptr(kCfgBuf)[0] == 1u); // stereo
+    frontend::settings().mono = true;
+    CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 1u, 0x00070001u, 0x1Cu, kCfgBuf}, out) == kernel::RESULT_OK);
+    CHECK(mem::ptr(kCfgBuf)[0] == 0u); // mono
+    frontend::settings().mono = false;
+
+    // Unmapped destination buffer must fail cleanly with RESULT_INVALID_COMBINATION (no crash)
+    CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 0x20u, 0x000A0000u, 0x20Cu, 0x09900000u}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    // 32-bit wraparound destination buffer must also fail cleanly
+    CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 0x2000u, 0x000A0000u, 0x20Cu, 0xFFFFF800u}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+
+    // frd:u nominal replies expected by IE3
+    CHECK(run_ipc(*frd, {(0x0032u << 16) | (1u << 6), 0x07000000u}, out) == kernel::RESULT_OK); // SetClientSdkVersion
+    CHECK(run_ipc(*frd, {(0x0001u << 16)}, out) == kernel::RESULT_OK); // HasLoggedIn
+    CHECK(out[2] == 0u);
+    CHECK(run_ipc(*frd, {(0x0002u << 16)}, out) == kernel::RESULT_OK); // IsOnline
+    CHECK(out[2] == 0u);
+    CHECK(run_ipc(*frd, {(0x0005u << 16)}, out) == kernel::RESULT_OK); // GetMyFriendKey
+    CHECK((out[2] & 1u) == 1u && out[3] == 0u && out[4] == 0u && out[5] == 0u);
+    CHECK(run_ipc(*frd, {(0x0006u << 16)}, out) == kernel::RESULT_OK); // GetMyProfile
+    CHECK((out[2] & 0xFFu) == hle::console_identity().region && out[3] == 1u);
+
+    // GetMyScreenName: UTF-16LE encoding (unsigned byte promotion, zero-terminated)
+    frontend::settings().player_name = "Mark";
+    CHECK(run_ipc(*frd, {(0x0009u << 16)}, out) == kernel::RESULT_OK);
+    CHECK((out[2] & 0xFFFFu) == 'M' && (out[2] >> 16) == 'a');
+    CHECK((out[3] & 0xFFFFu) == 'r' && (out[3] >> 16) == 'k');
+    CHECK((out[4] & 0xFFFFu) == 0u);
+    frontend::settings().player_name.clear();
+
+    // Friend key list, event notification, server types, and extended profile stubs return zeroed words
+    CHECK(run_ipc(*frd, {(0x0011u << 16) | (2u << 6), 0u, 100u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u);
+    CHECK(run_ipc(*frd, {(0x0022u << 16) | (1u << 6), 8u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u && out[3] == 0u);
+    CHECK(run_ipc(*frd, {(0x0023u << 16)}, out) == kernel::RESULT_OK); // GetLastResponseResult
+    CHECK(run_ipc(*frd, {(0x0030u << 16)}, out) == kernel::RESULT_OK); // GetServerTypes
+    CHECK(out[2] == 0u && out[3] == 1u && out[4] == 1u);
+
+    // Pre-fill request words to confirm new stubs explicitly zero their reply payload words
+    CHECK(run_ipc(*frd, {(0x000Bu << 16) | (2u << 6), 0xAAAAAAAAu, 0xBBBBBBBBu}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u && out[3] == 0u);
+    CHECK(run_ipc(*frd, {(0x0021u << 16) | (3u << 6), 0x11u, 0x22u, 0x33u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u && out[3] == 0u && out[4] == 0u);
+
+    // Malformed oversized header in FRD Login (normal_count + translates >= 64) must not OOB-read req.in
+    CHECK(run_ipc(*frd, {(0x0003u << 16) | (63u << 6) | 63u}, out) == 0xC8A0C4A2u);
+
+    // service.h Request::arg and Response::push bounds guards
+    uint32_t raw_cmd[65];
+    for (int i = 0; i < 65; i++) raw_cmd[i] = 0xDEADBEEFu;
+    hle::Request req{};
+    req.cmd = raw_cmd;
+    req.in[1] = 0x12345678u;
+    CHECK(req.arg(0) == 0x12345678u);
+    CHECK(req.arg(-1) == 0u);
+    CHECK(req.arg(63) == 0u);
+    hle::Request::Response resp = req.reply(1, 0);
+    for (int i = 0; i < 80; i++) resp.push(uint32_t(i));
+    CHECK(resp.pos == 64);
+    CHECK(raw_cmd[64] == 0xDEADBEEFu); // sentinel past 64-word IPC buffer untouched
+
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -727,6 +904,7 @@ int main() {
     test_hid_interactive_vs_headless();
     test_dsp_ipc_wraparound_and_lock_decoupling();
     test_dump_and_level5_hardening();
+    test_cfg_frd_and_service_stubs();
     std::printf("test_wave4_hle: ok\n");
     return 0;
 }

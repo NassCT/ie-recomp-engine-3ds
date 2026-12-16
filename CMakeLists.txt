@@ -349,6 +349,8 @@ add_executable(test_wave4_hle
     runtime/src/dump.cpp
     runtime/src/level5.cpp
     runtime/src/hle/apt.cpp
+    runtime/src/hle/cfg.cpp
+    runtime/src/hle/frd.cpp
     runtime/src/hle/shared_font.cpp
     runtime/src/hle/hid.cpp
     runtime/src/hle/dsp.cpp
@@ -367,3 +369,14 @@ else()
     target_link_libraries(test_wave4_hle PRIVATE m)
 endif()
 add_test(NAME test_wave4_hle COMMAND test_wave4_hle)
+
+add_executable(test_res_auto
+    runtime/tests/test_res_auto.cpp
+)
+target_include_directories(test_res_auto PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_res_auto PRIVATE /W4)
+else()
+    target_compile_options(test_res_auto PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_res_auto COMMAND test_res_auto)

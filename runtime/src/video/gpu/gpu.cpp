@@ -171,10 +171,26 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
 }
 
 Surface *find_color_surface(uint32_t addr) {
+    int cur_margin = 0, cur_scale = 1;
+    requested_enhancement(&cur_margin, &cur_scale);
     Surface *best = nullptr;
-    for (auto &s : surfaces)
-        if (!s->depth && s->addr == addr && (!best || s->width * s->height > best->width * best->height))
+    for (auto &s : surfaces) {
+        if (s->depth || s->addr != addr) continue;
+        if (!best) {
             best = s.get();
+            continue;
+        }
+        const uint32_t area = s->width * s->height;
+        const uint32_t best_area = best->width * best->height;
+        if (area > best_area) {
+            best = s.get();
+        } else if (area == best_area) {
+            const int target_margin = s->height == 400 ? cur_margin : 0;
+            const bool s_cur = (s->scale == cur_scale && s->margin == target_margin && !s->reload);
+            const bool b_cur = (best->scale == cur_scale && best->margin == target_margin && !best->reload);
+            if ((s_cur && !b_cur) || (s_cur == b_cur && s->last_used >= best->last_used)) best = s.get();
+        }
+    }
     return best;
 }
 
@@ -2007,6 +2023,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                       uint32_t flags) {
     if (!ok.load(std::memory_order_acquire)) return false;
+    const int64_t t0 = now_ns();
     apply_pending_invalidations();
     list_hashes.clear();
     if (in_h == 400) { // a top-screen frame is done
@@ -2023,9 +2040,20 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         return false;
     }
     uint32_t p = to_physical(in);
+    int cur_margin = 0, cur_scale = 1;
+    requested_enhancement(&cur_margin, &cur_scale);
+    if (!top) cur_margin = 0;
     Surface *src = nullptr;
-    for (auto &s : surfaces)
-        if (!s->depth && s->addr == p && s->width == in_w && s->height == in_h) src = s.get();
+    for (auto &s : surfaces) {
+        if (s->depth || s->addr != p || s->width != in_w || s->height != in_h) continue;
+        if (!src) {
+            src = s.get();
+            continue;
+        }
+        const bool s_cur = (s->scale == cur_scale && s->margin == cur_margin);
+        const bool src_cur = (src->scale == cur_scale && src->margin == cur_margin);
+        if ((s_cur && !src_cur) || (s_cur == src_cur && s->last_used >= src->last_used)) src = s.get();
+    }
     // the LCDs take linear RGB output; other transfers (into textures) go through guest memory
     bool to_lcd = !(flags & 2) && !(flags & 0x20) && (((flags >> 12) & 7) <= 1);
     if (!src || !to_lcd) {
@@ -2033,6 +2061,14 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         return false;
     }
     flush();
+    // Batch is now empty: mark superseded surfaces at other scales/margins for clean cache trimming.
+    for (auto &s : surfaces) {
+        if (s.get() != src && !s->depth && s->addr == p && s->width == in_w && s->height == in_h &&
+            (s->scale != src->scale || s->margin != src->margin)) {
+            s->drawn = false;
+            s->reload = true;
+        }
+    }
     uint32_t hs = ((flags >> 24) & 3) ? 1 : 0, vs = ((flags >> 24) & 3) == 2 ? 1 : 0;
     int w = int(src->th >> vs), h = int(src->tw >> hs); // upright: rows of the output become columns
     (void)out_w, (void)out_h;
@@ -2127,7 +2163,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         q.last_push = vblanks.load(), q.addr = out;
     }
     SDL_UnlockMutex(lcd_lock);
-    if (top) end_interp_frame();
+    if (top) {
+        end_interp_frame();
+        finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d());
+    }
     return true;
 }
 

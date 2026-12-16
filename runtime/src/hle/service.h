@@ -23,14 +23,16 @@ struct Request {
     uint16_t id() const { return uint16_t(in[0] >> 16); }
     uint32_t header() const { return in[0]; }
     uint32_t normal_count() const { return (in[0] >> 6) & 0x3F; }
-    uint32_t arg(int i) const { return in[1 + i]; }
+    uint32_t arg(int i) const { return (i >= 0 && i < 63) ? in[1 + i] : 0; }
 
     // Builds a response in place: `normals` words (result code first), then handle/buffer
     // descriptors and their values written with the push functions.
     struct Response {
         uint32_t *cmd;
         int pos;
-        void push(uint32_t v) { cmd[pos++] = v; }
+        void push(uint32_t v) {
+            if (pos >= 0 && pos < 64) cmd[pos++] = v;
+        }
         void push64(uint64_t v) {
             push(uint32_t(v));
             push(uint32_t(v >> 32));

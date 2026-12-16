@@ -24,7 +24,8 @@ namespace {
 // the last translate word: the handle the game passed (an event)
 uint32_t last_handle(const Request &req) {
     uint32_t translates = req.header() & 0x3F;
-    return translates ? req.in[req.normal_count() + translates] : 0;
+    uint32_t idx = req.normal_count() + translates;
+    return (translates && idx < 64) ? req.in[idx] : 0;
 }
 
 uint32_t my_pid() {
@@ -161,7 +162,7 @@ struct Frd : Service {
             std::memcpy(out, head, 8);
             std::strncpy(reinterpret_cast<char *>(out + 0x08), auth.host.c_str(), 0x1F);
             std::memcpy(out + 0x28, &auth.port, 2);
-            std::strncpy(reinterpret_cast<char *>(out + 0x30), auth.token.c_str(), 0xFF);
+            std::strncpy(reinterpret_cast<char *>(out + 0x30), auth.token.c_str(), 0xF7);
             std::memcpy(out + 0x128, &auth.server_time, 8);
             auto r = req.reply(1, 2, auth_done ? kernel::RESULT_OK : 0xC8A0C4A2);
             req.push_static_buffer(r, 0, out, std::min<uint32_t>(room, sizeof out));
@@ -183,10 +184,38 @@ struct Frd : Service {
             for (int i = 0; i < 6; i++) r.push(uint32_t(units[i * 2]) | uint32_t(units[i * 2 + 1]) << 16);
             break;
         }
+        case 0x000B:   // GetMyPlayingGame -> 8-byte GameDescription (zero = none)
+        case 0x000C: { // GetMyFavoriteGame -> 8-byte GameDescription (zero = none)
+            auto r = req.reply(3, 0);
+            r.push(0);
+            r.push(0);
+            break;
+        }
+        case 0x000D: { // GetMyNcPrincipalId -> 0
+            auto r = req.reply(2, 0);
+            r.push(0);
+            break;
+        }
+        case 0x000E: { // GetMyComment -> 17 UTF-16 chars (9 words, empty)
+            auto r = req.reply(10, 0);
+            for (int i = 0; i < 9; i++) r.push(0);
+            break;
+        }
         case 0x0011: { // GetFriendKeyList(offset, max) -> count, static buffer: none
             auto r = req.reply(2, 2);
             r.push(0);
             req.push_static_buffer(r, 0, nullptr, 0);
+            break;
+        }
+        case 0x001D: // AttachToEventNotification(event)
+        case 0x0020: // SetNotificationMask(mask)
+            req.reply(1, 0);
+            break;
+        case 0x0021: { // GetMyPreference -> is_public, show_game_name, show_played_game
+            auto r = req.reply(4, 0);
+            r.push(0);
+            r.push(0);
+            r.push(0);
             break;
         }
         default:

@@ -947,6 +947,18 @@ void test_kernel_speed_scaling() {
     kernel::set_speed(1);
 }
 
+static void test_datetime_computation() {
+    // 1970-01-01 00:00:00 UTC == 2208988800 s since 1900-01-01 00:00:00
+    CHECK(kernel::compute_datetime_ms(0, 0) == 2208988800000ull);
+    // UTC+2 (+7200 s) adds 7200000 ms
+    CHECK(kernel::compute_datetime_ms(1'000'000ll, 7200) == 2208988800000ull + 1'000'000ull + 7'200'000ull);
+    // UTC-5 (-18000 s) subtracts 18000000 ms
+    CHECK(kernel::compute_datetime_ms(1'700'000'000'000ll, -18000) ==
+          2208988800000ull + 1'700'000'000'000ull - 18'000'000ull);
+    // Underflow before 1900 clamps to 0
+    CHECK(kernel::compute_datetime_ms(-3'000'000'000'000ll, 0) == 0ull);
+}
+
 } // namespace
 
 int main() {
@@ -955,6 +967,7 @@ int main() {
     test_tls_allocator_and_validation_helpers();
     test_kernel_svcs_threads_and_pause();
     test_kernel_speed_scaling();
+    test_datetime_computation();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }
