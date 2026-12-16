@@ -18,14 +18,22 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - name: Recompiler and unpacker unit tests
         run: cargo test --workspace
+      - name: C++ unit tests
+        run: |
+          cmake -B build-tests -DCLOCKWORK_TESTS_ONLY=ON
+          cmake --build build-tests --config Release
+          ctest --test-dir build-tests -C Release --output-on-failure
       - name: Python tests
         run: python -m unittest discover -s tools/tests -t tools -v
       - name: No game data in the repository

@@ -9,6 +9,7 @@
 #include "log.h"
 #include "memory.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace hle {
@@ -81,7 +82,14 @@ struct Hid : Service {
         if (!shared->mapped) return;
         uint64_t now = kernel::ticks();
         frontend::Input in = current_input();
-        touch_latch.apply(in, kernel::ticks_to_ns(now));
+        static const bool latch_touch = [] {
+            auto set = [](const char *k) {
+                const char *v = std::getenv(k);
+                return v && *v && *v != '0';
+            };
+            return set("YW2_HEADLESS") || set("YW2_CONTROL") || set("YW2_PRESS");
+        }();
+        if (latch_touch) touch_latch.apply(in, kernel::ticks_to_ns(now));
 
         // pad: header (ticks, index, raw state, circle pad) and 8 entries of 0x10 bytes at 0x28
         pad_index = (pad_index + 1) % 8;

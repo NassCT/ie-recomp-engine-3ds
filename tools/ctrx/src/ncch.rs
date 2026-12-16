@@ -9,13 +9,17 @@ pub const MEDIA_UNIT: u64 = 0x200;
 /// first content (an update's, as GodMode9's "Decrypt file" writes it).
 pub fn main_partition(data: &[u8]) -> Result<(usize, usize), String> {
     if data.len() >= 0x200 && &data[0x100..0x104] == b"NCSD" {
-        let offset = u32_at(data, 0x120) as u64 * MEDIA_UNIT;
-        let size = u32_at(data, 0x124) as u64 * MEDIA_UNIT;
-        let (start, end) = (offset as usize, (offset + size) as usize);
-        if end > data.len() {
+        let offset = (u32_at(data, 0x120) as u64)
+            .checked_mul(MEDIA_UNIT)
+            .ok_or("NCSD partition 0 offset overflow")?;
+        let size = (u32_at(data, 0x124) as u64)
+            .checked_mul(MEDIA_UNIT)
+            .ok_or("NCSD partition 0 size overflow")?;
+        let end = offset.checked_add(size).ok_or("NCSD partition 0 range overflow")?;
+        if end > data.len() as u64 {
             return Err("NCSD partition 0 extends past end of file (truncated dump?)".into());
         }
-        Ok((start, end))
+        Ok((offset as usize, end as usize))
     } else if data.len() >= 0x200 && &data[0x100..0x104] == b"NCCH" {
         Ok((0, data.len()))
     } else if data.len() >= 0x20 && u32_at(data, 0) == 0x2020 {
@@ -28,31 +32,45 @@ pub fn main_partition(data: &[u8]) -> Result<(usize, usize), String> {
 /// A CIA's first content: header, certificates, ticket and TMD come first, each
 /// 64-byte aligned. Its TMD record says whether the content is still encrypted
 fn cia_content(data: &[u8]) -> Result<(usize, usize), String> {
-    let align = |x: u64| (x + 63) & !63;
-    let certs = align(0x2020);
-    let ticket = certs + align(u32_at(data, 8) as u64);
-    let tmd = ticket + align(u32_at(data, 12) as u64);
-    let contents = tmd + align(u32_at(data, 16) as u64);
+    let align = |x: u64| x.checked_add(63).map(|v| v & !63);
+    let certs = align(0x2020).ok_or("CIA header overflow")?;
+    let ticket = certs
+        .checked_add(align(u32_at(data, 8) as u64).ok_or("CIA certs size overflow")?)
+        .ok_or("CIA offset overflow")?;
+    let tmd = ticket
+        .checked_add(align(u32_at(data, 12) as u64).ok_or("CIA ticket size overflow")?)
+        .ok_or("CIA offset overflow")?;
+    let contents = tmd
+        .checked_add(align(u32_at(data, 16) as u64).ok_or("CIA TMD size overflow")?)
+        .ok_or("CIA offset overflow")?;
     let be32 = |at: usize| -> Result<u32, String> {
-        data.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok_or("CIA is truncated".to_string())
+        let end = at.checked_add(4).ok_or("CIA offset overflow")?;
+        data.get(at..end)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .ok_or_else(|| "CIA is truncated".to_string())
     };
-    let sig = match be32(tmd as usize)? {
-        0x10003 => 0x23C,
-        0x10004 => 0x13C,
-        0x10005 => 0x7C,
+    let tmd_u = usize::try_from(tmd).map_err(|_| "CIA TMD offset overflow")?;
+    let sig = match be32(tmd_u)? {
+        0x10003 => 0x23Cusize,
+        0x10004 => 0x13Cusize,
+        0x10005 => 0x7Cusize,
         t => return Err(format!("CIA: unknown TMD signature type {t:#x}")),
     };
-    let record = tmd as usize + 4 + sig + 0xC4 + 64 * 0x24;
-    let flags = be32(record + 4)?;
+    let record = tmd_u
+        .checked_add(4 + sig + 0xC4 + 64 * 0x24)
+        .ok_or("CIA record offset overflow")?;
+    let flags = be32(record.checked_add(4).ok_or("CIA record offset overflow")?)?;
     if flags & 1 != 0 {
         return Err("this .cia is encrypted; decrypt it with GodMode9 (Decrypt file) first".into());
     }
-    let size = (be32(record + 8)? as u64) << 32 | be32(record + 12)? as u64;
-    let (start, end) = (contents as usize, (contents + size) as usize);
-    if end > data.len() {
+    let hi = be32(record.checked_add(8).ok_or("CIA record offset overflow")?)? as u64;
+    let lo = be32(record.checked_add(12).ok_or("CIA record offset overflow")?)? as u64;
+    let size = (hi << 32) | lo;
+    let end = contents.checked_add(size).ok_or("CIA content range overflow")?;
+    if end > data.len() as u64 {
         return Err("CIA content extends past end of file (truncated?)".into());
     }
-    Ok((start, end))
+    Ok((contents as usize, end as usize))
 }
 
 pub struct Region {
@@ -86,12 +104,35 @@ impl<'a> Ncch<'a> {
             .to_string();
 
         let exheader_size = u32_at(data, 0x180) as usize;
-        let exheader = (exheader_size >= 0x400).then(|| &data[0x200..0x200 + 0x400]);
+        let exheader = if exheader_size >= 0x400 {
+            if data.len() < 0x600 {
+                return Err("NCCH truncated inside exheader".into());
+            }
+            Some(&data[0x200..0x600])
+        } else {
+            None
+        };
 
-        let region = |off_at: usize| {
-            let offset = u32_at(data, off_at) as usize * MEDIA_UNIT as usize;
-            let size = u32_at(data, off_at + 4) as usize * MEDIA_UNIT as usize;
-            (size != 0 && offset + size <= data.len()).then_some(Region { offset, size })
+        let region = |off_at: usize, label: &str| -> Result<Option<Region>, String> {
+            let offset = (u32_at(data, off_at) as u64)
+                .checked_mul(MEDIA_UNIT)
+                .ok_or_else(|| format!("NCCH {label} offset overflow"))?;
+            let size = (u32_at(data, off_at + 4) as u64)
+                .checked_mul(MEDIA_UNIT)
+                .ok_or_else(|| format!("NCCH {label} size overflow"))?;
+            if size == 0 {
+                return Ok(None);
+            }
+            let end = offset
+                .checked_add(size)
+                .ok_or_else(|| format!("NCCH {label} range overflow"))?;
+            if end > data.len() as u64 {
+                return Err(format!("NCCH {label} extends past end of partition (truncated dump?)"));
+            }
+            Ok(Some(Region {
+                offset: offset as usize,
+                size: size as usize,
+            }))
         };
 
         Ok(Ncch {
@@ -99,8 +140,8 @@ impl<'a> Ncch<'a> {
             program_id,
             product_code,
             exheader,
-            exefs: region(0x1A0),
-            romfs: region(0x1B0),
+            exefs: region(0x1A0, "ExeFS")?,
+            romfs: region(0x1B0, "RomFS")?,
         })
     }
 }
@@ -162,15 +203,53 @@ pub fn exefs_files(exefs: &[u8]) -> Result<Vec<ExefsFile<'_>>, String> {
             continue;
         }
         let name = String::from_utf8_lossy(&entry[..8]).trim_end_matches('\0').to_string();
-        let offset = 0x200 + u32_at(entry, 8) as usize;
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
+            return Err(format!("ExeFS entry has an unsafe name: {name:?}"));
+        }
+        let offset = 0x200usize
+            .checked_add(u32_at(entry, 8) as usize)
+            .ok_or_else(|| format!("ExeFS file {name} offset overflow"))?;
         let size = u32_at(entry, 12) as usize;
-        if offset + size > exefs.len() {
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| format!("ExeFS file {name} range overflow"))?;
+        if end > exefs.len() {
             return Err(format!("ExeFS file {name} extends past the ExeFS"));
         }
         files.push(ExefsFile {
             name,
-            data: &exefs[offset..offset + size],
+            data: &exefs[offset..end],
         });
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_truncated_exheader_and_regions() {
+        let mut buf = vec![0u8; 0x300];
+        buf[0x100..0x104].copy_from_slice(b"NCCH");
+        buf[0x18F] = 0x4; // NoCrypto
+        buf[0x180..0x184].copy_from_slice(&0x400u32.to_le_bytes());
+        assert!(Ncch::parse(&buf).is_err());
+
+        // Truncated RomFS must error instead of silently returning None
+        let mut buf2 = vec![0u8; 0x600];
+        buf2[0x100..0x104].copy_from_slice(b"NCCH");
+        buf2[0x18F] = 0x4;
+        buf2[0x1B0..0x1B4].copy_from_slice(&3u32.to_le_bytes());
+        buf2[0x1B4..0x1B8].copy_from_slice(&10u32.to_le_bytes());
+        assert!(Ncch::parse(&buf2).is_err());
+    }
+
+    #[test]
+    fn rejects_path_traversal_in_exefs() {
+        let mut exefs = vec![0u8; 0x400];
+        exefs[0..6].copy_from_slice(b"../bad");
+        exefs[12..16].copy_from_slice(&4u32.to_le_bytes());
+        assert!(exefs_files(&exefs).is_err());
+    }
 }

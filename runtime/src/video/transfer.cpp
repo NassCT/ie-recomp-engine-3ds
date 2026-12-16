@@ -18,8 +18,10 @@ namespace {
 uint8_t *any_ptr(uint32_t addr, uint32_t size) {
     if (uint8_t *p = phys(addr, size)) return p;
     if (!size) return nullptr;
-    for (uint32_t page = mem::page_down(addr); page < addr + size; page += mem::PAGE)
-        if (!mem::is_committed(page)) return nullptr;
+    uint64_t end = uint64_t(addr) + uint64_t(size);
+    if (end > (uint64_t(1) << 32)) return nullptr;
+    for (uint64_t page = mem::page_down(addr); page < end; page += mem::PAGE)
+        if (!mem::is_committed(uint32_t(page))) return nullptr;
     return mem::ptr(addr);
 }
 
@@ -93,17 +95,18 @@ void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, ui
     uint32_t in_width = (in_line & 0xFFFF) * 16, in_gap = (in_line >> 16) * 16;
     uint32_t out_width = (out_line & 0xFFFF) * 16, out_gap = (out_line >> 16) * 16;
     if (!size || !in_width || !out_width) return;
-    // total spans including gaps, for the mapping check
-    uint64_t in_span = uint64_t(size) / in_width * (in_width + in_gap) + in_width;
-    uint64_t out_span = uint64_t(size) / out_width * (out_width + out_gap) + out_width;
-    gpu::before_cpu_read(in, uint32_t(std::min<uint64_t>(in_span, 0x10000000)));
-    const uint8_t *src = any_ptr(in, uint32_t(std::min<uint64_t>(in_span, 0x10000000)));
-    uint8_t *dst = any_ptr(out, uint32_t(std::min<uint64_t>(out_span, 0x10000000)));
+    // exact total spans including only gaps crossed before the final byte
+    uint64_t in_span = uint64_t(size) + uint64_t((size - 1) / in_width) * in_gap;
+    uint64_t out_span = uint64_t(size) + uint64_t((size - 1) / out_width) * out_gap;
+    if (in_span > 0x10000000 || out_span > 0x10000000) return;
+    gpu::before_cpu_read(in, uint32_t(in_span));
+    const uint8_t *src = any_ptr(in, uint32_t(in_span));
+    uint8_t *dst = any_ptr(out, uint32_t(out_span));
     if (!src || !dst) {
         LOG("pica: texture copy %08x -> %08x outside mapped memory", in, out);
         return;
     }
-    gpu::invalidate(out, uint32_t(std::min<uint64_t>(out_span, 0x10000000)));
+    gpu::invalidate(out, uint32_t(out_span));
     uint32_t ipos = 0, opos = 0;
     while (size) {
         uint32_t n = std::min({in_width - ipos, out_width - opos, size});

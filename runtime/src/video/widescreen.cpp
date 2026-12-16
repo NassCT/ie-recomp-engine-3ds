@@ -83,6 +83,7 @@ void sync_to_guest() {
 } // namespace
 
 void set_widescreen(bool on) { requested_margin = on ? 14 : 0; } // 428 columns: 16:9 within a pixel
+void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
 void set_resolution_scale(int s) { requested_scale = s < 1 ? 1 : s > 4 ? 4 : s; }
 void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = requested_scale; }
 

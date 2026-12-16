@@ -18,7 +18,7 @@ struct Reader {
     bool ok = true;
     template <typename T> T get(size_t at) {
         T v{};
-        if (at + sizeof(T) > d.size()) {
+        if (at > d.size() || sizeof(T) > d.size() - at) {
             ok = false;
             return v;
         }
@@ -32,6 +32,14 @@ struct Channel {
     int16_t y1 = 0, y2 = 0;
 };
 
+bool add_rel(size_t base, int32_t rel, size_t limit, size_t &out) {
+    if (rel < 0) return false;
+    size_t u = size_t(rel);
+    if (base > limit || u > limit - base) return false;
+    out = base + u;
+    return true;
+}
+
 } // namespace
 
 std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
@@ -40,33 +48,51 @@ std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
         return std::nullopt;
     uint32_t info = 0, data = 0;
     for (uint16_t i = 0, n = r.get<uint16_t>(0x10); i < n && i < 8; i++) {
-        size_t ref = 0x14 + i * 12;
+        size_t ref = 0x14 + size_t(i) * 12;
         uint16_t type = r.get<uint16_t>(ref);
         uint32_t off = r.get<uint32_t>(ref + 4);
         if (type == INFO_BLOCK) info = off;
         if (type == DATA_BLOCK) data = off;
     }
-    if (!info || !data || std::memcmp(&file[std::min<size_t>(info, file.size() - 4)], "INFO", 4) != 0) return std::nullopt;
+    if (!r.ok || !info || !data) return std::nullopt;
+    if (size_t(info) > file.size() || file.size() - size_t(info) < 8 || std::memcmp(&file[info], "INFO", 4) != 0)
+        return std::nullopt;
+    if (size_t(data) > file.size() || file.size() - size_t(data) < 8 || std::memcmp(&file[data], "DATA", 4) != 0)
+        return std::nullopt;
 
     // INFO: references to the stream info, the track table and the channel table
-    size_t base = info + 8;
-    size_t stream = base + r.get<int32_t>(base + 4), channels_table = base + r.get<int32_t>(base + 0x14);
+    size_t base = size_t(info) + 8;
+    size_t stream = 0, channels_table = 0;
+    if (!add_rel(base, r.get<int32_t>(base + 4), file.size(), stream) ||
+        !add_rel(base, r.get<int32_t>(base + 0x14), file.size(), channels_table) || !r.ok)
+        return std::nullopt;
     uint8_t codec = r.get<uint8_t>(stream), loop = r.get<uint8_t>(stream + 1), count = r.get<uint8_t>(stream + 2);
     uint32_t rate = r.get<uint32_t>(stream + 4), loop_start = r.get<uint32_t>(stream + 8), total = r.get<uint32_t>(stream + 12);
     uint32_t blocks = r.get<uint32_t>(stream + 16), block_size = r.get<uint32_t>(stream + 20);
     uint32_t block_samples = r.get<uint32_t>(stream + 24), last_size = r.get<uint32_t>(stream + 28);
     uint32_t last_samples = r.get<uint32_t>(stream + 32), last_padded = r.get<uint32_t>(stream + 36);
-    uint32_t data_start = data + 8 + r.get<uint32_t>(stream + 0x34);
+    uint32_t sample_rel = r.get<uint32_t>(stream + 0x34);
     (void)last_size;
-    if (!r.ok || !count || !rate || !blocks || codec > DSP_ADPCM) return std::nullopt;
+    if (!r.ok || !count || count > 16 || !rate || !blocks || codec > DSP_ADPCM) return std::nullopt;
+    if (blocks > 1 && block_size == 0) return std::nullopt;
+    uint64_t data_start = uint64_t(data) + 8 + uint64_t(sample_rel);
+    if (data_start > file.size()) return std::nullopt;
+
+    // Guard total sample count against crafted headers trying to trigger OOM
+    constexpr uint64_t MAX_SAMPLES = 64ull * 1024u * 1024u;
+    uint64_t decoded_samples = uint64_t(blocks - 1) * uint64_t(block_samples) + uint64_t(last_samples);
+    if (decoded_samples == 0 || decoded_samples > MAX_SAMPLES || total > MAX_SAMPLES) return std::nullopt;
 
     std::vector<Channel> ch(count);
     if (codec == DSP_ADPCM) {
         uint32_t listed = r.get<uint32_t>(channels_table);
-        for (uint32_t c = 0; c < count && c < listed; c++) {
-            size_t entry = channels_table + r.get<int32_t>(channels_table + 4 + c * 8 + 4);
-            size_t adpcm = entry + r.get<int32_t>(entry + 4);
-            for (int k = 0; k < 16; k++) ch[c].coeffs[k] = r.get<int16_t>(adpcm + k * 2);
+        if (!r.ok || listed < count) return std::nullopt;
+        for (uint32_t c = 0; c < count; c++) {
+            size_t entry = 0, adpcm = 0;
+            if (!add_rel(channels_table, r.get<int32_t>(channels_table + 4 + size_t(c) * 8 + 4), file.size(), entry) ||
+                !add_rel(entry, r.get<int32_t>(entry + 4), file.size(), adpcm) || !r.ok)
+                return std::nullopt;
+            for (int k = 0; k < 16; k++) ch[c].coeffs[k] = r.get<int16_t>(adpcm + size_t(k) * 2);
             ch[c].y1 = r.get<int16_t>(adpcm + 0x22), ch[c].y2 = r.get<int16_t>(adpcm + 0x24);
         }
     }
@@ -74,35 +100,43 @@ std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
 
     // decode each channel, block by block (each channel's run is block_size bytes, the last padded)
     std::vector<std::vector<int16_t>> pcm(count);
-    for (auto &p : pcm) p.reserve(total);
+    size_t reserve_n = size_t(std::min<uint64_t>(std::min<uint64_t>(total, decoded_samples), uint64_t(file.size()) * 2 + 16));
+    for (auto &p : pcm) p.reserve(reserve_n);
     for (uint32_t b = 0; b < blocks; b++) {
         bool last = b + 1 == blocks;
         uint32_t stride = last ? last_padded : block_size, samples = last ? last_samples : block_samples;
+        uint64_t need = codec == DSP_ADPCM ? (uint64_t(samples) + 13) / 14 * 8
+                      : uint64_t(samples) * (codec == PCM16 ? 2 : 1);
         for (uint32_t c = 0; c < count; c++) {
-            size_t at = data_start + size_t(b) * block_size * count + size_t(c) * stride;
-            if (at + (codec == DSP_ADPCM ? (samples + 13) / 14 * 8 : samples * (codec == PCM16 ? 2 : 1)) > file.size())
+            uint64_t block_off = uint64_t(b) * uint64_t(block_size) * uint64_t(count);
+            uint64_t chan_off = uint64_t(c) * uint64_t(stride);
+            if (block_off > file.size() - data_start || chan_off > file.size() - data_start - block_off)
                 return std::nullopt;
-            const uint8_t *p = &file[at];
+            uint64_t at = data_start + block_off + chan_off;
+            if (need > file.size() - at) return std::nullopt;
+            const uint8_t *p = &file[size_t(at)];
             auto &out = pcm[c];
             if (codec == PCM8) {
                 for (uint32_t i = 0; i < samples; i++) out.push_back(int16_t(int8_t(p[i]) * 256));
             } else if (codec == PCM16) {
                 for (uint32_t i = 0; i < samples; i++) {
                     int16_t v;
-                    std::memcpy(&v, p + i * 2, 2);
+                    std::memcpy(&v, p + size_t(i) * 2, 2);
                     out.push_back(v);
                 }
             } else { // DSP-ADPCM: 8-byte frames of a scale/predictor byte and 14 4-bit samples
                 Channel &s = ch[c];
-                int y1 = s.y1, y2 = s.y2;
+                int64_t y1 = s.y1, y2 = s.y2;
                 for (uint32_t i = 0; i < samples; i++) {
-                    const uint8_t *frame = p + (i / 14) * 8;
-                    int scale = 1 << (frame[0] & 0xF), idx = (frame[0] >> 4) & 7;
+                    const uint8_t *frame = p + (size_t(i) / 14) * 8;
+                    int64_t scale = int64_t(1) << (frame[0] & 0xF);
+                    int idx = (frame[0] >> 4) & 7;
                     uint32_t k = i % 14;
                     int nibble = (k & 1) ? frame[1 + k / 2] & 0xF : frame[1 + k / 2] >> 4;
                     if (nibble >= 8) nibble -= 16;
-                    int v = (((nibble * scale) << 11) + 0x400 + s.coeffs[idx * 2] * y1 + s.coeffs[idx * 2 + 1] * y2) >> 11;
-                    v = std::clamp(v, -32768, 32767);
+                    int64_t v = (((int64_t(nibble) * scale) << 11) + 0x400 + int64_t(s.coeffs[idx * 2]) * y1 +
+                                 int64_t(s.coeffs[idx * 2 + 1]) * y2) >> 11;
+                    v = std::clamp<int64_t>(v, -32768, 32767);
                     y2 = y1, y1 = v;
                     out.push_back(int16_t(v));
                 }

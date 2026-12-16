@@ -9,6 +9,13 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace frontend {
 
 namespace {
@@ -148,11 +155,33 @@ std::string IniFile::serialize() const {
 bool IniFile::save(const std::filesystem::path &path) const {
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    std::string data = serialize();
-    f.write(data.data(), std::streamsize(data.size()));
-    return f.good();
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        std::string data = serialize();
+        f.write(data.data(), std::streamsize(data.size()));
+        f.flush();
+        if (!f.good()) {
+            f.close();
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(tmp.wstring().c_str(), path.wstring().c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+#else
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool IniFile::has(const std::string &section, const std::string &key) const {
@@ -227,7 +256,16 @@ void IniFile::set(const std::string &section, const std::string &key, const std:
 
 std::string auto_widescreen_for_aspect(float aspect_ratio) {
     if (aspect_ratio <= 0.0f) return "16:9";
+    if (aspect_ratio >= 2.15f) return "21:9";
     return aspect_ratio >= 1.5f ? "16:9" : "off";
+}
+
+int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio) {
+    std::string m = to_lower_ascii(trim_ascii(mode));
+    if (m.empty() || m == "auto") m = auto_widescreen_for_aspect(aspect_ratio);
+    if (m == "21:9") return 80; // 560 columns: 21:9 at 240p
+    if (m == "16:9" || m == "on" || m == "true" || m == "1") return 14; // 428 columns: 16:9
+    return 0;
 }
 
 bool auto_vsync_for_refresh(float refresh_hz) {
@@ -339,14 +377,13 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     std::string ws = to_lower_ascii(ini.get("video", "widescreen", "auto"));
     if (ws == "16:9" || ws == "21:9") {
         v.widescreen_mode = ws;
-        v.effective_widescreen = true;
     } else if (ws == "off" || ws == "false" || ws == "0") {
         v.widescreen_mode = "off";
-        v.effective_widescreen = false;
     } else {
         v.widescreen_mode = "auto";
-        v.effective_widescreen = auto_widescreen_for_aspect(display_aspect) != "off";
     }
+    v.effective_widescreen_margin = widescreen_margin_for_mode(v.widescreen_mode, display_aspect);
+    v.effective_widescreen = v.effective_widescreen_margin > 0;
 
     std::string lay = to_lower_ascii(ini.get("video", "layout", "hybrid"));
     if (lay == "stacked" || lay == "side-by-side" || lay == "single" || lay == "hybrid") {
@@ -361,8 +398,10 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "2"));
     if (res == "auto") {
+        v.resolution_3d_auto = true;
         v.resolution_3d = 2;
     } else {
+        v.resolution_3d_auto = false;
         v.resolution_3d = ini.get_int("video", "resolution_3d", 1, 4, 2);
     }
 
@@ -427,7 +466,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
     ini.set("video", "pip", v.pip ? "true" : "false");
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
-    ini.set("video", "resolution_3d", std::to_string(std::clamp(v.resolution_3d, 1, 4)));
+    ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 4)));
     ini.set("video", "filter", v.filter);
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
@@ -452,6 +491,32 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
             ini.set("keyboard", b.name, join_binding_list(it->second));
         if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
             ini.set("gamepad", b.name, join_binding_list(it->second));
+    }
+}
+
+void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v) {
+    static constexpr const char *kSiblings[] = {"ie3ogre.ini", "ie3bomb.ini", "ie3spark.ini"};
+    std::string saved_name = to_lower_ascii(saved_path.filename().string());
+    bool is_ie3 = false;
+    for (const char *s : kSiblings)
+        if (saved_name == s) is_ie3 = true;
+    if (!is_ie3) return;
+    const std::filesystem::path dir = saved_path.parent_path();
+    std::error_code ec;
+    for (const char *name : kSiblings) {
+        if (saved_name == name) continue;
+        std::filesystem::path sibling = dir / name;
+        if (!std::filesystem::is_regular_file(sibling, ec)) continue;
+        IniFile other;
+        if (!other.load(sibling)) continue;
+        other.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
+        for (const DefaultBinding &b : kDefaultBindings) {
+            if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())
+                other.set("keyboard", b.name, join_binding_list(it->second));
+            if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
+                other.set("gamepad", b.name, join_binding_list(it->second));
+        }
+        other.save(sibling);
     }
 }
 

@@ -43,23 +43,31 @@ cmake + ninja with the downloaded compiler           the game executable (about 
 
 ## Starting the game
 
-`ie3_eur --play <dump>`, with the settings file of the version and the data folder of the launcher:
+`clockwork --play --data-dir <data> --config <ini> --shots-dir <shots> --module-dir <modules> <dump>`, with the
+settings file of the version and the data folder of the launcher:
 
 | File | Contents |
 |---|---|
-| `ie3ogre.ini` (then `ie3bomb.ini`, `ie3spark.ini`) | the same sections as the DS games: `[video]`, `[audio]`, `[game]`, `[mods]`, `[ui]`, `[keyboard]`, the gamepad; the controls are copied into the files of the same game |
-| `saves/` | the game's save data (`games/<title ID>/save` today), copied into the launcher's safety copies |
-| `sysdata/shared_font.bin` | the system font: the player's own (dumped from their 3DS), or a free stand-in |
+| `ie3ogre.ini` (then `ie3bomb.ini`, `ie3spark.ini`) | the same sections as the DS games: `[video]`, `[audio]`, `[game]`, `[ui]`, `[keyboard]`, `[gamepad]`; control changes are propagated to existing sibling IE3 INI files in the same folder |
+| `saves/<stem>/save/` | the game's save data (flushed on write, `ControlArchive`, and clean exit), copied into the launcher's safety copies |
+| `sysdata/shared_font.bin` | the system font: searched in `<data>/sysdata/`, next to the executable, and in `<kit>/sysdata/` |
 
-Defaults follow the project's choices (full screen, VSync Auto, widescreen Auto, 3D resolution x2, volume 35, …).
-Clockwork's own launcher (ImGui) is not shown when the IE Recomp launcher starts the game.
+Defaults follow the project's choices (full screen, VSync Auto, widescreen Auto with 16:9 and 21:9, 3D resolution x2
+with Auto option, volume 35, English UI, …). Clockwork's own launcher, auto-updater, and third-party online services
+are disabled when running in IE Recomp mode.
 
-## Still to write in the engine
+## Engine-side status
 
-1. Read `ie3ogre.ini` instead of Clockwork's settings file (a table of the keys that change name).
-2. The pause menu of the DS engine (`ntr-ui`) instead of Clockwork's ImGui menu, with a single copy of Dear ImGui.
-3. Discord presence (always on) with the area's name read from the game's memory, and achievements from the save's
-   story flags (addresses to find).
-4. A release workflow that makes the kit, after the owner's go-ahead.
+Implemented:
+1. IE Recomp INI configuration (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`), atomic saves, control propagation across
+   sibling IE3 versions, and CLI/env overrides (`--data-dir` / `NTR_DATA_DIR`, `--config` / `NTR_CONFIG`,
+   `--shots-dir` / `NTR_SHOTS_DIR`, `--module-dir` / `IE3_MODULE_DIR`, `NTR_RESTART_EXIT_CODE`).
+2. IE Recomp in-game pause menu (Dear ImGui, EN/FR/IT/JA, display/audio/controls/general settings, keyboard and
+   gamepad rebinding including trigger axes, kernel + audio pause, restart/quit).
+3. Always-on Discord Rich Presence via local IPC (without fake party/join buttons, with socket timeouts and backoff).
+4. 3DS kit packaging (`tools/kit.py`, checked by `tools/check_package.py` and uploaded as CI artifacts in `build.yml`).
 
-Estimate: 3 to 4 weeks for the engine side, then 1 to 2 weeks in the launcher (dump check, build, settings page).
+Still to write:
+1. Game-memory area detection for Discord `set_place` and story-flag addresses for achievements.
+2. Launcher-side integration in `NassCT/ie-recomp` (3DS dump validation, kit-driven build, IE3 settings page).
+3. Release workflow publishing the kit, after the owner's go-ahead.

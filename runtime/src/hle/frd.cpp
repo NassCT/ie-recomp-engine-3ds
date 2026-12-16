@@ -130,6 +130,12 @@ struct Frd : Service {
             auto event = kernel::get<kernel::Event>(last_handle(req));
             LOG("frd: RequestGameAuthentication for game server %08x (sdk %u.%u)", game, sdk_major, sdk_minor);
             auth = {};
+            if (!online::enabled()) {
+                auth_done = true;
+                if (event) event->signal();
+                req.reply(1, 0, 0xC8A0C4A2);
+                break;
+            }
             auth_done = false;
             uint64_t title = dump().program_id();
             auto self = std::static_pointer_cast<Frd>(shared_from_this());
@@ -141,14 +147,14 @@ struct Frd : Service {
                 self->auth_done = true;
                 if (event) event->signal();
             }).detach();
-            req.reply(1, 0, online::enabled() ? kernel::RESULT_OK : 0xC8A0C4A2);
+            req.reply(1, 0, kernel::RESULT_OK);
             break;
         }
         case 0x0029: { // GetGameAuthenticationData -> static buffer 0: the answer
             // result, HTTP status, server address[32], port, padding, unused, token[256], server time.
             // Only as much as the game's receive buffer holds is written (its size is logged once, to check)
             uint8_t out[0x138] = {};
-            uint32_t room = mem::read32(req.ctx->tls + 0x180) >> 14;
+            uint32_t room = req.static_buffer_size(0);
             LOG("frd: GetGameAuthenticationData into a %#x-byte buffer: result %d, HTTP %d", room, auth.result,
                 auth.http_status);
             int32_t head[2] = {auth.result, auth.http_status};
@@ -173,7 +179,7 @@ struct Frd : Service {
             const std::string &setting = frontend::settings().player_name;
             const char *name = setting.empty() ? "Player" : setting.c_str();
             uint16_t units[12] = {};
-            for (size_t i = 0; name[i] && i < 10; i++) units[i] = uint16_t(name[i]);
+            for (size_t i = 0; name[i] && i < 10; i++) units[i] = uint16_t(static_cast<uint8_t>(name[i]));
             for (int i = 0; i < 6; i++) r.push(uint32_t(units[i * 2]) | uint32_t(units[i * 2 + 1]) << 16);
             break;
         }

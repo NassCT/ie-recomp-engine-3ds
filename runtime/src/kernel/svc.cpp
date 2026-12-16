@@ -1,6 +1,7 @@
 // SVC (system call) dispatch. Register usage follows the 3DS kernel ABI: arguments in r0-r5,
 // result code in r0, outputs from r1 up.
 
+#include "hle/fs.h"
 #include "hle/service.h"
 #include "kernel.h"
 #include "log.h"
@@ -147,7 +148,11 @@ uint32_t wait_sync_n(Lock &lk, Ctx *c) {
     uint32_t list = c->r[1], count = c->r[2];
     bool wait_all = c->r[3] != 0;
     int64_t timeout = s64(c->r[0], c->r[4]);
+    constexpr uint32_t MAX_WAIT_HANDLES = 256;
+    if (int32_t(count) < 0 || count > MAX_WAIT_HANDLES) return RESULT_INVALID_COMBINATION;
+    if (count && uint64_t(list) + uint64_t(count) * 4 > (uint64_t(1) << 32)) return RESULT_INVALID_COMBINATION;
     std::vector<std::shared_ptr<WaitObject>> objs;
+    objs.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
         auto obj = get<WaitObject>(mem::read32(list + i * 4));
         if (!obj) return RESULT_INVALID_HANDLE;
@@ -196,6 +201,7 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
         int32_t current = int32_t(mem::read32(addr));
         if (current >= value) return RESULT_OK;
         if (type == 2 || type == 4) mem::write32(addr, uint32_t(current - 1));
+        if (type >= 3 && timeout == 0) return RESULT_TIMEOUT;
         t->arbiter = arb.get();
         t->arbiter_addr = addr;
         t->wait_id = k().next_wait_id++;
@@ -249,8 +255,9 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     case 0x02: return query_memory(c);
     case 0x03:
         LOG("process exited (svcExitProcess)");
+        hle::fs::flush_all();
         std::fflush(nullptr);
-    std::_Exit(0);
+        std::_Exit(0);
     case 0x08: {
         int32_t prio = int32_t(c->r[0]);
         auto t = create_thread(c->r[1], c->r[2], c->r[3], prio);
@@ -308,8 +315,11 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     case 0x16: {
         auto s = get<Semaphore>(c->r[1]);
         if (!s) return RESULT_INVALID_HANDLE;
+        int32_t release = int32_t(c->r[2]);
+        if (release < 0) return RESULT_INVALID_COMBINATION;
         c->r[1] = uint32_t(s->count);
-        s->count = std::min(s->max, s->count + int32_t(c->r[2]));
+        int64_t next = int64_t(s->count) + int64_t(release);
+        s->count = int32_t(std::min<int64_t>(s->max, next));
         s->wake_waiters();
         return RESULT_OK;
     }
@@ -340,15 +350,18 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         t->interval_ns = uint64_t(std::max<int64_t>(interval, 0));
         uint64_t gen = ++t->generation;
         std::weak_ptr<Timer> weak = t;
-        // fires, then re-arms itself every interval
+        // fires, then re-arms itself every interval without holding a self-reference cycle
         auto tick = std::make_shared<std::function<void()>>();
-        *tick = [weak, gen, tick] {
+        std::weak_ptr<std::function<void()>> self = tick;
+        *tick = [weak, gen, self] {
             auto tm = weak.lock();
             if (!tm || tm->generation != gen) return;
             tm->fire();
-            if (tm->interval_ns) schedule_timer(tm->interval_ns, *tick);
+            if (tm->interval_ns) {
+                if (auto next = self.lock()) schedule_timer(tm->interval_ns, [next] { (*next)(); });
+            }
         };
-        schedule_timer(uint64_t(std::max<int64_t>(initial, 0)), *tick);
+        schedule_timer(uint64_t(std::max<int64_t>(initial, 0)), [tick] { (*tick)(); });
         return RESULT_OK;
     }
     case 0x1C: {
@@ -392,11 +405,26 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
             k().regions[at] = {bytes, c->r[2], 6};
             sm->address = at;
             sm->mapped = true;
+            sm->owns_memory = true;
         }
         LOG_SVC("MapMemoryBlock %s at %08x+%08x", sm->name.c_str(), sm->address, sm->size);
         return RESULT_OK;
     }
-    case 0x20: return RESULT_OK;
+    case 0x20: {
+        auto sm = get<SharedMemory>(c->r[0]);
+        if (!sm) return RESULT_INVALID_HANDLE;
+        uint32_t at = c->r[1];
+        if (sm->mapped && sm->owns_memory && (!at || at == sm->address)) {
+            uint32_t bytes = uint32_t(mem::page_up(sm->size));
+            mem::decommit(sm->address, bytes);
+            k().regions.erase(sm->address);
+            LOG_SVC("UnmapMemoryBlock %s at %08x+%08x", sm->name.c_str(), sm->address, sm->size);
+            sm->address = 0;
+            sm->mapped = false;
+            sm->owns_memory = false;
+        }
+        return RESULT_OK;
+    }
     case 0x21: {
         c->r[1] = add_handle(std::make_shared<AddressArbiter>());
         return RESULT_OK;
@@ -462,9 +490,22 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     case 0x39: return resource_limit_values(c, false);
     case 0x3A: return resource_limit_values(c, true);
     case 0x3C: fatal("game called svcBreak(%u) at %08x (lr=%08x)", c->r[0], addr, c->r[14]);
-    case 0x3D:
-        LOG("[game] %.*s", int(c->r[1]), reinterpret_cast<const char *>(mem::ptr(c->r[0])));
+    case 0x3D: {
+        if (!log_cfg::diagnostic && !log_cfg::svc) return RESULT_OK;
+        uint32_t str_addr = c->r[0];
+        size_t len = std::min<size_t>(c->r[1], 1024);
+        std::string msg;
+        msg.reserve(len);
+        for (size_t i = 0; i < len && uint64_t(str_addr) + i < (uint64_t(1) << 32); i++) {
+            uint32_t a = str_addr + uint32_t(i);
+            if (!mem::is_committed(a)) break;
+            char ch = char(*mem::ptr(a));
+            if (!ch) break;
+            msg.push_back(ch);
+        }
+        if (!msg.empty()) LOG("[game] %s", msg.c_str());
         return RESULT_OK;
+    }
     default:
         fatal("unimplemented svc 0x%02x at %08x (r0=%08x r1=%08x r2=%08x r3=%08x lr=%08x)", svc, addr, c->r[0], c->r[1],
               c->r[2], c->r[3], c->r[14]);

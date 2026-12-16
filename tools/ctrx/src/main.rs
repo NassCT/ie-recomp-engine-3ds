@@ -102,7 +102,9 @@ fn run(input: &Path, out: &Path, code_only: bool) -> Result<(), String> {
         for f in &files {
             let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or("");
             // code modules are code: the recompiler reads them even when the rest of the RomFS stays packed
-            let module = matches!(ext, "cro" | "crs" | "crr");
+            let module = ext.eq_ignore_ascii_case("cro")
+                || ext.eq_ignore_ascii_case("crs")
+                || ext.eq_ignore_ascii_case("crr");
             if !code_only || module {
                 write(&out.join("romfs").join(&f.path), &romfs[f.offset..f.offset + f.size])?;
             }

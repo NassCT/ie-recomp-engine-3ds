@@ -51,7 +51,7 @@ struct Cfg : Service {
 
     Cfg() : Service("cfg") {
         blocks[0x00050005] = bytes_of<float>({62.0f, 289.0f, 76.8f, 46.08f, 10.0f, 5.0f, 55.58f, 21.57f}); // stereo camera
-        blocks[0x00070001] = {1};                                     // sound output: stereo
+        blocks[0x00070001] = {uint8_t(frontend::settings().mono ? 0 : 1)}; // sound output: 0 mono, 1 stereo
         blocks[0x000A0000] = utf16("Player", 0x1C);                   // username
         blocks[0x000A0001] = {3, 25};                                 // birthday: month, day
         blocks[0x000A0002] = {console_identity().language};           // language
@@ -71,6 +71,7 @@ struct Cfg : Service {
         switch (req.id()) {
         case 0x0001: { // GetConfigInfoBlk2(size, block id) -> data into a mapped buffer
             uint32_t size = req.arg(0), id = req.arg(1), desc = req.arg(2), dest = req.arg(3);
+            if (id == 0x00070001) blocks[id] = {uint8_t(frontend::settings().mono ? 0 : 1)};
             auto it = blocks.find(id);
             std::memset(mem::ptr(dest), 0, size);
             if (it != blocks.end()) {

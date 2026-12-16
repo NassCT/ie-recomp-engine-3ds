@@ -38,9 +38,10 @@ void run_command_list(uint32_t addr, uint32_t size);
 void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_dims, uint32_t flags);
 void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line, uint32_t flags);
 
-// Enhanced top screen (see widescreen.cpp): 16:9 instead of 5:3, and an internal resolution
+// Enhanced top screen (see widescreen.cpp): 16:9 / 21:9 instead of 5:3, and an internal resolution
 // of 1-4x the native 400x240
 void set_widescreen(bool on);
+void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
 // the size of the top screen's 2D HUD (dialogue boxes etc.), 0.4-1 (GPU renderer)
 void set_hud_scale(float scale);

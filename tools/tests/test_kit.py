@@ -1,11 +1,14 @@
 # Copyright (c) 2026 NassCT
 # SPDX-License-Identifier: MIT
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import check_package
-import kit
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import check_package  # noqa: E402
+import kit  # noqa: E402
 
 
 class KitTest(unittest.TestCase):
@@ -36,6 +39,7 @@ class KitTest(unittest.TestCase):
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())
             self.assertTrue((stage / "dumps.json").is_file())
             self.assertTrue((stage / "licenses" / "LICENSE").is_file())
+            self.assertTrue((stage / "licenses" / "LICENSE-imgui.txt").is_file())
 
             archive = root / "ie-recomp-kit-3ds-linux-x86_64.zip"
             kit.write_kit_zip(stage, archive)

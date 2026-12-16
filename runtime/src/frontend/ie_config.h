@@ -42,6 +42,7 @@ std::string join_binding_list(const std::vector<std::string> &items);
 
 // Display auto-detection rules matching the DS engine.
 std::string auto_widescreen_for_aspect(float aspect_ratio);
+int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio);
 bool auto_vsync_for_refresh(float refresh_hz);
 
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
@@ -64,10 +65,12 @@ struct IeConfigValues {
     bool effective_vsync = true;
     std::string widescreen_mode = "auto"; // auto, 16:9, 21:9, off
     bool effective_widescreen = true;
+    int effective_widescreen_margin = 14; // 0 = off, 14 = 16:9, 80 = 21:9
     std::string layout = "hybrid";        // hybrid, stacked, side-by-side, single
     bool swap_screens = false;
     bool pip = true;
     bool smart_layout = true;
+    bool resolution_3d_auto = false;
     int resolution_3d = 2;                // 1..4
     std::string filter = "nearest";       // nearest, linear, sharp, lcd
     bool interpolate_3d = false;
@@ -100,5 +103,7 @@ struct IeConfigValues {
 
 IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz);
 void store_ie_values(IniFile &ini, const IeConfigValues &v);
+// Copies [keyboard] and [gamepad] sections into existing sibling IE3 INI files in the same folder.
+void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v);
 
 } // namespace frontend

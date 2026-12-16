@@ -653,7 +653,7 @@ impl Insn {
             Op::Swp { rt, .. } => r(*rt),
             Op::Ldrex { size, rt, .. } => {
                 if *size == MemSize::Dual {
-                    r(*rt) | r(rt + 1)
+                    r(*rt) | if *rt < 15 { r(rt + 1) } else { 0 }
                 } else {
                     r(*rt)
                 }

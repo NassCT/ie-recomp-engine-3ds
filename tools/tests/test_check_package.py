@@ -23,8 +23,10 @@ class PackageTest(unittest.TestCase):
 
     def test_game_files_are_refused(self):
         for bad in ["cw/dump/ie3.3ds", "cw/game.cia", "cw/romfs/cro/ina_menu.cro", "cw/x/code.bin",
-                    "cw/gen/recomp_0000.c", "cw/gen/cro_ina_menu_002a.c", "cw/ie3_eur.dll",
-                    "cw/saves/main.sav", "cw/sysdata/shared_font.bin", "cw/extracted/a.txt"]:
+                    "cw/gen/recomp_0000.c", "cw/gen/cro_ina_menu_002a.c", "cw/gen/cro_ina_menu.h",
+                    "cw/ie3_eur.dll", "cw/ie3_eur_upd.so", "cw/yw2.exe", "cw/yw3_eur",
+                    "cw/saves/main.sav", "cw/audio/bgm.sad",
+                    "cw/sysdata/shared_font.bin", "cw/extracted/a.txt"]:
             with self.subTest(bad=bad):
                 self.assertTrue(check_package.problems_in(GOOD + [bad]))
 

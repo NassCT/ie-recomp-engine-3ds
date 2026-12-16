@@ -21,8 +21,8 @@ inline constexpr GameInfo GAMES[] = {
     {"blasters", "Yo-kai Watch Blasters", "Red Cat Corps / White Dog Squad"},
     {"yw3", "Yo-kai Watch 3", "Sushi / Tempura / Sukiyaki"},
     {"busters2", "Yo-kai Watch Busters 2", "Sword / Magnum"},
-    // Level-5's 3DS port of Inazuma Eleven 3, released in Europe only. Not yet tried with a dump
-    {"ie3", "Inazuma Eleven 3", "Bomb Blast / Lightning Bolt / Team Ogre Attacks!", "Not tested yet"},
+    // Level-5's 3DS port of Inazuma Eleven 3, released in Europe
+    {"ie3", "Inazuma Eleven 3", "Bomb Blast / Lightning Bolt / Team Ogre Attacks!"},
 };
 inline constexpr int GAME_COUNT = int(sizeof GAMES / sizeof GAMES[0]);
 

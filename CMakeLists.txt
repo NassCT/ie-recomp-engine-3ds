@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3/CURL/LibArchive required)" OFF)
+
+if(NOT CLOCKWORK_TESTS_ONLY)
+
 # Each game is its own executable: the shared runtime plus that game's recompiled code (the
 # output of `recomp emit`, generated from the player's own dump; never committed). A game is
 # built when its generated code is there. The launcher hands a dump to whichever one runs it.
@@ -219,6 +223,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/clockwork_binary.c"
 add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
 target_include_directories(clockwork PRIVATE runtime/include)
 target_link_libraries(clockwork PRIVATE runtime)
+endif() # NOT CLOCKWORK_TESTS_ONLY
 
 enable_testing()
 add_executable(test_ie_config
@@ -232,4 +237,16 @@ else()
     target_compile_options(test_ie_config PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_ie_config COMMAND test_ie_config)
+
+add_executable(test_audio_bcstm
+    runtime/tests/test_audio_bcstm.cpp
+    runtime/src/audio/bcstm.cpp
+)
+target_include_directories(test_audio_bcstm PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_audio_bcstm PRIVATE /W4)
+else()
+    target_compile_options(test_audio_bcstm PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_audio_bcstm COMMAND test_audio_bcstm)
 

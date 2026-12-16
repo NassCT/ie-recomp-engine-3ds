@@ -96,12 +96,32 @@ std::shared_ptr<Service> get_service(const std::string &name) {
     return inst;
 }
 
-uint32_t Request::static_buffer_size(uint32_t id) const { return mem::read32(ctx->tls + 0x180 + id * 8) >> 14; }
+uint32_t Request::static_buffer_size(uint32_t id) const {
+    if (id >= 16) return 0;
+    return mem::read32(ctx->tls + 0x180 + id * 8) >> 14;
+}
 
 void Request::push_static_buffer(Response &r, uint32_t id, const void *data, uint32_t size) {
+    if (id >= 16) {
+        r.push(2);
+        r.push(0);
+        return;
+    }
+    uint32_t cap = static_buffer_size(id);
     uint32_t dest = mem::read32(ctx->tls + 0x180 + id * 8 + 4);
-    if (size) std::memcpy(mem::ptr(dest), data, size);
-    r.push((size << 14) | (id << 10) | 2);
+    uint32_t n = (data && dest) ? std::min(size, cap) : 0;
+    if (n && uint64_t(dest) + n <= (uint64_t(1) << 32)) {
+        for (uint64_t p = mem::page_down(dest); p < uint64_t(dest) + n; p += mem::PAGE) {
+            if (!mem::is_committed(uint32_t(p))) {
+                n = 0;
+                break;
+            }
+        }
+        if (n) std::memcpy(mem::ptr(dest), data, n);
+    } else {
+        n = 0;
+    }
+    r.push((n << 14) | (id << 10) | 2);
     r.push(dest);
 }
 

@@ -16,7 +16,13 @@ namespace {
 void log_line(const std::string &line) {
     char when[32];
     std::time_t now = std::time(nullptr);
-    std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &local);
     std::printf("%s %s\n", when, line.c_str());
     std::fflush(stdout);
 }

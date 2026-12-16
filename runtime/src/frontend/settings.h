@@ -64,7 +64,9 @@ struct Settings {
     bool single_screen = false, swap_screens = false, picture_in_picture = true;
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
+    int widescreen_margin = 0; // 0 = off, 14 = 16:9, 80 = 21:9
     int filter = FILTER_SHARP;
+    bool resolution_auto = false;
     int resolution = 1; // internal resolution of the top screen's 3D, times native (1-4)
     int hud_size = 80;  // percent: the top screen's dialogue boxes and other 2D HUD
     int camera_zoom = 90; // percent, in widescreen: the 3D scene's size (less shows more of it)

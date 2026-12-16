@@ -37,6 +37,9 @@ impl Image {
             std::fs::read(&p).map_err(|e| format!("{}: {e} (run ctrx first)", p.display()))
         };
         let exheader = read("exheader.bin")?;
+        if exheader.len() < 0x40 {
+            return Err("exheader.bin is too small (expected at least 0x40 bytes)".into());
+        }
         let bytes = read("code.bin")?;
         let seg = |at| Segment {
             addr: u32_at(&exheader, at),
@@ -52,21 +55,44 @@ impl Image {
             data: seg(0x30),
             bytes,
         };
-        let end = image.data.addr + image.data.size;
-        if (end - image.base) as usize > image.bytes.len() {
-            return Err("code.bin is smaller than the exheader's segments".into());
+        for (name, s) in [(".text", &image.text), (".rodata", &image.rodata), (".data", &image.data)] {
+            if s.size == 0 {
+                continue;
+            }
+            let end = s
+                .addr
+                .checked_add(s.size)
+                .ok_or_else(|| format!("exheader {name} segment overflows 32-bit address space"))?;
+            let start_off = s
+                .addr
+                .checked_sub(image.base)
+                .ok_or_else(|| format!("exheader {name} segment precedes .text base"))?;
+            let end_off = end
+                .checked_sub(image.base)
+                .ok_or_else(|| format!("exheader {name} segment precedes .text base"))?;
+            if start_off as usize > image.bytes.len() || end_off as usize > image.bytes.len() {
+                return Err("code.bin is smaller than the exheader's segments".into());
+            }
         }
         // a game with CRO modules describes its own code in static.crs: what the modules take from
         // it (exports, found only through the modules) and where the loader writes theirs
         let modules = module_files(extracted);
-        if let Some(crs) = modules.iter().find(|p| p.extension().is_some_and(|e| e == "crs")) {
+        if let Some(crs) = modules.iter().find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("crs"))
+        }) {
             let file = std::fs::read(crs).map_err(|e| format!("{}: {e}", crs.display()))?;
             let m = cro::Module::parse(&file).map_err(|e| format!("{}: {e}", crs.display()))?;
             let absolute = |s: &cro::Segment| s.offset;
             image.seeds = m.code_exports(absolute);
             image.dynamic = m.import_slots.iter().filter_map(|&t| m.resolve(t, absolute)).collect();
             // what the modules import from it without a name
-            for other in modules.iter().filter(|p| p.extension().is_some_and(|e| e == "cro")) {
+            for other in modules.iter().filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cro"))
+            }) {
                 let file = std::fs::read(other).map_err(|e| format!("{}: {e}", other.display()))?;
                 let o = cro::Module::parse(&file).map_err(|e| format!("{}: {e}", other.display()))?;
                 for (from, tag) in &o.anonymous_imports {
@@ -141,7 +167,11 @@ pub fn module_files(extracted: &Path) -> Vec<std::path::PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "cro" || x == "crs") {
+            } else if p
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.eq_ignore_ascii_case("cro") || x.eq_ignore_ascii_case("crs"))
+            {
                 out.push(p);
             }
         }

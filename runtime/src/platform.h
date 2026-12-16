@@ -17,6 +17,9 @@ std::filesystem::path config_path();
 std::filesystem::path module_dir();
 // true when launched under the IE Recomp launcher's layout (--data-dir, --config, NTR_DATA_DIR, NTR_CONFIG)
 bool ie_recomp_mode();
+// explicit CLI overrides (empty if not passed on the command line)
+std::filesystem::path data_dir_override();
+std::filesystem::path shots_dir_override();
 // overrides called from main() before any path is queried
 void set_data_dir(const std::filesystem::path &dir);
 void set_shots_dir(const std::filesystem::path &dir);

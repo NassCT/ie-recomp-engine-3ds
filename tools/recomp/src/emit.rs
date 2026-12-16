@@ -485,15 +485,15 @@ impl<'a> Emitter<'a> {
                 writeln!(o, "ctx->r[{rdlo}] = (uint32_t)res; ctx->r[{rdhi}] = (uint32_t)(res >> 32);").unwrap();
             }
             Op::MulHigh { sub, round, rd: d, rn, rm, acc } => {
-                writeln!(o, "int64_t p = (int64_t)(int32_t){} * (int32_t){};", rd(*rn), rd(*rm)).unwrap();
+                writeln!(o, "uint64_t p = (uint64_t)((int64_t)(int32_t){} * (int32_t){});", rd(*rn), rd(*rm)).unwrap();
                 let base = match (sub, acc) {
                     (false, None) => "p".to_string(),
-                    (false, Some(a)) => format!("(int64_t)((uint64_t){} << 32) + p", rd(*a)),
-                    (true, Some(a)) => format!("(int64_t)((uint64_t){} << 32) - p", rd(*a)),
-                    (true, None) => "-p".to_string(),
+                    (false, Some(a)) => format!("(((uint64_t){} << 32) + p)", rd(*a)),
+                    (true, Some(a)) => format!("(((uint64_t){} << 32) - p)", rd(*a)),
+                    (true, None) => "(0ull - p)".to_string(),
                 };
-                let r = if *round { " + 0x80000000" } else { "" };
-                writeln!(o, "ctx->r[{d}] = (uint32_t)((uint64_t)({base}{r}) >> 32);").unwrap();
+                let r = if *round { " + 0x80000000ull" } else { "" };
+                writeln!(o, "ctx->r[{d}] = (uint32_t)(({base}{r}) >> 32);").unwrap();
             }
             Op::SatArith { op, rd: d, rm, rn } => {
                 let (m, n) = (format!("(int64_t)(int32_t){}", rd(*rm)), format!("(int64_t)(int32_t){}", rd(*rn)));
@@ -596,7 +596,9 @@ impl<'a> Emitter<'a> {
             Op::Ldrex { size, rt, rn } => {
                 let a = rd(*rn);
                 match size {
-                    MemSize::Dual => writeln!(o, "ctx->r[{rt}] = rd32({a}); ctx->r[{}] = rd32({a} + 4);", rt + 1).unwrap(),
+                    MemSize::Dual => {
+                        writeln!(o, "uint32_t a = {a}; ctx->r[{rt}] = rd32(a); ctx->r[{}] = rd32(a + 4);", rt + 1).unwrap()
+                    }
                     _ => writeln!(o, "ctx->r[{rt}] = {}({a});", load_fn(*size)).unwrap(),
                 }
             }
@@ -1081,8 +1083,8 @@ impl<'a> Emitter<'a> {
             format!("ctx->r[{rn}]")
         };
         writeln!(o, "uint32_t base = {base};").unwrap();
-        // `pop {pc}` alone is a plain return: nothing to load
-        if load && rn == SP && regs == 1 << PC {
+        // `pop {pc}` alone (`ldmia sp!, {pc}`) is a plain return: nothing to load
+        if load && rn == SP && mode == BlockMode::Ia && regs == 1 << PC {
             if writeback {
                 writeln!(o, "ctx->r[{rn}] = base + 4;").unwrap();
             }
@@ -1102,8 +1104,8 @@ impl<'a> Emitter<'a> {
             _ => format!("base - {}", count * 4),
         };
         if load {
-            // a popped PC is a return; its value isn't needed
-            let pop_return = rn == SP && regs & (1 << PC) != 0;
+            // a popped PC (`ldmia sp, {..., pc}`) is a return; its value isn't needed
+            let pop_return = rn == SP && mode == BlockMode::Ia && regs & (1 << PC) != 0;
             for (i, r) in list.iter().enumerate() {
                 if !(pop_return && *r == PC) {
                     writeln!(o, "uint32_t v{i} = rd32(a + {});", i * 4).unwrap();
@@ -1118,7 +1120,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             if regs & (1 << PC) != 0 {
-                let e = if rn == SP { Exit::Return } else { Exit::Indirect("") };
+                let e = if pop_return { Exit::Return } else { Exit::Indirect("") };
                 match e {
                     Exit::Indirect(_) => {
                         let v = format!("v{}", list.len() - 1);
@@ -1441,10 +1443,10 @@ pub fn write_module_table(modules: &[ModuleTable], out_dir: &std::path::Path) ->
     o.push_str("\nconst RecompModule recomp_cro_modules[] = {\n");
     for m in modules {
         let c = crate::cro::c_name(&m.name);
+        let escaped = escape_c_string(&m.name);
         writeln!(
             o,
-            "    {{\"{}\", &recomp_cro_base_{c}, cro_{c}_functions, {}, 0x{:08x}u, 0x{:08x}u}},",
-            m.name,
+            "    {{\"{escaped}\", &recomp_cro_base_{c}, cro_{c}_functions, {}, 0x{:08x}u, 0x{:08x}u}},",
             m.functions.len(),
             m.code.0,
             m.code.1
@@ -1540,4 +1542,34 @@ fn write_code(
         files,
         bytes,
     })
+}
+
+fn escape_c_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7E => out.push(b as char),
+            _ => {
+                let _ = write!(out, "\\x{b:02x}");
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_cro_module_names() {
+        assert_eq!(escape_c_string("ina_menu"), "ina_menu");
+        assert_eq!(escape_c_string("bad\"\\name\n"), "bad\\\"\\\\name\\n");
+        assert_eq!(escape_c_string("a\x00b"), "a\\x00b");
+    }
 }

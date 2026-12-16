@@ -4,6 +4,7 @@
 #include "handoff.h"    // clockwork_binary
 #include "json.h"
 #include "log.h"
+#include "platform.h"
 
 #include <SDL3/SDL.h>
 #include <curl/curl.h>
@@ -204,7 +205,7 @@ const char *build() { return CLOCKWORK_BUILD; }
 
 std::string build_label() { return label(build()); }
 
-bool enabled() { return build()[0] != 0 && asset_name() != nullptr; }
+bool enabled() { return !platform::ie_recomp_mode() && build()[0] != 0 && asset_name() != nullptr; }
 
 bool built_nightly() { return std::string(build()).rfind(NIGHTLY_PREFIX, 0) == 0; }
 
@@ -216,7 +217,7 @@ Status status() {
 }
 
 void check(bool nightly) {
-    if (!enabled() || busy.exchange(true)) return;
+    if (platform::ie_recomp_mode() || !enabled() || busy.exchange(true)) return;
     set(State::CHECKING);
     std::thread([nightly] {
         std::string url = std::string("https://api.github.com/repos/") + REPO +
@@ -247,6 +248,7 @@ void check(bool nightly) {
 }
 
 void install() {
+    if (platform::ie_recomp_mode()) return;
     std::string url;
     {
         std::lock_guard lk(lock);
@@ -262,6 +264,7 @@ void install() {
 }
 
 void restart() {
+    if (platform::ie_recomp_mode()) return;
     std::string exe = (install_dir() / clockwork_binary).string();
 #ifdef _WIN32
     exe += ".exe";
@@ -280,7 +283,7 @@ void restart() {
 }
 
 void cleanup() {
-    if (!enabled()) return; // a build folder from source: never touched
+    if (platform::ie_recomp_mode() || !enabled()) return; // a build folder from source: never touched
     fs::path root = install_dir();
     std::error_code ec;
     fs::remove_all(root / ".update", ec);

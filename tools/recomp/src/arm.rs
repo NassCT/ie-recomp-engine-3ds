@@ -373,12 +373,21 @@ fn decode_mul_swap_ex(w: u32) -> Option<Op> {
             rn,
         });
     }
+    if bits(w, 11, 8) != 0xF || (s && bits(w, 3, 0) != 0xF) {
+        return None;
+    }
     let size = [MemSize::Word, MemSize::Dual, MemSize::Byte, MemSize::Half][bits(w, 22, 21) as usize];
-    Some(if s {
-        Op::Ldrex { size, rt: rd, rn }
+    if s {
+        if size == MemSize::Dual && (rd % 2 != 0 || rd >= 14) {
+            return None;
+        }
+        Some(Op::Ldrex { size, rt: rd, rn })
     } else {
-        Op::Strex { size, rd, rt: rm, rn }
-    })
+        if size == MemSize::Dual && (rm % 2 != 0 || rm >= 14) {
+            return None;
+        }
+        Some(Op::Strex { size, rd, rt: rm, rn })
+    }
 }
 
 /// LDRH/STRH/LDRSB/LDRSH/LDRD/STRD.
@@ -690,9 +699,17 @@ fn decode_coproc_mem(addr: u32, w: u32) -> Option<Op> {
             return None;
         }
         let m = if double {
-            FReg::D(dreg(bits(w, 3, 0), bit(w, 5)))
+            let d = dreg(bits(w, 3, 0), bit(w, 5));
+            if d >= 16 {
+                return None;
+            }
+            FReg::D(d)
         } else {
-            FReg::S(sreg(bits(w, 3, 0), bit(w, 5)))
+            let s = sreg(bits(w, 3, 0), bit(w, 5));
+            if s >= 31 {
+                return None;
+            }
+            FReg::S(s)
         };
         if bits(w, 7, 6) != 0 || !bit(w, 4) {
             return None;
@@ -891,5 +908,54 @@ fn decode_coproc(w: u32) -> Option<Op> {
         (0b1100, rz) => cvt(ty, NumType::U32, fd(false), fm(double), rz),
         (0b1101, rz) => cvt(ty, NumType::S32, fd(false), fm(double), rz),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ldrexd_strexd_validation() {
+        // Valid LDREXD r0, r1, [r2]: cond=AL, 0001_1011, rn=2, rt=0, 1111, 1001, 1111
+        let valid_ldrexd = 0xE1B2_0F9F;
+        assert!(matches!(
+            decode(0x100000, valid_ldrexd).map(|i| i.op),
+            Some(Op::Ldrex { size: MemSize::Dual, rt: 0, rn: 2 })
+        ));
+        // Invalid odd rt=1 and rt=14 / rt=15
+        assert!(decode(0x100000, 0xE1B2_1F9F).is_none());
+        assert!(decode(0x100000, 0xE1B2_EF9F).is_none());
+        assert!(decode(0x100000, 0xE1B2_FF9F).is_none());
+        // Invalid SBO bits
+        assert!(decode(0x100000, 0xE1B2_009F).is_none());
+        assert!(decode(0x100000, 0xE1B2_0F90).is_none());
+
+        // Valid STREXD r3, r0, r1, [r2]: cond=AL, 0001_1010, rn=2, rd=3, 1111, 1001, rt=0
+        let valid_strexd = 0xE1A2_3F90;
+        assert!(matches!(
+            decode(0x100000, valid_strexd).map(|i| i.op),
+            Some(Op::Strex { size: MemSize::Dual, rd: 3, rt: 0, rn: 2 })
+        ));
+        // Invalid STREXD odd rt=1, rt=14, rt=15
+        assert!(decode(0x100000, 0xE1A2_3F91).is_none());
+        assert!(decode(0x100000, 0xE1A2_3F9E).is_none());
+        assert!(decode(0x100000, 0xE1A2_3F9F).is_none());
+    }
+
+    #[test]
+    fn vmov_pair_rejects_s31_and_d16() {
+        // VMOV r0, r1, s30, s31 (coproc=10, vm=15, m=0 -> s30) -> valid
+        let valid_s30 = 0xEC51_0A1F;
+        assert!(matches!(
+            decode(0x100000, valid_s30).map(|i| i.op),
+            Some(Op::VmovPair { to_core: true, m: FReg::S(30), .. })
+        ));
+        // VMOV r0, r1, s31, s32 (coproc=10, vm=15, m=1 -> s31) -> invalid
+        let invalid_s31 = 0xEC51_0A3F;
+        assert!(decode(0x100000, invalid_s31).is_none());
+        // VMOV r0, r1, d16 (coproc=11, vm=0, m=1 -> d16, outside VFPv2 D0-D15) -> invalid
+        let invalid_d16 = 0xEC51_0B30;
+        assert!(decode(0x100000, invalid_d16).is_none());
     }
 }

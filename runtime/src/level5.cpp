@@ -96,8 +96,11 @@ std::optional<std::vector<uint8_t>> decompress(const uint8_t *data, size_t size)
     if (size < 4) return std::nullopt;
     uint32_t h = u32(data), method = h & 7;
     size_t want = h >> 3;
+    constexpr size_t MAX_DECOMPRESSED = 64u * 1024u * 1024u; // 64 MiB
+    if (want > MAX_DECOMPRESSED) return std::nullopt;
     const uint8_t *in = data + 4;
     size_t n = size - 4;
+    if (method == 0 && want > n) return std::nullopt;
     std::vector<uint8_t> out;
     out.reserve(want);
     bool ok = false;
@@ -141,7 +144,7 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size) {
 
     // a directory: name hash, first child directory, child count, first file, file count, where
     // its files' names start, where its own name is (in the name table)
-    auto cstr = [&](uint32_t at) {
+    auto cstr = [&](size_t at) {
         std::string s;
         for (; at < names->size() && (*names)[at]; at++) s += char((*names)[at]);
         return s;
@@ -152,7 +155,7 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size) {
         std::string dir = cstr(dir_name);
         for (uint32_t f = first_file; f < first_file + count && f < file_count; f++) {
             const uint8_t *fe = a.file_table.data() + f * 16; // name hash, name, data offset, size
-            a.files[dir + cstr(file_names + u32(fe + 4))] = {f, data_off + uint64_t(u32(fe + 8)), u32(fe + 12)};
+            a.files[dir + cstr(size_t(file_names) + size_t(u32(fe + 4)))] = {f, data_off + uint64_t(u32(fe + 8)), u32(fe + 12)};
         }
     }
     return a;

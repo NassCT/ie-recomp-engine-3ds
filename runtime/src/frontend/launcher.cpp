@@ -56,6 +56,7 @@ const char *const REALESRGAN_URL =
 #endif
 
 void ai_upscale_settings(Settings &s) {
+    if (platform::ie_recomp_mode()) return;
     static std::atomic<float> progress{0};
     static std::atomic<int> state{0}; // 0 idle, 1 downloading, 2 failed
     static std::string error;
@@ -664,7 +665,7 @@ void start_title_capture(TitleJob &job, int game, const std::filesystem::path &e
         if (proc) SDL_DestroyProcess(proc);
         if (code == 0) std::filesystem::rename(part, out, ec);
         else std::filesystem::remove(part, ec);
-        LOG("launcher: title capture of %s %s (exit %d)", dump.c_str(), code == 0 && !ec ? "done" : "failed", code);
+        LOG("launcher: title capture of %s %s (exit %d)", dump.c_str(), code == 0 && !ec ? "done" : "incomplete", code);
         std::filesystem::remove_all(scratch, ec);
         job.finished = true;
     });

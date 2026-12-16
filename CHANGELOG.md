@@ -48,8 +48,38 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - Outil d'empaquetage de kit 3DS (`tools/kit.py` et tests `tools/tests/test_kit.py`), vérifié par `tools/check_package.py`.
 
 ### Corrigé
-- **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Un appui dure maintenant au moins trois images du jeu, et un relâchement deux (0,4 s au plus) : 62 appuis d'une seule image ont tous tapé leur lettre.
+- **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Le verrouillage tactile (`TouchLatch`) est désormais limité aux modes sans fenêtre et scriptés (`YW2_HEADLESS`, `YW2_CONTROL`, `YW2_PRESS`) afin de supprimer toute latence en jeu interactif.
 - **Ouverture coupée ou sautée** sur une machine chargée : le jeu décode lui-même la vidéo et l'abandonne quand il prend du retard sur l'heure réelle, comme le ferait une console trop lente. Ce n'est pas un bug du moteur ; les essais automatiques utilisent l'horloge fixe.
+- **Noyau, mémoire et chargeur CRO** :
+  - Rupture du cycle `std::shared_ptr` dans `svcSetTimer` via `std::weak_ptr` (fin de la fuite mémoire sur chaque minuterie).
+  - Restauration exacte de l'offset original du segment DATA lors de `cro::unrebase`.
+  - Implémentation de `svcUnmapMemoryBlock`, bornes sur `svcWaitSynchronizationN`, retour immédiat `RESULT_TIMEOUT` sur `svcArbitrateAddress` avec délai nul, calcul 64 bits sans débordement dans `svcReleaseSemaphore`.
+  - Table des pages validées (`memory.cpp`) passée en bitset atomique sans verrou, vérification des retours d'erreur de décommit et garde contre `recomp_mem == nullptr`.
+  - Bornes sûres sur `snprintf` dans `log.cpp`, vérifications de décalages IVFC et tailles de dump dans `dump.cpp`, plafond de décompression dans `level5.cpp`.
+- **Services HLE (FS, GSP, APT, CFG, FRD)** :
+  - Vidage systématique des flux de sauvegarde (`hle::fs::flush_all()`) sur écriture, `ControlArchive` et avant tout `std::_Exit`, avec contrôle d'erreur `!host.fail()`.
+  - Blocage de `\` et `:` dans les chemins FS, interdiction de supprimer la racine d'une archive, `std::error_code` sur tous les appels filesystem, migration des anciennes sauvegardes réservée à YW2.
+  - Dépilement atomique de la file GX dans `gsp::process_queue` avant de relâcher le verrou noyau, prise en charge des 4 threads dans `apply_swaps`, implémentation de `SetLcdForceBlack`, garde `size >= 4` dans `WriteHWRegs`.
+  - Recherche de `sysdata/shared_font.bin` aussi dans `<kit>/sysdata/`, garde `body >= ADDRESS` et enregistrement dans `regions`.
+  - Prise en compte du réglage `mono` dans `cfg`, conversion `uint8_t` UTF-16 dans `frd`, bornes et vérification de pages sur les tampons statiques IPC (`service.cpp`).
+- **Vidéo** :
+  - Boucles de pages 64 bits (`pica::phys`, `any_ptr`), calcul exact des plages dans `texture_copy`, borne `immediate_count < 16`.
+  - Gardes `std::isfinite` sur les tables de brouillard/éclairage et `MOVA`, vérifications nulles sur `SDL_MapGPUTransferBuffer`, fermeture de fichier en erreur dans `dump_texture`, destruction propre du pool de threads du rastériseur.
+  - Prise en charge réelle de l'écran large `21:9` (marge 80 colonnes) et conservation de `resolution_3d = auto` avec libellé natif 3DS.
+- **Audio** :
+  - Endianness DSP middle-endian sur les bus AUX, alignement 2 octets pour le PCM16 mono et garde anti-débordement, calculs 64 bits dans les filtres, gestion modulaire `uint16_t` des IDs de tampons et du compteur d'images DSP.
+  - Durcissement complet du décodeur BCSTM (tests C++ dédiés `test_audio_bcstm`), arrêt propre dans `UnloadComponent` + implémentation de `GetPipeReadableSize`, copie des chemins avant le thread `menu_music`, tampon pile pour le mixage mono dans `play_audio`.
+- **Interface, raccourcis, Discord et sécurité** :
+  - Cadencement de la boucle principale quand la VSync est désactivée, séparation `apply_layout()` / `relayout()` hors de `frame_lock`, sauvegarde unique après `sync_effective_display()`, respect de `smart_layout` et `keys_by_position`, propagation des commandes aux fichiers frères `ie3*.ini`, sauvegarde atomique `.tmp` + renommage, `localtime_r`/`localtime_s`.
+  - Verrouillage de `audio_lock` au changement de focus, raccourcis manette sur les gâchettes analogiques, désactivation des touches de débogage `F5`–`F10` en mode IE Recomp.
+  - Présence Discord nettoyée (suppression du faux bouton Rejoindre, délais socket POSIX, reconnexion exponentielle).
+  - Propagation de `--data-dir`, `--shots-dir`, `--config`, `--module-dir` dans `handoff::play_in`.
+  - Désactivation complète en mode IE Recomp du moteur de mise à jour Clockwork, du client en ligne Youmakai et du téléchargement tiers Real-ESRGAN.
+  - Hygiène des journaux : `svcOutputDebugString` borné et réservé au mode diagnostic, journaux normaux SDL/fallback CPU exempts de faux positifs RecompLauncher (`tools/tests/test_log_hygiene.py`).
+- **Recompilateur et extracteur Rust (`recomp`, `ctrx`) & outils** :
+  - Validation de `LDREXD`/`STREXD` (registres pairs `< 14`, bits SBO) et correction du registre d'adresse écrasé (`rn == rt`), rejet de `S31`/`D>=16` dans `VmovPair`, arithmétique non signée dans `MulHigh`, vérification `BlockMode::Ia` sur `pop {pc}`, échappement C des noms CRO, bornes `exheader`.
+  - Durcissement de `ctrx` (exheader tronqué, régions tronquées en erreur, blocage des traversées de chemin ExeFS, détection de cycles et calculs vérifiés dans RomFS/BLZ, extensions CRO/CRS/CRR insensibles à la casse).
+  - Extension de `tools/check_package.py` (`.sad`, `cro_*.h`, `ie3_eur_upd`, `yw*`), licence ImGui dans `tools/kit.py`, correction de `tap-until` dans `tools/ie3_play.py`, ajout des tests C++ dans `.github/workflows/tests.yml` et upload du kit 3DS dans `.github/workflows/build.yml`.
 
 ### Modifié
 - Le texte de l'agrandissement des textures nomme Real-ESRGAN.

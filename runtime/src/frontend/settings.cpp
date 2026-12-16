@@ -119,13 +119,8 @@ void Settings::reset_ie_controls() {
 }
 
 void Settings::sync_effective_display(float display_aspect, float display_refresh_hz) {
-    if (widescreen_mode == "16:9" || widescreen_mode == "21:9") {
-        widescreen = true;
-    } else if (widescreen_mode == "off") {
-        widescreen = false;
-    } else {
-        widescreen = auto_widescreen_for_aspect(display_aspect) != "off";
-    }
+    widescreen_margin = widescreen_margin_for_mode(widescreen_mode, display_aspect);
+    widescreen = widescreen_margin > 0;
 
     if (vsync_mode == "on") {
         vsync = true;
@@ -137,7 +132,6 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
 
     if (screen_layout == "hybrid") {
         single_screen = true;
-        smart_layout = true;
     } else if (screen_layout == "single") {
         single_screen = true;
         smart_layout = false;
@@ -330,7 +324,10 @@ void Settings::load() {
         else if (k == "swap_screens") swap_screens = b;
         else if (k == "picture_in_picture") picture_in_picture = b;
         else if (k == "smart_layout") smart_layout = b;
-        else if (k == "widescreen") widescreen = b;
+        else if (k == "widescreen") {
+            widescreen = b;
+            widescreen_margin = b ? 14 : 0;
+        }
         else if (k == "fullscreen") fullscreen = b;
         else if (k == "vsync") vsync = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
@@ -387,11 +384,13 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     vsync_mode = v.vsync_mode;
     vsync = v.effective_vsync;
     widescreen_mode = v.widescreen_mode;
+    widescreen_margin = v.effective_widescreen_margin;
     widescreen = v.effective_widescreen;
     screen_layout = v.layout;
     swap_screens = v.swap_screens;
     picture_in_picture = v.pip;
     smart_layout = v.smart_layout;
+    resolution_auto = v.resolution_3d_auto;
     resolution = v.resolution_3d;
     filter_mode = v.filter;
     frame_interpolation = v.interpolate_3d;
@@ -450,10 +449,12 @@ void Settings::save() const {
         v.effective_vsync = vsync;
         v.widescreen_mode = widescreen_mode;
         v.effective_widescreen = widescreen;
+        v.effective_widescreen_margin = widescreen_margin;
         v.layout = screen_layout;
         v.swap_screens = swap_screens;
         v.pip = picture_in_picture;
         v.smart_layout = smart_layout;
+        v.resolution_3d_auto = resolution_auto;
         v.resolution_3d = resolution;
         v.filter = filter_mode;
         v.interpolate_3d = frame_interpolation;
@@ -473,7 +474,7 @@ void Settings::save() const {
         v.ui_language = ui_language;
         v.button_icons = button_icons;
         v.achievement_popups = achievement_popups;
-        v.keys_by_position = true;
+        v.keys_by_position = keys_by_position;
 
         for (int i = 0; i < CONTROL_COUNT; i++) {
             std::vector<std::string> kb;
@@ -508,6 +509,7 @@ void Settings::save() const {
 
         store_ie_values(ie_ini, v);
         ie_ini.save(ie_ini_path);
+        propagate_ie3_controls(ie_ini_path, v);
         return;
     }
 
