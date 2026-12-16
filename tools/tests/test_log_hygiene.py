@@ -135,6 +135,24 @@ class LogHygieneTest(unittest.TestCase):
         self.assertNotIn("SDL assertion:", sdl_src)
         self.assertIn("log_cfg::diagnostic || log_cfg::gpu", sdl_src)
 
+    def test_frd_log_call_is_gated_behind_log_ipc(self):
+        frd_src = strip_c_comments((RUNTIME_SRC / "hle" / "frd.cpp").read_text(encoding="utf-8"))
+        m = re.search(r"void\s+log_call\s*\([^)]*\)\s*\{", frd_src)
+        self.assertIsNotNone(m, "frd.cpp must define log_call()")
+        start = m.end()
+        depth = 1
+        i = start
+        while i < len(frd_src) and depth > 0:
+            if frd_src[i] == "{":
+                depth += 1
+            elif frd_src[i] == "}":
+                depth -= 1
+            i += 1
+        self.assertEqual(depth, 0, "frd.cpp log_call() must have balanced braces")
+        body = frd_src[start : i - 1]
+        self.assertIn("LOG_IPC(", body)
+        self.assertIsNone(re.search(r"\bLOG\s*\(", body), "frd.cpp log_call() must not emit unconditional LOG()")
+
 
 if __name__ == "__main__":
     unittest.main()
