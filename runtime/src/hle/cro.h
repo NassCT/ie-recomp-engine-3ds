@@ -11,11 +11,18 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace cro {
 
 // the recompiled function at guest address `addr` in a loaded module, or null
 RecompFn lookup(uint32_t addr);
+
+// Snapshot of currently linked dynamic (non-static) CRO module names, safe to call from any thread.
+std::vector<std::string> loaded_modules();
+
+// Monotonically increasing counter bumped whenever the linked dynamic CRO set changes.
+uint64_t module_generation();
 
 // ldr:ro's work; all return a result code (0 for success). Call with the kernel lock held.
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address);
