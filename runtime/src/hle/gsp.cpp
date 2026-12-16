@@ -52,12 +52,22 @@ struct Gsp : Service {
         shared->name = "GSP";
     }
 
+    bool range_committed(uint32_t addr, uint32_t size) const {
+        if (!size) return true;
+        uint64_t end = uint64_t(addr) + uint64_t(size);
+        if (end > (uint64_t(1) << 32)) return false;
+        for (uint64_t page = mem::page_down(addr); page < end; page += mem::PAGE)
+            if (!mem::is_committed(uint32_t(page))) return false;
+        return true;
+    }
+
     uint8_t *shm(uint32_t off) { return mem::ptr(shared->address + off); }
 
     // queues an interrupt for every registered thread and signals its event
     void raise(Interrupt irq) {
-        if (!shared->mapped) return;
-        for (uint32_t t = 0; t < threads; t++) {
+        if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
+        uint32_t n = std::min<uint32_t>(threads, 4);
+        for (uint32_t t = 0; t < n; t++) {
             uint8_t *q = shm(t * 0x40);
             uint8_t index = q[0], count = q[1];
             if (count >= 0x34) {
@@ -80,7 +90,7 @@ struct Gsp : Service {
     // games queue framebuffer swaps in shared memory (0x200 + thread * 0x80, one 0x40-byte
     // block per screen); GSP applies them at VBlank
     void apply_swaps() {
-        if (!shared->mapped || !threads) return;
+        if (!shared->mapped || !threads || !range_committed(shared->address, SHARED_SIZE)) return;
         uint32_t n = std::min<uint32_t>(threads, 4);
         for (uint32_t t = 0; t < n; t++) {
             for (uint32_t screen = 0; screen < 2; screen++) {
@@ -164,8 +174,10 @@ struct Gsp : Service {
 
     void memory_fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
         if (!start || end <= start) return;
+        uint32_t vs = vaddr(start), ve = vaddr(end);
+        if (ve <= vs || !range_committed(vs, ve - vs)) return;
         uint32_t width = (control >> 8) & 3; // 0: 16-bit, 1/3: 24-bit, 2: 32-bit
-        uint8_t *p = mem::ptr(vaddr(start)), *e = mem::ptr(vaddr(end));
+        uint8_t *p = mem::ptr(vs), *e = mem::ptr(ve);
         if (width == 2) {
             for (; p + 4 <= e; p += 4) std::memcpy(p, &value, 4);
         } else if (width == 0) {
@@ -201,9 +213,11 @@ struct Gsp : Service {
         }
         switch (c[0] & 0xFF) {
         case 0x00: // RequestDma(src, dst, size)
-            pica::gpu::before_cpu_read(c[1], c[3]);
-            std::memmove(mem::ptr(c[2]), mem::ptr(c[1]), c[3]);
-            pica::gpu::invalidate(c[2], c[3]);
+            if (c[3] && range_committed(c[1], c[3]) && range_committed(c[2], c[3])) {
+                pica::gpu::before_cpu_read(c[1], c[3]);
+                std::memmove(mem::ptr(c[2]), mem::ptr(c[1]), c[3]);
+                pica::gpu::invalidate(c[2], c[3]);
+            }
             raise(DMA);
             break;
         case 0x01: // ProcessCommandList(address, size, flags)
@@ -253,9 +267,9 @@ struct Gsp : Service {
     }
 
     void process_queue(uint32_t thread, std::unique_lock<std::mutex> &lk) {
-        if (!shared->mapped) return;
+        if (thread >= 4 || !shared->mapped) return;
         for (int guard = 0; guard < 256; guard++) {
-            if (!shared->mapped) return;
+            if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
             uint8_t *q = shm(0x800 + thread * 0x200);
             uint8_t count = q[1];
             if (!count) break;
@@ -272,15 +286,30 @@ struct Gsp : Service {
     void handle(Request &req) override {
         switch (req.id()) {
         case 0x0001: { // WriteHWRegs(reg offset, size, data in a static buffer)
-            uint32_t base = req.arg(0), size = req.arg(1), src = req.arg(3);
-            LOG_GPU("WriteHWRegs %#x (%u bytes): %08x", base, size, size >= 4 ? mem::read32(src) : 0u);
-            for (uint32_t i = 0; i + 4 <= size; i += 4) regs[REG_BASE + base + i] = mem::read32(src + i);
+            uint32_t base = req.arg(0), raw_size = req.arg(1), src = req.arg(3);
+            if (raw_size == 0) {
+                req.reply(1, 0);
+                break;
+            }
+            uint32_t size = std::min<uint32_t>(raw_size, 0x80u);
+            LOG_GPU("WriteHWRegs %#x (%u bytes): %08x", base, size,
+                    (size >= 4 && range_committed(src, 4)) ? mem::read32(src) : 0u);
+            for (uint32_t i = 0; i + 4 <= size; i += 4) {
+                if (!range_committed(src + i, 4)) break;
+                regs[REG_BASE + base + i] = mem::read32(src + i);
+            }
             req.reply(1, 0);
             break;
         }
         case 0x0002: { // WriteHWRegsWithMask(reg offset, size, data, mask)
-            uint32_t base = req.arg(0), size = req.arg(1), data = req.arg(3), mask = req.arg(5);
+            uint32_t base = req.arg(0), raw_size = req.arg(1), data = req.arg(3), mask = req.arg(5);
+            if (raw_size == 0) {
+                req.reply(1, 0);
+                break;
+            }
+            uint32_t size = std::min<uint32_t>(raw_size, 0x80u);
             for (uint32_t i = 0; i + 4 <= size; i += 4) {
+                if (!range_committed(data + i, 4) || !range_committed(mask + i, 4)) break;
                 uint32_t &r = regs[REG_BASE + base + i], m = mem::read32(mask + i);
                 r = (r & ~m) | (mem::read32(data + i) & m);
             }
@@ -288,9 +317,12 @@ struct Gsp : Service {
             break;
         }
         case 0x0004: { // ReadHWRegs(reg offset, size) -> static buffer
-            uint32_t base = req.arg(0), size = std::min<uint32_t>(req.arg(1), 0x80);
+            uint32_t base = req.arg(0), size = std::min<uint32_t>(req.arg(1), 0x80u);
             uint32_t data[0x20] = {};
-            for (uint32_t i = 0; i + 4 <= size; i += 4) data[i / 4] = regs[REG_BASE + base + i];
+            for (uint32_t i = 0; i + 4 <= size; i += 4) {
+                auto it = regs.find(REG_BASE + base + i);
+                data[i / 4] = it != regs.end() ? it->second : 0u;
+            }
             auto r = req.reply(1, 2);
             req.push_static_buffer(r, 0, data, size);
             break;
@@ -317,10 +349,12 @@ struct Gsp : Service {
         case 0x001F: // SetInternalPriorities
             req.reply(1, 0);
             break;
-        case 0x000C: // TriggerCmdReqQueue
-            for (uint32_t t = 0; t < threads; t++) process_queue(t, *req.lock);
+        case 0x000C: { // TriggerCmdReqQueue
+            uint32_t n = std::min<uint32_t>(threads, 4);
+            for (uint32_t t = 0; t < n; t++) process_queue(t, *req.lock);
             req.reply(1, 0);
             break;
+        }
         case 0x0013: { // RegisterInterruptRelayQueue(flags, event) -> thread index, shared memory
             uint32_t t = threads < 4 ? threads++ : 3;
             events[t] = kernel::get<kernel::Event>(req.arg(2));

@@ -36,6 +36,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <list>
 #include <map>
 #include <memory>
 #include <string>
@@ -79,7 +80,7 @@ struct BlitUniforms {
 
 SDL_GPUDevice *dev = nullptr;
 std::atomic<int> readbacks{0}; // GPU -> guest memory copies, for YW2_FPS
-bool ok = false;
+std::atomic<bool> ok{false};
 SDL_GPUShader *vs_pica, *fs_pica, *fs_pica_wdepth, *vs_full, *fs_blit; // fs_pica_wdepth: writes w-buffer depth
 SDL_GPUTextureFormat depth_format;
 SDL_GPUTexture *lut_tex, *dummy_tex;
@@ -423,6 +424,10 @@ void download_surface(Surface *s) {
     SDL_GPUTexture *tmp = make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    if (!cmd) {
+        SDL_ReleaseGPUTexture(dev, tmp);
+        return;
+    }
     SDL_GPUBlitInfo blit{};
     blit.source.texture = s->tex;
     blit.source.y = uint32_t(s->margin * s->scale);
@@ -446,9 +451,11 @@ void download_surface(Surface *s) {
     SDL_DownloadFromGPUTexture(copy, &src, &dst);
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    SDL_WaitForGPUFences(dev, true, &fence, 1);
-    SDL_ReleaseGPUFence(dev, fence);
-    const auto *rgba = static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false));
+    if (fence) {
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+    }
+    const auto *rgba = fence ? static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false)) : nullptr;
     if (rgba) {
         if (uint8_t *guest = phys(s->addr, s->bytes())) {
             uint32_t bpp = s->bpp();
@@ -474,15 +481,37 @@ void download_surface(Surface *s) {
 // a PNG in an enabled mod's textures/ folder whose name starts with that hash is drawn in its place,
 // at its own size (any size: texture coordinates are relative)
 
+constexpr size_t HD_LOADED_MAX_BYTES = 128u << 20; // 128 MiB decoded CPU-side HD texture cache cap
+constexpr size_t HD_LOADED_MAX_ENTRIES = 1024;
+
 struct HdImage {
     uint32_t w = 0, h = 0;
     std::vector<uint8_t> rgba; // rows bottom-up, as decode_texture writes them; empty: couldn't load
+    std::list<uint64_t>::iterator lru_it;
 };
 std::unordered_map<uint64_t, std::string> hd_files; // hash -> PNG, later mods winning
 std::unordered_map<uint64_t, HdImage> hd_loaded;
+std::list<uint64_t> hd_lru;
+size_t hd_loaded_bytes = 0;
 bool hd_indexed = false;
 std::atomic<bool> dumping{std::getenv("YW2_DUMP_HD") != nullptr}; // or from the start (testing)
 std::unordered_set<uint64_t> dumped;
+
+void erase_hd_loaded(uint64_t h) {
+    auto it = hd_loaded.find(h);
+    if (it == hd_loaded.end()) return;
+    hd_loaded_bytes -= it->second.rgba.size();
+    hd_lru.erase(it->second.lru_it);
+    hd_loaded.erase(it);
+}
+
+void trim_hd_loaded(uint64_t keep) {
+    while (hd_loaded.size() > 1 && (hd_loaded_bytes > HD_LOADED_MAX_BYTES || hd_loaded.size() > HD_LOADED_MAX_ENTRIES)) {
+        uint64_t victim = hd_lru.back();
+        if (victim == keep) break;
+        erase_hd_loaded(victim);
+    }
+}
 
 void index_hd_textures() {
     hd_indexed = true;
@@ -504,29 +533,40 @@ void index_hd_textures() {
     if (!hd_files.empty()) LOG("textures: %zu HD texture%s", hd_files.size(), hd_files.size() == 1 ? "" : "s");
 }
 
-// the HD image for a texture's hash, loaded once; null: none
+// the HD image for a texture's hash, bounded by LRU cache; null: none
 const HdImage *hd_texture(uint64_t h) {
     if (!hd_indexed) index_hd_textures();
     auto f = hd_files.find(h);
     if (f == hd_files.end()) return nullptr;
-    auto [it, fresh] = hd_loaded.try_emplace(h);
-    HdImage &img = it->second;
-    if (fresh) {
-        SDL_Surface *s = SDL_LoadPNG(f->second.c_str());
-        SDL_Surface *c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGBA32) : nullptr;
-        if (c) {
-            img.w = uint32_t(c->w), img.h = uint32_t(c->h);
-            img.rgba.resize(size_t(img.w) * img.h * 4);
-            for (uint32_t y = 0; y < img.h; y++) // PNG rows run top-down
-                std::memcpy(&img.rgba[size_t(y) * img.w * 4],
-                            static_cast<const uint8_t *>(c->pixels) + size_t(img.h - 1 - y) * size_t(c->pitch), img.w * 4);
-        } else {
-            LOG("textures: couldn't load %s: %s", f->second.c_str(), SDL_GetError());
-        }
-        if (c) SDL_DestroySurface(c);
-        if (s) SDL_DestroySurface(s);
+    auto it = hd_loaded.find(h);
+    if (it != hd_loaded.end()) {
+        hd_lru.splice(hd_lru.begin(), hd_lru, it->second.lru_it);
+        return it->second.rgba.empty() ? nullptr : &it->second;
     }
-    return img.rgba.empty() ? nullptr : &img;
+    HdImage loaded;
+    SDL_Surface *s = SDL_LoadPNG(f->second.c_str());
+    SDL_Surface *c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGBA32) : nullptr;
+    if (c) {
+        loaded.w = uint32_t(c->w), loaded.h = uint32_t(c->h);
+        loaded.rgba.resize(size_t(loaded.w) * loaded.h * 4);
+        for (uint32_t y = 0; y < loaded.h; y++) // PNG rows run top-down
+            std::memcpy(&loaded.rgba[size_t(y) * loaded.w * 4],
+                        static_cast<const uint8_t *>(c->pixels) + size_t(loaded.h - 1 - y) * size_t(c->pitch),
+                        loaded.w * 4);
+    } else if (log_cfg::diagnostic) {
+        LOG("textures: couldn't load %s: %s", f->second.c_str(), SDL_GetError());
+    } else {
+        LOG("textures: skipped unreadable image %s", f->second.c_str());
+    }
+    if (c) SDL_DestroySurface(c);
+    if (s) SDL_DestroySurface(s);
+    hd_lru.push_front(h);
+    loaded.lru_it = hd_lru.begin();
+    hd_loaded_bytes += loaded.rgba.size();
+    auto [ins, ok_ins] = hd_loaded.emplace(h, std::move(loaded));
+    (void)ok_ins;
+    trim_hd_loaded(h);
+    return ins->second.rgba.empty() ? nullptr : &ins->second;
 }
 
 void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
@@ -869,7 +909,10 @@ SDL_GPUShader *make_shader(const unsigned char *code, size_t size, SDL_GPUShader
     info.num_samplers = samplers_n;
     info.num_uniform_buffers = uniforms;
     SDL_GPUShader *s = SDL_CreateGPUShader(dev, &info);
-    if (!s) LOG("gpu: shader: %s", SDL_GetError());
+    if (!s) {
+        if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: shader: %s", SDL_GetError());
+        else LOG("gpu: shader compilation skipped; falling back to software renderer");
+    }
     return s;
 }
 
@@ -895,7 +938,7 @@ void retire_lcd_texture_locked(SDL_GPUTexture *t) {
 }
 
 void apply_pending_invalidations() {
-    if (!ok) return;
+    if (!ok.load(std::memory_order_acquire)) return;
     std::vector<std::pair<uint32_t, uint32_t>> inv;
     SDL_LockMutex(lcd_lock);
     inv.swap(pending_invalidations);
@@ -903,8 +946,11 @@ void apply_pending_invalidations() {
     if (inv.empty()) return;
     list_hashes.clear();
     for (const auto &[p, size] : inv) {
-        for (auto &s : surfaces)
-            if (p < s->addr + s->bytes() && s->addr < p + size) s->reload = true, s->drawn = false;
+        const uint64_t p_end = uint64_t(p) + size;
+        for (auto &s : surfaces) {
+            const uint64_t s_end = uint64_t(s->addr) + s->bytes();
+            if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end) s->reload = true, s->drawn = false;
+        }
     }
 }
 
@@ -960,7 +1006,15 @@ struct InterpStats {
     int frames = 0, mids = 0, draws = 0, matched = 0, jumped = 0;
     int intervals[4] = {}; // frames that took 1, 2, 3, 4+ VBlanks
     int not_planned = 0, no_twin = 0, cut = 0; // top frames without an in-between one, by why
-    int repeats = 0, dropped = 0;              // VBlanks that showed nothing new; frames dropped to catch up
+    std::atomic<int> repeats{0}, dropped{0};   // VBlanks that showed nothing new; frames dropped to catch up
+
+    void reset() {
+        frames = mids = draws = matched = jumped = 0;
+        std::memset(intervals, 0, sizeof intervals);
+        not_planned = no_twin = cut = 0;
+        repeats.store(0, std::memory_order_relaxed);
+        dropped.store(0, std::memory_order_relaxed);
+    }
 } interp_stats;
 
 uint64_t mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x9E3779B97F4A7C15ull + (h >> 29); }
@@ -1157,12 +1211,13 @@ void end_interp_frame() {
     interp_this = interp_on && cadence > 1.5f;
     static const bool stats = std::getenv("YW2_FPS") != nullptr;
     if (stats && interp_on && ++interp_stats.frames == 150) {
-        const InterpStats &s = interp_stats;
+        InterpStats &s = interp_stats;
         LOG("interpolation: %d in-between frames for %d frames; draws %d, matched %d, jumped %d; VBlanks per frame "
             "1:%d 2:%d 3:%d 4+:%d; skipped: not planned %d, no twin %d, cut %d; VBlanks repeated %d, frames dropped %d",
             s.mids, s.frames, s.draws, s.matched, s.jumped, s.intervals[0], s.intervals[1], s.intervals[2],
-            s.intervals[3], s.not_planned, s.no_twin, s.cut, s.repeats, s.dropped);
-        interp_stats = {};
+            s.intervals[3], s.not_planned, s.no_twin, s.cut, s.repeats.load(std::memory_order_relaxed),
+            s.dropped.load(std::memory_order_relaxed));
+        interp_stats.reset();
     }
 }
 
@@ -1203,17 +1258,18 @@ bool init(SDL_GPUDevice *device) {
     pi.target_info.num_color_targets = 1;
     blit_pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     if (!blit_pipeline) {
-        LOG("gpu: %s", SDL_GetError());
+        if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: %s", SDL_GetError());
+        else LOG("gpu: blit pipeline unavailable; falling back to software renderer");
         return false;
     }
     lcd_lock = SDL_CreateMutex();
     std::memset(fog_done, 0xFF, sizeof fog_done);
-    ok = true;
+    ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s)", SDL_GetGPUDeviceDriver(dev));
     return true;
 }
 
-bool active() { return ok; }
+bool active() { return ok.load(std::memory_order_acquire); }
 int take_readback_count() { return readbacks.exchange(0); }
 void take_pass_counts(int *passes, int *flushes) { *passes = pass_count.exchange(0), *flushes = flush_count.exchange(0); }
 
@@ -1228,7 +1284,7 @@ void begin_list() {
     for (auto &[h, path] : upscale::take_ready()) {
         if (hd_files.count(h)) continue; // a pack has its own
         hd_files[h] = path;
-        hd_loaded.erase(h);
+        erase_hd_loaded(h);
         for (auto &[key, c] : textures)
             if (c.hash == h) c.hash = 0; // uploaded again, as the HD image
     }
@@ -1816,6 +1872,16 @@ void flush() {
     std::vector<Surface *> reloaded;
     for (auto &l : surface_loads) reloaded.push_back(l.surface);
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    if (!cmd) {
+        for (auto &u : texture_uploads)
+            for (auto &[key, c] : textures)
+                if (c.tex == u.tex) c.hash = 0;
+        for (auto &l : surface_loads) l.surface->reload = true;
+        texture_uploads.clear(), surface_loads.clear(), depth_clears.clear();
+        batch.clear(), vertices.clear(), tri_ids.clear(), placed.clear();
+        settle_candidates();
+        return;
+    }
     SDL_GPUBuffer *vbuf = nullptr;
     clear_fresh(cmd);
     upload_pending(cmd, &vbuf);
@@ -1894,7 +1960,7 @@ void flush() {
 }
 
 bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
-    if (!ok || !start || end <= start) return false;
+    if (!ok.load(std::memory_order_acquire) || !start || end <= start) return false;
     apply_pending_invalidations();
     list_hashes.clear();
     uint32_t p = to_physical(start);
@@ -1905,6 +1971,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
         if (!hit) {
             flush();
             cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if (!cmd) return false;
             hit = true;
         }
         s->reload = false;
@@ -1939,7 +2006,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 
 bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                       uint32_t flags) {
-    if (!ok) return false;
+    if (!ok.load(std::memory_order_acquire)) return false;
     apply_pending_invalidations();
     list_hashes.clear();
     if (in_h == 400) { // a top-screen frame is done
@@ -2065,13 +2132,16 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {
-    if (!ok || !size) return;
+    if (!ok.load(std::memory_order_acquire) || !size) return;
     apply_pending_invalidations();
     uint32_t p = to_physical(addr);
+    const uint64_t p_end = uint64_t(p) + size;
     // draws still in the batch are what the read wants, and a surface only counts as drawn once
     // they're sent: the Yo-kai Lens copies its view out right after drawing it, which otherwise
     // found the view untouched and read the (previous frame's) top screen around it instead
-    auto overlaps = [&](const Surface *s) { return p < s->addr + s->bytes() && s->addr < p + size; };
+    auto overlaps = [&](const Surface *s) {
+        return uint64_t(p) < uint64_t(s->addr) + s->bytes() && uint64_t(s->addr) < p_end;
+    };
     if (std::any_of(batch.begin(), batch.end(), [&](const DrawRec &d) { return overlaps(d.color); })) flush();
     // A read of exactly one surface's buffer only needs that surface. The Yo-kai Lens draws its
     // small view at the top screen's own address and copies it out every frame; downloading the
@@ -2087,7 +2157,7 @@ void before_cpu_read(uint32_t addr, uint32_t size) {
 }
 
 void invalidate(uint32_t addr, uint32_t size) {
-    if (!ok) return;
+    if (!ok.load(std::memory_order_acquire)) return;
     const uint32_t p = to_physical(addr);
     const uint64_t inv_end = uint64_t(addr) + size;
     SDL_LockMutex(lcd_lock);
@@ -2109,26 +2179,26 @@ void invalidate(uint32_t addr, uint32_t size) {
 
 void vblank() {
     vblanks++;
-    if (!ok) return;
+    if (!ok.load(std::memory_order_acquire)) return;
     SDL_LockMutex(lcd_lock);
     advance_top_queue();
     SDL_UnlockMutex(lcd_lock);
 }
 
 SDL_GPUTexture *top_frame(int *width, int *height) {
-    if (!ok) return nullptr;
+    if (!ok.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);
     SDL_GPUTexture *t = nullptr;
     const TopQueue &q = top_queue;
     // only while the game's frames keep coming (not when it shows something drawn by the CPU)
-    if (interp_wanted && q.latest >= 0 && vblanks.load() - q.last_push < 8)
+    if (interp_wanted.load(std::memory_order_acquire) && q.latest >= 0 && vblanks.load() - q.last_push < 8)
         t = q.tex[q.latest], *width = q.w, *height = q.h;
     SDL_UnlockMutex(lcd_lock);
     return t;
 }
 
 SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height) {
-    if (!ok) return nullptr;
+    if (!ok.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);
     SDL_GPUTexture *t = nullptr;
     auto it = lcd.find(addr);
@@ -2141,7 +2211,7 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height) {
 }
 
 void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out) {
-    if (!ok) return;
+    if (!ok.load(std::memory_order_acquire)) return;
     SDL_LockMutex(lcd_lock);
     if (lcd_blits_in_flight == 0 && !retired_lcd_textures.empty()) {
         out.insert(out.end(), retired_lcd_textures.begin(), retired_lcd_textures.end());
@@ -2151,12 +2221,16 @@ void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out) {
 }
 
 void release_lcd_texture(SDL_GPUTexture *texture) {
-    if (ok && dev && texture) SDL_ReleaseGPUTexture(dev, texture);
+    if (ok.load(std::memory_order_acquire) && dev && texture) SDL_ReleaseGPUTexture(dev, texture);
 }
 
 } // namespace pica::gpu
 
 namespace pica {
-void set_frame_interpolation(bool on) { gpu::interp_wanted = on; }
-bool toggle_texture_dump() { return !gpu::dumping.exchange(!gpu::dumping.load()); }
+void set_frame_interpolation(bool on) { gpu::interp_wanted.store(on, std::memory_order_release); }
+bool toggle_texture_dump() {
+    bool cur = gpu::dumping.load(std::memory_order_relaxed);
+    while (!gpu::dumping.compare_exchange_weak(cur, !cur, std::memory_order_acq_rel)) {}
+    return !cur;
+}
 } // namespace pica

@@ -13,6 +13,19 @@
 // Task_Create lays out the first frame of a new task's stack as
 //   [resume address][r0..r11 given to the task][entry point]
 // and the resume path pops r0-r11 and jumps to the entry.
+#if defined(__APPLE__)
+// macOS requires _XOPEN_SOURCE + _DARWIN_C_SOURCE before system headers to expose ucontext
+// alongside MAP_ANON. On Apple Silicon (macOS ARM64), POSIX ucontext is deprecated; keep the
+// build portable with explicit feature macros and a dedicated guard until an AAPCS64 fiber
+// switcher is ported.
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
+
 #include "log.h"
 #include "memory.h"
 #include "recomp.h"
@@ -26,6 +39,15 @@
 #else
 #include <sys/mman.h>
 #include <ucontext.h>
+#include <unistd.h>
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+#ifdef MAP_NORESERVE
+constexpr int FIBER_MAP_FLAGS = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+#else
+constexpr int FIBER_MAP_FLAGS = MAP_PRIVATE | MAP_ANONYMOUS;
+#endif
 #endif
 
 namespace {
@@ -65,21 +87,31 @@ Fiber *fiber_create(void (*entry)(void *), void *arg) {
     fiber_self();
     auto *f = new Fiber;
     f->handle = CreateFiberEx(64 << 10, FIBER_STACK, 0, fiber_start, new Start{entry, arg});
-    if (!f->handle) fatal("tasks: could not create a fiber");
+    if (!f->handle) {
+        delete f;
+        fatal("tasks: could not create a fiber");
+    }
     return f;
 }
 
 void fiber_switch(Fiber *, Fiber *to) { SwitchToFiber(to->handle); }
 
 void fiber_destroy(Fiber *f) {
-    DeleteFiber(f->handle);
+    if (!f) return;
+    if (f->handle && !f->converted) DeleteFiber(f->handle);
     delete f;
 }
 #else
 struct Fiber {
     ucontext_t context{};
     void *stack = nullptr;
+    size_t stack_size = 0;
 };
+
+size_t host_page_size() {
+    long page = sysconf(_SC_PAGESIZE);
+    return page > 0 ? size_t(page) : size_t(0x1000);
+}
 
 Fiber *fiber_self() {
     thread_local Fiber self;
@@ -94,24 +126,60 @@ thread_local Start starting;
 
 void fiber_start() { starting.entry(starting.arg); }
 
+#if defined(__APPLE__) && defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 Fiber *fiber_create(void (*entry)(void *), void *arg) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    // POSIX makecontext/swapcontext are deprecated and unsupported at runtime on macOS ARM64.
+    (void)entry;
+    (void)arg;
+    fatal("tasks: cooperative task fibers require a native AAPCS64 switcher on macOS ARM64");
+#else
+    const size_t guard = host_page_size();
+    const size_t usable = (FIBER_STACK + guard - 1) & ~(guard - 1);
+    const size_t total = usable + guard;
     auto *f = new Fiber;
-    f->stack = mmap(nullptr, FIBER_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (f->stack == MAP_FAILED) fatal("tasks: could not reserve a fiber's stack");
-    mprotect(f->stack, 0x1000, PROT_NONE); // a guard page
-    getcontext(&f->context);
-    f->context.uc_stack.ss_sp = f->stack;
-    f->context.uc_stack.ss_size = FIBER_STACK;
+    f->stack = mmap(nullptr, total, PROT_READ | PROT_WRITE, FIBER_MAP_FLAGS, -1, 0);
+    if (f->stack == MAP_FAILED) {
+        delete f;
+        fatal("tasks: could not reserve a fiber's stack");
+    }
+    f->stack_size = total;
+    mprotect(f->stack, guard, PROT_NONE); // dynamic host-sized guard page at the stack floor
+    if (getcontext(&f->context) != 0) {
+        munmap(f->stack, f->stack_size);
+        delete f;
+        fatal("tasks: could not initialize a fiber's context");
+    }
+    f->context.uc_stack.ss_sp = static_cast<char *>(f->stack) + guard;
+    f->context.uc_stack.ss_size = usable;
     f->context.uc_link = nullptr;
     starting = {entry, arg}; // read by fiber_start when the fiber first runs (same OS thread)
     makecontext(&f->context, fiber_start, 0);
     return f;
+#endif
 }
 
-void fiber_switch(Fiber *from, Fiber *to) { swapcontext(&from->context, &to->context); }
+void fiber_switch(Fiber *from, Fiber *to) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    (void)from;
+    (void)to;
+    fatal("tasks: cooperative task fibers require a native AAPCS64 switcher on macOS ARM64");
+#else
+    if (swapcontext(&from->context, &to->context) != 0) fatal("tasks: could not switch fiber context");
+#endif
+}
+
+#if defined(__APPLE__) && defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
 void fiber_destroy(Fiber *f) {
-    munmap(f->stack, FIBER_STACK);
+    if (!f) return;
+    if (f->stack && f->stack_size) munmap(f->stack, f->stack_size);
     delete f;
 }
 #endif
@@ -133,7 +201,19 @@ struct Tasks {
     Fiber *exited = nullptr; // a task that ended (a fiber can't free itself)
     Ctx *ctx = nullptr;
     uint32_t current = 0, table = 0; // guest addresses
-    int starting = -1;
+
+    ~Tasks() {
+        for (Slot &slot : slots) {
+            if (slot.fiber && slot.fiber != running) {
+                fiber_destroy(slot.fiber);
+                slot = Slot{};
+            }
+        }
+        if (exited && exited != running) {
+            fiber_destroy(exited);
+            exited = nullptr;
+        }
+    }
 };
 thread_local Tasks tasks;
 
@@ -197,7 +277,15 @@ extern "C" void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t 
         tasks.ctx = ctx;
         for (int index = 0; index < SLOTS; index++) {
             mem::write32(current, uint32_t(index));
-            if (mem::read32(slot_addr(index)) == 0) continue;
+            if (mem::read32(slot_addr(index)) == 0) {
+                // Free the fiber stack immediately when a task slot was cancelled externally.
+                Slot &slot = tasks.slots[index];
+                if (slot.fiber) {
+                    fiber_destroy(slot.fiber);
+                    slot = Slot{};
+                }
+                continue;
+            }
             give_turn(ctx, index);
         }
         tasks.running = was;
@@ -219,6 +307,7 @@ extern "C" void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t 
     case 3: { // Task_Exit
         const int index = current_index(ctx, "Task_Exit outside a task");
         mem::write32(slot_addr(index), 0);
+        if (tasks.exited && tasks.exited != tasks.slots[index].fiber) fiber_destroy(tasks.exited);
         tasks.exited = tasks.slots[index].fiber;
         tasks.slots[index] = Slot{};
         switch_to(tasks.runner);

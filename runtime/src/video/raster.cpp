@@ -14,15 +14,14 @@
 
 #include "gpu/gpu.h"
 #include "log.h"
+#include "pool.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -302,7 +301,7 @@ void shade_pixel(const State &st, int x, int y, const ScreenVertex &v0, const Sc
                  float b1, float b2) {
     // depth: z/w is linear in screen space; W-buffering multiplies it back by w
     float inv_w = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
-    float w = 1.0f / inv_w;
+    float w = (std::isfinite(inv_w) && inv_w != 0.0f) ? (1.0f / inv_w) : 0.0f;
     float depth = b0 * v0.z + b1 * v1.z + b2 * v2.z;
     if (st.wbuffer) depth *= w;
     depth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.0f;
@@ -472,71 +471,11 @@ void rasterize(const State &st, const Triangle &t, int y0, int y1) {
 
 constexpr int STRIP = 8; // rows per strip, one memory tile high
 
-struct Pool {
-    std::vector<std::thread> workers;
-    std::mutex lock;
-    std::condition_variable wake, done;
-    uint64_t generation = 0;
-    int pending = 0;
-    int lanes = 1;
-    bool stop = false;
-
-    Pool() {
+Pool &raster_pool() {
+    static Pool p([] {
         unsigned hw = std::thread::hardware_concurrency();
-        lanes = int(std::clamp(hw ? hw - 1 : 1u, 1u, 8u));
-        for (int i = 1; i < lanes; i++) workers.emplace_back([this, i] { work(i); });
-    }
-
-    ~Pool() {
-        {
-            std::lock_guard lk(lock);
-            stop = true;
-        }
-        wake.notify_all();
-        for (auto &w : workers)
-            if (w.joinable()) w.join();
-    }
-
-    // rasterizes the strips of lane `lane`, draw by draw in order
-    void run_lane(int lane) const {
-        for (const Draw &d : batch)
-            for (const Triangle &t : d.tris)
-                for (int s = (t.miny / STRIP / lanes) * lanes + lane; s * STRIP <= t.maxy; s += lanes)
-                    rasterize(d.st, t, s * STRIP, s * STRIP + STRIP - 1);
-    }
-
-    void work(int lane) {
-        uint64_t seen = 0;
-        for (;;) {
-            {
-                std::unique_lock lk(lock);
-                wake.wait(lk, [&] { return stop || generation != seen; });
-                if (stop) return;
-                seen = generation;
-            }
-            run_lane(lane);
-            std::lock_guard lk(lock);
-            if (--pending == 0) done.notify_one();
-        }
-    }
-
-    void run() {
-        if (lanes > 1) {
-            std::lock_guard lk(lock);
-            pending = lanes - 1;
-            generation++;
-            wake.notify_all();
-        }
-        run_lane(0);
-        if (lanes > 1) {
-            std::unique_lock lk(lock);
-            done.wait(lk, [&] { return pending == 0; });
-        }
-    }
-};
-
-Pool &pool() {
-    static Pool p;
+        return int(std::clamp(hw ? hw - 1 : 1u, 1u, 8u));
+    }());
     return p;
 }
 
@@ -719,7 +658,12 @@ void flush_draws() {
         for (const Draw &d : batch)
             for (const Triangle &t : d.tris) rasterize(d.st, t, t.miny, t.maxy);
     } else {
-        pool().run();
+        raster_pool().run_lanes([](int lane, int lanes) {
+            for (const Draw &d : batch)
+                for (const Triangle &t : d.tris)
+                    for (int s = (t.miny / STRIP / lanes) * lanes + lane; s * STRIP <= t.maxy; s += lanes)
+                        rasterize(d.st, t, s * STRIP, s * STRIP + STRIP - 1);
+        });
     }
     batch.clear();
     batch_pixels = 0;
@@ -742,8 +686,10 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         for (int i = 0; i < 3; i++) {
             float w = in[i].a[POS + 3];
             perspective |= std::fabs(w - 1.0f) > 1e-4f;
-            lo = std::min(lo, in[i].a[POS + 1] / w), hi = std::max(hi, in[i].a[POS + 1] / w);
-            xlo = std::min(xlo, in[i].a[POS] / w), xhi = std::max(xhi, in[i].a[POS] / w);
+            if (std::isfinite(w) && w != 0.0f) {
+                lo = std::min(lo, in[i].a[POS + 1] / w), hi = std::max(hi, in[i].a[POS + 1] / w);
+                xlo = std::min(xlo, in[i].a[POS] / w), xhi = std::max(xhi, in[i].a[POS] / w);
+            }
         }
         if (draw_fills_screen || (!perspective && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f)) {
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] *= cur.wide_k;

@@ -7,6 +7,11 @@
 #include "cro.h"
 #include "log.h"
 
+namespace cro {
+uint32_t link(uint32_t address);
+uint32_t unlink(uint32_t address);
+} // namespace cro
+
 namespace hle {
 namespace {
 
@@ -35,8 +40,12 @@ struct LdrRo : Service {
         case 0x0005: // UnloadCRO(address, 0, buffer, <process>)
             req.reply(1, 0, cro::unload(req.arg(0)));
             break;
-        case 0x0006: // LinkCRO, UnlinkCRO: modules are linked as they load
-        case 0x0007:
+        case 0x0006: // LinkCRO(address, ...)
+            req.reply(1, 0, cro::link(req.arg(0)));
+            break;
+        case 0x0007: // UnlinkCRO(address, ...)
+            req.reply(1, 0, cro::unlink(req.arg(0)));
+            break;
         case 0x0008: // Shutdown
             req.reply(1, 0);
             break;

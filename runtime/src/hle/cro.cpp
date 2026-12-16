@@ -42,11 +42,23 @@ void w8(uint32_t a, uint8_t v) { *mem::ptr(a) = v; }
 uint32_t field(uint32_t base, uint32_t f) { return r32(base + f); }
 void set_field(uint32_t base, uint32_t f, uint32_t v) { w32(base + f, v); }
 
+bool range_committed(uint32_t addr, uint32_t size) {
+    if (!size) return true;
+    uint64_t end = uint64_t(addr) + uint64_t(size);
+    if (end > (uint64_t(1) << 32)) return false;
+    for (uint64_t page = mem::page_down(addr); page < end; page += mem::PAGE)
+        if (!mem::is_committed(uint32_t(page))) return false;
+    return true;
+}
+
 std::string read_string(uint32_t a) {
-    if (!a || !mem::is_committed(a)) return {};
+    if (!a) return {};
     std::string s;
     for (uint32_t i = 0; i < 512; i++) {
-        char c = char(r8(a + i));
+        if (uint64_t(a) + i >= (uint64_t(1) << 32)) break;
+        uint32_t p = a + i;
+        if (!mem::is_committed(mem::page_down(p))) break;
+        char c = char(r8(p));
         if (!c) break;
         s += c;
     }
@@ -59,13 +71,21 @@ struct Segment {
 
 bool segment(uint32_t base, uint32_t index, Segment *out) {
     if (index >= field(base, SEGMENT_NUM)) return false;
-    uint32_t e = field(base, SEGMENT_TABLE) + index * SEGMENT_ENTRY;
+    uint32_t table = field(base, SEGMENT_TABLE);
+    uint64_t e64 = uint64_t(table) + uint64_t(index) * SEGMENT_ENTRY;
+    if (e64 + SEGMENT_ENTRY > (uint64_t(1) << 32)) return false;
+    uint32_t e = uint32_t(e64);
+    if (!range_committed(e, SEGMENT_ENTRY)) return false;
     *out = {r32(e), r32(e + 4), r32(e + 8)};
     return true;
 }
 
 void set_segment(uint32_t base, uint32_t index, const Segment &s) {
-    uint32_t e = field(base, SEGMENT_TABLE) + index * SEGMENT_ENTRY;
+    uint32_t table = field(base, SEGMENT_TABLE);
+    uint64_t e64 = uint64_t(table) + uint64_t(index) * SEGMENT_ENTRY;
+    if (e64 + SEGMENT_ENTRY > (uint64_t(1) << 32)) return;
+    uint32_t e = uint32_t(e64);
+    if (!range_committed(e, SEGMENT_ENTRY)) return;
     w32(e, s.offset), w32(e + 4, s.size), w32(e + 8, s.kind);
 }
 
@@ -76,35 +96,62 @@ uint32_t tag_address(uint32_t base, uint32_t tag) {
     return s.offset + (tag >> 4);
 }
 
-// relocation types: 2 and 10 store an address, 3 an address relative to the word itself
+// relocation types: 2, 10, 38 store an address, 3 an address relative to the word itself, 42 PREL31
 void apply_relocation(uint32_t target, uint8_t kind, uint32_t addend, uint32_t symbol, uint32_t target_final) {
-    if (!mem::is_committed(target)) {
+    if (!range_committed(target, 4)) {
         LOG("cro: relocation targets unmapped %08x", target);
         return;
     }
     switch (kind) {
     case 0: break;
     case 2:
-    case 10: w32(target, symbol + addend); break;
+    case 10:
+    case 38: w32(target, symbol + addend); break;
     case 3: w32(target, symbol + addend - target_final); break;
+    case 42: {
+        uint32_t orig = r32(target);
+        w32(target, (orig & 0x80000000u) | ((symbol + addend - target_final) & 0x7FFFFFFFu));
+        break;
+    }
     default: LOG("cro: relocation type %u is not implemented", kind);
     }
 }
 
+void apply_external_target(uint32_t base, uint32_t tag, uint8_t kind, uint32_t addend, uint32_t symbol,
+                           uint32_t old_data) {
+    Segment s{};
+    uint32_t off = tag >> 4;
+    if (!segment(base, tag & 0xF, &s) || off >= s.size) return;
+    uint32_t final_addr = s.offset + off;
+    if (s.kind == DATA && old_data) {
+        // During LoadCRO, the game copies .data out of the CRO buffer afterwards, so patch the
+        // in-buffer .data image (and mirror to `data` if already committed).
+        apply_relocation(old_data + off, kind, addend, symbol, final_addr);
+        if (final_addr != old_data + off && range_committed(final_addr, 4))
+            apply_relocation(final_addr, kind, addend, symbol, final_addr);
+    } else {
+        apply_relocation(final_addr, kind, addend, symbol, final_addr);
+    }
+}
+
 // a batch of external relocations (one imported symbol's uses), all pointed at `symbol`
-void apply_batch(uint32_t base, uint32_t batch, uint32_t symbol, bool resolved) {
-    for (uint32_t a = batch;; a += RELOCATION_ENTRY) {
-        uint32_t target = tag_address(base, r32(a));
-        if (target) apply_relocation(target, r8(a + 4), r32(a + 8), symbol, target);
+void apply_batch(uint32_t base, uint32_t batch, uint32_t symbol, bool resolved, uint32_t old_data = 0) {
+    if (!batch || !range_committed(batch, RELOCATION_ENTRY)) return;
+    for (uint32_t count = 0;; count++) {
+        uint64_t a64 = uint64_t(batch) + uint64_t(count) * RELOCATION_ENTRY;
+        if (a64 + RELOCATION_ENTRY > (uint64_t(1) << 32)) break;
+        uint32_t a = uint32_t(a64);
+        if (!range_committed(a, RELOCATION_ENTRY)) break;
+        apply_external_target(base, r32(a), r8(a + 4), r32(a + 8), symbol, old_data);
         if (r8(a + 5)) break;
-        if (a > batch + RELOCATION_ENTRY * 0x1000) {
+        if (count >= 0x1000) {
             LOG("cro: relocation batch at %08x has no end", batch);
             break;
         }
     }
-    w8(batch + 6, resolved); // the first entry says whether the batch is resolved
+    w8(batch + 6, resolved ? 1 : 0); // the first entry says whether the batch is resolved
 }
-bool batch_resolved(uint32_t batch) { return r8(batch + 6) != 0; }
+bool batch_resolved(uint32_t batch) { return batch && range_committed(batch + 6, 1) && r8(batch + 6) != 0; }
 
 uint32_t unresolved_symbol(uint32_t base) { return tag_address(base, field(base, ON_UNRESOLVED)); }
 
@@ -116,6 +163,7 @@ struct Module {
     std::vector<uint32_t> indexed_exports;
     std::vector<uint32_t> segments;
     bool auto_link = true;
+    bool linked = true;
 };
 
 // a module running from its own memory (a copy of the buffer the game loaded it into)
@@ -210,12 +258,15 @@ void link_out(uint32_t crs, uint32_t base) {
 void move_table(uint32_t base, uint32_t table_field, uint32_t entry_size, std::initializer_list<uint32_t> offsets,
                 bool forward) {
     uint32_t table = field(base, table_field), count = field(base, table_field + 4);
-    if (!table) return;
-    for (uint32_t i = 0; i < count; i++)
+    if (!table || !count) return;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t row = uint64_t(table) + uint64_t(i) * entry_size;
+        if (row + entry_size > (uint64_t(1) << 32) || !range_committed(uint32_t(row), entry_size)) break;
         for (uint32_t o : offsets) {
-            uint32_t a = table + i * entry_size + o, v = r32(a);
+            uint32_t a = uint32_t(row) + o, v = r32(a);
             if (v) w32(a, forward ? v + base : v - base);
         }
+    }
 }
 
 struct PointerTable {
@@ -230,62 +281,94 @@ const PointerTable POINTER_TABLES[] = {
 void apply_internal_relocations(uint32_t base, uint32_t old_data) {
     uint32_t table = field(base, INTERNAL_RELOCATION), count = field(base, INTERNAL_RELOCATION_NUM);
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t e = table + i * RELOCATION_ENTRY, tag = r32(e);
+        uint64_t e64 = uint64_t(table) + uint64_t(i) * RELOCATION_ENTRY;
+        if (e64 + RELOCATION_ENTRY > (uint64_t(1) << 32)) break;
+        uint32_t e = uint32_t(e64);
+        if (!range_committed(e, RELOCATION_ENTRY)) break;
+        uint32_t tag = r32(e);
         Segment target, symbol;
         if (!segment(base, tag & 0xF, &target) || (tag >> 4) >= target.size) continue;
         if (!segment(base, r8(e + 5), &symbol)) continue;
         uint32_t final_addr = target.offset + (tag >> 4);
         // the data segment is still in the module's memory: the game copies it out afterwards
-        uint32_t at = target.kind == DATA ? old_data + (tag >> 4) : final_addr;
+        uint32_t at = (target.kind == DATA && old_data) ? old_data + (tag >> 4) : final_addr;
         apply_relocation(at, r8(e + 4), r32(e + 8), symbol.offset, final_addr);
     }
 }
 
-// turns the module's stored offsets into addresses and applies its internal relocations
+// turns the module's stored offsets into addresses and applies its internal relocations.
+// Validates header and segments before mutating any bytes so a failure leaves the buffer intact.
 bool rebase(uint32_t base, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss, uint32_t bss_size,
-            bool is_static, uint32_t *orig_data_offset = nullptr) {
+            bool is_static, uint32_t *orig_data_offset = nullptr, uint32_t *out_old_data = nullptr) {
+    if (size < HEADER_SIZE || !range_committed(base, HEADER_SIZE)) return false;
     if (std::memcmp(mem::ptr(base + MAGIC), "CRO0", 4) && std::memcmp(mem::ptr(base + MAGIC), "CRS0", 4)) return false;
+
+    uint32_t seg_table = field(base, SEGMENT_TABLE);
+    uint32_t seg_num = field(base, SEGMENT_NUM);
+    if (seg_num > 0) {
+        if (seg_num > 64 || uint64_t(seg_table) + uint64_t(seg_num) * SEGMENT_ENTRY > size) return false;
+        if (!range_committed(base + seg_table, seg_num * SEGMENT_ENTRY)) return false;
+    }
+
+    if (!is_static) {
+        for (uint32_t i = 0; i < seg_num; i++) {
+            uint32_t e = base + seg_table + i * SEGMENT_ENTRY;
+            Segment s{r32(e), r32(e + 4), r32(e + 8)};
+            if (s.kind == DATA && s.size) {
+                if (s.size > data_size) {
+                    LOG("cro: data segment of %#x bytes, but %#x given", s.size, data_size);
+                    return false;
+                }
+                if (uint64_t(s.offset) + uint64_t(s.size) > size) {
+                    LOG("cro: data segment %#x+%#x exceeds module size %#x", s.offset, s.size, size);
+                    return false;
+                }
+            } else if (s.kind == BSS && s.size) {
+                if (s.size > bss_size) {
+                    LOG("cro: BSS of %#x bytes, but %#x given", s.size, bss_size);
+                    return false;
+                }
+            } else if (s.offset) {
+                if (s.offset > size || uint64_t(base) + uint64_t(s.offset) > (uint64_t(1) << 32)) return false;
+            }
+        }
+    }
+
     if (uint32_t name = field(base, NAME_OFFSET)) set_field(base, NAME_OFFSET, name + base);
     for (uint32_t f = FIRST_REBASED; f <= LAST_REBASED; f += 8)
         if (uint32_t v = field(base, f)) set_field(base, f, v + base);
 
     uint32_t old_data = 0;
-    for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n && !is_static; i++) {
+    for (uint32_t i = 0; i < seg_num && !is_static; i++) {
         Segment s{};
-        segment(base, i, &s);
+        if (!segment(base, i, &s)) break;
         if (s.kind == DATA && s.size) {
-            if (s.size > data_size) {
-                LOG("cro: data segment of %#x bytes, but %#x given", s.size, data_size);
-                return false;
-            }
             if (orig_data_offset) *orig_data_offset = s.offset;
             old_data = s.offset + base;
             s.offset = data;
         } else if (s.kind == BSS && s.size) {
-            if (s.size > bss_size) {
-                LOG("cro: BSS of %#x bytes, but %#x given", s.size, bss_size);
-                return false;
-            }
             s.offset = bss;
         } else if (s.offset) {
             s.offset += base;
-            if (s.offset > base + size) return false;
         }
         set_segment(base, i, s);
     }
+    if (out_old_data) *out_old_data = old_data;
     for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, true);
     apply_internal_relocations(base, old_data);
     return true;
 }
 
-// a fresh module's imports all point at its own handler for missing symbols
-void reset_imports(uint32_t base) {
+// a fresh module's imports all point at its own handler for unresolved symbols
+void reset_imports(uint32_t base, uint32_t old_data = 0) {
     uint32_t unresolved = unresolved_symbol(base);
     uint32_t table = field(base, EXTERNAL_RELOCATION), count = field(base, EXTERNAL_RELOCATION_NUM);
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t e = table + i * RELOCATION_ENTRY;
-        if (unresolved)
-            if (uint32_t target = tag_address(base, r32(e))) apply_relocation(target, r8(e + 4), r32(e + 8), unresolved, target);
+        uint64_t e64 = uint64_t(table) + uint64_t(i) * RELOCATION_ENTRY;
+        if (e64 + RELOCATION_ENTRY > (uint64_t(1) << 32)) break;
+        uint32_t e = uint32_t(e64);
+        if (!range_committed(e, RELOCATION_ENTRY)) break;
+        if (unresolved) apply_external_target(base, r32(e), r8(e + 4), r32(e + 8), unresolved, old_data);
         w8(e + 6, 0);
     }
 }
@@ -308,7 +391,7 @@ uint32_t fix(uint32_t base, uint32_t size, uint32_t level) {
         }
         f += 8;
     }
-    uint32_t fixed = std::min(uint32_t(mem::page_up(end - base)), size);
+    uint32_t fixed = end >= base ? std::min(uint32_t(mem::page_up(end - base)), size) : size;
     for (uint32_t g = barrier; g <= STATIC_RELOCATION; g += 8) set_field(base, g, base + fixed);
     set_field(base, FIXED_SIZE, fixed);
     return fixed;
@@ -316,81 +399,131 @@ uint32_t fix(uint32_t base, uint32_t size, uint32_t level) {
 
 Module describe(uint32_t base, uint32_t size, bool auto_link) {
     Module m;
-    m.base = base, m.size = size, m.auto_link = auto_link;
+    m.base = base, m.size = size, m.auto_link = auto_link, m.linked = true;
     m.name = read_string(field(base, MODULE_NAME));
-    for (uint32_t i = 0, t = field(base, EXPORT_NAMED), n = field(base, EXPORT_NAMED_NUM); i < n; i++)
-        if (uint32_t a = tag_address(base, r32(t + i * 8 + 4))) m.exports[read_string(r32(t + i * 8))] = a;
-    for (uint32_t i = 0, t = field(base, EXPORT_INDEXED), n = field(base, EXPORT_INDEXED_NUM); i < n; i++)
-        m.indexed_exports.push_back(tag_address(base, r32(t + i * 4)));
+    for (uint32_t i = 0, t = field(base, EXPORT_NAMED), n = field(base, EXPORT_NAMED_NUM); i < n; i++) {
+        uint32_t e = t + i * 8;
+        if (!range_committed(e, 8)) break;
+        if (uint32_t a = tag_address(base, r32(e + 4))) m.exports[read_string(r32(e))] = a;
+    }
+    for (uint32_t i = 0, t = field(base, EXPORT_INDEXED), n = field(base, EXPORT_INDEXED_NUM); i < n; i++) {
+        uint32_t e = t + i * 4;
+        if (!range_committed(e, 4)) break;
+        m.indexed_exports.push_back(tag_address(base, r32(e)));
+    }
     for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n; i++) {
         Segment s{};
-        segment(base, i, &s);
+        if (!segment(base, i, &s)) break;
         m.segments.push_back(s.offset);
     }
     return m;
 }
 
-// a symbol by name, in the auto-linked modules in load order (the static module first)
+// a symbol by name, in the linked auto-link modules in load order (the static module first)
 uint32_t find_symbol(const std::string &name) {
     for (const Module &m : loader().modules)
-        if (m.auto_link)
+        if (m.linked && m.auto_link)
             if (auto it = m.exports.find(name); it != m.exports.end()) return it->second;
     return 0;
 }
 
 const Module *module_named(const std::string &name) {
     for (const Module &m : loader().modules)
-        if (m.name == name) return &m;
+        if (m.linked && m.name == name) return &m;
     return nullptr;
 }
 
 // links what `base` imports from `from` (by index and anonymously)
-void import_from(uint32_t base, uint32_t entry, const Module &from) {
+void import_from(uint32_t base, uint32_t entry, const Module &from, uint32_t old_data = 0) {
+    if (!range_committed(entry, IMPORT_MODULE_ENTRY)) return;
     uint32_t indexed = r32(entry + 4), indexed_n = r32(entry + 8);
     uint32_t anonymous = r32(entry + 12), anonymous_n = r32(entry + 16);
     for (uint32_t j = 0; j < indexed_n; j++) {
-        uint32_t e = indexed + j * 8, index = r32(e), batch = r32(e + 4);
+        uint32_t e = indexed + j * 8;
+        if (!range_committed(e, 8)) break;
+        uint32_t index = r32(e), batch = r32(e + 4);
         if (!batch || batch_resolved(batch) || index >= from.indexed_exports.size()) continue;
-        apply_batch(base, batch, from.indexed_exports[index], true);
+        apply_batch(base, batch, from.indexed_exports[index], true, old_data);
     }
     for (uint32_t j = 0; j < anonymous_n; j++) {
-        uint32_t e = anonymous + j * 8, tag = r32(e), batch = r32(e + 4);
+        uint32_t e = anonymous + j * 8;
+        if (!range_committed(e, 8)) break;
+        uint32_t tag = r32(e), batch = r32(e + 4);
         if (!batch || batch_resolved(batch) || (tag & 0xF) >= from.segments.size()) continue;
-        apply_batch(base, batch, from.segments[tag & 0xF] + (tag >> 4), true);
+        apply_batch(base, batch, from.segments[tag & 0xF] + (tag >> 4), true, old_data);
     }
 }
 
 // links a module's imports against what's loaded
-void link_imports(uint32_t base) {
+void link_imports(uint32_t base, uint32_t old_data = 0) {
     for (uint32_t i = 0, t = field(base, IMPORT_NAMED), n = field(base, IMPORT_NAMED_NUM); i < n; i++) {
-        uint32_t e = t + i * 8, batch = r32(e + 4);
+        uint32_t e = t + i * 8;
+        if (!range_committed(e, 8)) break;
+        uint32_t batch = r32(e + 4);
         if (!batch || batch_resolved(batch)) continue;
         std::string name = read_string(r32(e));
         // as ldr:ro does: a module's __aeabi_atexit is the static module's nnroAeabiAtexit_, which
         // runs its destructors when it unloads (Inazuma Eleven 3's loader thread outlives its module)
         uint32_t found = name == "__aeabi_atexit" ? find_symbol("nnroAeabiAtexit_") : 0;
         if (!found) found = find_symbol(name);
-        if (found) apply_batch(base, batch, found, true);
+        if (found) apply_batch(base, batch, found, true, old_data);
     }
     for (uint32_t i = 0, t = field(base, IMPORT_MODULE), n = field(base, IMPORT_MODULE_NUM); i < n; i++) {
         uint32_t e = t + i * IMPORT_MODULE_ENTRY;
-        if (const Module *from = module_named(read_string(r32(e)))) import_from(base, e, *from);
+        if (!range_committed(e, IMPORT_MODULE_ENTRY)) break;
+        if (const Module *from = module_named(read_string(r32(e)))) import_from(base, e, *from, old_data);
     }
 }
 
-// links the loaded modules' imports that the new one provides
-void link_exports(const Module &added) {
+// links the loaded modules' imports that `added` provides
+void link_exports(const Module &added, bool export_named) {
     for (const Module &m : loader().modules) {
-        if (m.base == added.base) continue;
-        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
-            uint32_t e = t + i * 8, batch = r32(e + 4);
-            if (!batch || batch_resolved(batch)) continue;
-            std::string name = read_string(r32(e));
-            if (auto it = added.exports.find(name); it != added.exports.end()) apply_batch(m.base, batch, it->second, true);
+        if (m.base == added.base || !m.linked) continue;
+        if (export_named) {
+            for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
+                uint32_t e = t + i * 8;
+                if (!range_committed(e, 8)) break;
+                uint32_t batch = r32(e + 4);
+                if (!batch || batch_resolved(batch)) continue;
+                std::string name = read_string(r32(e));
+                if (auto it = added.exports.find(name); it != added.exports.end())
+                    apply_batch(m.base, batch, it->second, true);
+            }
         }
         for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
             uint32_t e = t + i * IMPORT_MODULE_ENTRY;
+            if (!range_committed(e, IMPORT_MODULE_ENTRY)) break;
             if (read_string(r32(e)) == added.name) import_from(m.base, e, added);
+        }
+    }
+}
+
+void unlink_dependents(const Module &gone) {
+    for (const Module &m : loader().modules) {
+        if (m.base == gone.base || !m.linked) continue;
+        uint32_t unresolved = unresolved_symbol(m.base);
+        auto reset = [&](uint32_t batch) {
+            if (batch && batch_resolved(batch)) apply_batch(m.base, batch, unresolved, false);
+        };
+        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++) {
+            uint32_t e = t + i * 8;
+            if (!range_committed(e, 8)) break;
+            if (gone.exports.count(read_string(r32(e)))) reset(r32(e + 4));
+        }
+        for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
+            uint32_t e = t + i * IMPORT_MODULE_ENTRY;
+            if (!range_committed(e, IMPORT_MODULE_ENTRY)) break;
+            if (read_string(r32(e)) != gone.name) continue;
+            uint32_t indexed = r32(e + 4), indexed_n = r32(e + 8);
+            uint32_t anonymous = r32(e + 12), anonymous_n = r32(e + 16);
+            for (uint32_t j = 0; j < indexed_n; j++) {
+                if (!range_committed(indexed + j * 8, 8)) break;
+                reset(r32(indexed + j * 8 + 4));
+            }
+            for (uint32_t j = 0; j < anonymous_n; j++) {
+                if (!range_committed(anonymous + j * 8, 8)) break;
+                reset(r32(anonymous + j * 8 + 4));
+            }
         }
     }
 }
@@ -400,7 +533,7 @@ void unrebase(uint32_t base, uint32_t orig_data_offset) {
     for (const PointerTable &t : POINTER_TABLES) move_table(base, t.field, t.entry, t.offsets, false);
     for (uint32_t i = 0, n = field(base, SEGMENT_NUM); i < n; i++) {
         Segment s{};
-        segment(base, i, &s);
+        if (!segment(base, i, &s)) break;
         if (s.kind == BSS) s.offset = 0;
         else if (s.kind == DATA && s.size) s.offset = orig_data_offset;
         else s.offset = s.offset ? s.offset - base : 0;
@@ -415,13 +548,30 @@ void unrebase(uint32_t base, uint32_t orig_data_offset) {
 // gives a module its own memory at the address the game runs it from, a copy of its buffer.
 // ldr:ro takes the buffer's pages from the game while the module is loaded, so what the game
 // later writes to that memory (another module) must not reach this one
-uint32_t copy_in(uint32_t address, uint32_t buffer, uint32_t size) {
+uint32_t copy_in(uint32_t address, uint32_t buffer, uint32_t size, bool *created_copy) {
+    *created_copy = false;
+    if (size < HEADER_SIZE || !range_committed(buffer, size)) return 0;
     if (!address || address == buffer) return buffer;
-    uint32_t committed = uint32_t(mem::page_up(size));
+    Loader &l = loader();
+    if (l.copies.count(address)) return 0;
+    uint64_t committed64 = mem::page_up(size);
+    if (!committed64 || uint64_t(address) + committed64 > (uint64_t(1) << 32)) return 0;
+    uint32_t committed = uint32_t(committed64);
     mem::commit(address, committed);
     std::memmove(mem::ptr(address), mem::ptr(buffer), size);
-    loader().copies[address] = {buffer, committed, size};
+    l.copies[address] = {buffer, committed, size};
+    *created_copy = true;
     return address;
+}
+
+void discard_copy(uint32_t address, bool created_copy) {
+    if (!created_copy) return;
+    Loader &l = loader();
+    auto it = l.copies.find(address);
+    if (it != l.copies.end()) {
+        mem::decommit(address, it->second.committed);
+        l.copies.erase(it);
+    }
 }
 
 } // namespace
@@ -439,8 +589,13 @@ RecompFn lookup(uint32_t addr) {
 }
 
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
-    uint32_t base = copy_in(address, buffer, size);
-    if (!rebase(base, size, 0, 0, 0, 0, true)) return RESULT_NOT_LOADED;
+    bool created_copy = false;
+    uint32_t base = copy_in(address, buffer, size, &created_copy);
+    if (!base) return RESULT_NOT_LOADED;
+    if (!rebase(base, size, 0, 0, 0, 0, true)) {
+        discard_copy(base, created_copy);
+        return RESULT_NOT_LOADED;
+    }
     reset_imports(base);
     set_field(base, NEXT_CRO, 0);
     set_field(base, PREVIOUS_CRO, 0);
@@ -455,22 +610,28 @@ uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
 uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,
               uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size) {
     Loader &l = loader();
-    uint32_t base = copy_in(address, buffer, size);
-    uint32_t orig_data_offset = 0;
-    if (!rebase(base, size, data, data_size, bss, bss_size, false, &orig_data_offset)) {
+    bool created_copy = false;
+    uint32_t base = copy_in(address, buffer, size, &created_copy);
+    if (!base) {
         LOG("ldr:ro: the buffer at %08x is not a CRO it can load", buffer);
         return RESULT_NOT_LOADED;
     }
-    reset_imports(base);
+    uint32_t orig_data_offset = 0, old_data = 0;
+    if (!rebase(base, size, data, data_size, bss, bss_size, false, &orig_data_offset, &old_data)) {
+        discard_copy(base, created_copy);
+        LOG("ldr:ro: the buffer at %08x is not a CRO it can load", buffer);
+        return RESULT_NOT_LOADED;
+    }
+    reset_imports(base, old_data);
     Module mod = describe(base, size, auto_link);
     mod.orig_data_offset = orig_data_offset;
     l.modules.push_back(std::move(mod));
     Module added = l.modules.back();
     if (l.crs) link_in(l.crs, base, auto_link);
-    link_imports(base);
-    link_exports(added);
+    link_imports(base, old_data);
+    link_exports(added, auto_link);
     uint32_t fixed = fix(base, size, fix_level);
-    *fixed_size = fixed;
+    if (fixed_size) *fixed_size = fixed;
     // the game copies the module's (relocated) data out of its buffer: on the console the buffer
     // and the module are the same memory by now
     if (auto it = l.copies.find(base); it != l.copies.end()) {
@@ -487,39 +648,59 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
     return 0;
 }
 
+uint32_t link(uint32_t address) {
+    Loader &l = loader();
+    auto it = std::find_if(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == address; });
+    if (it == l.modules.end() || (l.crs && it->base == l.crs)) return RESULT_NOT_LOADED;
+    it->linked = true;
+    Module target = *it;
+    link_imports(target.base);
+    link_exports(target, true);
+    return 0;
+}
+
+uint32_t unlink(uint32_t address) {
+    Loader &l = loader();
+    auto it = std::find_if(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == address; });
+    if (it == l.modules.end() || (l.crs && it->base == l.crs)) return RESULT_NOT_LOADED;
+    if (!it->linked) return 0;
+    Module target = *it;
+    it->linked = false;
+    unlink_dependents(target);
+    reset_imports(target.base);
+    return 0;
+}
+
 uint32_t unload(uint32_t address) {
     Loader &l = loader();
     auto it = std::find_if(l.modules.begin(), l.modules.end(), [&](const Module &m) { return m.base == address; });
-    if (it == l.modules.end() || it == l.modules.begin()) return 0;
+    if (it == l.modules.end() || (l.crs && it->base == l.crs)) return 0;
     Module gone = *it;
     l.modules.erase(it);
     remove_code(address);
     LOG("ldr:ro: unloaded %s", gone.name.c_str());
-    // what was linked against it goes back to its own handler for missing symbols
-    for (const Module &m : l.modules) {
-        if (!m.auto_link) continue;
-        uint32_t unresolved = unresolved_symbol(m.base);
-        auto reset = [&](uint32_t batch) {
-            if (batch && batch_resolved(batch)) apply_batch(m.base, batch, unresolved, false);
-        };
-        for (uint32_t i = 0, t = field(m.base, IMPORT_NAMED), n = field(m.base, IMPORT_NAMED_NUM); i < n; i++)
-            if (gone.exports.count(read_string(r32(t + i * 8)))) reset(r32(t + i * 8 + 4));
-        for (uint32_t i = 0, t = field(m.base, IMPORT_MODULE), n = field(m.base, IMPORT_MODULE_NUM); i < n; i++) {
-            uint32_t e = t + i * IMPORT_MODULE_ENTRY;
-            if (read_string(r32(e)) != gone.name) continue;
-            for (uint32_t j = 0; j < r32(e + 8); j++) reset(r32(r32(e + 4) + j * 8 + 4));
-            for (uint32_t j = 0; j < r32(e + 16); j++) reset(r32(r32(e + 12) + j * 8 + 4));
-        }
-    }
+    if (gone.linked) unlink_dependents(gone);
     if (l.crs) link_out(l.crs, address);
     unrebase(address, gone.orig_data_offset);
     // hands the module back to the game in its buffer, and lets its memory go
     if (auto c = l.copies.find(address); c != l.copies.end()) {
-        std::memmove(mem::ptr(c->second.buffer), mem::ptr(address), std::min(c->second.fixed, c->second.committed));
+        uint32_t copy_len = std::min(c->second.fixed, c->second.committed);
+        if (range_committed(c->second.buffer, copy_len) && range_committed(address, copy_len))
+            std::memmove(mem::ptr(c->second.buffer), mem::ptr(address), copy_len);
         mem::decommit(address, c->second.committed);
         l.copies.erase(c);
     }
     return 0;
+}
+
+void reset_for_test() {
+    Loader &l = loader();
+    for (const auto &[addr, c] : l.copies) mem::decommit(addr, c.committed);
+    l.copies.clear();
+    l.modules.clear();
+    l.crs = 0;
+    std::unique_lock lk(running_lock);
+    running.clear();
 }
 
 } // namespace cro

@@ -28,7 +28,7 @@ float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 Vec3 normalized(Vec3 v) {
     float l = std::sqrt(dot(v, v));
-    return l > 0 ? v * (1.0f / l) : v;
+    return (std::isfinite(l) && l > 0.0f) ? v * (1.0f / l) : Vec3{0.0f, 0.0f, 0.0f};
 }
 
 // 1.5.10 and 1.7.12 floats used by the lighting registers
@@ -100,6 +100,8 @@ struct LightingState {
 
 namespace {
 float lut(const LightingState &ls, int table, int index, float delta) {
+    if (table < 0 || table >= 24) return 0.0f;
+    if (!std::isfinite(delta)) delta = 0.0f;
     uint32_t e = ls.luts[table][index & 255];
     float value = float(e & 0xFFF) / 4095.0f;
     float diff = float((e >> 12) & 0x7FF) / 2047.0f;
@@ -159,9 +161,13 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
                        Rgba &primary, Rgba &secondary) {
     float q[4] = {quat[0], quat[1], quat[2], quat[3]};
     float ql = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (ql > 0)
+    if (std::isfinite(ql) && ql > 0.0f) {
         for (float &c : q) c /= ql;
-    Vec3 view = {view_in[0], view_in[1], view_in[2]};
+    } else {
+        q[0] = 0.0f, q[1] = 0.0f, q[2] = 0.0f, q[3] = 1.0f;
+    }
+    Vec3 view = {std::isfinite(view_in[0]) ? view_in[0] : 0.0f, std::isfinite(view_in[1]) ? view_in[1] : 0.0f,
+                 std::isfinite(view_in[2]) ? view_in[2] : 0.0f};
 
     float shadow[4] = {1, 1, 1, 1};
     if (ls.shadow) {
@@ -223,10 +229,11 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
             int index;
             float delta;
             if (u.abs) {
-                x = l.two_sided ? std::fabs(x) : std::max(x, 0.0f);
+                x = std::clamp(l.two_sided ? std::fabs(x) : std::max(x, 0.0f), 0.0f, 1.0f);
                 index = std::clamp(int(std::floor(x * 256.0f)), 0, 255);
                 delta = x * 256.0f - float(index);
             } else {
+                x = std::clamp(x, -1.0f, 1.0f);
                 int s = std::clamp(int(std::floor(x * 128.0f)), -128, 127);
                 delta = x * 128.0f - float(s);
                 index = s & 0xFF;
@@ -252,11 +259,11 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
         }
 
         float nl = dot(light_vector, normal);
-        nl = l.two_sided ? std::fabs(nl) : std::max(nl, 0.0f);
+        nl = std::isfinite(nl) ? (l.two_sided ? std::fabs(nl) : std::max(nl, 0.0f)) : 0.0f;
         float clamp = ls.clamp_highlights && nl == 0.0f ? 0.0f : 1.0f;
         if (l.geo0 || l.geo1) {
             float g = dot(half, half);
-            g = g == 0.0f ? 0.0f : std::min(nl / g, 1.0f);
+            g = (std::isfinite(g) && g > 0.0f) ? std::min(nl / g, 1.0f) : 0.0f;
             if (l.geo0) specular0 = specular0 * g;
             if (l.geo1) specular1 = specular1 * g;
         }
