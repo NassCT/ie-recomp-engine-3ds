@@ -1,6 +1,7 @@
 // SVC (system call) dispatch. Register usage follows the 3DS kernel ABI: arguments in r0-r5,
 // result code in r0, outputs from r1 up.
 
+#include "frontend/frontend.h"
 #include "hle/fs.h"
 #include "hle/service.h"
 #include "kernel.h"
@@ -299,6 +300,7 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     case 0x03:
         LOG("process exited (svcExitProcess)");
         hle::fs::flush_all();
+        frontend::flush_audio();
         std::fflush(nullptr);
         std::_Exit(0);
     case 0x08: {

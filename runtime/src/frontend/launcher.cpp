@@ -1364,7 +1364,10 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
         if (s.menu_music && !menu_music::started()) menu_music::start();
         {
             bool unfocused = !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
-            menu_music::set_volume(s.menu_music && !(s.mute_in_background && unfocused) ? float(s.volume) / 100.0f : 0.0f);
+            menu_music::set_mono(s.mono);
+            menu_music::set_volume(s.menu_music && !s.mute && !(s.mute_in_background && unfocused)
+                                       ? float(std::clamp(s.volume, 0, 100)) / 100.0f
+                                       : 0.0f);
         }
         if (s.launcher_fullscreen != bool(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
             SDL_SetWindowFullscreen(window, s.launcher_fullscreen); // the checkbox

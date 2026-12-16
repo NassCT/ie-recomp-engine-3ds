@@ -92,6 +92,7 @@ std::optional<uint64_t> find_ncch(std::istream &f, std::string *why, uint64_t *p
 // An NCCH's program id, exheader, decompressed .code and RomFS (IVFC level 3) location
 struct Ncch {
     uint64_t program_id = 0;
+    uint64_t file_size = 0;
     std::vector<uint8_t> exheader, code;
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
@@ -125,6 +126,7 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
     if (!(h[0x18D] & 0x2))
         fatal("%s isn't the game's program (an e-manual or other content?); use its .0 content", path.string().c_str());
     Ncch n;
+    n.file_size = file_size;
     std::memcpy(&n.program_id, h + 0x118, 8);
 
     n.exheader.resize(0x400);
@@ -158,25 +160,36 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
     if (!romfs_total) return n;
     if (romfs > file_size || romfs_total > file_size - romfs)
         fatal("%s is truncated (RomFS extends past end of file)", path.string().c_str());
+    if (romfs_total < 0x60)
+        fatal("%s's RomFS header is truncated", path.string().c_str());
     uint8_t ivfc[0x60];
     read_at(romfs, ivfc, sizeof ivfc);
-    if (std::memcmp(ivfc, "IVFC", 4) != 0) fatal("%s's RomFS doesn't read", path.string().c_str());
-    uint32_t block_shift = u32(ivfc + 0x4C);
-    if (block_shift >= 32)
-        fatal("%s's RomFS has an invalid IVFC block shift (%u)", path.string().c_str(), block_shift);
-    uint64_t master_hash = u32(ivfc + 0x08), block = uint64_t(1) << block_shift;
-    uint64_t level3 = (0x60 + master_hash + block - 1) / block * block;
-    if (level3 > romfs_total)
-        fatal("%s's RomFS level 3 offset exceeds its RomFS region", path.string().c_str());
-    uint64_t level3_size;
-    std::memcpy(&level3_size, ivfc + 0x44, 8);
+    uint64_t level3 = 0, level3_size = 0;
+    if (!parse_ivfc_level3(ivfc, romfs_total, level3, level3_size))
+        fatal("%s's RomFS IVFC header is invalid", path.string().c_str());
     n.romfs_offset = romfs + level3;
-    n.romfs_size = std::min(level3_size, romfs_total - level3);
+    n.romfs_size = level3_size;
     if (n.romfs_offset > file_size || n.romfs_size > file_size - n.romfs_offset)
         fatal("%s is truncated (RomFS level 3 extends past end of file)", path.string().c_str());
     return n;
 }
 } // namespace
+
+bool parse_ivfc_level3(const uint8_t ivfc[0x60], uint64_t romfs_total, uint64_t &level3_off, uint64_t &level3_size) {
+    if (!ivfc || romfs_total < 0x60 || std::memcmp(ivfc, "IVFC", 4) != 0) return false;
+    uint32_t block_shift = u32(ivfc + 0x4C);
+    if (block_shift >= 32) return false; // strictly < 64 and keeps block <= 2 GiB
+    uint64_t master_hash = u32(ivfc + 0x08);
+    uint64_t block = uint64_t(1) << block_shift;
+    uint64_t hdr_end = 0x60ull + master_hash;
+    uint64_t level3 = ((hdr_end + block - 1) / block) * block;
+    if (romfs_total < level3) return false;
+    uint64_t declared_size = 0;
+    std::memcpy(&declared_size, ivfc + 0x44, 8);
+    level3_off = level3;
+    level3_size = std::min(declared_size, romfs_total - level3);
+    return true;
+}
 
 struct Dump::Update {
     std::ifstream file;
@@ -204,6 +217,7 @@ Dump::Dump(const std::filesystem::path &path, const std::filesystem::path &updat
     Ncch game = read_ncch(file_, path);
     if (!game.romfs_size) fatal("dump has no RomFS");
     program_id_ = game.program_id;
+    file_size_ = game.file_size;
     exheader_ = std::move(game.exheader), code_ = std::move(game.code);
     romfs_offset_ = game.romfs_offset, romfs_size_ = game.romfs_size;
     LOG("dump: program %016llx, .code %#zx bytes, RomFS %.1f MiB", (unsigned long long)program_id_, code_.size(),
@@ -239,6 +253,8 @@ uint64_t Dump::read_update_romfs(uint64_t offset, void *out, uint64_t size) {
 }
 
 void Dump::read_at(uint64_t offset, void *out, uint64_t size) {
+    if (offset > file_size_ || size > file_size_ - offset)
+        fatal("dump is truncated (read at %#llx)", (unsigned long long)offset);
     file_.clear();
     file_.seekg(std::streamoff(offset));
     file_.read(static_cast<char *>(out), std::streamsize(size));
@@ -318,19 +334,22 @@ void Dump::read_replacement(Replacement &r, uint64_t at, uint8_t *dst, uint64_t 
 bool Dump::index_romfs() {
     if (!file_index_.empty()) return true;
     uint8_t h[0x28];
+    if (romfs_size_ < sizeof h) return false;
     read_at(romfs_offset_, h, sizeof h);
     uint32_t dir_meta_off = u32(h + 0x0C), dir_meta_size = u32(h + 0x10);
     uint32_t file_meta_off = u32(h + 0x1C), file_meta_size = u32(h + 0x20);
+    uint32_t file_data_off = u32(h + 0x24);
     constexpr uint64_t MAX_META_BYTES = 64ull * 1024u * 1024u;
     if (uint64_t(dir_meta_off) + dir_meta_size > romfs_size_ || dir_meta_size > MAX_META_BYTES ||
-        uint64_t(file_meta_off) + file_meta_size > romfs_size_ || file_meta_size > MAX_META_BYTES)
+        uint64_t(file_meta_off) + file_meta_size > romfs_size_ || file_meta_size > MAX_META_BYTES ||
+        uint64_t(file_data_off) > romfs_size_)
         return false;
     std::vector<uint8_t> dirs(dir_meta_size);
     file_meta_.resize(file_meta_size);
     read_at(romfs_offset_ + dir_meta_off, dirs.data(), dirs.size());
     read_at(romfs_offset_ + file_meta_off, file_meta_.data(), file_meta_.size());
     file_meta_offset_ = file_meta_off;
-    file_data_offset_ = u32(h + 0x24);
+    file_data_offset_ = file_data_off;
     original_size_ = romfs_size_;
 
     constexpr uint32_t NONE = 0xFFFFFFFF;
@@ -342,15 +361,20 @@ bool Dump::index_romfs() {
         }
         return s;
     };
+    const size_t max_files = file_meta_.size() / 0x20 + 1;
+    const size_t max_dirs = dirs.size() / 0x18 + 1;
     std::vector<std::pair<uint32_t, std::string>> todo{{0, ""}};
     for (size_t guard = 0; !todo.empty() && guard < 100000; guard++) {
         auto [d, prefix] = todo.back();
         todo.pop_back();
         if (size_t(d) + 0x18 > dirs.size()) continue;
-        for (uint32_t f = u32(&dirs[d + 0x0C]); f != NONE && size_t(f) + 0x20 <= file_meta_.size();
-             f = u32(&file_meta_[f + 0x04]))
+        size_t fg = 0;
+        for (uint32_t f = u32(&dirs[d + 0x0C]); f != NONE && size_t(f) + 0x20 <= file_meta_.size() && fg < max_files;
+             f = u32(&file_meta_[f + 0x04]), fg++)
             file_index_[prefix + name(file_meta_, f + 0x20, u32(&file_meta_[f + 0x1C]))] = f;
-        for (uint32_t c = u32(&dirs[d + 0x08]); c != NONE && size_t(c) + 0x18 <= dirs.size(); c = u32(&dirs[c + 0x04]))
+        size_t dg = 0;
+        for (uint32_t c = u32(&dirs[d + 0x08]); c != NONE && size_t(c) + 0x18 <= dirs.size() && dg < max_dirs;
+             c = u32(&dirs[c + 0x04]), dg++)
             todo.push_back({c, prefix + name(dirs, c + 0x18, u32(&dirs[c + 0x14])) + "/"});
     }
     return !file_index_.empty();
@@ -364,7 +388,9 @@ std::optional<Dump::RomfsFile> Dump::romfs_file(const std::string &path) {
     uint64_t data, size;
     std::memcpy(&data, &file_meta_[it->second + 0x08], 8);
     std::memcpy(&size, &file_meta_[it->second + 0x10], 8);
-    if (file_data_offset_ + data >= original_size_) return std::nullopt; // replaced already
+    if (file_data_offset_ > original_size_ || data > original_size_ - file_data_offset_ ||
+        size > original_size_ - file_data_offset_ - data)
+        return std::nullopt; // out of range or replaced already
     return RomfsFile{file_data_offset_ + data, size};
 }
 

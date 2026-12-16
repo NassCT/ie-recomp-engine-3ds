@@ -1,6 +1,7 @@
 #include "handoff.h"
 
 #include "dump.h"
+#include "frontend.h"
 #include "game_code.h"
 #include "hle/fs.h"
 #include "log.h"
@@ -104,6 +105,7 @@ void play_in(const char *name, const std::string &dump_path) {
     std::string exe = binary_path(name).string();
     LOG("handing %s to %s", dump_path.c_str(), exe.c_str());
     hle::fs::flush_all();
+    flush_audio();
     std::fflush(nullptr);
     // --update goes along, or the other program falls back to the update in the settings
     auto id = peek_program_id(dump_path);

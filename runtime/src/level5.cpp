@@ -102,7 +102,8 @@ std::optional<std::vector<uint8_t>> decompress(const uint8_t *data, size_t size)
     size_t n = size - 4;
     if (method == 0 && want > n) return std::nullopt;
     std::vector<uint8_t> out;
-    out.reserve(want);
+    size_t initial_cap = n <= MAX_DECOMPRESSED / 4 ? std::max<size_t>(n * 4, 4096) : MAX_DECOMPRESSED;
+    out.reserve(std::min(want, initial_cap));
     bool ok = false;
     switch (method) {
     case 0:
@@ -125,12 +126,14 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size) {
     const uint8_t *h = a.header;
     uint32_t dirs_off = u32(h + 0x04), files_off = u32(h + 0x0C), names_off = u32(h + 0x10), data_off = u32(h + 0x14);
     uint32_t dir_count = u16(h + 0x18), file_count = u32(h + 0x1C);
-    if (!(dirs_off < u32(h + 0x08) && u32(h + 0x08) <= files_off && files_off < names_off && names_off < data_off &&
-          data_off <= size))
+    if (!(dirs_off >= sizeof a.header && dirs_off < u32(h + 0x08) && u32(h + 0x08) <= files_off &&
+          files_off < names_off && names_off < data_off && data_off <= size))
         return std::nullopt;
     a.file_table_offset = files_off, a.name_table_offset = names_off, a.data_offset = data_off;
 
+    constexpr uint32_t MAX_TABLE_BYTES = 64u * 1024u * 1024u;
     auto table = [&](uint32_t from, uint32_t to) -> std::optional<std::vector<uint8_t>> {
+        if (to <= from || to - from > MAX_TABLE_BYTES) return std::nullopt;
         std::vector<uint8_t> raw(to - from);
         if (!read(from, raw.data(), raw.size())) return std::nullopt;
         return decompress(raw.data(), raw.size());
@@ -138,24 +141,25 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size) {
     auto dirs = table(dirs_off, u32(h + 0x08));
     auto files = table(files_off, names_off);
     auto names = table(names_off, data_off);
-    if (!dirs || !files || !names || dirs->size() < size_t(dir_count) * 20 || files->size() < size_t(file_count) * 16)
+    if (!dirs || !files || !names || uint64_t(dir_count) * 20ull > dirs->size() ||
+        uint64_t(file_count) * 16ull > files->size())
         return std::nullopt;
     a.file_table = std::move(*files);
 
     // a directory: name hash, first child directory, child count, first file, file count, where
     // its files' names start, where its own name is (in the name table)
-    auto cstr = [&](size_t at) {
+    auto cstr = [&](uint64_t at) {
         std::string s;
-        for (; at < names->size() && (*names)[at]; at++) s += char((*names)[at]);
+        for (; at < names->size() && (*names)[size_t(at)]; at++) s += char((*names)[size_t(at)]);
         return s;
     };
     for (uint32_t d = 0; d < dir_count; d++) {
-        const uint8_t *e = dirs->data() + d * 20;
+        const uint8_t *e = dirs->data() + size_t(d) * 20;
         uint32_t first_file = u16(e + 8), count = u16(e + 10), file_names = u32(e + 12), dir_name = u32(e + 16);
         std::string dir = cstr(dir_name);
         for (uint32_t f = first_file; f < first_file + count && f < file_count; f++) {
-            const uint8_t *fe = a.file_table.data() + f * 16; // name hash, name, data offset, size
-            a.files[dir + cstr(size_t(file_names) + size_t(u32(fe + 4)))] = {f, data_off + uint64_t(u32(fe + 8)), u32(fe + 12)};
+            const uint8_t *fe = a.file_table.data() + size_t(f) * 16; // name hash, name, data offset, size
+            a.files[dir + cstr(uint64_t(file_names) + uint64_t(u32(fe + 4)))] = {f, data_off + uint64_t(u32(fe + 8)), u32(fe + 12)};
         }
     }
     return a;
@@ -163,6 +167,9 @@ std::optional<Arc0> read_arc0(const Reader &read, uint64_t size) {
 
 std::vector<Piece> arc0_patch(const Arc0 &arc,
                               const std::map<std::string, std::pair<std::string, uint64_t>> &replacements) {
+    if (arc.size < arc.data_offset || arc.file_table_offset < sizeof arc.header ||
+        arc.data_offset < arc.name_table_offset || arc.file_table.size() > 64u * 1024u * 1024u)
+        return {};
     // New layout: the header; the directory tables as they were; the file table, now uncompressed
     // (method 0, which the games read: the directory hash table is stored that way); the name table
     // as it was; the original data; then the new files. File offsets are relative to the data
@@ -177,8 +184,9 @@ std::vector<Piece> arc0_patch(const Arc0 &arc,
     std::vector<Added> added;
     for (auto &[path, src] : replacements) {
         auto it = arc.files.find(path);
-        if (it == arc.files.end() || rel + src.second > 0xFFFFFFFFu) continue;
-        uint8_t *fe = table.data() + it->second.entry * 16; // name hash, name, data offset, size
+        if (it == arc.files.end() || src.second > 0xFFFFFFFFu || rel > 0xFFFFFFFFu - src.second) continue;
+        if (uint64_t(it->second.entry) * 16ull + 16ull > table.size()) continue;
+        uint8_t *fe = table.data() + size_t(it->second.entry) * 16; // name hash, name, data offset, size
         uint32_t off = uint32_t(rel), size = uint32_t(src.second);
         std::memcpy(fe + 8, &off, 4);
         std::memcpy(fe + 12, &size, 4);

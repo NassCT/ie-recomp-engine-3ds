@@ -84,6 +84,10 @@ namespace pica::gpu {
 void invalidate(uint32_t, uint32_t) {}
 } // namespace pica::gpu
 
+namespace frontend {
+void flush_audio() {}
+} // namespace frontend
+
 struct Dump::Update {};
 Dump::Dump(const std::filesystem::path &, const std::filesystem::path &) {}
 Dump::~Dump() = default;
@@ -847,6 +851,102 @@ void test_kernel_svcs_threads_and_pause() {
     recomp_svc(&ctx, 0x23, 0x100000);
 }
 
+void test_kernel_speed_scaling() {
+    // 3DS-58: default speed is 1, clamped to [1, 10]
+    CHECK(kernel::speed() == 1);
+    kernel::set_speed(0);
+    CHECK(kernel::speed() == 1);
+    kernel::set_speed(-5);
+    CHECK(kernel::speed() == 1);
+    kernel::set_speed(4);
+    CHECK(kernel::speed() == 4);
+    kernel::set_speed(10);
+    CHECK(kernel::speed() == 10);
+    kernel::set_speed(99);
+    CHECK(kernel::speed() == 10);
+    kernel::set_speed(1);
+    CHECK(kernel::speed() == 1);
+
+    // Pure wait scaling helper
+    CHECK(kernel::scale_wait_ns(0, 4) == 0);
+    CHECK(kernel::scale_wait_ns(1, 4) == 1);
+    CHECK(kernel::scale_wait_ns(16'000'000ull, 1) == 16'000'000ull);
+    CHECK(kernel::scale_wait_ns(16'000'000ull, 4) == 4'000'000ull);
+    CHECK(kernel::scale_wait_ns(16'000'000ull, 10) == 1'600'000ull);
+    CHECK(kernel::scale_wait_ns(16'000'000ull, 0) == 16'000'000ull);
+    CHECK(kernel::scale_wait_ns(16'000'000ull, 99) == 1'600'000ull);
+
+    // set_speed() must NOT block on k().lock
+    {
+        std::unique_lock lk(kernel::k().lock);
+        std::atomic<bool> done{false};
+        std::thread ui([&] {
+            kernel::set_speed(6);
+            CHECK(kernel::speed() == 6);
+            kernel::set_speed(1);
+            CHECK(kernel::speed() == 1);
+            done.store(true, std::memory_order_release);
+        });
+        ui.join();
+        CHECK(done.load(std::memory_order_acquire));
+    }
+
+    // Strict monotonicity of ticks() under concurrent speed and pause churn
+    {
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            uint64_t prev = kernel::ticks();
+            while (!stop.load(std::memory_order_acquire)) {
+                uint64_t now = kernel::ticks();
+                CHECK(now >= prev);
+                prev = now;
+            }
+        });
+        for (int i = 0; i < 150; i++) {
+            kernel::set_speed((i % 10) + 1);
+            if (i % 5 == 0) {
+                kernel::set_paused(true);
+                kernel::set_speed(1);
+                kernel::set_paused(false);
+            }
+        }
+        kernel::set_speed(1);
+        stop.store(true, std::memory_order_release);
+        reader.join();
+    }
+
+    // Physical wall-clock acceleration of ticks() and scheduled timers (when not in fixed_clock mode)
+    if (!kernel::fixed_clock()) {
+        kernel::set_speed(1);
+        bool fired = false;
+        {
+            std::unique_lock lk(kernel::k().lock);
+            kernel::schedule_timer(120'000'000ull, [&] { fired = true; });
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        {
+            std::unique_lock lk(kernel::k().lock);
+            kernel::run_due_timers();
+        }
+        CHECK(!fired);
+
+        // At 8x speed, 30 ms wall-clock advances virtual time by ~240 ms (> 120 ms deadline)
+        uint64_t t0 = kernel::ticks();
+        kernel::set_speed(8);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        uint64_t t1 = kernel::ticks();
+        kernel::set_speed(1);
+        uint64_t dt_ns = kernel::ticks_to_ns(t1 - t0);
+        CHECK(dt_ns >= 150'000'000ull);
+        {
+            std::unique_lock lk(kernel::k().lock);
+            kernel::run_due_timers();
+        }
+        CHECK(fired);
+    }
+    kernel::set_speed(1);
+}
+
 } // namespace
 
 int main() {
@@ -854,6 +954,7 @@ int main() {
     test_fs_hardening();
     test_tls_allocator_and_validation_helpers();
     test_kernel_svcs_threads_and_pause();
+    test_kernel_speed_scaling();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

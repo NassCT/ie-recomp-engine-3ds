@@ -246,6 +246,38 @@ void test_invalid_inputs() {
     std::vector<uint8_t> bad(0x100, 0);
     CHECK(!hle::is_valid_shared_font(bad));
     CHECK(!hle::relocate_shared_font(bad, hle::SHARED_FONT_ADDRESS));
+
+    // Truncated CFNU header (< 0x80 + 0x14) must be rejected before reading header_size
+    std::vector<uint8_t> short_cfnu(0x88, 0);
+    std::memcpy(&short_cfnu[0x80], "CFNU", 4);
+    CHECK(!hle::is_valid_shared_font(short_cfnu));
+    CHECK(!hle::relocate_shared_font(short_cfnu, hle::SHARED_FONT_ADDRESS));
+
+    // Corrupt block size (wraparound) and body < address / uint32 wraparound in CMAP chain
+    std::vector<uint8_t> crafted = hle::synthesize_shared_font();
+    const size_t finf = 0x80 + rd16(crafted, 0x86);
+    // Point FINF CMAP pointer below relocation address: must stop safely without OOB
+    uint32_t below = hle::SHARED_FONT_ADDRESS - 0x100u;
+    std::memcpy(&crafted[finf + 24], &below, 4);
+    CHECK(hle::relocate_shared_font(crafted, hle::SHARED_FONT_ADDRESS));
+
+    // Point CMAP next link to 0xFFFFFFFF (would overflow body - address + 8 in 32-bit math)
+    std::vector<uint8_t> crafted2 = hle::synthesize_shared_font();
+    uint32_t wrap_ptr = 0xFFFFFFFFu;
+    std::memcpy(&crafted2[finf + 24], &wrap_ptr, 4);
+    CHECK(hle::relocate_shared_font(crafted2, 0u));
+
+    // Block size wraparound in CFNU block walk
+    std::vector<uint8_t> bad_blk(0x100, 0);
+    std::memcpy(&bad_blk[0x80], "CFNU", 4);
+    uint16_t hsz = 0x14;
+    uint32_t bcnt = 2, huge_sz = 0xFFFFFFFCu;
+    std::memcpy(&bad_blk[0x86], &hsz, 2);
+    std::memcpy(&bad_blk[0x90], &bcnt, 4);
+    std::memcpy(&bad_blk[0x94], "XXXX", 4);
+    std::memcpy(&bad_blk[0x98], &huge_sz, 4);
+    CHECK(hle::is_valid_shared_font(bad_blk));
+    CHECK(!hle::relocate_shared_font(bad_blk, hle::SHARED_FONT_ADDRESS));
 }
 
 } // namespace

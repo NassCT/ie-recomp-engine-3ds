@@ -341,3 +341,29 @@ else()
     target_link_libraries(test_video_cro PRIVATE m)
 endif()
 add_test(NAME test_video_cro COMMAND test_video_cro)
+
+add_executable(test_wave4_hle
+    runtime/tests/test_wave4_hle.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/dump.cpp
+    runtime/src/level5.cpp
+    runtime/src/hle/apt.cpp
+    runtime/src/hle/shared_font.cpp
+    runtime/src/hle/hid.cpp
+    runtime/src/hle/dsp.cpp
+    runtime/src/audio/dsp_hle.cpp
+)
+target_include_directories(test_wave4_hle PRIVATE runtime/src runtime/include runtime/third_party/imgui)
+target_compile_definitions(test_wave4_hle PRIVATE CLOCKWORK_NO_SDL)
+target_link_libraries(test_wave4_hle PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_wave4_hle PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_wave4_hle PRIVATE /W4)
+else()
+    target_compile_options(test_wave4_hle PRIVATE -Wall -Wextra)
+    target_link_libraries(test_wave4_hle PRIVATE m)
+endif()
+add_test(NAME test_wave4_hle COMMAND test_wave4_hle)
