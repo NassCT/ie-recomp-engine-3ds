@@ -80,7 +80,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decompresses_valid_blz_stream() {
+        // len = 14 (6 payload + 8 footer), extra = 0 -> out_len = 14, stop = 0, src = 6:
+        //   [0..2] = backref pair: count = 11 (8 << 12 = 0x8000), offset = 2 (field 0)
+        //   [2] = b'A', [3] = b'B', [4] = b'C'
+        //   [5] = control = 0b0001_0000 (0x10: lit 'C', lit 'B', lit 'A', backref count=11 offset=2)
+        // Trace:
+        //   out[13]='C', out[12]='B', out[11]='A' (dst=11)
+        //   backref: from=11+2=13 ('C') -> out[10]='C', from=10+2=12 ('B') -> out[9]='B', ...
+        //   Result: 3-byte repeating pattern "BCABCABCABCABC" ending in "ABC"!
+        let mut input = Vec::new();
+        input.extend_from_slice(&0x8000u16.to_le_bytes());
+        input.extend_from_slice(b"ABC");
+        input.push(0x10);
+        input.extend_from_slice(&((8u32 << 24) | 14u32).to_le_bytes());
+        input.extend_from_slice(&0u32.to_le_bytes());
+        let out = decompress(&input).expect("valid BLZ stream");
+        assert_eq!(out, b"BCABCABCABCABC");
+    }
+
+    #[test]
     fn rejects_excessive_output_size_and_bad_footer() {
+        assert!(decompress(&[0u8; 4]).is_err());
+
         let mut huge = vec![0u8; 16];
         huge[8..12].copy_from_slice(&((8u32 << 24) | 16u32).to_le_bytes());
         huge[12..16].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
@@ -89,5 +111,24 @@ mod tests {
         let mut bad_footer = vec![0u8; 16];
         bad_footer[8..12].copy_from_slice(&((4u32 << 24) | 16u32).to_le_bytes());
         assert!(decompress(&bad_footer).is_err());
+
+        // region_len > len
+        let mut bad_region = vec![0u8; 16];
+        bad_region[8..12].copy_from_slice(&((8u32 << 24) | 32u32).to_le_bytes());
+        assert!(decompress(&bad_region).is_err());
+
+        // Back-reference reading past end of output
+        let mut oob_ref = Vec::new();
+        oob_ref.extend_from_slice(&0x0000u16.to_le_bytes()); // count=3, offset=2 -> reads out[dst+2] at dst=len
+        oob_ref.push(0x80); // immediate backref at dst == out_len
+        oob_ref.extend_from_slice(&((8u32 << 24) | 11u32).to_le_bytes());
+        oob_ref.extend_from_slice(&0u32.to_le_bytes());
+        assert!(decompress(&oob_ref).is_err());
+
+        // Truncated back-reference (only 1 byte left before stop)
+        let mut trunc_ref = vec![0x00, 0x80];
+        trunc_ref.extend_from_slice(&((8u32 << 24) | 10u32).to_le_bytes());
+        trunc_ref.extend_from_slice(&0u32.to_le_bytes());
+        assert!(decompress(&trunc_ref).is_err());
     }
 }

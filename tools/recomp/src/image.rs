@@ -181,3 +181,66 @@ pub fn module_files(extracted: &Path) -> Vec<std::path::PathBuf> {
     out.sort();
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_accessors_respect_bounds_and_dynamic_words() {
+        let mut dynamic = BTreeSet::new();
+        dynamic.insert(0x0010_0004);
+        let img = Image {
+            base: 0x0010_0000,
+            entry: Some(0x0010_0000),
+            seeds: Vec::new(),
+            dynamic,
+            bytes: vec![0x78, 0x56, 0x34, 0x12, 0xEF, 0xBE, 0xAD, 0xDE],
+            text: Segment { addr: 0x0010_0000, size: 8 },
+            rodata: Segment { addr: 0, size: 0 },
+            data: Segment { addr: 0, size: 0 },
+        };
+        assert!(img.in_text(0x0010_0000));
+        assert!(!img.in_text(0x0010_0008));
+        assert_eq!(img.u32(0x0010_0000), Some(0x1234_5678));
+        assert_eq!(img.u16(0x0010_0002), Some(0x1234));
+        assert_eq!(img.value(0x0010_0000), Some(0x1234_5678));
+        assert_eq!(img.value(0x0010_0004), None); // dynamic slot hidden from constant folding
+        assert_eq!(img.u32(0x000F_FFFC), None); // below base
+        assert_eq!(img.u32(0x0010_0006), None); // past end
+    }
+
+    #[test]
+    fn load_rejects_short_exheader_and_oob_segments() {
+        let dir = std::env::temp_dir().join(format!("recomp_img_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Exheader shorter than 0x40 bytes
+        std::fs::write(dir.join("exheader.bin"), [0u8; 0x20]).unwrap();
+        std::fs::write(dir.join("code.bin"), [0u8; 0x100]).unwrap();
+        assert!(Image::load(&dir).is_err());
+
+        // Segment overflows 32-bit address space
+        let mut exh = vec![0u8; 0x40];
+        exh[0x10..0x14].copy_from_slice(&0xFFFF_F000u32.to_le_bytes());
+        exh[0x18..0x1C].copy_from_slice(&0x2000u32.to_le_bytes());
+        std::fs::write(dir.join("exheader.bin"), &exh).unwrap();
+        assert!(Image::load(&dir).is_err());
+
+        // Segment larger than code.bin
+        let mut exh2 = vec![0u8; 0x40];
+        exh2[0x10..0x14].copy_from_slice(&0x0010_0000u32.to_le_bytes());
+        exh2[0x18..0x1C].copy_from_slice(&0x1000u32.to_le_bytes());
+        std::fs::write(dir.join("exheader.bin"), &exh2).unwrap();
+        assert!(Image::load(&dir).is_err());
+
+        // Valid minimal image loads cleanly
+        std::fs::write(dir.join("code.bin"), vec![0u8; 0x1000]).unwrap();
+        let loaded = Image::load(&dir).expect("valid image");
+        assert_eq!(loaded.base, 0x0010_0000);
+        assert_eq!(loaded.text.size, 0x1000);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

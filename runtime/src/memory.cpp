@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <mutex>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -20,7 +21,9 @@ namespace mem {
 namespace {
 constexpr uint64_t SPACE = uint64_t(1) << 32;
 constexpr size_t PAGE_WORDS = size_t((SPACE / PAGE) / 64);
-// one atomic bit per guest page (lock-free, safe across threads and fault handlers)
+// Serializes init/commit/decommit so OS page protections and committed bits stay consistent;
+// is_committed() and guest_address() remain lock-free for fault handlers and fast reads.
+std::mutex mem_lock;
 std::unique_ptr<std::atomic<uint64_t>[]> committed;
 
 void check_range(uint32_t addr, uint32_t size) {
@@ -30,6 +33,8 @@ void check_range(uint32_t addr, uint32_t size) {
 } // namespace
 
 void init() {
+    std::lock_guard lk(mem_lock);
+    if (recomp_mem && committed) return;
 #ifdef _WIN32
     void *p = VirtualAlloc(nullptr, SPACE, MEM_RESERVE, PAGE_NOACCESS);
 #else
@@ -37,12 +42,14 @@ void init() {
     if (p == MAP_FAILED) p = nullptr;
 #endif
     if (!p) fatal("could not reserve 4 GiB of address space for guest memory");
+    auto table = std::make_unique<std::atomic<uint64_t>[]>(PAGE_WORDS);
+    for (size_t i = 0; i < PAGE_WORDS; i++) table[i].store(0, std::memory_order_relaxed);
     recomp_mem = static_cast<uint8_t *>(p);
-    committed = std::make_unique<std::atomic<uint64_t>[]>(PAGE_WORDS);
-    for (size_t i = 0; i < PAGE_WORDS; i++) committed[i].store(0, std::memory_order_relaxed);
+    committed = std::move(table);
 }
 
 void commit(uint32_t addr, uint32_t size) {
+    std::lock_guard lk(mem_lock);
     if (!recomp_mem || !committed) fatal("guest memory not initialized");
     check_range(addr, size);
     if (!size) return;
@@ -59,25 +66,28 @@ void commit(uint32_t addr, uint32_t size) {
 }
 
 void decommit(uint32_t addr, uint32_t size) {
+    std::lock_guard lk(mem_lock);
     if (!recomp_mem || !committed) fatal("guest memory not initialized");
     check_range(addr, size);
     if (!size) return;
+    // Clear committed bits before revoking OS page access so concurrent is_committed() checks
+    // never observe a page as readable once it becomes PROT_NONE / MEM_DECOMMIT.
+    for (uint64_t a = addr; a < uint64_t(addr) + size; a += PAGE) {
+        size_t page = size_t(a / PAGE);
+        committed[page / 64].fetch_and(~(uint64_t(1) << (page % 64)), std::memory_order_release);
+    }
 #ifdef _WIN32
     if (!VirtualFree(recomp_mem + addr, size, MEM_DECOMMIT))
         fatal("could not decommit guest memory %08x+%08x", addr, size);
 #else
     // drop the pages (so recommit is zero-filled), then make them inaccessible
     void *r = mmap(recomp_mem + addr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
-    if (r == MAP_FAILED) fatal("could not decommit guest memory %08x+%08x", addr, size);
+    if (r == MAP_FAILED || r != recomp_mem + addr) fatal("could not decommit guest memory %08x+%08x", addr, size);
 #endif
-    for (uint64_t a = addr; a < uint64_t(addr) + size; a += PAGE) {
-        size_t page = size_t(a / PAGE);
-        committed[page / 64].fetch_and(~(uint64_t(1) << (page % 64)), std::memory_order_release);
-    }
 }
 
 bool is_committed(uint32_t addr) {
-    if (!committed) return false;
+    if (!recomp_mem || !committed) return false;
     size_t page = size_t(addr / PAGE);
     return (committed[page / 64].load(std::memory_order_acquire) >> (page % 64)) & 1;
 }

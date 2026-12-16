@@ -72,7 +72,14 @@ void recomp_coproc(Ctx *ctx, uint32_t addr, uint32_t raw);
    hand the CPU over (recomp_preempt), so a game busy-waiting on another thread doesn't hang */
 extern volatile uint32_t *recomp_preempt_flag;
 void recomp_preempt(Ctx *ctx);
-#define RECOMP_PREEMPT(ctx) do { if (*recomp_preempt_flag) recomp_preempt(ctx); } while (0)
+static inline uint32_t recomp_load_preempt(volatile uint32_t *p) {
+#if defined(__clang__) || defined(__GNUC__)
+    return __atomic_load_n((uint32_t *)(uintptr_t)p, __ATOMIC_RELAXED);
+#else
+    return *p;
+#endif
+}
+#define RECOMP_PREEMPT(ctx) do { if (recomp_load_preempt(recomp_preempt_flag)) recomp_preempt(ctx); } while (0)
 
 /* Level-5's task system (tools/recomp/src/tasks.rs): `kind` is 1 run all, 2 yield, 3 exit,
    4 yield keeping r0-r11; `current` and `table` the guest addresses of the running task's index

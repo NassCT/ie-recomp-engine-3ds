@@ -232,14 +232,38 @@ struct Soc : Service {
         return it == sockets.end() ? nullptr : &it->second;
     }
 
-    // lets the game's other threads run while this one waits up to `ms` on host socket `s`
-    static void wait(Request &req, net::socket_t s, bool write, int ms) {
+    static std::string read_guest_cstr(uint32_t addr, uint32_t len) {
+        uint32_t clamped = std::min<uint32_t>(len, 1024u);
+        if (!clamped || uint64_t(addr) + clamped > (uint64_t(1) << 32)) return {};
+        const char *p = reinterpret_cast<const char *>(mem::ptr(addr));
+        size_t n = 0;
+        while (n < clamped && p[n] != '\0') n++;
+        return std::string(p, n);
+    }
+
+    // Releases the kernel lock and guest CPU slice around blocking host calls (DNS, poll, socket wait)
+    // so the rest of the 3DS threads keep running without stalling.
+    template <typename F> static auto run_unlocked(Request &req, F &&fn) {
         kernel::Thread *self = kernel::current_thread();
         kernel::release_cpu();
         req.lock->unlock();
-        wait_socket(s, write, ms);
-        req.lock->lock();
-        kernel::reacquire_cpu(*req.lock, self);
+        struct ReacquireGuard {
+            Request &req;
+            kernel::Thread *self;
+            ~ReacquireGuard() {
+                req.lock->lock();
+                kernel::reacquire_cpu(*req.lock, self);
+            }
+        } guard{req, self};
+        return fn();
+    }
+
+    // lets the game's other threads run while this one waits up to `ms` on host socket `s`
+    static void wait(Request &req, net::socket_t s, bool write, int ms) {
+        run_unlocked(req, [&] {
+            wait_socket(s, write, ms);
+            return 0;
+        });
     }
 
     // runs `op` (returning >= 0, or -1 with the error set) until it doesn't block, unless the
@@ -427,22 +451,26 @@ struct Soc : Service {
         }
 
         case 0x000D: { // GetHostByName(name length, output size, static buffer 0: name) -> static buffer 0: hostent
-            std::string name(reinterpret_cast<const char *>(mem::ptr(tr(req, 1))), req.arg(0));
-            name = name.c_str();
+            std::string name = read_guest_cstr(tr(req, 1), req.arg(0));
+            uint32_t out_limit = req.arg(1);
             std::string host = rewrite_host(name);
             // the 3DS's: type, length, address count, alias count, name[256], aliases[24][256], addresses[24][16]
             std::vector<uint8_t> out(0x1A88, 0);
             addrinfo hints{}, *res = nullptr;
             hints.ai_family = AF_INET;
+            int gai_ret = host.empty() ? -1 : run_unlocked(req, [&] { return getaddrinfo(host.c_str(), nullptr, &hints, &res); });
             int32_t ret = 0;
-            if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) {
+            if (gai_ret != 0 || !res) {
+                if (res) freeaddrinfo(res);
                 ret = -1; // HOST_NOT_FOUND-style failure
                 LOG("soc: %s didn't resolve", host.c_str());
             } else {
                 uint16_t count = 0;
-                for (addrinfo *a = res; a && count < 24; a = a->ai_next, count++) {
+                for (addrinfo *a = res; a && count < 24; a = a->ai_next) {
+                    if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < sizeof(sockaddr_in)) continue;
                     auto *in = reinterpret_cast<sockaddr_in *>(a->ai_addr);
                     std::memcpy(&out[0x1888 + count * 16], &in->sin_addr.s_addr, 4);
+                    count++;
                 }
                 uint16_t head[4] = {uint16_t(G_AF_INET), 4, count, 0};
                 std::memcpy(out.data(), head, sizeof head);
@@ -452,29 +480,34 @@ struct Soc : Service {
             }
             auto r = req.reply(2, 2);
             r.push(uint32_t(ret));
-            req.push_static_buffer_clamped(r, 0, out.data(), std::min<uint32_t>(uint32_t(out.size()), req.arg(1)));
+            req.push_static_buffer_clamped(r, 0, out.data(), std::min<uint32_t>(uint32_t(out.size()), out_limit));
             break;
         }
 
         case 0x000F: { // GetAddrInfo(node length, service length, hints length, output size; static buffers: node, service, hints)
             uint32_t node_len = req.arg(0), svc_len = req.arg(1), hints_len = req.arg(2), out_size = req.arg(3);
-            std::string node = node_len ? reinterpret_cast<const char *>(mem::ptr(tr(req, 1))) : "";
-            std::string svc = svc_len ? reinterpret_cast<const char *>(mem::ptr(tr(req, 3))) : "";
+            std::string node = read_guest_cstr(tr(req, 1), node_len);
+            std::string svc = read_guest_cstr(tr(req, 3), svc_len);
             addrinfo hints{}, *res = nullptr;
             hints.ai_family = AF_INET;
-            if (hints_len >= 16) {
-                const int32_t *h = reinterpret_cast<const int32_t *>(mem::ptr(tr(req, 5)));
+            if (hints_len >= 16 && uint64_t(tr(req, 5)) + 16 <= (uint64_t(1) << 32)) {
+                int32_t h[4]{};
+                std::memcpy(h, mem::ptr(tr(req, 5)), sizeof h);
                 hints.ai_socktype = h[2] == G_SOCK_STREAM ? SOCK_STREAM : h[2] == G_SOCK_DGRAM ? SOCK_DGRAM : 0;
                 hints.ai_protocol = h[3];
             }
             std::string host = rewrite_host(node);
-            int32_t ret = getaddrinfo(host.empty() ? nullptr : host.c_str(), svc.empty() ? nullptr : svc.c_str(), &hints, &res);
+            int32_t ret = run_unlocked(req, [&] {
+                return int32_t(getaddrinfo(host.empty() ? nullptr : host.c_str(), svc.empty() ? nullptr : svc.c_str(),
+                                           &hints, &res));
+            });
             // each entry: flags, family, socktype, protocol, address length, canonical name[256], address[0x1C]
             constexpr uint32_t ENTRY = 0x130;
             std::vector<uint8_t> out;
             uint32_t count = 0;
-            if (ret == 0) {
-                for (addrinfo *a = res; a && (count + 1) * ENTRY <= out_size; a = a->ai_next, count++) {
+            if (ret == 0 && res) {
+                for (addrinfo *a = res; a && (count + 1) * ENTRY <= out_size; a = a->ai_next) {
+                    if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < sizeof(sockaddr_in)) continue;
                     std::vector<uint8_t> e(ENTRY, 0);
                     int32_t head[5] = {0, G_AF_INET, a->ai_socktype == SOCK_STREAM ? G_SOCK_STREAM : G_SOCK_DGRAM,
                                        a->ai_protocol, 8};
@@ -483,9 +516,11 @@ struct Soc : Service {
                     auto addr = to_guest(*reinterpret_cast<sockaddr_in *>(a->ai_addr), 0x1C);
                     std::memcpy(&e[0x114], addr.data(), addr.size());
                     out.insert(out.end(), e.begin(), e.end());
+                    count++;
                 }
                 freeaddrinfo(res);
             } else {
+                if (res) freeaddrinfo(res);
                 ret = -1;
             }
             LOG("soc: getaddrinfo %s%s -> %u", node.c_str(), host != node ? (" via " + host).c_str() : "", count);
@@ -605,12 +640,11 @@ struct Soc : Service {
                 }
                 int waited = int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
                 if (ready || timeout == 0 || (timeout > 0 && waited >= timeout)) break;
-                kernel::Thread *self = kernel::current_thread();
-                kernel::release_cpu();
-                req.lock->unlock();
-                std::this_thread::sleep_for(std::chrono::milliseconds(timeout > 0 ? std::min(5, timeout - waited) : 5));
-                req.lock->lock();
-                kernel::reacquire_cpu(*req.lock, self);
+                run_unlocked(req, [&] {
+                    std::this_thread::sleep_for(
+                        std::chrono::milliseconds(timeout > 0 ? std::min(5, timeout - waited) : 5));
+                    return 0;
+                });
             }
             auto r = req.reply(2, 2);
             r.push(uint32_t(ready));

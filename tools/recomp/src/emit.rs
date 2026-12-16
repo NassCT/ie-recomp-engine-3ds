@@ -1565,11 +1565,87 @@ fn escape_c_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arm;
+
+    fn make_analysis(entry: u32, words: &[(u32, u32)]) -> Analysis {
+        let mut insns = BTreeMap::new();
+        for &(addr, word) in words {
+            let insn = arm::decode(addr, word).expect("test ARM word should decode");
+            insns.insert(addr, insn);
+        }
+        let func = Function {
+            entry,
+            thumb: false,
+            insns,
+            jump_tables: Vec::new(),
+            exits: true,
+            tail_calls: Vec::new(),
+            resolved: BTreeMap::new(),
+            manual_calls: BTreeMap::new(),
+        };
+        let mut functions = BTreeMap::new();
+        functions.insert(entry, func);
+        Analysis {
+            functions,
+            issues: Vec::new(),
+            rejections: Vec::new(),
+            data_words: BTreeSet::new(),
+            pc_relative: BTreeSet::new(),
+            pops_caller: BTreeSet::new(),
+        }
+    }
 
     #[test]
     fn escapes_cro_module_names() {
         assert_eq!(escape_c_string("ina_menu"), "ina_menu");
         assert_eq!(escape_c_string("bad\"\\name\n"), "bad\\\"\\\\name\\n");
         assert_eq!(escape_c_string("a\x00b"), "a\\x00b");
+    }
+
+    #[test]
+    fn emits_preempt_on_backward_branch_and_safe_ldrexd() {
+        // 0x100000: LDREXD r0, r1, [r0] (rn == rt == 0 -> must snapshot address `a` before overwriting r0!)
+        //   cond=AL, 0001_1011, rn=0, rt=0, 1111, 1001, 1111 = 0xE1B0_0F9F
+        // 0x100004: B 0x100000 (backward loop -> imm24 = -3 = 0xFFFFFD -> 0xEAFF_FFFD)
+        let analysis = make_analysis(0x100000, &[(0x100000, 0xE1B0_0F9F), (0x100004, 0xEAFF_FFFD)]);
+        let noreturn = HashSet::new();
+        let variants = Variants::default();
+        let emitter = Emitter::new(&analysis, &noreturn, &variants);
+        let c = emitter.function(&analysis.functions[&0x100000]);
+        assert!(
+            c.contains("uint32_t a = ctx->r[0]; ctx->r[0] = rd32(a); ctx->r[1] = rd32(a + 4);"),
+            "expected LDREXD to snapshot base register before overwrite:\n{c}"
+        );
+        assert!(
+            c.contains("RECOMP_PREEMPT(ctx); goto L_00100000;"),
+            "expected backward branch to emit RECOMP_PREEMPT:\n{c}"
+        );
+    }
+
+    #[test]
+    fn emits_svc_mulhigh_and_requires_ia_for_pop_pc_return() {
+        // 0x100000: SVC #0x9 (ExitThread): 0xEF000009
+        // 0x100004: SMMUL r0, r1, r2: 0xE750F211
+        // 0x100008: LDMIA sp!, {r4, pc}: 0xE8BD8010 -> emits return;
+        let analysis = make_analysis(
+            0x100000,
+            &[(0x100000, 0xEF00_0009), (0x100004, 0xE750_F211), (0x100008, 0xE8BD_8010)],
+        );
+        let noreturn = HashSet::new();
+        let variants = Variants::default();
+        let emitter = Emitter::new(&analysis, &noreturn, &variants);
+        let c = emitter.function(&analysis.functions[&0x100000]);
+        assert!(c.contains("recomp_svc(ctx, 0x9u, 0x00100000u);"), "missing SVC call:\n{c}");
+        assert!(c.contains("(uint64_t)"), "expected SMMUL to use unsigned 64-bit shifts/add:\n{c}");
+        assert!(c.contains("return;"), "expected LDMIA sp!, {{r4, pc}} to emit return:\n{c}");
+
+        // LDMDB sp!, {r4, pc}: 0xE93D8010 -> NOT BlockMode::Ia, must use indirect dispatch rather than plain return
+        let analysis2 = make_analysis(0x100000, &[(0x100000, 0xE93D_8010)]);
+        let emitter2 = Emitter::new(&analysis2, &noreturn, &variants);
+        let c2 = emitter2.function(&analysis2.functions[&0x100000]);
+        assert!(
+            c2.contains("recomp_call_indirect(ctx, "),
+            "expected non-IA LDM pc to dispatch indirectly:\n{c2}"
+        );
     }
 }

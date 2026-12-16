@@ -341,3 +341,54 @@ fn decode_misc(w: u32) -> Option<Op> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_thumb_alu_branch_and_misc() {
+        // MOVS r0, #0x42: 00100_000_01000010 = 0x2042
+        let mov = decode(0x100000, 0x2042, None).expect("MOVS imm");
+        assert!(matches!(
+            mov.op,
+            Op::DataProc { op: DpOp::Mov, s: true, rd: 0, op2: Operand2::Imm { value: 0x42, .. }, .. }
+        ));
+        assert!(mov.thumb && mov.size == 2);
+
+        // BX lr: 010001_11_0_1110_000 = 0x4770
+        let bx = decode(0x100000, 0x4770, None).expect("BX lr");
+        assert!(matches!(bx.op, Op::BranchReg { rm: 14, link: false }));
+        // Invalid BX with non-zero low bits (0x4771) -> None
+        assert!(decode(0x100000, 0x4771, None).is_none());
+
+        // PUSH {r4, lr}: 1011_010_1_00010000 = 0xB510
+        let push = decode(0x100000, 0xB510, None).expect("PUSH");
+        assert!(matches!(
+            push.op,
+            Op::Multi { load: false, rn: SP, regs, mode: BlockMode::Db, writeback: true, psr: false }
+                if regs == ((1 << 4) | (1 << LR))
+        ));
+        // Empty PUSH {} (0xB400) and POP {} (0xBC00) -> rejected
+        assert!(decode(0x100000, 0xB400, None).is_none());
+        assert!(decode(0x100000, 0xBC00, None).is_none());
+
+        // REV r1, r2: 1011_1010_00_010_001 = 0xBA11
+        let rev = decode(0x100000, 0xBA11, None).expect("REV");
+        assert!(matches!(rev.op, Op::Rev { kind: RevKind::Rev, rd: 1, rm: 2 }));
+
+        // UXTB r0, r1: 1011_0010_11_001_000 = 0xB2C8
+        let uxtb = decode(0x100000, 0xB2C8, None).expect("UXTB");
+        assert!(matches!(
+            uxtb.op,
+            Op::Extend { signed: false, size: ExtendSize::Byte, rd: 0, rm: 1, .. }
+        ));
+
+        // 32-bit BL pair: prefix 0xF000 (off_hi=0), suffix 0xF804 (off_lo=4 -> +8 from PC=0x100004 => 0x10000C)
+        let bl = decode(0x100000, 0xF000, Some(0xF804)).expect("BL pair");
+        assert_eq!(bl.size, 4);
+        assert!(matches!(bl.op, Op::Branch { target: 0x10000C, link: true, exchange: false }));
+        // Lone BL prefix without suffix -> None
+        assert!(decode(0x100000, 0xF000, None).is_none());
+    }
+}

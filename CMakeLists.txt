@@ -287,3 +287,22 @@ else()
 endif()
 add_test(NAME test_linear_alloc COMMAND test_linear_alloc)
 
+find_package(Threads REQUIRED)
+add_executable(test_kernel_fs
+    runtime/tests/test_kernel_fs.cpp
+    runtime/src/memory.cpp
+    runtime/src/kernel/kernel.cpp
+    runtime/src/kernel/svc.cpp
+    runtime/src/hle/fs.cpp
+)
+target_include_directories(test_kernel_fs PRIVATE runtime/src runtime/include)
+target_link_libraries(test_kernel_fs PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_kernel_fs PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_kernel_fs PRIVATE /W4)
+else()
+    target_compile_options(test_kernel_fs PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_kernel_fs COMMAND test_kernel_fs)

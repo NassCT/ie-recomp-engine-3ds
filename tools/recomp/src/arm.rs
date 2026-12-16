@@ -958,4 +958,44 @@ mod tests {
         let invalid_d16 = 0xEC51_0B30;
         assert!(decode(0x100000, invalid_d16).is_none());
     }
+
+    #[test]
+    fn decodes_core_arm_ops_and_rejects_unallocated() {
+        // ADD r0, r1, #42: 0xE281002A
+        let add = decode(0x100000, 0xE281_002A).expect("ADD imm");
+        assert!(matches!(
+            add.op,
+            Op::DataProc { op: DpOp::Add, s: false, rd: 0, rn: 1, op2: Operand2::Imm { value: 42, rotated: false } }
+        ));
+
+        // B +0x10 from 0x100000 -> target = 0x100000 + 8 + 0x10 = 0x100018: imm24 = 4 -> 0xEA000004
+        let br = decode(0x100000, 0xEA00_0004).expect("B");
+        assert!(matches!(br.op, Op::Branch { target: 0x100018, link: false, exchange: false }));
+
+        // BLX #imm (Thumb target): 0xFA000004 -> target = 0x100008 + 0x10 = 0x100018, link=true, exchange=true
+        let blx = decode(0x100000, 0xFA00_0004).expect("BLX imm");
+        assert!(matches!(blx.op, Op::Branch { target: 0x100018, link: true, exchange: true }));
+
+        // BX lr: 0xE12FFF1E
+        let bx = decode(0x100000, 0xE12F_FF1E).expect("BX lr");
+        assert!(matches!(bx.op, Op::BranchReg { rm: 14, link: false }));
+
+        // SVC #0x25 (WaitSynchronizationN): 0xEF000025
+        let svc = decode(0x100000, 0xEF00_0025).expect("SVC");
+        assert!(matches!(svc.op, Op::Svc(0x25)));
+
+        // CLZ r2, r3: 0xE16F2F13
+        let clz = decode(0x100000, 0xE16F_2F13).expect("CLZ");
+        assert!(matches!(clz.op, Op::Clz { rd: 2, rm: 3 }));
+
+        // MRC p15, 0, r0, c13, c0, 3 (read thread TLS): 0xEE1D0F70
+        let tls = decode(0x100000, 0xEE1D_0F70).expect("MRC TLS");
+        assert!(matches!(
+            tls.op,
+            Op::CoprocReg { load: true, coproc: 15, opc1: 0, rt: 0, crn: 13, crm: 0, opc2: 3 }
+        ));
+
+        // Unallocated unconditional encoding (cond=0xF, op=0b000...): must return None
+        assert!(decode(0x100000, 0xF000_0000).is_none());
+    }
 }

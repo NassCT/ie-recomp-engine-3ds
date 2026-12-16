@@ -228,6 +228,61 @@ pub fn exefs_files(exefs: &[u8]) -> Result<Vec<ExefsFile<'_>>, String> {
 mod tests {
     use super::*;
 
+    fn valid_ncch_stub() -> Vec<u8> {
+        let mut buf = vec![0u8; 0x1000];
+        buf[0x100..0x104].copy_from_slice(b"NCCH");
+        buf[0x118..0x120].copy_from_slice(&0x0004_0000_000F_4800u64.to_le_bytes());
+        buf[0x150..0x15A].copy_from_slice(b"CTR-P-AXGP");
+        buf[0x180..0x184].copy_from_slice(&0x400u32.to_le_bytes()); // exheader size
+        buf[0x18F] = 0x4; // NoCrypto
+        // ExHeader at 0x200..0x600
+        buf[0x200..0x206].copy_from_slice(b"IE3EUR");
+        buf[0x20D] = 1; // code_compressed
+        buf[0x210..0x214].copy_from_slice(&0x0010_0000u32.to_le_bytes()); // text addr
+        buf[0x214..0x218].copy_from_slice(&1u32.to_le_bytes()); // text pages
+        buf[0x218..0x21C].copy_from_slice(&0x1000u32.to_le_bytes()); // text size
+        buf[0x21C..0x220].copy_from_slice(&0x4000u32.to_le_bytes()); // stack size
+        buf[0x23C..0x240].copy_from_slice(&0x2000u32.to_le_bytes()); // bss size
+        buf[0x240..0x248].copy_from_slice(&0x0004_0130_0000_1202u64.to_le_bytes()); // dependency 0
+        // ExeFS at offset 3*0x200 = 0x600, size 2*0x200 = 0x400
+        buf[0x1A0..0x1A4].copy_from_slice(&3u32.to_le_bytes());
+        buf[0x1A4..0x1A8].copy_from_slice(&2u32.to_le_bytes());
+        // RomFS at offset 5*0x200 = 0xA00, size 3*0x200 = 0x600
+        buf[0x1B0..0x1B4].copy_from_slice(&5u32.to_le_bytes());
+        buf[0x1B4..0x1B8].copy_from_slice(&3u32.to_le_bytes());
+        buf
+    }
+
+    #[test]
+    fn parses_valid_ncch_and_exheader() {
+        let buf = valid_ncch_stub();
+        let ncch = Ncch::parse(&buf).expect("valid NCCH should parse");
+        assert_eq!(ncch.program_id, 0x0004_0000_000F_4800);
+        assert_eq!(ncch.product_code, "CTR-P-AXGP");
+        assert_eq!(ncch.exefs.as_ref().map(|r| (r.offset, r.size)), Some((0x600, 0x400)));
+        assert_eq!(ncch.romfs.as_ref().map(|r| (r.offset, r.size)), Some((0xA00, 0x600)));
+
+        let exh = ExHeader::parse(ncch.exheader.expect("exheader present"));
+        assert_eq!(exh.title, "IE3EUR");
+        assert!(exh.code_compressed);
+        assert_eq!(exh.text.address, 0x0010_0000);
+        assert_eq!(exh.text.size, 0x1000);
+        assert_eq!(exh.stack_size, 0x4000);
+        assert_eq!(exh.bss_size, 0x2000);
+        assert_eq!(exh.dependencies, vec![0x0004_0130_0000_1202]);
+    }
+
+    #[test]
+    fn rejects_encrypted_short_and_bad_magic_ncch() {
+        assert!(Ncch::parse(&[0u8; 0x100]).is_err());
+        let mut buf = valid_ncch_stub();
+        buf[0x18F] = 0; // encrypted (NoCrypto clear)
+        assert!(Ncch::parse(&buf).is_err());
+        buf[0x18F] = 0x4;
+        buf[0x100..0x104].copy_from_slice(b"NOPE");
+        assert!(Ncch::parse(&buf).is_err());
+    }
+
     #[test]
     fn rejects_truncated_exheader_and_regions() {
         let mut buf = vec![0u8; 0x300];
@@ -243,13 +298,75 @@ mod tests {
         buf2[0x1B0..0x1B4].copy_from_slice(&3u32.to_le_bytes());
         buf2[0x1B4..0x1B8].copy_from_slice(&10u32.to_le_bytes());
         assert!(Ncch::parse(&buf2).is_err());
+
+        // Overflowing ExeFS offset + size must error
+        let mut buf3 = vec![0u8; 0x600];
+        buf3[0x100..0x104].copy_from_slice(b"NCCH");
+        buf3[0x18F] = 0x4;
+        buf3[0x1A0..0x1A4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        buf3[0x1A4..0x1A8].copy_from_slice(&1u32.to_le_bytes());
+        assert!(Ncch::parse(&buf3).is_err());
     }
 
     #[test]
-    fn rejects_path_traversal_in_exefs() {
-        let mut exefs = vec![0u8; 0x400];
-        exefs[0..6].copy_from_slice(b"../bad");
-        exefs[12..16].copy_from_slice(&4u32.to_le_bytes());
-        assert!(exefs_files(&exefs).is_err());
+    fn main_partition_handles_ncsd_ncch_and_malformed_inputs() {
+        // Bare NCCH
+        let ncch = valid_ncch_stub();
+        assert_eq!(main_partition(&ncch).unwrap(), (0, ncch.len()));
+
+        // Valid NCSD with partition 0 at media unit 2 (0x400), size 4 units (0x800)
+        let mut ncsd = vec![0u8; 0xC00];
+        ncsd[0x100..0x104].copy_from_slice(b"NCSD");
+        ncsd[0x120..0x124].copy_from_slice(&2u32.to_le_bytes());
+        ncsd[0x124..0x128].copy_from_slice(&4u32.to_le_bytes());
+        assert_eq!(main_partition(&ncsd).unwrap(), (0x400, 0xC00));
+
+        // Truncated NCSD partition 0
+        ncsd[0x124..0x128].copy_from_slice(&20u32.to_le_bytes());
+        assert!(main_partition(&ncsd).is_err());
+
+        // Truncated CIA header
+        let mut cia = vec![0u8; 0x100];
+        cia[0..4].copy_from_slice(&0x2020u32.to_le_bytes());
+        assert!(main_partition(&cia).is_err());
+
+        // Unknown magic
+        assert!(main_partition(&[0u8; 0x200]).is_err());
+    }
+
+    #[test]
+    fn exefs_extracts_valid_files_and_rejects_unsafe_or_oob() {
+        assert!(exefs_files(&[0u8; 0x100]).is_err());
+
+        // Valid two-file ExeFS
+        let mut ok = vec![0u8; 0x400];
+        ok[0..5].copy_from_slice(b".code");
+        ok[8..12].copy_from_slice(&0u32.to_le_bytes());
+        ok[12..16].copy_from_slice(&4u32.to_le_bytes());
+        ok[0x200..0x204].copy_from_slice(b"CODE");
+        ok[16..20].copy_from_slice(b"icon");
+        ok[24..28].copy_from_slice(&0x10u32.to_le_bytes());
+        ok[28..32].copy_from_slice(&3u32.to_le_bytes());
+        ok[0x210..0x213].copy_from_slice(b"ICO");
+        let files = exefs_files(&ok).expect("valid exefs");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].name, ".code");
+        assert_eq!(files[0].data, b"CODE");
+        assert_eq!(files[1].name, "icon");
+        assert_eq!(files[1].data, b"ICO");
+
+        // Rejects traversal, backslash, drive colon, and out-of-bounds size
+        for bad in [&b"../bad"[..], &b"a\\b"[..], &b"C:foo"[..], &b".."[..], &b"."[..]] {
+            let mut exefs = vec![0u8; 0x400];
+            exefs[..bad.len()].copy_from_slice(bad);
+            exefs[12..16].copy_from_slice(&4u32.to_le_bytes());
+            assert!(exefs_files(&exefs).is_err(), "expected rejection for {:?}", bad);
+        }
+
+        let mut oob = vec![0u8; 0x400];
+        oob[0..5].copy_from_slice(b".code");
+        oob[8..12].copy_from_slice(&0x100u32.to_le_bytes());
+        oob[12..16].copy_from_slice(&0x200u32.to_le_bytes()); // past 0x400
+        assert!(exefs_files(&oob).is_err());
     }
 }
