@@ -2,11 +2,11 @@
 //
 // Draws to a top-screen render target (400 rows tall, because the 3DS renders rotated) go to
 // a host-side "shadow" copy of the target that is `scale` times larger in both directions and
-// has `margin` extra rows on each side (16:9). Perspective (3D) triangles are clipped against
-// a correspondingly wider frustum, so the extra columns show more of the scene rather than a
-// stretched picture. The game's own buffer is kept in sync (downsampled, visible rows only)
-// before anything reads it, and display transfers out of the shadow also produce the full-size
-// frame for the window.
+// has `margin` extra rows on each side (0 for native 5:3 / 16:10, 14 for 16:9, 80 for 21:9).
+// Perspective (3D) triangles are clipped against a correspondingly wider frustum, so the extra
+// columns show more of the scene rather than a stretched picture. The game's own buffer is kept
+// in sync (downsampled, visible rows only) before anything reads it, and display transfers out
+// of the shadow also produce the full-size frame for the window.
 #include "internal.h"
 #include "pica.h"
 
@@ -83,6 +83,7 @@ void sync_to_guest() {
 } // namespace
 
 void set_widescreen(bool on) { requested_margin = on ? 14 : 0; } // 428 columns: 16:9 within a pixel
+// Extra columns per side: 0 = off or 16:10 (native 5:3, 400x240), 14 = 16:9 (428x240), 80 = 21:9 (560x240).
 void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
 void set_resolution_scale(int s) { requested_scale = s < 1 ? 1 : s > 4 ? 4 : s; }
 void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = requested_scale; }

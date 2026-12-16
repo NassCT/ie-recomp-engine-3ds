@@ -12,6 +12,13 @@
 #include <fstream>
 #include <map>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace frontend {
 
 const ControlInfo CONTROLS[CONTROL_COUNT] = {
@@ -119,8 +126,9 @@ void Settings::reset_ie_controls() {
 }
 
 void Settings::sync_effective_display(float display_aspect, float display_refresh_hz) {
-    widescreen_margin = widescreen_margin_for_mode(widescreen_mode, display_aspect);
-    widescreen = widescreen_margin > 0;
+    widescreen_shape = resolve_widescreen_mode(widescreen_mode, display_aspect);
+    widescreen_margin = widescreen_margin_for_mode(widescreen_shape, display_aspect);
+    widescreen = (widescreen_shape != "off");
 
     if (vsync_mode == "on") {
         vsync = true;
@@ -129,6 +137,8 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
     } else {
         vsync = auto_vsync_for_refresh(display_refresh_hz);
     }
+
+    fps_cap = (fps_cap == 30) ? 30 : 60;
 
     if (screen_layout == "hybrid") {
         single_screen = true;
@@ -142,7 +152,10 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
 
     if (filter_mode == "nearest") filter = FILTER_NEAREST;
     else if (filter_mode == "linear") filter = FILTER_SMOOTH;
+    else if (filter_mode == "lcd") filter = FILTER_LCD;
     else filter = FILTER_SHARP;
+
+    gpu_renderer = (video_api != "opengl" && video_api != "d3d11");
 
     language = ie_language_to_ctr(game_language, ui_language);
 }
@@ -383,12 +396,18 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     fullscreen = v.fullscreen;
     vsync_mode = v.vsync_mode;
     vsync = v.effective_vsync;
+    fps_cap = v.fps_cap;
     widescreen_mode = v.widescreen_mode;
+    widescreen_shape = v.effective_widescreen_shape;
     widescreen_margin = v.effective_widescreen_margin;
     widescreen = v.effective_widescreen;
     screen_layout = v.layout;
     swap_screens = v.swap_screens;
     picture_in_picture = v.pip;
+    pip_spot = v.pip_spot;
+    pip_x = v.pip_x;
+    pip_y = v.pip_y;
+    pip_size = v.pip_size;
     smart_layout = v.smart_layout;
     resolution_auto = v.resolution_3d_auto;
     resolution = v.resolution_3d;
@@ -447,12 +466,18 @@ void Settings::save() const {
         v.fullscreen = fullscreen;
         v.vsync_mode = vsync_mode;
         v.effective_vsync = vsync;
+        v.fps_cap = (fps_cap == 30) ? 30 : 60;
         v.widescreen_mode = widescreen_mode;
+        v.effective_widescreen_shape = widescreen_shape;
         v.effective_widescreen = widescreen;
         v.effective_widescreen_margin = widescreen_margin;
         v.layout = screen_layout;
         v.swap_screens = swap_screens;
         v.pip = picture_in_picture;
+        v.pip_spot = pip_spot;
+        v.pip_x = pip_x;
+        v.pip_y = pip_y;
+        v.pip_size = pip_size;
         v.smart_layout = smart_layout;
         v.resolution_3d_auto = resolution_auto;
         v.resolution_3d = resolution;
@@ -513,56 +538,78 @@ void Settings::save() const {
         return;
     }
 
-    std::ofstream f(file());
-    f << "game_path=" << game_path << "\n"
-      << "dump_folder=" << dump_folder << "\n";
-    for (auto &[id, path] : dumps) {
-        char key[32];
-        std::snprintf(key, sizeof key, "dump.%016llx=", (unsigned long long)id);
-        f << key << path << "\n";
+    const std::filesystem::path target = file();
+    std::error_code ec;
+    if (target.has_parent_path()) std::filesystem::create_directories(target.parent_path(), ec);
+    std::filesystem::path tmp = target;
+    tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return;
+        f << "game_path=" << game_path << "\n"
+          << "dump_folder=" << dump_folder << "\n";
+        for (auto &[id, path] : dumps) {
+            char key[32];
+            std::snprintf(key, sizeof key, "dump.%016llx=", (unsigned long long)id);
+            f << key << path << "\n";
+        }
+        for (auto &[id, path] : updates) {
+            char key[32];
+            std::snprintf(key, sizeof key, "update.%016llx=", (unsigned long long)id);
+            f << key << path << "\n";
+        }
+        f << "show_launcher=" << show_launcher << "\n"
+          << "launcher_fullscreen=" << launcher_fullscreen << "\n"
+          << "menu_music=" << menu_music << "\n"
+          << "check_updates=" << check_updates << "\n"
+          << "update_channel=" << update_channel << "\n"
+          << "single_screen=" << single_screen << "\n"
+          << "swap_screens=" << swap_screens << "\n"
+          << "picture_in_picture=" << picture_in_picture << "\n"
+          << "smart_layout=" << smart_layout << "\n"
+          << "widescreen=" << widescreen << "\n"
+          << "fullscreen=" << fullscreen << "\n"
+          << "vsync=" << vsync << "\n"
+          << "filter=" << filter << "\n"
+          << "resolution=" << resolution << "\n"
+          << "hud_size=" << hud_size << "\n"
+          << "camera_zoom=" << camera_zoom << "\n"
+          << "gpu_renderer=" << gpu_renderer << "\n"
+          << "frame_interpolation=" << frame_interpolation << "\n"
+          << "ai_upscale=" << ai_upscale << "\n"
+          << "ai_upscale_factor=" << ai_upscale_factor << "\n"
+          << "prefer_integrated_gpu=" << prefer_integrated_gpu << "\n"
+          << "volume=" << volume << "\n"
+          << "audio_device=" << audio_device << "\n"
+          << "mute_in_background=" << mute_in_background << "\n"
+          << "mono=" << mono << "\n"
+          << "audio_latency=" << audio_latency << "\n"
+          << "language=" << language << "\n"
+          << "relay=" << relay << "\n"
+          << "player_name=" << player_name << "\n"
+          << "room=" << room << "\n"
+          << "room_password=" << room_password << "\n"
+          << "online=" << online << "\n";
+        for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
+        for (int i = 0; i < CONTROL_COUNT; i++) {
+            f << "key_" << CONTROLS[i].id << "=" << (keys[i] ? SDL_GetScancodeName(SDL_Scancode(keys[i])) : "") << "\n";
+            f << "pad_" << CONTROLS[i].id << "=" << pad_id(pad[i]) << "\n";
+        }
+        f.flush();
+        if (!f.good()) {
+            f.close();
+            std::filesystem::remove(tmp, ec);
+            return;
+        }
     }
-    for (auto &[id, path] : updates) {
-        char key[32];
-        std::snprintf(key, sizeof key, "update.%016llx=", (unsigned long long)id);
-        f << key << path << "\n";
+#ifdef _WIN32
+    if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::filesystem::remove(tmp, ec);
     }
-    f << "show_launcher=" << show_launcher << "\n"
-      << "launcher_fullscreen=" << launcher_fullscreen << "\n"
-      << "menu_music=" << menu_music << "\n"
-      << "check_updates=" << check_updates << "\n"
-      << "update_channel=" << update_channel << "\n"
-      << "single_screen=" << single_screen << "\n"
-      << "swap_screens=" << swap_screens << "\n"
-      << "picture_in_picture=" << picture_in_picture << "\n"
-      << "smart_layout=" << smart_layout << "\n"
-      << "widescreen=" << widescreen << "\n"
-      << "fullscreen=" << fullscreen << "\n"
-      << "vsync=" << vsync << "\n"
-      << "filter=" << filter << "\n"
-      << "resolution=" << resolution << "\n"
-      << "hud_size=" << hud_size << "\n"
-      << "camera_zoom=" << camera_zoom << "\n"
-      << "gpu_renderer=" << gpu_renderer << "\n"
-      << "frame_interpolation=" << frame_interpolation << "\n"
-      << "ai_upscale=" << ai_upscale << "\n"
-      << "ai_upscale_factor=" << ai_upscale_factor << "\n"
-      << "prefer_integrated_gpu=" << prefer_integrated_gpu << "\n"
-      << "volume=" << volume << "\n"
-      << "audio_device=" << audio_device << "\n"
-      << "mute_in_background=" << mute_in_background << "\n"
-      << "mono=" << mono << "\n"
-      << "audio_latency=" << audio_latency << "\n"
-      << "language=" << language << "\n"
-      << "relay=" << relay << "\n"
-      << "player_name=" << player_name << "\n"
-      << "room=" << room << "\n"
-      << "room_password=" << room_password << "\n"
-      << "online=" << online << "\n";
-    for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
-    for (int i = 0; i < CONTROL_COUNT; i++) {
-        f << "key_" << CONTROLS[i].id << "=" << (keys[i] ? SDL_GetScancodeName(SDL_Scancode(keys[i])) : "") << "\n";
-        f << "pad_" << CONTROLS[i].id << "=" << pad_id(pad[i]) << "\n";
-    }
+#else
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) std::filesystem::remove(tmp, ec);
+#endif
 }
 
 Settings &settings() {

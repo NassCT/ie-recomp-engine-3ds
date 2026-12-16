@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -256,15 +257,26 @@ void IniFile::set(const std::string &section, const std::string &key, const std:
 
 std::string auto_widescreen_for_aspect(float aspect_ratio) {
     if (aspect_ratio <= 0.0f) return "16:9";
-    if (aspect_ratio >= 2.15f) return "21:9";
-    return aspect_ratio >= 1.5f ? "16:9" : "off";
+    if (aspect_ratio >= 2.05f) return "21:9";
+    if (aspect_ratio >= 1.68f) return "16:9";
+    if (aspect_ratio >= 1.50f) return "16:10";
+    return "off";
+}
+
+std::string resolve_widescreen_mode(const std::string &mode, float aspect_ratio) {
+    std::string m = to_lower_ascii(trim_ascii(mode));
+    if (m.empty() || m == "auto") return auto_widescreen_for_aspect(aspect_ratio);
+    if (m == "21:9") return "21:9";
+    if (m == "16:10") return "16:10";
+    if (m == "16:9" || m == "on" || m == "true" || m == "1") return "16:9";
+    return "off";
 }
 
 int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio) {
-    std::string m = to_lower_ascii(trim_ascii(mode));
-    if (m.empty() || m == "auto") m = auto_widescreen_for_aspect(aspect_ratio);
+    std::string m = resolve_widescreen_mode(mode, aspect_ratio);
     if (m == "21:9") return 80; // 560 columns: 21:9 at 240p
-    if (m == "16:9" || m == "on" || m == "true" || m == "1") return 14; // 428 columns: 16:9
+    if (m == "16:9") return 14; // 428 columns: 16:9 at 240p
+    // 16:10 (1.60) uses the 3DS top screen's native 5:3 (400x240, 1.667) without extra side columns.
     return 0;
 }
 
@@ -305,24 +317,31 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "; Created on the first run. Delete this file to go back to the defaults.\n"
       << "\n"
       << "[video]\n"
-      << "; Widescreen: auto, 16:9, 21:9 or off. auto enables 16:9 on widescreen monitors.\n"
+      << "; Widescreen: auto, 16:10, 16:9, 21:9 or off. auto picks from your display's aspect ratio.\n"
       << "widescreen = auto\n"
       << "; Screen layout: hybrid (adaptive one-screen), stacked, side-by-side or single.\n"
       << "layout = hybrid\n"
       << "swap_screens = false\n"
       << "pip = true\n"
+      << "; Small screen position (8 snap spots or custom) and height percent (10..60).\n"
+      << "pip_spot = bottom-right\n"
+      << "pip_x = 70\n"
+      << "pip_y = 65\n"
+      << "pip_size = 30\n"
       << "smart_layout = true\n"
-      << "; Internal 3D resolution scale: 1 (native 3DS) to 4.\n"
+      << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 4.\n"
       << "resolution_3d = 2\n"
       << "; 60 FPS frame interpolation on the GPU renderer.\n"
       << "interpolate_3d = false\n"
       << "fullscreen = true\n"
-      << "; Image scaling: nearest, linear or sharp.\n"
+      << "; Image scaling: nearest, linear, sharp or lcd.\n"
       << "filter = nearest\n"
       << "; Graphics API: auto, vulkan, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
+      << "; Presentation frame rate cap: 60 (default) or 30 (for external frame generation tools).\n"
+      << "fps_cap = 60\n"
       << "; Top screen 2D HUD size and widescreen camera zoom (percent).\n"
       << "hud_size = 80\n"
       << "camera_zoom = 90\n"
@@ -374,16 +393,20 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.effective_vsync = auto_vsync_for_refresh(display_refresh_hz);
     }
 
+    std::string cap = trim_ascii(ini.get("video", "fps_cap", "60"));
+    v.fps_cap = (cap == "30") ? 30 : 60;
+
     std::string ws = to_lower_ascii(ini.get("video", "widescreen", "auto"));
-    if (ws == "16:9" || ws == "21:9") {
+    if (ws == "16:10" || ws == "16:9" || ws == "21:9") {
         v.widescreen_mode = ws;
     } else if (ws == "off" || ws == "false" || ws == "0") {
         v.widescreen_mode = "off";
     } else {
         v.widescreen_mode = "auto";
     }
-    v.effective_widescreen_margin = widescreen_margin_for_mode(v.widescreen_mode, display_aspect);
-    v.effective_widescreen = v.effective_widescreen_margin > 0;
+    v.effective_widescreen_shape = resolve_widescreen_mode(v.widescreen_mode, display_aspect);
+    v.effective_widescreen_margin = widescreen_margin_for_mode(v.effective_widescreen_shape, display_aspect);
+    v.effective_widescreen = (v.effective_widescreen_shape != "off");
 
     std::string lay = to_lower_ascii(ini.get("video", "layout", "hybrid"));
     if (lay == "stacked" || lay == "side-by-side" || lay == "single" || lay == "hybrid") {
@@ -394,6 +417,29 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     v.swap_screens = ini.get_bool("video", "swap_screens", false);
     v.pip = ini.get_bool("video", "pip", true);
+    {
+        static constexpr const char *kPipSpots[] = {
+            "top-left", "top-center", "top-right", "middle-left", "middle-right",
+            "bottom-left", "bottom-center", "bottom-right", "custom",
+        };
+        std::string spot = to_lower_ascii(ini.get("video", "pip_spot", "bottom-right"));
+        bool valid_spot = false;
+        for (const char *s : kPipSpots)
+            if (spot == s) valid_spot = true;
+        v.pip_spot = valid_spot ? spot : "bottom-right";
+
+        auto read_pct = [&](const char *key, float fallback) {
+            if (!ini.has("video", key)) return fallback;
+            std::string raw = ini.get("video", key);
+            char *end = nullptr;
+            float parsed = std::strtof(raw.c_str(), &end);
+            if (end == raw.c_str() || !std::isfinite(parsed)) return fallback;
+            return std::clamp(parsed, 0.0f, 100.0f);
+        };
+        v.pip_x = read_pct("pip_x", 70.0f);
+        v.pip_y = read_pct("pip_y", 65.0f);
+        v.pip_size = ini.get_int("video", "pip_size", 10, 60, 30);
+    }
     v.smart_layout = ini.get_bool("video", "smart_layout", true);
 
     std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "2"));
@@ -461,10 +507,18 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
     ini.set("video", "vsync", v.vsync_mode);
+    ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : "60");
     ini.set("video", "widescreen", v.widescreen_mode);
     ini.set("video", "layout", v.layout);
     ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
     ini.set("video", "pip", v.pip ? "true" : "false");
+    ini.set("video", "pip_spot", v.pip_spot.empty() ? "bottom-right" : v.pip_spot);
+    char pip_buf[32];
+    std::snprintf(pip_buf, sizeof pip_buf, "%.1f", double(std::clamp(v.pip_x, 0.0f, 100.0f)));
+    ini.set("video", "pip_x", pip_buf);
+    std::snprintf(pip_buf, sizeof pip_buf, "%.1f", double(std::clamp(v.pip_y, 0.0f, 100.0f)));
+    ini.set("video", "pip_y", pip_buf);
+    ini.set("video", "pip_size", std::to_string(std::clamp(v.pip_size, 10, 60)));
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 4)));
     ini.set("video", "filter", v.filter);
@@ -509,6 +563,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         if (!std::filesystem::is_regular_file(sibling, ec)) continue;
         IniFile other;
         if (!other.load(sibling)) continue;
+        other.set("ui", "button_icons", v.button_icons);
         other.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
         for (const DefaultBinding &b : kDefaultBindings) {
             if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())

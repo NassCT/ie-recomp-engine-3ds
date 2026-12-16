@@ -47,7 +47,7 @@ constexpr int PAD_RIGHTX_POS = 107;
 constexpr int PAD_RIGHTY_NEG = 108;
 constexpr int PAD_RIGHTY_POS = 109;
 
-enum Filter : int { FILTER_SHARP = 0, FILTER_SMOOTH = 1, FILTER_NEAREST = 2 };
+enum Filter : int { FILTER_SHARP = 0, FILTER_SMOOTH = 1, FILTER_NEAREST = 2, FILTER_LCD = 3 };
 
 struct Settings {
     std::string game_path; // the dump played last (or next)
@@ -64,7 +64,12 @@ struct Settings {
     bool single_screen = false, swap_screens = false, picture_in_picture = true;
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
-    int widescreen_margin = 0; // 0 = off, 14 = 16:9, 80 = 21:9
+    int fps_cap = 60; // 60 (default) or 30
+    int widescreen_margin = 0; // 0 = off or 16:10 (native 5:3), 14 = 16:9, 80 = 21:9
+    std::string widescreen_shape = "16:9"; // resolved shape: off, 16:10, 16:9, 21:9
+    std::string pip_spot = "bottom-right"; // 8 snap spots or "custom"
+    float pip_x = 70.0f, pip_y = 65.0f;    // percent (0..100) when pip_spot == "custom"
+    int pip_size = 30;                     // percent of canvas height (10..60)
     int filter = FILTER_SHARP;
     bool resolution_auto = false;
     int resolution = 1; // internal resolution of the top screen's 3D, times native (1-4)
@@ -79,7 +84,7 @@ struct Settings {
     std::map<std::string, std::string> layouts;
 
     // IE Recomp display / UI / language mode choices
-    std::string widescreen_mode = "auto"; // auto, 16:9, 21:9, off
+    std::string widescreen_mode = "auto"; // auto, 16:10, 16:9, 21:9, off
     std::string vsync_mode = "auto";      // auto, on, off
     std::string screen_layout = "hybrid"; // hybrid, stacked, side-by-side, single
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
