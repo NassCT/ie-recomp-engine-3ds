@@ -20,13 +20,14 @@ from pathlib import PurePosixPath
 
 # 3DS dumps and title images, unpacked modules, saves and savestates.
 FORBIDDEN_SUFFIXES = {".3ds", ".cci", ".cia", ".cxi", ".app", ".3dsx", ".cro", ".crs", ".crr",
-                      ".sav", ".state", ".savestate", ".bcfnt", ".bcstm", ".bcwav"}
+                      ".sav", ".state", ".savestate", ".bcfnt", ".bcstm", ".bcwav", ".sad"}
 # What ctrx writes from a dump, and the recompiler's output for a game.
 FORBIDDEN_NAMES = {"code.bin", "exheader.bin", "shared_font.bin", "funcs.h", "lookup.c", "cro_lookup.c"}
 FORBIDDEN_PARTS = {"romfs", "exefs", "extracted", "generated", "savestates", "sysdata"}
-# Built game modules: <game>.so, .dll or .dylib, ie3_eur and the others.
-GAME_STEMS = ("ie3_eur",)
-# The generated C is split in chunks: recomp_0000.c, cro_<module>_0000.c.
+# Built game executables/modules: ie3_eur, ie3_eur_upd, yw*, blasters*, busters2*.
+GAME_STEM_PREFIXES = ("ie3_eur", "yw1", "yw2", "yw3", "blasters", "busters2")
+BINARY_SUFFIXES = {"", ".exe", ".so", ".dll", ".dylib", ".pdb"}
+# The generated C is split in chunks: recomp_0000.c, cro_<module>_0000.c, and cro_<module>.h.
 GENERATED_PREFIXES = ("recomp_", "cro_")
 # The project's own sources that start like generated chunks.
 ALLOWED = {"runtime/src/hle/cro.cpp", "runtime/src/hle/cro.h", "tools/recomp/src/cro.rs"}
@@ -49,12 +50,16 @@ def problems_in(names, package=True):
             out.append(f"forbidden file type: {name}")
         if p.name.lower() in FORBIDDEN_NAMES:
             out.append(f"game file: {name}")
-        if p.stem.lower() in GAME_STEMS and p.suffix.lower() in {"", ".exe", ".so", ".dll", ".dylib", ".pdb"}:
+        stem_lc = p.stem.lower()
+        if any(stem_lc == pref or stem_lc.startswith(pref + "_") for pref in GAME_STEM_PREFIXES) \
+                and p.suffix.lower() in BINARY_SUFFIXES:
             out.append(f"game program: {name}")
         tail = p.stem.rsplit("_", 1)[-1]
         if p.suffix == ".c" and p.name.startswith(GENERATED_PREFIXES) and len(tail) == 4 \
                 and all(c in "0123456789abcdef" for c in tail):
             out.append(f"generated code: {name}")
+        if p.suffix == ".h" and p.name.startswith("cro_"):
+            out.append(f"generated header: {name}")
         folders = set(p.parts[1 if package else 0:-1])
         if FORBIDDEN_PARTS & {f.lower() for f in folders}:
             out.append(f"game folder: {name}")

@@ -39,6 +39,15 @@ class ExpandTest(unittest.TestCase):
             "? tap 160 120 3g", "? until? bottom ab 120",
             "? tap 160 120 3g", "? until bottom ab 120",
         ])
+        single, _ = ie3_play.expand(["tap-until 160 120 bottom ab 1"])
+        self.assertEqual(single, ["tap 160 120 3g", "until bottom ab 120"])
+        pair, _ = ie3_play.expand(["tap-until 160 120 bottom ab 2"])
+        self.assertEqual(pair, [
+            "tap 160 120 3g", "until? bottom ab 120",
+            "? tap 160 120 3g", "? until bottom ab 120",
+        ])
+        with self.assertRaises(ValueError):
+            ie3_play.expand(["tap-until 160 120 bottom ab 0"])
 
 
 class CheckTest(unittest.TestCase):

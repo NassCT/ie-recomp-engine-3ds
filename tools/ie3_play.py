@@ -61,9 +61,14 @@ def expand(lines):
             if len(words) != 6 or words[3] not in ("top", "bottom"):
                 raise ValueError(f"line {n}: tap-until <x> <y> <top|bottom> <hash> <tries>")
             x, y, screen, h, tries = int(words[1]), int(words[2]), words[3], words[4], int(words[5])
-            commands += [f"tap {x} {y} {TAP_FRAMES}", f"until? {screen} {h} 120"]
-            commands += [f"? tap {x} {y} {TAP_FRAMES}", f"? until? {screen} {h} 120"] * (tries - 2)
-            commands += [f"? tap {x} {y} {TAP_FRAMES}", f"? until {screen} {h} 120"]
+            if tries < 1:
+                raise ValueError(f"line {n}: tap-until tries must be >= 1")
+            if tries == 1:
+                commands += [f"tap {x} {y} {TAP_FRAMES}", f"until {screen} {h} 120"]
+            else:
+                commands += [f"tap {x} {y} {TAP_FRAMES}", f"until? {screen} {h} 120"]
+                commands += [f"? tap {x} {y} {TAP_FRAMES}", f"? until? {screen} {h} 120"] * (tries - 2)
+                commands += [f"? tap {x} {y} {TAP_FRAMES}", f"? until {screen} {h} 120"]
         else:
             commands.append(line)
     return commands, expect
