@@ -879,10 +879,26 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         },
         nullptr);
     Settings &s = settings();
+    auto load_headless_ie_config = [&](const char *dump_path) {
+        if (!dump_path) return;
+        uint64_t program_id = 0;
+        const KnownDump *known = nullptr;
+        if (auto id = peek_program_id(dump_path)) {
+            program_id = *id;
+            known = find_dump(program_id);
+        }
+        const std::filesystem::path ie_cfg_path =
+            resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
+        if (!ie_cfg_path.empty()) {
+            s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
+            ui::set_language_code(s.ui_language);
+        }
+    };
     if (std::getenv("YW2_HEADLESS")) {
         headless = true;
         if (!cli_dump) fatal("headless mode needs the dump path on the command line");
         if (std::string problem; !hand_off_or_explain(cli_dump, &problem)) fatal("%s", problem.c_str());
+        load_headless_ie_config(cli_dump);
         if (std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(true);
         if (const char *scale = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(scale));
         start(cli_dump);
@@ -895,8 +911,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetAppMetadata(ie_mode ? "IE Recomp" : "Clockwork", nullptr,
                        ie_mode ? "io.github.nassct.ierecomp" : "io.github.yw2recomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+        headless = true;
         LOG("no window available; running headless");
         if (!cli_dump) fatal("no window and no dump path given");
+        load_headless_ie_config(cli_dump);
         start(cli_dump);
         hle::fs::flush_all();
         std::fflush(nullptr);
