@@ -80,7 +80,7 @@ struct State {
     uint32_t fog_lut[128];
 } cur; // the draw being set up
 
-uint8_t u8_of(float f) { return uint8_t(std::clamp(f * 255.0f + 0.5f, 0.0f, 255.0f)); }
+uint8_t u8_of(float f) { return std::isfinite(f) ? uint8_t(std::clamp(f * 255.0f + 0.5f, 0.0f, 255.0f)) : uint8_t(0); }
 
 // ---- TEV combiner ----
 
@@ -305,7 +305,7 @@ void shade_pixel(const State &st, int x, int y, const ScreenVertex &v0, const Sc
     float w = 1.0f / inv_w;
     float depth = b0 * v0.z + b1 * v1.z + b2 * v2.z;
     if (st.wbuffer) depth *= w;
-    depth = std::clamp(depth, 0.0f, 1.0f);
+    depth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.0f;
 
     auto attr = [&](int i) { return (b0 * v0.attr[i] + b1 * v1.attr[i] + b2 * v2.attr[i]) * w; };
     Rgba primary = {u8_of(attr(0)), u8_of(attr(1)), u8_of(attr(2)), u8_of(attr(3))};
@@ -331,10 +331,12 @@ void shade_pixel(const State &st, int x, int y, const ScreenVertex &v0, const Sc
 
     if (st.fog) {
         float index = (st.fog_flip ? 1.0f - depth : depth) * 128.0f;
-        float i = std::clamp(std::floor(index), 0.0f, 127.0f);
-        uint32_t e = st.fog_lut[int(i)];
+        float i = std::isfinite(index) ? std::clamp(std::floor(index), 0.0f, 127.0f) : 0.0f;
+        int idx = std::clamp(int(i), 0, 127);
+        uint32_t e = st.fog_lut[idx];
         float diff = float(int32_t(e << 19) >> 19) / 2047.0f;
-        float f = std::clamp(float((e >> 13) & 0x7FF) / 2047.0f + diff * (index - i), 0.0f, 1.0f);
+        float raw_f = float((e >> 13) & 0x7FF) / 2047.0f + diff * (index - i);
+        float f = std::isfinite(raw_f) ? std::clamp(raw_f, 0.0f, 1.0f) : 0.0f;
         color.r = uint8_t(f * color.r + (1.0f - f) * st.fog_color.r);
         color.g = uint8_t(f * color.g + (1.0f - f) * st.fog_color.g);
         color.b = uint8_t(f * color.b + (1.0f - f) * st.fog_color.b);
@@ -413,6 +415,9 @@ std::vector<Draw> batch;
 int64_t batch_pixels = 0;
 
 bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, Triangle &t) {
+    if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y) ||
+        !std::isfinite(c.x) || !std::isfinite(c.y))
+        return false;
     auto fx = [](float v) { return int64_t(std::lround(std::clamp(v, -32768.0f, 32768.0f) * 16.0f)); };
     t.v[0] = a, t.v[1] = b, t.v[2] = c;
     t.x[0] = fx(a.x), t.y[0] = fx(a.y), t.x[1] = fx(b.x), t.y[1] = fx(b.y), t.x[2] = fx(c.x), t.y[2] = fx(c.y);
@@ -474,12 +479,22 @@ struct Pool {
     uint64_t generation = 0;
     int pending = 0;
     int lanes = 1;
+    bool stop = false;
 
     Pool() {
         unsigned hw = std::thread::hardware_concurrency();
         lanes = int(std::clamp(hw ? hw - 1 : 1u, 1u, 8u));
         for (int i = 1; i < lanes; i++) workers.emplace_back([this, i] { work(i); });
-        for (auto &w : workers) w.detach();
+    }
+
+    ~Pool() {
+        {
+            std::lock_guard lk(lock);
+            stop = true;
+        }
+        wake.notify_all();
+        for (auto &w : workers)
+            if (w.joinable()) w.join();
     }
 
     // rasterizes the strips of lane `lane`, draw by draw in order
@@ -495,7 +510,8 @@ struct Pool {
         for (;;) {
             {
                 std::unique_lock lk(lock);
-                wake.wait(lk, [&] { return generation != seen; });
+                wake.wait(lk, [&] { return stop || generation != seen; });
+                if (stop) return;
                 seen = generation;
             }
             run_lane(lane);

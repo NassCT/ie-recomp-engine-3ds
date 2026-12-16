@@ -40,8 +40,10 @@ uint32_t to_virtual(uint32_t paddr) {
 uint8_t *phys(uint32_t paddr, uint32_t size) {
     uint32_t v = to_virtual(paddr);
     if (!v || !size) return v ? mem::ptr(v) : nullptr;
-    for (uint32_t page = mem::page_down(v); page < v + size; page += mem::PAGE)
-        if (!mem::is_committed(page)) return nullptr;
+    uint64_t end = uint64_t(v) + uint64_t(size);
+    if (end > (uint64_t(1) << 32)) return nullptr;
+    for (uint64_t page = mem::page_down(v); page < end; page += mem::PAGE)
+        if (!mem::is_committed(uint32_t(page))) return nullptr;
     return mem::ptr(v);
 }
 
@@ -125,6 +127,7 @@ Vec4 unpack_f24x4(const uint32_t *w) {
 
 void write_float_uniform(uint32_t value) {
     bool f32 = regs[VS_FLOAT_INDEX] >> 31;
+    if (float_words < 0 || float_words >= 4) float_words = 0;
     float_buffer[float_words++] = value;
     if (float_words < (f32 ? 4 : 3)) return;
     float_words = 0;
@@ -575,6 +578,7 @@ void count_draw(bool is_3d) {
 
 // immediate mode: attributes written one by one through the fixed-attribute registers
 void write_fixed_attr(uint32_t value) {
+    if (fixed_words < 0 || fixed_words >= 3) fixed_words = 0;
     fixed_buffer[fixed_words++] = value;
     if (fixed_words < 3) return;
     fixed_words = 0;
@@ -584,8 +588,9 @@ void write_fixed_attr(uint32_t value) {
         if (index < 16) fixed_attr[index] = v;
         return;
     }
-    immediate[immediate_count++] = v;
-    if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF)) {
+    if (immediate_count < 0) immediate_count = 0;
+    if (immediate_count < 16) immediate[immediate_count++] = v;
+    if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
         begin_draw();
         assembler.push(shade(immediate, OutputMap()));

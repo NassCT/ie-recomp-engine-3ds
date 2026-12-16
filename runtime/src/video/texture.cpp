@@ -123,7 +123,11 @@ void dump_texture(const Texture &t, uint32_t addr) {
     std::string base = std::string(dir) + "/" + std::to_string(seen.size()) + "_" + std::to_string(addr) + "_f" +
                        std::to_string(t.format) + "_" + std::to_string(t.width) + "x" + std::to_string(t.height);
     FILE *c = std::fopen((base + ".ppm").c_str(), "wb"), *a = std::fopen((base + "_a.pgm").c_str(), "wb");
-    if (!c || !a) return;
+    if (!c || !a) {
+        if (c) std::fclose(c);
+        if (a) std::fclose(a);
+        return;
+    }
     std::fprintf(c, "P6 %u %u 255\n", t.width, t.height);
     std::fprintf(a, "P5 %u %u 255\n", t.width, t.height);
     for (uint32_t y = 0; y < t.height; y++)

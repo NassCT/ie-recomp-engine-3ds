@@ -197,8 +197,9 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
 
         float dist_atten = 1.0f;
         if (!((ls.disable_dist >> l.num) & 1)) {
-            float loc = std::clamp(l.dist_scale * length + l.dist_bias, 0.0f, 1.0f);
-            int index = int(std::clamp(std::floor(loc * 256.0f), 0.0f, 255.0f));
+            float raw_loc = l.dist_scale * length + l.dist_bias;
+            float loc = std::isfinite(raw_loc) ? std::clamp(raw_loc, 0.0f, 1.0f) : 0.0f;
+            int index = std::clamp(int(std::floor(loc * 256.0f)), 0, 255);
             dist_atten = lut(ls, DIST + l.num, index, loc * 256.0f - float(index));
         }
 
@@ -218,14 +219,15 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
                 break;
             default: break;
             }
+            if (!std::isfinite(x)) x = 0.0f;
             int index;
             float delta;
             if (u.abs) {
                 x = l.two_sided ? std::fabs(x) : std::max(x, 0.0f);
-                index = int(std::clamp(std::floor(x * 256.0f), 0.0f, 255.0f));
+                index = std::clamp(int(std::floor(x * 256.0f)), 0, 255);
                 delta = x * 256.0f - float(index);
             } else {
-                int s = int(std::clamp(std::floor(x * 128.0f), -128.0f, 127.0f));
+                int s = std::clamp(int(std::floor(x * 128.0f)), -128, 127);
                 delta = x * 128.0f - float(s);
                 index = s & 0xFF;
             }
@@ -269,7 +271,7 @@ void fragment_lighting(const LightingState &ls, const float quat[4], const float
         if (ls.secondary_alpha) specular_alpha *= shadow[3];
     }
     diffuse_sum = diffuse_sum + ls.ambient;
-    auto u8c = [](float v) { return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f); };
+    auto u8c = [](float v) { return std::isfinite(v) ? uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f) : uint8_t(0); };
     primary = {u8c(diffuse_sum.x), u8c(diffuse_sum.y), u8c(diffuse_sum.z), u8c(diffuse_alpha)};
     secondary = {u8c(specular_sum.x), u8c(specular_sum.y), u8c(specular_sum.z), u8c(specular_alpha)};
 }

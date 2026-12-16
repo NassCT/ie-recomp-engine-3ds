@@ -434,6 +434,11 @@ void download_surface(Surface *s) {
     SDL_BlitGPUTexture(cmd, &blit);
     SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 4, 0};
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (!tb) {
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTexture(dev, tmp);
+        return;
+    }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion src{};
     src.texture = tmp, src.w = w, src.h = h, src.d = 1;
@@ -444,15 +449,17 @@ void download_surface(Surface *s) {
     SDL_WaitForGPUFences(dev, true, &fence, 1);
     SDL_ReleaseGPUFence(dev, fence);
     const auto *rgba = static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false));
-    if (uint8_t *guest = phys(s->addr, s->bytes())) {
-        uint32_t bpp = s->bpp();
-        for (uint32_t y = 0; y < h; y++)
-            for (uint32_t x = 0; x < w; x++) {
-                const uint8_t *p = rgba + (size_t(y) * w + x) * 4;
-                fb_encode(s->format, {p[0], p[1], p[2], p[3]}, guest + tiled_index(x, y, w) * bpp);
-            }
+    if (rgba) {
+        if (uint8_t *guest = phys(s->addr, s->bytes())) {
+            uint32_t bpp = s->bpp();
+            for (uint32_t y = 0; y < h; y++)
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint8_t *p = rgba + (size_t(y) * w + x) * 4;
+                    fb_encode(s->format, {p[0], p[1], p[2], p[3]}, guest + tiled_index(x, y, w) * bpp);
+                }
+        }
+        SDL_UnmapGPUTransferBuffer(dev, tb);
     }
-    SDL_UnmapGPUTransferBuffer(dev, tb);
     SDL_ReleaseGPUTransferBuffer(dev, tb);
     SDL_ReleaseGPUTexture(dev, tmp);
     s->drawn = false;
@@ -742,6 +749,15 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         return;
     }
     auto *map = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false));
+    if (!map) {
+        SDL_ReleaseGPUTransferBuffer(dev, tb);
+        for (auto &u : texture_uploads)
+            for (auto &[key, c] : textures)
+                if (c.tex == u.tex) c.hash = 0;
+        for (auto &l : surface_loads) l.surface->reload = true;
+        texture_uploads.clear(), surface_loads.clear();
+        return;
+    }
     size_t at = 0;
     struct Item {
         size_t offset;

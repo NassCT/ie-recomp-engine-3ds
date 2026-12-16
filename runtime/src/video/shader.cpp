@@ -7,6 +7,7 @@
 
 #include "log.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace pica {
@@ -195,8 +196,8 @@ void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 ou
                 break;
             }
             case 0x12: // MOVA
-                if (mask & 8) addr[0] = int32_t(a[0]);
-                if (mask & 4) addr[1] = int32_t(a[1]);
+                if (mask & 8) addr[0] = std::isfinite(a[0]) ? int32_t(std::clamp(a[0], -128.0f, 127.0f)) : 0;
+                if (mask & 4) addr[1] = std::isfinite(a[1]) ? int32_t(std::clamp(a[1], -128.0f, 127.0f)) : 0;
                 mask = 0;
                 break;
             case 0x13: // MOV
