@@ -8,12 +8,26 @@
 # generated code into its module (sdk/). Whoever runs it supplies dumps of their own cartridges;
 # the launcher builds each game from them on their PC. Expects `cargo build --release` done.
 set -euo pipefail
+if [ "$#" -ne 2 ]; then
+    echo "usage: tools/package.sh <name> <bin-dir>" >&2
+    exit 2
+fi
 R=$(cd "$(dirname "$0")/.." && pwd)
 NAME=$1
 BIN=$2
+case "$NAME" in
+    ""|*/*|*..*)
+        echo "invalid package name: $NAME" >&2
+        exit 2
+        ;;
+esac
+if [[ ! "$NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "invalid package name (allowed: A-Za-z0-9._-): $NAME" >&2
+    exit 2
+fi
 OUT=$R/dist/clockwork-$NAME
-rm -rf "$OUT"
-mkdir -p "$OUT/tools" "$OUT/sdk"
+rm -rf -- "$OUT"
+mkdir -p -- "$OUT/tools" "$OUT/sdk" "$OUT/licenses"
 
 case "$(uname -s)" in
 MINGW* | MSYS* | CYGWIN*) OS=windows X=.exe ;;
@@ -21,14 +35,18 @@ Darwin) OS=macos X= ;;
 *) OS=linux X= ;;
 esac
 
-cp "$BIN/clockwork$X" "$BIN/clockwork-relay$X" "$OUT/"
-cp "$R/target/release/ctrx$X" "$R/target/release/recomp$X" "$OUT/tools/"
-cp "$R/runtime/include/recomp.h" "$R/runtime/include/recomp_module.h" "$R/runtime/module/module.c" \
+cp -- "$BIN/clockwork$X" "$BIN/clockwork-relay$X" "$OUT/"
+cp -- "$R/target/release/ctrx$X" "$R/target/release/recomp$X" "$OUT/tools/"
+cp -- "$R/runtime/include/recomp.h" "$R/runtime/include/recomp_module.h" "$R/runtime/module/module.c" \
     "$R/runtime/src/arm_ops.c" "$OUT/sdk/"
+cp -- "$R/LICENSE" "$R/THIRD_PARTY.md" "$R/runtime/third_party/imgui/LICENSE.txt" \
+    "$R/runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt" \
+    "$R/runtime/src/frontend/ui/fonts/OFL-Kanit.txt" \
+    "$R/runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt" "$OUT/licenses/"
 
-case $OS in
+case "$OS" in
 windows)
-    cp "$BIN"/*.dll "$OUT/" # SDL3, curl, libarchive and theirs, put there by vcpkg
+    cp -- "$BIN"/*.dll "$OUT/" # SDL3, curl, libarchive and theirs, put there by vcpkg
     ;;
 macos)
     # Homebrew's libraries, copied in and pointed at from the program
@@ -38,21 +56,23 @@ macos)
     ;;
 linux)
     # SDL3 goes with it (few distributions have it yet); curl and libarchive are everywhere
-    mkdir -p "$OUT/lib"
-    sdl=$(ldd "$OUT/clockwork" | awk '/libSDL3/ {print $3}')
-    cp -L "$sdl" "$OUT/lib/"
+    mkdir -p -- "$OUT/lib"
+    sdl=$(ldd "$OUT/clockwork" | awk '/libSDL3/ {print $3; exit}')
+    if [ -n "$sdl" ] && [ -f "$sdl" ]; then
+        cp -L -- "$sdl" "$OUT/lib/"
+    fi
     patchelf --set-rpath '$ORIGIN/lib' "$OUT/clockwork"
-    strip "$OUT/clockwork" "$OUT/clockwork-relay"
+    strip -- "$OUT/clockwork" "$OUT/clockwork-relay"
     ;;
 esac
 
-case $OS in
+case "$OS" in
 windows) COMPILER='Visual Studio'"'"'s C++ compiler: install "Build Tools for Visual Studio" (free, from
   visualstudio.microsoft.com/downloads) with "Desktop development with C++".' ;;
 macos) COMPILER='Apple'"'"'s C compiler: run  xcode-select --install  in Terminal.' ;;
 linux) COMPILER='a C compiler: gcc or clang (the build-essential or base-devel package).' ;;
 esac
-case $OS in
+case "$OS" in
 windows) DATA='%APPDATA%\yw2-recomp' RUN='clockwork.exe' ;;
 macos) DATA='~/Library/Application Support/yw2-recomp' RUN='./clockwork from Terminal. The first time, let macOS run
      programs that aren'"'"'t from the App Store:  xattr -dr com.apple.quarantine <this folder>' ;;
@@ -60,45 +80,39 @@ linux) DATA='~/.local/share/yw2-recomp' RUN='./clockwork' ;;
 esac
 
 cat > "$OUT/README.txt" <<EOF
-Clockwork: the Yo-kai Watch 3DS games, recompiled for PC
-========================================================
+IE Recomp 3DS Engine (based on Clockwork)
+=========================================
 
 No game is included. You play from decrypted dumps of cartridges you own: dump each one with
 GodMode9 on a 3DS ([C:] GAMECART -> "Dump cart (trimmed)", then "Decrypt file" if needed).
 
-Clockwork builds each game from its dump on your PC, once. That needs
+The engine builds each game module from your dump on your PC, once. That needs
 $COMPILER
 
 To play
-  1. Run $RUN
-  2. The launcher opens. Click Browse... and pick a dump; dumps next to it are found too.
-  3. The game builds (a few minutes, shown on the Library tab), then press Play.
+  1. Run $RUN (or launch through the IE Recomp launcher: github.com/NassCT/ie-recomp)
+  2. Pick your decrypted dump.
+  3. The game module builds on your PC, then press Play.
 
-Default controls
-  Arrows: D-Pad    WASD: Circle Pad    K/J/I/U: A/B/X/Y    Q/E: L/R    1/3: ZL/ZR
-  Enter: Start     Backspace: Select   Mouse on the bottom screen: touch
-  Controllers work too (Nintendo layout: right face button is A). Rebind in the launcher.
+Saves, settings, mods and built game modules are kept in $DATA (or the folder passed with --data-dir).
 
-In-game keys
-  F5 layout for this scene   F6 adaptive layout   F7 widescreen   F8 picture-in-picture
-  F9 one/two screens   Tab swap screens   F11 fullscreen   F12 capture (for bug reports)
-
-Saves, settings, mods and the built games are kept in $DATA
-Import a save from a 3DS (a Checkpoint or JKSM backup) on the Library tab.
-
-Playing together (Rooms): local wireless (battles, trades, co-op) between two windows on one PC,
-or over the internet through a relay. Someone runs clockwork-relay where the others can reach it
-(UDP port 47830); everyone picks it, a room and a name on the Rooms tab.
-
-tools/ holds ctrx (unpacks a dump) and recomp (recompiles it to C), which the launcher runs;
-sdk/ holds the sources compiled with a game's code. Source: github.com/clockwork-recompdev/clockwork
+tools/ holds ctrx (unpacks a dump) and recomp (recompiles it to C);
+sdk/ holds the sources compiled with a game's code; licenses/ holds third-party notices.
+Source: github.com/NassCT/ie-recomp-engine-3ds
 EOF
 
 cd "$R/dist"
-if [ $OS = windows ]; then
-    7z a "clockwork-$NAME.zip" "clockwork-$NAME" > /dev/null
+if [ "$OS" = windows ]; then
+    ARCHIVE="$R/dist/clockwork-$NAME.zip"
+    rm -f -- "$ARCHIVE"
+    7z a "$ARCHIVE" "clockwork-$NAME" > /dev/null
     echo "packaged dist/clockwork-$NAME.zip"
 else
-    tar czf "clockwork-$NAME.tar.gz" "clockwork-$NAME"
+    ARCHIVE="$R/dist/clockwork-$NAME.tar.gz"
+    rm -f -- "$ARCHIVE"
+    tar czf "$ARCHIVE" "clockwork-$NAME"
     echo "packaged dist/clockwork-$NAME.tar.gz"
+fi
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$R/tools/check_package.py" "$ARCHIVE"
 fi

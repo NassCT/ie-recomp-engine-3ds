@@ -180,7 +180,7 @@ pub(crate) fn flow(insn: &Insn) -> Flow {
                     op2: Operand2::Reg(s),
                     ..
                 } => s.rm == LR && s.amount == ShiftAmount::Imm(0) && s.kind == ShiftKind::Lsl,
-                Op::Multi { rn, .. } => *rn == SP,
+                Op::Multi { rn, mode, psr, .. } => *rn == SP && *mode == BlockMode::Ia && !*psr,
                 Op::Mem {
                     addr:
                         MemAddr::Base {
@@ -1151,4 +1151,21 @@ fn noreturn_functions(functions: &BTreeMap<u32, Function>) -> HashSet<u32> {
         }
     }
     functions.keys().copied().filter(|e| !returns.contains(e)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_requires_ia_and_no_psr_for_multi_pop_return() {
+        let ldmia_sp_pc = arm::decode(0x100000, 0xE8BD_8010).expect("LDMIA sp!, {r4, pc}");
+        assert!(matches!(flow(&ldmia_sp_pc), Flow::Return { also_next: false }));
+
+        let ldmdb_sp_pc = arm::decode(0x100000, 0xE93D_8010).expect("LDMDB sp!, {r4, pc}");
+        assert!(matches!(flow(&ldmdb_sp_pc), Flow::IndirectJump { also_next: false }));
+
+        let ldmia_sp_pc_psr = arm::decode(0x100000, 0xE8FD_8010).expect("LDMIA sp!, {r4, pc}^");
+        assert!(matches!(flow(&ldmia_sp_pc_psr), Flow::IndirectJump { also_next: false }));
+    }
 }

@@ -3,6 +3,7 @@
 // own executable next to the others, and any of them can show the launcher. The clockwork program
 // plays every game itself, from the game modules built in the data folder.
 #include "games.h"
+#include "proc_exec.h"
 
 #include <filesystem>
 #include <string>
@@ -41,29 +42,7 @@ std::filesystem::path executable_for(const Route &r);
 // a sentence saying why a dump can't be played (UNKNOWN, NOT_BUILT, UNREADABLE)
 std::string route_problem(const Route &r);
 
-// Escapes a single argument for Windows CommandLineToArgvW / CRT _execv parsing
-// (handles empty strings, whitespace, embedded quotes, backslashes before quotes, and trailing backslashes).
-inline std::string quote_win_arg(const std::string &s) {
-    if (!s.empty() && s.find_first_of(" \t\r\n\v\"") == std::string::npos) return s;
-    std::string out = "\"";
-    size_t slashes = 0;
-    for (char c : s) {
-        if (c == '\\') {
-            slashes++;
-        } else if (c == '"') {
-            out.append(slashes * 2 + 1, '\\');
-            out.push_back('"');
-            slashes = 0;
-        } else {
-            out.append(slashes, '\\');
-            out.push_back(c);
-            slashes = 0;
-        }
-    }
-    out.append(slashes * 2, '\\');
-    out.push_back('"');
-    return out;
-}
+// quote_win_arg() is shared via proc_exec.h.
 
 struct HandoffOptions {
     std::filesystem::path data_dir;

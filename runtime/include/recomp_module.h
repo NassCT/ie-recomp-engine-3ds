@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 /* bumped whenever ClockworkHost, ClockworkGame or recomp.h's contract changes */
-#define CLOCKWORK_MODULE_VERSION 2
+#define CLOCKWORK_MODULE_VERSION 3
 
 typedef struct ClockworkHost {
     uint32_t version;

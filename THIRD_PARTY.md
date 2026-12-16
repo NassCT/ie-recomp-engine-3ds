@@ -69,11 +69,25 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Dear ImGui (MIT)
+## Dear ImGui (MIT) & stb headers (MIT / Public Domain)
 
 Vendored in `runtime/third_party/imgui`, with its own [licence](runtime/third_party/imgui/LICENSE.txt).
 
-## Interface fonts (SIL OFL 1.1)
+Dear ImGui bundles Sean Barrett's single-file `stb` libraries (`imstb_truetype.h`, `imstb_rectpack.h`, `imstb_textedit.h`, dual-licensed MIT / Public Domain). `imstb_truetype.h` is also used directly by `runtime/src/hle/shared_font.cpp` to rasterize the clean-room 3DS shared font fallback in memory.
 
-The in-game pause menu embeds Kanit, Barlow Semi Condensed, and a subset of Noto Sans JP in `runtime/src/frontend/ui/fonts_embedded.h`, under the SIL Open Font License 1.1 (`runtime/src/frontend/ui/fonts/OFL-*.txt`).
+## Embedded fonts (SIL Open Font License 1.1)
+
+Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_embedded.h` under the **SIL Open Font License 1.1**, with their full licence texts stored in `runtime/src/frontend/ui/fonts/`:
+
+- **Barlow Semi Condensed** (Copyright 2017 The Barlow Project Authors — [`OFL-BarlowSemiCondensed.txt`](runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt)): used for body text in the in-game pause menu **and** rasterized in memory by `runtime/src/hle/shared_font.cpp` as the clean-room 3DS `shared_font` fallback (removing any requirement for an external Nintendo `shared_font.bin`).
+- **Kanit** (Copyright 2020 The Kanit Project Authors — [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt)): used for headings in the in-game pause menu.
+- **Noto Sans JP** (subset; Copyright 2014–2021 Adobe — [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt)): used for Japanese interface labels in the in-game pause menu.
+
+## External libraries (linked at build time)
+
+- **SDL3** ([zlib License](https://libsdl.org/license.php)): windowing, GPU/renderer backend, audio output, and controller input.
+- **libcurl** ([curl License](https://curl.se/docs/copyright.html)): HTTPS client support in the runtime.
+- **libarchive** (BSD 2-Clause License): archive unpacking support in the runtime.
+- **memmap2** (MIT / Apache-2.0): memory-mapped dump reading in `tools/ctrx`.
+
 

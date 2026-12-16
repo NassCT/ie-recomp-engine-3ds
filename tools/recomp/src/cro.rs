@@ -37,7 +37,8 @@ pub struct Module {
 
 fn word(b: &[u8], at: u32) -> Option<u32> {
     let at = at as usize;
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    let end = at.checked_add(4)?;
+    Some(u32::from_le_bytes(b.get(at..end)?.try_into().ok()?))
 }
 
 fn cstring(b: &[u8], at: u32) -> String {
@@ -48,11 +49,16 @@ fn cstring(b: &[u8], at: u32) -> String {
 
 /// entries of the table whose offset and count are header fields `field` and `field + 4`
 fn table(b: &[u8], field: u32, entry: u32) -> Option<Vec<u32>> {
-    let (at, count) = (word(b, field)?, word(b, field + 4)?);
+    let (at, count) = (word(b, field)?, word(b, field.checked_add(4)?)?);
     if count > 0x100000 {
         return None;
     }
-    Some((0..count).map(|i| at + i * entry).collect())
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let off = i.checked_mul(entry).and_then(|o| at.checked_add(o))?;
+        out.push(off);
+    }
+    Some(out)
 }
 
 impl Module {
@@ -81,18 +87,25 @@ impl Module {
         let mut anonymous_imports = Vec::new();
         for e in table(b, 0xF0, 20).ok_or_else(bad)? {
             let module = cstring(b, word(b, e).ok_or_else(bad)?);
-            let (at, count) = (word(b, e + 12).ok_or_else(bad)?, word(b, e + 16).ok_or_else(bad)?);
+            let (at, count) = (
+                word(b, e.checked_add(12).ok_or_else(bad)?).ok_or_else(bad)?,
+                word(b, e.checked_add(16).ok_or_else(bad)?).ok_or_else(bad)?,
+            );
             for i in 0..count.min(0x100000) {
-                anonymous_imports.push((module.clone(), word(b, at + i * 8).ok_or_else(bad)?));
+                let off = i.checked_mul(8).and_then(|o| at.checked_add(o)).ok_or_else(bad)?;
+                anonymous_imports.push((module.clone(), word(b, off).ok_or_else(bad)?));
             }
         }
         let mut relocations = Vec::new();
         for e in table(b, 0x128, 12).ok_or_else(bad)? {
-            let kind = *b.get(e as usize + 4).ok_or_else(bad)?;
+            let kind_off = (e as usize).checked_add(4).ok_or_else(bad)?;
+            let seg_off = (e as usize).checked_add(5).ok_or_else(bad)?;
+            let kind = *b.get(kind_off).ok_or_else(bad)?;
             // type 2 (and 10) store an absolute address; the games seen use nothing else
             if matches!(kind, 2 | 10) {
-                let segment = *b.get(e as usize + 5).ok_or_else(bad)? as u32;
-                relocations.push((word(b, e).ok_or_else(bad)?, segment, word(b, e + 8).ok_or_else(bad)?));
+                let segment = *b.get(seg_off).ok_or_else(bad)? as u32;
+                let addend_off = e.checked_add(8).ok_or_else(bad)?;
+                relocations.push((word(b, e).ok_or_else(bad)?, segment, word(b, addend_off).ok_or_else(bad)?));
             }
         }
         Ok(Module {
@@ -108,7 +121,8 @@ impl Module {
     /// where the segment tag points, given where each segment is
     pub fn resolve(&self, tag: u32, place: impl Fn(&Segment) -> u32) -> Option<u32> {
         let s = self.segments.get((tag & 0xF) as usize)?;
-        (tag >> 4 < s.size.max(1)).then(|| place(s) + (tag >> 4))
+        let off = tag >> 4;
+        (off < s.size.max(1)).then(|| place(s).checked_add(off))?
     }
 
     /// the code segment
@@ -146,14 +160,20 @@ pub fn image_bytes(m: &Module, file: &[u8]) -> (Vec<u8>, BTreeSet<u32>) {
         let Some(at) = m.resolve(target, place) else { continue };
         let Some(s) = m.segments.get(segment as usize) else { continue };
         let value = place(s).wrapping_add(addend);
-        if let Some(slot) = bytes.get_mut(at as usize..at as usize + 4) {
+        let at_u = at as usize;
+        if let Some(end) = at_u.checked_add(4)
+            && let Some(slot) = bytes.get_mut(at_u..end)
+        {
             slot.copy_from_slice(&value.to_le_bytes());
         }
     }
     let mut dynamic = BTreeSet::new();
     for &tag in &m.import_slots {
         if let Some(at) = m.resolve(tag, place) {
-            if let Some(slot) = bytes.get_mut(at as usize..at as usize + 4) {
+            let at_u = at as usize;
+            if let Some(end) = at_u.checked_add(4)
+                && let Some(slot) = bytes.get_mut(at_u..end)
+            {
                 slot.copy_from_slice(&0u32.to_le_bytes());
             }
             dynamic.insert(at);

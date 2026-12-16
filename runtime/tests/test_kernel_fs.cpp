@@ -959,6 +959,74 @@ static void test_datetime_computation() {
     CHECK(kernel::compute_datetime_ms(-3'000'000'000'000ll, 0) == 0ull);
 }
 
+static void test_recomp_fpscr_and_exclusive_monitor() {
+    constexpr uint32_t RMODE_RN = 0u << 22;
+    constexpr uint32_t RMODE_RP = 1u << 22;
+    constexpr uint32_t RMODE_RM = 2u << 22;
+    constexpr uint32_t RMODE_RZ = 3u << 22;
+
+    // Ties-to-even (RN) and just-below-0.5 edge case
+    CHECK(int32_t(vfp_to_s32(0.5, RMODE_RN, 0)) == 0);
+    CHECK(int32_t(vfp_to_s32(1.5, RMODE_RN, 0)) == 2);
+    CHECK(int32_t(vfp_to_s32(2.5, RMODE_RN, 0)) == 2);
+    CHECK(int32_t(vfp_to_s32(-0.5, RMODE_RN, 0)) == 0);
+    CHECK(int32_t(vfp_to_s32(-1.5, RMODE_RN, 0)) == -2);
+    CHECK(int32_t(vfp_to_s32(-2.5, RMODE_RN, 0)) == -2);
+    CHECK(int32_t(vfp_to_s32(0.49999999999999994, RMODE_RN, 0)) == 0);
+
+    // FPSCR RMode RP (+Inf), RM (-Inf), RZ (zero)
+    CHECK(int32_t(vfp_to_s32(1.1, RMODE_RP, 0)) == 2);
+    CHECK(int32_t(vfp_to_s32(-1.1, RMODE_RP, 0)) == -1);
+    CHECK(int32_t(vfp_to_s32(1.9, RMODE_RM, 0)) == 1);
+    CHECK(int32_t(vfp_to_s32(-1.1, RMODE_RM, 0)) == -2);
+    CHECK(int32_t(vfp_to_s32(1.9, RMODE_RZ, 0)) == 1);
+    CHECK(int32_t(vfp_to_s32(-1.9, RMODE_RZ, 0)) == -1);
+
+    // round_zero=1 overrides FPSCR RMode (VCVT always truncates)
+    CHECK(int32_t(vfp_to_s32(1.9, RMODE_RP, 1)) == 1);
+    CHECK(int32_t(vfp_to_s32(-1.9, RMODE_RM, 1)) == -1);
+
+    // Unsigned, NaN, and saturation
+    CHECK(vfp_to_u32(1.1, RMODE_RP, 0) == 2u);
+    CHECK(vfp_to_u32(1.9, RMODE_RM, 0) == 1u);
+    CHECK(vfp_to_u32(-0.5, RMODE_RN, 0) == 0u);
+    CHECK(vfp_to_s32(double(NAN), RMODE_RP, 0) == 0u);
+    CHECK(vfp_to_u32(double(NAN), RMODE_RP, 0) == 0u);
+    CHECK(vfp_to_s32(double(INFINITY), RMODE_RN, 0) == 0x7FFFFFFFu);
+    CHECK(vfp_to_s32(-double(INFINITY), RMODE_RN, 0) == 0x80000000u);
+    CHECK(vfp_to_u32(double(INFINITY), RMODE_RN, 0) == 0xFFFFFFFFu);
+    CHECK(vfp_to_u32(-double(INFINITY), RMODE_RN, 0) == 0u);
+
+    // Exclusive monitor: preserved when recomp_preempt does not switch, cleared by SVC and preemption
+    kernel::Thread *cur = kernel::current_thread();
+    CHECK(cur != nullptr);
+    Ctx &ctx = cur->ctx;
+
+    ctx.excl_valid = 1;
+    ctx.excl_addr = 0x14000000u;
+    recomp_preempt(&ctx); // no higher-priority thread ready -> no switch -> reservation stays valid
+    CHECK(ctx.excl_valid == 1u);
+
+    // SVC clears exclusive monitor
+    recomp_svc(&ctx, 0x28, 0x100000); // svcGetSystemTick
+    CHECK(ctx.excl_valid == 0u);
+
+    // Preemption by a higher-priority thread clears exclusive monitor
+    ctx.excl_valid = 1;
+    ctx.excl_addr = 0x14000000u;
+    // Create higher-priority worker (priority 0x20 < main's 0x30) directly without calling SVC
+    // (which would itself clear excl_valid), then let recomp_preempt switch to it.
+    {
+        std::unique_lock lk(kernel::k().lock);
+        auto hi = kernel::create_thread(GUEST_WORKER_SVC_EXIT, 0u, 0x10004000u, 0x20, true);
+        CHECK(hi != nullptr);
+        kernel::make_ready(hi.get());
+    }
+    CHECK(recomp_load_preempt(recomp_preempt_flag) != 0u);
+    recomp_preempt(&ctx); // switches to hi, which exits, then resumes main
+    CHECK(ctx.excl_valid == 0u);
+}
+
 } // namespace
 
 int main() {
@@ -968,6 +1036,7 @@ int main() {
     test_kernel_svcs_threads_and_pause();
     test_kernel_speed_scaling();
     test_datetime_computation();
+    test_recomp_fpscr_and_exclusive_monitor();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

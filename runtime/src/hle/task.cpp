@@ -269,6 +269,7 @@ int current_index(Ctx *ctx, const char *what) {
 } // namespace
 
 extern "C" void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t table) {
+    if (ctx) ctx->excl_valid = 0;
     tasks.current = current, tasks.table = table;
     switch (kind) {
     case 1: { // Task_RunAll

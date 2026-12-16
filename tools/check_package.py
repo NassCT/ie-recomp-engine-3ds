@@ -18,14 +18,16 @@ import tarfile
 import zipfile
 from pathlib import PurePosixPath
 
-# 3DS dumps and title images, unpacked modules, saves and savestates.
+# 3DS/DS dumps and title images, unpacked modules, saves and savestates.
 FORBIDDEN_SUFFIXES = {".3ds", ".cci", ".cia", ".cxi", ".app", ".3dsx", ".cro", ".crs", ".crr",
-                      ".sav", ".state", ".savestate", ".bcfnt", ".bcstm", ".bcwav", ".sad"}
+                      ".nds", ".dsv", ".sav", ".state", ".savestate", ".bcfnt", ".bcstm", ".bcwav",
+                      ".bcsar", ".sad"}
 # What ctrx writes from a dump, and the recompiler's output for a game.
-FORBIDDEN_NAMES = {"code.bin", "exheader.bin", "shared_font.bin", "funcs.h", "lookup.c", "cro_lookup.c"}
+FORBIDDEN_NAMES = {"code.bin", "exheader.bin", "shared_font.bin", "romfs.bin", "exefs.bin",
+                   "banner.bin", "icon.bin", "funcs.h", "lookup.c", "cro_lookup.c"}
 FORBIDDEN_PARTS = {"romfs", "exefs", "extracted", "generated", "savestates", "sysdata"}
-# Built game executables/modules: ie3_eur, ie3_eur_upd, yw*, blasters*, busters2*.
-GAME_STEM_PREFIXES = ("ie3_eur", "yw1", "yw2", "yw3", "blasters", "busters2")
+# Built game executables/modules: ie3*, yw*, blasters*, busters2*.
+GAME_STEM_PREFIXES = ("ie3", "ie3_eur", "yw1", "yw2", "yw3", "blasters", "busters2")
 BINARY_SUFFIXES = {"", ".exe", ".so", ".dll", ".dylib", ".pdb"}
 # The generated C is split in chunks: recomp_0000.c, cro_<module>_0000.c, and cro_<module>.h.
 GENERATED_PREFIXES = ("recomp_", "cro_")
@@ -36,13 +38,18 @@ ALLOWED = {"runtime/src/hle/cro.cpp", "runtime/src/hle/cro.h", "tools/recomp/src
 def problems_in(names, package=True):
     """Problems in a list of paths; a package's paths start with one top folder."""
     out = []
-    names = [n for n in names if not n.endswith("/")]
+    norm = [n.replace("\\", "/") for n in names]
+    files = [n for n in norm if not n.endswith("/")]
     if package:
-        tops = {n.split("/", 1)[0] for n in names}
+        tops = {n.split("/", 1)[0] for n in files}
         if len(tops) != 1:
             out.append(f"more than one top folder: {sorted(tops)}")
-    for name in names:
+    for name in files:
+        raw_parts = name.split("/")
         p = PurePosixPath(name)
+        if package and (name.startswith("/") or ".." in raw_parts or "." in raw_parts):
+            out.append(f"unsafe archive path: {name}")
+            continue
         inner = "/".join(p.parts[1:]) if package else name
         if inner in ALLOWED:
             continue
@@ -64,7 +71,7 @@ def problems_in(names, package=True):
         if FORBIDDEN_PARTS & {f.lower() for f in folders}:
             out.append(f"game folder: {name}")
     if package:
-        stems = {PurePosixPath(n).stem for n in names}
+        stems = {PurePosixPath(n).stem for n in files}
         for needed in ("clockwork", "ctrx", "recomp"):
             if needed not in stems:
                 out.append(f"{needed} missing")

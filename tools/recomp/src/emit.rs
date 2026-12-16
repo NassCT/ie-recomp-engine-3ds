@@ -130,7 +130,7 @@ fn flag_effects(insn: &Insn) -> (u8, u8) {
         Op::Mrs { .. } => (NZCV, 0),
         Op::Msr { spsr: false, mask, .. } if mask & 8 != 0 => (0, NZCV),
         Op::Vsys {
-            to_core: true, rt: PC, ..
+            to_core: true, rt: PC, reg: 1,
         } => (0, NZCV),
         Op::Branch { link: true, .. } | Op::BranchReg { link: true, .. } => (0, NZCV),
         Op::Svc(_) => (0, NZCV),
@@ -592,25 +592,40 @@ impl<'a> Emitter<'a> {
                 writeln!(o, "uint32_t a = {}; uint32_t old = {r}(a);", rd(*rn)).unwrap();
                 writeln!(o, "{w}(a, {}); ctx->r[{rt}] = old;", rd(*rt2)).unwrap();
             }
-            // guest threads only switch at SVCs, so exclusive pairs can't be interrupted
+            // Track the local exclusive monitor so preemption, SVC, task switch, or CLREX makes
+            // a subsequent STREX fail (return 1) instead of blindly overwriting shared memory.
             Op::Ldrex { size, rt, rn } => {
                 let a = rd(*rn);
                 match size {
-                    MemSize::Dual => {
-                        writeln!(o, "uint32_t a = {a}; ctx->r[{rt}] = rd32(a); ctx->r[{}] = rd32(a + 4);", rt + 1).unwrap()
-                    }
-                    _ => writeln!(o, "ctx->r[{rt}] = {}({a});", load_fn(*size)).unwrap(),
+                    MemSize::Dual => writeln!(
+                        o,
+                        "uint32_t a = {a}; ctx->excl_valid = 1; ctx->excl_addr = a; ctx->r[{rt}] = rd32(a); ctx->r[{}] = rd32(a + 4);",
+                        rt + 1
+                    )
+                    .unwrap(),
+                    _ => writeln!(
+                        o,
+                        "uint32_t a = {a}; ctx->excl_valid = 1; ctx->excl_addr = a; ctx->r[{rt}] = {}(a);",
+                        load_fn(*size)
+                    )
+                    .unwrap(),
                 }
             }
             Op::Strex { size, rd: d, rt, rn } => {
                 let a = rd(*rn);
+                writeln!(o, "uint32_t a = {a};").unwrap();
+                writeln!(o, "if (ctx->excl_valid && ctx->excl_addr == a) {{").unwrap();
                 match size {
-                    MemSize::Dual => writeln!(o, "wr32({a}, {}); wr32({a} + 4, {});", rd(*rt), rd(rt + 1)).unwrap(),
-                    _ => writeln!(o, "{}({a}, {});", store_fn(*size), rd(*rt)).unwrap(),
+                    MemSize::Dual => writeln!(o, "    wr32(a, {}); wr32(a + 4, {});", rd(*rt), rd(rt + 1)).unwrap(),
+                    _ => writeln!(o, "    {}(a, {});", store_fn(*size), rd(*rt)).unwrap(),
                 }
-                writeln!(o, "ctx->r[{d}] = 0;").unwrap();
+                writeln!(o, "    ctx->excl_valid = 0; ctx->r[{d}] = 0;").unwrap();
+                writeln!(o, "}} else {{").unwrap();
+                writeln!(o, "    ctx->excl_valid = 0; ctx->r[{d}] = 1;").unwrap();
+                writeln!(o, "}}").unwrap();
             }
-            Op::Clrex | Op::Pld | Op::Hint(_) => {}
+            Op::Clrex => writeln!(o, "ctx->excl_valid = 0;").unwrap(),
+            Op::Pld | Op::Hint(_) => {}
             Op::Branch { target, link: true, exchange } => {
                 let ret = insn.addr + insn.size as u32;
                 let ret = if insn.thumb { ret | 1 } else { ret };
@@ -793,10 +808,12 @@ impl<'a> Emitter<'a> {
                 };
                 match (to, d) {
                     (NumType::S32, FReg::S(n)) => {
-                        writeln!(o, "ctx->s[{n}] = vfp_to_s32((double){src}, {});", *round_zero as u8).unwrap()
+                        writeln!(o, "ctx->s[{n}] = vfp_to_s32((double){src}, ctx->fpscr, {});", *round_zero as u8)
+                            .unwrap()
                     }
                     (NumType::U32, FReg::S(n)) => {
-                        writeln!(o, "ctx->s[{n}] = vfp_to_u32((double){src}, {});", *round_zero as u8).unwrap()
+                        writeln!(o, "ctx->s[{n}] = vfp_to_u32((double){src}, ctx->fpscr, {});", *round_zero as u8)
+                            .unwrap()
                     }
                     (NumType::F32, _) => writeln!(o, "{}", fset(*d, &format!("(float){src}"))).unwrap(),
                     _ => writeln!(o, "{}", fset(*d, &format!("(double){src}"))).unwrap(),
@@ -828,11 +845,14 @@ impl<'a> Emitter<'a> {
                     writeln!(o, "ctx->s[{s}] = {};", rd(*rt)).unwrap()
                 }
             }
-            Op::Vsys { to_core: true, rt: PC, .. } => writeln!(
+            Op::Vsys { to_core: true, rt: PC, reg: 1 } => writeln!(
                 o,
                 "ctx->n = ctx->fpscr >> 31; ctx->z = (ctx->fpscr >> 30) & 1; ctx->c = (ctx->fpscr >> 29) & 1; ctx->v = (ctx->fpscr >> 28) & 1;"
             )
             .unwrap(),
+            Op::Vsys { to_core: true, rt: PC, .. } => {
+                writeln!(o, "recomp_unhandled(ctx, {}, \"{}\");", addr_c(insn.addr), insn).unwrap();
+            }
             Op::Vsys { to_core: true, rt, reg } => {
                 let v = match reg {
                     1 => "ctx->fpscr",
@@ -1555,7 +1575,8 @@ fn escape_c_string(s: &str) -> String {
             b'\t' => out.push_str("\\t"),
             0x20..=0x7E => out.push(b as char),
             _ => {
-                let _ = write!(out, "\\x{b:02x}");
+                // Always use 3-digit octal so following hex digits (0-9a-fA-F) are never swallowed.
+                let _ = write!(out, "\\{b:03o}");
             }
         }
     }
@@ -1599,26 +1620,88 @@ mod tests {
     fn escapes_cro_module_names() {
         assert_eq!(escape_c_string("ina_menu"), "ina_menu");
         assert_eq!(escape_c_string("bad\"\\name\n"), "bad\\\"\\\\name\\n");
-        assert_eq!(escape_c_string("a\x00b"), "a\\x00b");
+        assert_eq!(escape_c_string("a\x00b"), "a\\000b");
+        assert_eq!(escape_c_string("x\x7f0"), "x\\1770");
     }
 
     #[test]
-    fn emits_preempt_on_backward_branch_and_safe_ldrexd() {
+    fn emits_preempt_and_exclusive_monitor_ops() {
         // 0x100000: LDREXD r0, r1, [r0] (rn == rt == 0 -> must snapshot address `a` before overwriting r0!)
         //   cond=AL, 0001_1011, rn=0, rt=0, 1111, 1001, 1111 = 0xE1B0_0F9F
-        // 0x100004: B 0x100000 (backward loop -> imm24 = -3 = 0xFFFFFD -> 0xEAFF_FFFD)
-        let analysis = make_analysis(0x100000, &[(0x100000, 0xE1B0_0F9F), (0x100004, 0xEAFF_FFFD)]);
+        // 0x100004: STREX r3, r2, [r4]: cond=AL, 0001_1000, rn=4, rd=3, 1111, 1001, rt=2 = 0xE184_3F92
+        // 0x100008: CLREX: 0xF57F_F01F
+        // 0x10000C: B 0x100000 (backward loop -> imm24 = -5 = 0xFFFFFB -> 0xEAFF_FFFB)
+        let analysis = make_analysis(
+            0x100000,
+            &[
+                (0x100000, 0xE1B0_0F9F),
+                (0x100004, 0xE184_3F92),
+                (0x100008, 0xF57F_F01F),
+                (0x10000C, 0xEAFF_FFFB),
+            ],
+        );
         let noreturn = HashSet::new();
         let variants = Variants::default();
         let emitter = Emitter::new(&analysis, &noreturn, &variants);
         let c = emitter.function(&analysis.functions[&0x100000]);
         assert!(
-            c.contains("uint32_t a = ctx->r[0]; ctx->r[0] = rd32(a); ctx->r[1] = rd32(a + 4);"),
-            "expected LDREXD to snapshot base register before overwrite:\n{c}"
+            c.contains(
+                "uint32_t a = ctx->r[0]; ctx->excl_valid = 1; ctx->excl_addr = a; ctx->r[0] = rd32(a); ctx->r[1] = rd32(a + 4);"
+            ),
+            "expected LDREXD to snapshot address and set exclusive monitor:\n{c}"
+        );
+        assert!(
+            c.contains("if (ctx->excl_valid && ctx->excl_addr == a)"),
+            "expected STREX to check exclusive monitor:\n{c}"
+        );
+        assert!(
+            c.contains("ctx->excl_valid = 0; ctx->r[3] = 1;"),
+            "expected STREX failure branch to return 1:\n{c}"
+        );
+        assert!(
+            c.contains("/* 00100008: clrex */\n    ctx->excl_valid = 0;"),
+            "expected CLREX to clear exclusive monitor:\n{c}"
         );
         assert!(
             c.contains("RECOMP_PREEMPT(ctx); goto L_00100000;"),
             "expected backward branch to emit RECOMP_PREEMPT:\n{c}"
+        );
+    }
+
+    #[test]
+    fn emits_vfp_cvt_with_fpscr_and_guards_vmrs_apsr() {
+        // 0x100000: VCVTR.S32.F32 s0, s1 (round_zero=0, Vm=0, M=1): 0xEEBD_0A60
+        // 0x100004: VCVT.U32.F64 s2, d1 (round_zero=1): 0xEEBC_1BC1
+        // 0x100008: VMRS APSR_nzcv, FPSCR (reg=1, rt=15): 0xEEF1_FA10
+        // 0x10000C: VMRS pc, FPSID (reg=0, rt=15): 0xEEF0_FA10 -> must emit recomp_unhandled
+        let analysis = make_analysis(
+            0x100000,
+            &[
+                (0x100000, 0xEEBD_0A60),
+                (0x100004, 0xEEBC_1BC1),
+                (0x100008, 0xEEF1_FA10),
+                (0x10000C, 0xEEF0_FA10),
+            ],
+        );
+        let noreturn = HashSet::new();
+        let variants = Variants::default();
+        let emitter = Emitter::new(&analysis, &noreturn, &variants);
+        let c = emitter.function(&analysis.functions[&0x100000]);
+        assert!(
+            c.contains("vfp_to_s32((double)get_f32(ctx, 1), ctx->fpscr, 0)"),
+            "expected VCVTR to pass ctx->fpscr with round_zero=0:\n{c}"
+        );
+        assert!(
+            c.contains("vfp_to_u32((double)get_f64(ctx, 1), ctx->fpscr, 1)"),
+            "expected VCVT to pass ctx->fpscr with round_zero=1:\n{c}"
+        );
+        assert!(
+            c.contains("ctx->n = ctx->fpscr >> 31;"),
+            "expected VMRS APSR_nzcv, FPSCR to copy flags:\n{c}"
+        );
+        assert!(
+            c.contains("recomp_unhandled(ctx, 0x0010000cu"),
+            "expected VMRS pc, FPSID to emit recomp_unhandled:\n{c}"
         );
     }
 

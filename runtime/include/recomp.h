@@ -34,6 +34,9 @@ typedef struct Ctx {
     uint32_t fpscr;
     /* thread-local storage pointer returned by `mrc p15, 0, rX, c13, c0, 3` */
     uint32_t tls;
+    /* exclusive monitor (LDREX/STREX/CLREX), cleared on CLREX, SVC, or context switch */
+    uint32_t excl_valid;
+    uint32_t excl_addr;
 } Ctx;
 
 typedef void (*RecompFn)(Ctx *RECOMP_RESTRICT ctx);
@@ -230,17 +233,37 @@ static inline void vfp_cmp(Ctx *ctx, double a, double b) {
     ctx->fpscr = (ctx->fpscr & 0x0FFFFFFFu) | (nzcv << 28);
 }
 
+/* Rounds according to `round_zero` (VCVT) or FPSCR[23:22] RMode (VCVTR), independent of host fenv. */
+static inline double vfp_round(double x, uint32_t fpscr, int round_zero) {
+    /* |x| >= 2^52 (including +/-Inf) already has no fractional part */
+    if (x >= 4503599627370496.0 || x <= -4503599627370496.0) return x;
+    if (round_zero) return trunc(x);
+    switch ((fpscr >> 22) & 3u) {
+    case 1: return ceil(x);
+    case 2: return floor(x);
+    case 3: return trunc(x);
+    default: {
+        double t = trunc(x);
+        double diff = fabs(x - t);
+        if (diff > 0.5) return x >= 0.0 ? t + 1.0 : t - 1.0;
+        if (diff < 0.5) return t;
+        /* Exact tie: round to nearest even integer */
+        return (((int64_t)t & 1) == 0) ? t : (x >= 0.0 ? t + 1.0 : t - 1.0);
+    }
+    }
+}
+
 /* float -> int with ARM semantics: NaN -> 0, out of range saturates */
-static inline uint32_t vfp_to_s32(double x, int round_zero) {
+static inline uint32_t vfp_to_s32(double x, uint32_t fpscr, int round_zero) {
     if (x != x) return 0;
-    x = round_zero ? trunc(x) : nearbyint(x);
+    x = vfp_round(x, fpscr, round_zero);
     if (x >= 2147483647.0) return 0x7FFFFFFFu;
     if (x <= -2147483648.0) return 0x80000000u;
     return (uint32_t)(int32_t)x;
 }
-static inline uint32_t vfp_to_u32(double x, int round_zero) {
+static inline uint32_t vfp_to_u32(double x, uint32_t fpscr, int round_zero) {
     if (x != x) return 0;
-    x = round_zero ? trunc(x) : nearbyint(x);
+    x = vfp_round(x, fpscr, round_zero);
     if (x >= 4294967295.0) return 0xFFFFFFFFu;
     if (x <= 0.0) return 0;
     return (uint32_t)x;

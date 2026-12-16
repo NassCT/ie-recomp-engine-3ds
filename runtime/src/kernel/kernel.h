@@ -342,8 +342,8 @@ Thread *current_thread();
 void make_ready(Thread *t);
 // blocks the current thread until something makes it ready again; releases and retakes the lock
 void block_current(std::unique_lock<std::mutex> &lk);
-// if a higher-priority thread is ready, let it run (end of every SVC)
-void maybe_preempt(std::unique_lock<std::mutex> &lk);
+// if a higher-priority thread is ready, let it run (end of every SVC); returns true if switched
+bool maybe_preempt(std::unique_lock<std::mutex> &lk);
 // Lets other guest threads run while the current thread does long host-side work (like a
 // real 3DS running other threads while the GPU draws). Call with the kernel lock held, then
 // unlock for the work; reacquire_cpu (lock held) waits until the thread is scheduled again.

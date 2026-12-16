@@ -86,6 +86,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
     runtime/src/frontend/pause_menu.cpp
+    runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
     runtime/src/frontend/settings.cpp
@@ -380,3 +381,19 @@ else()
     target_compile_options(test_res_auto PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_res_auto COMMAND test_res_auto)
+
+add_executable(test_proc_exec
+    runtime/tests/test_proc_exec.cpp
+    runtime/src/frontend/proc_exec.cpp
+)
+target_include_directories(test_proc_exec PRIVATE runtime/src)
+target_link_libraries(test_proc_exec PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_proc_exec PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_proc_exec PRIVATE /W4)
+else()
+    target_compile_options(test_proc_exec PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_proc_exec COMMAND test_proc_exec)

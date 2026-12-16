@@ -109,6 +109,8 @@ void wait_if_paused(std::unique_lock<std::mutex> &lk) {
 }
 
 void switch_to(Thread *next) {
+    if (k().current && k().current != next) k().current->ctx.excl_valid = 0;
+    if (next) next->ctx.excl_valid = 0;
     k().current = next;
     store_preempt(k().paused.load(std::memory_order_acquire) ? 1u : 0u); // the best ready thread runs now
     if (next) {
@@ -398,17 +400,18 @@ void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
     wait_until_current(t, lk);
 }
 
-void maybe_preempt(std::unique_lock<std::mutex> &lk) {
+bool maybe_preempt(std::unique_lock<std::mutex> &lk) {
     wait_if_paused(lk);
     Thread *cur = k().current;
     Thread *best = pick_next();
     if (!cur || !best || best->priority >= cur->priority) {
         if (!k().paused.load(std::memory_order_acquire)) store_preempt(0u);
-        return;
+        return false;
     }
     cur->state = ThreadState::Ready;
     switch_to(best);
     wait_until_current(cur, lk);
+    return true;
 }
 
 void yield(std::unique_lock<std::mutex> &lk) {
@@ -658,7 +661,7 @@ volatile uint32_t *recomp_preempt_flag =
     kernel::fixed_clock() ? &always_preempt_storage : &kernel::preempt_pending_storage;
 
 // a loop in guest code saw a higher-priority thread ready: hand it the CPU, as an SVC would
-void recomp_preempt(Ctx *) {
+void recomp_preempt(Ctx *ctx) {
     if (kernel::fixed_clock()) {
         auto &k = kernel::k();
         uint64_t now = k.virtual_ticks.fetch_add(kernel::LOOP_COST, std::memory_order_relaxed) + kernel::LOOP_COST;
@@ -667,11 +670,11 @@ void recomp_preempt(Ctx *) {
             return;
         std::unique_lock lk(k.lock);
         kernel::run_due_timers();
-        kernel::maybe_preempt(lk);
+        if (kernel::maybe_preempt(lk) && ctx) ctx->excl_valid = 0;
         return;
     }
     std::unique_lock lk(kernel::k().lock);
-    kernel::maybe_preempt(lk);
+    if (kernel::maybe_preempt(lk) && ctx) ctx->excl_valid = 0;
 }
 
 void recomp_unhandled(Ctx *ctx, uint32_t addr, const char *what) {
