@@ -8,8 +8,9 @@
 
 namespace hle {
 
-// Guest virtual address where the 3DS exposes the shared font block.
+// Guest virtual address and upper size bound for the 3DS shared font block (ends before VRAM).
 constexpr uint32_t SHARED_FONT_ADDRESS = 0x18000000;
+constexpr uint32_t SHARED_FONT_MAX_SIZE = 16u * 1024u * 1024u;
 
 // Returns true when `font` contains the 0x80-byte shared font header followed
 // by a valid BCFNT ("CFNU" or "CFNT") signature.

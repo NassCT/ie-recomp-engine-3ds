@@ -7,7 +7,9 @@
 #include "platform.h"
 #include "shared_font.h"
 
+#ifndef CLOCKWORK_NO_SDL
 #include <SDL3/SDL.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -51,6 +53,7 @@ struct Apt : Service {
         constexpr uint32_t ADDRESS = SHARED_FONT_ADDRESS;
         std::filesystem::path font_path = platform::data_dir() / "sysdata" / "shared_font.bin";
         std::error_code ec;
+#ifndef CLOCKWORK_NO_SDL
         if (!std::filesystem::is_regular_file(font_path, ec)) {
             if (const char *base = SDL_GetBasePath()) {
                 std::filesystem::path base_dir(base);
@@ -64,25 +67,31 @@ struct Apt : Service {
                 }
             }
         }
+#endif
         std::vector<uint8_t> font;
         bool using_fallback = false;
         if (std::filesystem::is_regular_file(font_path, ec)) {
-            std::ifstream in(font_path, std::ios::binary);
-            font.assign(std::istreambuf_iterator<char>(in), {});
+            const uint64_t disk_size = std::filesystem::file_size(font_path, ec);
+            if (!ec && disk_size > 0 && disk_size <= SHARED_FONT_MAX_SIZE) {
+                std::ifstream in(font_path, std::ios::binary);
+                font.assign(std::istreambuf_iterator<char>(in), {});
+            }
         }
-        if (!is_valid_shared_font(font)) {
+        bool ready = is_valid_shared_font(font) && relocate_shared_font(font, ADDRESS);
+        if (!ready) {
             font = synthesize_shared_font();
             using_fallback = true;
-            if (!is_valid_shared_font(font)) {
+            if (!is_valid_shared_font(font) || !relocate_shared_font(font, ADDRESS)) {
                 LOG("APT: could not prepare fallback shared font");
                 return false;
             }
         }
-        if (!relocate_shared_font(font, ADDRESS)) {
-            LOG("APT: could not relocate shared font");
+        const uint64_t size64 = mem::page_up(font.size());
+        if (size64 == 0 || size64 > SHARED_FONT_MAX_SIZE || size64 > mem::VRAM_BASE - ADDRESS) {
+            LOG("APT: shared font size out of bounds (%zu bytes)", font.size());
             return false;
         }
-        const uint32_t size = uint32_t(mem::page_up(font.size()));
+        const uint32_t size = uint32_t(size64);
         mem::commit(ADDRESS, size);
         kernel::k().regions[ADDRESS] = {size, 1, 6}; // R, Shared
         std::memcpy(mem::ptr(ADDRESS), font.data(), font.size());

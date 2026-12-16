@@ -109,6 +109,31 @@ static void test_rejects_malformed_headers() {
     auto truncated = make_pcm16_bcstm(32728, {1, 2, 3, 4}, {5, 6, 7, 8});
     truncated.resize(truncated.size() - 4);
     CHECK(!audio::decode_bcstm(truncated).has_value());
+
+    // Zero total samples
+    auto zero_total = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
+    put32(zero_total, 0x40 + 8 + 0x20 + 12, 0u);
+    CHECK(!audio::decode_bcstm(zero_total).has_value());
+
+    // Multi-block with block_samples == 0
+    auto zero_bs = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
+    put32(zero_bs, 0x40 + 8 + 0x20 + 16, 4u);
+    put32(zero_bs, 0x40 + 8 + 0x20 + 24, 0u);
+    CHECK(!audio::decode_bcstm(zero_bs).has_value());
+
+    // uint64 wraparound in (blocks - 1) * block_samples + last_samples
+    auto ovf_samples = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
+    put32(ovf_samples, 0x40 + 8 + 0x20 + 16, 0xFFFFFFFFu); // blocks
+    put32(ovf_samples, 0x40 + 8 + 0x20 + 24, 0xFFFFFFFFu); // block_samples
+    put32(ovf_samples, 0x40 + 8 + 0x20 + 32, 0xFFFFFFFFu); // last_samples
+    CHECK(!audio::decode_bcstm(ovf_samples).has_value());
+
+    // uint64 wraparound in b * block_size * count
+    auto ovf_stride = make_pcm16_bcstm(32728, {1, 2}, {3, 4});
+    put32(ovf_stride, 0x40 + 8 + 0x20 + 16, 0x40000001u); // blocks
+    put32(ovf_stride, 0x40 + 8 + 0x20 + 20, 0x40000000u); // block_size
+    put32(ovf_stride, 0x40 + 8 + 0x20 + 24, 1u);          // block_samples
+    CHECK(!audio::decode_bcstm(ovf_stride).has_value());
 }
 
 int main() {

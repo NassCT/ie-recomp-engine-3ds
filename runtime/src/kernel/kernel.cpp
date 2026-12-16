@@ -1,5 +1,6 @@
 #include "kernel.h"
 
+#include "frontend/frontend.h"
 #include "hle/cro.h"
 #include "hle/fs.h"
 
@@ -89,6 +90,13 @@ uint64_t raw_ns() {
     return ns.count() > 0 ? uint64_t(ns.count()) : 0;
 }
 
+uint64_t scaled_virtual_ns(uint64_t base_v, uint64_t base_r, uint64_t raw, int scale) {
+    uint64_t s = uint64_t(std::clamp(scale, 1, 10));
+    uint64_t delta = raw > base_r ? raw - base_r : 0;
+    if (delta > (UINT64_MAX - base_v) / s) return UINT64_MAX;
+    return base_v + delta * s;
+}
+
 // Releases k().lock while paused so set_paused() on the UI thread never contends with k().lock.
 void wait_if_paused(std::unique_lock<std::mutex> &lk) {
     if (!k().paused.load(std::memory_order_acquire)) return;
@@ -157,7 +165,8 @@ void timer_loop() {
             continue;
         }
         if (due > now) {
-            auto wait = std::chrono::nanoseconds(std::min<uint64_t>(ticks_to_ns(due - now), 1000000000ull));
+            uint64_t real_wait_ns = scale_wait_ns(ticks_to_ns(due - now), k().speed_scale.load(std::memory_order_acquire));
+            auto wait = std::chrono::nanoseconds(std::min<uint64_t>(real_wait_ns, 1000000000ull));
             k().timer_cv.wait_for(lk, wait);
             continue;
         }
@@ -196,17 +205,17 @@ void set_paused(bool paused) {
         bool was = k().paused.load(std::memory_order_relaxed);
         if (paused == was) return;
         k().clock_seq.fetch_add(1, std::memory_order_acq_rel); // odd: clock update in progress
+        uint64_t raw = raw_ns();
         if (paused) {
-            uint64_t raw = raw_ns();
-            uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
-            k().pause_started_ns = raw;
-            k().frozen_ns.store(raw > off ? raw - off : 0, std::memory_order_relaxed);
+            uint64_t base_v = k().base_virtual_ns.load(std::memory_order_relaxed);
+            uint64_t base_r = k().base_raw_ns.load(std::memory_order_relaxed);
+            int s = k().speed_scale.load(std::memory_order_relaxed);
+            k().base_virtual_ns.store(scaled_virtual_ns(base_v, base_r, raw, s), std::memory_order_relaxed);
+            k().base_raw_ns.store(raw, std::memory_order_relaxed);
             k().paused.store(true, std::memory_order_relaxed);
             store_preempt(1u);
         } else {
-            uint64_t raw = raw_ns();
-            if (raw > k().pause_started_ns)
-                k().paused_offset_ns.fetch_add(raw - k().pause_started_ns, std::memory_order_relaxed);
+            k().base_raw_ns.store(raw, std::memory_order_relaxed);
             k().paused.store(false, std::memory_order_relaxed);
         }
         k().clock_seq.fetch_add(1, std::memory_order_release); // even: snapshot consistent
@@ -216,6 +225,28 @@ void set_paused(bool paused) {
 }
 
 bool is_paused() { return k().paused.load(std::memory_order_acquire); }
+
+void set_speed(int scale) {
+    scale = std::clamp(scale, 1, 10);
+    {
+        std::lock_guard plk(k().pause_lock);
+        int prev = k().speed_scale.load(std::memory_order_relaxed);
+        if (scale == prev) return;
+        k().clock_seq.fetch_add(1, std::memory_order_acq_rel); // odd: clock update in progress
+        if (!k().paused.load(std::memory_order_relaxed)) {
+            uint64_t raw = raw_ns();
+            uint64_t base_v = k().base_virtual_ns.load(std::memory_order_relaxed);
+            uint64_t base_r = k().base_raw_ns.load(std::memory_order_relaxed);
+            k().base_virtual_ns.store(scaled_virtual_ns(base_v, base_r, raw, prev), std::memory_order_relaxed);
+            k().base_raw_ns.store(raw, std::memory_order_relaxed);
+        }
+        k().speed_scale.store(scale, std::memory_order_relaxed);
+        k().clock_seq.fetch_add(1, std::memory_order_release); // even: snapshot consistent
+    }
+    k().timer_cv.notify_all();
+}
+
+int speed() { return k().speed_scale.load(std::memory_order_acquire); }
 
 void run_due_timers() {
     auto &timers = k().timers;
@@ -240,15 +271,15 @@ uint64_t ticks() {
     if (fixed_clock()) return k().virtual_ticks.load(std::memory_order_acquire);
     for (;;) {
         uint64_t s1 = k().clock_seq.load(std::memory_order_acquire);
-        if (s1 & 1u) continue; // pause transition in progress
+        if (s1 & 1u) continue; // pause or speed transition in progress
         bool p = k().paused.load(std::memory_order_relaxed);
-        uint64_t ns;
-        if (p) {
-            ns = k().frozen_ns.load(std::memory_order_relaxed);
-        } else {
+        uint64_t base_v = k().base_virtual_ns.load(std::memory_order_relaxed);
+        uint64_t ns = base_v;
+        if (!p) {
             uint64_t raw = raw_ns();
-            uint64_t off = k().paused_offset_ns.load(std::memory_order_relaxed);
-            ns = raw > off ? raw - off : 0;
+            uint64_t base_r = k().base_raw_ns.load(std::memory_order_relaxed);
+            int s = k().speed_scale.load(std::memory_order_relaxed);
+            ns = scaled_virtual_ns(base_v, base_r, raw, s);
         }
         std::atomic_thread_fence(std::memory_order_acquire);
         uint64_t s2 = k().clock_seq.load(std::memory_order_relaxed);
@@ -595,6 +626,7 @@ void run(const GameImage &game) {
         LOG("main thread returned from its entry point");
     }
     hle::fs::flush_all();
+    frontend::flush_audio();
     std::fflush(nullptr);
     std::_Exit(0);
 }

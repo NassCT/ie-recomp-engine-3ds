@@ -7,7 +7,9 @@
 #include "log.h"
 #include "memory.h"
 
+#include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -32,6 +34,9 @@ struct Dsp : Service {
     std::map<std::pair<uint32_t, uint32_t>, std::shared_ptr<kernel::Event>> interrupts; // (type, channel)
     std::map<uint32_t, std::deque<uint8_t>> pipes;                                       // DSP -> app data
     bool running = false, clock_started = false;
+    bool pumping = false;
+    std::condition_variable pump_cv;
+    std::array<int16_t, audio::SAMPLES_PER_FRAME * 2> mix_out{};
 
     Dsp() : Service("dsp::DSP") {}
 
@@ -62,7 +67,23 @@ struct Dsp : Service {
     static uint64_t ns_between(uint64_t a, uint64_t b) { return b > a ? b - a : 0; }
     static uint64_t clock_ns() { return kernel::ticks_to_ns(kernel::ticks()); }
 
+    void wait_not_pumping(Request &req) {
+        if (pumping && req.lock && req.lock->owns_lock())
+            pump_cv.wait(*req.lock, [this] { return !pumping; });
+    }
+
+    template <typename Fn> static void run_unlocked(Request &req, Fn &&fn) {
+        if (req.lock && req.lock->owns_lock()) {
+            req.lock->unlock();
+            fn();
+            req.lock->lock();
+        } else {
+            fn();
+        }
+    }
+
     void pump() {
+        if (pumping) return;
         uint64_t now = clock_ns();
         uint64_t elapsed = ns_between(last_pump, now);
         last_pump = now;
@@ -72,6 +93,10 @@ struct Dsp : Service {
         }
         owed_ns = std::min(owed_ns + elapsed, MAX_OWED);
         while (owed_ns >= FRAME_NS) {
+            if (!running) {
+                owed_ns = 0;
+                break;
+            }
             if (audio::game_answered()) {
                 free_running = false;
             } else if (!free_running) {
@@ -81,10 +106,25 @@ struct Dsp : Service {
             }
             waiting = false;
             if (free_running) stats.unanswered++;
-            audio::tick();
+
+            audio::begin_frame();
+            pumping = true;
+            kernel::k().lock.unlock();
+            audio::mix_frame(mix_out.data());
+            frontend::play_audio(mix_out.data(), audio::SAMPLES_PER_FRAME);
+            kernel::k().lock.lock();
+            pumping = false;
+            pump_cv.notify_all();
+
+            if (!running) {
+                owed_ns = 0;
+                break;
+            }
+            audio::end_frame(mix_out.data());
             signal(2, PIPE_AUDIO); // "pipe" interrupt on the audio pipe each frame
             owed_ns -= FRAME_NS;
             if (++stats.frames == 2000) {
+                now = clock_ns();
                 LOG_DSP("2000 audio frames in %.2f s (9.78 s due): waited %d times for the game, played %d frames "
                         "without its answer",
                         double(ns_between(stats_start, now)) / 1e9, stats.waits, stats.unanswered);
@@ -101,10 +141,11 @@ struct Dsp : Service {
         kernel::schedule_periodic(FRAME_NS / 8, [this] { pump(); });
     }
 
-    void write_audio_pipe(uint32_t src, uint32_t size) {
+    void write_audio_pipe(Request &req, uint32_t src, uint32_t size) {
         // the first byte is a state change: 0 initialize, 1 shutdown, 2 wakeup, 3 sleep
-        uint8_t state = size ? mem::ptr(src)[0] : 0xFF;
+        uint8_t state = (size && mem::is_committed(src)) ? mem::ptr(src)[0] : 0xFF;
         if (state == 0 || state == 2) {
+            wait_not_pumping(req);
             auto &pipe = pipes[PIPE_AUDIO];
             pipe.clear();
             auto push16 = [&](uint16_t v) {
@@ -114,13 +155,15 @@ struct Dsp : Service {
             push16(15);
             for (uint16_t a : STRUCT_ADDRESSES) push16(a);
             if (state == 0) audio::reset();
+            run_unlocked(req, [] { frontend::audio_restart(); });
             running = true;
-            frontend::audio_restart();
             LOG("dsp: audio %s", state == 0 ? "initialized" : "woken up");
             signal(2, PIPE_AUDIO);
         } else if (state == 1 || state == 3) {
-            if (running) frontend::audio_fade_out();
+            wait_not_pumping(req);
+            bool was_running = running;
             running = false;
+            if (was_running) run_unlocked(req, [] { frontend::audio_fade_out(); });
         }
     }
 
@@ -145,20 +188,23 @@ struct Dsp : Service {
         case 0x0021: // ForceHeadphoneOut
             req.reply(1, 0);
             break;
-        case 0x0012: // UnloadComponent
-            if (running) frontend::audio_fade_out();
+        case 0x0012: { // UnloadComponent
+            wait_not_pumping(req);
+            bool was_running = running;
             running = false;
             owed_ns = 0;
             pipes.clear();
+            if (was_running) run_unlocked(req, [] { frontend::audio_fade_out(); });
             req.reply(1, 0);
             break;
+        }
         case 0x000C: { // ConvertProcessAddressFromDspDram(dsp address)
             auto r = req.reply(2, 0);
             r.push((req.arg(0) << 1) + DSP_RAM + 0x40000);
             break;
         }
         case 0x000D: // WriteProcessPipe(channel, size, buffer)
-            if (req.arg(0) == PIPE_AUDIO) write_audio_pipe(req.arg(3), req.arg(1));
+            if (req.arg(0) == PIPE_AUDIO) write_audio_pipe(req, req.arg(3), req.arg(1));
             req.reply(1, 0);
             break;
         case 0x000F: { // GetPipeReadableSize(channel, peer) -> readable byte count
@@ -170,13 +216,16 @@ struct Dsp : Service {
         }
         case 0x000E:   // ReadPipe(channel, peer, size)
         case 0x0010: { // ReadPipeIfPossible(channel, peer, size) -> bytes read, static buffer
-            auto &pipe = pipes[req.arg(0)];
             uint32_t want = std::min<uint32_t>(req.arg(2) & 0xFFFF, 0x100);
             uint8_t buf[0x100];
-            uint32_t n = std::min<uint32_t>(want, uint32_t(pipe.size()));
-            for (uint32_t i = 0; i < n; i++) {
-                buf[i] = pipe.front();
-                pipe.pop_front();
+            uint32_t n = 0;
+            if (auto it = pipes.find(req.arg(0)); it != pipes.end()) {
+                auto &pipe = it->second;
+                n = std::min<uint32_t>(want, uint32_t(pipe.size()));
+                for (uint32_t i = 0; i < n; i++) {
+                    buf[i] = pipe.front();
+                    pipe.pop_front();
+                }
             }
             bool if_possible = req.id() == 0x0010;
             auto r = req.reply(if_possible ? 2 : 1, 2);

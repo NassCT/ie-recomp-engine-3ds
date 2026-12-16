@@ -1,0 +1,732 @@
+// Standalone Release-active unit tests for Wave 4 3DS engine fixes:
+// - 3DS-19: APT GetSharedFont region registration and fallback on corrupt disk font
+// - 3DS-20: HID TouchLatch bypassed in interactive mode, enforced in headless/scripted mode
+// - 3DS-21 / 3DS-23 / AUD-3DS-6/7/11: DSP lock decoupling, persistent buffers, 16-bit modular
+//   wraparound, UnloadComponent, and GetPipeReadableSize (0x000F)
+// - 3DS-42 / 3DS-46: Dump IVFC shift/bounds validation, file size checks, and Level-5 ARC0 guards
+
+#include "audio/dsp_hle.h"
+#include "dump.h"
+#include "frontend/frontend.h"
+#include "hle/service.h"
+#include "hle/shared_font.h"
+#include "kernel/kernel.h"
+#include "level5.h"
+#include "log.h"
+#include "memory.h"
+#include "platform.h"
+#include "video/pica.h"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
+
+namespace hle {
+void register_apt();
+void register_hid();
+void register_dsp();
+} // namespace hle
+
+// ---- minimal runtime stubs for standalone CLOCKWORK_TESTS_ONLY linking ----
+
+namespace {
+std::map<std::string, std::shared_ptr<hle::Service>> g_services;
+std::map<kernel::Handle, std::shared_ptr<kernel::Object>> g_handles;
+kernel::Handle g_next_handle = 0x200;
+uint64_t g_test_ticks = 0;
+std::vector<std::pair<uint64_t, std::function<void()>>> g_periodic;
+
+std::filesystem::path g_test_data_dir;
+
+frontend::Input g_input{};
+int g_game_frame = 0;
+bool g_headless = false;
+bool g_scripted = false;
+
+std::vector<uint8_t> g_last_static_buf;
+int g_play_audio_calls = 0;
+bool g_play_audio_saw_unlocked_kernel = false;
+int16_t g_last_audio_samples[audio::SAMPLES_PER_FRAME * 2] = {};
+int g_audio_restart_calls = 0;
+bool g_audio_restart_saw_unlocked_kernel = false;
+int g_audio_fade_out_calls = 0;
+bool g_audio_fade_out_saw_unlocked_kernel = false;
+} // namespace
+
+namespace platform {
+std::filesystem::path data_dir() { return g_test_data_dir; }
+} // namespace platform
+
+namespace pica {
+uint8_t *phys(uint32_t paddr, uint32_t size) {
+    uint32_t v = 0;
+    if (paddr >= 0x20000000u && paddr < 0x28000000u) v = mem::LINEAR_BASE + (paddr - 0x20000000u);
+    else if (paddr >= 0x18000000u && paddr < 0x18600000u) v = mem::VRAM_BASE + (paddr - 0x18000000u);
+    else return nullptr;
+    if (!size) return mem::ptr(v);
+    uint64_t end = uint64_t(v) + uint64_t(size);
+    if (end > (uint64_t(1) << 32)) return nullptr;
+    for (uint64_t p = mem::page_down(v); p < end; p += mem::PAGE)
+        if (!mem::is_committed(uint32_t(p))) return nullptr;
+    return mem::ptr(v);
+}
+} // namespace pica
+
+namespace frontend {
+Input input() { return g_input; }
+int game_frame_count() { return g_game_frame; }
+bool is_headless() { return g_headless; }
+void set_headless(bool on) { g_headless = on; }
+bool is_scripted_input() { return g_scripted; }
+
+void play_audio(const int16_t *samples, int frames) {
+    g_play_audio_calls++;
+    std::unique_lock lk(kernel::k().lock, std::try_to_lock);
+    g_play_audio_saw_unlocked_kernel = lk.owns_lock();
+    if (samples && frames == audio::SAMPLES_PER_FRAME) {
+        std::memcpy(g_last_audio_samples, samples, sizeof g_last_audio_samples);
+    }
+}
+
+void audio_restart() {
+    g_audio_restart_calls++;
+    std::unique_lock lk(kernel::k().lock, std::try_to_lock);
+    g_audio_restart_saw_unlocked_kernel = lk.owns_lock();
+}
+
+void audio_fade_out() {
+    g_audio_fade_out_calls++;
+    std::unique_lock lk(kernel::k().lock, std::try_to_lock);
+    g_audio_fade_out_saw_unlocked_kernel = lk.owns_lock();
+}
+} // namespace frontend
+
+namespace kernel {
+Kernel &k() {
+    static Kernel inst;
+    return inst;
+}
+uint64_t ticks() { return g_test_ticks; }
+void Event::signal() { signaled = true; }
+void Mutex::acquire(Thread *t) {
+    owner = t;
+    lock_count++;
+}
+Handle add_handle(std::shared_ptr<Object> obj) {
+    Handle h = g_next_handle++;
+    g_handles[h] = std::move(obj);
+    return h;
+}
+std::shared_ptr<Object> get_handle(Handle h) {
+    auto it = g_handles.find(h);
+    return it == g_handles.end() ? nullptr : it->second;
+}
+void schedule_periodic(uint64_t ns, std::function<void()> fn) { g_periodic.emplace_back(ns, std::move(fn)); }
+} // namespace kernel
+
+namespace hle {
+void register_service(std::initializer_list<const char *> names, std::shared_ptr<Service> service) {
+    for (const char *n : names) g_services[n] = service;
+}
+std::shared_ptr<Service> get_service(const std::string &name) {
+    auto it = g_services.find(name);
+    return it == g_services.end() ? nullptr : it->second;
+}
+void Request::push_static_buffer(Response &r, uint32_t id, const void *data, uint32_t size) {
+    if (data && size)
+        g_last_static_buf.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
+    else
+        g_last_static_buf.clear();
+    r.push((size << 14) | ((id & 0xF) << 10) | 2u);
+    r.push(0);
+}
+uint32_t Request::static_buffer_size(uint32_t) const { return 0x100; }
+[[noreturn]] void unimplemented(const Service &s, const Request &req) {
+    std::fprintf(stderr, "unexpected unimplemented IPC %s %#x\n", s.name.c_str(), req.id());
+    std::abort();
+}
+} // namespace hle
+
+namespace {
+
+uint32_t run_ipc(hle::Service &svc, const std::vector<uint32_t> &words, uint32_t *out_words = nullptr,
+                 std::unique_lock<std::mutex> *lk = nullptr) {
+    uint32_t cmd_buf[64]{};
+    for (size_t i = 0; i < words.size() && i < 64; i++) cmd_buf[i] = words[i];
+    hle::Request req{};
+    req.cmd = cmd_buf;
+    req.lock = lk;
+    std::memcpy(req.in, cmd_buf, sizeof cmd_buf);
+    svc.handle(req);
+    if (out_words) std::memcpy(out_words, cmd_buf, sizeof cmd_buf);
+    return cmd_buf[1];
+}
+
+void put16_mem(uint32_t addr, uint16_t v) { std::memcpy(mem::ptr(addr), &v, 2); }
+void put32_mem(uint32_t addr, uint32_t v) { std::memcpy(mem::ptr(addr), &v, 4); }
+void put32dsp_mem(uint32_t addr, uint32_t v) {
+    put16_mem(addr, uint16_t(v >> 16));
+    put16_mem(addr + 2, uint16_t(v & 0xFFFFu));
+}
+void putf32_mem(uint32_t addr, float v) { std::memcpy(mem::ptr(addr), &v, 4); }
+uint16_t get16_mem(uint32_t addr) {
+    uint16_t v = 0;
+    std::memcpy(&v, mem::ptr(addr), 2);
+    return v;
+}
+
+// ---- 3DS-19: APT shared font region registration & corrupt-file fallback ----
+
+void test_apt_shared_font_region() {
+    namespace stdfs = std::filesystem;
+    g_test_data_dir = stdfs::temp_directory_path() / "ie3_test_wave4_apt";
+    std::error_code ec;
+    stdfs::remove_all(g_test_data_dir, ec);
+    stdfs::create_directories(g_test_data_dir / "sysdata", ec);
+    CHECK(!ec);
+
+    // Put a corrupted shared_font.bin (valid CFNU magic but truncated) to verify clean fallback.
+    {
+        std::ofstream bad(g_test_data_dir / "sysdata" / "shared_font.bin", std::ios::binary);
+        std::vector<uint8_t> junk(0x90, 0);
+        std::memcpy(&junk[0x80], "CFNU", 4);
+        bad.write(reinterpret_cast<const char *>(junk.data()), std::streamsize(junk.size()));
+    }
+
+    hle::register_apt();
+    auto apt = hle::get_service("APT:U");
+    CHECK(apt != nullptr);
+
+    uint32_t out[64]{};
+    uint32_t res = run_ipc(*apt, {(0x0044u << 16)}, out); // GetSharedFont
+    CHECK(res == kernel::RESULT_OK);
+    CHECK(out[2] == hle::SHARED_FONT_ADDRESS);
+    auto shm = kernel::get<kernel::SharedMemory>(out[4]);
+    CHECK(shm != nullptr);
+    CHECK(shm->mapped && shm->address == hle::SHARED_FONT_ADDRESS && shm->size >= 0x20000u);
+
+    // Verify k().regions has the shared font region registered (R, Shared)
+    auto it = kernel::k().regions.find(hle::SHARED_FONT_ADDRESS);
+    CHECK(it != kernel::k().regions.end());
+    CHECK(it->second.size == shm->size);
+    CHECK(it->second.perm == 1u);
+    CHECK(it->second.state == 6u);
+
+    // Verify committed guest memory contains status=2 and CFNU header
+    CHECK(mem::is_committed(hle::SHARED_FONT_ADDRESS));
+    CHECK(mem::read32(hle::SHARED_FONT_ADDRESS) == 2u);
+    CHECK(std::memcmp(mem::ptr(hle::SHARED_FONT_ADDRESS + 0x80u), "CFNU", 4) == 0);
+
+    stdfs::remove_all(g_test_data_dir, ec);
+}
+
+// ---- 3DS-20: HID TouchLatch interactive vs headless/scripted ----
+
+void test_hid_interactive_vs_headless() {
+    g_periodic.clear();
+    hle::register_hid();
+    auto hid = hle::get_service("hid:USER");
+    CHECK(hid != nullptr);
+
+    uint32_t out[64]{};
+    CHECK(run_ipc(*hid, {(0x000Au << 16)}, out) == kernel::RESULT_OK); // GetIPCHandles
+    // out[2] = handle descriptor, out[3] = shared memory handle
+    auto shm = kernel::get<kernel::SharedMemory>(out[3]);
+    CHECK(shm != nullptr);
+    constexpr uint32_t HID_ADDR = 0x10020000u;
+    mem::commit(HID_ADDR, mem::PAGE);
+    shm->address = HID_ADDR;
+    shm->mapped = true;
+
+    CHECK(g_periodic.size() == 1);
+    auto hid_tick = g_periodic[0].second;
+
+    auto latest_touch = [&](uint16_t &x, uint16_t &y) -> bool {
+        constexpr uint32_t TOUCH = 0x0A8u;
+        uint32_t idx = mem::read32(HID_ADDR + TOUCH + 0x10u);
+        uint32_t entry = HID_ADDR + TOUCH + 0x20u + idx * 8u;
+        uint32_t xy = mem::read32(entry);
+        x = uint16_t(xy & 0xFFFFu);
+        y = uint16_t(xy >> 16);
+        return mem::read32(entry + 4u) != 0;
+    };
+
+    // 1. Interactive mode (neither headless nor scripted): zero artificial latch latency!
+    g_headless = false;
+    g_scripted = false;
+    g_game_frame = 10;
+    g_test_ticks = kernel::ns_to_ticks(1'000'000'000ull);
+    g_input = {};
+    g_input.touching = true;
+    g_input.touch_x = 123;
+    g_input.touch_y = 77;
+    hid_tick();
+    uint16_t tx = 0, ty = 0;
+    CHECK(latest_touch(tx, ty) && tx == 123 && ty == 77);
+
+    // Immediate lift on the VERY SAME game frame must pass through with 0-frame delay!
+    g_input.touching = false;
+    hid_tick();
+    CHECK(!latest_touch(tx, ty));
+
+    // Immediate tap on next update also passes through immediately!
+    g_input.touching = true;
+    g_input.touch_x = 200;
+    g_input.touch_y = 150;
+    hid_tick();
+    CHECK(latest_touch(tx, ty) && tx == 200 && ty == 150);
+    g_input.touching = false;
+    hid_tick();
+    CHECK(!latest_touch(tx, ty));
+
+    // 2. Headless mode: TouchLatch MUST hold press for 3 game frames and release for 2 game frames!
+    g_headless = true;
+    g_scripted = false;
+    g_game_frame = 20;
+    g_test_ticks = kernel::ns_to_ticks(2'000'000'000ull);
+    g_input.touching = true;
+    g_input.touch_x = 100;
+    g_input.touch_y = 180;
+    hid_tick();
+    CHECK(latest_touch(tx, ty) && tx == 100 && ty == 180);
+
+    // Drop touch 1 frame later -> still latched as touching!
+    g_input.touching = false;
+    g_game_frame = 21;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(latest_touch(tx, ty) && tx == 100 && ty == 180);
+
+    // 2 frames later -> still latched (< PRESS_FRAMES=3)
+    g_game_frame = 22;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(latest_touch(tx, ty) && tx == 100 && ty == 180);
+
+    // 3 frames later -> released!
+    g_game_frame = 23;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(!latest_touch(tx, ty));
+
+    // Re-press 1 frame later (< RELEASE_FRAMES=2) -> stays released!
+    g_input.touching = true;
+    g_input.touch_x = 55;
+    g_input.touch_y = 66;
+    g_game_frame = 24;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(!latest_touch(tx, ty));
+
+    // 2 frames after release -> press takes effect!
+    g_game_frame = 25;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(latest_touch(tx, ty) && tx == 55 && ty == 66);
+
+    // 3. Scripted input (non-headless): TouchLatch MUST also stay active!
+    g_headless = false;
+    g_scripted = true;
+    g_input.touching = false;
+    g_game_frame = 26;
+    g_test_ticks += kernel::ns_to_ticks(16'666'667ull);
+    hid_tick();
+    CHECK(latest_touch(tx, ty)); // still latched (< 3 frames since press at frame 25)
+
+    g_headless = false;
+    g_scripted = false;
+}
+
+// ---- 3DS-21 / 3DS-23 / AUD-3DS-6/7/11: DSP IPC, wraparound, and lock decoupling ----
+
+void test_dsp_ipc_wraparound_and_lock_decoupling() {
+    // 1. Modular 16-bit wraparound helpers
+    CHECK(audio::seq16_less(0xFFFEu, 0xFFFFu));
+    CHECK(audio::seq16_less(0xFFFFu, 0x0000u));
+    CHECK(audio::seq16_less(0xFFFFu, 0x0001u));
+    CHECK(!audio::seq16_less(0x0000u, 0xFFFFu));
+    CHECK(audio::seq16_ge(0x0000u, 0xFFFFu));
+    CHECK(!audio::seq16_ge(0xFFFFu, 0x0000u));
+    CHECK(audio::seq16_ge(0x1234u, 0x1234u));
+
+    g_periodic.clear();
+    g_play_audio_calls = 0;
+    g_play_audio_saw_unlocked_kernel = false;
+    g_audio_restart_calls = 0;
+    g_audio_restart_saw_unlocked_kernel = false;
+    g_audio_fade_out_calls = 0;
+    g_audio_fade_out_saw_unlocked_kernel = false;
+
+    hle::register_dsp();
+    auto dsp = hle::get_service("dsp::DSP");
+    CHECK(dsp != nullptr);
+
+    // Register interrupt event (0x0015) so start_clock() registers the periodic pump callback.
+    auto irq_ev = std::make_shared<kernel::Event>(kernel::ResetType::OneShot, "DSP pipe");
+    kernel::Handle irq_h = kernel::add_handle(irq_ev);
+    g_test_ticks = kernel::ns_to_ticks(1'000'000'000ull);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x0015u << 16) | (2u << 6) | 2u, 2u, 2u, 0u, irq_h}, nullptr, &lk) == kernel::RESULT_OK);
+    }
+    CHECK(g_periodic.size() == 1);
+    auto dsp_pump = g_periodic[0].second;
+
+    // Empty pipe readable size -> 0
+    uint32_t out[64]{};
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x000Fu << 16) | (2u << 6), 2u, 0u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 0u);
+    }
+
+    // WriteProcessPipe(channel=2, state=0 init) -> populates 32 bytes & calls audio_restart() unlocked
+    constexpr uint32_t SCRATCH = 0x10030000u;
+    mem::commit(SCRATCH, mem::PAGE);
+    mem::ptr(SCRATCH)[0] = 0; // state = initialize
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x000Du << 16) | (2u << 6) | 2u, 2u, 1u, 0u, SCRATCH}, out, &lk) == kernel::RESULT_OK);
+    }
+    CHECK(g_audio_restart_calls == 1);
+    CHECK(g_audio_restart_saw_unlocked_kernel);
+
+    // GetPipeReadableSize (0x000F) -> 32 bytes on PIPE_AUDIO (2), 0 on unknown channel (9)
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x000Fu << 16) | (2u << 6), 2u, 0u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 32u);
+        CHECK(run_ipc(*dsp, {(0x000Fu << 16) | (2u << 6), 9u, 0u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 0u);
+
+        // ReadPipeIfPossible (0x0010) reads 12 bytes -> 20 bytes remain
+        CHECK(run_ipc(*dsp, {(0x0010u << 16) | (3u << 6), 2u, 0u, 12u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 12u);
+        CHECK(g_last_static_buf.size() == 12u);
+        CHECK(run_ipc(*dsp, {(0x000Fu << 16) | (2u << 6), 2u, 0u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 20u);
+    }
+
+    // Prepare a real stereo PCM16 sample buffer in guest linear memory (paddr 0x20000000 -> LINEAR_BASE)
+    mem::commit(mem::LINEAR_BASE, 4 * mem::PAGE);
+    int16_t *pcm_buf = reinterpret_cast<int16_t *>(mem::ptr(mem::LINEAR_BASE));
+    for (int i = 0; i < 640; i++) {
+        pcm_buf[i * 2] = 1000;
+        pcm_buf[i * 2 + 1] = -1000;
+    }
+
+    constexpr uint32_t REGION0 = 0x1FF50000u, REGION1 = 0x1FF70000u;
+    constexpr uint32_t FRAME_COUNTER = 0x7FFEu;
+    constexpr uint32_t SOURCE_CONFIG = 0x3D24u;
+    constexpr uint32_t SOURCE_STATUS = 0x0D00u;
+    constexpr uint32_t DSP_CONFIG = 0x2860u;
+
+    // Test 16-bit wraparound: start at REGION0=0xFFFF (consumed), REGION1=0xFFFE, then advance REGION1 to 0x0000
+    put16_mem(REGION0 + FRAME_COUNTER, 0xFFFFu);
+    put16_mem(REGION1 + FRAME_COUNTER, 0xFFFEu);
+    audio::reset();
+    CHECK(!audio::game_answered());
+    put16_mem(REGION1 + FRAME_COUNTER, 0x0000u);
+    CHECK(audio::game_answered());
+
+    // Configure voice 0 on REGION1: enabled, rate=1.0, gain0=(1,1,0,0), PCM16 stereo looping embedded buffer
+    uint32_t c0 = REGION1 + SOURCE_CONFIG;
+    put32_mem(c0 + 0, (1u << 29) | (1u << 16) | (1u << 18) | (1u << 25) | (1u << 30)); // RESET|ENABLE|RATE|GAIN0|EMBEDDED
+    putf32_mem(c0 + 4, 1.0f);
+    putf32_mem(c0 + 8, 1.0f);
+    putf32_mem(c0 + 52, 1.0f);
+    mem::ptr(c0 + 160)[0] = 1; // enable
+    put32dsp_mem(c0 + 172, 0x20000000u); // addr
+    put32dsp_mem(c0 + 176, 640u);        // length
+    put16_mem(c0 + 180, (1u << 2) | 2u); // PCM16 (1<<2) | stereo (2)
+    put16_mem(c0 + 188, 2u);             // flags2: looping
+    put16_mem(c0 + 190, 0xFFFEu);        // buffer_id = 0xFFFE
+
+    // Mixer master volume = 1.0, stereo output
+    put32_mem(REGION1 + DSP_CONFIG, (1u << 16) | (1u << 26));
+    putf32_mem(REGION1 + DSP_CONFIG + 4, 1.0f);
+    put16_mem(REGION1 + DSP_CONFIG + 22, 1u);
+
+    // Advance kernel clock by 1 audio frame (~5 ms) and pump under k().lock:
+    // First frame dequeues buffer; second frame resamples & plays samples.
+    constexpr uint64_t ONE_FRAME_NS = 5'000'000ull;
+    for (int f = 0; f < 3; f++) {
+        if (f == 1) put16_mem(REGION0 + FRAME_COUNTER, 0x0001u); // wraps cleanly to REGION0 (1 > 0)
+        if (f == 2) put16_mem(REGION1 + FRAME_COUNTER, 0x0002u); // back to REGION1 (2 > 1)
+        g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS);
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+        CHECK(lk.owns_lock());
+    }
+    CHECK(g_play_audio_calls == 3);
+    CHECK(g_play_audio_saw_unlocked_kernel); // k().lock MUST be released during play_audio!
+    // Verify mixed stereo PCM output reached frontend
+    CHECK(g_last_audio_samples[0] == 1000 && g_last_audio_samples[1] == -1000);
+
+    // Test queued buffer ID 16-bit wraparound: enqueue 0x0000 and 0xFFFF in one frame -> 0xFFFF dequeues first!
+    uint32_t c1 = REGION0 + SOURCE_CONFIG + 192u; // voice 1
+    put16_mem(REGION0 + FRAME_COUNTER, 0x0003u);
+    put32_mem(c1 + 0, (1u << 29) | (1u << 16) | (1u << 18) | (1u << 19) | (1u << 0) | (1u << 1));
+    putf32_mem(c1 + 52, 1.0f);
+    mem::ptr(c1 + 160)[0] = 1;
+    put16_mem(c1 + 180, (1u << 2) | 1u); // PCM16 mono
+    put16_mem(c1 + 74, 0x3u);            // 2 queued buffers dirty
+    // Slot 0: id = 0x0000 (comes AFTER 0xFFFF!)
+    uint32_t b0 = c1 + 76u;
+    put32dsp_mem(b0 + 0, 0x20000000u);
+    put32dsp_mem(b0 + 4, 80u);
+    put16_mem(b0 + 16, 0x0000u);
+    // Slot 1: id = 0xFFFF (must dequeue FIRST despite numerically > 0x0000!)
+    uint32_t b1 = c1 + 76u + 20u;
+    put32dsp_mem(b1 + 0, 0x20000000u);
+    put32dsp_mem(b1 + 4, 80u);
+    put16_mem(b1 + 16, 0xFFFFu);
+
+    g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    // REGION1 received voice 1 status (cur_id at offset +8)
+    CHECK(get16_mem(REGION1 + SOURCE_STATUS + 12u + 8u) == 0xFFFFu);
+
+    // UnloadComponent (0x0012): sets running = false, clears pipes, calls audio_fade_out() unlocked!
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x0012u << 16)}, out, &lk) == kernel::RESULT_OK);
+    }
+    CHECK(g_audio_fade_out_calls == 1);
+    CHECK(g_audio_fade_out_saw_unlocked_kernel);
+
+    // Pipes cleared and further pump() ticks must NOT invoke play_audio!
+    {
+        std::unique_lock lk(kernel::k().lock);
+        CHECK(run_ipc(*dsp, {(0x000Fu << 16) | (2u << 6), 2u, 0u}, out, &lk) == kernel::RESULT_OK);
+        CHECK(out[2] == 0u);
+        int before = g_play_audio_calls;
+        g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS * 4);
+        dsp_pump();
+        CHECK(g_play_audio_calls == before);
+    }
+}
+
+// ---- 3DS-42 / 3DS-46: Dump IVFC bounds, synthetic Dump reads, and Level-5 ARC0 guards ----
+
+void test_dump_and_level5_hardening() {
+    // 1. parse_ivfc_level3 edge cases
+    uint8_t ivfc[0x60]{};
+    uint64_t off = 0, sz = 0;
+    CHECK(!parse_ivfc_level3(ivfc, 0x2000, off, sz)); // bad magic
+
+    std::memcpy(ivfc, "IVFC", 4);
+    uint32_t master = 0x20u, shift = 12u; // block = 0x1000
+    uint64_t declared = 0x1500u;
+    std::memcpy(ivfc + 0x08, &master, 4);
+    std::memcpy(ivfc + 0x44, &declared, 8);
+    std::memcpy(ivfc + 0x4C, &shift, 4);
+    CHECK(!parse_ivfc_level3(ivfc, 0x40, off, sz));   // romfs_total < 0x60
+    CHECK(!parse_ivfc_level3(ivfc, 0x800, off, sz));  // romfs_total < level3 (0x1000)
+    CHECK(parse_ivfc_level3(ivfc, 0x2000, off, sz));  // valid, clamped to 0x1000
+    CHECK(off == 0x1000u && sz == 0x1000u);
+    CHECK(parse_ivfc_level3(ivfc, 0x4000, off, sz));  // valid, declared fits
+    CHECK(off == 0x1000u && sz == 0x1500u);
+
+    // Reject shifts >= 32 (including >= 64 UB shifts)
+    for (uint32_t bad_shift : {32u, 63u, 64u, 255u}) {
+        std::memcpy(ivfc + 0x4C, &bad_shift, 4);
+        CHECK(!parse_ivfc_level3(ivfc, 0x100000, off, sz));
+    }
+
+    // 2. Build a synthetic decrypted .cxi dump and exercise Dump + peek_program_id + clear-before-seek
+    namespace stdfs = std::filesystem;
+    const stdfs::path tmp_dir = stdfs::temp_directory_path() / "ie3_test_wave4_dump";
+    std::error_code ec;
+    stdfs::remove_all(tmp_dir, ec);
+    stdfs::create_directories(tmp_dir, ec);
+    CHECK(!ec);
+    const stdfs::path cxi_path = tmp_dir / "synthetic.cxi";
+
+    auto push_u32 = [](std::vector<uint8_t> &v, uint32_t x) {
+        size_t at = v.size();
+        v.resize(at + 4);
+        std::memcpy(&v[at], &x, 4);
+    };
+    auto push_u64 = [](std::vector<uint8_t> &v, uint64_t x) {
+        size_t at = v.size();
+        v.resize(at + 8);
+        std::memcpy(&v[at], &x, 8);
+    };
+
+    // Minimal RomFS level 3 with root dir + 1 file "hello.txt" ("WORLD!")
+    constexpr uint32_t NONE = 0xFFFFFFFFu;
+    std::vector<uint8_t> dm, fm;
+    // file entry at 0
+    push_u32(fm, 0);    // parent
+    push_u32(fm, NONE); // sibling
+    push_u64(fm, 0);    // data off
+    push_u64(fm, 6);    // size
+    push_u32(fm, NONE); // hash
+    const char *fname = "hello.txt";
+    push_u32(fm, uint32_t(std::strlen(fname) * 2));
+    for (const char *p = fname; *p; p++) {
+        fm.push_back(uint8_t(*p));
+        fm.push_back(0);
+    }
+    while (fm.size() % 4) fm.push_back(0);
+    // root dir entry at 0
+    push_u32(dm, 0);
+    push_u32(dm, NONE);
+    push_u32(dm, NONE);
+    push_u32(dm, 0); // first file = 0
+    push_u32(dm, NONE);
+    push_u32(dm, 0);
+
+    const uint32_t l3_off = 0x1000u;
+    const uint32_t dir_off = 0x40u;
+    const uint32_t file_off = (dir_off + uint32_t(dm.size()) + 3u) & ~3u;
+    const uint32_t data_off = (file_off + uint32_t(fm.size()) + 15u) & ~15u;
+    const char payload[] = "WORLD!";
+    std::vector<uint8_t> romfs((l3_off + data_off + 6u + 0x1FFu) & ~0x1FFu, 0);
+    std::memcpy(&romfs[0], "IVFC", 4);
+    uint32_t mh = 0x20u, bs = 12u;
+    uint64_t l3_sz = romfs.size() - l3_off;
+    std::memcpy(&romfs[0x08], &mh, 4);
+    std::memcpy(&romfs[0x44], &l3_sz, 8);
+    std::memcpy(&romfs[0x4C], &bs, 4);
+    auto put32_v = [](std::vector<uint8_t> &b, size_t at, uint32_t v) { std::memcpy(&b[at], &v, 4); };
+    put32_v(romfs, l3_off + 0x0C, dir_off);
+    put32_v(romfs, l3_off + 0x10, uint32_t(dm.size()));
+    put32_v(romfs, l3_off + 0x1C, file_off);
+    put32_v(romfs, l3_off + 0x20, uint32_t(fm.size()));
+    put32_v(romfs, l3_off + 0x24, data_off);
+    std::memcpy(&romfs[l3_off + dir_off], dm.data(), dm.size());
+    std::memcpy(&romfs[l3_off + file_off], fm.data(), fm.size());
+    std::memcpy(&romfs[l3_off + data_off], payload, 6);
+
+    const size_t exefs_off = 0x600u, exefs_size = 0x400u, romfs_off = exefs_off + exefs_size;
+    std::vector<uint8_t> cxi(romfs_off + romfs.size(), 0);
+    std::memcpy(&cxi[0x100], "NCCH", 4);
+    const uint64_t prog_id = 0x00040000000F4800ull;
+    std::memcpy(&cxi[0x118], &prog_id, 8);
+    cxi[0x18D] = 0x2; // Executable
+    cxi[0x18F] = 0x4; // NoCrypto
+    put32_v(cxi, 0x1A0, uint32_t(exefs_off / 0x200));
+    put32_v(cxi, 0x1A4, uint32_t(exefs_size / 0x200));
+    put32_v(cxi, 0x1B0, uint32_t(romfs_off / 0x200));
+    put32_v(cxi, 0x1B4, uint32_t(romfs.size() / 0x200));
+    // ExHeader at 0x200: uncompressed .code (bit 0 = 0)
+    cxi[0x20D] = 0;
+    // ExeFS .code entry (8 bytes)
+    std::memcpy(&cxi[exefs_off], ".code", 5);
+    put32_v(cxi, exefs_off + 8, 0u);
+    put32_v(cxi, exefs_off + 12, 8u);
+    std::memcpy(&cxi[exefs_off + 0x200], "TESTCODE", 8);
+    std::memcpy(&cxi[romfs_off], romfs.data(), romfs.size());
+
+    {
+        std::ofstream out_f(cxi_path, std::ios::binary);
+        out_f.write(reinterpret_cast<const char *>(cxi.data()), std::streamsize(cxi.size()));
+    }
+
+    auto peeked = peek_program_id(cxi_path);
+    CHECK(peeked.has_value() && *peeked == prog_id);
+
+    Dump d(cxi_path);
+    CHECK(d.program_id() == prog_id);
+    CHECK(d.code().size() == 8u && std::memcmp(d.code().data(), "TESTCODE", 8) == 0);
+    auto rf = d.romfs_file("hello.txt");
+    CHECK(rf.has_value() && rf->size == 6u);
+    char got[7]{};
+    CHECK(d.read_romfs(rf->offset, got, 6) == 6u);
+    CHECK(std::strcmp(got, "WORLD!") == 0);
+    // Read clamped at EOF followed by another read exercises file_.clear() before seek
+    char tail[16]{};
+    CHECK(d.read_romfs(d.romfs_size() - 2, tail, sizeof tail) == 2u);
+    std::memset(got, 0, sizeof got);
+    CHECK(d.read_romfs(rf->offset, got, 6) == 6u);
+    CHECK(std::strcmp(got, "WORLD!") == 0);
+
+    stdfs::remove_all(tmp_dir, ec);
+
+    // 3. Level-5 decompression and ARC0 overflow/allocation guards (3DS-46)
+    // Reject decompressed size > 64 MiB
+    std::vector<uint8_t> huge_l5(8, 0);
+    uint32_t huge_hdr = ((65u * 1024u * 1024u) << 3) | 1u; // LZ10, 65 MiB
+    std::memcpy(huge_l5.data(), &huge_hdr, 4);
+    CHECK(!level5::decompress(huge_l5.data(), huge_l5.size()).has_value());
+
+    // Reject tiny crafted LZ10 claiming 64 MiB without OOM
+    uint32_t max_hdr = ((64u * 1024u * 1024u) << 3) | 1u;
+    std::memcpy(huge_l5.data(), &max_hdr, 4);
+    CHECK(!level5::decompress(huge_l5.data(), huge_l5.size()).has_value());
+
+    // Valid method 0 decompression
+    std::vector<uint8_t> raw_l5(8, 0);
+    uint32_t ok_hdr = (4u << 3) | 0u;
+    std::memcpy(raw_l5.data(), &ok_hdr, 4);
+    std::memcpy(raw_l5.data() + 4, "ABCD", 4);
+    auto dec = level5::decompress(raw_l5.data(), raw_l5.size());
+    CHECK(dec.has_value() && dec->size() == 4u && std::memcmp(dec->data(), "ABCD", 4) == 0);
+
+    // ARC0 with dirs_off < header size (0x48) rejected
+    std::vector<uint8_t> bad_arc(0x100, 0);
+    std::memcpy(bad_arc.data(), "ARC0", 4);
+    put32_v(bad_arc, 0x04, 0x20u); // dirs_off < 0x48
+    put32_v(bad_arc, 0x08, 0x30u);
+    put32_v(bad_arc, 0x0C, 0x30u);
+    put32_v(bad_arc, 0x10, 0x40u);
+    put32_v(bad_arc, 0x14, 0x50u);
+    auto arc_reader = [&](uint64_t at, void *dst, size_t n) {
+        if (at > bad_arc.size() || n > bad_arc.size() - at) return false;
+        std::memcpy(dst, bad_arc.data() + at, n);
+        return true;
+    };
+    CHECK(!level5::read_arc0(arc_reader, bad_arc.size()).has_value());
+
+    // ARC0 with huge table size (> 64 MiB) rejected without allocation
+    std::vector<uint8_t> huge_arc(0x80, 0);
+    std::memcpy(huge_arc.data(), "ARC0", 4);
+    put32_v(huge_arc, 0x04, 0x48u);
+    put32_v(huge_arc, 0x08, 0x50u);
+    put32_v(huge_arc, 0x0C, 0x50u);
+    put32_v(huge_arc, 0x10, 0x58u);
+    put32_v(huge_arc, 0x14, 0x10000000u); // 256 MiB name table!
+    auto huge_reader = [&](uint64_t at, void *dst, size_t n) {
+        if (at + n <= huge_arc.size()) {
+            std::memcpy(dst, huge_arc.data() + at, n);
+            return true;
+        }
+        return false;
+    };
+    CHECK(!level5::read_arc0(huge_reader, 0x20000000ull).has_value());
+}
+
+} // namespace
+
+int main() {
+    mem::init();
+    test_apt_shared_font_region();
+    test_hid_interactive_vs_headless();
+    test_dsp_ipc_wraparound_and_lock_decoupling();
+    test_dump_and_level5_hardening();
+    std::printf("test_wave4_hle: ok\n");
+    return 0;
+}

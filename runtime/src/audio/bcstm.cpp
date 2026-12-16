@@ -73,15 +73,20 @@ std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
     uint32_t last_samples = r.get<uint32_t>(stream + 32), last_padded = r.get<uint32_t>(stream + 36);
     uint32_t sample_rel = r.get<uint32_t>(stream + 0x34);
     (void)last_size;
-    if (!r.ok || !count || count > 16 || !rate || !blocks || codec > DSP_ADPCM) return std::nullopt;
-    if (blocks > 1 && block_size == 0) return std::nullopt;
+    if (!r.ok || !count || count > 16 || !rate || !blocks || !total || codec > DSP_ADPCM) return std::nullopt;
+    if (blocks > 1 && (block_size == 0 || block_samples == 0)) return std::nullopt;
     uint64_t data_start = uint64_t(data) + 8 + uint64_t(sample_rel);
     if (data_start > file.size()) return std::nullopt;
 
-    // Guard total sample count against crafted headers trying to trigger OOM
+    // Guard total sample count and block stride against uint64 overflow / OOM crafted headers
     constexpr uint64_t MAX_SAMPLES = 64ull * 1024u * 1024u;
+    if (total > MAX_SAMPLES || last_samples > MAX_SAMPLES) return std::nullopt;
+    if (blocks > 1 && block_samples > (MAX_SAMPLES - last_samples) / uint64_t(blocks - 1)) return std::nullopt;
     uint64_t decoded_samples = uint64_t(blocks - 1) * uint64_t(block_samples) + uint64_t(last_samples);
-    if (decoded_samples == 0 || decoded_samples > MAX_SAMPLES || total > MAX_SAMPLES) return std::nullopt;
+    if (decoded_samples == 0 || decoded_samples > MAX_SAMPLES) return std::nullopt;
+    const uint64_t data_avail = uint64_t(file.size()) - data_start;
+    const uint64_t block_stride = uint64_t(block_size) * uint64_t(count);
+    if (blocks > 1 && uint64_t(blocks - 1) > data_avail / block_stride) return std::nullopt;
 
     std::vector<Channel> ch(count);
     if (codec == DSP_ADPCM) {
@@ -108,9 +113,9 @@ std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
         uint64_t need = codec == DSP_ADPCM ? (uint64_t(samples) + 13) / 14 * 8
                       : uint64_t(samples) * (codec == PCM16 ? 2 : 1);
         for (uint32_t c = 0; c < count; c++) {
-            uint64_t block_off = uint64_t(b) * uint64_t(block_size) * uint64_t(count);
+            uint64_t block_off = uint64_t(b) * block_stride;
             uint64_t chan_off = uint64_t(c) * uint64_t(stride);
-            if (block_off > file.size() - data_start || chan_off > file.size() - data_start - block_off)
+            if (block_off > data_avail || chan_off > data_avail - block_off)
                 return std::nullopt;
             uint64_t at = data_start + block_off + chan_off;
             if (need > file.size() - at) return std::nullopt;
@@ -149,6 +154,7 @@ std::optional<Stream> decode_bcstm(const std::vector<uint8_t> &file) {
     Stream st;
     st.rate = rate, st.loops = loop != 0;
     size_t n = std::min<size_t>(pcm[0].size(), total);
+    if (n == 0 || n > MAX_SAMPLES) return std::nullopt;
     st.loop_start = st.loops && loop_start < n ? loop_start : 0;
     st.frames.resize(n * 2);
     const auto &left = pcm[0], &right = pcm[count > 1 ? 1 : 0];

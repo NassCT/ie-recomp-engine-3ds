@@ -125,6 +125,11 @@ constexpr uint64_t ticks_to_ns(uint64_t t) {
     if (s > UINT64_MAX / 1000000000ull / 2) return UINT64_MAX / 2;
     return s * 1000000000ull + (t % TICKS_PER_SECOND) * 1000000000ull / TICKS_PER_SECOND;
 }
+constexpr uint64_t scale_wait_ns(uint64_t wait_ns, int scale) {
+    if (wait_ns == 0) return 0;
+    int s = scale < 1 ? 1 : (scale > 10 ? 10 : scale);
+    return (wait_ns + uint64_t(s) - 1) / uint64_t(s);
+}
 uint64_t ticks();
 
 // YW2_FIXED_CLOCK=1 (tests): the system clock is the game's own. It moves on by SVC_COST at each
@@ -297,21 +302,23 @@ struct Kernel {
     int released = 0;                       // threads that gave up the CPU for host work (release_cpu)
     std::atomic<uint64_t> virtual_ticks{0}; // the fixed clock
     std::atomic<uint64_t> next_due{UINT64_MAX}; // the earliest timer (fixed clock)
-    // Pause and clock state use a dedicated mutex + seqlock so set_paused() on the UI thread
-    // never blocks on k().lock and ticks() reads a consistent snapshot without taking any lock.
+    // Pause and clock speed state use a dedicated mutex + seqlock so set_paused()/set_speed() on the UI
+    // thread never block on k().lock and ticks() reads a consistent monotonic snapshot without taking a lock.
     std::mutex pause_lock;
     std::condition_variable pause_cv;
     std::atomic<bool> paused{false}; // suspended while the in-game pause menu is open
+    std::atomic<int> speed_scale{1}; // physical clock speed multiplier [1, 10] (ignored in fixed_clock mode)
     std::atomic<uint64_t> clock_seq{0};
-    uint64_t pause_started_ns = 0;
-    std::atomic<uint64_t> paused_offset_ns{0};
-    std::atomic<uint64_t> frozen_ns{0};
+    std::atomic<uint64_t> base_virtual_ns{0};
+    std::atomic<uint64_t> base_raw_ns{0};
 };
 
 Kernel &k();
 
 void set_paused(bool paused);
 bool is_paused();
+void set_speed(int scale);
+int speed();
 
 void init(const GameImage &game);
 // runs the main thread from the entry point on the calling host thread; doesn't return

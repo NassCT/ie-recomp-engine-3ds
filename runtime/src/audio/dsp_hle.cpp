@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -133,19 +134,20 @@ struct Buffer {
     bool has_played;
 };
 
-std::vector<Sample> decode(uint8_t format, bool stereo, uint32_t addr, uint32_t count, const int16_t coeffs[16],
-                           int16_t &yn1, int16_t &yn2) {
-    std::vector<Sample> out;
-    if (!count) return out;
+// Decodes voice samples directly into `out`, reusing its allocated capacity across frames.
+// Returns false without clobbering `out` if the source address/length cannot be read.
+bool decode_into(std::vector<Sample> &out, uint8_t format, bool stereo, uint32_t addr, uint32_t count,
+                 const int16_t coeffs[16], int16_t &yn1, int16_t &yn2) {
+    if (!count) return false;
     uint32_t channels = stereo ? 2 : 1;
     uint64_t bytes64 = format == PCM8 ? uint64_t(count) * channels
                      : format == PCM16 ? uint64_t(count) * channels * 2
                                        : (uint64_t(count) + 13) / 14 * 8;
     constexpr uint64_t MAX_DECODE_BYTES = 64ull * 1024u * 1024u;
-    if (!bytes64 || bytes64 > MAX_DECODE_BYTES) return out;
+    if (!bytes64 || bytes64 > MAX_DECODE_BYTES) return false;
     uint32_t aligned = format == ADPCM ? (addr & ~3u) : format == PCM16 ? (addr & ~1u) : addr;
     const uint8_t *p = pica::phys(aligned, uint32_t(bytes64));
-    if (!p) return out;
+    if (!p) return false;
     out.resize(count);
     if (format == PCM8) {
         for (uint32_t i = 0; i < count; i++) {
@@ -179,7 +181,7 @@ std::vector<Sample> decode(uint8_t format, bool stereo, uint32_t addr, uint32_t 
         }
         yn1 = int16_t(y1), yn2 = int16_t(y2);
     }
-    return out;
+    return true;
 }
 
 struct Voice {
@@ -217,7 +219,7 @@ struct Voice {
 
     void enqueue(const Buffer &b) {
         auto it = std::upper_bound(queue.begin(), queue.end(), b.id,
-                                   [](uint16_t id, const Buffer &x) { return int16_t(uint16_t(id - x.id)) < 0; });
+                                   [](uint16_t id, const Buffer &x) { return seq16_less(id, x.id); });
         queue.insert(it, b);
     }
 
@@ -234,7 +236,8 @@ struct Voice {
         if (dirty & D_SYNC) sync_count = r.u16(c + C_SYNC);
         if (dirty & D_RATE) {
             rate = r.f32(c + C_RATE);
-            if (!(rate > 0.0f)) rate = 1.0f;
+            if (!std::isfinite(rate) || rate <= 0.0f) rate = 1.0f;
+            else if (rate > 16.0f) rate = 16.0f;
         }
         if (dirty & D_ADPCM_COEFFS)
             for (int i = 0; i < 16; i++) coeffs[i] = r.s16(coeff_off + 2 * i);
@@ -242,7 +245,10 @@ struct Voice {
             if (!(dirty & (D_GAIN0 << m))) continue;
             ramp_start[m] = gain[m];
             ramp_active[m] = true;
-            for (int ch = 0; ch < 4; ch++) gain[m][ch] = r.f32(c + C_GAIN + 16 * m + 4 * ch);
+            for (int ch = 0; ch < 4; ch++) {
+                float g = r.f32(c + C_GAIN + 16 * m + 4 * ch);
+                gain[m][ch] = std::isfinite(g) ? std::clamp(g, -64.0f, 64.0f) : 0.0f;
+            }
         }
         if (dirty & D_FILTERS) {
             uint16_t f = r.u16(c + C_FILTERS);
@@ -263,8 +269,9 @@ struct Voice {
         // new data written into the playing PCM16 buffer
         if ((dirty & D_PARTIAL_EMBEDDED) && format == PCM16) {
             int16_t a = 0, b = 0;
-            samples = decode(PCM16, stereo, cur_addr, r.u32dsp(c + C_LENGTH), coeffs, a, b);
-            cur_length = r.u32dsp(c + C_LENGTH), cur_stereo = stereo, cur_format = format;
+            uint32_t len = r.u32dsp(c + C_LENGTH);
+            if (!decode_into(samples, PCM16, stereo, cur_addr, len, coeffs, a, b)) samples.clear();
+            cur_length = len, cur_stereo = stereo, cur_format = format;
             cur_looping = flags2 & 2;
             pos = std::min<size_t>(sample_number, samples.size());
             if (samples.size() < sample_number) sample_number = 0, pos = 0;
@@ -298,7 +305,7 @@ struct Voice {
         Buffer b = queue.front();
         queue.erase(queue.begin());
         if (b.adpcm_dirty) yn1 = b.yn1, yn2 = b.yn2;
-        samples = decode(b.format, b.stereo, b.addr, b.length, coeffs, yn1, yn2);
+        if (!decode_into(samples, b.format, b.stereo, b.addr, b.length, coeffs, yn1, yn2)) samples.clear();
         pos = 0;
         if (samples.empty() && b.length) {
             static bool warned;
@@ -362,9 +369,10 @@ struct Voice {
             uint32_t base_addr = cur_addr & ~1u;
             uint64_t byte_off = uint64_t(sample_number) * channels * 2;
             if (byte_off <= 0xFFFFFFFFull - base_addr) {
-                auto fresh = decode(PCM16, cur_stereo, uint32_t(base_addr + byte_off),
-                                    cur_length - sample_number, coeffs, a, b);
-                if (!fresh.empty()) samples = std::move(fresh), pos = 0;
+                if (decode_into(samples, PCM16, cur_stereo, uint32_t(base_addr + byte_off),
+                                cur_length - sample_number, coeffs, a, b)) {
+                    pos = 0;
+                }
             }
         }
         if (empty()) {
@@ -427,9 +435,10 @@ struct Mixer {
                 r.u16(DSP_CONFIG + 40), r.u16(DSP_CONFIG + 42));
         if (dirty & (1u << 8)) aux_enabled[0] = r.u16(DSP_CONFIG + 40) != 0;
         if (dirty & (1u << 9)) aux_enabled[1] = r.u16(DSP_CONFIG + 42) != 0;
-        if (dirty & (1u << 16)) volume[0] = r.f32(DSP_CONFIG + 4);
-        if (dirty & (1u << 24)) volume[1] = r.f32(DSP_CONFIG + 8);
-        if (dirty & (1u << 25)) volume[2] = r.f32(DSP_CONFIG + 12);
+        auto finite_vol = [](float v) { return std::isfinite(v) ? std::clamp(v, -64.0f, 64.0f) : 0.0f; };
+        if (dirty & (1u << 16)) volume[0] = finite_vol(r.f32(DSP_CONFIG + 4));
+        if (dirty & (1u << 24)) volume[1] = finite_vol(r.f32(DSP_CONFIG + 8));
+        if (dirty & (1u << 25)) volume[2] = finite_vol(r.f32(DSP_CONFIG + 12));
         if (dirty & (1u << 26)) output_format = r.u16(DSP_CONFIG + 22);
         r.put32le(DSP_CONFIG, 0);
     }
@@ -437,11 +446,17 @@ struct Mixer {
 
 Voice voices[SOURCES];
 Mixer mixer;
+// Persistent scratch storage reused every audio frame (0 heap allocations in steady state)
+std::array<std::array<Quad, SAMPLES_PER_FRAME>, 3> mixes{};
+std::array<std::array<Quad, SAMPLES_PER_FRAME>, 2> aux_in{};
+bool frame_aux_enabled[2] = {false, false};
+bool frame_region_one = false;
+std::array<int16_t, SAMPLES_PER_FRAME * 2> tick_out{};
 
 // the region the game wrote most recently (larger frame counter, with modular 16-bit wraparound)
 bool region1_is_current() {
     uint16_t f0 = Region{mem::ptr(REGION0)}.u16(FRAME_COUNTER), f1 = Region{mem::ptr(REGION1)}.u16(FRAME_COUNTER);
-    return int16_t(uint16_t(f1 - f0)) >= 0;
+    return seq16_ge(f1, f0);
 }
 
 int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
@@ -451,51 +466,60 @@ uint16_t current_counter() {
     return Region{mem::ptr(region)}.u16(FRAME_COUNTER);
 }
 
-uint16_t consumed_counter = 0; // the frame counter of the region the last tick() read
+uint16_t consumed_counter = 0; // the frame counter of the region the last frame read
 
 } // namespace
 
 void reset() {
     for (Voice &v : voices) v = Voice{};
     mixer = Mixer{};
+    for (auto &bus : mixes) bus.fill({});
+    for (auto &bus : aux_in) bus.fill({});
+    frame_aux_enabled[0] = frame_aux_enabled[1] = false;
+    frame_region_one = false;
     consumed_counter = current_counter();
 }
 
 bool game_answered() { return current_counter() != consumed_counter; }
 
-void tick() {
-    bool one = region1_is_current();
-    consumed_counter = Region{mem::ptr(one ? REGION1 : REGION0)}.u16(FRAME_COUNTER);
-    Region read{mem::ptr(one ? REGION1 : REGION0)}, write{mem::ptr(one ? REGION0 : REGION1)};
+void begin_frame() {
+    frame_region_one = region1_is_current();
+    Region read{mem::ptr(frame_region_one ? REGION1 : REGION0)};
+    consumed_counter = read.u16(FRAME_COUNTER);
 
-    std::array<std::array<Quad, SAMPLES_PER_FRAME>, 3> mixes{};
+    for (int i = 0; i < SOURCES; i++) {
+        voices[i].parse(read, SOURCE_CONFIG + i * SOURCE_CONFIG_SIZE, ADPCM_COEFFS + i * 32);
+    }
+
+    mixer.parse(read);
+    for (int a = 0; a < 2; a++) {
+        frame_aux_enabled[a] = mixer.aux_enabled[a];
+        if (!frame_aux_enabled[a]) continue;
+        uint32_t base = INTERMEDIATE + a * 4 * SAMPLES_PER_FRAME * 4;
+        for (int s = 0; s < SAMPLES_PER_FRAME; s++)
+            for (int ch = 0; ch < 4; ch++) {
+                uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
+                aux_in[a][s][ch] = int32_t(read.u32dsp(off));
+            }
+    }
+}
+
+void mix_frame(int16_t *out_stereo) {
+    for (auto &bus : mixes) bus.fill({});
     for (int i = 0; i < SOURCES; i++) {
         Voice &v = voices[i];
-        v.parse(read, SOURCE_CONFIG + i * SOURCE_CONFIG_SIZE, ADPCM_COEFFS + i * 32);
         if (v.enabled) v.generate();
-        v.status(write, SOURCE_STATUS + i * SOURCE_STATUS_SIZE);
         for (int m = 0; m < 3; m++) v.mix_into(mixes[m], m);
     }
 
     // aux buses: with an aux bus enabled the game processes that mix on the CPU, reading it
     // from the write region and returning it through the read region one frame later
-    mixer.parse(read);
     for (int a = 0; a < 2; a++) {
-        uint32_t base = INTERMEDIATE + a * 4 * SAMPLES_PER_FRAME * 4;
-        if (mixer.aux_enabled[a]) {
-            for (int s = 0; s < SAMPLES_PER_FRAME; s++)
-                for (int ch = 0; ch < 4; ch++) {
-                    uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
-                    mixer.buffers[a + 1][s][ch] = int32_t(read.u32dsp(off));
-                    write.put32dsp(off, uint32_t(mixes[a + 1][s][ch]));
-                }
-        } else {
-            mixer.buffers[a + 1] = mixes[a + 1];
-        }
+        mixer.buffers[a + 1] = frame_aux_enabled[a] ? aux_in[a] : mixes[a + 1];
     }
     mixer.buffers[0] = mixes[0];
 
-    int16_t out[SAMPLES_PER_FRAME * 2] = {};
+    std::memset(out_stereo, 0, sizeof(int16_t) * SAMPLES_PER_FRAME * 2);
     for (int m = 0; m < 3; m++) {
         float g = mixer.volume[m];
         for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
@@ -507,14 +531,36 @@ void tick() {
                 l = clamp16(int32_t(g * q[0] + g * q[2]));
                 r = clamp16(int32_t(g * q[1] + g * q[3]));
             }
-            out[s * 2] = clamp16(out[s * 2] + l);
-            out[s * 2 + 1] = clamp16(out[s * 2 + 1] + r);
+            out_stereo[s * 2] = clamp16(out_stereo[s * 2] + l);
+            out_stereo[s * 2 + 1] = clamp16(out_stereo[s * 2 + 1] + r);
         }
     }
-    for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) write.put16(FINAL_SAMPLES + s * 2, uint16_t(out[s]));
+}
+
+void end_frame(const int16_t *out_stereo) {
+    Region write{mem::ptr(frame_region_one ? REGION0 : REGION1)};
+    for (int i = 0; i < SOURCES; i++) {
+        voices[i].status(write, SOURCE_STATUS + i * SOURCE_STATUS_SIZE);
+    }
+    for (int a = 0; a < 2; a++) {
+        if (!frame_aux_enabled[a]) continue;
+        uint32_t base = INTERMEDIATE + a * 4 * SAMPLES_PER_FRAME * 4;
+        for (int s = 0; s < SAMPLES_PER_FRAME; s++)
+            for (int ch = 0; ch < 4; ch++) {
+                uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
+                write.put32dsp(off, uint32_t(mixes[a + 1][s][ch]));
+            }
+    }
+    for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) write.put16(FINAL_SAMPLES + s * 2, uint16_t(out_stereo[s]));
     write.put16(DSP_STATUS, 0);
     write.put16(DSP_STATUS + 2, 0);
-    frontend::play_audio(out, SAMPLES_PER_FRAME);
+}
+
+void tick() {
+    begin_frame();
+    mix_frame(tick_out.data());
+    end_frame(tick_out.data());
+    frontend::play_audio(tick_out.data(), SAMPLES_PER_FRAME);
 }
 
 } // namespace audio

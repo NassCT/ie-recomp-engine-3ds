@@ -29,6 +29,7 @@ struct Player {
     SDL_AudioStream *stream = nullptr;
     bool stopping = false, running = false;
     std::atomic<float> volume{1.0f};
+    std::atomic<bool> mono{false};
     // the music, once loaded: read by the audio thread only after the stream is opened
     std::vector<int16_t> frames; // stereo
     size_t loop_start = 0, pos = 0;
@@ -39,13 +40,19 @@ void SDLCALL feed(void *, SDL_AudioStream *stream, int additional, int) {
     Player &p = player;
     size_t n = p.frames.size() / 2;
     if (!n) return;
+    const bool to_mono = p.mono.load(std::memory_order_relaxed);
     int16_t chunk[2048];
     while (additional > 0) {
         size_t want = std::min<size_t>(std::size(chunk) / 2, size_t(additional) / 4);
         if (!want) break;
         for (size_t i = 0; i < want; i++) {
             if (p.pos >= n) p.pos = p.loop_start;
-            chunk[i * 2] = p.frames[p.pos * 2], chunk[i * 2 + 1] = p.frames[p.pos * 2 + 1];
+            int16_t l = p.frames[p.pos * 2], r = p.frames[p.pos * 2 + 1];
+            if (to_mono) {
+                int16_t avg = int16_t((int(l) + int(r)) / 2);
+                l = r = avg;
+            }
+            chunk[i * 2] = l, chunk[i * 2 + 1] = r;
             p.pos++;
         }
         SDL_PutAudioStreamData(stream, chunk, int(want * 4));
@@ -78,18 +85,18 @@ bool load_wav(const std::filesystem::path &path, audio::Stream &out) {
 struct LoadParams {
     std::vector<std::filesystem::path> blasters_dumps;
     std::string audio_device;
-    bool mono = false;
 };
 
 // Blasters' theme from a Blasters dump the launcher knows (any version or region)
 bool load_from_dump(const std::vector<std::filesystem::path> &dumps, audio::Stream &out) {
+    constexpr uint64_t MAX_MUSIC_BYTES = 64ull * 1024u * 1024u;
     std::error_code ec;
     for (const std::filesystem::path &path : dumps) {
         if (!std::filesystem::is_regular_file(path, ec)) continue;
         Dump dump(path);
         auto file = dump.romfs_file(BLASTERS_MENU);
-        if (!file) continue;
-        std::vector<uint8_t> data(file->size);
+        if (!file || file->size == 0 || file->size > MAX_MUSIC_BYTES) continue;
+        std::vector<uint8_t> data(static_cast<size_t>(file->size));
         if (dump.read_romfs(file->offset, data.data(), data.size()) != data.size()) continue;
         if (auto st = audio::decode_bcstm(data)) {
             out = std::move(*st);
@@ -109,13 +116,6 @@ void load(LoadParams params) {
     if (!found || music.frames.empty()) {
         LOG("menu music: none (no Blasters dump, and no menu-music.wav in the data folder)");
         return;
-    }
-    if (params.mono) {
-        for (size_t i = 0; i + 1 < music.frames.size(); i += 2) {
-            int16_t avg = int16_t((int(music.frames[i]) + int(music.frames[i + 1])) / 2);
-            music.frames[i] = avg;
-            music.frames[i + 1] = avg;
-        }
     }
     std::lock_guard lk(player.lock);
     if (player.stopping) return;
@@ -146,10 +146,13 @@ void load(LoadParams params) {
 
 void start() {
     LoadParams params;
+    float initial_volume = 0.0f;
+    bool initial_mono = false;
     {
         const Settings &s = settings();
         params.audio_device = s.audio_device;
-        params.mono = s.mono;
+        initial_mono = s.mono;
+        initial_volume = (s.menu_music && !s.mute) ? float(std::clamp(s.volume, 0, 100)) / 100.0f : 0.0f;
         for (const KnownDump &d : KNOWN_DUMPS) {
             if (std::strcmp(d.game, "blasters") != 0) continue;
             if (auto it = s.dumps.find(d.program_id); it != s.dumps.end())
@@ -158,6 +161,8 @@ void start() {
     }
     std::lock_guard lk(player.lock);
     if (player.running) return;
+    player.mono.store(initial_mono, std::memory_order_relaxed);
+    player.volume.store(initial_volume, std::memory_order_relaxed);
     player.running = true, player.stopping = false;
     player.loader = std::thread(load, std::move(params));
 }
@@ -173,6 +178,8 @@ void set_volume(float volume) {
     std::lock_guard lk(player.lock);
     if (player.stream) SDL_SetAudioStreamGain(player.stream, volume);
 }
+
+void set_mono(bool mono) { player.mono.store(mono, std::memory_order_relaxed); }
 
 void stop() {
     {

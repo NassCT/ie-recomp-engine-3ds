@@ -167,6 +167,7 @@ struct TitleCapture {
         if (top_frame > GIVE_UP) {
             LOG("title capture: no title screen reached");
             hle::fs::flush_all();
+            flush_audio();
             std::fflush(nullptr);
             std::_Exit(2);
         }
@@ -183,6 +184,7 @@ struct TitleCapture {
         if (s) SDL_DestroySurface(s);
         LOG("title capture: %s at frame %d", saved ? "saved" : "could not save", top_frame);
         hle::fs::flush_all();
+        flush_audio();
         std::fflush(nullptr);
         std::_Exit(saved ? 0 : 1);
     }
@@ -421,7 +423,7 @@ struct Control {
     }
 } control;
 std::atomic<int> top_frames{0};
-bool headless = false;
+std::atomic<bool> headless{false};
 
 // the hash of what a screen shows (frame_lock held)
 uint64_t frame_hash(int screen) {
@@ -466,15 +468,25 @@ std::mutex audio_lock;
 
 // YW2_DUMP_AUDIO=<file.wav>: also writes everything played to a WAV file
 struct WavDump {
+    std::mutex lock;
     std::FILE *f = nullptr;
     uint32_t bytes = 0;
 
     WavDump() {
         const char *path = std::getenv("YW2_DUMP_AUDIO");
         if (!path || !*path || !(f = std::fopen(path, "wb"))) return;
-        header();
+        header_locked();
+        std::fflush(f);
     }
-    void header() {
+    ~WavDump() {
+        std::lock_guard lk(lock);
+        if (!f) return;
+        header_locked();
+        std::fflush(f);
+        std::fclose(f);
+        f = nullptr;
+    }
+    void header_locked() {
         auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
         auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
         std::fseek(f, 0, SEEK_SET);
@@ -484,10 +496,24 @@ struct WavDump {
         std::fseek(f, 0, SEEK_END);
     }
     void write(const int16_t *s, int frames) {
+        if (!s || frames <= 0) return;
+        std::lock_guard lk(lock);
         if (!f) return;
-        std::fwrite(s, 4, size_t(frames), f);
-        bytes += uint32_t(frames) * 4;
-        if ((bytes / 4) % (AUDIO_RATE / 2) < uint32_t(frames)) header(); // keep the file valid
+        constexpr uint32_t MAX_WAV_DATA = 0xFFFFFFFFu - 36u;
+        uint64_t add64 = uint64_t(frames) * 4ull;
+        if (add64 > MAX_WAV_DATA - bytes) return;
+        if (std::fwrite(s, 4, size_t(frames), f) != size_t(frames)) return;
+        bytes += uint32_t(add64);
+        if ((bytes / 4) % (AUDIO_RATE / 2) < uint32_t(frames)) {
+            header_locked(); // keep the file valid
+            std::fflush(f);
+        }
+    }
+    void flush() {
+        std::lock_guard lk(lock);
+        if (!f) return;
+        header_locked();
+        std::fflush(f);
     }
 } wav_dump;
 
@@ -964,6 +990,10 @@ void show_fatal(const char *message) {
 void game_frame() { game_frames++; }
 int game_frame_count() { return game_frames.load(); }
 
+bool is_headless() { return headless.load(std::memory_order_acquire); }
+void set_headless(bool on) { headless.store(on, std::memory_order_release); }
+bool is_scripted_input() { return !input_script.presses.empty() || bool(control) || title_capture.on(); }
+
 Input input() {
     std::lock_guard lk(input_lock);
     Input in = current_input;
@@ -975,8 +1005,8 @@ Input input() {
 
 void play_audio(const int16_t *samples, int frames) {
     if (!samples || frames <= 0) return;
-    std::lock_guard lk(audio_lock);
     wav_dump.write(samples, frames);
+    std::lock_guard lk(audio_lock);
     if (!audio_stream || audio_paused) return;
     if (audio_fast_forward) {
         audio_pacer.next(audio_pacer.target(), frames, 0, true);
@@ -1062,6 +1092,8 @@ void audio_restart() {
     restart_audio_locked();
 }
 
+void flush_audio() { wav_dump.flush(); }
+
 void present(int screen, const uint8_t *rgba, int width, int height) {
     if (screen == 0) {
         // YW2_TRACE_FROM=<frame>: turns on GPU draw tracing at a frame (to inspect one scene)
@@ -1078,7 +1110,8 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     gpu_frame[screen] = nullptr;
     frame_dirty[screen] = true;
     // with no window, YW2_CONTROL runs once both screens of a frame are in
-    if (headless && screen == 1 && control) control.tick(top_frames, save_screens, frame_hash);
+    if (headless.load(std::memory_order_acquire) && screen == 1 && control)
+        control.tick(top_frames, save_screens, frame_hash);
 }
 
 void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {
@@ -1133,8 +1166,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ui::set_language_code(s.ui_language);
         }
     };
-    if (std::getenv("YW2_HEADLESS")) {
-        headless = true;
+    const char *env_headless = std::getenv("YW2_HEADLESS");
+    if (headless.load(std::memory_order_acquire) || (env_headless && *env_headless && std::strcmp(env_headless, "0") != 0)) {
+        headless.store(true, std::memory_order_release);
         if (!cli_dump) fatal("headless mode needs the dump path on the command line");
         if (std::string problem; !hand_off_or_explain(cli_dump, &problem)) fatal("%s", problem.c_str());
         load_headless_ie_config(cli_dump);
@@ -1142,6 +1176,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (const char *scale = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(scale));
         start(cli_dump);
         hle::fs::flush_all();
+        flush_audio();
         std::fflush(nullptr);
         std::_Exit(0);
     }
@@ -1149,12 +1184,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
-        headless = true;
+        headless.store(true, std::memory_order_release);
         LOG("no window available; running headless");
         if (!cli_dump) fatal("no window and no dump path given");
         load_headless_ie_config(cli_dump);
         start(cli_dump);
         hle::fs::flush_all();
+        flush_audio();
         std::fflush(nullptr);
         std::_Exit(0);
     }
@@ -1241,6 +1277,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     for (;;) { // until a dump this executable plays is chosen
         if (launcher && !run_launcher(window, renderer, gpu_description)) {
             hle::fs::flush_all();
+            flush_audio();
             std::fflush(nullptr);
             std::_Exit(0);
         }
@@ -1250,6 +1287,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "IE Recomp", problem.c_str(), window);
         if (no_launcher) {
             hle::fs::flush_all();
+            flush_audio();
             std::fflush(nullptr);
             std::_Exit(1);
         }
@@ -1437,10 +1475,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pip_dragging = false;
         next_present_ns = 0;
         last_present_ns = 0;
-        if (p && ff_active) {
-            ff_active = false;
-            ff_present_counter = 0;
-            SDL_SetWindowTitle(window, title.c_str());
+        if (p) {
+            kernel::set_speed(1);
+            if (ff_active) {
+                ff_active = false;
+                ff_present_counter = 0;
+                SDL_SetWindowTitle(window, title.c_str());
+            }
         }
         kernel::set_paused(p);
         pause_menu::set_open(p);
@@ -1639,9 +1680,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         while (SDL_PollEvent(&e)) {
             pause_menu::track_input_device(e);
             if (e.type == SDL_EVENT_QUIT) {
+                kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
+                flush_audio();
                 std::fflush(nullptr);
                 std::_Exit(0);
             }
@@ -1858,6 +1901,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ff_last_present_ns = frame_start_ns;
             next_present_ns = 0;
             last_present_ns = 0;
+            kernel::set_speed(ff_active ? ff_speed : 1);
             SDL_SetWindowTitle(window, (ff_active ? (title + ui::L(" [>> fast forward]")) : title).c_str());
             if (audio_stream) {
                 std::lock_guard lk(audio_lock);
@@ -1868,6 +1912,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     restart_audio_locked();
                 }
             }
+        } else if (ff_active && kernel::speed() != ff_speed) {
+            kernel::set_speed(ff_speed);
         }
 
         // Presentation cap ([video] fps_cap = 30): present at steady 30 FPS while guest timing,
@@ -1989,7 +2035,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!surface || !SDL_SavePNG(surface, file.c_str())) LOG("window screenshot %s: %s", file.c_str(), SDL_GetError());
                 if (surface) SDL_DestroySurface(surface);
                 if (++shots_taken >= count) {
+                    kernel::set_speed(1);
                     hle::fs::flush_all();
+                    flush_audio();
                     std::fflush(nullptr);
                     std::_Exit(0);
                 }
@@ -2069,9 +2117,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
             } else if (act == pause_menu::Action::Restart) {
+                kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
+                flush_audio();
                 if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
                     int code = std::atoi(rc);
                     if (code > 0) {
@@ -2083,9 +2133,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::fflush(nullptr);
                 std::_Exit(0);
             } else if (act == pause_menu::Action::Quit) {
+                kernel::set_speed(1);
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
+                flush_audio();
                 std::fflush(nullptr);
                 std::_Exit(0);
             }

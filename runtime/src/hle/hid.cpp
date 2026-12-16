@@ -36,7 +36,8 @@ struct TouchLatch {
 
     void apply(frontend::Input &in, uint64_t now_ns) {
         int frame = frontend::game_frame_count();
-        bool held_long_enough = frame - since_frame >= (shown ? PRESS_FRAMES : RELEASE_FRAMES) || now_ns - since_ns >= MAX_NS;
+        bool held_long_enough = frame - since_frame >= (shown ? PRESS_FRAMES : RELEASE_FRAMES) ||
+                                (now_ns >= since_ns && now_ns - since_ns >= MAX_NS);
         if (in.touching != shown && held_long_enough) {
             shown = in.touching, since_frame = frame, since_ns = now_ns;
         }
@@ -82,14 +83,15 @@ struct Hid : Service {
         if (!shared->mapped) return;
         uint64_t now = kernel::ticks();
         frontend::Input in = current_input();
-        static const bool latch_touch = [] {
+        static const bool env_latch = [] {
             auto set = [](const char *k) {
                 const char *v = std::getenv(k);
                 return v && *v && *v != '0';
             };
             return set("YW2_HEADLESS") || set("YW2_CONTROL") || set("YW2_PRESS");
         }();
-        if (latch_touch) touch_latch.apply(in, kernel::ticks_to_ns(now));
+        if (env_latch || frontend::is_headless() || frontend::is_scripted_input())
+            touch_latch.apply(in, kernel::ticks_to_ns(now));
 
         // pad: header (ticks, index, raw state, circle pad) and 8 entries of 0x10 bytes at 0x28
         pad_index = (pad_index + 1) % 8;

@@ -109,7 +109,7 @@ void write_u32(std::vector<uint8_t> &buf, size_t at, uint32_t v) { std::memcpy(&
 
 uint32_t read_u32(const std::vector<uint8_t> &buf, size_t at) {
     uint32_t v = 0;
-    if (at + 4 <= buf.size()) std::memcpy(&v, &buf[at], 4);
+    if (at <= buf.size() && buf.size() - at >= 4) std::memcpy(&v, &buf[at], 4);
     return v;
 }
 
@@ -222,45 +222,51 @@ void rasterize_ttf_glyph(const stbtt_fontinfo &info, float scale, int glyph_id, 
 } // namespace
 
 bool is_valid_shared_font(const std::vector<uint8_t> &font) {
-    return font.size() > SHARED_HEADER_SIZE + 4 &&
+    return font.size() >= SHARED_HEADER_SIZE + CFNU_HEADER_SIZE && font.size() <= SHARED_FONT_MAX_SIZE &&
            (!std::memcmp(&font[SHARED_HEADER_SIZE], "CFNU", 4) || !std::memcmp(&font[SHARED_HEADER_SIZE], "CFNT", 4));
 }
 
 bool relocate_shared_font(std::vector<uint8_t> &font, uint32_t address) {
     if (!is_valid_shared_font(font)) return false;
 
-    auto get = [&](uint32_t at) { return read_u32(font, at); };
-    auto put = [&](uint32_t at, uint32_t v) {
-        if (at + 4 <= font.size()) std::memcpy(&font[at], &v, 4);
+    auto get = [&](size_t at) { return read_u32(font, at); };
+    auto put = [&](size_t at, uint32_t v) {
+        if (at <= font.size() && font.size() - at >= 4) std::memcpy(&font[at], &v, 4);
     };
 
     put(0, 2); // status: loaded
     uint16_t header_size = 0;
     std::memcpy(&header_size, &font[SHARED_HEADER_SIZE + 6], 2);
+    if (header_size < CFNU_HEADER_SIZE || size_t(SHARED_HEADER_SIZE) + size_t(header_size) > font.size())
+        return false;
 
-    uint32_t finf = 0, tglp = 0;
+    size_t finf = 0, tglp = 0;
     const uint32_t block_count = std::min(get(SHARED_HEADER_SIZE + 16), 16u);
-    for (uint32_t at = SHARED_HEADER_SIZE + header_size, n = 0; n < block_count && at + 8 <= font.size(); ++n) {
+    for (size_t at = size_t(SHARED_HEADER_SIZE) + size_t(header_size), n = 0;
+         n < block_count && at <= font.size() && font.size() - at >= 8; ++n) {
         if (!std::memcmp(&font[at], "FINF", 4) && !finf) finf = at;
         if (!std::memcmp(&font[at], "TGLP", 4) && !tglp) tglp = at;
         const uint32_t sz = get(at + 4);
-        if (!sz || (finf && tglp)) break;
+        if (sz < 8 || sz > font.size() - at || (finf && tglp)) break;
         at += sz;
     }
     if (!finf || !tglp) return false;
+    if (font.size() - finf < 28 || font.size() - tglp < 32) return false;
 
-    const uint32_t delta = address - (get(finf + 16) - (tglp + 8));
-    auto moved = [&](uint32_t at) {
+    const uint32_t delta = address - (get(finf + 16) - uint32_t(tglp + 8));
+    auto moved = [&](size_t at) {
         put(at, get(at) + delta);
         return get(at);
     };
-    for (uint32_t f : {16u, 20u, 24u}) moved(finf + f);
+    for (size_t f : {size_t(16), size_t(20), size_t(24)}) moved(finf + f);
     moved(tglp + 28);
-    for (auto [first, link] : {std::pair{finf + 20, 4u}, std::pair{finf + 24, 8u}}) {
+    for (auto [first, link] : {std::pair{finf + 20, size_t(4)}, std::pair{finf + 24, size_t(8)}}) {
         uint32_t body = get(first);
         for (int i = 0; i < 256 && body >= address; ++i) {
-            const uint32_t off = body - address + link;
-            if (off + 4 > font.size() || !get(off)) break;
+            const uint64_t off64 = uint64_t(body - address) + uint64_t(link);
+            if (off64 > font.size() || font.size() - off64 < 4) break;
+            const size_t off = size_t(off64);
+            if (!get(off)) break;
             body = moved(off);
         }
     }

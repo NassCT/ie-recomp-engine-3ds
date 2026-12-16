@@ -61,6 +61,7 @@ private:
     std::mutex read_lock_;
     std::vector<uint8_t> exheader_, code_;
     uint64_t program_id_ = 0;
+    uint64_t file_size_ = 0;
     uint64_t romfs_offset_ = 0, romfs_size_ = 0;
     // mods: the RomFS's file table (patched) and index, and what replaced files read as
     uint64_t original_size_ = 0, file_meta_offset_ = 0, file_data_offset_ = 0;
@@ -77,6 +78,9 @@ private:
 
     void read_at(uint64_t offset, void *out, uint64_t size);
 };
+
+// validates a 0x60-byte RomFS IVFC header and computes level 3 offset and clamped size; false if malformed
+bool parse_ivfc_level3(const uint8_t ivfc[0x60], uint64_t romfs_total, uint64_t &level3_off, uint64_t &level3_size);
 
 // the program id of a dump, read from its header without loading it; nullopt if it isn't a
 // readable, decrypted, executable .3ds/.cci, .cxi/.ncch or .cia. An update's is its own (0004000E...: see update_of)

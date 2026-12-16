@@ -10,11 +10,22 @@ namespace audio {
 constexpr int SAMPLES_PER_FRAME = 160;
 constexpr int SAMPLE_RATE = 32728;
 
+// 16-bit modular signed wraparound comparisons for DSP buffer IDs and frame counters
+constexpr bool seq16_less(uint16_t a, uint16_t b) { return int16_t(uint16_t(a - b)) < 0; }
+constexpr bool seq16_ge(uint16_t a, uint16_t b) { return int16_t(uint16_t(a - b)) >= 0; }
+
 // clears all voices and mixer state (the game (re)initialized the DSP)
 void reset();
-// produces one audio frame; called with the kernel lock held
+// phase 1 (kernel lock held): reads DSP shared memory and updates voice/mixer parameters
+void begin_frame();
+// phase 2 (no kernel lock): generates, filters and mixes all voices into `out_stereo`
+// (`SAMPLES_PER_FRAME * 2` stereo s16 samples)
+void mix_frame(int16_t *out_stereo);
+// phase 3 (kernel lock held): writes voice/mixer status and final samples back to DSP shared RAM
+void end_frame(const int16_t *out_stereo);
+// produces one audio frame synchronously (convenience wrapper)
 void tick();
-// whether the game has written a new frame (a larger frame counter) since the last tick(): it
+// whether the game has written a new frame (a larger frame counter) since the last frame: it
 // answers each frame's interrupt by filling the next one
 bool game_answered();
 

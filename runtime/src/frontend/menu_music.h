@@ -10,6 +10,8 @@ void start();
 bool started();
 // 0-1, applied as it plays
 void set_volume(float volume);
+// applied live in the audio feed callback
+void set_mono(bool mono);
 // stops it and waits for the loading to end
 void stop();
 

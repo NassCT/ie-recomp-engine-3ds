@@ -25,6 +25,11 @@ struct Input {
 
 // latest input; callable from any thread
 Input input();
+// true when running headless (--headless, YW2_HEADLESS, or no display available)
+bool is_headless();
+void set_headless(bool on);
+// true when scripted/automated input (YW2_CONTROL, YW2_PRESS, YW2_CAPTURE_TITLE) is active
+bool is_scripted_input();
 
 // counts a top-screen frame the game finished (a buffer swap), and reads the count; any thread
 void game_frame();
@@ -43,6 +48,8 @@ void play_audio(const int16_t *samples, int frames);
 void audio_fade_out();
 // marks an intentional audio gap (e.g. DSP init/wakeup) so playback resumes with a fade-in; any thread
 void audio_restart();
+// updates header and flushes any active WAV dump file (call before std::_Exit); any thread
+void flush_audio();
 
 // Shows the launcher (unless turned off, or `play` is set), then runs `start(dump path)` on its own
 // thread while this (main) thread runs the window; never returns. `cli_dump` (may be null)
