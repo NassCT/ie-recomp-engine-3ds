@@ -9,6 +9,7 @@
 #include "memory.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -197,6 +198,23 @@ struct Running {
 };
 std::shared_mutex running_lock;
 std::vector<Running> running;
+
+std::mutex active_modules_lock;
+std::vector<std::string> active_module_names;
+std::atomic<uint64_t> active_modules_gen{0};
+
+void publish_active_modules(const Loader &l) {
+    std::vector<std::string> names;
+    names.reserve(l.modules.size());
+    for (const Module &m : l.modules) {
+        if (m.linked && (!l.crs || m.base != l.crs) && !m.name.empty()) names.push_back(m.name);
+    }
+    {
+        std::lock_guard lk(active_modules_lock);
+        active_module_names = std::move(names);
+    }
+    active_modules_gen.fetch_add(1, std::memory_order_release);
+}
 
 void place_code(const std::string &name, uint32_t base, uint32_t size) {
     const RecompModule *mods = game_code::cro_modules();
@@ -671,6 +689,13 @@ RecompFn lookup(uint32_t addr) {
     return nullptr;
 }
 
+std::vector<std::string> loaded_modules() {
+    std::lock_guard lk(active_modules_lock);
+    return active_module_names;
+}
+
+uint64_t module_generation() { return active_modules_gen.load(std::memory_order_acquire); }
+
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
     bool created_copy = false;
     uint32_t base = copy_in(address, buffer, size, &created_copy);
@@ -686,6 +711,7 @@ uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
     l.crs = base;
     l.modules.clear();
     l.modules.push_back(describe(base, size, true));
+    publish_active_modules(l);
     LOG("ldr:ro: static module at %08x exports %zu symbols", base, l.modules[0].exports.size());
     return 0;
 }
@@ -731,6 +757,7 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
         it->second.fixed = fixed ? fixed : size;
     }
     place_code(added.name, base, size);
+    publish_active_modules(l);
     LOG("ldr:ro: loaded %s at %08x (data %08x, bss %08x, fixed %#x)", added.name.c_str(), base, data, bss, fixed);
     return 0;
 }
@@ -748,6 +775,7 @@ uint32_t link(uint32_t address) {
     // Explicit LinkCRO always publishes named exports, including for auto_link=false modules
     // (e.g. IE3 loads ina_menu / ina_main3ogre with auto_link=0 and then invokes LinkCRO).
     link_exports(target, true);
+    publish_active_modules(l);
     return 0;
 }
 
@@ -763,6 +791,7 @@ uint32_t unlink(uint32_t address) {
     unlink_dependents(target);
     relink_remaining_imports(target.base);
     reset_imports(target.base);
+    publish_active_modules(l);
     return 0;
 }
 
@@ -773,6 +802,7 @@ uint32_t unload(uint32_t address) {
     Module gone = *it;
     l.modules.erase(it);
     remove_code(address);
+    publish_active_modules(l);
     LOG("ldr:ro: unloaded %s", gone.name.c_str());
     if (gone.linked) {
         unlink_dependents(gone);
@@ -797,8 +827,11 @@ void reset_for_test() {
     l.copies.clear();
     l.modules.clear();
     l.crs = 0;
-    std::unique_lock lk(running_lock);
-    running.clear();
+    {
+        std::unique_lock lk(running_lock);
+        running.clear();
+    }
+    publish_active_modules(l);
 }
 
 } // namespace cro

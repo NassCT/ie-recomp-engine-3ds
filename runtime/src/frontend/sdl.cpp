@@ -10,6 +10,7 @@
 #include "frontend.h"
 #include "games.h"
 #include "handoff.h"
+#include "hle/cro.h"
 #include "hle/fs.h"
 #include "ie_config.h"
 #include "launcher.h"
@@ -1475,6 +1476,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     // Always-on Discord Rich Presence and IE Recomp in-game pause menu
     discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
+    uint64_t last_cro_gen = UINT64_MAX;
+    std::string last_discord_place;
+    auto sync_discord_place = [&](bool force) {
+        const uint64_t gen = cro::module_generation();
+        if (!force && gen == last_cro_gen) return;
+        last_cro_gen = gen;
+        const std::string place = discord::place_for_cro_modules(cro::loaded_modules());
+        if (force || place != last_discord_place) {
+            last_discord_place = place;
+            discord::set_place(place);
+        }
+    };
     pause_menu::Callbacks menu_cb;
     menu_cb.on_display_changed = [&] {
         display_metrics(window, disp_aspect, disp_hz);
@@ -1512,7 +1525,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
     };
-    menu_cb.on_language_changed = [&] { discord::refresh_language(); };
+    menu_cb.on_language_changed = [&] {
+        sync_discord_place(true);
+        discord::refresh_language();
+    };
     pause_menu::init(window, renderer, title, menu_cb);
     pause_menu::set_active_renderer(!gpu_description.empty()
                                         ? ("SDL_GPU (" + gpu_description + ")")
@@ -1903,6 +1919,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             default: break;
             }
         }
+
+        // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
+        sync_discord_place(false);
 
         // smart layout: follow what the game shows, once it has shown it for a few frames (standalone Clockwork only)
         if (!paused && !s.ie_ini_active && s.single_screen && s.smart_layout) {

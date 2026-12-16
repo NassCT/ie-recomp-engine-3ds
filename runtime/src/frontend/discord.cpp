@@ -378,15 +378,7 @@ private:
 #else
         unsigned long pid = static_cast<unsigned long>(getpid());
 #endif
-        ActivityPayload payload;
-        payload.title = st.title;
-        payload.subtitle = st.subtitle;
-        payload.place = st.place;
-        payload.state_label = st.paused ? ui::L("Paused") : ui::L("Playing");
-        payload.started = shared_.started;
-        payload.pid = pid;
-        payload.nonce = ++nonce_;
-        return build_activity_payload(payload);
+        return build_localized_activity(st.title, st.subtitle, st.place, st.paused, shared_.started, pid, ++nonce_);
     }
 
     Shared &shared_;
@@ -397,15 +389,37 @@ private:
 
 template <typename Fn> void mutate(Fn &&fn) {
     if (!g_shared) return;
+    bool changed = false;
     {
         std::lock_guard lk(g_shared->mutex);
-        fn(g_shared->state);
-        g_shared->version++;
+        changed = fn(g_shared->state);
+        if (changed) g_shared->version++;
     }
-    g_shared->wake.notify_one();
+    if (changed) g_shared->wake.notify_one();
 }
 
 } // namespace
+
+std::string place_for_cro_modules(const std::vector<std::string> &modules) {
+    const char *key = place_key_for_cro_modules(modules);
+    if (!key) return {};
+    if (std::strcmp(key, "Story mode") == 0) return ui::L("Story mode");
+    if (std::strcmp(key, "Title screen") == 0) return ui::L("Title screen");
+    return ui::L(key);
+}
+
+std::string build_localized_activity(const std::string &title, const std::string &subtitle, const std::string &place,
+                                     bool paused, int64_t started, unsigned long pid, uint64_t nonce) {
+    ActivityPayload payload;
+    payload.title = title;
+    payload.subtitle = subtitle;
+    payload.place = place;
+    payload.state_label = paused ? ui::L("Paused") : ui::L("Playing");
+    payload.started = started;
+    payload.pid = pid;
+    payload.nonce = nonce;
+    return build_activity_payload(payload);
+}
 
 void start(const std::string &game_title, const std::string &edition_subtitle) {
     if (g_shared) return;
@@ -421,15 +435,23 @@ void start(const std::string &game_title, const std::string &edition_subtitle) {
 }
 
 void set_paused(bool paused) {
-    mutate([paused](State &s) { s.paused = paused; });
+    mutate([paused](State &s) {
+        if (s.paused == paused) return false;
+        s.paused = paused;
+        return true;
+    });
 }
 
 void set_place(const std::string &place) {
-    mutate([&place](State &s) { s.place = place; });
+    mutate([&place](State &s) {
+        if (s.place == place) return false;
+        s.place = place;
+        return true;
+    });
 }
 
 void refresh_language() {
-    mutate([](State &) {});
+    mutate([](State &) { return true; });
 }
 
 } // namespace frontend::discord

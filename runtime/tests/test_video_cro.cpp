@@ -1122,7 +1122,6 @@ static void test_cro_ie3_manual_link_sequence() {
 // ---- 3DS-15: Task fiber cancellation frees stack and thread exit cleans up remaining fibers ----
 
 static void test_task_cancellation_and_thread_teardown() {
-#if !(defined(__APPLE__) && defined(__aarch64__))
     constexpr uint32_t TASK_MEM = 0x08500000u;
     mem::commit(TASK_MEM, 2 * mem::PAGE);
     std::memset(mem::ptr(TASK_MEM), 0, 2 * mem::PAGE);
@@ -1160,7 +1159,6 @@ static void test_task_cancellation_and_thread_teardown() {
     });
     worker.join();
     mem::decommit(TASK_MEM, 2 * mem::PAGE);
-#endif
 }
 
 int main() {

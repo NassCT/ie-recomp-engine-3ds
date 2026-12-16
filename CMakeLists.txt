@@ -421,3 +421,42 @@ else()
     target_compile_options(test_ui_lang PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_ui_lang COMMAND test_ui_lang)
+
+add_executable(test_task_fiber
+    runtime/tests/test_task_fiber.cpp
+    runtime/src/hle/task.cpp
+    runtime/src/memory.cpp
+    runtime/src/log.cpp
+)
+target_include_directories(test_task_fiber PRIVATE runtime/src runtime/include)
+target_link_libraries(test_task_fiber PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_task_fiber PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_task_fiber PRIVATE /W4)
+else()
+    target_compile_options(test_task_fiber PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_task_fiber COMMAND test_task_fiber)
+
+add_executable(test_discord_rpc
+    runtime/tests/test_discord_rpc.cpp
+    runtime/src/frontend/discord.cpp
+    runtime/src/frontend/ui/ui_lang.cpp
+    runtime/src/hle/cro.cpp
+    runtime/src/memory.cpp
+    runtime/src/log.cpp
+)
+target_include_directories(test_discord_rpc PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_discord_rpc PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_discord_rpc PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_discord_rpc PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_discord_rpc PRIVATE /W4)
+else()
+    target_compile_options(test_discord_rpc PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_discord_rpc COMMAND test_discord_rpc)

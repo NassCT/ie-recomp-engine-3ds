@@ -13,11 +13,10 @@
 // Task_Create lays out the first frame of a new task's stack as
 //   [resume address][r0..r11 given to the task][entry point]
 // and the resume path pops r0-r11 and jumps to the entry.
-#if defined(__APPLE__)
-// macOS requires _XOPEN_SOURCE + _DARWIN_C_SOURCE before system headers to expose ucontext
-// alongside MAP_ANON. On Apple Silicon (macOS ARM64), POSIX ucontext is deprecated; keep the
-// build portable with explicit feature macros and a dedicated guard until an AAPCS64 fiber
-// switcher is ported.
+#if defined(__APPLE__) && !defined(__aarch64__)
+// Intel macOS requires _XOPEN_SOURCE + _DARWIN_C_SOURCE before system headers to expose ucontext
+// alongside MAP_ANON. Apple Silicon (macOS ARM64) uses the native AAPCS64 switcher below and does
+// not include <ucontext.h>.
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
 #endif
@@ -26,10 +25,14 @@
 #endif
 #endif
 
+#include "task.h"
+
 #include "log.h"
 #include "memory.h"
 #include "recomp.h"
 
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -38,7 +41,9 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#if !defined(__aarch64__)
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
@@ -50,10 +55,95 @@ constexpr int FIBER_MAP_FLAGS = MAP_PRIVATE | MAP_ANONYMOUS;
 #endif
 #endif
 
+#if !defined(_WIN32) && defined(__aarch64__)
+extern "C" {
+// Saves callee-saved registers on the current stack, stores sp in *save_sp, then restores load_sp.
+void clockwork_fiber_swap(void **save_sp, void *load_sp);
+// Trampoline entered on a new fiber's first switch: forwards x19 (Fiber*) to clockwork_fiber_main.
+void clockwork_fiber_start();
+void clockwork_fiber_main(void *fiber);
+}
+
+#ifdef __APPLE__
+#define CW_FIBER_ASM_NAME(sym) "_" #sym
+#define CW_FIBER_ASM_ELF_ONLY(directive) ""
+#else
+#define CW_FIBER_ASM_NAME(sym) #sym
+#define CW_FIBER_ASM_ELF_ONLY(directive) directive
+#endif
+
+// AAPCS64 (macOS Apple Silicon, Linux ARM64). Saved frame of 176 bytes, keeping sp 16-byte aligned:
+//   0 x19/x20  16 x21/x22  32 x23/x24  48 x25/x26  64 x27/x28  80 x29/x30
+//   96 d8/d9  112 d10/d11  128 d12/d13  144 d14/d15  160 FPCR
+// Returning jumps through x30, so a new fiber seeds x30 with clockwork_fiber_start and x19 with
+// its Fiber pointer. Same design as ie-recomp-engine/runtime/src/fiber.cpp (MIT).
+asm(R"(
+    .text
+    .globl )" CW_FIBER_ASM_NAME(clockwork_fiber_swap) R"(
+)" CW_FIBER_ASM_ELF_ONLY(".type clockwork_fiber_swap, %function") R"(
+    .p2align 4
+)" CW_FIBER_ASM_NAME(clockwork_fiber_swap) R"(:
+    sub sp, sp, #176
+    stp x29, x30, [sp, #80]
+    stp x27, x28, [sp, #64]
+    stp x25, x26, [sp, #48]
+    stp x23, x24, [sp, #32]
+    stp x21, x22, [sp, #16]
+    stp x19, x20, [sp, #0]
+    stp d14, d15, [sp, #144]
+    stp d12, d13, [sp, #128]
+    stp d10, d11, [sp, #112]
+    stp d8, d9, [sp, #96]
+    mrs x10, fpcr
+    str x10, [sp, #160]
+    mov x10, sp
+    str x10, [x0]
+
+    mov sp, x1
+    ldr x10, [sp, #160]
+    msr fpcr, x10
+    ldp d8, d9, [sp, #96]
+    ldp d10, d11, [sp, #112]
+    ldp d12, d13, [sp, #128]
+    ldp d14, d15, [sp, #144]
+    ldp x19, x20, [sp, #0]
+    ldp x21, x22, [sp, #16]
+    ldp x23, x24, [sp, #32]
+    ldp x25, x26, [sp, #48]
+    ldp x27, x28, [sp, #64]
+    ldp x29, x30, [sp, #80]
+    add sp, sp, #176
+    ret
+)" CW_FIBER_ASM_ELF_ONLY(".size clockwork_fiber_swap, .-clockwork_fiber_swap") R"(
+
+    .globl )" CW_FIBER_ASM_NAME(clockwork_fiber_start) R"(
+)" CW_FIBER_ASM_ELF_ONLY(".type clockwork_fiber_start, %function") R"(
+    .p2align 4
+)" CW_FIBER_ASM_NAME(clockwork_fiber_start) R"(:
+    mov x0, x19
+    bl )" CW_FIBER_ASM_NAME(clockwork_fiber_main) R"(
+    brk #0
+)" CW_FIBER_ASM_ELF_ONLY(".size clockwork_fiber_start, .-clockwork_fiber_start") R"(
+)");
+#endif
+
 namespace {
 
 constexpr int SLOTS = 16;
 constexpr size_t FIBER_STACK = size_t(8) << 20; // reserved; only the pages used are real
+
+std::atomic<size_t> g_live_fibers{0};
+
+size_t host_page_size() {
+#ifdef _WIN32
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    return info.dwPageSize ? size_t(info.dwPageSize) : size_t(0x1000);
+#else
+    long page = sysconf(_SC_PAGESIZE);
+    return page > 0 ? size_t(page) : size_t(0x1000);
+#endif
+}
 
 // ---- fibers ----
 
@@ -86,19 +176,98 @@ void WINAPI fiber_start(void *p) {
 Fiber *fiber_create(void (*entry)(void *), void *arg) {
     fiber_self();
     auto *f = new Fiber;
-    f->handle = CreateFiberEx(64 << 10, FIBER_STACK, 0, fiber_start, new Start{entry, arg});
+    auto *start = new Start{entry, arg};
+    f->handle = CreateFiberEx(64 << 10, FIBER_STACK, 0, fiber_start, start);
     if (!f->handle) {
+        delete start;
         delete f;
         fatal("tasks: could not create a fiber");
     }
+    g_live_fibers.fetch_add(1, std::memory_order_relaxed);
     return f;
 }
 
-void fiber_switch(Fiber *, Fiber *to) { SwitchToFiber(to->handle); }
+void fiber_switch(Fiber *from, Fiber *to) {
+    if (from == to) return;
+    SwitchToFiber(to->handle);
+}
 
 void fiber_destroy(Fiber *f) {
     if (!f) return;
-    if (f->handle && !f->converted) DeleteFiber(f->handle);
+    if (f->handle && !f->converted) {
+        DeleteFiber(f->handle);
+        g_live_fibers.fetch_sub(1, std::memory_order_relaxed);
+    }
+    delete f;
+}
+#else
+// Allocates a demand-paged fiber stack with a single host-page PROT_NONE guard floor
+// (4 KiB on Linux x86_64, 16 KiB on Apple Silicon, 4/64 KiB on Linux ARM64).
+void alloc_guarded_stack(void **out_base, size_t *out_total, size_t *out_guard, size_t *out_usable) {
+    const size_t guard = host_page_size();
+    const size_t usable = ((FIBER_STACK + guard - 1) / guard) * guard;
+    const size_t total = usable + guard;
+    void *base = mmap(nullptr, total, PROT_READ | PROT_WRITE, FIBER_MAP_FLAGS, -1, 0);
+    if (base == MAP_FAILED) fatal("tasks: could not reserve a fiber's stack");
+    if (mprotect(base, guard, PROT_NONE) != 0) {
+        munmap(base, total);
+        fatal("tasks: could not protect a fiber's guard page");
+    }
+    *out_base = base;
+    *out_total = total;
+    *out_guard = guard;
+    *out_usable = usable;
+}
+
+#if defined(__aarch64__)
+constexpr size_t kArm64FrameSize = 176;
+constexpr size_t kArm64FiberSlot = 0;  // x19
+constexpr size_t kArm64LinkSlot = 88;  // x30
+
+struct Fiber {
+    void *sp = nullptr;
+    void *stack = nullptr;
+    size_t stack_size = 0;
+    void (*entry)(void *) = nullptr;
+    void *arg = nullptr;
+};
+
+Fiber *fiber_self() {
+    thread_local Fiber self;
+    return &self;
+}
+
+Fiber *fiber_create(void (*entry)(void *), void *arg) {
+    auto *f = new Fiber;
+    size_t guard = 0, usable = 0;
+    alloc_guarded_stack(&f->stack, &f->stack_size, &guard, &usable);
+    f->entry = entry;
+    f->arg = arg;
+
+    uint8_t *stack_top = static_cast<uint8_t *>(f->stack) + f->stack_size;
+    stack_top = reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(stack_top) & ~uintptr_t(15));
+    uint8_t *frame = stack_top - kArm64FrameSize;
+    std::memset(frame, 0, kArm64FrameSize); // FPCR = 0 (round-to-nearest, no traps), x29 = 0
+    Fiber *const self = f;
+    void (*const start)() = clockwork_fiber_start;
+    std::memcpy(frame + kArm64FiberSlot, &self, sizeof self);
+    std::memcpy(frame + kArm64LinkSlot, &start, sizeof start);
+    f->sp = frame;
+    g_live_fibers.fetch_add(1, std::memory_order_relaxed);
+    return f;
+}
+
+void fiber_switch(Fiber *from, Fiber *to) {
+    if (from == to) return;
+    clockwork_fiber_swap(&from->sp, to->sp);
+}
+
+void fiber_destroy(Fiber *f) {
+    if (!f) return;
+    if (f->stack && f->stack_size) {
+        munmap(f->stack, f->stack_size);
+        g_live_fibers.fetch_sub(1, std::memory_order_relaxed);
+    }
     delete f;
 }
 #else
@@ -107,11 +276,6 @@ struct Fiber {
     void *stack = nullptr;
     size_t stack_size = 0;
 };
-
-size_t host_page_size() {
-    long page = sysconf(_SC_PAGESIZE);
-    return page > 0 ? size_t(page) : size_t(0x1000);
-}
 
 Fiber *fiber_self() {
     thread_local Fiber self;
@@ -132,23 +296,9 @@ void fiber_start() { starting.entry(starting.arg); }
 #endif
 
 Fiber *fiber_create(void (*entry)(void *), void *arg) {
-#if defined(__APPLE__) && defined(__aarch64__)
-    // POSIX makecontext/swapcontext are deprecated and unsupported at runtime on macOS ARM64.
-    (void)entry;
-    (void)arg;
-    fatal("tasks: cooperative task fibers require a native AAPCS64 switcher on macOS ARM64");
-#else
-    const size_t guard = host_page_size();
-    const size_t usable = (FIBER_STACK + guard - 1) & ~(guard - 1);
-    const size_t total = usable + guard;
     auto *f = new Fiber;
-    f->stack = mmap(nullptr, total, PROT_READ | PROT_WRITE, FIBER_MAP_FLAGS, -1, 0);
-    if (f->stack == MAP_FAILED) {
-        delete f;
-        fatal("tasks: could not reserve a fiber's stack");
-    }
-    f->stack_size = total;
-    mprotect(f->stack, guard, PROT_NONE); // dynamic host-sized guard page at the stack floor
+    size_t guard = 0, usable = 0;
+    alloc_guarded_stack(&f->stack, &f->stack_size, &guard, &usable);
     if (getcontext(&f->context) != 0) {
         munmap(f->stack, f->stack_size);
         delete f;
@@ -159,18 +309,13 @@ Fiber *fiber_create(void (*entry)(void *), void *arg) {
     f->context.uc_link = nullptr;
     starting = {entry, arg}; // read by fiber_start when the fiber first runs (same OS thread)
     makecontext(&f->context, fiber_start, 0);
+    g_live_fibers.fetch_add(1, std::memory_order_relaxed);
     return f;
-#endif
 }
 
 void fiber_switch(Fiber *from, Fiber *to) {
-#if defined(__APPLE__) && defined(__aarch64__)
-    (void)from;
-    (void)to;
-    fatal("tasks: cooperative task fibers require a native AAPCS64 switcher on macOS ARM64");
-#else
+    if (from == to) return;
     if (swapcontext(&from->context, &to->context) != 0) fatal("tasks: could not switch fiber context");
-#endif
 }
 
 #if defined(__APPLE__) && defined(__clang__)
@@ -179,9 +324,13 @@ void fiber_switch(Fiber *from, Fiber *to) {
 
 void fiber_destroy(Fiber *f) {
     if (!f) return;
-    if (f->stack && f->stack_size) munmap(f->stack, f->stack_size);
+    if (f->stack && f->stack_size) {
+        munmap(f->stack, f->stack_size);
+        g_live_fibers.fetch_sub(1, std::memory_order_relaxed);
+    }
     delete f;
 }
+#endif
 #endif
 
 // ---- the tasks ----
@@ -202,7 +351,7 @@ struct Tasks {
     Ctx *ctx = nullptr;
     uint32_t current = 0, table = 0; // guest addresses
 
-    ~Tasks() {
+    void clear_inactive() {
         for (Slot &slot : slots) {
             if (slot.fiber && slot.fiber != running) {
                 fiber_destroy(slot.fiber);
@@ -213,6 +362,34 @@ struct Tasks {
             fiber_destroy(exited);
             exited = nullptr;
         }
+    }
+
+    void reset() {
+        clear_inactive();
+        if (!running || running == runner) {
+            ctx = nullptr;
+            current = 0;
+            table = 0;
+        }
+    }
+
+    ~Tasks() {
+        // Thread teardown always executes on the OS thread's own stack, never on a task fiber stack.
+        for (Slot &slot : slots) {
+            if (slot.fiber) {
+                fiber_destroy(slot.fiber);
+                slot = Slot{};
+            }
+        }
+        if (exited) {
+            fiber_destroy(exited);
+            exited = nullptr;
+        }
+        runner = nullptr;
+        running = nullptr;
+        ctx = nullptr;
+        current = 0;
+        table = 0;
     }
 };
 thread_local Tasks tasks;
@@ -244,7 +421,7 @@ void give_turn(Ctx *ctx, int index) {
     const uint32_t table_sp = mem::read32(slot_addr(index));
     if (slot.fiber && table_sp != slot.sp) { // another task in this slot now
         fiber_destroy(slot.fiber);
-        slot.fiber = nullptr;
+        slot = Slot{};
     }
     tasks.runner_regs = *ctx;
     if (!slot.fiber) {
@@ -268,12 +445,43 @@ int current_index(Ctx *ctx, const char *what) {
 
 } // namespace
 
+#if !defined(_WIN32) && defined(__aarch64__)
+extern "C" void clockwork_fiber_main(void *p) {
+    auto *f = static_cast<Fiber *>(p);
+    f->entry(f->arg);
+    std::abort();
+}
+#endif
+
+namespace hle::task {
+
+void reset() { tasks.reset(); }
+
+size_t live_fiber_count() { return g_live_fibers.load(std::memory_order_relaxed); }
+
+size_t guard_page_size() { return host_page_size(); }
+
+const char *fiber_backend_name() {
+#ifdef _WIN32
+    return "win32";
+#elif defined(__aarch64__)
+    return "aapcs64";
+#else
+    return "ucontext";
+#endif
+}
+
+} // namespace hle::task
+
 extern "C" void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t table) {
     if (ctx) ctx->excl_valid = 0;
-    tasks.current = current, tasks.table = table;
-    switch (kind) {
-    case 1: { // Task_RunAll
+    if (kind == 1) { // Task_RunAll
         if (!tasks.runner) tasks.runner = tasks.running = fiber_self();
+        if (tasks.table != 0 && tasks.table != table && tasks.running == tasks.runner) {
+            tasks.clear_inactive();
+        }
+        tasks.current = current;
+        tasks.table = table;
         Fiber *was = tasks.running;
         tasks.ctx = ctx;
         for (int index = 0; index < SLOTS; index++) {
@@ -292,6 +500,9 @@ extern "C" void recomp_task(Ctx *ctx, uint32_t kind, uint32_t current, uint32_t 
         tasks.running = was;
         return;
     }
+    tasks.current = current;
+    tasks.table = table;
+    switch (kind) {
     case 2:   // Task_Yield
     case 4: { // the same, keeping r0-r11 (they come back with the rest of the registers)
         const int index = current_index(ctx, "Task_Yield outside a task");
