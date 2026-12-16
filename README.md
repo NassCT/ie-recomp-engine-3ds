@@ -5,6 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-IE%20Recomp-5865F2?logo=discord&logoColor=white)](https://discord.gg/wWQhqh8KJU)
 
+🌐 Languages: **English** · [Français](README.fr.md)
+
 A native PC port of **Inazuma Eleven 3** (Nintendo 3DS, Europe: *Bomb Blast*, *Lightning Bolt* and *Team Ogre
 Attacks!*) by **static recompilation**. The game's ARM code is translated to C ahead of time, both the main
 program and the CRO modules, and compiled for the PC. The 3DS's system services, GPU (PICA200) and sound (DSP)
@@ -25,8 +27,8 @@ The Nintendo DS games (Inazuma Eleven 1 and 2) have their own engine.
 >
 > Key engine features already in place:
 > - Adaptive `AudioPacer` with anti-click fade ramps and RecompLauncher-safe logs;
-> - Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), `30`/`60` fps presentation cap, `LCD` filter, and mouse-draggable PiP;
-> - IE Recomp in-game pause menu (EN/FR/IT/JA) with per-option help lines, multi-binding keyboard/gamepad controls (triggers & sticks), and fast-forward ×4 (`R2` / `Tab` hold, `F2` toggle);
+> - Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, `30`/`60` fps presentation cap, `LCD` filter, and mouse-draggable PiP;
+> - IE Recomp in-game pause menu (EN/FR/IT/JA) with per-option help lines, multi-binding keyboard/gamepad controls (triggers & sticks), and ×2–×10 fast-forward (`R2` / `Tab` hold, `F2` toggle);
 > - Always-on Discord Rich Presence over local IPC, launcher CLI/INI integration (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`), and kit packaging (`tools/kit.py`).
 >
 > Screenshots will come with the first release.
@@ -47,7 +49,7 @@ To get your dump:
 2. If the dump is encrypted, decrypt it (*Decrypt file*).
 3. Put it in `dump/`.
 
-Other languages: [Français](docs/lang/README.fr.md).
+Other languages: [Français](README.fr.md).
 
 ## Building
 
@@ -82,7 +84,7 @@ covers the architecture, the environment variables and the frame-hash checkpoint
 | [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, kit build, and IE Recomp launcher integration |
 | [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | the upstream project's architecture and plan |
 | [Changelog](CHANGELOG.md) | what changed (in French) |
-| [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui |
+| [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui, SIL OFL 1.1 fonts & libraries |
 
 ## Contributing
 

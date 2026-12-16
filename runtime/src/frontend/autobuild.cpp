@@ -5,12 +5,14 @@
 #include "handoff.h"
 #include "log.h"
 #include "platform.h"
+#include "proc_exec.h"
 #include "recomp_module.h"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -19,10 +21,6 @@
 #include <optional>
 #include <set>
 #include <thread>
-
-#if !defined(_WIN32)
-#include <sys/wait.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -56,8 +54,10 @@ struct SourceTree {
 // (tools/ctrx, tools/recomp, sdk/). Games are built as modules with the C compiler on this PC
 struct Kit {
     fs::path ctrx, recomp, sdk;
-    bool msvc = false; // Windows: Visual Studio's cl and link; elsewhere a cc-like compiler
-    std::string cc;    // that compiler (cc, clang, gcc); for MSVC, vcvars64.bat, which sets it up
+    bool msvc = false;  // Windows: Visual Studio's cl.exe and link.exe; elsewhere a cc-like compiler
+    std::string cc;     // compiler executable (cc/clang/gcc, or full path to cl.exe)
+    std::string linker; // Windows MSVC: full path to link.exe
+    std::string msvc_bin, msvc_inc, msvc_lib;
 };
 
 // `exe` on the PATH, or empty
@@ -86,44 +86,113 @@ fs::path find_cargo() {
     return on_path(exe);
 }
 
-std::string quote(const std::string &s) {
 #if defined(_WIN32)
-    return "\"" + s + "\"";
-#else
-    std::string q = "'";
-    for (char c : s) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    return q + "'";
-#endif
+std::vector<uint64_t> parse_dotted_version(const std::string &s) {
+    std::vector<uint64_t> parts;
+    size_t i = 0;
+    while (i < s.size()) {
+        if (!std::isdigit(static_cast<unsigned char>(s[i]))) return {};
+        uint64_t v = 0;
+        while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+            v = v * 10 + uint64_t(s[i] - '0');
+            i++;
+        }
+        parts.push_back(v);
+        if (i < s.size()) {
+            if (s[i] != '.') return {};
+            i++;
+        }
+    }
+    return parts;
 }
 
-FILE *open_command(const std::string &cmd) {
-#if defined(_WIN32)
-    // cmd /c drops the outermost quotes, so a command that starts with a quoted path keeps its own
-    return _popen(("\"" + cmd + " 2>&1\"").c_str(), "r");
-#else
-    return popen((cmd + " 2>&1").c_str(), "r");
-#endif
+std::string trim_ascii(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) start++;
+    return s.substr(start);
 }
 
-bool close_command(FILE *p) {
-#if defined(_WIN32)
-    return _pclose(p) == 0;
-#else
-    int status = pclose(p);
-    return status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-#endif
+// Discovers cl.exe, link.exe, MSVC CRT and Windows 10 SDK headers/libs directly from disk
+// without spawning cmd.exe or vcvars64.bat.
+bool find_msvc_tools(const fs::path &vs_root, Kit &k) {
+    std::error_code ec;
+    fs::path msvc_base = vs_root / "VC" / "Tools" / "MSVC";
+    if (!fs::is_directory(msvc_base, ec)) return false;
+
+    fs::path vc_dir;
+    {
+        std::ifstream def(vs_root / "VC" / "Auxiliary" / "Build" / "Microsoft.VCToolsVersion.default.txt");
+        std::string line;
+        if (def && std::getline(def, line)) {
+            fs::path cand = msvc_base / trim_ascii(line);
+            if (fs::is_regular_file(cand / "bin" / "Hostx64" / "x64" / "cl.exe", ec) &&
+                fs::is_regular_file(cand / "bin" / "Hostx64" / "x64" / "link.exe", ec)) {
+                vc_dir = cand;
+            }
+        }
+    }
+    if (vc_dir.empty()) {
+        std::vector<uint64_t> best_ver;
+        for (const auto &e : fs::directory_iterator(msvc_base, ec)) {
+            if (!e.is_directory(ec)) continue;
+            auto ver = parse_dotted_version(e.path().filename().string());
+            if (ver.empty()) continue;
+            if (!fs::is_regular_file(e.path() / "bin" / "Hostx64" / "x64" / "cl.exe", ec) ||
+                !fs::is_regular_file(e.path() / "bin" / "Hostx64" / "x64" / "link.exe", ec))
+                continue;
+            if (vc_dir.empty() || ver > best_ver) {
+                best_ver = std::move(ver);
+                vc_dir = e.path();
+            }
+        }
+    }
+    if (vc_dir.empty()) return false;
+
+    const char *sdk_env = std::getenv("WindowsSdkDir");
+    const char *pf = std::getenv("ProgramFiles(x86)");
+    fs::path kit_root = (sdk_env && *sdk_env) ? fs::path(sdk_env)
+                                              : fs::path(pf ? pf : "C:\\Program Files (x86)") / "Windows Kits" / "10";
+    fs::path kit_inc_root = kit_root / "Include";
+    fs::path kit_lib_root = kit_root / "Lib";
+    if (!fs::is_directory(kit_inc_root, ec) || !fs::is_directory(kit_lib_root, ec)) return false;
+
+    std::string best_sdk;
+    std::vector<uint64_t> best_sdk_ver;
+    for (const auto &e : fs::directory_iterator(kit_inc_root, ec)) {
+        if (!e.is_directory(ec)) continue;
+        std::string name = e.path().filename().string();
+        auto ver = parse_dotted_version(name);
+        if (ver.empty()) continue;
+        if (!fs::is_directory(kit_inc_root / name / "ucrt", ec) ||
+            !fs::is_directory(kit_lib_root / name / "ucrt" / "x64", ec) ||
+            !fs::is_directory(kit_lib_root / name / "um" / "x64", ec))
+            continue;
+        if (best_sdk.empty() || ver > best_sdk_ver) {
+            best_sdk_ver = std::move(ver);
+            best_sdk = std::move(name);
+        }
+    }
+    if (best_sdk.empty()) return false;
+
+    fs::path vc_bin = vc_dir / "bin" / "Hostx64" / "x64";
+    k.msvc = true;
+    k.cc = (vc_bin / "cl.exe").string();
+    k.linker = (vc_bin / "link.exe").string();
+    k.msvc_bin = vc_bin.string();
+    k.msvc_inc = (vc_dir / "include").string() + ";" + (kit_inc_root / best_sdk / "ucrt").string() + ";" +
+                 (kit_inc_root / best_sdk / "um").string() + ";" + (kit_inc_root / best_sdk / "shared").string();
+    k.msvc_lib = (vc_dir / "lib" / "x64").string() + ";" + (kit_lib_root / best_sdk / "ucrt" / "x64").string() + ";" +
+                 (kit_lib_root / best_sdk / "um" / "x64").string();
+    return true;
 }
 
-// a command's whole output, or nullopt if it failed
-std::optional<std::string> capture(const std::string &cmd) {
-    FILE *p = open_command(cmd);
-    if (!p) return std::nullopt;
-    std::string out;
-    char buf[4096];
-    while (std::fgets(buf, sizeof buf, p)) out += buf;
-    if (!close_command(p)) return std::nullopt;
-    return out;
+void prepend_env_list(const char *name, const std::string &prefix) {
+    const char *cur = std::getenv(name);
+    std::string combined = (cur && *cur) ? (prefix + ";" + cur) : prefix;
+    _putenv_s(name, combined.c_str());
 }
+#endif
 
 std::optional<SourceTree> find_source_tree(std::string *why) {
     auto fail = [&](const char *reason) -> std::optional<SourceTree> {
@@ -177,30 +246,27 @@ std::optional<Kit> find_kit(std::string *why) {
     const char *pf = std::getenv("ProgramFiles(x86)");
     fs::path vswhere = fs::path(pf ? pf : "C:\\Program Files (x86)") / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
     if (fs::is_regular_file(vswhere, ec)) {
-        auto found = capture(quote(vswhere.string()) +
-                             " -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath");
-        if (found) {
-            std::string dir = *found;
-            while (!dir.empty() && (dir.back() == '\n' || dir.back() == '\r')) dir.pop_back();
-            if (fs::path bat = fs::path(dir) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"; !dir.empty() && fs::is_regular_file(bat, ec)) {
-                k.msvc = true, k.cc = bat.string();
-                return k;
-            }
+        auto found = capture_process({vswhere.string(), "-latest", "-products", "*", "-requires",
+                                      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                                      "installationPath"});
+        if (found.ok()) {
+            std::string dir = trim_ascii(found.output);
+            if (!dir.empty() && find_msvc_tools(fs::path(dir), k)) return k;
         }
     }
     return fail("Building games needs Visual Studio's C++ compiler: install \"Build Tools for Visual Studio\" with "
-                "\"Desktop development with C++\" (free, visualstudio.microsoft.com/downloads), then open Clockwork again.");
+                "\"Desktop development with C++\" (free, visualstudio.microsoft.com/downloads), then open IE Recomp again.");
 #else
     for (const char *cc : {"cc", "clang", "gcc"})
-        if (fs::path p = on_path(cc); !p.empty() && capture(quote(p.string()) + " --version")) {
+        if (fs::path p = on_path(cc); !p.empty() && capture_process({p.string(), "--version"}).ok()) {
             k.cc = p.string();
             return k;
         }
 #if defined(__APPLE__)
-    return fail("Building games needs Apple's C compiler: run  xcode-select --install  in Terminal, then open Clockwork again.");
+    return fail("Building games needs Apple's C compiler: run  xcode-select --install  in Terminal, then open IE Recomp again.");
 #else
     return fail("Building games needs a C compiler: install gcc or clang (e.g. the build-essential or base-devel "
-                "package), then open Clockwork again.");
+                "package), then open IE Recomp again.");
 #endif
 #endif
 }
@@ -299,24 +365,21 @@ struct Run {
         std::lock_guard lk(job->lock);
         job->running = false, job->finished = true, job->ok = true, job->progress = 1;
     }
-    // runs a command; its output goes to the log, its last line to the job. `ninja` reads ninja's
-    // "[12/340] ..." lines as the step's progress
-    bool run(const std::string &cmd, bool ninja = false) {
-        note("$ " + cmd);
-        FILE *p = open_command(cmd);
-        if (!p) return false;
-        char buf[4096];
-        while (std::fgets(buf, sizeof buf, p)) {
-            std::string line = buf;
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-            note(line);
-            std::lock_guard lk(job->lock);
-            job->last_line = line;
-            int done = 0, total = 0;
-            if (ninja && std::sscanf(line.c_str(), "[%d/%d]", &done, &total) == 2 && total > 0)
-                job->progress = float(done) / float(total);
-        }
-        return close_command(p);
+    // runs a command directly (no shell); its output goes to the log, its last line to the job.
+    // `ninja` reads ninja's "[12/340] ..." lines as the step's progress
+    bool run(const std::vector<std::string> &args, const fs::path &cwd = {}, bool ninja = false) {
+        note("$ " + format_command_for_log(args));
+        return run_process_streaming(
+            args,
+            [&](const std::string &line) {
+                note(line);
+                std::lock_guard lk(job->lock);
+                job->last_line = line;
+                int done = 0, total = 0;
+                if (ninja && std::sscanf(line.c_str(), "[%d/%d]", &done, &total) == 2 && total > 0)
+                    job->progress = float(done) / float(total);
+            },
+            cwd);
     }
 };
 
@@ -325,53 +388,39 @@ void build_executable(Run &r, const SourceTree &t, const std::string &binary,
                       const std::vector<std::pair<uint64_t, std::string>> &dumps) {
     fs::path gen = t.generated(binary);
     if (gen.empty()) return r.fail(binary, "CMake doesn't know " + binary + "'s generated code folder (an older build folder?).");
-    std::string in_root = (
-#if defined(_WIN32)
-                              "cd /d "
-#else
-                              "cd "
-#endif
-                              + quote(t.root.string()) + " && ");
-    std::string cargo = quote(t.cargo.string()), cmake = quote(t.cmake.string());
+    std::string cargo = t.cargo.string(), cmake = t.cmake.string();
     std::vector<fs::path> unpacked;
     for (auto &[id, path] : dumps) {
         fs::path out = t.root / "extracted" / hex_id(id);
         r.step("Unpacking " + version_name(id) + (update_of(peek_program_id(path).value_or(0)) ? " (update)" : ""));
-        if (!r.run(in_root + cargo + " run --release -p ctrx -- " + quote(path) + " " + quote(out.string())))
+        if (!r.run({cargo, "run", "--release", "-p", "ctrx", "--", path, out.string()}, t.root))
             return r.fail(binary, "Couldn't unpack " + path + ".");
         unpacked.push_back(out);
     }
     r.step("Recompiling to C");
-    std::string emit = in_root + cargo + " run --release -p recomp -- emit " + quote(unpacked[0].string()) + " " + quote(gen.string());
-    for (size_t i = 1; i < unpacked.size(); i++) emit += " " + quote(unpacked[i].string());
-    if (!r.run(emit)) return r.fail(binary, "The recompiler stopped.");
+    std::vector<std::string> emit = {cargo, "run", "--release", "-p", "recomp", "--", "emit", unpacked[0].string(), gen.string()};
+    for (size_t i = 1; i < unpacked.size(); i++) emit.push_back(unpacked[i].string());
+    if (!r.run(emit, t.root)) return r.fail(binary, "The recompiler stopped.");
     r.step("Setting up the build");
-    if (!r.run(in_root + cmake + " -S " + quote(t.root.string()) + " -B " + quote(t.build.string())))
+    if (!r.run({cmake, "-S", t.root.string(), "-B", t.build.string()}, t.root))
         return r.fail(binary, "CMake couldn't set up the build.");
     r.step("Compiling (this takes a while)");
-    if (!r.run(in_root + cmake + " --build " + quote(t.build.string()) + " --target " + binary, true))
+    if (!r.run({cmake, "--build", t.build.string(), "--target", binary}, t.root, true))
         return r.fail(binary, "Compiling stopped.");
     write_marker(marker(t, binary), false, dumps);
     r.succeed(binary);
 }
 
-// Visual Studio's environment (INCLUDE, LIB, PATH for cl and link), taken from vcvars64.bat once
-// and kept in this process, so every compile after it finds the compiler
+// Visual Studio's environment (INCLUDE, LIB, PATH for cl.exe and link.exe), configured directly
+// from discovered toolchain paths once per process without invoking cmd.exe.
 bool enter_msvc(Run &r, const Kit &k) {
 #if defined(_WIN32)
     static bool done = false;
     if (done) return true;
-    auto env = capture(quote(k.cc) + " >nul && set");
-    if (!env) return false;
-    for (size_t at = 0; at < env->size();) {
-        size_t end = env->find('\n', at);
-        if (end == std::string::npos) end = env->size();
-        std::string line = env->substr(at, end - at);
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (auto eq = line.find('='); eq != std::string::npos && eq > 0)
-            _putenv_s(line.substr(0, eq).c_str(), line.substr(eq + 1).c_str());
-        at = end + 1;
-    }
+    if (k.msvc_bin.empty() || k.msvc_inc.empty() || k.msvc_lib.empty()) return false;
+    prepend_env_list("PATH", k.msvc_bin);
+    prepend_env_list("INCLUDE", k.msvc_inc);
+    prepend_env_list("LIB", k.msvc_lib);
     r.note("(Visual Studio: " + k.cc + ")");
     done = true;
     return true;
@@ -393,13 +442,13 @@ void build_module(Run &r, const Kit &k, const std::string &binary, const std::ve
     for (auto &[id, path] : dumps) {
         fs::path out = work / hex_id(id);
         r.step("Unpacking " + version_name(id) + (update_of(peek_program_id(path).value_or(0)) ? " (update)" : ""));
-        if (!r.run(quote(k.ctrx.string()) + " --code-only " + quote(path) + " " + quote(out.string())))
+        if (!r.run({k.ctrx.string(), "--code-only", path, out.string()}))
             return r.fail(binary, "Couldn't unpack " + path + ".");
         unpacked.push_back(out);
     }
     r.step("Recompiling to C");
-    std::string emit = quote(k.recomp.string()) + " emit " + quote(unpacked[0].string()) + " " + quote(gen.string());
-    for (size_t i = 1; i < unpacked.size(); i++) emit += " " + quote(unpacked[i].string());
+    std::vector<std::string> emit = {k.recomp.string(), "emit", unpacked[0].string(), gen.string()};
+    for (size_t i = 1; i < unpacked.size(); i++) emit.push_back(unpacked[i].string());
     if (!r.run(emit)) return r.fail(binary, "The recompiler stopped.");
 
     r.step("Compiling (this takes a while)");
@@ -412,13 +461,13 @@ void build_module(Run &r, const Kit &k, const std::string &binary, const std::ve
     std::sort(sources.begin(), sources.end());
     // VFP multiply-accumulate rounds the product separately (no FMA contraction); signed arithmetic
     // wraps like the ARM instructions it came from
-    std::string includes = " -I" + quote(k.sdk.string()) + " -I" + quote(gen.string());
-    auto compile = [&](const fs::path &src, const fs::path &o) {
-        if (k.msvc)
-            return "cl /nologo /c /O2 /fp:precise /w /I" + quote(k.sdk.string()) + " /I" + quote(gen.string()) +
-                   " " + quote(src.string()) + " /Fo" + quote(o.string());
-        return quote(k.cc) + " -c -O2 -fPIC -fvisibility=hidden -ffp-contract=off -fwrapv -w" + includes + " " +
-               quote(src.string()) + " -o " + quote(o.string());
+    auto compile = [&](const fs::path &src, const fs::path &o) -> std::vector<std::string> {
+        if (k.msvc) {
+            return {k.cc, "/nologo", "/c", "/O2", "/fp:precise", "/fp:contract-", "/w",
+                    "/I" + k.sdk.string(), "/I" + gen.string(), src.string(), "/Fo" + o.string()};
+        }
+        return {k.cc, "-c", "-O2", "-fPIC", "-fvisibility=hidden", "-ffp-contract=off", "-fwrapv", "-w",
+                "-I" + k.sdk.string(), "-I" + gen.string(), src.string(), "-o", o.string()};
     };
     std::vector<fs::path> objects;
     for (auto &src : sources) objects.push_back(obj / (src.stem().string() + (k.msvc ? ".obj" : ".o")));
@@ -443,16 +492,20 @@ void build_module(Run &r, const Kit &k, const std::string &binary, const std::ve
     fs::path rsp = work / "objects.rsp";
     {
         std::ofstream list(rsp);
-        for (auto &o : objects) list << quote(o.generic_string()) << "\n";
+        for (auto &o : objects) list << quote_rsp_arg(o.generic_string()) << "\n";
     }
     fs::path out = game_code::module_path(binary), staged = work / out.filename();
     fs::create_directories(out.parent_path(), ec);
-    std::string link = k.msvc ? "link /nologo /DLL /OUT:" + quote(staged.string()) + " @" + quote(rsp.string())
+    std::vector<std::string> link;
+    if (k.msvc) {
+        link = {k.linker, "/nologo", "/DLL", "/OUT:" + staged.string(), "@" + rsp.string()};
+    } else {
 #if defined(__APPLE__)
-                              : quote(k.cc) + " -dynamiclib -o " + quote(staged.string()) + " @" + quote(rsp.string());
+        link = {k.cc, "-dynamiclib", "-o", staged.string(), "@" + rsp.string()};
 #else
-                              : quote(k.cc) + " -shared -o " + quote(staged.string()) + " @" + quote(rsp.string()) + " -lm";
+        link = {k.cc, "-shared", "-o", staged.string(), "@" + rsp.string(), "-lm"};
 #endif
+    }
     if (!r.run(link)) return r.fail(binary, "Linking stopped (see build.log).");
     fs::remove(out, ec);
     fs::rename(staged, out, ec);

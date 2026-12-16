@@ -24,11 +24,18 @@ class PackageTest(unittest.TestCase):
     def test_game_files_are_refused(self):
         for bad in ["cw/dump/ie3.3ds", "cw/game.cia", "cw/romfs/cro/ina_menu.cro", "cw/x/code.bin",
                     "cw/gen/recomp_0000.c", "cw/gen/cro_ina_menu_002a.c", "cw/gen/cro_ina_menu.h",
-                    "cw/ie3_eur.dll", "cw/ie3_eur_upd.so", "cw/yw2.exe", "cw/yw3_eur",
-                    "cw/saves/main.sav", "cw/audio/bgm.sad",
-                    "cw/sysdata/shared_font.bin", "cw/extracted/a.txt"]:
+                    "cw/ie3.exe", "cw/ie3_eur.dll", "cw/ie3_eur_upd.so", "cw/yw2.exe", "cw/yw3_eur",
+                    "cw/saves/main.sav", "cw/saves/slot.dsv", "cw/rom/game.nds", "cw/audio/bgm.sad",
+                    "cw/audio/sound.bcsar", "cw/romfs.bin", "cw/exefs.bin", "cw/banner.bin",
+                    "cw/sysdata/shared_font.bin", "cw/extracted/a.txt", "cw\\dump\\ie3.3ds"]:
             with self.subTest(bad=bad):
                 self.assertTrue(check_package.problems_in(GOOD + [bad]))
+
+    def test_unsafe_archive_paths_are_refused(self):
+        for bad in ["cw/../escape.txt", "/etc/passwd", "./cw/extra.txt", "cw\\..\\escape.txt"]:
+            with self.subTest(bad=bad):
+                problems = check_package.problems_in(GOOD + [bad])
+                self.assertTrue(any("unsafe archive path" in p for p in problems), problems)
 
     def test_project_sources_pass(self):
         names = ["runtime/src/hle/cro.cpp", "tools/recomp/src/cro.rs", "runtime/src/arm_ops.c"]

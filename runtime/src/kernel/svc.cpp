@@ -576,6 +576,8 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
 } // namespace kernel
 
 extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
+    // ARM exception entry clears the local exclusive monitor.
+    if (ctx) ctx->excl_valid = 0;
     bool exiting = false;
     {
         std::unique_lock lk(kernel::k().lock);

@@ -110,6 +110,18 @@ impl Image {
     pub fn module(file: &[u8], imported: &[u32]) -> Result<(Image, cro::Module), String> {
         let m = cro::Module::parse(file)?;
         let code = m.code().ok_or("the module has no code")?;
+        for s in &m.segments {
+            if s.kind == cro::BSS || s.size == 0 {
+                continue;
+            }
+            let end = s
+                .offset
+                .checked_add(s.size)
+                .ok_or("a CRO segment overflows 32-bit address space")?;
+            if end as usize > file.len() {
+                return Err("a CRO segment runs past the end of the file".into());
+            }
+        }
         let segment = |kind: u32| {
             m.segments
                 .iter()
@@ -141,20 +153,22 @@ impl Image {
     }
 
     pub fn in_text(&self, addr: u32) -> bool {
-        addr >= self.text.addr && addr < self.text.addr + self.text.size
+        addr.checked_sub(self.text.addr).is_some_and(|off| off < self.text.size)
     }
 
     pub fn u32(&self, addr: u32) -> Option<u32> {
         let off = addr.checked_sub(self.base)? as usize;
+        let end = off.checked_add(4)?;
         self.bytes
-            .get(off..off + 4)
+            .get(off..end)
             .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
     }
 
     pub fn u16(&self, addr: u32) -> Option<u16> {
         let off = addr.checked_sub(self.base)? as usize;
+        let end = off.checked_add(2)?;
         self.bytes
-            .get(off..off + 2)
+            .get(off..end)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
     }
 }
@@ -242,5 +256,38 @@ mod tests {
         assert_eq!(loaded.text.size, 0x1000);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn in_text_and_accessors_do_not_overflow_near_u32_max() {
+        let img = Image {
+            base: 0,
+            entry: None,
+            seeds: Vec::new(),
+            dynamic: BTreeSet::new(),
+            bytes: vec![0u8; 8],
+            text: Segment { addr: 0xFFFF_FFF0, size: 0x20 },
+            rodata: Segment { addr: 0, size: 0 },
+            data: Segment { addr: 0, size: 0 },
+        };
+        assert!(img.in_text(0xFFFF_FFF0));
+        assert!(img.in_text(0xFFFF_FFFF));
+        assert!(!img.in_text(0x0000_0000));
+        assert_eq!(img.u32(0xFFFF_FFFE), None);
+        assert_eq!(img.u16(0xFFFF_FFFF), None);
+    }
+
+    #[test]
+    fn module_rejects_oob_code_segment() {
+        let mut b = vec![0u8; 0x200];
+        b[0x80..0x84].copy_from_slice(b"CRO0");
+        let put = |buf: &mut [u8], at: usize, v: u32| buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put(&mut b, 0xC0, 0x1F0);
+        put(&mut b, 0xC8, 0x180);
+        put(&mut b, 0xCC, 1);
+        put(&mut b, 0x180, 0x1E0); // offset
+        put(&mut b, 0x184, 0x100); // size runs past 0x200
+        put(&mut b, 0x188, cro::CODE);
+        assert!(Image::module(&b, &[]).is_err());
     }
 }
