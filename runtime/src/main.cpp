@@ -152,6 +152,8 @@ void install_fault_handler() {}
 #endif
 } // namespace
 
+#include "platform.h"
+
 int main(int argc, char **argv) {
     log_cfg::init();
     install_fault_handler();
@@ -160,6 +162,10 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--launcher") == 0) force_launcher = true;
         else if (std::strcmp(argv[i], "--play") == 0) play = true; // straight into the game
+        else if (std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) platform::set_data_dir(argv[++i]);
+        else if (std::strcmp(argv[i], "--shots-dir") == 0 && i + 1 < argc) platform::set_shots_dir(argv[++i]);
+        else if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) platform::set_config_path(argv[++i]);
+        else if (std::strcmp(argv[i], "--module-dir") == 0 && i + 1 < argc) platform::set_module_dir(argv[++i]);
         else if (std::strcmp(argv[i], "--update") == 0 && i + 1 < argc) {
             if (!frontend::use_update(argv[++i])) {
                 std::fprintf(stderr, "%s isn't a decrypted update Clockwork can read\n", argv[i]);
@@ -167,9 +173,10 @@ int main(int argc, char **argv) {
             }
         }
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            std::printf("Clockwork: Yo-kai Watch, recompiled for PC\n"
-                        "usage: %s [--launcher | --play] [--update <its update (.cia/.cxi)>] [your decrypted game dump "
-                        "(.3ds/.cci/.cxi/.cia)]\n",
+            std::printf("IE Recomp 3DS engine (based on Clockwork)\n"
+                        "usage: %s [--launcher | --play] [--data-dir <dir>] [--shots-dir <dir>] "
+                        "[--config <file.ini>] [--module-dir <dir>] [--update <update (.cia/.cxi)>] "
+                        "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
                         argv[0]);
             return 0;
         } else dump = argv[i];

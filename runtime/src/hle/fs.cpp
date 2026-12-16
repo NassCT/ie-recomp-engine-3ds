@@ -427,8 +427,8 @@ struct FsUser : Service {
                 std::snprintf(buf, sizeof buf, "%02x", b);
                 bytes += buf;
             }
-            LOG("fs: archive %#x (path type %u: %s) not supported; reporting it as not found", id, path.type,
-                bytes.c_str());
+            LOG("fs: archive %#x (path type %u: %s) unsupported; returning %#x", id, path.type,
+                bytes.c_str(), ERR_ARCHIVE_NOT_FOUND);
             return ERR_ARCHIVE_NOT_FOUND;
         }
         }

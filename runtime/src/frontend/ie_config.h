@@ -1,0 +1,104 @@
+#pragma once
+// IE Recomp INI configuration (ie3ogre.ini, ie3bomb.ini, ie3spark.ini): comment- and
+// unknown-key-preserving INI parser/writer plus pure setting mapping helpers.
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace frontend {
+
+struct IniFile {
+    struct Line {
+        enum Kind { Raw, Section, Entry } kind = Raw;
+        std::string raw;     // original line (Raw / Section)
+        std::string section; // lowercase section name (Section / Entry)
+        std::string key;     // original-case key name (Entry)
+        std::string key_lc;  // lowercase key name (Entry)
+        std::string value;   // trimmed value (Entry)
+    };
+
+    std::vector<Line> lines;
+    std::map<std::string, size_t> index; // "section.key" (lowercase) -> index into lines
+
+    void parse(const std::string &text);
+    bool load(const std::filesystem::path &path);
+    std::string serialize() const;
+    bool save(const std::filesystem::path &path) const;
+
+    bool has(const std::string &section, const std::string &key) const;
+    std::string get(const std::string &section, const std::string &key, const std::string &fallback = "") const;
+    bool get_bool(const std::string &section, const std::string &key, bool fallback) const;
+    int get_int(const std::string &section, const std::string &key, int min_v, int max_v, int fallback) const;
+    void set(const std::string &section, const std::string &key, const std::string &value);
+};
+
+// Pure helpers (also exercised by standalone unit tests).
+std::string to_lower_ascii(std::string s);
+std::string trim_ascii(const std::string &s);
+std::vector<std::string> parse_binding_list(const std::string &value);
+std::string join_binding_list(const std::vector<std::string> &items);
+
+// Display auto-detection rules matching the DS engine.
+std::string auto_widescreen_for_aspect(float aspect_ratio);
+bool auto_vsync_for_refresh(float refresh_hz);
+
+// Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
+// code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
+int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
+
+// Resolves which IE Recomp INI file to use for a program ID; empty path if Clockwork's own
+// settings.ini should be used instead.
+std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::filesystem::path &explicit_config,
+                                              const std::filesystem::path &data_dir, bool ie_recomp_mode);
+
+// Default IE Recomp INI text for an IE3 edition (defaults match the launcher & DS engine).
+std::string default_ie3_ini(const std::string &game_title);
+
+// Pure representation of IE Recomp settings mapped to/from an IniFile.
+struct IeConfigValues {
+    // [video]
+    bool fullscreen = true;
+    std::string vsync_mode = "auto";      // auto, on, off
+    bool effective_vsync = true;
+    std::string widescreen_mode = "auto"; // auto, 16:9, 21:9, off
+    bool effective_widescreen = true;
+    std::string layout = "hybrid";        // hybrid, stacked, side-by-side, single
+    bool swap_screens = false;
+    bool pip = true;
+    bool smart_layout = true;
+    int resolution_3d = 2;                // 1..4
+    std::string filter = "nearest";       // nearest, linear, sharp, lcd
+    bool interpolate_3d = false;
+    std::string api = "auto";             // auto, vulkan, d3d12, d3d11, opengl
+    bool gpu_renderer = true;
+    int hud_size = 80;                    // 50..120
+    int camera_zoom = 90;                 // 60..120
+
+    // [audio]
+    int volume = 35;                      // 0..100
+    bool mute = false;
+    bool mute_unfocused = false;
+    bool mono = false;
+    int audio_latency = 1;                // 0..2
+
+    // [game]
+    std::string game_language = "auto";   // auto, en, fr, de, it, es
+    int ctr_language = 1;                 // 1..5
+
+    // [ui]
+    std::string ui_language = "en";       // en, fr, it, ja
+    std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
+    bool achievement_popups = true;
+
+    // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
+    bool keys_by_position = true;
+    std::map<std::string, std::vector<std::string>> keyboard;
+    std::map<std::string, std::vector<std::string>> gamepad;
+};
+
+IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz);
+void store_ie_values(IniFile &ini, const IeConfigValues &v);
+
+} // namespace frontend

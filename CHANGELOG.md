@@ -40,6 +40,12 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Horloge fixe pour les tests** (`YW2_FIXED_CLOCK=1`) : l'horloge du système est celle du jeu. Elle avance de 1 µs à chaque SVC et de 40 cycles à chaque tour de boucle du code du jeu ; les minuteries (VBlank, HID, DSP, attentes du jeu) se déclenchent là où en est le thread qui tourne ; quand tous les threads attendent, elle saute à la minuterie suivante. Trois essais lancés en même temps sur une machine chargée donnent les mêmes empreintes d'images, à l'octet près, et l'ouverture complète (écran titre à l'image 6848).
 
 - **Plan d'intégration au launcher** (`docs/development/LAUNCHER.md`) : reconnaissance du dump (NCSD, décrypté, title ID, complet), compilation sur le PC du joueur avec le kit, lancement avec `ie3ogre.ini`, sauvegardes, police système, ce qui reste à écrire dans le moteur.
+- **Intégration au launcher IE Recomp** :
+  - Options CLI et variables d'environnement compatibles avec le launcher (`--data-dir` / `NTR_DATA_DIR`, `--shots-dir` / `NTR_SHOTS_DIR`, `--config` / `NTR_CONFIG`, `--module-dir` / `IE3_MODULE_DIR`, `NTR_RESTART_EXIT_CODE`) et sauvegardes rangées dans `saves/<stem>/`.
+  - Configuration INI IE Recomp (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`) avec réglages par défaut harmonisés, détection automatique écran large / VSync, préservation des commentaires et clés inconnues, et tests unitaires C++ (`test_ie_config`).
+  - Menu pause en jeu au style IE Recomp (Dear ImGui, polices Kanit / Barlow / Noto Sans JP, icônes vectorielles, 4 langues EN/FR/IT/JA, pause propre du noyau et du son, réattribution clavier/manette, redémarrage et fermeture).
+  - Présence Discord (RPC) toujours active via IPC local, sans option de désactivation.
+  - Outil d'empaquetage de kit 3DS (`tools/kit.py` et tests `tools/tests/test_kit.py`), vérifié par `tools/check_package.py`.
 
 ### Corrigé
 - **Écran tactile imprécis** : le jeu ne prend un appui qu'après l'avoir lu sur deux de ses images. Sur une machine lente (15 images par seconde), un clic rapide tombait entre deux images et le clavier du nom perdait des lettres (« 1makkk… »). Un appui dure maintenant au moins trois images du jeu, et un relâchement deux (0,4 s au plus) : 62 appuis d'une seule image ont tous tapé leur lettre.

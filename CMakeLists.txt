@@ -74,14 +74,18 @@ add_library(runtime OBJECT
     runtime/src/frontend/autobuild.cpp
     runtime/src/game_code.cpp
     runtime/src/level5.cpp
+    runtime/src/frontend/discord.cpp
     runtime/src/frontend/gamebanana.cpp
     runtime/src/frontend/handoff.cpp
+    runtime/src/frontend/ie_config.cpp
     runtime/src/frontend/json.cpp
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
+    runtime/src/frontend/pause_menu.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
     runtime/src/frontend/settings.cpp
+    runtime/src/frontend/ui/ui_lang.cpp
     runtime/src/frontend/updater.cpp
     runtime/src/hle/apt.cpp
     runtime/src/hle/cecd.cpp
@@ -215,3 +219,17 @@ file(WRITE "${CMAKE_BINARY_DIR}/clockwork_binary.c"
 add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
 target_include_directories(clockwork PRIVATE runtime/include)
 target_link_libraries(clockwork PRIVATE runtime)
+
+enable_testing()
+add_executable(test_ie_config
+    runtime/tests/test_ie_config.cpp
+    runtime/src/frontend/ie_config.cpp
+)
+target_include_directories(test_ie_config PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_ie_config PRIVATE /W4)
+else()
+    target_compile_options(test_ie_config PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ie_config COMMAND test_ie_config)
+

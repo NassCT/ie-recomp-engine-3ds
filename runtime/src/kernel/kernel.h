@@ -218,9 +218,17 @@ struct Kernel {
     int released = 0;                  // threads that gave up the CPU for host work (release_cpu)
     std::atomic<uint64_t> virtual_ticks{0}; // the fixed clock
     std::atomic<uint64_t> next_due{UINT64_MAX}; // the earliest timer (fixed clock)
+    std::atomic<bool> paused{false};   // suspended while the in-game pause menu is open
+    std::condition_variable pause_cv;
+    uint64_t pause_started_ns = 0;
+    std::atomic<uint64_t> paused_offset_ns{0};
+    std::atomic<uint64_t> frozen_ns{0};
 };
 
 Kernel &k();
+
+void set_paused(bool paused);
+bool is_paused();
 
 void init(const GameImage &game);
 // runs the main thread from the entry point on the calling host thread; doesn't return

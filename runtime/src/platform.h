@@ -5,10 +5,25 @@
 
 namespace platform {
 // per-user folder for saves and settings (created on first use):
-// Linux $XDG_DATA_HOME/yw2-recomp or ~/.local/share/yw2-recomp,
+// overridden by --data-dir / NTR_DATA_DIR when launched from IE Recomp,
+// otherwise Linux $XDG_DATA_HOME/yw2-recomp or ~/.local/share/yw2-recomp,
 // macOS ~/Library/Application Support/yw2-recomp, Windows %APPDATA%\yw2-recomp
 std::filesystem::path data_dir();
-// a game's own data (its save, secure values) in the data folder: games/<program id>
+// screenshots folder: --shots-dir / NTR_SHOTS_DIR, otherwise data_dir()/captures
+std::filesystem::path shots_dir();
+// explicit settings file (--config / NTR_CONFIG); empty when using the default
+std::filesystem::path config_path();
+// explicit folder holding compiled game modules (--module-dir / IE3_MODULE_DIR); empty by default
+std::filesystem::path module_dir();
+// true when launched under the IE Recomp launcher's layout (--data-dir, --config, NTR_DATA_DIR, NTR_CONFIG)
+bool ie_recomp_mode();
+// overrides called from main() before any path is queried
+void set_data_dir(const std::filesystem::path &dir);
+void set_shots_dir(const std::filesystem::path &dir);
+void set_config_path(const std::filesystem::path &path);
+void set_module_dir(const std::filesystem::path &dir);
+// a game's own data (its save, secure values) in the data folder: saves/<stem> in IE Recomp mode,
+// games/<program id> otherwise
 std::filesystem::path game_dir(uint64_t program_id);
 // where the games' own state lives (saves under games/, extdata, the SD card, StreetPass): the data
 // folder, or YW2_STATE_DIR (a title capture's throwaway folder, so it never touches real saves)
