@@ -183,7 +183,7 @@ mod tests {
         meta.extend_from_slice(&NONE.to_le_bytes());
         meta.extend_from_slice(&(nb.len() as u32).to_le_bytes());
         meta.extend_from_slice(&nb);
-        while meta.len() % 4 != 0 {
+        while (meta.len() & 3) != 0 {
             meta.push(0);
         }
         off
@@ -199,7 +199,7 @@ mod tests {
         meta.extend_from_slice(&NONE.to_le_bytes());
         meta.extend_from_slice(&(nb.len() as u32).to_le_bytes());
         meta.extend_from_slice(&nb);
-        while meta.len() % 4 != 0 {
+        while (meta.len() & 3) != 0 {
             meta.push(0);
         }
         off

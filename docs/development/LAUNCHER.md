@@ -1,7 +1,7 @@
 # Launcher integration
 
-How the [IE Recomp launcher](https://github.com/NassCT/ie-recomp) prepares and starts Inazuma Eleven 3 from the
-player's own `.3ds`, alongside the DS games.
+How the [IE Recomp launcher](https://github.com/NassCT/ie-recomp) inspects, builds, and starts Inazuma Eleven 3 from
+the player's own `.3ds`, alongside the DS games.
 
 ## What the player does
 
@@ -10,7 +10,7 @@ player's own `.3ds`, alongside the DS games.
 
 The game stays a single entry in the launcher; the region and the language come from the dump.
 
-## Recognising the dump
+## Recognising and inspecting the dump
 
 | Check | How | Message when it fails |
 |---|---|---|
@@ -19,12 +19,21 @@ The game stays a single entry in the launcher; the region and the language come 
 | it is a version we know | title ID and product code against `config/ie3_eur/dumps.json` | "This version of Inazuma Eleven 3 is not supported yet." |
 | it is complete | size of partition 0 and the RomFS against the NCCH header | "The dump is cut short. Dump the cartridge again." |
 
-`dumps.json` gives the game (`ie3_eur`), the cartridge (*Team Ogre Attacks!*, *Bomb Blast*, *Lightning Bolt*) and
+`dumps.json` gives the game (`ie3_eur`), the cartridge (*Team Ogre Attacks!*, *Bomb Blast*, *Lightning Bolt*), and
 its languages, for the launcher's labels (region and language always shown).
 
-## Building on the player's PC
+To inspect a dump without writing anything to disk, the launcher invokes:
 
-The same steps as `docs/development/DEVELOPMENT.md`, run by the launcher with the 3DS kit:
+```text
+ctrx inspect --json <dump.3ds|dump.cxi|dump.cia>
+```
+
+JSON fields returned on stdout: `title_id`, `product_code`, `title`, `size`, `partition_size`, `code_compressed`,
+`code_size`, `romfs_size`, `romfs_files`, `cro_count`, and `modules` (relative RomFS paths of CRO/CRS/CRR modules).
+
+## Building on the player's PC & module ABI v3
+
+The launcher runs the same pipeline as `docs/development/DEVELOPMENT.md` using the 3DS kit:
 
 ```text
 ctrx --code-only <dump> <game>/extracted            code.bin, exheader, CRO modules (about 7 MB)
@@ -32,14 +41,24 @@ recomp emit <game>/extracted <game>/generated       about 200 MB of C (24,000 fu
 compile + link game module (.so / .dll / .dylib)    loaded by clockwork via --module-dir
 ```
 
-- The kit (`tools/kit.py`) carries `ctrx`, `recomp`, the runtime binary (`clockwork`) with its shared libraries, and
-  the module sources (`runtime/module/module.c`, `arm_ops.c`, `recomp*.h`). The compiler comes separately, as for the
-  DS games; portable releases carry a fixed kit.
-- The generated C and object files are deleted once the build succeeds; the extracted code is kept to rebuild after
-  an engine update.
-- The RomFS is not extracted: the runtime reads it directly from the dump (1.6 GB).
-- The build is checked like the DS one: the module hash is recorded, and an engine update that changes the recompiler
-  rebuilds it.
+- **Module ABI v3 (`CLOCKWORK_MODULE_VERSION = 3`)**: defined in `runtime/include/recomp_module.h`. A game module
+  exports `clockwork_module(const ClockworkHost *host) -> const ClockworkGame *` and compiles with `sdk/module.c`,
+  `sdk/arm_ops.c`, `sdk/recomp.h`, and `sdk/recomp_module.h` (ABI v3 includes exclusive-monitor tracking for
+  `LDREX`/`STREX`/`CLREX` and `FPSCR` rounding modes). When the runtime and module ABI versions differ,
+  `clockwork_module` returns `NULL` and the launcher rebuilds the module.
+- **3DS kit (`tools/kit.py`)**: packaged with `--clockwork`, `--ctrx`, `--recomp`, repeatable `--lib <shared-lib>`
+  (for bundled runtime libraries such as SDL3), optional `--version`, and `--out <dir|archive.zip>`:
+  ```text
+  python3 tools/kit.py --clockwork build/clockwork --ctrx target/release/ctrx \
+      --recomp target/release/recomp --lib /path/to/libSDL3.so --out dist/ie-recomp-kit-3ds.zip
+  ```
+  Archive layout (verified game-data-free by `tools/check_package.py`):
+  `version.txt`, `game.txt`, `dumps.json`, `bin/{clockwork,ctrx,recomp}`, `lib/` (when `--lib` is passed),
+  `sdk/{recomp.h,recomp_module.h,module.c,arm_ops.c}`, and `licenses/`. The C compiler is downloaded separately, as
+  for DS games; portable releases ship a pinned kit.
+- Generated C and object files are deleted once linking succeeds; extracted code is kept to rebuild after an engine
+  update.
+- The RomFS is never extracted: the runtime reads it directly from the dump (1.6 GB).
 
 ## Starting the game
 
@@ -49,46 +68,79 @@ clockwork --play --data-dir <data> --config <ini> --shots-dir <shots> --module-d
 
 Environment variable equivalents: `NTR_DATA_DIR`, `NTR_CONFIG`, `NTR_SHOTS_DIR`, `IE3_MODULE_DIR`, and
 `NTR_RESTART_EXIT_CODE`. Process handoff/restart (`handoff::play_in`) preserves `--data-dir`, `--shots-dir`,
-`--config`, `--module-dir`, and `--update`, quoting Windows arguments per `CommandLineToArgvW`.
+`--config`, `--module-dir`, and `--update`, quoting Windows arguments per `CommandLineToArgvW`. Unknown CLI flags or
+missing option values exit cleanly with usage diagnostics.
 
 | File / resource | Contents |
 |---|---|
 | `ie3ogre.ini` (`ie3bomb.ini`, `ie3spark.ini`) | `[video]`, `[audio]`, `[game]`, `[ui]`, `[keyboard]`, `[gamepad]` — atomic saves (`.tmp` + rename), comments/unknown keys and comma-separated multi-bindings preserved, control changes propagated to existing sibling IE3 INI files |
 | `saves/<stem>/save/` | the game's save data (flushed on write, `ControlArchive`, and clean exit), copied into the launcher's safety copies |
-| Built-in SIL OFL shared font (no `shared_font.bin` required) | clean-room in-memory 3DS BCFNT synthesizer (`shared_font.cpp`, SIL OFL); an optional user-provided `sysdata/shared_font.bin` in `<data>/sysdata/`, next to the executable, or in `<kit>/sysdata/` overrides it if present |
+| Built-in SIL OFL shared font (no `shared_font.bin` required) | clean-room in-memory 3DS BCFNT synthesizer (`shared_font.cpp`, SIL OFL); an optional player-provided `<data>/sysdata/shared_font.bin` overrides it if present |
 
-Defaults follow the project's choices (fullscreen, VSync `auto`, widescreen `auto` with `16:10`, `16:9`, `21:9`, and
-`off`, `fps_cap = 60` with `30` option, 3D resolution `×2` with `auto` option, pixel screen filter with `linear`,
-`sharp`, and `lcd` options, volume `35`, fast-forward `×4` on `R2` / `Tab` hold and `F2` toggle, English UI,
-`button_icons = auto`, `achievement_popups = true`). Third-party auto-updaters, online services, and debug hotkeys
-(`F5`–`F10`) are disabled in IE Recomp mode.
+## Settings contract (`ie3*.ini`)
+
+Defaults match the project's rules across launcher and engines:
+
+- **Display (`[video]`)**:
+  - `fullscreen = true`, `vsync = auto` (`auto`, `on`, `off`), `fps_cap = 60` (`60` default, or `30` for external frame
+    generation tools; disables `interpolate_3d` when set to `30`).
+  - `widescreen = auto` (`auto`, `16:10`, `16:9`, `21:9`, `off`). Auto thresholds match the DS engine: `< 1.50` `off`,
+    `[1.50, 1.68)` `16:10` (margin `0`, native 5:3), `[1.68, 2.05)` `16:9` (margin `14`, 428 columns), `>= 2.05` `21:9`
+    (margin `80`, 560 columns).
+  - `layout = hybrid` (`hybrid`, `stacked`, `side-by-side`, `single`). **Hybrid** places the large primary screen
+    beside the smaller secondary screen inside a `16:10` (`576 × 360`), `16:9` (`640 × 360`), or `21:9` (`840 × 360`)
+    logical canvas with zero overlap, exact aspect-ratio preservation for both screens, and exact bottom-screen touch
+    mapping (`runtime/src/frontend/screen_layout.h`). **Single** shows one large screen with an optional movable,
+    scroll-resizable PiP inset (`pip`, `pip_spot`, `pip_x`, `pip_y`, `pip_size`).
+  - `resolution_3d = 2` (`auto`, or fixed `1`–`4`). When set to `auto`, `pica::AutoResolution` starts at `×2` and
+    dynamically adjusts `×1`–`×4` using DS-matching hysteresis (0.5 s windows, 5 s startup settle, exponential
+    oscillation cooldown), displaying `Auto (×N)` in the pause menu while preserving `resolution_3d = auto` on disk
+    (disabled under `YW2_FIXED_CLOCK=1`, headless mode, pause, or fast-forward).
+  - `filter = nearest` (`nearest`, `linear`, `sharp`, `lcd`), `interpolate_3d = false`, `api = auto`
+    (`auto`, `vulkan`, `d3d12`, `d3d11`, `opengl`), `hud_size = 80`, `camera_zoom = 90`.
+- **Audio (`[audio]`)**: `volume = 35`, `mute = false`, `mute_unfocused = false`, `mono = false`, `latency = 1`
+  (`0` = 50 ms, `1` = 67 ms, `2` = 100 ms). Driven by adaptive `AudioPacer` (`±0.5%` drift correction, 4–5 ms linear
+  anti-click fades on pause/resume/fast-forward, mirrored underrun tail, RecompLauncher-safe telemetry logs).
+- **Gameplay & UI (`[game]`, `[ui]`, `[keyboard]`, `[gamepad]`)**:
+  - `language = auto` (`auto`, `en`, `fr`, `de`, `it`, `es`), `fast_forward_speed = 4` (`2..10`, `R2` / `Tab` hold and
+    `F2` toggle, coupled to `kernel::set_speed`).
+  - `[ui]`: `language = en` (`en`, `fr`, `it`, `ja`), `button_icons = auto`, `achievement_popups = true`.
+  - Always-on Discord Rich Presence (no option to disable). Third-party auto-updaters, online services, and debug
+    hotkeys (`F5`–`F10`) are disabled in IE Recomp mode.
 
 ## Engine-side status
 
 Implemented:
-1. **CLI contract & configuration**: `ie3ogre.ini` / `ie3bomb.ini` / `ie3spark.ini`, atomic saves, multi-binding
-   preservation, sibling control propagation, `handoff::play_in` CLI propagation with `CommandLineToArgvW` quoting,
-   and `NTR_*` / `IE3_MODULE_DIR` overrides.
-2. **In-memory SIL OFL shared font fallback**: zero `shared_font.bin` required to boot and play IE3 (covered by
-   `test_shared_font`).
-3. **Adaptive `AudioPacer`**: latency-based buffering (50 / 67 / 100 ms), ±0.5% drift correction, 4–5 ms linear
-   anti-click fades on pause/resume/fast-forward, mirrored underrun tail, and RecompLauncher-safe logs (`test_audio_pacer`).
-4. **Pause menu & UI ergonomics**: Dear ImGui IE Recomp menu in EN/FR/IT/JA with per-option one-sentence help lines,
-   yellow Small Screen tip, PiP mouse right-drag / scroll-wheel resize / right double-click reset, `16:10`/`16:9`/`21:9`
-   widescreen, `fps_cap` 60/30, `filter=lcd`, `video_api`, adaptive `button_icons`, keyboard/gamepad rebinding including
-   triggers, analog sticks, and secondary bindings (`+`).
-5. **Fast-forward ×4**: `[game] fast_forward_speed` (`2..10`, default `4`), `R2` / `Tab` hold and `F2` toggle,
-   intermediate present skipping, and zero-click `AudioPacer` fade-out/mute/fade-in transitions.
-6. **Always-on Discord Rich Presence**: local IPC without fake `party`/`join` fields, UTF-8-safe clipping, 2 s I/O
-   timeouts on Windows overlapped pipes and POSIX sockets (`EINTR`/`FD_CLOEXEC`), graceful retry without permanent
-   lockout, and zero user display-name logging.
-7. **Core runtime hardening**: thread & TLS reclamation (`3DS-01`), coalescing 64 MiB bounded linear allocator
-   (`3DS-02`), deferred GPU LCD texture retirement (`3DS-07`/`3DS-09`), atomic memory/seqlock clock/FS/SOC hardening,
-   and 6 standalone Release-active C++ CTests (`test_ie_config`, `test_audio_bcstm`, `test_shared_font`,
-   `test_audio_pacer`, `test_linear_alloc`, `test_kernel_fs`).
-8. **3DS kit packaging**: `tools/kit.py`, verified by `tools/check_package.py` and uploaded as CI artifacts in `build.yml`.
+1. **CLI contract, dump inspection & configuration**: `ctrx inspect --json`, `ie3ogre.ini` / `ie3bomb.ini` /
+   `ie3spark.ini`, atomic saves, multi-binding preservation, sibling control propagation, `handoff::play_in` with
+   `CommandLineToArgvW` quoting, strict CLI parser validation, and `NTR_*` / `IE3_MODULE_DIR` overrides.
+2. **In-memory SIL OFL shared font fallback**: zero `shared_font.bin` required to boot and play IE3 (`test_shared_font`).
+3. **Adaptive `AudioPacer` & decoupled DSP**: latency-based buffering (50 / 67 / 100 ms), ±0.5% drift correction,
+   4–5 ms anti-click fades, mirrored underrun tail, chunked mono/fade processing, and RecompLauncher-safe log hygiene
+   (`test_audio_pacer`, `test_log_hygiene.py`).
+4. **Display layouts, widescreen & dynamic 3D resolution**: dedicated non-overlapping widescreen `hybrid` layout
+   (`16:10`/`16:9`/`21:9`) with exact bottom-screen touch mapping (`test_screen_layout`), `stacked`/`side-by-side`/
+   `single` + movable PiP, dynamic `resolution_3d = auto` (`test_res_auto`), `fps_cap` 60/30, `filter = lcd`, and
+   `video_api` selection.
+5. **Pause menu & 4-language glossary alignment**: Dear ImGui IE Recomp menu in EN/FR/IT/JA aligned with
+   `glossaire-i18n.md`, unified sorted `ui_lang_{fr,it,ja}.h` catalogues with 100% key and embedded Japanese glyph
+   coverage (`test_ui_lang`, `test_i18n_glossary.py`), per-option help lines, yellow Small Screen tip, adaptive
+   `button_icons`, and full keyboard/gamepad rebinding (triggers, sticks, secondary bindings `+`).
+6. **Physical fast-forward (`×2`–`×10`)**: `kernel::set_speed` scaling real kernel timers/clocks (bypassed in
+   `YW2_FIXED_CLOCK=1`, reset on pause/exit), intermediate present skipping, and click-free `AudioPacer` transitions.
+7. **Always-on Discord Rich Presence**: local IPC without fake `party`/`join` fields, UTF-8-safe clipping, 2 s I/O
+   timeouts on Windows overlapped pipes and POSIX sockets (`EINTR`/`FD_CLOEXEC`), exponential retry backoff, and zero
+   user display-name logging.
+8. **Core runtime, CRO & security hardening**: ABI v3 (`CLOCKWORK_MODULE_VERSION = 3`) with exclusive monitor and
+   `FPSCR` rounding, hardened `ldr:ro` (`LoadCRO`/`UnloadCRO`/`LinkCRO`/`UnlinkCRO`, `.data` relocation bounds &
+   mirroring, all-or-nothing `rebase`/`copy_in` rollback), shell-free `proc_exec`, coalescing 64 MiB linear allocator,
+   thread/TLS reclamation, deferred GPU LCD texture retirement, and 12 standalone Release-active C++ CTests
+   (`test_ie_config`, `test_audio_bcstm`, `test_shared_font`, `test_audio_pacer`, `test_linear_alloc`,
+   `test_kernel_fs`, `test_video_cro`, `test_wave4_hle`, `test_res_auto`, `test_proc_exec`, `test_screen_layout`,
+   `test_ui_lang`).
+9. **3DS kit packaging**: `tools/kit.py` (with repeatable `--lib`), verified by `tools/check_package.py` and uploaded
+   as CI artifacts in `build.yml`.
 
 Still to write:
 1. Game-memory area detection for Discord `set_place` and story-flag addresses for achievements.
-2. Kernel wall-clock time scaling hook (`kernel::set_speed`) so ARM11 timers also accelerate ×N during fast-forward.
-3. Release workflow publishing the kit, after the owner's go-ahead.
+2. Release workflow publishing the kit, after the owner's go-ahead.

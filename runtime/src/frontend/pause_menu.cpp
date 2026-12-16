@@ -710,19 +710,18 @@ void draw_display_page() {
                                                    : 0;
     if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
                    {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")},
-                   ui::L("How the two 3DS screens share the window: Hybrid adapts to each scene, or choose Stacked, Side by side or Single screen."))) {
+                   ui::L("How the two 3DS screens share the window: Hybrid places the large primary screen beside the smaller secondary screen, or choose Stacked, Side by side or Single screen."))) {
         static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side", "single"};
         s.screen_layout = kLayouts[lay_idx];
-        s.smart_layout = (lay_idx == 0);
         changed = true;
     }
 
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
     changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
-                          ui::L("Shows the second screen as a movable inset in Hybrid and Single screen layouts."));
+                          ui::L("Shows the second screen as a movable inset in Single screen layout."));
     tip_box(ui::L("With the mouse: drag the small screen with the right button to place it, turn the wheel over it to resize it, and double-click it with the right button to put it back at its default place and size."));
-    if (s.picture_in_picture && (s.screen_layout == "hybrid" || s.screen_layout == "single")) {
+    if (s.picture_in_picture && s.screen_layout == "single") {
         changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
                               ui::L("Its height, as a share of the window's height."));
     }

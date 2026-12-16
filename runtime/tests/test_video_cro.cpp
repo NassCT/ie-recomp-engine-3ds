@@ -42,8 +42,6 @@
     } while (0)
 
 namespace cro {
-uint32_t link(uint32_t address);
-uint32_t unlink(uint32_t address);
 void reset_for_test();
 } // namespace cro
 
@@ -675,20 +673,191 @@ static void test_cro_rebase_failure_data_reloc_and_link_unlink() {
     CHECK(!mem::is_committed(CRO_RUN));
     CHECK(std::memcmp(mem::ptr(CRO_BUF), orig_buf.data(), CRO_SIZE) == 0);
 
-    // 2) Successful LoadCRO must patch the external .data relocation in BOTH CRO_BUF+0x400 (for the game's
-    // post-LoadCRO copy) AND CRO_DATA+0x00!
+    // 1b) Unaligned target address, invalid fix_level, and already-committed target must fail safely
+    // without triggering fatal(), clobbering existing pages, or mutating CRO_BUF.
+    CHECK(cro::load(CRO_BUF, CRO_RUN + 0x100u, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) != 0);
+    CHECK(cro::load(CRO_BUF, CRO_RUN, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 4, &fixed) != 0);
+    CHECK(!mem::is_committed(CRO_RUN));
+    {
+        constexpr uint32_t BUSY_ADDR = 0x08440000u;
+        mem::commit(BUSY_ADDR, mem::PAGE);
+        w32(BUSY_ADDR, 0xCAFEBABEu);
+        CHECK(cro::load(CRO_BUF, BUSY_ADDR, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) != 0);
+        CHECK(mem::is_committed(BUSY_ADDR));
+        CHECK(mem::read32(BUSY_ADDR) == 0xCAFEBABEu);
+        mem::decommit(BUSY_ADDR, mem::PAGE);
+    }
+
+    // 1c) Out-of-bounds pointer table entry in an in-place load (address == buffer) must fail BEFORE
+    // mutating a single byte of the CRO buffer.
+    {
+        build_cro(CRO_BUF);
+        w32(CRO_BUF + 0x380, 0x2000u); // IMPORT_NAMED[0].name_off > CRO_SIZE (0x1000)
+        std::vector<uint8_t> bad_snap(mem::ptr(CRO_BUF), mem::ptr(CRO_BUF) + CRO_SIZE);
+        CHECK(cro::load(CRO_BUF, CRO_BUF, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) != 0);
+        CHECK(std::memcmp(mem::ptr(CRO_BUF), bad_snap.data(), CRO_SIZE) == 0);
+    }
+
+    // 1d) Internal .data relocation + out-of-bounds 4-byte external relocation (off = s.size - 2) guard.
+    build_cro(CRO_BUF);
+    // Add 1 internal ABS32 relocation targeting DATA+0x04 -> seg 0 (CODE) + 0x20
+    w32(CRO_BUF + 0x128, 0x3C0); // INTERNAL_RELOCATION
+    w32(CRO_BUF + 0x12C, 1);     // INTERNAL_RELOCATION_NUM
+    w32(CRO_BUF + 0x3C0, (0x04u << 4) | 1u); // target: seg 1 (DATA) + 0x04
+    w8(CRO_BUF + 0x3C4, 2);                  // ABS32
+    w8(CRO_BUF + 0x3C5, 0);                  // symbol seg 0 (CODE)
+    w32(CRO_BUF + 0x3C8, 0x20u);             // addend 0x20
+    // Add a second external relocation entry in the same batch at DATA + 0xFE (only 2 bytes left in 0x100!).
+    w32(CRO_BUF + 0x0FC, 2);
+    w8(CRO_BUF + 0x365, 0); // first entry is_end = 0
+    w32(CRO_BUF + 0x36C, (0xFEu << 4) | 1u); // OOB 4-byte target in DATA!
+    w8(CRO_BUF + 0x370, 2);
+    w8(CRO_BUF + 0x371, 1); // is_end = 1
+    w32(CRO_BUF + 0x374, 0);
+    w32(CRO_BUF + 0x500, 0xA5A5A5A5u); // sentinel right after DATA (0x400 + 0x100)
+    w32(CRO_DATA + 0x100, 0x5A5A5A5Au);
+
+    // 2) Successful LoadCRO must patch BOTH external and internal .data relocations in CRO_BUF and CRO_DATA,
+    // skip the OOB 4-byte relocation without corrupting sentinels, and link into CRS.NEXT_CRO.
     CHECK(cro::load(CRO_BUF, CRO_RUN, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) == 0);
     CHECK(mem::read32(CRO_BUF + 0x400) == expected_sym);
     CHECK(mem::read32(CRO_DATA + 0x00) == expected_sym);
+    CHECK(mem::read32(CRO_BUF + 0x404) == CRO_RUN + 0x220u);
+    CHECK(mem::read32(CRO_DATA + 0x04) == CRO_RUN + 0x220u);
+    CHECK(mem::read32(CRO_BUF + 0x500) == 0xA5A5A5A5u);
+    CHECK(mem::read32(CRO_DATA + 0x100) == 0x5A5A5A5Au);
+    CHECK(mem::read32(CRS_BUF + 0x088) == CRO_RUN); // CRS.NEXT_CRO head == CRO_RUN
 
-    // 3) UnlinkCRO must reset the external .data relocation back to ON_UNRESOLVED (CRO_RUN + 0x210),
-    // and LinkCRO must re-resolve it back to expected_sym.
-    CHECK(cro::unlink(CRO_RUN) == 0);
+    // Duplicate load at same address must fail cleanly without touching the loaded module.
+    CHECK(cro::load(CRO_BUF, CRO_RUN, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) != 0);
+
+    // 3) Exercise ldr:ro IPC commands 0x0007 (UnlinkCRO) and 0x0006 (LinkCRO):
+    // UnlinkCRO removes from CRS list and resets .data external reloc to ON_UNRESOLVED;
+    // LinkCRO re-inserts into CRS list and re-resolves .data external reloc to expected_sym.
+    hle::register_ldr_ro();
+    auto ldr = hle::get_service("ldr:ro");
+    CHECK(ldr != nullptr);
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto call_ldr = [&](uint16_t id, std::initializer_list<uint32_t> args) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        ldr->handle(req);
+        return cmd[1];
+    };
+
+    CHECK(call_ldr(0x0007, {CRO_RUN}) == 0); // UnlinkCRO
     CHECK(mem::read32(CRO_DATA + 0x00) == CRO_RUN + 0x210u);
-    CHECK(cro::link(CRO_RUN) == 0);
+    CHECK(mem::read32(CRS_BUF + 0x088) == 0u); // removed from CRS.NEXT_CRO
+    CHECK(call_ldr(0x0007, {CRO_RUN}) == 0);   // idempotent second UnlinkCRO
+    CHECK(call_ldr(0x0007, {0x09990000u}) != 0); // unknown address rejected
+    CHECK(call_ldr(0x0007, {CRS_BUF}) != 0);     // cannot unlink static CRS
+    CHECK(call_ldr(0x0006, {CRO_RUN}) == 0);     // LinkCRO
     CHECK(mem::read32(CRO_DATA + 0x00) == expected_sym);
+    CHECK(mem::read32(CRS_BUF + 0x088) == CRO_RUN); // re-linked into CRS.NEXT_CRO
+    CHECK(call_ldr(0x0006, {0x09990000u}) != 0);    // unknown address rejected
 
-    // 4) UnloadCRO must restore orig_data_offset (0x400) in the returned buffer and decommit CRO_RUN.
+    // 4) Multi-module shadowed export + UnlinkCRO fallback test:
+    // Load module A (exporting "sym_foo" at A_code+0x50 and "sym_a" at A_code+0x60) and module B
+    // (importing both "sym_foo" and "sym_a" into B's .data). When A is unlinked, B's "sym_a"
+    // resets to B's ON_UNRESOLVED while B's "sym_foo" falls back cleanly to CRS's expected_sym!
+    constexpr uint32_t MODA_BUF = 0x08450000u;
+    constexpr uint32_t MODA_RUN = 0x08460000u;
+    constexpr uint32_t MODB_BUF = 0x08470000u;
+    constexpr uint32_t MODB_RUN = 0x08480000u;
+    constexpr uint32_t MODB_DATA = 0x08490000u;
+    mem::commit(MODA_BUF, mem::PAGE);
+    mem::commit(MODB_BUF, mem::PAGE);
+    mem::commit(MODB_DATA, mem::PAGE);
+    std::memset(mem::ptr(MODA_BUF), 0, mem::PAGE);
+    std::memset(mem::ptr(MODB_BUF), 0, mem::PAGE);
+    std::memset(mem::ptr(MODB_DATA), 0, mem::PAGE);
+
+    // Module A: CODE seg0 at 0x200 (size 0x100), exports "sym_foo" (code+0x50) and "sym_a" (code+0x60).
+    std::memcpy(mem::ptr(MODA_BUF + 0x080), "CRO0", 4);
+    w32(MODA_BUF + 0x0AC, (0x10u << 4) | 0u);
+    w32(MODA_BUF + 0x0B0, 0x200);
+    w32(MODA_BUF + 0x0B4, 0x100);
+    w32(MODA_BUF + 0x0C0, 0x300);
+    wstr(MODA_BUF + 0x300, "mod_a");
+    w32(MODA_BUF + 0x0C8, 0x320);
+    w32(MODA_BUF + 0x0CC, 1);
+    w32(MODA_BUF + 0x320, 0x200);
+    w32(MODA_BUF + 0x324, 0x100);
+    w32(MODA_BUF + 0x328, 0);
+    w32(MODA_BUF + 0x0D0, 0x340);
+    w32(MODA_BUF + 0x0D4, 2);
+    w32(MODA_BUF + 0x340, 0x360);
+    w32(MODA_BUF + 0x344, (0x50u << 4) | 0u);
+    w32(MODA_BUF + 0x348, 0x370);
+    w32(MODA_BUF + 0x34C, (0x60u << 4) | 0u);
+    wstr(MODA_BUF + 0x360, "sym_foo");
+    wstr(MODA_BUF + 0x370, "sym_a");
+
+    // Module B: CODE seg0 + DATA seg1 (0x400, size 0x100), imports "sym_foo" -> DATA+0 and "sym_a" -> DATA+4.
+    std::memcpy(mem::ptr(MODB_BUF + 0x080), "CRO0", 4);
+    w32(MODB_BUF + 0x0AC, (0x10u << 4) | 0u);
+    w32(MODB_BUF + 0x0B0, 0x200);
+    w32(MODB_BUF + 0x0B4, 0x100);
+    w32(MODB_BUF + 0x0C0, 0x300);
+    wstr(MODB_BUF + 0x300, "mod_b");
+    w32(MODB_BUF + 0x0C8, 0x320);
+    w32(MODB_BUF + 0x0CC, 2);
+    w32(MODB_BUF + 0x320, 0x200);
+    w32(MODB_BUF + 0x324, 0x100);
+    w32(MODB_BUF + 0x328, 0);
+    w32(MODB_BUF + 0x32C, 0x400);
+    w32(MODB_BUF + 0x330, 0x100);
+    w32(MODB_BUF + 0x334, 2);
+    w32(MODB_BUF + 0x0F8, 0x350);
+    w32(MODB_BUF + 0x0FC, 2);
+    // Batch 0: DATA+0x00
+    w32(MODB_BUF + 0x350, (0x00u << 4) | 1u);
+    w8(MODB_BUF + 0x354, 2);
+    w8(MODB_BUF + 0x355, 1);
+    w32(MODB_BUF + 0x358, 0);
+    // Batch 1: DATA+0x04
+    w32(MODB_BUF + 0x35C, (0x04u << 4) | 1u);
+    w8(MODB_BUF + 0x360, 2);
+    w8(MODB_BUF + 0x361, 1);
+    w32(MODB_BUF + 0x364, 0);
+    // IMPORT_NAMED (2 entries)
+    w32(MODB_BUF + 0x100, 0x380);
+    w32(MODB_BUF + 0x104, 2);
+    w32(MODB_BUF + 0x380, 0x3A0);
+    w32(MODB_BUF + 0x384, 0x350);
+    w32(MODB_BUF + 0x388, 0x3B0);
+    w32(MODB_BUF + 0x38C, 0x35C);
+    wstr(MODB_BUF + 0x3A0, "sym_foo");
+    wstr(MODB_BUF + 0x3B0, "sym_a");
+
+    CHECK(cro::load(MODA_BUF, MODA_RUN, CRO_SIZE, 0, 0, 0, 0, true, 0, &fixed) == 0);
+    CHECK(cro::load(MODB_BUF, MODB_RUN, CRO_SIZE, MODB_DATA, 0x100, 0, 0, true, 0, &fixed) == 0);
+    CHECK(mem::read32(MODB_DATA + 0x00) == expected_sym);       // resolved from CRS first
+    CHECK(mem::read32(MODB_DATA + 0x04) == MODA_RUN + 0x260u);  // resolved from mod_a
+
+    // Unlinking mod_a must reset mod_b's sym_a to ON_UNRESOLVED while keeping sym_foo resolved via CRS!
+    CHECK(call_ldr(0x0007, {MODA_RUN}) == 0);
+    CHECK(mem::read32(MODB_DATA + 0x00) == expected_sym);
+    CHECK(mem::read32(MODB_DATA + 0x04) == MODB_RUN + 0x210u);
+
+    // Re-linking mod_a restores sym_a in mod_b.
+    CHECK(call_ldr(0x0006, {MODA_RUN}) == 0);
+    CHECK(mem::read32(MODB_DATA + 0x04) == MODA_RUN + 0x260u);
+
+    CHECK(cro::unload(MODB_RUN) == 0);
+    CHECK(cro::unload(MODA_RUN) == 0);
+    CHECK(!mem::is_committed(MODA_RUN) && !mem::is_committed(MODB_RUN));
+    mem::decommit(MODA_BUF, mem::PAGE);
+    mem::decommit(MODB_BUF, mem::PAGE);
+    mem::decommit(MODB_DATA, mem::PAGE);
+
+    // 5) UnloadCRO must restore orig_data_offset (0x400) in the returned buffer and decommit CRO_RUN.
     CHECK(cro::unload(CRO_RUN) == 0);
     CHECK(!mem::is_committed(CRO_RUN));
     CHECK(mem::read32(CRO_BUF + 0x32C) == 0x400u);

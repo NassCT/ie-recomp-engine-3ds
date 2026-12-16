@@ -21,6 +21,8 @@ RecompFn lookup(uint32_t addr);
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address);
 uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,
               uint32_t bss_size, bool auto_link, uint32_t fix_level, uint32_t *fixed_size);
+uint32_t link(uint32_t address);
+uint32_t unlink(uint32_t address);
 uint32_t unload(uint32_t address);
 
 } // namespace cro

@@ -18,7 +18,7 @@ struct Callbacks {
 void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_title, const Callbacks &callbacks);
 void shutdown();
 
-// Updates the active graphics backend description shown in Display > Renderer.
+// Updates the active graphics backend description shown in Display › Renderer.
 void set_active_renderer(const std::string &name);
 // Updates the currently active scale chosen by resolution_3d = auto (0 when fixed).
 void set_auto_resolution_scale(int scale);

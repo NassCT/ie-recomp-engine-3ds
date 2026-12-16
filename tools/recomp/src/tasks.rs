@@ -195,9 +195,9 @@ mod tests {
         let lit_tbl = base + 0x0184;
         let lit_sp = base + 0x0188;
 
-        let yield_entry = base + 0x0000;
+        let yield_entry = base;
         let yield_words = [
-            (yield_entry + 0x00, 0xE52D_E004), // str lr, [sp, #-4]!
+            (yield_entry, 0xE52D_E004), // str lr, [sp, #-4]!
             (yield_entry + 0x04, ldr_pc(2, yield_entry + 0x04, lit_cur)),
             (yield_entry + 0x08, 0xE592_0000), // ldr r0, [r2]
             (yield_entry + 0x0C, 0xE080_0000), // add r0, r0, r0
@@ -213,7 +213,7 @@ mod tests {
 
         let exit_entry = base + 0x0040;
         let exit_words = [
-            (exit_entry + 0x00, ldr_pc(2, exit_entry + 0x00, lit_cur)),
+            (exit_entry, ldr_pc(2, exit_entry, lit_cur)),
             (exit_entry + 0x04, 0xE592_0000), // ldr r0, [r2]
             (exit_entry + 0x08, 0xE080_0000), // add r0, r0, r0
             (exit_entry + 0x0C, 0xE080_0000), // add r0, r0, r0
@@ -229,7 +229,7 @@ mod tests {
 
         let run_all_entry = base + 0x0080;
         let run_all_words = [
-            (run_all_entry + 0x00, 0xE3A0_1000), // mov r1, #0
+            (run_all_entry, 0xE3A0_1000), // mov r1, #0
             (run_all_entry + 0x04, ldr_pc(2, run_all_entry + 0x04, lit_tbl)),
             (run_all_entry + 0x08, ldr_pc(0, run_all_entry + 0x08, lit_cur)),
             (run_all_entry + 0x0C, 0xE580_1000), // str r1, [r0]

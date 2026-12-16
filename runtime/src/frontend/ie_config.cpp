@@ -333,7 +333,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "[video]\n"
       << "; Widescreen: auto, 16:10, 16:9, 21:9 or off. auto picks from your display's aspect ratio.\n"
       << "widescreen = auto\n"
-      << "; Screen layout: hybrid (adaptive one-screen), stacked, side-by-side or single.\n"
+      << "; Screen layout: hybrid (large primary screen beside small secondary screen), stacked, side-by-side or single.\n"
       << "layout = hybrid\n"
       << "swap_screens = false\n"
       << "pip = true\n"
