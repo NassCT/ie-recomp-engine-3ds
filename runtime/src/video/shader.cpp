@@ -41,7 +41,10 @@ struct Frame {
 } // namespace
 
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]) {
-    Vec4 tmp[16] = {};
+    // Initialize temporary registers with w=1 (homogeneous default); shaders such as IE3's 2D
+    // portrait pipeline write r14.xyz / r15.xyz and then apply DP4 with 4x4 matrices.
+    Vec4 tmp[16];
+    for (Vec4 &t : tmp) t = {{0.0f, 0.0f, 0.0f, 1.0f}};
     int32_t addr[3] = {0, 0, 0}; // a0.x, a0.y, aL
     bool cond[2] = {false, false};
     Frame stack[16];

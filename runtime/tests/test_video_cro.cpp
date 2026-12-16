@@ -1161,12 +1161,68 @@ static void test_task_cancellation_and_thread_teardown() {
     mem::decommit(TASK_MEM, 2 * mem::PAGE);
 }
 
+static void test_shader_temp_register_homogeneous_default() {
+    // Reproduces IE3's 2D portrait/sprite vertex shader: writes r14.xyz and r15.xyz via DP4
+    // without explicitly setting r14.w or r15.w, then applies DP4 with 4x4 view/projection
+    // matrices. Temporary registers must default to (0, 0, 0, 1) so clip w stays 1.0.
+    pica::ShaderSetup s{};
+    // Swizzle descriptors: src1=.xyzw, src2=.xyzw, dest mask = .x / .y / .z / .w / .xyzw
+    s.swizzle[0] = 0x0006C368u; // mask .x
+    s.swizzle[1] = 0x0006C364u; // mask .y
+    s.swizzle[2] = 0x0006C362u; // mask .z
+    s.swizzle[3] = 0x0006C361u; // mask .w
+    s.swizzle[4] = 0x0000036Fu; // mask .xyzw (MOV)
+
+    // World (c8..c10), view (c4..c6), projection (c0..c3)
+    s.f[0] = {{0.0f, 1.0f / 120.0f, 0.0f, 1.0f}};
+    s.f[1] = {{-1.0f / 200.0f, 0.0f, 0.0f, 1.0f}};
+    s.f[2] = {{0.0f, 0.0f, 1.0f / 4096.0f, 1.0f / 4096.0f}};
+    s.f[3] = {{0.0f, 0.0f, 0.0f, 1.0f}};
+    s.f[4] = {{1.0f, 0.0f, 0.0f, 0.0f}};
+    s.f[5] = {{0.0f, 1.0f, 0.0f, 0.0f}};
+    s.f[6] = {{0.0f, 0.0f, 1.0f, -1.0f}};
+    s.f[8] = {{64.0f, 0.0f, 0.0f, 20.0f}};
+    s.f[9] = {{0.0f, 64.0f, 0.0f, -14.0f}};
+    s.f[10] = {{0.0f, 0.0f, 1.0f, 0.0f}};
+
+    // Encode DP4 (op=0x02), MOV (op=0x13), END (op=0x22)
+    auto dp4 = [](uint32_t dst, uint32_t s1, uint32_t s2, uint32_t desc) {
+        return (0x02u << 26) | (dst << 21) | (s1 << 12) | (s2 << 7) | desc;
+    };
+    auto mov = [](uint32_t dst, uint32_t s1, uint32_t desc) {
+        return (0x13u << 26) | (dst << 21) | (s1 << 12) | desc;
+    };
+    s.code[0] = dp4(0x1E, 0x28, 0x00, 0); // DP4 r14.x, c8, v0
+    s.code[1] = dp4(0x1E, 0x29, 0x00, 1); // DP4 r14.y, c9, v0
+    s.code[2] = dp4(0x1E, 0x2A, 0x00, 2); // DP4 r14.z, c10, v0
+    s.code[3] = dp4(0x1F, 0x24, 0x1E, 0); // DP4 r15.x, c4, r14
+    s.code[4] = dp4(0x1F, 0x25, 0x1E, 1); // DP4 r15.y, c5, r14
+    s.code[5] = dp4(0x1F, 0x26, 0x1E, 2); // DP4 r15.z, c6, r14 (uses r14.w == 1)
+    s.code[6] = dp4(0x00, 0x20, 0x1F, 0); // DP4 o0.x, c0, r15 (uses r15.w == 1)
+    s.code[7] = dp4(0x00, 0x21, 0x1F, 1); // DP4 o0.y, c1, r15 (uses r15.w == 1)
+    s.code[8] = dp4(0x00, 0x22, 0x1F, 2); // DP4 o0.z, c2, r15
+    s.code[9] = dp4(0x00, 0x23, 0x1F, 3); // DP4 o0.w, c3, r15 (must be 1.0)
+    s.code[10] = mov(0x01, 0x10, 4);      // MOV o1.xyzw, r0 (unwritten -> 0,0,0,1)
+    s.code[11] = 0x22u << 26;             // END
+
+    pica::Vec4 in[16] = {}, out[16] = {};
+    in[0] = {{0.0f, 0.0f, 0.0f, 1.0f}};
+    pica::run_shader(s, 0, in, out);
+
+    CHECK(std::fabs(out[0][0] - (1.0f - 14.0f / 120.0f)) < 1e-4f);
+    CHECK(std::fabs(out[0][1] - (1.0f - 20.0f / 200.0f)) < 1e-4f);
+    CHECK(std::fabs(out[0][2] - 0.0f) < 1e-4f);
+    CHECK(std::fabs(out[0][3] - 1.0f) < 1e-4f);
+    CHECK(out[1][0] == 0.0f && out[1][1] == 0.0f && out[1][2] == 0.0f && out[1][3] == 1.0f);
+}
+
 int main() {
     mem::init();
     test_log_bounds_and_concurrency();
     test_pool_lifecycle_and_early_shutdown();
     test_y2r_odd_dimensions_and_unlocked_conversion();
     test_pica_and_lighting_guards();
+    test_shader_temp_register_homogeneous_default();
     test_gsp_hw_regs_force_black_and_multithread_swaps();
     test_cro_rebase_failure_data_reloc_and_link_unlink();
     test_cro_ie3_manual_link_sequence();
