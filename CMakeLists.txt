@@ -185,8 +185,14 @@ foreach(entry IN LISTS CLOCKWORK_GAMES)
     add_library(${name}_code OBJECT ${sources})
     target_include_directories(${name}_code PUBLIC runtime/include ${dir})
     if(MSVC)
-        target_compile_options(${name}_code PRIVATE /fp:precise /fp:contract- /w)
-    else()
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${name}_code PRIVATE /fp:precise /clang:-ffp-contract=off /clang:-fwrapv /w)
+        else()
+            # MSVC has no -fwrapv flag; /fp:precise /fp:contract- disables FMA contraction while
+            # MSVC preserves two's-complement wrapping for signed arithmetic.
+            target_compile_options(${name}_code PRIVATE /fp:precise /fp:contract- /w)
+        endif()
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
         target_compile_options(${name}_code PRIVATE -ffp-contract=off -fwrapv -w)
     endif()
     # its CRO modules' code (cro_lookup.c, from recomp emit; older generated folders have none)
@@ -306,3 +312,32 @@ else()
     target_compile_options(test_kernel_fs PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_kernel_fs COMMAND test_kernel_fs)
+
+add_executable(test_video_cro
+    runtime/tests/test_video_cro.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/hle/cro.cpp
+    runtime/src/hle/ldr_ro.cpp
+    runtime/src/hle/task.cpp
+    runtime/src/hle/y2r.cpp
+    runtime/src/hle/gsp.cpp
+    runtime/src/video/lighting.cpp
+    runtime/src/video/pica.cpp
+    runtime/src/video/transfer.cpp
+    runtime/src/video/shader.cpp
+    runtime/src/video/texture.cpp
+    runtime/src/video/raster.cpp
+)
+target_include_directories(test_video_cro PRIVATE runtime/src runtime/include)
+target_link_libraries(test_video_cro PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_video_cro PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_video_cro PRIVATE /W4)
+else()
+    target_compile_options(test_video_cro PRIVATE -Wall -Wextra)
+    target_link_libraries(test_video_cro PRIVATE m)
+endif()
+add_test(NAME test_video_cro COMMAND test_video_cro)

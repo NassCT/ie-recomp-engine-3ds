@@ -73,19 +73,24 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     }
     if (in_fmt > 4 || out_fmt > 4 || !in_w || !in_h || !out_w || !out_h) return;
     uint32_t w = out_w >> (scale ? 1 : 0), h = out_h >> (scale == 2 ? 1 : 0);
-    const uint8_t *src = any_ptr(in, in_w * in_h * fb_bpp(in_fmt));
-    uint8_t *dst = any_ptr(out, w * h * fb_bpp(out_fmt));
+    if (!w || !h) return;
+    uint64_t src_bytes = uint64_t(in_w) * uint64_t(in_h) * fb_bpp(in_fmt);
+    uint64_t dst_bytes = uint64_t(w) * uint64_t(h) * fb_bpp(out_fmt);
+    if (src_bytes > 0x10000000ull || dst_bytes > 0x10000000ull) return;
+    const uint8_t *src = any_ptr(in, uint32_t(src_bytes));
+    uint8_t *dst = any_ptr(out, uint32_t(dst_bytes));
     if (!src || !dst) {
         LOG("pica: display transfer %08x -> %08x outside mapped memory", in, out);
         return;
     }
     auto t0 = std::chrono::steady_clock::now();
     if (gpu::display_transfer(in, out, in_w, in_h, out_w, out_h, flags)) return;
-    gpu::before_cpu_read(in, in_w * in_h * fb_bpp(in_fmt));
-    src = any_ptr(in, in_w * in_h * fb_bpp(in_fmt));
+    gpu::before_cpu_read(in, uint32_t(src_bytes));
+    src = any_ptr(in, uint32_t(src_bytes));
+    if (!src) return;
     wide_display_transfer(in, out, in_w, in_h, out_w, flags);
     convert_transfer(src, in_w, in_h, dst, out_w, out_h, flags);
-    gpu::invalidate(out, w * h * fb_bpp(out_fmt));
+    gpu::invalidate(out, uint32_t(dst_bytes));
     time_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
 }
 
@@ -112,8 +117,8 @@ void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, ui
         uint32_t n = std::min({in_width - ipos, out_width - opos, size});
         std::memmove(dst, src, n);
         src += n, dst += n, ipos += n, opos += n, size -= n;
-        if (ipos == in_width) src += in_gap, ipos = 0;
-        if (opos == out_width) dst += out_gap, opos = 0;
+        if (size && ipos == in_width) src += in_gap, ipos = 0;
+        if (size && opos == out_width) dst += out_gap, opos = 0;
     }
 }
 
@@ -134,8 +139,10 @@ void read_lcd_host(const uint8_t *fb, uint32_t stride, uint32_t format, int widt
 }
 
 void read_lcd(uint32_t addr, uint32_t stride, uint32_t format, int width, uint8_t *out) {
+    if (width <= 0) return;
     uint32_t bpp = fb_bpp((format & 7) > 4 ? FB_RGB8 : format & 7);
-    const uint8_t *fb = any_ptr(addr, std::max(stride, 240 * bpp) * uint32_t(width));
+    uint64_t bytes = uint64_t(std::max(stride, 240u * bpp)) * uint64_t(width);
+    const uint8_t *fb = bytes <= 0x10000000ull ? any_ptr(addr, uint32_t(bytes)) : nullptr;
     if (!fb) {
         std::memset(out, 0, size_t(width) * 240 * 4);
         return;

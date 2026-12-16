@@ -6,18 +6,17 @@
 
 #include "log.h"
 #include "memory.h"
+#include "pool.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <algorithm>
-#include <cmath>
-#include <condition_variable>
-#include <functional>
-#include <mutex>
-#include <thread>
-#include <vector>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 namespace pica {
 
@@ -51,59 +50,8 @@ namespace {
 
 void count_draw(bool is_3d);
 
-// A pool of threads for parallel vertex shading: run(count, fn) calls fn(begin, end) on slices
-// of [0, count) and returns when all are done.
-class Workers {
-public:
-    Workers() {
-        unsigned hw = std::thread::hardware_concurrency();
-        lanes = int(std::clamp(hw ? hw : 1u, 1u, 8u));
-        for (int i = 1; i < lanes; i++) std::thread([this, i] { loop(i); }).detach();
-    }
-    void run(size_t count, const std::function<void(size_t, size_t)> &fn) {
-        if (lanes == 1 || count < 64) return fn(0, count);
-        {
-            std::lock_guard lk(lock);
-            job = &fn, job_count = count, pending = lanes - 1, generation++;
-        }
-        wake.notify_all();
-        slice(0, fn, count);
-        std::unique_lock lk(lock);
-        done.wait(lk, [&] { return pending == 0; });
-    }
-
-private:
-    int lanes = 1, pending = 0;
-    uint64_t generation = 0;
-    size_t job_count = 0;
-    const std::function<void(size_t, size_t)> *job = nullptr;
-    std::mutex lock;
-    std::condition_variable wake, done;
-
-    void slice(int lane, const std::function<void(size_t, size_t)> &fn, size_t count) {
-        size_t per = (count + size_t(lanes) - 1) / size_t(lanes);
-        size_t begin = std::min(count, per * size_t(lane)), end = std::min(count, begin + per);
-        if (begin < end) fn(begin, end);
-    }
-    void loop(int lane) {
-        uint64_t seen = 0;
-        for (;;) {
-            const std::function<void(size_t, size_t)> *fn;
-            size_t count;
-            {
-                std::unique_lock lk(lock);
-                wake.wait(lk, [&] { return generation != seen; });
-                seen = generation, fn = job, count = job_count;
-            }
-            slice(lane, *fn, count);
-            std::lock_guard lk(lock);
-            if (--pending == 0) done.notify_one();
-        }
-    }
-};
-
-Workers &workers() {
-    static Workers w;
+Pool &workers() {
+    static Pool w;
     return w;
 }
 
@@ -282,7 +230,7 @@ bool fills_screen(const std::vector<Vertex> &tris) {
 
 std::mutex draw_log_lock;
 std::string draw_log_path, draw_log_text;
-int draw_log_state = 0; // 0 off, 1 armed (starts with the next top frame), 2 recording
+std::atomic<int> draw_log_state{0}; // 0 off, 1 armed (starts with the next top frame), 2 recording
 struct DrawStats {
     uint32_t tris, behind; // triangles, and those with a vertex behind the eye (w <= 0)
     float xlo, xhi, ylo, yhi; // normalized device coordinates of the vertices in front
@@ -473,7 +421,8 @@ void draw(bool indexed) {
     bool wide = regs[INDEX_BUFFER] >> 31;
     if (indexed) {
         uint32_t base = (regs[ATTR_BASE] & 0x1FFFFFFE) << 3;
-        indices = phys(base + (regs[INDEX_BUFFER] & 0x0FFFFFFF), n * (wide ? 2 : 1));
+        uint64_t idx_bytes = uint64_t(n) * (wide ? 2u : 1u);
+        indices = idx_bytes <= 0x10000000ull ? phys(base + (regs[INDEX_BUFFER] & 0x0FFFFFFF), uint32_t(idx_bytes)) : nullptr;
         if (!indices) {
             LOG("pica: index buffer outside GPU memory; draw skipped");
             deferring = false;
@@ -501,7 +450,7 @@ void draw(bool indexed) {
             }
         }
         shaded.resize(unique.size());
-        workers().run(unique.size(), [&](size_t begin, size_t end) {
+        workers().run_slices(unique.size(), 64, [&](size_t begin, size_t end) {
             Vec4 attrs[16];
             for (size_t k = begin; k < end; k++) {
                 loader.read(unique[k], attrs);
@@ -665,7 +614,17 @@ uint32_t byte_mask(uint32_t nibble) {
 namespace {
 void process_command_list(uint32_t addr, uint32_t size) {
     for (int lists = 0; lists < 4096; lists++) {
-        if (!mem::is_committed(mem::page_down(addr))) {
+        uint64_t end64 = uint64_t(addr) + uint64_t(size);
+        bool mapped = size > 0 && end64 <= (uint64_t(1) << 32);
+        if (mapped) {
+            for (uint64_t page = mem::page_down(addr); page < end64; page += mem::PAGE) {
+                if (!mem::is_committed(uint32_t(page))) {
+                    mapped = false;
+                    break;
+                }
+            }
+        }
+        if (!mapped) {
             LOG("pica: command list at %08x is unmapped", addr);
             return;
         }

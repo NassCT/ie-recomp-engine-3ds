@@ -37,15 +37,31 @@ struct Job {
 };
 
 std::atomic<bool> enabled{false};
-int want_factor = 2;
+std::atomic<int> want_factor{2};
 std::mutex lock;
 std::condition_variable wake;
 std::vector<Job> jobs;
 size_t queued_bytes = 0;
-std::unordered_set<uint64_t> seen; // queued, done or failed this session
+std::unordered_set<uint64_t> seen; // queued, done or skipped this session
 std::vector<std::pair<uint64_t, std::string>> ready;
-bool worker_started = false;
+bool worker_stop = false;
 int failures = 0;
+
+struct WorkerOwner {
+    std::thread th;
+    ~WorkerOwner() {
+        {
+            std::lock_guard lk(lock);
+            worker_stop = true;
+        }
+        wake.notify_all();
+        if (th.joinable()) th.join();
+    }
+};
+WorkerOwner &worker_owner() {
+    static WorkerOwner owner;
+    return owner;
+}
 
 // runs Real-ESRGAN on every PNG in `in`, writing them to `out`; true if it exited cleanly
 bool run_tool(const fs::path &program, const fs::path &in, const fs::path &out, int factor) {
@@ -62,7 +78,8 @@ bool run_tool(const fs::path &program, const fs::path &in, const fs::path &out, 
     SDL_Process *p = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
     if (!p) {
-        LOG("upscale: couldn't start %s: %s", prog.c_str(), SDL_GetError());
+        if (log_cfg::diagnostic) LOG("upscale: couldn't start %s: %s", prog.c_str(), SDL_GetError());
+        else LOG("upscale: couldn't start %s", prog.c_str());
         return false;
     }
     int code = -1;
@@ -108,7 +125,7 @@ void upscale_batch(const std::vector<Job> &batch, int factor) {
     LOG("upscale: %d of %zu texture%s at %dx in %.1f s", done, batch.size(), batch.size() == 1 ? "" : "s", factor, s);
     std::lock_guard lk(lock);
     if (!ok && done == 0 && ++failures >= 2) {
-        LOG("upscale: Real-ESRGAN keeps failing; upscaling is off until the game restarts");
+        LOG("upscale: Real-ESRGAN stopped responding; upscaling is off until the game restarts");
         enabled = false;
     } else if (done) {
         failures = 0;
@@ -120,19 +137,18 @@ void worker() {
         std::vector<Job> batch;
         {
             std::unique_lock lk(lock);
-            wake.wait(lk, [] { return !jobs.empty(); });
-        }
-        // gather what an area brings in at once: the program loads its model once per batch
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-        {
-            std::lock_guard lk(lock);
+            wake.wait(lk, [] { return worker_stop || !jobs.empty(); });
+            if (worker_stop) return;
+            // gather what an area brings in at once: the program loads its model once per batch
+            wake.wait_for(lk, std::chrono::milliseconds(1500), [] { return worker_stop; });
+            if (worker_stop) return;
             batch = std::move(jobs);
             jobs.clear(), queued_bytes = 0;
         }
         std::map<int, std::vector<Job>> by_factor;
         for (Job &j : batch) by_factor[j.factor].push_back(std::move(j));
         for (auto &[factor, list] : by_factor)
-            if (enabled) upscale_batch(list, factor);
+            if (enabled.load(std::memory_order_acquire) && !worker_stop) upscale_batch(list, factor);
     }
 }
 
@@ -141,7 +157,9 @@ void worker() {
 fs::path tool_folder() { return platform::data_dir() / "tools" / "realesrgan"; }
 
 fs::path tool() {
+    static std::mutex tool_lock;
     static fs::path found;
+    std::lock_guard lk(tool_lock);
     std::error_code ec;
     if (!found.empty() && fs::exists(found, ec)) return found;
     found.clear();
@@ -156,31 +174,33 @@ fs::path cache_folder() {
 }
 
 void configure(bool on, int factor) {
-    want_factor = factor >= 4 ? 4 : 2;
-    if (!on) return void(enabled = false);
-    if (tool().empty()) {
+    want_factor.store(factor >= 4 ? 4 : 2, std::memory_order_release);
+    if (!on) return void(enabled.store(false, std::memory_order_release));
+    fs::path prog = tool();
+    if (prog.empty()) {
         LOG("upscale: Real-ESRGAN upscaling is on but Real-ESRGAN isn't installed (Graphics settings in the launcher)");
-        return void(enabled = false);
+        return void(enabled.store(false, std::memory_order_release));
     }
     std::error_code ec;
     fs::create_directories(cache_folder(), ec);
-    enabled = true;
-    LOG("upscale: Real-ESRGAN upscaling at %dx with %s", want_factor, tool().string().c_str());
+    enabled.store(true, std::memory_order_release);
+    LOG("upscale: Real-ESRGAN upscaling at %dx with %s", want_factor.load(std::memory_order_acquire), prog.string().c_str());
 }
 
-bool on() { return enabled; }
+bool on() { return enabled.load(std::memory_order_acquire); }
 
 void request(uint64_t hash, uint32_t width, uint32_t height, const uint8_t *rgba) {
-    if (!enabled || width < 8 || height < 8) return;
-    int factor = want_factor;
+    if (!enabled.load(std::memory_order_acquire) || width < 8 || height < 8) return;
+    int factor = want_factor.load(std::memory_order_acquire);
     while (factor > 2 && std::max(width, height) * uint32_t(factor) > MAX_SIDE) factor /= 2;
     if (std::max(width, height) * uint32_t(factor) > 2 * MAX_SIDE) return;
     size_t bytes = size_t(width) * height * 4;
     std::lock_guard lk(lock);
-    if (queued_bytes + bytes > MAX_QUEUED || !seen.insert(hash).second) return;
+    if (worker_stop || queued_bytes + bytes > MAX_QUEUED || !seen.insert(hash).second) return;
     jobs.push_back({hash, width, height, factor, std::vector<uint8_t>(rgba, rgba + bytes)});
     queued_bytes += bytes;
-    if (!worker_started) std::thread(worker).detach(), worker_started = true;
+    WorkerOwner &owner = worker_owner();
+    if (!owner.th.joinable()) owner.th = std::thread(worker);
     wake.notify_one();
 }
 

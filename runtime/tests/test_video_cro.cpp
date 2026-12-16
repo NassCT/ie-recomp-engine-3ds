@@ -1,0 +1,757 @@
+// Standalone Release-active unit tests for 3DS log, Pool, CRO/ldr:ro, task fibers,
+// Y2R, GSP, and PICA/lighting hardening (3DS-13, 3DS-14, 3DS-15, 3DS-17, 3DS-18, 3DS-24, 3DS-25, 3DS-53).
+
+#include "frontend/frontend.h"
+#include "game_code.h"
+#include "hle/cro.h"
+#include "hle/service.h"
+#include "kernel/kernel.h"
+#include "log.h"
+#include "memory.h"
+#include "pool.h"
+#include "recomp.h"
+#include "video/gpu/gpu.h"
+#include "video/internal.h"
+#include "video/pica.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
+
+namespace cro {
+uint32_t link(uint32_t address);
+uint32_t unlink(uint32_t address);
+void reset_for_test();
+} // namespace cro
+
+namespace hle {
+void register_ldr_ro();
+void register_y2r();
+void register_gsp();
+
+namespace y2r {
+enum InputFormat : uint8_t { YUV422_8 = 0, YUV420_8 = 1, YUV422_16 = 2, YUV420_16 = 3, YUYV422 = 4 };
+enum OutputFormat : uint8_t { RGBA8 = 0, RGB8 = 1, RGB5A1 = 2, RGB565 = 3 };
+struct ClampedDims {
+    uint32_t w = 0, h = 0;
+    uint32_t cw = 0, ch = 0;
+    uint32_t dst_w = 0, dst_h = 0;
+    bool valid = false;
+};
+ClampedDims clamp_dimensions(uint32_t width, uint32_t height, uint8_t input_format, uint8_t block_alignment);
+std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::vector<uint8_t> &ub,
+                                     const std::vector<uint8_t> &vb, uint32_t width, uint32_t height,
+                                     uint8_t input_format, uint8_t output_format, uint8_t block_alignment,
+                                     uint16_t alpha, const int16_t c[8]);
+} // namespace y2r
+} // namespace hle
+
+// ---- minimal runtime stubs for standalone CLOCKWORK_TESTS_ONLY linking ----
+
+namespace {
+std::map<std::string, std::shared_ptr<hle::Service>> g_services;
+std::map<kernel::Handle, std::shared_ptr<kernel::Object>> g_handles;
+kernel::Handle g_next_handle = 0x100;
+std::function<void()> g_vblank_cb;
+
+std::vector<uint8_t> g_last_static_buf;
+int g_game_frames = 0;
+struct PresentedFrame {
+    int width = 0, height = 0;
+    std::vector<uint8_t> rgba;
+};
+PresentedFrame g_presented[2];
+std::atomic<int> g_gpu_invalidations{0};
+
+std::atomic<int> g_task_runs{0};
+uint32_t g_task_current_addr = 0;
+uint32_t g_task_table_addr = 0;
+} // namespace
+
+namespace game_code {
+const RecompModule *cro_modules() { return nullptr; }
+size_t cro_module_count() { return 0; }
+} // namespace game_code
+
+extern "C" void recomp_call_indirect(Ctx *ctx, uint32_t entry) {
+    if (entry == 0x00123450u) {
+        g_task_runs.fetch_add(1, std::memory_order_relaxed);
+        recomp_task(ctx, 2, g_task_current_addr, g_task_table_addr); // Task_Yield
+        g_task_runs.fetch_add(1, std::memory_order_relaxed);
+        recomp_task(ctx, 3, g_task_current_addr, g_task_table_addr); // Task_Exit
+    }
+}
+
+extern "C" void recomp_unhandled(Ctx *, uint32_t, const char *what) {
+    std::fprintf(stderr, "unexpected recomp_unhandled: %s\n", what ? what : "(null)");
+    std::abort();
+}
+
+namespace kernel {
+void Event::signal() { signaled = true; }
+Handle add_handle(std::shared_ptr<Object> obj) {
+    Handle h = g_next_handle++;
+    g_handles[h] = std::move(obj);
+    return h;
+}
+std::shared_ptr<Object> get_handle(Handle h) {
+    auto it = g_handles.find(h);
+    return it == g_handles.end() ? nullptr : it->second;
+}
+bool fixed_clock() { return true; }
+Thread *current_thread() { return nullptr; }
+void release_cpu() {}
+void reacquire_cpu(std::unique_lock<std::mutex> &, Thread *) {}
+void schedule_periodic(uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+} // namespace kernel
+
+namespace hle {
+void register_service(std::initializer_list<const char *> names, std::shared_ptr<Service> service) {
+    for (const char *n : names) g_services[n] = service;
+}
+std::shared_ptr<Service> get_service(const std::string &name) {
+    auto it = g_services.find(name);
+    return it == g_services.end() ? nullptr : it->second;
+}
+void Request::push_static_buffer(Response &r, uint32_t id, const void *data, uint32_t size) {
+    g_last_static_buf.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
+    r.push((size << 14) | ((id & 0xF) << 10) | 2u);
+    r.push(0);
+}
+uint32_t Request::static_buffer_size(uint32_t) const { return 0x80; }
+[[noreturn]] void unimplemented(const Service &s, const Request &req) {
+    std::fprintf(stderr, "unexpected unimplemented IPC %s %#x\n", s.name.c_str(), req.id());
+    std::abort();
+}
+} // namespace hle
+
+namespace frontend {
+void game_frame() { g_game_frames++; }
+void present(int screen, const uint8_t *rgba, int width, int height) {
+    if (screen < 0 || screen > 1) return;
+    g_presented[screen].width = width;
+    g_presented[screen].height = height;
+    g_presented[screen].rgba.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
+}
+void present_gpu(int, SDL_GPUTexture *, int, int) {}
+} // namespace frontend
+
+namespace pica {
+void requested_enhancement(int *margin, int *scale) {
+    *margin = 0;
+    *scale = 1;
+}
+float camera_zoom() { return 1.0f; }
+bool wide_target(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, ShadowTarget *) { return false; }
+void wide_before_texture(uint32_t) {}
+void wide_memory_filled(uint32_t, uint32_t) {}
+void wide_display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+const uint8_t *wide_lcd(uint32_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *) { return nullptr; }
+
+namespace gpu {
+Costs costs{};
+bool active() { return false; }
+int take_readback_count() { return 0; }
+void take_pass_counts(int *passes, int *flushes) {
+    *passes = 0;
+    *flushes = 0;
+}
+void begin_list() {}
+void begin_draw() {}
+void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void end_draw() {}
+void flush() {}
+bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+void before_cpu_read(uint32_t, uint32_t) {}
+void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memory_order_relaxed); }
+void vblank() {}
+SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
+SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
+} // namespace gpu
+} // namespace pica
+
+// ---- 3DS-13: log bounded formatting, capped buffer size, and thread-safety ----
+
+static void test_log_bounds_and_concurrency() {
+    const size_t total_bytes = log_cfg::recent_capacity() * log_cfg::recent_line_size();
+    CHECK(total_bytes >= (256u << 10) && total_bytes <= (1u << 20)); // capped to [256 KiB, 1 MiB]
+
+    // Tiny buffer capacities must never overrun canary bytes or return out-of-range lengths.
+    CHECK(log_cfg::format_recent_line(nullptr, 16, 1.25, "hello") == 0);
+    {
+        char buf[16];
+        std::memset(buf, 0x5A, sizeof buf);
+        CHECK(log_cfg::format_recent_line(buf, 0, 1.25, "hello") == 0);
+        CHECK(buf[0] == 0x5A);
+
+        CHECK(log_cfg::format_recent_line(buf, 1, 1.25, "hello") == 0);
+        CHECK(buf[0] == '\0');
+        CHECK(buf[1] == 0x5A);
+
+        // Timestamp alone ("%9.3f ") is 10 chars, so cap = 6 truncates inside timestamp cleanly.
+        size_t n = log_cfg::format_recent_line(buf, 6, 123456.789, "overflow payload %d", 42);
+        CHECK(n == 5);
+        CHECK(buf[5] == '\0');
+        CHECK(buf[6] == 0x5A);
+    }
+
+    // Long payload into 128-byte buffer must truncate cleanly with canary intact.
+    {
+        std::string big(512, 'X');
+        char buf[140];
+        std::memset(buf, 0x3C, sizeof buf);
+        size_t n = log_cfg::format_recent_line(buf, 128, 0.5, "[svc] %s", big.c_str());
+        CHECK(n == 127);
+        CHECK(buf[127] == '\0');
+        CHECK(buf[128] == 0x3C);
+    }
+
+    // Concurrent remember() + save_recent() across 4 threads exceeding the ring buffer capacity.
+    log_cfg::reset_recent_for_test(true);
+    const std::filesystem::path tmp_log =
+        std::filesystem::temp_directory_path() / "ie3_test_video_cro_recent.txt";
+    std::error_code ec;
+    std::filesystem::remove(tmp_log, ec);
+
+    std::atomic<bool> writers_done{false};
+    std::vector<std::thread> writers;
+    for (int t = 0; t < 4; t++) {
+        writers.emplace_back([t] {
+            for (int i = 0; i < 1500; i++) {
+                log_cfg::remember("[ipc] thread=%d seq=%d payload=%064d", t, i, i);
+            }
+        });
+    }
+    std::thread saver([&] {
+        while (!writers_done.load(std::memory_order_acquire)) {
+            log_cfg::save_recent(tmp_log.string().c_str());
+        }
+    });
+    for (auto &w : writers) w.join();
+    writers_done.store(true, std::memory_order_release);
+    saver.join();
+
+    log_cfg::save_recent(tmp_log.string().c_str());
+    std::ifstream in(tmp_log);
+    CHECK(in.is_open());
+    size_t line_count = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        CHECK(line.size() < log_cfg::recent_line_size());
+        CHECK(line.find("[ipc]") != std::string::npos);
+        line_count++;
+    }
+    in.close();
+    CHECK(line_count == log_cfg::recent_capacity());
+    std::filesystem::remove(tmp_log, ec);
+    log_cfg::reset_recent_for_test(false);
+}
+
+// ---- 3DS-53: Pool early shutdown, parallel execution, and concurrent teardown ----
+
+static void test_pool_lifecycle_and_early_shutdown() {
+    // Immediate construction + destruction (early shutdown with zero jobs dispatched).
+    for (int iter = 0; iter < 20; iter++) {
+        Pool p(4);
+        CHECK(p.lane_count() >= 1);
+    }
+
+    // Parallel slice execution sums every index exactly once.
+    {
+        Pool p(4);
+        constexpr size_t N = 10000;
+        std::vector<uint32_t> vals(N, 0);
+        p.run_slices(N, 64, [&](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; i++) vals[i] = uint32_t(i + 1);
+        });
+        uint64_t sum = 0;
+        for (uint32_t v : vals) sum += v;
+        CHECK(sum == uint64_t(N) * uint64_t(N + 1) / 2);
+
+        // Explicit shutdown twice must be idempotent, and post-shutdown work runs synchronously.
+        p.shutdown();
+        p.shutdown();
+        CHECK(p.stopped());
+        int ran = 0;
+        p.run_lanes([&](int lane, int total) {
+            CHECK(lane == 0 && total == 1);
+            ran++;
+        });
+        CHECK(ran == 1);
+    }
+
+    // Concurrent shutdown while a batch is actively running must finish the batch without deadlock.
+    for (int iter = 0; iter < 10; iter++) {
+        Pool p(4);
+        std::atomic<int> completed{0};
+        std::atomic<bool> started{false};
+        std::thread runner([&] {
+            p.run_lanes([&](int, int) {
+                started.store(true, std::memory_order_release);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                completed.fetch_add(1, std::memory_order_relaxed);
+            });
+        });
+        while (!started.load(std::memory_order_acquire)) std::this_thread::yield();
+        p.shutdown();
+        runner.join();
+        CHECK(completed.load() == p.lane_count());
+    }
+}
+
+// ---- 3DS-17: Y2R odd-dimension clamping & unlocked conversion ----
+
+static void test_y2r_odd_dimensions_and_unlocked_conversion() {
+    using namespace hle::y2r;
+    // Odd/zero/oversized dimension clamping
+    CHECK(!clamp_dimensions(0, 16, YUV422_8, 0).valid);
+    CHECK(!clamp_dimensions(1, 16, YUV422_8, 0).valid);
+    CHECK(!clamp_dimensions(16, 1, YUV420_8, 0).valid);
+    CHECK(!clamp_dimensions(16, 16, 99, 0).valid);
+
+    {
+        auto d = clamp_dimensions(5, 3, YUV422_8, 0);
+        CHECK(d.valid && d.w == 4 && d.h == 3 && d.cw == 2 && d.ch == 3 && d.dst_w == 4 && d.dst_h == 3);
+    }
+    {
+        auto d = clamp_dimensions(5, 3, YUV420_8, 0);
+        CHECK(d.valid && d.w == 4 && d.h == 2 && d.cw == 2 && d.ch == 1 && d.dst_w == 4 && d.dst_h == 2);
+    }
+    {
+        auto d = clamp_dimensions(15, 9, YUV420_8, 1);
+        CHECK(d.valid && d.w == 14 && d.h == 8 && d.dst_w == 16 && d.dst_h == 8);
+    }
+    {
+        auto d = clamp_dimensions(4096, 2048, YUV422_8, 0);
+        CHECK(d.valid && d.w == 1024 && d.h == 1024);
+    }
+
+    static constexpr int16_t BT601[8] = {0x100, 0x166, 0xB6, 0x58, 0x1C5, -0x166F, 0x10EE, -0x1C5B};
+    // Odd 5x3 across YUV422_8, YUV420_8, YUYV422, and tiled block_alignment=1 must stay in bounds.
+    std::vector<uint8_t> y5x3(5 * 3, 200), u5x3(5 * 3, 128), v5x3(5 * 3, 128);
+    auto out_422 = convert_buffers(y5x3, u5x3, v5x3, 5, 3, YUV422_8, RGBA8, 0, 0xFF, BT601);
+    CHECK(out_422.size() == 4 * 3 * 4);
+    auto out_420 = convert_buffers(y5x3, u5x3, v5x3, 5, 3, YUV420_8, RGBA8, 0, 0xFF, BT601);
+    CHECK(out_420.size() == 4 * 2 * 4);
+    auto out_tiled = convert_buffers(y5x3, u5x3, v5x3, 5, 3, YUV420_8, RGBA8, 1, 0xFF, BT601);
+    CHECK(out_tiled.size() == 8 * 8 * 4);
+    std::vector<uint8_t> yuyv5x3(5 * 3 * 2, 128);
+    auto out_yuyv = convert_buffers(yuyv5x3, {}, {}, 5, 3, YUYV422, RGBA8, 0, 0xFF, BT601);
+    CHECK(out_yuyv.size() == 4 * 3 * 4);
+    auto out_1x1 = convert_buffers({200}, {128}, {128}, 1, 1, YUV420_8, RGBA8, 0, 0xFF, BT601);
+    CHECK(out_1x1.empty());
+
+    // End-to-end y2r:u IPC StartConversion with odd dimensions releases lock and invalidates GPU.
+    hle::register_y2r();
+    auto svc = hle::get_service("y2r:u");
+    CHECK(svc != nullptr);
+
+    constexpr uint32_t Y_ADDR = 0x08100000u;
+    constexpr uint32_t U_ADDR = 0x08101000u;
+    constexpr uint32_t V_ADDR = 0x08102000u;
+    constexpr uint32_t OUT_ADDR = 0x08103000u;
+    mem::commit(Y_ADDR, 4 * mem::PAGE);
+    std::memset(mem::ptr(Y_ADDR), 220, mem::PAGE);
+    std::memset(mem::ptr(U_ADDR), 128, mem::PAGE);
+    std::memset(mem::ptr(V_ADDR), 128, mem::PAGE);
+    std::memset(mem::ptr(OUT_ADDR), 0, mem::PAGE);
+
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto send = [&](uint16_t id, std::initializer_list<uint32_t> args) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        svc->handle(req);
+        CHECK(cmd[1] == kernel::RESULT_OK);
+        CHECK(lk.owns_lock());
+    };
+    send(0x0001, {YUV420_8});
+    send(0x0003, {RGBA8});
+    send(0x0007, {0});
+    send(0x001A, {5}); // odd width -> clamped to 4
+    send(0x001C, {3}); // odd height -> clamped to 2
+    send(0x0022, {0xFF});
+    send(0x0010, {Y_ADDR, 64, 0, 0});
+    send(0x0011, {U_ADDR, 64, 0, 0});
+    send(0x0012, {V_ADDR, 64, 0, 0});
+    send(0x0018, {OUT_ADDR, 64, 0, 0});
+
+    int inv_before = g_gpu_invalidations.load();
+    send(0x0026, {}); // StartConversion
+    CHECK(g_gpu_invalidations.load() > inv_before);
+    // Pixel 0 in RGBA8 is stored A, B, G, R; alpha must be 0xFF and luma near 220.
+    const uint8_t *px0 = mem::ptr(OUT_ADDR);
+    CHECK(px0[0] == 0xFF);
+    CHECK(px0[1] > 180 && px0[2] > 180 && px0[3] > 180);
+    mem::decommit(Y_ADDR, 4 * mem::PAGE);
+}
+
+// ---- 3DS-24 & 3DS-25: PICA 64-bit page loops, texture_copy span, immediate_count, lighting NaN LUT guards ----
+
+static void test_pica_and_lighting_guards() {
+    // 64-bit page loop wraparound must safely return nullptr instead of looping forever.
+    CHECK(pica::phys(0x27FFF000u, 0x2000u) == nullptr);
+    CHECK(pica::phys(0x20000000u, 0xF0000000u) == nullptr);
+
+    // texture_copy exact in_span: copying 1 page with in_width == 1 page and a huge in_gap
+    // crosses 0 gaps before the final byte and must succeed without falsely failing mapping check.
+    constexpr uint32_t SRC_VA = 0x08200000u;
+    constexpr uint32_t DST_VA = 0x08210000u;
+    mem::commit(SRC_VA, mem::PAGE);
+    mem::commit(DST_VA, mem::PAGE);
+    for (uint32_t i = 0; i < mem::PAGE; i++) mem::ptr(SRC_VA)[i] = uint8_t((i * 13u) & 0xFFu);
+    std::memset(mem::ptr(DST_VA), 0, mem::PAGE);
+    // in_line / out_line encode 16-byte units: width = 0x100 * 16 = 0x1000, gap = 0x1000 * 16 = 0x10000 (unmapped!)
+    const uint32_t line_with_huge_gap = (0x1000u << 16) | 0x0100u;
+    pica::texture_copy(SRC_VA, DST_VA, mem::PAGE, line_with_huge_gap, line_with_huge_gap, 0);
+    CHECK(std::memcmp(mem::ptr(SRC_VA), mem::ptr(DST_VA), mem::PAGE) == 0);
+    mem::decommit(SRC_VA, mem::PAGE);
+    mem::decommit(DST_VA, mem::PAGE);
+
+    // Lighting NaN / Inf / huge-float LUT guards.
+    std::memset(pica::regs, 0, sizeof pica::regs);
+    for (int t = 0; t < 24; t++)
+        for (int i = 0; i < 256; i++) pica::lighting_lut[t][i] = 0x00000800u; // value ~= 0.5, diff = 0
+    pica::lighting_lut_version++;
+    pica::regs[pica::LIGHTING_NUM_LIGHTS] = 0;      // 1 light
+    pica::regs[pica::LIGHTING_CONFIG0] = (8u << 4) | (1u << 2) | (1u << 3); // config 8 supports all LUTs
+    pica::regs[pica::LIGHTING_CONFIG1] = 0;         // enable all LUTs + dist + spot
+    pica::regs[pica::LIGHTING_LUT_ABS] = 0x00000002u; // mix abs=false (d0) and abs=true (d1..rr)
+    pica::regs[pica::LIGHTING_LUT_INPUT] = 0x00543210u; // cover NH, VH, NV, LN, SP, CP
+    pica::regs[pica::LIGHTING_LUT_SCALE] = 0;       // scale = 1.0
+    pica::regs[pica::LIGHT0 + 0] = 0x0FF3FCFFu;     // specular0
+    pica::regs[pica::LIGHT0 + 1] = 0x0FF3FCFFu;     // specular1
+    pica::regs[pica::LIGHT0 + 2] = 0x0FF3FCFFu;     // diffuse
+    pica::regs[pica::LIGHT0 + 3] = 0x03F0FC3Fu;     // ambient
+    pica::regs[pica::LIGHT0 + 9] = 0xFu;            // directional | two_sided | geo0 | geo1
+    pica::regs[pica::LIGHT0 + 11] = 0x3F000u;       // dist_scale
+
+    auto ls = pica::latch_lighting();
+    CHECK(ls != nullptr);
+
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const pica::Rgba tex[4] = {{128, 128, 255, 255}, {}, {}, {}};
+    pica::Rgba prim{}, sec{};
+
+    const float bad_quats[][4] = {
+        {qnan, qnan, qnan, qnan},
+        {inf, -inf, 0.0f, 1.0f},
+        {1e30f, 1e30f, 1e30f, 1e30f},
+        {0.0f, 0.0f, 0.0f, 0.0f},
+    };
+    const float bad_views[][3] = {
+        {qnan, 0.0f, 1.0f},
+        {inf, inf, -inf},
+        {1e30f, -1e30f, 1e30f},
+        {0.0f, 0.0f, 1.0f},
+    };
+    for (int i = 0; i < 4; i++) {
+        pica::fragment_lighting(*ls, bad_quats[i], bad_views[i], tex, prim, sec);
+        CHECK(prim.a <= 255 && sec.a <= 255);
+    }
+
+    // Immediate-mode vertex attribute writes (>16 writes) must stay bounded without overflowing immediate[16].
+    constexpr uint32_t CMD_VA = 0x08220000u;
+    mem::commit(CMD_VA, mem::PAGE);
+    std::vector<uint32_t> cmdbuf;
+    auto push_reg = [&](uint32_t reg, uint32_t val) {
+        cmdbuf.push_back(val);
+        cmdbuf.push_back((reg & 0xFFFFu) | (0xFu << 16));
+    };
+    push_reg(pica::VS_INPUT_LAST, 0xFu);
+    push_reg(pica::FIXED_ATTR_INDEX, 0xFu);
+    for (int i = 0; i < 20; i++) {
+        push_reg(pica::FIXED_ATTR_DATA, 0);
+        push_reg(pica::FIXED_ATTR_DATA + 1, 0);
+        push_reg(pica::FIXED_ATTR_DATA + 2, 0);
+    }
+    std::memcpy(mem::ptr(CMD_VA), cmdbuf.data(), cmdbuf.size() * 4);
+    pica::run_command_list(CMD_VA, uint32_t(cmdbuf.size() * 4));
+    mem::decommit(CMD_VA, mem::PAGE);
+}
+
+// ---- 3DS-18: GSP WriteHWRegs(0), oversized bounds, SetLcdForceBlack, and multi-thread apply_swaps ----
+
+static void test_gsp_hw_regs_force_black_and_multithread_swaps() {
+    hle::register_gsp();
+    auto svc = hle::get_service("gsp::Gpu");
+    CHECK(svc != nullptr);
+
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto call = [&](uint16_t id, std::initializer_list<uint32_t> args, uint32_t *out_cmd = nullptr) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        svc->handle(req);
+        if (out_cmd) std::memcpy(out_cmd, cmd, sizeof cmd);
+        return cmd[1];
+    };
+
+    // WriteHWRegs(size = 0) with unmapped src pointer must NOT crash or read src.
+    CHECK(call(0x0001, {0x400, 0, 0, 0xDEAD0000u}) == kernel::RESULT_OK);
+    CHECK(call(0x0002, {0x400, 0, 0, 0xDEAD0000u, 0, 0xDEAD0000u}) == kernel::RESULT_OK);
+
+    // WriteHWRegs with valid 8-byte payload and ReadHWRegs round-trip; oversized size is safely clamped.
+    constexpr uint32_t REG_BUF = 0x08300000u;
+    mem::commit(REG_BUF, mem::PAGE);
+    mem::write32(REG_BUF + 0, 0x11223344u);
+    mem::write32(REG_BUF + 4, 0x55667788u);
+    CHECK(call(0x0001, {0x100, 8, 0, REG_BUF}) == kernel::RESULT_OK);
+    g_last_static_buf.clear();
+    CHECK(call(0x0004, {0x100, 8}) == kernel::RESULT_OK);
+    CHECK(g_last_static_buf.size() == 8);
+    uint32_t r0 = 0, r1 = 0;
+    std::memcpy(&r0, g_last_static_buf.data() + 0, 4);
+    std::memcpy(&r1, g_last_static_buf.data() + 4, 4);
+    CHECK(r0 == 0x11223344u && r1 == 0x55667788u);
+
+    // Huge size (0xFFFFFFFF) must be clamped to 0x80 and stop cleanly without looping or faulting.
+    CHECK(call(0x0001, {0x200, 0xFFFFFFFFu, 0, REG_BUF}) == kernel::RESULT_OK);
+
+    // Register 2 threads (thread 0 and thread 1) and map GSP shared memory.
+    auto ev0 = std::make_shared<kernel::Event>(kernel::ResetType::OneShot, "gsp0");
+    auto ev1 = std::make_shared<kernel::Event>(kernel::ResetType::OneShot, "gsp1");
+    uint32_t reply0[64] = {}, reply1[64] = {};
+    call(0x0013, {0, 0, kernel::add_handle(ev0)}, reply0);
+    call(0x0013, {0, 0, kernel::add_handle(ev1)}, reply1);
+    CHECK(reply0[2] == 0 && reply1[2] == 1);
+    auto shm_obj = kernel::get<kernel::SharedMemory>(reply0[4]);
+    CHECK(shm_obj != nullptr);
+    constexpr uint32_t SHM_VA = 0x10000000u;
+    mem::commit(SHM_VA, mem::PAGE);
+    std::memset(mem::ptr(SHM_VA), 0, mem::PAGE);
+    shm_obj->address = SHM_VA;
+    shm_obj->mapped = true;
+
+    // Queue a top-screen framebuffer swap on thread 1 (NOT thread 0) and trigger VBlank.
+    uint8_t *fb_upd = mem::ptr(SHM_VA + 0x200u + 1u * 0x80u);
+    fb_upd[0] = 0; // active index 0
+    fb_upd[1] = 1; // dirty flag
+    uint32_t info[7] = {0, 0x08300000u, 0x08300000u, 240 * 3, 1, 0, 0};
+    std::memcpy(fb_upd + 4, info, sizeof info);
+
+    int frames_before = g_game_frames;
+    CHECK(g_vblank_cb != nullptr);
+    g_vblank_cb();
+    CHECK(fb_upd[1] == 0); // thread 1's swap was consumed
+    CHECK(g_game_frames == frames_before + 1);
+    CHECK(ev0->signaled && ev1->signaled);
+
+    // SetLcdForceBlack(1) must present solid opaque black frames on both screens.
+    g_presented[0] = {};
+    g_presented[1] = {};
+    CHECK(call(0x000B, {1}) == kernel::RESULT_OK);
+    g_vblank_cb();
+    CHECK(g_presented[0].width == frontend::TOP_WIDTH && g_presented[0].height == frontend::SCREEN_HEIGHT);
+    CHECK(g_presented[1].width == frontend::BOTTOM_WIDTH && g_presented[1].height == frontend::SCREEN_HEIGHT);
+    CHECK(g_presented[0].rgba[0] == 0 && g_presented[0].rgba[1] == 0 && g_presented[0].rgba[2] == 0 &&
+          g_presented[0].rgba[3] == 255);
+    CHECK(g_presented[1].rgba[0] == 0 && g_presented[1].rgba[1] == 0 && g_presented[1].rgba[2] == 0 &&
+          g_presented[1].rgba[3] == 255);
+    CHECK(call(0x000B, {0}) == kernel::RESULT_OK);
+
+    mem::decommit(SHM_VA, mem::PAGE);
+    mem::decommit(REG_BUF, mem::PAGE);
+}
+
+// ---- 3DS-14: CRO rebase failure cleanup, external .data relocations, LinkCRO/UnlinkCRO ----
+
+static void test_cro_rebase_failure_data_reloc_and_link_unlink() {
+    cro::reset_for_test();
+
+    constexpr uint32_t CRS_BUF = 0x08400000u;
+    constexpr uint32_t CRO_BUF = 0x08410000u;
+    constexpr uint32_t CRO_RUN = 0x08420000u;
+    constexpr uint32_t CRO_DATA = 0x08430000u;
+    constexpr uint32_t CRO_SIZE = 0x1000u;
+
+    mem::commit(CRS_BUF, mem::PAGE);
+    mem::commit(CRO_BUF, mem::PAGE);
+    mem::commit(CRO_DATA, mem::PAGE);
+    std::memset(mem::ptr(CRS_BUF), 0, mem::PAGE);
+    std::memset(mem::ptr(CRO_BUF), 0, mem::PAGE);
+    std::memset(mem::ptr(CRO_DATA), 0, mem::PAGE);
+
+    auto w32 = [](uint32_t a, uint32_t v) { mem::write32(a, v); };
+    auto w8 = [](uint32_t a, uint8_t v) { *mem::ptr(a) = v; };
+    auto wstr = [](uint32_t a, const char *s) { std::memcpy(mem::ptr(a), s, std::strlen(s) + 1); };
+
+    // Build a minimal CRS0 static module exporting "sym_foo" at code offset 0x200 -> final address CRS_BUF + 0x200.
+    std::memcpy(mem::ptr(CRS_BUF + 0x080), "CRS0", 4);
+    w32(CRS_BUF + 0x0B0, 0x200); // CODE_OFFSET
+    w32(CRS_BUF + 0x0B4, 0x100); // CODE_SIZE
+    w32(CRS_BUF + 0x0C0, 0x300); // MODULE_NAME
+    wstr(CRS_BUF + 0x300, "static");
+    w32(CRS_BUF + 0x0C8, 0x320); // SEGMENT_TABLE
+    w32(CRS_BUF + 0x0CC, 1);     // SEGMENT_NUM
+    w32(CRS_BUF + 0x320, 0x200); // seg0 offset
+    w32(CRS_BUF + 0x324, 0x100); // seg0 size
+    w32(CRS_BUF + 0x328, 0);     // CODE
+    w32(CRS_BUF + 0x0D0, 0x340); // EXPORT_NAMED
+    w32(CRS_BUF + 0x0D4, 1);     // EXPORT_NAMED_NUM
+    w32(CRS_BUF + 0x340, 0x360); // name offset
+    w32(CRS_BUF + 0x344, (0x40u << 4) | 0u); // seg 0 + 0x40
+    wstr(CRS_BUF + 0x360, "sym_foo");
+    CHECK(cro::initialize(CRS_BUF, CRO_SIZE, CRS_BUF) == 0);
+    // Note: in static module, segments are not rebased with +base; tag_address returns seg0.offset + 0x40 = 0x240.
+    const uint32_t expected_sym = 0x240u;
+
+    // Build a CRO0 module with a CODE segment (seg 0), a DATA segment (seg 1 at offset 0x400, size 0x100),
+    // ON_UNRESOLVED at seg 0 + 0x10, and one external ABS32 relocation targeting DATA+0x00 importing "sym_foo".
+    auto build_cro = [&](uint32_t buf) {
+        std::memset(mem::ptr(buf), 0, CRO_SIZE);
+        std::memcpy(mem::ptr(buf + 0x080), "CRO0", 4);
+        w32(buf + 0x0AC, (0x10u << 4) | 0u); // ON_UNRESOLVED -> code + 0x10
+        w32(buf + 0x0B0, 0x200);             // CODE_OFFSET
+        w32(buf + 0x0B4, 0x100);             // CODE_SIZE
+        w32(buf + 0x0C0, 0x300);             // MODULE_NAME
+        wstr(buf + 0x300, "test_mod");
+        w32(buf + 0x0C8, 0x320); // SEGMENT_TABLE (2 segments)
+        w32(buf + 0x0CC, 2);
+        // seg 0: CODE
+        w32(buf + 0x320, 0x200);
+        w32(buf + 0x324, 0x100);
+        w32(buf + 0x328, 0);
+        // seg 1: DATA at file offset 0x400, size 0x100
+        w32(buf + 0x32C, 0x400);
+        w32(buf + 0x330, 0x100);
+        w32(buf + 0x334, 2);
+        // EXTERNAL_RELOCATION at 0x360 (1 entry)
+        w32(buf + 0x0F8, 0x360);
+        w32(buf + 0x0FC, 1);
+        w32(buf + 0x360, (0x00u << 4) | 1u); // target: seg 1 (DATA) + 0x00
+        w8(buf + 0x364, 2);                  // type: ABS32
+        w8(buf + 0x365, 1);                  // is_end = 1
+        w8(buf + 0x366, 0);                  // resolved = 0
+        w32(buf + 0x368, 0);                 // addend = 0
+        // IMPORT_NAMED at 0x380 (1 entry)
+        w32(buf + 0x100, 0x380);
+        w32(buf + 0x104, 1);
+        w32(buf + 0x380, 0x3A0); // "sym_foo"
+        w32(buf + 0x384, 0x360); // batch offset
+        wstr(buf + 0x3A0, "sym_foo");
+    };
+
+    // 1) Rebase failure (data_size too small: 0x10 < 0x100) must fail, leave CRO_BUF intact, and decommit CRO_RUN.
+    build_cro(CRO_BUF);
+    std::vector<uint8_t> orig_buf(mem::ptr(CRO_BUF), mem::ptr(CRO_BUF) + CRO_SIZE);
+    uint32_t fixed = 0;
+    CHECK(cro::load(CRO_BUF, CRO_RUN, CRO_SIZE, CRO_DATA, 0x10, 0, 0, true, 0, &fixed) != 0);
+    CHECK(!mem::is_committed(CRO_RUN));
+    CHECK(std::memcmp(mem::ptr(CRO_BUF), orig_buf.data(), CRO_SIZE) == 0);
+
+    // 2) Successful LoadCRO must patch the external .data relocation in BOTH CRO_BUF+0x400 (for the game's
+    // post-LoadCRO copy) AND CRO_DATA+0x00!
+    CHECK(cro::load(CRO_BUF, CRO_RUN, CRO_SIZE, CRO_DATA, 0x100, 0, 0, true, 0, &fixed) == 0);
+    CHECK(mem::read32(CRO_BUF + 0x400) == expected_sym);
+    CHECK(mem::read32(CRO_DATA + 0x00) == expected_sym);
+
+    // 3) UnlinkCRO must reset the external .data relocation back to ON_UNRESOLVED (CRO_RUN + 0x210),
+    // and LinkCRO must re-resolve it back to expected_sym.
+    CHECK(cro::unlink(CRO_RUN) == 0);
+    CHECK(mem::read32(CRO_DATA + 0x00) == CRO_RUN + 0x210u);
+    CHECK(cro::link(CRO_RUN) == 0);
+    CHECK(mem::read32(CRO_DATA + 0x00) == expected_sym);
+
+    // 4) UnloadCRO must restore orig_data_offset (0x400) in the returned buffer and decommit CRO_RUN.
+    CHECK(cro::unload(CRO_RUN) == 0);
+    CHECK(!mem::is_committed(CRO_RUN));
+    CHECK(mem::read32(CRO_BUF + 0x32C) == 0x400u);
+
+    cro::reset_for_test();
+    mem::decommit(CRS_BUF, mem::PAGE);
+    mem::decommit(CRO_BUF, mem::PAGE);
+    mem::decommit(CRO_DATA, mem::PAGE);
+}
+
+// ---- 3DS-15: Task fiber cancellation frees stack and thread exit cleans up remaining fibers ----
+
+static void test_task_cancellation_and_thread_teardown() {
+#if !(defined(__APPLE__) && defined(__aarch64__))
+    constexpr uint32_t TASK_MEM = 0x08500000u;
+    mem::commit(TASK_MEM, 2 * mem::PAGE);
+    std::memset(mem::ptr(TASK_MEM), 0, 2 * mem::PAGE);
+    g_task_current_addr = TASK_MEM + 0x00;
+    g_task_table_addr = TASK_MEM + 0x10;
+    const uint32_t frame0 = TASK_MEM + 0x1000u;
+
+    auto setup_slot0 = [&] {
+        // Frame layout: [resume addr][r0..r11][entry]
+        mem::write32(frame0 + 0, 0);
+        for (int r = 0; r < 12; r++) mem::write32(frame0 + 4 + uint32_t(r) * 4, uint32_t(r));
+        mem::write32(frame0 + 4 + 12 * 4, 0x00123450u);
+        mem::write32(g_task_table_addr + 0, frame0);
+    };
+
+    // Run inside a dedicated std::thread so ~Tasks() thread_local teardown is also exercised.
+    g_task_runs.store(0);
+    std::thread worker([&] {
+        Ctx ctx{};
+        // Turn 1: task starts and yields once.
+        setup_slot0();
+        recomp_task(&ctx, 1, g_task_current_addr, g_task_table_addr);
+        CHECK(g_task_runs.load() == 1);
+        CHECK(mem::read32(g_task_table_addr + 0) != 0);
+
+        // External cancellation: zero table[0] without calling Task_Exit -> Task_RunAll frees the fiber.
+        mem::write32(g_task_table_addr + 0, 0);
+        recomp_task(&ctx, 1, g_task_current_addr, g_task_table_addr);
+        CHECK(g_task_runs.load() == 1);
+
+        // Start a new task, yield once, and let the thread exit while the fiber is still alive (~Tasks() frees it).
+        setup_slot0();
+        recomp_task(&ctx, 1, g_task_current_addr, g_task_table_addr);
+        CHECK(g_task_runs.load() == 2);
+    });
+    worker.join();
+    mem::decommit(TASK_MEM, 2 * mem::PAGE);
+#endif
+}
+
+int main() {
+    mem::init();
+    test_log_bounds_and_concurrency();
+    test_pool_lifecycle_and_early_shutdown();
+    test_y2r_odd_dimensions_and_unlocked_conversion();
+    test_pica_and_lighting_guards();
+    test_gsp_hw_regs_force_black_and_multithread_swaps();
+    test_cro_rebase_failure_data_reloc_and_link_unlink();
+    test_task_cancellation_and_thread_teardown();
+    std::printf("test_video_cro: all checks passed\n");
+    return 0;
+}

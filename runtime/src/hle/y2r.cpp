@@ -13,10 +13,87 @@
 #include <vector>
 
 namespace hle {
-namespace {
 
-enum InputFormat : uint8_t { YUV422_8, YUV420_8, YUV422_16, YUV420_16, YUYV422 };
-enum OutputFormat : uint8_t { RGBA8, RGB8, RGB5A1, RGB565 };
+namespace y2r {
+
+enum InputFormat : uint8_t { YUV422_8 = 0, YUV420_8 = 1, YUV422_16 = 2, YUV420_16 = 3, YUYV422 = 4 };
+enum OutputFormat : uint8_t { RGBA8 = 0, RGB8 = 1, RGB5A1 = 2, RGB565 = 3 };
+
+constexpr uint32_t MAX_DIM = 1024;
+
+struct ClampedDims {
+    uint32_t w = 0, h = 0;
+    uint32_t cw = 0, ch = 0;
+    uint32_t dst_w = 0, dst_h = 0;
+    bool valid = false;
+};
+
+ClampedDims clamp_dimensions(uint32_t width, uint32_t height, uint8_t input_format, uint8_t block_alignment) {
+    if (input_format > YUYV422 || width == 0 || height == 0) return {};
+    const bool half_v = (input_format == YUV420_8 || input_format == YUV420_16);
+    // All Y2R input formats subsample chroma horizontally 2:1; YUV420 also subsamples vertically 2:1.
+    // Clamp to hardware bounds and round down odd dimensions so chroma indexing stays strictly in bounds.
+    uint32_t w = std::min(width, MAX_DIM) & ~1u;
+    uint32_t h = std::min(height, MAX_DIM);
+    if (half_v) h &= ~1u;
+    if (w == 0 || h == 0) return {};
+    uint32_t cw = w / 2;
+    uint32_t ch = half_v ? h / 2 : h;
+    uint32_t dst_w = block_alignment ? ((w + 7u) & ~7u) : w;
+    uint32_t dst_h = block_alignment ? ((h + 7u) & ~7u) : h;
+    return {w, h, cw, ch, dst_w, dst_h, true};
+}
+
+std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::vector<uint8_t> &ub,
+                                     const std::vector<uint8_t> &vb, uint32_t width, uint32_t height,
+                                     uint8_t input_format, uint8_t output_format, uint8_t block_alignment,
+                                     uint16_t alpha, const int16_t c[8]) {
+    ClampedDims d = clamp_dimensions(width, height, input_format, block_alignment);
+    if (!d.valid) return {};
+    const bool wide = (input_format == YUV422_16 || input_format == YUV420_16);
+    const bool half_v = (input_format == YUV420_8 || input_format == YUV420_16);
+    const uint32_t sample = wide ? 2 : 1;
+
+    if (input_format == YUYV422) {
+        if (yb.size() < size_t(d.w) * d.h * 2) return {};
+    } else {
+        if (yb.size() < size_t(d.w) * d.h * sample) return {};
+        if (ub.size() < size_t(d.cw) * d.ch * sample || vb.size() < size_t(d.cw) * d.ch * sample) return {};
+    }
+
+    auto at = [&](const std::vector<uint8_t> &b, size_t i) { return int(b[i * sample + (wide ? 1 : 0)]); };
+
+    const uint8_t out_fmt = output_format & 3u;
+    const uint32_t bpp = out_fmt == RGBA8 ? 4 : out_fmt == RGB8 ? 3 : 2;
+    static constexpr uint32_t FB[4] = {pica::FB_RGBA8, pica::FB_RGB8, pica::FB_RGB5A1, pica::FB_RGB565};
+    std::vector<uint8_t> dst(size_t(d.dst_w) * d.dst_h * bpp, 0);
+
+    for (uint32_t row = 0; row < d.h; row++) {
+        for (uint32_t x = 0; x < d.w; x++) {
+            int Y, U, V;
+            if (input_format == YUYV422) {
+                const uint8_t *p = &yb[(size_t(row) * d.w + (x & ~1u)) * 2];
+                Y = p[(x & 1u) * 2], U = p[1], V = p[3];
+            } else {
+                const size_t ci = size_t(half_v ? row / 2 : row) * d.cw + (x / 2);
+                Y = at(yb, size_t(row) * d.w + x), U = at(ub, ci), V = at(vb, ci);
+            }
+            int cy = c[0] * Y;
+            int r = ((cy + c[1] * V) >> 3) + c[5] + 0x18;
+            int g = ((cy - c[2] * V - c[3] * U) >> 3) + c[6] + 0x18;
+            int b = ((cy + c[4] * U) >> 3) + c[7] + 0x18;
+            pica::Rgba px = {uint8_t(std::clamp(r >> 5, 0, 255)), uint8_t(std::clamp(g >> 5, 0, 255)),
+                             uint8_t(std::clamp(b >> 5, 0, 255)), uint8_t(alpha)};
+            uint32_t index = block_alignment ? pica::tiled_index(x, row, d.dst_w) : row * d.dst_w + x;
+            pica::fb_encode(FB[out_fmt], px, &dst[size_t(index) * bpp]);
+        }
+    }
+    return dst;
+}
+
+} // namespace y2r
+
+namespace {
 
 constexpr int16_t STANDARD_COEFFICIENTS[4][8] = {
     {0x100, 0x166, 0xB6, 0x58, 0x1C5, -0x166F, 0x10EE, -0x1C5B}, // ITU-R BT.601
@@ -30,24 +107,29 @@ struct Buffer {
     uint32_t addr = 0, size = 0, unit = 0, gap = 0;
 
     template <typename F> void each_run(uint32_t total, F f) const {
-        uint32_t at = addr, done = 0;
-        uint32_t step = unit ? unit : total;
-        while (done < total) {
-            uint32_t n = std::min(step, total - done);
-            for (uint32_t page = mem::page_down(at); page < at + n; page += mem::PAGE)
-                if (!mem::is_committed(page)) return;
-            f(mem::ptr(at), at, done, n);
+        if (!total) return;
+        const uint32_t limit = size ? std::min(total, size) : total;
+        uint64_t at64 = addr;
+        uint32_t done = 0;
+        const uint32_t step = unit ? unit : limit;
+        while (done < limit) {
+            const uint32_t n = std::min(step, limit - done);
+            const uint64_t end = at64 + uint64_t(n);
+            if (end > (uint64_t(1) << 32)) return;
+            for (uint64_t page = mem::page_down(uint32_t(at64)); page < end; page += mem::PAGE)
+                if (!mem::is_committed(uint32_t(page))) return;
+            f(mem::ptr(uint32_t(at64)), uint32_t(at64), done, n);
             done += n;
-            at += n + gap;
+            at64 += uint64_t(n) + uint64_t(gap);
         }
     }
     std::vector<uint8_t> read(uint32_t total) const {
-        std::vector<uint8_t> v(total);
+        std::vector<uint8_t> v(total, 0);
         each_run(total, [&](uint8_t *p, uint32_t, uint32_t off, uint32_t n) { std::memcpy(v.data() + off, p, n); });
         return v;
     }
-    // the GPU renderer is told, so it doesn't keep showing its older copy of that memory (a movie's
-    // frames decoded into a texture or framebuffer stayed black on the GPU renderer)
+    // The GPU renderer defers surface reloads under its dedicated lcd_lock (no race with GX),
+    // so movies decoded into a texture or framebuffer never display stale GPU copies.
     void write(const std::vector<uint8_t> &v) const {
         each_run(uint32_t(v.size()), [&](uint8_t *p, uint32_t guest, uint32_t off, uint32_t n) {
             std::memcpy(p, v.data() + off, n);
@@ -69,51 +151,52 @@ struct Y2r : Service {
 
     Buffer buffer_args(Request &req) { return {req.arg(0), req.arg(1), req.arg(2) & 0xFFFF, req.arg(3) & 0xFFFF}; }
 
-    void convert() {
-        uint32_t w = line_width, h = lines;
-        if (!w || !h) return;
+    void convert(Request &req) {
+        const y2r::ClampedDims d = y2r::clamp_dimensions(line_width, lines, input_format, block_alignment);
+        if (!d.valid) return;
         if (rotation && !warned_rotation) {
             LOG("y2r: rotation %u not implemented; output unrotated", rotation);
             warned_rotation = true;
         }
-        bool wide = input_format == YUV422_16 || input_format == YUV420_16;
-        bool half_v = input_format == YUV420_8 || input_format == YUV420_16;
-        uint32_t cw = w / 2, ch = half_v ? h / 2 : h, sample = wide ? 2 : 1;
-        std::vector<uint8_t> yb, ub, vb;
-        if (input_format == YUYV422) {
-            yb = yuyv.read(w * h * 2);
-        } else {
-            yb = y.read(w * h * sample);
-            ub = u.read(cw * ch * sample);
-            vb = v.read(cw * ch * sample);
-        }
-        auto at = [&](const std::vector<uint8_t> &b, uint32_t i) { return int(b[i * sample + (wide ? 1 : 0)]); };
+        const uint8_t in_fmt = input_format;
+        const uint8_t out_fmt = output_format;
+        const uint8_t align = block_alignment;
+        const uint16_t alpha_val = alpha;
+        int16_t coeffs[8];
+        std::memcpy(coeffs, coefficients, sizeof coeffs);
+        const Buffer out_buf = out;
 
-        uint32_t bpp = output_format == RGBA8 ? 4 : output_format == RGB8 ? 3 : 2;
-        static constexpr uint32_t FB[4] = {pica::FB_RGBA8, pica::FB_RGB8, pica::FB_RGB5A1, pica::FB_RGB565};
-        std::vector<uint8_t> dst(size_t(w) * h * bpp);
-        const int16_t *c = coefficients;
-        for (uint32_t row = 0; row < h; row++) {
-            for (uint32_t x = 0; x < w; x++) {
-                int Y, U, V;
-                if (input_format == YUYV422) {
-                    const uint8_t *p = &yb[(size_t(row) * w + (x & ~1u)) * 2];
-                    Y = p[(x & 1) * 2], U = p[1], V = p[3];
-                } else {
-                    uint32_t ci = (half_v ? row / 2 : row) * cw + x / 2;
-                    Y = at(yb, row * w + x), U = at(ub, ci), V = at(vb, ci);
-                }
-                int cy = c[0] * Y;
-                int r = ((cy + c[1] * V) >> 3) + c[5] + 0x18;
-                int g = ((cy - c[2] * V - c[3] * U) >> 3) + c[6] + 0x18;
-                int b = ((cy + c[4] * U) >> 3) + c[7] + 0x18;
-                pica::Rgba px = {uint8_t(std::clamp(r >> 5, 0, 255)), uint8_t(std::clamp(g >> 5, 0, 255)),
-                                 uint8_t(std::clamp(b >> 5, 0, 255)), uint8_t(alpha)};
-                uint32_t index = block_alignment ? pica::tiled_index(x, row, w) : row * w + x;
-                pica::fb_encode(FB[output_format & 3], px, &dst[size_t(index) * bpp]);
-            }
+        const bool wide = (in_fmt == y2r::YUV422_16 || in_fmt == y2r::YUV420_16);
+        const uint32_t sample = wide ? 2 : 1;
+        std::vector<uint8_t> yb, ub, vb;
+        if (in_fmt == y2r::YUYV422) {
+            yb = yuyv.read(d.w * d.h * 2);
+        } else {
+            yb = y.read(d.w * d.h * sample);
+            ub = u.read(d.cw * d.ch * sample);
+            vb = v.read(d.cw * d.ch * sample);
         }
-        out.write(dst);
+
+        // Perform the CPU-heavy YUV -> RGB pixel conversion outside k().lock so other guest
+        // threads and timers (audio, VBlank) keep making progress during movie playback.
+        std::vector<uint8_t> dst;
+        if (req.lock && req.lock->owns_lock()) {
+            kernel::Thread *self = kernel::fixed_clock() ? nullptr : kernel::current_thread();
+            if (self) kernel::release_cpu();
+            req.lock->unlock();
+            struct ReacquireGuard {
+                std::unique_lock<std::mutex> *lk;
+                kernel::Thread *self;
+                ~ReacquireGuard() {
+                    lk->lock();
+                    if (self) kernel::reacquire_cpu(*lk, self);
+                }
+            } guard{req.lock, self};
+            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs);
+        } else {
+            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs);
+        }
+        if (!dst.empty()) out_buf.write(dst);
     }
 
     void handle(Request &req) override {
@@ -157,8 +240,8 @@ struct Y2r : Service {
             r.push_handles({kernel::add_handle(transfer_end)});
             break;
         }
-        case 0x0026: // StartConversion: done synchronously
-            convert();
+        case 0x0026: // StartConversion: done synchronously (conversion unlocked)
+            convert(req);
             transfer_end->signal();
             req.reply(1, 0);
             break;

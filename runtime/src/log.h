@@ -22,6 +22,14 @@ void remember(const char *fmt, ...)
 #endif
     ;
 void save_recent(const char *path);
+size_t recent_capacity();
+size_t recent_line_size();
+size_t format_recent_line(char *dst, size_t cap, double seconds, const char *fmt, ...)
+#if defined(__GNUC__)
+    __attribute__((format(printf, 4, 5)))
+#endif
+    ;
+void reset_recent_for_test(bool enable);
 }
 
 #define LOG_SVC(...) \
