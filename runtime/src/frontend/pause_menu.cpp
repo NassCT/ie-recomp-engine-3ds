@@ -51,12 +51,19 @@ struct FontSet {
     ImFont *label = nullptr;
 };
 
+enum class PadFamily { Xbox, PlayStation, Nintendo };
+enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
+
 struct State {
     bool initialized = false;
     bool open = false;
     int page = 0; // 0 Display, 1 Sound, 2 Controls, 3 General
     int controls_tab = 0; // 0 Keyboard, 1 Gamepad
+    bool controls_tab_chosen = false;
     std::string game_title;
+    std::string active_renderer;
+    bool last_was_gamepad = false;
+    SDL_GamepadType detected_pad_type = SDL_GAMEPAD_TYPE_STANDARD;
     Callbacks cb;
     FontSet fonts;
 
@@ -362,66 +369,197 @@ bool slanted_button(const char *id, const char *label, const char *ico, float wi
     return pressed;
 }
 
-void row_begin(const char *label, const char *hint = nullptr) {
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + avail, p.y), kLine, 1.0f);
-    ImGui::Dummy(ImVec2(0, U(10)));
-
-    const ImVec2 tp = ImGui::GetCursorScreenPos();
-    text_at(dl, g_st.fonts.bold, 14.0f, tp, kInk, label);
-    if (hint && *hint) {
-        const ImVec2 ls = text_size(g_st.fonts.bold, 14.0f, label);
-        text_at(dl, g_st.fonts.text, 12.0f, ImVec2(tp.x, tp.y + ls.y + U(2)), kMute, hint);
+PadFamily detected_pad_family() {
+    switch (g_st.detected_pad_type) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+        return PadFamily::PlayStation;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        return PadFamily::Nintendo;
+    default:
+        return PadFamily::Xbox;
     }
 }
 
-bool toggle_row(const char *id, const char *label, bool &value, const char *hint = nullptr) {
+PadFamily active_pad_family() {
+    const std::string &icons = settings().button_icons;
+    if (icons == "playstation") return PadFamily::PlayStation;
+    if (icons == "nintendo") return PadFamily::Nintendo;
+    if (icons == "xbox") return PadFamily::Xbox;
+    return detected_pad_family();
+}
+
+UiFamily active_ui_family() {
+    const std::string &icons = settings().button_icons;
+    if (icons == "keyboard") return UiFamily::Keyboard;
+    if (icons == "xbox") return UiFamily::Xbox;
+    if (icons == "playstation") return UiFamily::PlayStation;
+    if (icons == "nintendo") return UiFamily::Nintendo;
+    if (!g_st.last_was_gamepad) return UiFamily::Keyboard;
+    switch (detected_pad_family()) {
+    case PadFamily::PlayStation: return UiFamily::PlayStation;
+    case PadFamily::Nintendo: return UiFamily::Nintendo;
+    default: return UiFamily::Xbox;
+    }
+}
+
+std::string pad_label_for_family(int code, PadFamily fam) {
+    if (code == PAD_NONE) return "-";
+    auto pick = [&](const char *xbox, const char *ps, const char *nin) -> std::string {
+        return fam == PadFamily::PlayStation ? ps : (fam == PadFamily::Nintendo ? nin : xbox);
+    };
+    switch (code) {
+    case PAD_LEFT_TRIGGER: return pick("LT", "L2", "ZL");
+    case PAD_RIGHT_TRIGGER: return pick("RT", "R2", "ZR");
+    case PAD_LEFTX_NEG: return std::string("LS ") + ui::L("Left");
+    case PAD_LEFTX_POS: return std::string("LS ") + ui::L("Right");
+    case PAD_LEFTY_NEG: return std::string("LS ") + ui::L("Up");
+    case PAD_LEFTY_POS: return std::string("LS ") + ui::L("Down");
+    case PAD_RIGHTX_NEG: return std::string("RS ") + ui::L("Left");
+    case PAD_RIGHTX_POS: return std::string("RS ") + ui::L("Right");
+    case PAD_RIGHTY_NEG: return std::string("RS ") + ui::L("Up");
+    case PAD_RIGHTY_POS: return std::string("RS ") + ui::L("Down");
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        return fam == PadFamily::PlayStation ? ui::L("Cross") : (fam == PadFamily::Nintendo ? "B" : "A");
+    case SDL_GAMEPAD_BUTTON_EAST:
+        return fam == PadFamily::PlayStation ? ui::L("Circle") : (fam == PadFamily::Nintendo ? "A" : "B");
+    case SDL_GAMEPAD_BUTTON_WEST:
+        return fam == PadFamily::PlayStation ? ui::L("Square") : (fam == PadFamily::Nintendo ? "Y" : "X");
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        return fam == PadFamily::PlayStation ? ui::L("Triangle") : (fam == PadFamily::Nintendo ? "X" : "Y");
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return pick("LB", "L1", "L");
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return pick("RB", "R1", "R");
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return pick("LS", "L3", "LS");
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return pick("RS", "R3", "RS");
+    case SDL_GAMEPAD_BUTTON_START: return pick("Menu", "Options", "+");
+    case SDL_GAMEPAD_BUTTON_BACK: return pick("View", "Share", "-");
+    case SDL_GAMEPAD_BUTTON_GUIDE: return pick("Xbox", "PS", "Home");
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ui::L("D-Pad Up");
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ui::L("D-Pad Down");
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ui::L("D-Pad Left");
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ui::L("D-Pad Right");
+    default: return pad_name(code);
+    }
+}
+
+void section_header(const char *label, bool first = false) {
+    if (!first) ImGui::Dummy(ImVec2(0, U(10.0f)));
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 ts = text_size(g_st.fonts.label, 11.5f, label);
+    text_at(dl, g_st.fonts.label, 11.5f, ImVec2(p.x, p.y + U(2.0f)), kCyan, label);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ts.y + U(8.0f)));
+    ImGui::Dummy(ImVec2(1, 0));
+}
+
+void tip_box(const char *text) {
+    if (!text || !*text) return;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const float avail = std::max(U(40.0f), ImGui::GetContentRegionAvail().x - U(8.0f));
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    p.y += U(4.0f);
+    const ImVec2 ts = text_size(g_st.fonts.label, 12.5f, text, avail);
+    text_at(dl, g_st.fonts.label, 12.5f, p, kYellow, text, avail);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ts.y + U(10.0f)));
+    ImGui::Dummy(ImVec2(1, 0));
+}
+
+void note_box(const char *text) {
+    if (!text || !*text) return;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const float avail = std::max(U(40.0f), ImGui::GetContentRegionAvail().x - U(8.0f));
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    p.y += U(4.0f);
+    const ImVec2 ts = text_size(g_st.fonts.text, 12.0f, text, avail);
+    text_at(dl, g_st.fonts.text, 12.0f, p, kMute, text, avail);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ts.y + U(10.0f)));
+    ImGui::Dummy(ImVec2(1, 0));
+}
+
+// Draws the top divider, option title, and wrapped one-sentence help text within `text_w`.
+// Returns the Y screen coordinate directly below the text block.
+float draw_row_text(const ImVec2 &start, float avail, float text_w, const char *label, const char *hint,
+                    bool disabled = false) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(start.x, start.y), ImVec2(start.x + avail, start.y), kLine, 1.0f);
+    const float top_y = start.y + U(10.0f);
+    const ImU32 title_col = disabled ? faded(kInk, 0.55f) : kInk;
+    const ImU32 hint_col = disabled ? faded(kMute, 0.72f) : kMute;
+    const float wrap = std::max(U(120.0f), text_w);
+    const ImVec2 ls = text_size(g_st.fonts.bold, 14.0f, label, wrap);
+    text_at(dl, g_st.fonts.bold, 14.0f, ImVec2(start.x, top_y), title_col, label, wrap);
+    float bottom_y = top_y + ls.y;
+    if (hint && *hint) {
+        const ImVec2 hs = text_size(g_st.fonts.text, 12.0f, hint, wrap);
+        text_at(dl, g_st.fonts.text, 12.0f, ImVec2(start.x, bottom_y + U(3.0f)), hint_col, hint, wrap);
+        bottom_y += U(3.0f) + hs.y;
+    }
+    return bottom_y;
+}
+
+bool toggle_row(const char *id, const char *label, bool &value, const char *hint = nullptr, bool disabled = false) {
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    row_begin(label, hint);
+    const float btn_w = U(112.0f);
+    const float btn_h_css = 34.0f;
+    const float btn_h = U(btn_h_css);
+    const float text_w = avail - btn_w - U(24.0f);
+    const float text_bottom = draw_row_text(start, avail, text_w, label, hint, disabled);
 
-    const float btn_w = U(110.0f);
-    const float btn_h = 34.0f;
-    ImGui::SetCursorScreenPos(ImVec2(start.x + avail - btn_w - U(8), start.y + U(10)));
+    const float ctrl_y = start.y + U(10.0f);
+    ImGui::SetCursorScreenPos(ImVec2(start.x + avail - btn_w - U(8.0f), ctrl_y));
     bool changed = false;
-    if (slanted_button(id, value ? ui::L("On") : ui::L("Off"), nullptr, btn_w, btn_h,
+    ImGui::BeginDisabled(disabled);
+    if (slanted_button(id, value ? ui::L("On") : ui::L("Off"), nullptr, btn_w, btn_h_css,
                        value ? Tone::On : Tone::Glass)) {
         value = !value;
         changed = true;
     }
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + U(hint ? 58.0f : 52.0f)));
+    ImGui::EndDisabled();
+    const float next_y = std::max(text_bottom, ctrl_y + btn_h) + U(10.0f);
+    ImGui::SetCursorScreenPos(ImVec2(start.x, next_y));
+    ImGui::Dummy(ImVec2(1, 0));
     return changed;
 }
 
 bool choice_row(const char *id, const char *label, int &selected, const std::vector<std::string> &options,
-                const char *hint = nullptr) {
+                const char *hint = nullptr, bool disabled = false) {
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    row_begin(label, hint);
 
-    bool changed = false;
     const float gap = U(6.0f);
-    const float btn_h = 32.0f;
+    const float btn_h_css = 32.0f;
+    const float btn_h = U(btn_h_css);
     float total_w = 0.0f;
     std::vector<float> widths(options.size());
     for (size_t i = 0; i < options.size(); ++i) {
         ImVec2 ts = text_size(g_st.fonts.label, 12.5f, options[i].c_str());
-        widths[i] = std::max(U(64.0f), ts.x + U(26.0f));
+        widths[i] = std::max(U(58.0f), ts.x + U(24.0f));
         total_w += widths[i] + (i ? gap : 0.0f);
     }
 
-    float x = start.x + std::max(U(210.0f), avail - total_w - U(8.0f));
-    float y = start.y + U(10.0f);
-    if (x + total_w > start.x + avail - U(6.0f)) {
-        x = start.x + U(6.0f);
-        y = start.y + U(hint ? 52.0f : 38.0f);
-    }
+    const bool side_by_side = (avail - total_w - U(24.0f)) >= U(220.0f);
+    const float text_w = side_by_side ? (avail - total_w - U(24.0f)) : (avail - U(10.0f));
+    const float text_bottom = draw_row_text(start, avail, text_w, label, hint, disabled);
+
+    bool changed = false;
+    float x = side_by_side ? (start.x + avail - total_w - U(8.0f)) : (start.x + U(4.0f));
+    float y = side_by_side ? (start.y + U(10.0f)) : (text_bottom + U(8.0f));
+    const float right_limit = start.x + avail - U(6.0f);
+
+    ImGui::BeginDisabled(disabled);
     for (size_t i = 0; i < options.size(); ++i) {
+        if (!side_by_side && i > 0 && x + widths[i] > right_limit) {
+            x = start.x + U(4.0f);
+            y += btn_h + U(6.0f);
+        }
         ImGui::SetCursorScreenPos(ImVec2(x, y));
         std::string bid = std::string(id) + "_" + std::to_string(i);
-        if (slanted_button(bid.c_str(), options[i].c_str(), nullptr, widths[i], btn_h,
+        if (slanted_button(bid.c_str(), options[i].c_str(), nullptr, widths[i], btn_h_css,
                            int(i) == selected ? Tone::On : Tone::Glass)) {
             if (selected != int(i)) {
                 selected = int(i);
@@ -430,23 +568,28 @@ bool choice_row(const char *id, const char *label, int &selected, const std::vec
         }
         x += widths[i] + gap;
     }
-    const float next_y = (y > start.y + U(20.0f)) ? (y + U(btn_h + 10.0f)) : (start.y + U(hint ? 58.0f : 52.0f));
+    ImGui::EndDisabled();
+    const float next_y = std::max(text_bottom, y + btn_h) + U(10.0f);
     ImGui::SetCursorScreenPos(ImVec2(start.x, next_y));
+    ImGui::Dummy(ImVec2(1, 0));
     return changed;
 }
 
-bool slider_row(const char *id, const char *label, int &value, int min_v, int max_v, int step, const char *unit) {
+bool slider_row(const char *id, const char *label, int &value, int min_v, int max_v, int step, const char *unit,
+                const char *hint = nullptr, bool disabled = false) {
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    row_begin(label);
+    const float ctrl_w = U(236.0f);
+    const float btn_w = U(36.0f);
+    const float bar_w = ctrl_w - btn_w * 2 - U(16.0f);
+    const float text_w = avail - ctrl_w - U(24.0f);
+    const float text_bottom = draw_row_text(start, avail, text_w, label, hint, disabled);
 
     bool changed = false;
-    const float ctrl_w = U(250.0f);
-    const float btn_w = U(38.0f);
-    const float bar_w = ctrl_w - btn_w * 2 - U(16.0f);
     const float y = start.y + U(10.0f);
     const float x0 = start.x + avail - ctrl_w - U(8.0f);
 
+    ImGui::BeginDisabled(disabled);
     ImGui::SetCursorScreenPos(ImVec2(x0, y));
     if (slanted_button((std::string(id) + "_dec").c_str(), "-", nullptr, btn_w, 32.0f, Tone::Glass)) {
         int next = std::clamp(value - step, min_v, max_v);
@@ -457,13 +600,13 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
     const ImVec2 bar_hi(bar_lo.x + bar_w, y + U(28.0f));
     ImGui::SetCursorScreenPos(bar_lo);
     ImGui::InvisibleButton((std::string(id) + "_bar").c_str(), ImVec2(bar_w, U(24.0f)), kNavButton);
-    if (ImGui::IsItemActive()) {
+    if (!disabled && ImGui::IsItemActive()) {
         float t = std::clamp((ImGui::GetIO().MousePos.x - bar_lo.x) / std::max(1.0f, bar_w), 0.0f, 1.0f);
         int raw = min_v + int(std::round(t * float(max_v - min_v) / float(step))) * step;
         raw = std::clamp(raw, min_v, max_v);
         if (raw != value) value = raw, changed = true;
     }
-    if (nav_focused()) {
+    if (!disabled && nav_focused()) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft)) {
             int next = std::clamp(value - step, min_v, max_v);
             if (next != value) value = next, changed = true;
@@ -479,7 +622,8 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
     float frac = (max_v > min_v) ? float(value - min_v) / float(max_v - min_v) : 0.0f;
     if (frac > 0.01f) {
         ImVec2 fill_hi(bar_lo.x + bar_w * frac, bar_hi.y);
-        fill_slanted(dl, bar_lo, fill_hi, kSkew, kOnLeft, kCyan, -1, U(4));
+        fill_slanted(dl, bar_lo, fill_hi, kSkew, disabled ? faded(kOnLeft, 0.45f) : kOnLeft,
+                     disabled ? faded(kCyan, 0.45f) : kCyan, -1, U(4));
     }
     outline_slanted(dl, bar_lo, bar_hi, kSkew, rgba(120, 190, 255, 0.35f), U(1.1f), -1, U(4));
     focus_ring(dl, bar_lo, bar_hi, kSkew);
@@ -488,15 +632,19 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
     std::snprintf(val_buf, sizeof val_buf, "%d%s", value, unit);
     ImVec2 vs = text_size(g_st.fonts.bold, 13.0f, val_buf);
     text_at(dl, g_st.fonts.bold, 13.0f,
-            ImVec2(bar_lo.x + (bar_w - vs.x) * 0.5f, (bar_lo.y + bar_hi.y - vs.y) * 0.5f), IM_COL32_WHITE, val_buf);
+            ImVec2(bar_lo.x + (bar_w - vs.x) * 0.5f, (bar_lo.y + bar_hi.y - vs.y) * 0.5f),
+            disabled ? faded(IM_COL32_WHITE, 0.55f) : IM_COL32_WHITE, val_buf);
 
     ImGui::SetCursorScreenPos(ImVec2(bar_hi.x + U(8.0f), y));
     if (slanted_button((std::string(id) + "_inc").c_str(), "+", nullptr, btn_w, 32.0f, Tone::Glass)) {
         int next = std::clamp(value + step, min_v, max_v);
         if (next != value) value = next, changed = true;
     }
+    ImGui::EndDisabled();
 
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + U(52.0f)));
+    const float next_y = std::max(text_bottom, y + U(32.0f)) + U(10.0f);
+    ImGui::SetCursorScreenPos(ImVec2(start.x, next_y));
+    ImGui::Dummy(ImVec2(1, 0));
     return changed;
 }
 
@@ -512,10 +660,11 @@ std::string format_key_list(const std::vector<int> &list) {
 
 std::string format_pad_list(const std::vector<int> &list) {
     if (list.empty()) return "-";
+    const PadFamily fam = active_pad_family();
     std::string out;
     for (int code : list) {
         if (!out.empty()) out += ", ";
-        out += pad_name(code);
+        out += pad_label_for_family(code, fam);
     }
     return out;
 }
@@ -524,20 +673,31 @@ void draw_display_page() {
     Settings &s = settings();
     bool changed = false;
 
-    changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen);
+    section_header(ui::L("SCREENS"), true);
+
+    changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen,
+                          ui::L("Play in a window or on the whole screen (F11 switches during the game)."));
 
     int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
-    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")})) {
+    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+                   ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
 
-    int ws_idx = (s.widescreen_mode == "16:9") ? 1
-                 : (s.widescreen_mode == "21:9") ? 2
-                 : (s.widescreen_mode == "off") ? 3
+    int ws_idx = (s.widescreen_mode == "16:10") ? 1
+                 : (s.widescreen_mode == "16:9") ? 2
+                 : (s.widescreen_mode == "21:9") ? 3
+                 : (s.widescreen_mode == "off") ? 4
                                                 : 0;
-    if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:9", "21:9", ui::L("Off")})) {
-        static const char *const kWs[] = {"auto", "16:9", "21:9", "off"};
+    std::string ws_hint = ui::L("Widens the top screen's 3D view; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
+    if (s.widescreen_mode == "auto") {
+        const std::string active_shape = (s.widescreen_shape == "off") ? std::string(ui::L("Off")) : s.widescreen_shape;
+        ws_hint += std::string(" ") + ui::L("In use: ") + active_shape;
+    }
+    if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
+                   ws_hint.c_str())) {
+        static const char *const kWs[] = {"auto", "16:10", "16:9", "21:9", "off"};
         s.widescreen_mode = kWs[ws_idx];
         changed = true;
     }
@@ -547,19 +707,31 @@ void draw_display_page() {
                   : (s.screen_layout == "single") ? 3
                                                    : 0;
     if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
-                   {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")})) {
+                   {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")},
+                   ui::L("How the two 3DS screens share the window: Hybrid adapts to each scene, or choose Stacked, Side by side or Single screen."))) {
         static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side", "single"};
         s.screen_layout = kLayouts[lay_idx];
         s.smart_layout = (lay_idx == 0);
         changed = true;
     }
 
-    changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens);
-    changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture);
+    changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
+                          ui::L("The top and bottom screens trade places (F4 during the game)."));
+    changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
+                          ui::L("Shows the second screen as a movable inset in Hybrid and Single screen layouts."));
+    tip_box(ui::L("With the mouse: drag the small screen with the right button to place it, turn the wheel over it to resize it, and double-click it with the right button to put it back at its default place and size."));
+    if (s.picture_in_picture && (s.screen_layout == "hybrid" || s.screen_layout == "single")) {
+        changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
+                              ui::L("Its height, as a share of the window's height."));
+    }
+
+    section_header(ui::L("PICTURE"));
 
     int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
+    const std::string orig_3ds = std::string(ui::L("Original 3DS")) + " (400 × 240)";
     if (choice_row("disp_res", ui::L("3D resolution"), res_idx,
-                   {ui::L("Auto"), ui::L("Native 3DS (400x240)"), "800x480 (2x)", "1200x720 (3x)", "1600x960 (4x)"})) {
+                   {ui::L("Auto"), orig_3ds, "800 × 480 (×2)", "1200 × 720 (×3)", "1600 × 960 (×4)"},
+                   ui::L("Internal 3D resolution: Original 3DS is 400 × 240, higher choices multiply it for a sharper image."))) {
         if (res_idx == 0) {
             s.resolution_auto = true;
             s.resolution = 2;
@@ -570,16 +742,59 @@ void draw_display_page() {
         changed = true;
     }
 
-    int flt_idx = (s.filter_mode == "linear") ? 1 : (s.filter_mode == "sharp" ? 2 : 0);
-    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Smooth"), ui::L("Sharp")})) {
-        static const char *const kFilters[] = {"nearest", "linear", "sharp"};
+    int flt_idx = (s.filter_mode == "linear") ? 1
+                  : (s.filter_mode == "sharp") ? 2
+                  : (s.filter_mode == "lcd") ? 3
+                                             : 0;
+    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Smooth"), ui::L("Sharp"), "LCD"},
+                   ui::L("How the picture is enlarged: Pixel keeps sharp squares, Smooth blurs slightly, Sharp stays crisp at any size, LCD adds a subtle pixel grid."))) {
+        static const char *const kFilters[] = {"nearest", "linear", "sharp", "lcd"};
         s.filter_mode = kFilters[flt_idx];
         changed = true;
     }
 
-    changed |= toggle_row("disp_interp", ui::L("60 FPS interpolation"), s.frame_interpolation);
-    changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%");
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%");
+    int cap_idx = (s.fps_cap == 30) ? 1 : 0;
+    if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
+                   ui::L("How many pictures per second the window shows. 30 fps shows every second frame while the game, its sound and its controls keep running at full speed: useful with frame generation tools (such as Lossless Scaling) to double 30 to 60 fps."))) {
+        s.fps_cap = (cap_idx == 1) ? 30 : 60;
+        changed = true;
+    }
+
+    const bool cap_30 = (s.fps_cap == 30);
+    changed |= toggle_row("disp_interp", ui::L("3D at 60 fps"), s.frame_interpolation,
+                          cap_30 ? ui::L("Not used while Frame rate is set to 30 fps.")
+                                 : ui::L("Draws in-between frames on the GPU renderer so 30 fps 3D scenes move at 60 fps."),
+                          cap_30);
+    changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%",
+                          ui::L("Size of 2D dialogue boxes and overlays on the top screen in widescreen."));
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
+                          ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
+
+    section_header(ui::L("GRAPHICS CARD"));
+    struct ApiOption {
+        const char *value;
+        std::string label;
+    };
+    std::vector<ApiOption> apis = {{"auto", ui::L("Auto")}};
+#ifdef _WIN32
+    apis.push_back({"d3d11", "Direct3D 11"});
+    apis.push_back({"d3d12", "Direct3D 12"});
+#endif
+    apis.push_back({"vulkan", "Vulkan"});
+    apis.push_back({"opengl", "OpenGL"});
+    int api_idx = 0;
+    std::vector<std::string> api_labels;
+    for (size_t i = 0; i < apis.size(); ++i) {
+        api_labels.push_back(apis[i].label);
+        if (s.video_api == apis[i].value) api_idx = int(i);
+    }
+    std::string api_hint = ui::L("Graphics API used when the game starts; Auto picks Vulkan or Direct3D 12 when available. Takes effect on restart.");
+    if (!g_st.active_renderer.empty()) api_hint += std::string(" ") + ui::L("In use: ") + g_st.active_renderer;
+    if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
+        s.video_api = apis[size_t(api_idx)].value;
+        s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
+        changed = true;
+    }
 
     if (changed) {
         if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -591,14 +806,20 @@ void draw_sound_page() {
     Settings &s = settings();
     bool changed = false;
 
-    changed |= slider_row("snd_vol", ui::L("Volume"), s.volume, 0, 100, 5, "%");
-    changed |= toggle_row("snd_mute", ui::L("Mute"), s.mute);
-    changed |= toggle_row("snd_bg", ui::L("Mute in background"), s.mute_in_background);
-    changed |= toggle_row("snd_mono", ui::L("Mono audio"), s.mono);
+    section_header(ui::L("SOUND"), true);
+
+    changed |= slider_row("snd_vol", ui::L("Volume"), s.volume, 0, 100, 5, "%",
+                          s.mute ? ui::L("The sound is muted.") : ui::L("The game's volume, from 0 (silent) to 100."),
+                          s.mute);
+    changed |= toggle_row("snd_mute", ui::L("Mute"), s.mute, ui::L("No sound at all; the volume stays as it is."));
+    changed |= toggle_row("snd_bg", ui::L("Mute when unfocused"), s.mute_in_background,
+                          ui::L("No sound while another window is active."));
+    changed |= toggle_row("snd_mono", ui::L("Mono audio"), s.mono,
+                          ui::L("Mixes left and right sound channels into mono."));
 
     int lat_idx = std::clamp(s.audio_latency, 0, 2);
     if (choice_row("snd_lat", ui::L("Audio buffering"), lat_idx, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
-                   ui::L("Takes effect on restart"))) {
+                   ui::L("Audio buffer size: choose High if you hear crackles on a busy PC."))) {
         s.audio_latency = lat_idx;
         changed = true;
     }
@@ -609,21 +830,25 @@ void draw_sound_page() {
     }
 }
 
-void draw_binding_row(const char *id, const char *label, bool is_shortcut, int index, bool is_pad) {
+void draw_binding_row(const char *id, const char *label, bool is_shortcut, int index, bool is_pad,
+                      const char *hint = nullptr) {
     Settings &s = settings();
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    row_begin(label);
 
     const bool waiting = g_st.capturing && g_st.capture_gamepad == is_pad &&
                          g_st.capture_shortcut == is_shortcut && g_st.capture_index == index;
     const std::string text = waiting
-                                 ? "..."
+                                 ? ui::L("Press a key…")
                                  : (is_pad ? format_pad_list(is_shortcut ? s.shortcut_pad[index] : s.pad_list[index])
                                            : format_key_list(is_shortcut ? s.shortcut_keys[index] : s.key_list[index]));
 
-    const float clear_w = U(76.0f);
-    const float bind_w = U(180.0f);
+    const float clear_w = U(82.0f);
+    const float bind_w = U(182.0f);
+    const float ctrl_total_w = clear_w + bind_w + U(16.0f);
+    const float text_w = avail - ctrl_total_w - U(16.0f);
+    const float text_bottom = draw_row_text(start, avail, text_w, label, hint);
+
     const float y = start.y + U(10.0f);
     const float clear_x = start.x + avail - clear_w - U(8.0f);
     const float bind_x = clear_x - bind_w - U(8.0f);
@@ -649,11 +874,19 @@ void draw_binding_row(const char *id, const char *label, bool is_shortcut, int i
         s.save();
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + U(50.0f)));
+    const float next_y = std::max(text_bottom, y + U(32.0f)) + U(10.0f);
+    ImGui::SetCursorScreenPos(ImVec2(start.x, next_y));
+    ImGui::Dummy(ImVec2(1, 0));
 }
 
 void draw_controls_page() {
     Settings &s = settings();
+
+    if (!g_st.controls_tab_chosen) {
+        g_st.controls_tab = (active_ui_family() != UiFamily::Keyboard) ? 1 : 0;
+    }
+
+    section_header(ui::L("DEVICE"), true);
 
     int icons_idx = (s.button_icons == "xbox") ? 1
                     : (s.button_icons == "playstation") ? 2
@@ -661,56 +894,73 @@ void draw_controls_page() {
                     : (s.button_icons == "keyboard") ? 4
                                                      : 0;
     if (choice_row("ctrl_icons", ui::L("Button icons"), icons_idx,
-                   {ui::L("Auto"), "Xbox", "PlayStation", "Nintendo", ui::L("Keyboard")})) {
+                   {ui::L("Auto"), "Xbox", "PlayStation", "Nintendo", ui::L("Keyboard")},
+                   ui::L("The buttons shown in the menus: the same choice as in the launcher's Settings."))) {
         static const char *const kIcons[] = {"auto", "xbox", "playstation", "nintendo", "keyboard"};
         s.button_icons = kIcons[icons_idx];
         s.save();
     }
 
-    // Sub-tabs: Keyboard / Gamepad + Reset button
+    // Sub-tabs: Keyboard / Controller + Reset button
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 tab_start = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(ImVec2(tab_start.x + U(4), tab_start.y + U(8)));
-    if (slanted_button("ctrl_kb_tab", ui::L("Keyboard"), nullptr, U(130), 34.0f,
+    if (slanted_button("ctrl_kb_tab", ui::L("Keyboard"), nullptr, U(132), 34.0f,
                        g_st.controls_tab == 0 ? Tone::On : Tone::Glass)) {
         g_st.controls_tab = 0;
+        g_st.controls_tab_chosen = true;
         g_st.capturing = false;
     }
-    ImGui::SetCursorScreenPos(ImVec2(tab_start.x + U(142), tab_start.y + U(8)));
-    if (slanted_button("ctrl_gp_tab", ui::L("Gamepad"), "pad", U(136), 34.0f,
+    ImGui::SetCursorScreenPos(ImVec2(tab_start.x + U(144), tab_start.y + U(8)));
+    if (slanted_button("ctrl_gp_tab", ui::L("Controller"), "pad", U(140), 34.0f,
                        g_st.controls_tab == 1 ? Tone::On : Tone::Glass)) {
         g_st.controls_tab = 1;
+        g_st.controls_tab_chosen = true;
         g_st.capturing = false;
     }
-    ImGui::SetCursorScreenPos(ImVec2(tab_start.x + avail - U(198), tab_start.y + U(8)));
-    if (slanted_button("ctrl_reset", ui::L("Reset controls"), "refresh", U(190), 34.0f, Tone::Glass)) {
+    ImGui::SetCursorScreenPos(ImVec2(tab_start.x + avail - U(204), tab_start.y + U(8)));
+    if (slanted_button("ctrl_reset", ui::L("Reset controls"), "refresh", U(196), 34.0f, Tone::Glass)) {
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();
     }
     ImGui::SetCursorScreenPos(ImVec2(tab_start.x, tab_start.y + U(52)));
+    ImGui::Dummy(ImVec2(1, 0));
+
+    if (g_st.controls_tab == 0) {
+        if (toggle_row("ctrl_by_pos", ui::L("Keys by their place"), s.keys_by_position,
+                       ui::L("On: a key keeps its place whatever the keyboard layout (W A S D are Z Q S D on AZERTY). Off: the letter printed on it."))) {
+            s.save();
+        }
+    }
 
     if (g_st.capturing) {
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        text_at(dl, g_st.fonts.bold, 13.5f, ImVec2(p.x + U(6), p.y), kYellow,
-                g_st.capture_gamepad ? ui::L("Press a button or Esc to cancel...")
-                                     : ui::L("Press a key or Esc to cancel..."));
-        ImGui::Dummy(ImVec2(0, U(28)));
+        tip_box(g_st.capture_gamepad ? ui::L("Press a button or Esc to cancel…")
+                                     : ui::L("Press a key or Esc to cancel…"));
+    } else {
+        note_box(ui::L("Click a binding to change it, or Clear to remove it."));
     }
 
     const bool is_pad = g_st.controls_tab == 1;
+    section_header(ui::L("3DS BUTTONS"));
     for (int i = 0; i < CONTROL_COUNT; ++i) {
         std::string bid = std::string("bind_c_") + std::to_string(i);
         draw_binding_row(bid.c_str(), ui::L(CONTROLS[i].label), false, i, is_pad);
     }
 
+    section_header(ui::L("SHORTCUTS"));
     static const char *const kShortcutLabels[SHORTCUT_COUNT] = {
         "Pause menu", "Fullscreen", "Screenshot", "Swap screens",
     };
+    static const char *const kShortcutHints[SHORTCUT_COUNT] = {
+        "Opens or closes the pause menu.",
+        "Switches between windowed mode and fullscreen.",
+        "Saves a PNG screenshot of the game window.",
+        "The top and bottom screens trade places.",
+    };
     for (int i = 0; i < SHORTCUT_COUNT; ++i) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
-        draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad);
+        draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad, ui::L(kShortcutHints[i]));
     }
 }
 
@@ -718,9 +968,12 @@ void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
 
+    section_header(ui::L("INTERFACE"), true);
+
     int ui_idx = (s.ui_language == "fr") ? 1 : (s.ui_language == "it" ? 2 : (s.ui_language == "ja" ? 3 : 0));
     if (choice_row("gen_ui_lang", ui::L("Interface language"), ui_idx,
-                   {"English", "Français", "Italiano", "日本語"})) {
+                   {"English", "Français", "Italiano", "日本語"},
+                   ui::L("The pause menu's language; the game's own text stays in the cartridge's language."))) {
         static const char *const kLangs[] = {"en", "fr", "it", "ja"};
         s.ui_language = kLangs[ui_idx];
         ui::set_language_code(s.ui_language);
@@ -734,16 +987,41 @@ void draw_general_page() {
                   : (s.game_language == "es") ? 5
                                               : 0;
     if (choice_row("gen_ctr_lang", ui::L("Console language"), ctr_idx,
-                   {ui::L("Auto"), "EN", "FR", "DE", "IT", "ES"}, ui::L("Takes effect on restart"))) {
+                   {ui::L("Auto"), "EN", "FR", "DE", "IT", "ES"},
+                   ui::L("Language reported to European 3DS cartridges. Takes effect on restart."))) {
         static const char *const kCtr[] = {"auto", "en", "fr", "de", "it", "es"};
         s.game_language = kCtr[ctr_idx];
         s.language = ie_language_to_ctr(s.game_language, s.ui_language);
         changed = true;
     }
 
+    changed |= toggle_row("gen_ach", ui::L("Achievement notifications"), s.achievement_popups,
+                          ui::L("A notice in the corner of the screen when you unlock an achievement."));
+
+    // Discord Rich Presence is always on with no option to disable it.
     if (changed) {
         s.save();
         if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
+    }
+}
+
+std::string build_footer_hint() {
+    const UiFamily fam = active_ui_family();
+    const std::string sep = " · ";
+    switch (fam) {
+    case UiFamily::Xbox:
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "A: " + ui::L("Confirm") + sep +
+               "B: " + ui::L("Back") + sep + "Xbox: " + ui::L("Resume");
+    case UiFamily::PlayStation:
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + ui::L("Cross") + ": " +
+               ui::L("Confirm") + sep + ui::L("Circle") + ": " + ui::L("Back") + sep + "PS: " + ui::L("Resume");
+    case UiFamily::Nintendo:
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "B: " + ui::L("Confirm") + sep +
+               "A: " + ui::L("Back") + sep + "Home: " + ui::L("Resume");
+    case UiFamily::Keyboard:
+    default:
+        return std::string(ui::L("Arrows")) + ": " + ui::L("Navigate") + sep + ui::L("Enter") + ": " +
+               ui::L("Confirm") + sep + "Esc: " + ui::L("Resume");
     }
 }
 
@@ -778,11 +1056,33 @@ void shutdown() {
     g_st = State{};
 }
 
+void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
+
+void track_input_device(const SDL_Event &e) {
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        g_st.last_was_gamepad = false;
+    } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        g_st.last_was_gamepad = true;
+        SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gbutton.which);
+        if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
+    } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000) {
+        g_st.last_was_gamepad = true;
+        SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gaxis.which);
+        if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
+    }
+}
+
+void set_connected_gamepad_type(SDL_GamepadType type) {
+    if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
+}
+
 bool is_open() { return g_st.open; }
 
 void set_open(bool open) {
     g_st.open = open;
-    if (!open) {
+    if (open) {
+        g_st.controls_tab_chosen = false;
+    } else {
         g_st.capturing = false;
         g_st.pending_action = Action::None;
     }
@@ -916,6 +1216,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     const float sx = card_lo.x + U(20.0f);
     const float bw = side_w - U(24.0f);
 
+    ImGui::SetCursorScreenPos(ImVec2(sx, sy));
     if (slanted_button("act_resume", ui::L("Resume"), "play", bw, 40.0f, Tone::On, true)) {
         g_st.pending_action = Action::Resume;
     }
@@ -956,10 +1257,10 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
     ImGui::EndChild();
 
-    // Footer hint bar
+    // Footer hint bar (follows [ui] button_icons)
     const float fy = card_hi.y - footer_h;
     dl->AddLine(ImVec2(card_lo.x + U(16), fy), ImVec2(card_hi.x - U(16), fy), kLine, 1.0f);
-    std::string footer = std::string(ui::L("Navigate")) + " · " + ui::L("Select") + " · Esc: " + ui::L("Resume");
+    const std::string footer = build_footer_hint();
     text_at(dl, g_st.fonts.text, 12.0f, ImVec2(card_lo.x + U(24), fy + U(11)), kMute, footer.c_str());
 
     ImGui::End();

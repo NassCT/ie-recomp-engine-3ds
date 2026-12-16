@@ -1,5 +1,6 @@
 #include "frontend/ie_config.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -22,10 +23,19 @@ static void test_defaults_and_mapping() {
     CHECK(v.fullscreen == true);
     CHECK(v.vsync_mode == "auto");
     CHECK(v.effective_vsync == true);
+    CHECK(v.fps_cap == 60);
     CHECK(v.widescreen_mode == "auto");
+    CHECK(v.effective_widescreen_shape == "16:9");
     CHECK(v.effective_widescreen == true);
+    CHECK(v.effective_widescreen_margin == 14);
     CHECK(v.layout == "hybrid");
     CHECK(v.swap_screens == false);
+    CHECK(v.pip == true);
+    CHECK(v.pip_spot == "bottom-right");
+    CHECK(std::fabs(v.pip_x - 70.0f) < 0.01f);
+    CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
+    CHECK(v.pip_size == 30);
+    CHECK(v.resolution_3d_auto == false);
     CHECK(v.resolution_3d == 2);
     CHECK(v.filter == "nearest");
     CHECK(v.interpolate_3d == false);
@@ -48,16 +58,34 @@ static void test_defaults_and_mapping() {
     CHECK(v.gamepad["menu"].size() == 1 && v.gamepad["menu"][0] == "guide");
 }
 
-static void test_auto_rules() {
-    CHECK(auto_widescreen_for_aspect(16.0f / 9.0f) == "16:9");
-    CHECK(auto_widescreen_for_aspect(21.0f / 9.0f) == "21:9");
+static void test_auto_rules_and_widescreen_16_10() {
+    // DS-matching aspect thresholds: <1.50 off, [1.50, 1.68) 16:10, [1.68, 2.05) 16:9, >=2.05 21:9
     CHECK(auto_widescreen_for_aspect(4.0f / 3.0f) == "off");
+    CHECK(auto_widescreen_for_aspect(1.49f) == "off");
+    CHECK(auto_widescreen_for_aspect(1.50f) == "16:10");
+    CHECK(auto_widescreen_for_aspect(16.0f / 10.0f) == "16:10");
+    CHECK(auto_widescreen_for_aspect(1.67f) == "16:10");
+    CHECK(auto_widescreen_for_aspect(1.68f) == "16:9");
+    CHECK(auto_widescreen_for_aspect(16.0f / 9.0f) == "16:9");
+    CHECK(auto_widescreen_for_aspect(2.04f) == "16:9");
+    CHECK(auto_widescreen_for_aspect(2.05f) == "21:9");
+    CHECK(auto_widescreen_for_aspect(21.0f / 9.0f) == "21:9");
+
+    CHECK(resolve_widescreen_mode("auto", 16.0f / 10.0f) == "16:10");
+    CHECK(resolve_widescreen_mode("16:10", 16.0f / 9.0f) == "16:10");
+    CHECK(resolve_widescreen_mode("16:9", 4.0f / 3.0f) == "16:9");
+    CHECK(resolve_widescreen_mode("21:9", 16.0f / 9.0f) == "21:9");
+    CHECK(resolve_widescreen_mode("off", 21.0f / 9.0f) == "off");
+
     CHECK(widescreen_margin_for_mode("off", 16.0f / 9.0f) == 0);
+    CHECK(widescreen_margin_for_mode("16:10", 16.0f / 9.0f) == 0);
     CHECK(widescreen_margin_for_mode("16:9", 4.0f / 3.0f) == 14);
     CHECK(widescreen_margin_for_mode("21:9", 16.0f / 9.0f) == 80);
     CHECK(widescreen_margin_for_mode("auto", 21.0f / 9.0f) == 80);
     CHECK(widescreen_margin_for_mode("auto", 16.0f / 9.0f) == 14);
+    CHECK(widescreen_margin_for_mode("auto", 16.0f / 10.0f) == 0);
     CHECK(widescreen_margin_for_mode("auto", 4.0f / 3.0f) == 0);
+
     CHECK(auto_vsync_for_refresh(60.0f) == true);
     CHECK(auto_vsync_for_refresh(120.0f) == true);
     CHECK(auto_vsync_for_refresh(144.0f) == false);
@@ -65,14 +93,101 @@ static void test_auto_rules() {
 
     IniFile ini;
     ini.parse(default_ie3_ini("Inazuma Eleven 3"));
+
     IeConfigValues narrow = load_ie_values(ini, 4.0f / 3.0f, 144.0f);
+    CHECK(narrow.effective_widescreen_shape == "off");
     CHECK(narrow.effective_widescreen == false);
     CHECK(narrow.effective_widescreen_margin == 0);
     CHECK(narrow.effective_vsync == false);
 
+    IeConfigValues deck = load_ie_values(ini, 16.0f / 10.0f, 60.0f);
+    CHECK(deck.effective_widescreen_shape == "16:10");
+    CHECK(deck.effective_widescreen == true);
+    CHECK(deck.effective_widescreen_margin == 0);
+
     IeConfigValues ultrawide = load_ie_values(ini, 21.0f / 9.0f, 60.0f);
+    CHECK(ultrawide.effective_widescreen_shape == "21:9");
     CHECK(ultrawide.effective_widescreen == true);
     CHECK(ultrawide.effective_widescreen_margin == 80);
+
+    // Explicit 16:10 round-trip
+    deck.widescreen_mode = "16:10";
+    store_ie_values(ini, deck);
+    CHECK(ini.serialize().find("widescreen = 16:10\n") != std::string::npos);
+    IniFile re;
+    re.parse(ini.serialize());
+    IeConfigValues v1610 = load_ie_values(re, 16.0f / 9.0f, 60.0f);
+    CHECK(v1610.widescreen_mode == "16:10");
+    CHECK(v1610.effective_widescreen_shape == "16:10");
+    CHECK(v1610.effective_widescreen == true);
+    CHECK(v1610.effective_widescreen_margin == 0);
+}
+
+static void test_fps_cap_filter_icons_and_pip() {
+    IniFile ini;
+    ini.parse(
+        "[video]\n"
+        "fps_cap = 30\n"
+        "filter = lcd\n"
+        "api = opengl\n"
+        "pip_spot = custom\n"
+        "pip_x = 12.5\n"
+        "pip_y = 24.0\n"
+        "pip_size = 44\n"
+        "\n"
+        "[ui]\n"
+        "button_icons = playstation\n"
+        "achievement_popups = false\n");
+
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.fps_cap == 30);
+    CHECK(v.filter == "lcd");
+    CHECK(v.api == "opengl");
+    CHECK(v.gpu_renderer == false);
+    CHECK(v.pip_spot == "custom");
+    CHECK(std::fabs(v.pip_x - 12.5f) < 0.01f);
+    CHECK(std::fabs(v.pip_y - 24.0f) < 0.01f);
+    CHECK(v.pip_size == 44);
+    CHECK(v.button_icons == "playstation");
+    CHECK(v.achievement_popups == false);
+
+    store_ie_values(ini, v);
+    std::string serialized = ini.serialize();
+    CHECK(serialized.find("fps_cap = 30\n") != std::string::npos);
+    CHECK(serialized.find("filter = lcd\n") != std::string::npos);
+    CHECK(serialized.find("pip_spot = custom\n") != std::string::npos);
+    CHECK(serialized.find("pip_size = 44\n") != std::string::npos);
+    CHECK(serialized.find("button_icons = playstation\n") != std::string::npos);
+    CHECK(serialized.find("achievement_popups = false\n") != std::string::npos);
+
+    // Invalid fps_cap, button_icons, pip_spot, and out-of-range pip values fall back safely
+    IniFile bad;
+    bad.parse(
+        "[video]\n"
+        "fps_cap = 45\n"
+        "api = vulkan\n"
+        "pip_spot = nowhere\n"
+        "pip_x = 999\n"
+        "pip_y = -5\n"
+        "pip_size = 200\n"
+        "[ui]\n"
+        "button_icons = bogus\n");
+    IeConfigValues fb = load_ie_values(bad, 16.0f / 9.0f, 60.0f);
+    CHECK(fb.fps_cap == 60);
+    CHECK(fb.api == "vulkan");
+    CHECK(fb.gpu_renderer == true);
+    CHECK(fb.pip_spot == "bottom-right");
+    CHECK(std::fabs(fb.pip_x - 100.0f) < 0.01f);
+    CHECK(std::fabs(fb.pip_y - 0.0f) < 0.01f);
+    CHECK(fb.pip_size == 60);
+    CHECK(fb.button_icons == "auto");
+
+    // All valid button_icons choices accepted
+    for (const char *choice : {"auto", "xbox", "playstation", "nintendo", "keyboard"}) {
+        IniFile ic;
+        ic.parse(std::string("[ui]\nbutton_icons = ") + choice + "\n");
+        CHECK(load_ie_values(ic, 16.0f / 9.0f, 60.0f).button_icons == choice);
+    }
 }
 
 static void test_language_mapping() {
@@ -120,6 +235,7 @@ static void test_preserves_comments_and_unknown_keys() {
 
     v.volume = 60;
     v.widescreen_mode = "21:9";
+    v.fps_cap = 30;
     v.keyboard["A"] = {"Space", "V"};
     store_ie_values(ini, v);
 
@@ -130,6 +246,7 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(out.find("volume = 60\n") != std::string::npos);
     CHECK(out.find("resolution_3d = auto\n") != std::string::npos);
     CHECK(out.find("widescreen = 21:9\n") != std::string::npos);
+    CHECK(out.find("fps_cap = 30\n") != std::string::npos);
     CHECK(out.find("by_position = false\n") != std::string::npos);
     CHECK(out.find("A = Space, V\n") != std::string::npos);
 
@@ -140,8 +257,10 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v2.resolution_3d_auto == true);
     CHECK(v2.resolution_3d == 2);
     CHECK(v2.widescreen_mode == "21:9");
+    CHECK(v2.effective_widescreen_shape == "21:9");
     CHECK(v2.effective_widescreen == true);
     CHECK(v2.effective_widescreen_margin == 80);
+    CHECK(v2.fps_cap == 30);
     CHECK(v2.keys_by_position == false);
     CHECK(v2.keyboard["A"].size() == 2 && v2.keyboard["A"][0] == "Space" && v2.keyboard["A"][1] == "V");
 
@@ -187,18 +306,22 @@ static void test_atomic_save_and_control_propagation() {
     v.keyboard["A"] = {"K"};
     v.gamepad["A"] = {"south"};
     v.keys_by_position = false;
+    v.button_icons = "nintendo";
     store_ie_values(ini_ogre, v);
     CHECK(ini_ogre.save(ogre));
+    CHECK(!std::filesystem::exists(ogre.string() + ".tmp"));
     propagate_ie3_controls(ogre, v);
 
-    // Existing sibling ie3bomb.ini receives the updated controls without losing its own settings;
+    // Existing sibling ie3bomb.ini receives updated controls & button_icons without losing its own settings;
     // missing sibling ie3spark.ini is NOT created.
     CHECK(!std::filesystem::exists(spark));
+    CHECK(!std::filesystem::exists(bomb.string() + ".tmp"));
     IniFile bomb_after;
     CHECK(bomb_after.load(bomb));
     CHECK(bomb_after.get("keyboard", "A") == "K");
     CHECK(bomb_after.get("gamepad", "A") == "south");
     CHECK(bomb_after.get_bool("keyboard", "by_position", true) == false);
+    CHECK(bomb_after.get("ui", "button_icons") == "nintendo");
     CHECK(bomb_after.get("video", "volume_keep") == "custom");
 
     std::filesystem::remove_all(tmp_dir, ec);
@@ -206,7 +329,8 @@ static void test_atomic_save_and_control_propagation() {
 
 int main() {
     test_defaults_and_mapping();
-    test_auto_rules();
+    test_auto_rules_and_widescreen_16_10();
+    test_fps_cap_filter_icons_and_pip();
     test_language_mapping();
     test_preserves_comments_and_unknown_keys();
     test_resolve_config_path();

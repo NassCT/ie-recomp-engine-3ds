@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -655,6 +656,64 @@ LayoutKind layout_for(const std::string &game, Context c) {
     return profile_layout(game, c);
 }
 
+struct PipSpot {
+    const char *name;
+    float fx, fy;
+};
+constexpr PipSpot kPipSpots[] = {
+    {"top-left", 0.0f, 0.0f},     {"top-center", 0.5f, 0.0f},    {"top-right", 1.0f, 0.0f},
+    {"middle-left", 0.0f, 0.5f},  {"middle-right", 1.0f, 0.5f},
+    {"bottom-left", 0.0f, 1.0f},  {"bottom-center", 0.5f, 1.0f}, {"bottom-right", 1.0f, 1.0f},
+};
+
+bool point_in_rect(const SDL_FRect &r, float x, float y) {
+    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+bool pip_has_custom_placement(const Settings &s) {
+    return s.pip_spot != "bottom-right" || s.pip_size != 30;
+}
+
+SDL_FRect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h, int size_pct) {
+    constexpr float kMargin = 4.0f;
+    float h = canvas_h * (float(std::clamp(size_pct, 10, 60)) / 100.0f);
+    float w = h * (small_w / small_h);
+    const float max_w = std::max(16.0f, canvas_w - 2.0f * kMargin);
+    const float max_h = std::max(16.0f, canvas_h - 2.0f * kMargin);
+    if (w > max_w) {
+        h *= max_w / w;
+        w = max_w;
+    }
+    if (h > max_h) {
+        w *= max_h / h;
+        h = max_h;
+    }
+    const float free_x = std::max(0.0f, canvas_w - w - 2.0f * kMargin);
+    const float free_y = std::max(0.0f, canvas_h - h - 2.0f * kMargin);
+    const PipSpot &sp = kPipSpots[std::clamp(spot_idx, 0, int(std::size(kPipSpots)) - 1)];
+    return {kMargin + sp.fx * free_x, kMargin + sp.fy * free_y, w, h};
+}
+
+SDL_FRect pip_rect_from_settings(const Settings &s, float canvas_w, float canvas_h, float small_w, float small_h) {
+    constexpr float kMargin = 4.0f;
+    if (s.pip_spot == "custom") {
+        SDL_FRect base = pip_rect_for_spot(7, canvas_w, canvas_h, small_w, small_h, s.pip_size);
+        float max_x = std::max(kMargin, canvas_w - base.w - kMargin);
+        float max_y = std::max(kMargin, canvas_h - base.h - kMargin);
+        base.x = std::clamp((s.pip_x / 100.0f) * canvas_w, kMargin, max_x);
+        base.y = std::clamp((s.pip_y / 100.0f) * canvas_h, kMargin, max_y);
+        return base;
+    }
+    int spot_idx = 7; // bottom-right
+    for (int i = 0; i < int(std::size(kPipSpots)); ++i) {
+        if (s.pip_spot == kPipSpots[i].name) {
+            spot_idx = i;
+            break;
+        }
+    }
+    return pip_rect_for_spot(spot_idx, canvas_w, canvas_h, small_w, small_h, s.pip_size);
+}
+
 struct Layout {
     float top_width = TOP_WIDTH; // the top screen's current width (wider in widescreen)
     Context context = CTX_OTHER;
@@ -668,6 +727,9 @@ struct Layout {
     bool shown[2] = {true, true};
     bool framed = false; // outline the inset
     int first = 0; // drawn first (the large screen in single mode)
+
+    bool has_pip() const { return framed && shown[1 - first]; }
+    int pip_screen() const { return 1 - first; }
 
     void update() {
         const Settings &s = settings();
@@ -699,7 +761,11 @@ struct Layout {
                 shown[1] = false;
                 return;
             }
-            if (kind == L_MINIMAP) { // the map as a minimap in the corner (Main Menu is on X)
+            shown[1] = s.picture_in_picture;
+            if (pip_has_custom_placement(s)) {
+                rect[1] = pip_rect_from_settings(s, w, h, W[1], H);
+                alpha[1] = (kind == L_MINIMAP) ? 0.9f : 0.92f;
+            } else if (kind == L_MINIMAP) { // the map as a minimap in the corner (Main Menu is on X)
                 // all of the bottom screen: other screens with 3D on top (e.g. name entry) look
                 // the same to classify(), and cropping them hides controls from the touch screen
                 float mh = H * 0.3f, mw = mh * W[1] / H;
@@ -736,8 +802,7 @@ struct Layout {
         int big = s.swap_screens ? 1 : 0, small = 1 - big;
         w = W[0], h = H;
         rect[big] = {(w - W[big]) / 2, 0, W[big], H};
-        float k = big == 0 ? 0.35f : 0.3f, margin = 4;
-        rect[small] = {w - W[small] * k - margin, h - H * k - margin, W[small] * k, H * k};
+        rect[small] = pip_rect_from_settings(s, w, h, W[small], H);
         shown[big] = true, shown[small] = s.picture_in_picture;
         first = big;
         framed = true;
@@ -850,8 +915,38 @@ SDL_ScaleMode scale_mode() {
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
+    case FILTER_LCD:
     default: return SDL_SCALEMODE_PIXELART;
     }
+}
+
+// Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
+void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRect &dst) {
+    constexpr int kCell = 4;
+    if (!mask) {
+        uint32_t texels[kCell * kCell];
+        for (int i = 0; i < kCell * kCell; i++) {
+            const bool edge = (i % kCell == kCell - 1) || (i / kCell == kCell - 1);
+            const uint32_t v = edge ? 0xB0u : 0xFFu;
+            texels[i] = 0xFF000000u | (v << 16) | (v << 8) | v;
+        }
+        mask = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kCell, kCell);
+        if (!mask) return;
+        SDL_UpdateTexture(mask, nullptr, texels, kCell * 4);
+        SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_MOD);
+        SDL_SetTextureScaleMode(mask, SDL_SCALEMODE_LINEAR);
+    }
+    if (dst.h > 0.0f) {
+        SDL_RenderTextureTiled(renderer, mask, nullptr, dst.h / float(SCREEN_HEIGHT) / float(kCell), &dst);
+    }
+}
+
+const char *sdl_renderer_driver_for_api(const std::string &api) {
+    if (api == "d3d11") return "direct3d11";
+    if (api == "d3d12") return "direct3d12";
+    if (api == "vulkan") return "vulkan";
+    if (api == "opengl") return "opengl";
+    return nullptr;
 }
 
 SDL_Window *fatal_window = nullptr;
@@ -1077,11 +1172,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // shown without copies
     SDL_Renderer *renderer = nullptr;
     SDL_GPUDevice *device = nullptr;
+    std::string created_api;
     auto create_renderer = [&] {
+        created_api = s.video_api;
+        gpu_description.clear();
         if (s.gpu_renderer) {
             SDL_PropertiesID props = SDL_CreateProperties();
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, s.prefer_integrated_gpu);
+            if (s.video_api == "vulkan")
+                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+            else if (s.video_api == "d3d12")
+                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
             device = SDL_CreateGPUDeviceWithProperties(props);
             SDL_DestroyProperties(props);
             if (device) { // which GPU and driver: the first thing to check when it runs slowly
@@ -1108,8 +1210,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
-        if (!renderer && !(renderer = SDL_CreateRenderer(window, nullptr)))
-            fatal("cannot create a renderer: %s", SDL_GetError());
+        if (!renderer) {
+            const char *driver = sdl_renderer_driver_for_api(s.video_api);
+            if (driver) {
+                renderer = SDL_CreateRenderer(window, driver);
+                if (!renderer) LOG("video: backend %s unavailable; using default renderer", driver);
+            }
+            if (!renderer && !(renderer = SDL_CreateRenderer(window, nullptr)))
+                fatal("cannot create a renderer: %s", SDL_GetError());
+        }
     };
     create_renderer();
     fatal_window = window;
@@ -1160,7 +1269,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     ui::set_language_code(s.ui_language);
 
-    if (s.gpu_renderer != (device != nullptr)) { // changed in the launcher or IE Recomp config
+    if (s.gpu_renderer != (device != nullptr) || s.video_api != created_api) { // changed in launcher or IE config
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         if (device) SDL_DestroyGPUDevice(device), device = nullptr;
@@ -1169,13 +1278,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (device && !pica::gpu::init(device)) LOG("GPU renderer unavailable; drawing on the CPU");
 
     // apply the settings
-    SDL_SetRenderVSync(renderer, s.vsync ? 1 : 0);
+    bool hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
+    if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
-    pica::set_frame_interpolation(s.frame_interpolation);
+    pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
     bool ai = s.ai_upscale;
     if (const char *e = std::getenv("YW2_AI_UPSCALE")) ai = std::atoi(e) != 0; // test override
     upscale::configure(ai && pica::gpu::active(), s.ai_upscale_factor);
@@ -1190,7 +1300,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     layout.game = game_id;
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    LOG("window: %s renderer, %.2fx scale", SDL_GetRendererName(renderer), double(scale));
+    const char *rname = SDL_GetRendererName(renderer);
+    LOG("window: %s renderer, %.2fx scale, fps_cap=%d", rname ? rname : "default", double(scale), s.fps_cap);
     // a line of text over the game for a moment (F5 says which layout it chose)
     std::string message;
     uint64_t message_until = 0;
@@ -1256,6 +1367,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return tex;
     };
 
+    SDL_Texture *lcd_mask = nullptr;
+    uint64_t next_present_ns = 0;
+    uint64_t last_present_ns = 0;
+    bool pip_dragging = false;
+    float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
+
     // Always-on Discord Rich Presence and IE Recomp in-game pause menu
     discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
     pause_menu::Callbacks menu_cb;
@@ -1263,17 +1380,24 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
         SDL_SetWindowFullscreen(window, s.fullscreen);
-        SDL_SetRenderVSync(renderer, s.vsync ? 1 : 0);
+        hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
+        if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+        next_present_ns = 0;
+        last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         pica::set_resolution_scale(s.resolution);
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
-        pica::set_frame_interpolation(s.frame_interpolation);
+        pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
         for (auto &[k, wr] : wrapped)
             if (wr.tex) SDL_SetTextureScaleMode(wr.tex, sm);
+        if (s.filter != FILTER_LCD && lcd_mask) {
+            SDL_DestroyTexture(lcd_mask);
+            lcd_mask = nullptr;
+        }
         apply_layout();
         s.save();
     };
@@ -1290,11 +1414,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     menu_cb.on_language_changed = [&] { discord::refresh_language(); };
     pause_menu::init(window, renderer, title, menu_cb);
+    pause_menu::set_active_renderer(!gpu_description.empty()
+                                        ? ("SDL_GPU (" + gpu_description + ")")
+                                        : (rname ? std::string(rname) : std::string()));
 
     bool paused = false;
     auto set_game_paused = [&](bool p) {
         if (paused == p) return;
         paused = p;
+        pip_dragging = false;
+        next_present_ns = 0;
+        last_present_ns = 0;
         kernel::set_paused(p);
         pause_menu::set_open(p);
         discord::set_paused(p);
@@ -1335,7 +1465,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int count = 0; // controllers already connected (the launcher consumed their "added" events)
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int j = 0; j < count; j++)
-            if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) pads.push_back(g);
+            if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) {
+                pads.push_back(g);
+                pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+            }
         SDL_free(ids);
     }
     bool lt_shortcut_down = false, rt_shortcut_down = false;
@@ -1350,20 +1483,125 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
     };
+
+    // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
+    auto handle_pip_mouse = [&](const SDL_Event &ev) -> bool {
+        if (!layout.has_pip()) {
+            pip_dragging = false;
+            return false;
+        }
+        const int small_idx = layout.pip_screen();
+        const SDL_FRect small = layout.rect[small_idx];
+        const float small_native_w = (small_idx == 0) ? layout.top_width : float(BOTTOM_WIDTH);
+        float lx = 0.0f, ly = 0.0f;
+        switch (ev.type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            SDL_RenderCoordinatesFromWindow(renderer, ev.button.x, ev.button.y, &lx, &ly);
+            if (!point_in_rect(small, lx, ly)) return false;
+            // Right button always moves/resets PiP; left button also grabs when the small screen is the top screen.
+            const bool grab = ev.button.button == SDL_BUTTON_RIGHT ||
+                              (ev.button.button == SDL_BUTTON_LEFT && small_idx == 0);
+            if (!grab) return false;
+            if (ev.button.clicks >= 2) {
+                s.pip_spot = "bottom-right";
+                s.pip_x = 70.0f;
+                s.pip_y = 65.0f;
+                s.pip_size = 30;
+                pip_dragging = false;
+                apply_layout();
+                s.save();
+                LOG("pip: small screen back at its default place and size");
+                return true;
+            }
+            if (!pip_has_custom_placement(s)) {
+                s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
+            }
+            pip_dragging = true;
+            pip_grab_x = lx - small.x;
+            pip_grab_y = ly - small.y;
+            return true;
+        }
+        case SDL_EVENT_MOUSE_MOTION:
+            if (!pip_dragging) return false;
+            SDL_RenderCoordinatesFromWindow(renderer, ev.motion.x, ev.motion.y, &lx, &ly);
+            s.pip_spot = "custom";
+            s.pip_x = std::clamp((lx - pip_grab_x) / std::max(1.0f, layout.w) * 100.0f, 0.0f, 100.0f);
+            s.pip_y = std::clamp((ly - pip_grab_y) / std::max(1.0f, layout.h) * 100.0f, 0.0f, 100.0f);
+            apply_layout();
+            return true;
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            if (!pip_dragging) return false;
+            if (ev.button.button != SDL_BUTTON_RIGHT && ev.button.button != SDL_BUTTON_LEFT) return true;
+            pip_dragging = false;
+            const SDL_FRect cur = layout.rect[small_idx];
+            const float reach = std::min(layout.w, layout.h) * 0.06f;
+            s.pip_spot = "custom";
+            for (int i = 0; i < int(std::size(kPipSpots)); ++i) {
+                const SDL_FRect at = pip_rect_for_spot(i, layout.w, layout.h, small_native_w, float(SCREEN_HEIGHT), s.pip_size);
+                if (std::fabs(at.x - cur.x) < reach && std::fabs(at.y - cur.y) < reach) {
+                    s.pip_spot = kPipSpots[i].name;
+                    break;
+                }
+            }
+            if (s.pip_spot == "custom") {
+                s.pip_x = std::clamp(cur.x / std::max(1.0f, layout.w) * 100.0f, 0.0f, 100.0f);
+                s.pip_y = std::clamp(cur.y / std::max(1.0f, layout.h) * 100.0f, 0.0f, 100.0f);
+            }
+            apply_layout();
+            s.save();
+            return true;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            SDL_RenderCoordinatesFromWindow(renderer, ev.wheel.mouse_x, ev.wheel.mouse_y, &lx, &ly);
+            if (!point_in_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
+            if (!pip_has_custom_placement(s)) {
+                s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
+                s.pip_spot = (small.y < layout.h * 0.4f) ? "top-right" : "bottom-right";
+            }
+            const int step = (ev.wheel.y > 0.0f) ? 2 : -2;
+            const int next_size = std::clamp(s.pip_size + step, 10, 60);
+            if (next_size != s.pip_size) {
+                s.pip_size = next_size;
+                apply_layout();
+                s.save();
+            }
+            return true;
+        }
+        default:
+            return false;
+        }
+    };
+
     for (;;) {
         const uint64_t frame_start_ns = SDL_GetTicksNS();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            pause_menu::track_input_device(e);
             if (e.type == SDL_EVENT_QUIT) {
+                if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
                 std::fflush(nullptr);
                 std::_Exit(0);
             }
+            if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+                display_metrics(window, disp_aspect, disp_hz);
+                s.sync_effective_display(disp_aspect, disp_hz);
+                pica::set_widescreen_margin(s.widescreen_margin);
+                hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
+                if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+                next_present_ns = 0;
+                last_present_ns = 0;
+                apply_layout();
+                continue;
+            }
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
                 if (std::none_of(pads.begin(), pads.end(),
                                  [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
-                    if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(g);
+                    if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
+                        pads.push_back(g);
+                        pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+                    }
                 if (paused) pause_menu::handle_event(e);
                 continue;
             }
@@ -1373,11 +1611,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_CloseGamepad(g);
                     return true;
                 });
+                if (!pads.empty()) pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(pads.front()));
                 if (paused) pause_menu::handle_event(e);
                 continue;
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 window_focused = false;
+                pip_dragging = false;
                 {
                     std::lock_guard lk(audio_lock);
                     if (audio_stream) SDL_SetAudioStreamGain(audio_stream, audio_effective_gain(s, window_focused));
@@ -1443,6 +1683,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
 
+            if (handle_pip_mouse(e)) continue;
+
             switch (e.type) {
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.repeat) break;
@@ -1486,6 +1728,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (e.key.scancode == SDL_SCANCODE_F7) {
                         s.widescreen = !s.widescreen;
                         s.widescreen_mode = s.widescreen ? "16:9" : "off";
+                        s.widescreen_shape = s.widescreen_mode;
                         s.widescreen_margin = s.widescreen ? 14 : 0;
                         pica::set_widescreen_margin(s.widescreen_margin);
                         s.save();
@@ -1526,7 +1769,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
             for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
             float mx, my, lx, ly;
-            if (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK) {
+            if (!pip_dragging && (SDL_GetMouseState(&mx, &my) & SDL_BUTTON_LMASK)) {
                 SDL_RenderCoordinatesFromWindow(renderer, mx, my, &lx, &ly);
                 float tx, ty;
                 if (layout.touch_at(lx, ly, tx, ty)) {
@@ -1537,6 +1780,34 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             {
                 std::lock_guard lk(input_lock);
                 current_input = in;
+            }
+        }
+
+        // Presentation cap ([video] fps_cap = 30): present at steady 30 FPS while guest timing,
+        // audio and input polling continue at full 60 Hz+. Pause menu stays at 60 FPS.
+        constexpr uint64_t kCap60Ns = 16'666'667ull;
+        constexpr uint64_t kCap30Ns = 33'333'333ull;
+        if (!paused && s.fps_cap == 30 && !capture_requested && burst_left == 0) {
+            const uint64_t now_ns = SDL_GetTicksNS();
+            bool present_due = true;
+            uint64_t rem_ns = 0;
+            if (hw_vsync) {
+                const uint64_t vblank_ns = 1'000'000'000ull / uint64_t(std::clamp(disp_hz, 30.0f, 240.0f));
+                const uint64_t wait_ns = (kCap30Ns > vblank_ns / 2) ? (kCap30Ns - vblank_ns / 2) : (kCap30Ns / 2);
+                if (last_present_ns != 0 && now_ns - last_present_ns < wait_ns) {
+                    present_due = false;
+                    rem_ns = wait_ns - (now_ns - last_present_ns);
+                }
+            } else {
+                if (next_present_ns == 0) next_present_ns = now_ns;
+                if (now_ns < next_present_ns) {
+                    present_due = false;
+                    rem_ns = next_present_ns - now_ns;
+                }
+            }
+            if (!present_due) {
+                SDL_DelayNS(std::min<uint64_t>(rem_ns, 8'000'000));
+                continue;
             }
         }
 
@@ -1586,6 +1857,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
             SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
             SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
+            if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
@@ -1698,6 +1970,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
             } else if (act == pause_menu::Action::Restart) {
+                if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
                 if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
@@ -1711,6 +1984,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::fflush(nullptr);
                 std::_Exit(0);
             } else if (act == pause_menu::Action::Quit) {
+                if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
                 hle::fs::flush_all();
                 std::fflush(nullptr);
@@ -1718,6 +1992,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         SDL_RenderPresent(renderer);
+        last_present_ns = SDL_GetTicksNS();
         // Safely destroy wrappers and release GPU LCD textures retired by the GPU thread once no
         // screen references them (prevents both cross-thread UAF and wrapped/VRAM leaks).
         pica::gpu::take_retired_lcd_textures(pending_retire);
@@ -1747,11 +2022,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             pending_retire.swap(still_in_use);
         }
-        if (!s.vsync) {
-            const uint64_t target_ns =
-                paused ? 16'666'667ull : (1'000'000'000ull / uint64_t(std::clamp(disp_hz, 60.0f, 120.0f)));
-            const uint64_t elapsed_ns = SDL_GetTicksNS() - frame_start_ns;
-            if (elapsed_ns < target_ns) SDL_DelayNS(target_ns - elapsed_ns);
+        if (!hw_vsync) {
+            if (!paused && s.fps_cap == 30) {
+                if (next_present_ns == 0 || last_present_ns > next_present_ns + kCap30Ns * 2)
+                    next_present_ns = last_present_ns + kCap30Ns;
+                else
+                    next_present_ns += kCap30Ns;
+            } else {
+                const uint64_t target_ns = kCap60Ns;
+                if (next_present_ns == 0 || last_present_ns > next_present_ns + target_ns * 2)
+                    next_present_ns = frame_start_ns + target_ns;
+                else
+                    next_present_ns += target_ns;
+                if (last_present_ns < next_present_ns) SDL_DelayNS(next_present_ns - last_present_ns);
+            }
         }
     }
 }

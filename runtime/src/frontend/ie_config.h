@@ -42,6 +42,7 @@ std::string join_binding_list(const std::vector<std::string> &items);
 
 // Display auto-detection rules matching the DS engine.
 std::string auto_widescreen_for_aspect(float aspect_ratio);
+std::string resolve_widescreen_mode(const std::string &mode, float aspect_ratio);
 int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio);
 bool auto_vsync_for_refresh(float refresh_hz);
 
@@ -61,23 +62,29 @@ std::string default_ie3_ini(const std::string &game_title);
 struct IeConfigValues {
     // [video]
     bool fullscreen = true;
-    std::string vsync_mode = "auto";      // auto, on, off
+    std::string vsync_mode = "auto";           // auto, on, off
     bool effective_vsync = true;
-    std::string widescreen_mode = "auto"; // auto, 16:9, 21:9, off
+    int fps_cap = 60;                          // 60 (default) or 30
+    std::string widescreen_mode = "auto";      // auto, 16:10, 16:9, 21:9, off
+    std::string effective_widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
     bool effective_widescreen = true;
-    int effective_widescreen_margin = 14; // 0 = off, 14 = 16:9, 80 = 21:9
-    std::string layout = "hybrid";        // hybrid, stacked, side-by-side, single
+    int effective_widescreen_margin = 14;      // 0 = off or 16:10 (native 5:3), 14 = 16:9, 80 = 21:9
+    std::string layout = "hybrid";             // hybrid, stacked, side-by-side, single
     bool swap_screens = false;
     bool pip = true;
+    std::string pip_spot = "bottom-right";     // 8 snap spots or "custom"
+    float pip_x = 70.0f;                       // percent (0..100) when pip_spot == "custom"
+    float pip_y = 65.0f;                       // percent (0..100) when pip_spot == "custom"
+    int pip_size = 30;                         // percent of canvas height (10..60)
     bool smart_layout = true;
     bool resolution_3d_auto = false;
-    int resolution_3d = 2;                // 1..4
-    std::string filter = "nearest";       // nearest, linear, sharp, lcd
+    int resolution_3d = 2;                     // 1..4
+    std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool interpolate_3d = false;
-    std::string api = "auto";             // auto, vulkan, d3d12, d3d11, opengl
+    std::string api = "auto";                  // auto, vulkan, d3d12, d3d11, opengl
     bool gpu_renderer = true;
-    int hud_size = 80;                    // 50..120
-    int camera_zoom = 90;                 // 60..120
+    int hud_size = 80;                         // 50..120
+    int camera_zoom = 90;                      // 60..120
 
     // [audio]
     int volume = 35;                      // 0..100

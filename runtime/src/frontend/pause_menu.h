@@ -18,6 +18,13 @@ struct Callbacks {
 void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_title, const Callbacks &callbacks);
 void shutdown();
 
+// Updates the active graphics backend description shown in Display > Renderer.
+void set_active_renderer(const std::string &name);
+// Tracks the last input device (keyboard/mouse vs gamepad) for button_icons = auto.
+void track_input_device(const SDL_Event &e);
+// Records the connected controller type so button_icons = auto picks Xbox/PlayStation/Nintendo labels.
+void set_connected_gamepad_type(SDL_GamepadType type);
+
 bool is_open();
 void set_open(bool open);
 bool is_capturing_binding();
