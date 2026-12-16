@@ -4,6 +4,7 @@
 #include "ui/ui_lang.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -11,7 +12,6 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +25,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -39,12 +40,14 @@ namespace frontend::discord {
 
 namespace {
 
-constexpr const char *kDefaultAppId = "1579259552942260304";
-constexpr const char *kLogoUrl = "https://raw.githubusercontent.com/NassCT/ie-recomp/main/assets/discord/logo.png";
 constexpr int64_t kRetryNs = 20'000'000'000;
 constexpr int64_t kMaxRetryNs = 300'000'000'000;
 constexpr int64_t kSendGapNs = 4'000'000'000;
 constexpr int64_t kReadyWaitNs = 3'000'000'000;
+constexpr int64_t kIoTimeoutNs = 2'000'000'000;
+#ifdef _WIN32
+constexpr uint32_t kIoTimeoutMs = 2000;
+#endif
 constexpr uint32_t kMaxMessage = 64 * 1024;
 
 enum Op : uint32_t { kHandshake = 0, kFrame = 1, kClose = 2, kPing = 3, kPong = 4 };
@@ -62,39 +65,6 @@ void write_le32(uint8_t *p, uint32_t v) {
     for (int i = 0; i < 4; ++i) p[i] = uint8_t(v >> (8 * i));
 }
 
-std::string json_escape(const std::string &s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    out.push_back('"');
-    for (unsigned char c : s) {
-        switch (c) {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\b': out += "\\b"; break;
-        case '\f': out += "\\f"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
-        default:
-            if (c < 0x20) {
-                char buf[8];
-                std::snprintf(buf, sizeof buf, "\\u%04x", c);
-                out += buf;
-            } else {
-                out.push_back(char(c));
-            }
-            break;
-        }
-    }
-    out.push_back('"');
-    return out;
-}
-
-std::string clip_field(std::string text) {
-    if (text.size() > 127) text.resize(127);
-    return text;
-}
-
 #ifdef _WIN32
 class IpcChannel {
 public:
@@ -104,29 +74,81 @@ public:
         for (int n = 0; n < 10; ++n) {
             wchar_t name[32];
             swprintf(name, 32, L"\\\\.\\pipe\\discord-ipc-%d", n);
-            HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_OVERLAPPED, nullptr);
             if (h == INVALID_HANDLE_VALUE) continue;
+            HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!ev) {
+                CloseHandle(h);
+                return false;
+            }
             handle_ = h;
+            io_event_ = ev;
             return true;
         }
         return false;
     }
     bool is_open() const { return handle_ != INVALID_HANDLE_VALUE; }
     void close() {
-        if (is_open()) CloseHandle(handle_);
+        if (is_open()) {
+            CancelIoEx(handle_, nullptr);
+            CloseHandle(handle_);
+        }
         handle_ = INVALID_HANDLE_VALUE;
+        if (io_event_) {
+            CloseHandle(io_event_);
+            io_event_ = nullptr;
+        }
     }
     bool write(const void *data, size_t size) {
-        DWORD written = 0;
-        return WriteFile(handle_, data, DWORD(size), &written, nullptr) && written == size;
+        const auto *p = static_cast<const uint8_t *>(data);
+        const int64_t deadline = now_ns() + kIoTimeoutNs;
+        while (size > 0) {
+            ResetEvent(io_event_);
+            OVERLAPPED ov{};
+            ov.hEvent = io_event_;
+            DWORD written = 0;
+            BOOL ok = WriteFile(handle_, p, DWORD(size), &written, &ov);
+            if (!ok) {
+                if (GetLastError() != ERROR_IO_PENDING) return false;
+                const int64_t rem_ns = deadline - now_ns();
+                const DWORD wait_ms = rem_ns > 0 ? DWORD(std::min<int64_t>(rem_ns / 1'000'000, kIoTimeoutMs)) : 0;
+                if (WaitForSingleObject(io_event_, wait_ms) != WAIT_OBJECT_0) {
+                    CancelIoEx(handle_, &ov);
+                    GetOverlappedResult(handle_, &ov, &written, TRUE);
+                    return false;
+                }
+                if (!GetOverlappedResult(handle_, &ov, &written, FALSE)) return false;
+            }
+            if (written == 0) return false;
+            p += written;
+            size -= size_t(written);
+        }
+        return true;
     }
     bool read(void *data, size_t size) {
         auto *p = static_cast<uint8_t *>(data);
+        const int64_t deadline = now_ns() + kIoTimeoutNs;
         while (size > 0) {
+            ResetEvent(io_event_);
+            OVERLAPPED ov{};
+            ov.hEvent = io_event_;
             DWORD got = 0;
-            if (!ReadFile(handle_, p, DWORD(size), &got, nullptr) || got == 0) return false;
+            BOOL ok = ReadFile(handle_, p, DWORD(size), &got, &ov);
+            if (!ok) {
+                if (GetLastError() != ERROR_IO_PENDING) return false;
+                const int64_t rem_ns = deadline - now_ns();
+                const DWORD wait_ms = rem_ns > 0 ? DWORD(std::min<int64_t>(rem_ns / 1'000'000, kIoTimeoutMs)) : 0;
+                if (WaitForSingleObject(io_event_, wait_ms) != WAIT_OBJECT_0) {
+                    CancelIoEx(handle_, &ov);
+                    GetOverlappedResult(handle_, &ov, &got, TRUE);
+                    return false;
+                }
+                if (!GetOverlappedResult(handle_, &ov, &got, FALSE)) return false;
+            }
+            if (got == 0) return false;
             p += got;
-            size -= got;
+            size -= size_t(got);
         }
         return true;
     }
@@ -138,6 +160,7 @@ public:
 
 private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;
+    HANDLE io_event_ = nullptr;
 };
 #else
 class IpcChannel {
@@ -168,15 +191,16 @@ public:
                     std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
                     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
                     if (fd < 0) return false;
-                    if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof addr) == 0) {
+                    fcntl(fd, F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE
-                        const int one = 1;
-                        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+                    const int one = 1;
+                    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
-                        timeval tv{};
-                        tv.tv_sec = 2;
-                        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-                        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+                    timeval tv{};
+                    tv.tv_sec = 2;
+                    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+                    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+                    if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof addr) == 0) {
                         fd_ = fd;
                         return true;
                     }
@@ -192,9 +216,11 @@ public:
         fd_ = -1;
     }
     bool write(const void *data, size_t size) {
-        auto *p = static_cast<const uint8_t *>(data);
+        const auto *p = static_cast<const uint8_t *>(data);
+        const int64_t deadline = now_ns() + kIoTimeoutNs;
         while (size > 0) {
             const ssize_t sent = send(fd_, p, size, MSG_NOSIGNAL);
+            if (sent < 0 && errno == EINTR && now_ns() < deadline) continue;
             if (sent <= 0) return false;
             p += sent;
             size -= size_t(sent);
@@ -203,8 +229,10 @@ public:
     }
     bool read(void *data, size_t size) {
         auto *p = static_cast<uint8_t *>(data);
+        const int64_t deadline = now_ns() + kIoTimeoutNs;
         while (size > 0) {
             const ssize_t got = recv(fd_, p, size, 0);
+            if (got < 0 && errno == EINTR && now_ns() < deadline) continue;
             if (got <= 0) return false;
             p += got;
             size -= size_t(got);
@@ -213,7 +241,10 @@ public:
     }
     bool readable(bool &broken) {
         pollfd entry{fd_, POLLIN, 0};
-        const int ready = poll(&entry, 1, 0);
+        int ready = 0;
+        do {
+            ready = poll(&entry, 1, 0);
+        } while (ready < 0 && errno == EINTR);
         broken = ready < 0 || (entry.revents & (POLLERR | POLLNVAL));
         return broken || (ready > 0 && (entry.revents & (POLLIN | POLLHUP)));
     }
@@ -313,8 +344,7 @@ private:
 
     bool connect() {
         if (!channel_.open()) return false;
-        std::string handshake = "{\"v\":1,\"client_id\":" + json_escape(shared_.app_id) + "}";
-        if (!send(kHandshake, handshake)) {
+        if (!send(kHandshake, build_handshake_payload(shared_.app_id))) {
             channel_.close();
             return false;
         }
@@ -329,6 +359,7 @@ private:
             std::string body;
             if (broken || !receive(op, body)) break;
             if (op == kFrame && body.find("\"READY\"") != std::string::npos) {
+                // Never log the READY body or the user's Discord display name.
                 LOG("discord: connected");
                 return true;
             }
@@ -342,27 +373,20 @@ private:
     }
 
     std::string build_activity(const State &st) {
-        std::string details = clip_field(st.title.empty() ? "Inazuma Eleven 3" : st.title);
-        if (!st.place.empty() && details.size() + st.place.size() + 6 < 128) {
-            details += " · ";
-            details += st.place;
-        }
-        std::string state = clip_field(st.paused ? ui::L("Paused") : ui::L("Playing"));
-        std::string large_text = st.subtitle.empty() ? "IE Recomp" : st.subtitle;
 #ifdef _WIN32
         unsigned long pid = GetCurrentProcessId();
 #else
         unsigned long pid = static_cast<unsigned long>(getpid());
 #endif
-        std::ostringstream out;
-        out << "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" << pid << ",\"activity\":{"
-            << "\"details\":" << json_escape(details)
-            << ",\"state\":" << json_escape(state)
-            << ",\"assets\":{\"large_image\":" << json_escape(kLogoUrl)
-            << ",\"large_text\":" << json_escape(clip_field(large_text)) << "}"
-            << ",\"timestamps\":{\"start\":" << shared_.started << "}"
-            << "}},\"nonce\":" << json_escape(std::to_string(++nonce_)) << "}";
-        return out.str();
+        ActivityPayload payload;
+        payload.title = st.title;
+        payload.subtitle = st.subtitle;
+        payload.place = st.place;
+        payload.state_label = st.paused ? ui::L("Paused") : ui::L("Playing");
+        payload.started = shared_.started;
+        payload.pid = pid;
+        payload.nonce = ++nonce_;
+        return build_activity_payload(payload);
     }
 
     Shared &shared_;

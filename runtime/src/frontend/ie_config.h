@@ -46,6 +46,11 @@ std::string resolve_widescreen_mode(const std::string &mode, float aspect_ratio)
 int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio);
 bool auto_vsync_for_refresh(float refresh_hz);
 
+inline constexpr int kFastForwardMin = 2;
+inline constexpr int kFastForwardMax = 10;
+inline constexpr int kFastForwardDefault = 4;
+int clamp_fast_forward_speed(int speed);
+
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
@@ -94,8 +99,9 @@ struct IeConfigValues {
     int audio_latency = 1;                // 0..2
 
     // [game]
-    std::string game_language = "auto";   // auto, en, fr, de, it, es
-    int ctr_language = 1;                 // 1..5
+    std::string game_language = "auto";        // auto, en, fr, de, it, es
+    int ctr_language = 1;                      // 1..5
+    int fast_forward_speed = kFastForwardDefault; // 2..10
 
     // [ui]
     std::string ui_language = "en";       // en, fr, it, ja

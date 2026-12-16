@@ -71,6 +71,7 @@ struct State {
     bool capturing = false;
     bool capture_gamepad = false;
     bool capture_shortcut = false;
+    bool capture_append = false;
     int capture_index = -1;
 
     Action pending_action = Action::None;
@@ -830,6 +831,14 @@ void draw_sound_page() {
     }
 }
 
+void apply_captured_binding(std::vector<int> &list, int code, bool append) {
+    if (!append) {
+        list = {code};
+        return;
+    }
+    if (std::find(list.begin(), list.end(), code) == list.end()) list.push_back(code);
+}
+
 void draw_binding_row(const char *id, const char *label, bool is_shortcut, int index, bool is_pad,
                       const char *hint = nullptr) {
     Settings &s = settings();
@@ -844,20 +853,34 @@ void draw_binding_row(const char *id, const char *label, bool is_shortcut, int i
                                            : format_key_list(is_shortcut ? s.shortcut_keys[index] : s.key_list[index]));
 
     const float clear_w = U(82.0f);
-    const float bind_w = U(182.0f);
-    const float ctrl_total_w = clear_w + bind_w + U(16.0f);
+    const float add_w = U(34.0f);
+    const float bind_w = U(176.0f);
+    const float ctrl_total_w = clear_w + add_w + bind_w + U(24.0f);
     const float text_w = avail - ctrl_total_w - U(16.0f);
     const float text_bottom = draw_row_text(start, avail, text_w, label, hint);
 
     const float y = start.y + U(10.0f);
     const float clear_x = start.x + avail - clear_w - U(8.0f);
-    const float bind_x = clear_x - bind_w - U(8.0f);
+    const float add_x = clear_x - add_w - U(8.0f);
+    const float bind_x = add_x - bind_w - U(8.0f);
 
     ImGui::SetCursorScreenPos(ImVec2(bind_x, y));
-    if (slanted_button(id, text.c_str(), nullptr, bind_w, 32.0f, waiting ? Tone::On : Tone::Glass)) {
+    if (slanted_button(id, text.c_str(), nullptr, bind_w, 32.0f,
+                       (waiting && !g_st.capture_append) ? Tone::On : Tone::Glass)) {
         g_st.capturing = true;
         g_st.capture_gamepad = is_pad;
         g_st.capture_shortcut = is_shortcut;
+        g_st.capture_append = false;
+        g_st.capture_index = index;
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(add_x, y));
+    if (slanted_button((std::string(id) + "_add").c_str(), "+", nullptr, add_w, 32.0f,
+                       (waiting && g_st.capture_append) ? Tone::On : Tone::Glass)) {
+        g_st.capturing = true;
+        g_st.capture_gamepad = is_pad;
+        g_st.capture_shortcut = is_shortcut;
+        g_st.capture_append = true;
         g_st.capture_index = index;
     }
 
@@ -950,13 +973,20 @@ void draw_controls_page() {
 
     section_header(ui::L("SHORTCUTS"));
     static const char *const kShortcutLabels[SHORTCUT_COUNT] = {
-        "Pause menu", "Fullscreen", "Screenshot", "Swap screens",
+        "Pause menu",
+        "Fullscreen",
+        "Screenshot",
+        "Swap screens",
+        "Fast-forward (hold)",
+        "Fast-forward (toggle)",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
         "Opens or closes the pause menu.",
         "Switches between windowed mode and fullscreen.",
         "Saves a PNG screenshot of the game window.",
         "The top and bottom screens trade places.",
+        "Runs the game several times faster while held (the speed is on the General page).",
+        "Switches fast-forward on or off.",
     };
     for (int i = 0; i < SHORTCUT_COUNT; ++i) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
@@ -968,7 +998,26 @@ void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
 
-    section_header(ui::L("INTERFACE"), true);
+    section_header(ui::L("PORT FEATURES"), true);
+
+    static constexpr int kFfSpeeds[] = {2, 3, 4, 6, 8, 10};
+    int ff_idx = 2; // default x4
+    int best_diff = 999;
+    for (int i = 0; i < int(std::size(kFfSpeeds)); ++i) {
+        int diff = std::abs(s.fast_forward_speed - kFfSpeeds[i]);
+        if (diff < best_diff) {
+            best_diff = diff;
+            ff_idx = i;
+        }
+    }
+    if (choice_row("gen_ff_speed", ui::L("Fast-forward speed"), ff_idx,
+                   {"×2", "×3", "×4", "×6", "×8", "×10"},
+                   ui::L("How many times faster the game runs while fast-forward is held or switched on."))) {
+        s.fast_forward_speed = kFfSpeeds[ff_idx];
+        changed = true;
+    }
+
+    section_header(ui::L("INTERFACE"));
 
     int ui_idx = (s.ui_language == "fr") ? 1 : (s.ui_language == "it" ? 2 : (s.ui_language == "ja" ? 3 : 0));
     if (choice_row("gen_ui_lang", ui::L("Interface language"), ui_idx,
@@ -1103,9 +1152,9 @@ bool handle_event(const SDL_Event &e) {
                 Settings &s = settings();
                 int sc = int(e.key.scancode);
                 if (g_st.capture_shortcut) {
-                    s.shortcut_keys[g_st.capture_index] = {sc};
+                    apply_captured_binding(s.shortcut_keys[g_st.capture_index], sc, g_st.capture_append);
                 } else {
-                    s.key_list[g_st.capture_index] = {sc};
+                    apply_captured_binding(s.key_list[g_st.capture_index], sc, g_st.capture_append);
                     s.sync_primary_bindings();
                 }
                 s.save();
@@ -1117,9 +1166,9 @@ bool handle_event(const SDL_Event &e) {
             Settings &s = settings();
             int code = int(e.gbutton.button);
             if (g_st.capture_shortcut) {
-                s.shortcut_pad[g_st.capture_index] = {code};
+                apply_captured_binding(s.shortcut_pad[g_st.capture_index], code, g_st.capture_append);
             } else {
-                s.pad_list[g_st.capture_index] = {code};
+                apply_captured_binding(s.pad_list[g_st.capture_index], code, g_st.capture_append);
                 s.sync_primary_bindings();
             }
             s.save();
@@ -1128,14 +1177,22 @@ bool handle_event(const SDL_Event &e) {
         }
         if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 20000) {
             int code = PAD_NONE;
-            if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) code = PAD_LEFT_TRIGGER;
-            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) code = PAD_RIGHT_TRIGGER;
+            if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER && e.gaxis.value > 20000) code = PAD_LEFT_TRIGGER;
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER && e.gaxis.value > 20000) code = PAD_RIGHT_TRIGGER;
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX)
+                code = e.gaxis.value < 0 ? PAD_LEFTX_NEG : PAD_LEFTX_POS;
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)
+                code = e.gaxis.value < 0 ? PAD_LEFTY_NEG : PAD_LEFTY_POS;
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX)
+                code = e.gaxis.value < 0 ? PAD_RIGHTX_NEG : PAD_RIGHTX_POS;
+            else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY)
+                code = e.gaxis.value < 0 ? PAD_RIGHTY_NEG : PAD_RIGHTY_POS;
             if (code != PAD_NONE) {
                 Settings &s = settings();
                 if (g_st.capture_shortcut) {
-                    s.shortcut_pad[g_st.capture_index] = {code};
+                    apply_captured_binding(s.shortcut_pad[g_st.capture_index], code, g_st.capture_append);
                 } else {
-                    s.pad_list[g_st.capture_index] = {code};
+                    apply_captured_binding(s.pad_list[g_st.capture_index], code, g_st.capture_append);
                     s.sync_primary_bindings();
                 }
                 s.save();

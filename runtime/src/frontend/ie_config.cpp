@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +55,8 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"fullscreen", "F11", ""},
     {"screenshot", "F12", ""},
     {"swap_screens", "F4", "rightstick"},
+    {"fast_forward", "Tab", "righttrigger"},
+    {"fast_forward_toggle", "F2", ""},
 };
 
 } // namespace
@@ -206,9 +209,16 @@ bool IniFile::get_bool(const std::string &section, const std::string &key, bool 
 int IniFile::get_int(const std::string &section, const std::string &key, int min_v, int max_v, int fallback) const {
     auto it = index.find(make_key(section, key));
     if (it == index.end()) return fallback;
-    int v = 0;
-    if (std::sscanf(lines[it->second].value.c_str(), "%d", &v) != 1) return fallback;
-    return std::clamp(v, min_v, max_v);
+    const std::string &raw = lines[it->second].value;
+    if (raw.empty()) return fallback;
+    char *end = nullptr;
+    errno = 0;
+    long long v = std::strtoll(raw.c_str(), &end, 10);
+    if (end == raw.c_str() || *end != '\0') return fallback;
+    if (errno == ERANGE) return v < 0 ? min_v : max_v;
+    if (v < min_v) return min_v;
+    if (v > max_v) return max_v;
+    return int(v);
 }
 
 void IniFile::set(const std::string &section, const std::string &key, const std::string &value) {
@@ -285,6 +295,10 @@ bool auto_vsync_for_refresh(float refresh_hz) {
     return (refresh_hz >= 55.0f && refresh_hz <= 65.0f) || (refresh_hz >= 115.0f && refresh_hz <= 125.0f);
 }
 
+int clamp_fast_forward_speed(int speed) {
+    return std::clamp(speed, kFastForwardMin, kFastForwardMax);
+}
+
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang) {
     std::string g = to_lower_ascii(trim_ascii(game_lang));
     if (g.empty() || g == "auto") {
@@ -356,6 +370,8 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "[game]\n"
       << "; Console language for European releases: auto, en, fr, de, it or es.\n"
       << "language = auto\n"
+      << "; Fast-forward speed multiplier (2..10).\n"
+      << "fast_forward_speed = 4\n"
       << "\n"
       << "[ui]\n"
       << "; Language of the pause menu: en, fr, it or ja.\n"
@@ -485,6 +501,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
+    v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
 
     std::string icons = to_lower_ascii(ini.get("ui", "button_icons", "auto"));
     if (icons == "auto" || icons == "xbox" || icons == "playstation" || icons == "nintendo" || icons == "keyboard")
@@ -534,6 +551,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("audio", "latency", std::to_string(std::clamp(v.audio_latency, 0, 2)));
 
     ini.set("game", "language", v.game_language);
+    ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));
 
     ini.set("ui", "language", v.ui_language);
     ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");

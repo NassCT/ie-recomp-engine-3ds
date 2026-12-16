@@ -19,15 +19,17 @@ The Nintendo DS games (Inazuma Eleven 1 and 2) have their own engine.
 > project with no affiliation to LEVEL-5 or Nintendo.
 
 > [!NOTE]
-> **Early work (0.1.0, not released).** On the *Team Ogre Attacks!* cartridge (English, French, German), the game
-> boots and runs through:
-> - the Level-5 logo;
-> - the title screen and New Game;
-> - name entry;
-> - the first scene in the street.
+> **Early work (0.1.0, not released).** On *Team Ogre Attacks!* (Europe: En/Fr/De), the game boots and runs with
+> sound through the Level-5 logo, title screen, New Game, name entry, and the first scene in the street — with
+> zero external `shared_font.bin` required (clean-room SIL OFL fallback font synthesized in memory).
 >
-> The sound plays: the title music, checked against the game's own files in an offline recording. The other
-> versions and the launcher integration come next. Screenshots will come with the first release.
+> Key engine features already in place:
+> - Adaptive `AudioPacer` with anti-click fade ramps and RecompLauncher-safe logs;
+> - Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), `30`/`60` fps presentation cap, `LCD` filter, and mouse-draggable PiP;
+> - IE Recomp in-game pause menu (EN/FR/IT/JA) with per-option help lines, multi-binding keyboard/gamepad controls (triggers & sticks), and fast-forward ×4 (`R2` / `Tab` hold, `F2` toggle);
+> - Always-on Discord Rich Presence over local IPC, launcher CLI/INI integration (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`), and kit packaging (`tools/kit.py`).
+>
+> Screenshots will come with the first release.
 
 ## Accepted dumps
 
@@ -61,7 +63,8 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target ie3_eur
 ./build/ie3_eur --play dump/ie3.3ds
 
-cargo test --workspace                                   # unit tests (no dump needed)
+ctest --test-dir build --output-on-failure               # C++ unit tests (no dump needed)
+cargo test --workspace                                   # Rust unit tests (no dump needed)
 python3 -m unittest discover -s tools/tests -t tools     # Python tests (no dump needed)
 python3 tools/check_package.py --git                     # no game data in the repository
 ```
@@ -76,7 +79,7 @@ covers the architecture, the environment variables and the frame-hash checkpoint
 | Document | Contents |
 |---|---|
 | [Development](docs/development/DEVELOPMENT.md) | layout, recompiler, runtime, HLE services, PICA200, DSP, CRO loading, tests |
-| [Launcher integration](docs/development/LAUNCHER.md) | how the IE Recomp launcher will prepare the game from your dump (plan) |
+| [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, kit build, and IE Recomp launcher integration |
 | [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | the upstream project's architecture and plan |
 | [Changelog](CHANGELOG.md) | what changed (in French) |
 | [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui |

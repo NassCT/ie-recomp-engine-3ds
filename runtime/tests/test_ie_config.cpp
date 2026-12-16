@@ -1,9 +1,13 @@
+#include "frontend/discord.h"
+#include "frontend/handoff.h"
 #include "frontend/ie_config.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -47,6 +51,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.ui_language == "en");
     CHECK(v.game_language == "auto");
     CHECK(v.ctr_language == 1);
+    CHECK(v.fast_forward_speed == 4);
     CHECK(v.button_icons == "auto");
     CHECK(v.achievement_popups == true);
     CHECK(v.keys_by_position == true);
@@ -54,8 +59,12 @@ static void test_defaults_and_mapping() {
     CHECK(v.keyboard["SELECT"].size() == 3);
     CHECK(v.keyboard["CIRCLE_UP"].size() == 1 && v.keyboard["CIRCLE_UP"][0] == "W");
     CHECK(v.keyboard["menu"].size() == 1 && v.keyboard["menu"][0] == "Escape");
+    CHECK(v.keyboard["fast_forward"].size() == 1 && v.keyboard["fast_forward"][0] == "Tab");
+    CHECK(v.keyboard["fast_forward_toggle"].size() == 1 && v.keyboard["fast_forward_toggle"][0] == "F2");
     CHECK(v.gamepad["A"].size() == 1 && v.gamepad["A"][0] == "east");
     CHECK(v.gamepad["menu"].size() == 1 && v.gamepad["menu"][0] == "guide");
+    CHECK(v.gamepad["fast_forward"].size() == 1 && v.gamepad["fast_forward"][0] == "righttrigger");
+    CHECK(v.gamepad["fast_forward_toggle"].empty());
 }
 
 static void test_auto_rules_and_widescreen_16_10() {
@@ -327,6 +336,191 @@ static void test_atomic_save_and_control_propagation() {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+static void test_fast_forward_speed_clamping() {
+    CHECK(clamp_fast_forward_speed(-10) == 2);
+    CHECK(clamp_fast_forward_speed(0) == 2);
+    CHECK(clamp_fast_forward_speed(1) == 2);
+    CHECK(clamp_fast_forward_speed(2) == 2);
+    CHECK(clamp_fast_forward_speed(4) == 4);
+    CHECK(clamp_fast_forward_speed(10) == 10);
+    CHECK(clamp_fast_forward_speed(11) == 10);
+    CHECK(clamp_fast_forward_speed(999) == 10);
+
+    auto parse_ff = [](const char *val) {
+        IniFile ini;
+        ini.parse(std::string("[game]\nfast_forward_speed = ") + val + "\n");
+        return load_ie_values(ini, 16.0f / 9.0f, 60.0f).fast_forward_speed;
+    };
+    CHECK(parse_ff("-5") == 2);
+    CHECK(parse_ff("0") == 2);
+    CHECK(parse_ff("1") == 2);
+    CHECK(parse_ff("2") == 2);
+    CHECK(parse_ff("6") == 6);
+    CHECK(parse_ff("10") == 10);
+    CHECK(parse_ff("99") == 10);
+    CHECK(parse_ff("99999999999999999999") == 10);
+    CHECK(parse_ff("-99999999999999999999") == 2);
+    CHECK(parse_ff("4abc") == 4);
+    CHECK(parse_ff("fast") == 4);
+    CHECK(parse_ff("") == 4);
+
+    // Out-of-range values written through store_ie_values are clamped into 2..10.
+    IniFile out;
+    out.parse(default_ie3_ini("Inazuma Eleven 3"));
+    IeConfigValues v = load_ie_values(out, 16.0f / 9.0f, 60.0f);
+    v.fast_forward_speed = 42;
+    store_ie_values(out, v);
+    CHECK(out.serialize().find("fast_forward_speed = 10\n") != std::string::npos);
+    v.fast_forward_speed = 1;
+    store_ie_values(out, v);
+    CHECK(out.serialize().find("fast_forward_speed = 2\n") != std::string::npos);
+}
+
+static void test_multi_binding_roundtrip() {
+    IniFile ini;
+    ini.parse(
+        "[keyboard]\n"
+        "A = V, Space, Return\n"
+        "SELECT = Left Shift, Right Shift, Backspace\n"
+        "fast_forward = Tab, Left Alt\n"
+        "fast_forward_toggle = F2, F3\n"
+        "\n"
+        "[gamepad]\n"
+        "A = east, righty+\n"
+        "LEFT = dpleft, leftx-\n"
+        "fast_forward = righttrigger, rightstick\n"
+        "menu = guide, lefttrigger\n");
+
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK((v.keyboard["A"] == std::vector<std::string>{"V", "Space", "Return"}));
+    CHECK((v.keyboard["SELECT"] == std::vector<std::string>{"Left Shift", "Right Shift", "Backspace"}));
+    CHECK((v.keyboard["fast_forward"] == std::vector<std::string>{"Tab", "Left Alt"}));
+    CHECK((v.keyboard["fast_forward_toggle"] == std::vector<std::string>{"F2", "F3"}));
+    CHECK((v.gamepad["A"] == std::vector<std::string>{"east", "righty+"}));
+    CHECK((v.gamepad["LEFT"] == std::vector<std::string>{"dpleft", "leftx-"}));
+    CHECK((v.gamepad["fast_forward"] == std::vector<std::string>{"righttrigger", "rightstick"}));
+    CHECK((v.gamepad["menu"] == std::vector<std::string>{"guide", "lefttrigger"}));
+
+    store_ie_values(ini, v);
+    const std::string saved = ini.serialize();
+    CHECK(saved.find("A = V, Space, Return\n") != std::string::npos);
+    CHECK(saved.find("SELECT = Left Shift, Right Shift, Backspace\n") != std::string::npos);
+    CHECK(saved.find("fast_forward = Tab, Left Alt\n") != std::string::npos);
+    CHECK(saved.find("fast_forward_toggle = F2, F3\n") != std::string::npos);
+    CHECK(saved.find("A = east, righty+\n") != std::string::npos);
+    CHECK(saved.find("LEFT = dpleft, leftx-\n") != std::string::npos);
+    CHECK(saved.find("fast_forward = righttrigger, rightstick\n") != std::string::npos);
+    CHECK(saved.find("menu = guide, lefttrigger\n") != std::string::npos);
+
+    IniFile reloaded;
+    reloaded.parse(saved);
+    IeConfigValues v2 = load_ie_values(reloaded, 16.0f / 9.0f, 60.0f);
+    CHECK(v2.keyboard["A"] == v.keyboard["A"]);
+    CHECK(v2.keyboard["SELECT"] == v.keyboard["SELECT"]);
+    CHECK(v2.keyboard["fast_forward"] == v.keyboard["fast_forward"]);
+    CHECK(v2.gamepad["A"] == v.gamepad["A"]);
+    CHECK(v2.gamepad["LEFT"] == v.gamepad["LEFT"]);
+    CHECK(v2.gamepad["fast_forward"] == v.gamepad["fast_forward"]);
+    CHECK(v2.gamepad["menu"] == v.gamepad["menu"]);
+}
+
+static void test_handoff_win_quoting_and_cli_args() {
+    // Windows CommandLineToArgvW quoting edge cases
+    CHECK(quote_win_arg("") == "\"\"");
+    CHECK(quote_win_arg("--play") == "--play");
+    CHECK(quote_win_arg("C:\\Games\\ie3.3ds") == "C:\\Games\\ie3.3ds");
+    CHECK(quote_win_arg("C:\\Program Files\\IE Recomp\\ie3.3ds") == "\"C:\\Program Files\\IE Recomp\\ie3.3ds\"");
+    CHECK(quote_win_arg("C:\\My Data\\") == "\"C:\\My Data\\\\\"");
+    CHECK(quote_win_arg("a b\\\\") == "\"a b\\\\\\\\\"");
+    CHECK(quote_win_arg("say \"hi\"") == "\"say \\\"hi\\\"\"");
+    CHECK(quote_win_arg("a\\\"b") == "\"a\\\\\\\"b\"");
+    CHECK(quote_win_arg("a \\b") == "\"a \\b\"");
+    CHECK(quote_win_arg("col1\tcol2") == "\"col1\tcol2\"");
+
+    // CLI option propagation in build_play_args
+    HandoffOptions opts;
+    opts.data_dir = "/data/ie3";
+    opts.shots_dir = "/shots/ie3";
+    opts.config_path = "/data/ie3/ie3ogre.ini";
+    opts.module_dir = "/modules/ie3";
+    opts.update = "/dumps/update.cia";
+    std::vector<std::string> args = build_play_args("/bin/clockwork", "/dumps/ie3.3ds", opts);
+    std::vector<std::string> expected = {
+        "/bin/clockwork", "--play",
+        "--data-dir", "/data/ie3",
+        "--shots-dir", "/shots/ie3",
+        "--config", "/data/ie3/ie3ogre.ini",
+        "--module-dir", "/modules/ie3",
+        "--update", "/dumps/update.cia",
+        "/dumps/ie3.3ds",
+    };
+    CHECK(args == expected);
+
+    // Minimal handoff omits empty optional flags
+    std::vector<std::string> minimal = build_play_args("clockwork", "ie3.3ds", HandoffOptions{});
+    CHECK((minimal == std::vector<std::string>{"clockwork", "--play", "ie3.3ds"}));
+}
+
+static bool is_valid_utf8(const std::string &s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t need = 0;
+        if (c < 0x80) need = 1;
+        else if ((c & 0xE0) == 0xC0) need = 2;
+        else if ((c & 0xF0) == 0xE0) need = 3;
+        else if ((c & 0xF8) == 0xF0) need = 4;
+        else return false;
+        if (i + need > s.size()) return false;
+        for (size_t k = 1; k < need; ++k) {
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += need;
+    }
+    return true;
+}
+
+static void test_discord_payload_hygiene() {
+    discord::ActivityPayload p;
+    p.title = "Inazuma Eleven 3 - Team Ogre Attacks!";
+    p.subtitle = "Team Ogre Attacks!";
+    p.place = "Raimon \"Jr.\" High\\Field\n1";
+    p.state_label = "Playing";
+    p.started = 1700000000;
+    p.pid = 4242;
+    p.nonce = 7;
+
+    const std::string json = discord::build_activity_payload(p);
+    CHECK(json.find("\"cmd\":\"SET_ACTIVITY\"") != std::string::npos);
+    CHECK(json.find("\"pid\":4242") != std::string::npos);
+    CHECK(json.find("\"state\":\"Playing\"") != std::string::npos);
+    CHECK(json.find("\"large_text\":\"Team Ogre Attacks!\"") != std::string::npos);
+    CHECK(json.find("\"start\":1700000000") != std::string::npos);
+    CHECK(json.find("\"nonce\":\"7\"") != std::string::npos);
+    // Properly escaped quotes, backslashes, and newlines
+    CHECK(json.find("Raimon \\\"Jr.\\\" High\\\\Field\\n1") != std::string::npos);
+    // Never emit fake party/secrets/join fields (broken Join button)
+    CHECK(json.find("\"party\"") == std::string::npos);
+    CHECK(json.find("\"secrets\"") == std::string::npos);
+    CHECK(json.find("\"join\"") == std::string::npos);
+
+    // UTF-8 safe clipping across 2-byte (é) and 3-byte (イ) boundaries at byte 127
+    std::string french(126, 'a');
+    french += "é"; // 2 bytes: bytes 126..127 -> must clip back to 126
+    std::string clipped_fr = discord::clip_field(french, 127);
+    CHECK(clipped_fr.size() == 126);
+    CHECK(is_valid_utf8(clipped_fr));
+
+    std::string jp;
+    for (int i = 0; i < 60; ++i) jp += "イ"; // 180 bytes of 3-byte UTF-8 chars
+    std::string clipped_jp = discord::clip_field(jp, 127);
+    CHECK(clipped_jp.size() <= 127 && clipped_jp.size() == 126);
+    CHECK(is_valid_utf8(clipped_jp));
+
+    const std::string hs = discord::build_handshake_payload(discord::kDefaultAppId);
+    CHECK(hs == std::string("{\"v\":1,\"client_id\":\"") + discord::kDefaultAppId + "\"}");
+}
+
 int main() {
     test_defaults_and_mapping();
     test_auto_rules_and_widescreen_16_10();
@@ -335,6 +529,10 @@ int main() {
     test_preserves_comments_and_unknown_keys();
     test_resolve_config_path();
     test_atomic_save_and_control_propagation();
+    test_fast_forward_speed_clamping();
+    test_multi_binding_roundtrip();
+    test_handoff_win_quoting_and_cli_args();
+    test_discord_payload_hygiene();
     std::printf("test_ie_config: ok\n");
     return 0;
 }
