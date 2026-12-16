@@ -868,6 +868,257 @@ static void test_cro_rebase_failure_data_reloc_and_link_unlink() {
     mem::decommit(CRO_DATA, mem::PAGE);
 }
 
+// Non-regression test for the exact IE3 3DS module lifecycle:
+// CRS imports named symbols from CROs; IE3 loads ina_menu with auto_link=false and fix_level=1,
+// then explicitly calls ldr:ro LinkCRO (0x0006), later unloads ina_menu and loads ina_main with
+// auto_link=false + LinkCRO. Also checks PREL31 bit-31 preservation when mirroring .data, stale
+// PREVIOUS_CRO header fields, find_symbol visibility after LinkCRO, and unloading an unlinked
+// auto_link=false module without disturbing resolved exports.
+static void test_cro_ie3_manual_link_sequence() {
+    cro::reset_for_test();
+
+    constexpr uint32_t CRS_BUF = 0x08600000u;
+    constexpr uint32_t CRS_DATA = 0x08601000u;
+    constexpr uint32_t MENU_BUF = 0x08610000u;
+    constexpr uint32_t MENU_RUN = 0x08620000u;
+    constexpr uint32_t MENU_DATA = 0x08630000u;
+    constexpr uint32_t HELPER_BUF = 0x08640000u;
+    constexpr uint32_t HELPER_RUN = 0x08650000u;
+    constexpr uint32_t HELPER_DATA = 0x08660000u;
+    constexpr uint32_t MAIN_BUF = 0x08670000u;
+    constexpr uint32_t MAIN_RUN = 0x08680000u;
+    constexpr uint32_t MAIN_DATA = 0x08690000u;
+    constexpr uint32_t SHADOW_BUF = 0x086A0000u;
+    constexpr uint32_t SHADOW_RUN = 0x086B0000u;
+    constexpr uint32_t CRO_SIZE = 0x1000u;
+
+    for (uint32_t p : {CRS_BUF, CRS_DATA, MENU_BUF, MENU_DATA, HELPER_BUF, HELPER_DATA, MAIN_BUF, MAIN_DATA, SHADOW_BUF}) {
+        mem::commit(p, mem::PAGE);
+        std::memset(mem::ptr(p), 0, mem::PAGE);
+    }
+
+    auto w32 = [](uint32_t a, uint32_t v) { mem::write32(a, v); };
+    auto w8 = [](uint32_t a, uint8_t v) { *mem::ptr(a) = v; };
+    auto wstr = [](uint32_t a, const char *s) { std::memcpy(mem::ptr(a), s, std::strlen(s) + 1); };
+
+    // Static CRS: seg0 CODE at 0x00100000 (size 0x1000), seg1 DATA at CRS_DATA (size 0x100).
+    // ON_UNRESOLVED -> seg0 + 0x10 = 0x00100010; exports "crs_api" -> seg0 + 0x40 = 0x00100040;
+    // imports "menu_entry" into CRS_DATA + 0x00.
+    constexpr uint32_t CRS_CODE = 0x00100000u;
+    constexpr uint32_t CRS_UNRESOLVED = CRS_CODE + 0x10u;
+    constexpr uint32_t CRS_API = CRS_CODE + 0x40u;
+
+    std::memcpy(mem::ptr(CRS_BUF + 0x080), "CRS0", 4);
+    w32(CRS_BUF + 0x0AC, (0x10u << 4) | 0u); // ON_UNRESOLVED
+    w32(CRS_BUF + 0x0B0, 0x200);
+    w32(CRS_BUF + 0x0B4, 0x100);
+    w32(CRS_BUF + 0x0C0, 0x300);
+    wstr(CRS_BUF + 0x300, "static");
+    w32(CRS_BUF + 0x0C8, 0x320); // SEGMENT_TABLE (2 segments)
+    w32(CRS_BUF + 0x0CC, 2);
+    w32(CRS_BUF + 0x320, CRS_CODE);
+    w32(CRS_BUF + 0x324, 0x1000);
+    w32(CRS_BUF + 0x328, 0); // CODE
+    w32(CRS_BUF + 0x32C, CRS_DATA);
+    w32(CRS_BUF + 0x330, 0x100);
+    w32(CRS_BUF + 0x334, 2); // DATA
+    // EXPORT_NAMED: "crs_api"
+    w32(CRS_BUF + 0x0D0, 0x340);
+    w32(CRS_BUF + 0x0D4, 1);
+    w32(CRS_BUF + 0x340, 0x350);
+    w32(CRS_BUF + 0x344, (0x40u << 4) | 0u);
+    wstr(CRS_BUF + 0x350, "crs_api");
+    // EXTERNAL_RELOCATION: CRS_DATA + 0x00 (ABS32)
+    w32(CRS_BUF + 0x0F8, 0x360);
+    w32(CRS_BUF + 0x0FC, 1);
+    w32(CRS_BUF + 0x360, (0x00u << 4) | 1u);
+    w8(CRS_BUF + 0x364, 2); // ABS32
+    w8(CRS_BUF + 0x365, 1); // is_end
+    w32(CRS_BUF + 0x368, 0);
+    // IMPORT_NAMED: "menu_entry"
+    w32(CRS_BUF + 0x100, 0x380);
+    w32(CRS_BUF + 0x104, 1);
+    w32(CRS_BUF + 0x380, 0x390);
+    w32(CRS_BUF + 0x384, 0x360);
+    wstr(CRS_BUF + 0x390, "menu_entry");
+
+    CHECK(cro::initialize(CRS_BUF, CRO_SIZE, CRS_BUF) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+
+    // Helper to build a CRO exporting "menu_entry" at seg0 + export_off and importing "crs_api" at DATA + 0x00.
+    auto build_ie3_cro = [&](uint32_t buf, const char *mod_name, uint32_t export_off, bool add_prel31) {
+        std::memset(mem::ptr(buf), 0, CRO_SIZE);
+        std::memcpy(mem::ptr(buf + 0x080), "CRO0", 4);
+        w32(buf + 0x08C, 0xDEAD0000u); // stale PREVIOUS_CRO must be cleared before link_in
+        w32(buf + 0x0AC, (0x10u << 4) | 0u); // ON_UNRESOLVED -> code + 0x10
+        w32(buf + 0x0B0, 0x200);             // CODE_OFFSET
+        w32(buf + 0x0B4, 0x100);             // CODE_SIZE
+        w32(buf + 0x0C0, 0x300);             // MODULE_NAME
+        wstr(buf + 0x300, mod_name);
+        w32(buf + 0x0C8, 0x320); // SEGMENT_TABLE
+        w32(buf + 0x0CC, 2);
+        // seg 0: CODE
+        w32(buf + 0x320, 0x200);
+        w32(buf + 0x324, 0x100);
+        w32(buf + 0x328, 0);
+        // seg 1: DATA at file offset 0x400, size 0x100
+        w32(buf + 0x32C, 0x400);
+        w32(buf + 0x330, 0x100);
+        w32(buf + 0x334, 2);
+        // EXPORT_NAMED: "menu_entry"
+        w32(buf + 0x0D0, 0x340);
+        w32(buf + 0x0D4, 1);
+        w32(buf + 0x340, 0x350);
+        w32(buf + 0x344, (export_off << 4) | 0u);
+        wstr(buf + 0x350, "menu_entry");
+        // EXTERNAL_RELOCATION: DATA + 0x00 (ABS32)
+        w32(buf + 0x0F8, 0x360);
+        w32(buf + 0x0FC, 1);
+        w32(buf + 0x360, (0x00u << 4) | 1u);
+        w8(buf + 0x364, 2);
+        w8(buf + 0x365, 1);
+        w32(buf + 0x368, 0);
+        // IMPORT_NAMED: "crs_api"
+        w32(buf + 0x100, 0x380);
+        w32(buf + 0x104, 1);
+        w32(buf + 0x380, 0x390);
+        w32(buf + 0x384, 0x360);
+        wstr(buf + 0x390, "crs_api");
+        if (add_prel31) {
+            // Internal PREL31 relocation at DATA + 0x08 with bit 31 set in the in-buffer image.
+            w32(buf + 0x408, 0x80000000u);
+            w32(buf + 0x128, 0x3B0);
+            w32(buf + 0x12C, 1);
+            w32(buf + 0x3B0, (0x08u << 4) | 1u); // target: seg 1 (DATA) + 0x08
+            w8(buf + 0x3B4, 42);                 // PREL31
+            w8(buf + 0x3B5, 0);                  // symbol: seg 0 (CODE)
+            w32(buf + 0x3B8, 0x20u);             // addend: +0x20
+        }
+    };
+
+    hle::register_ldr_ro();
+    auto ldr = hle::get_service("ldr:ro");
+    CHECK(ldr != nullptr);
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto call_ldr = [&](uint16_t id, std::initializer_list<uint32_t> args) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        ldr->handle(req);
+        return cmd[1];
+    };
+
+    // 1) Load ina_menu with auto_link=false and fix_level=1 (exact IE3 LoadCRO arguments).
+    build_ie3_cro(MENU_BUF, "ina_menu", 0x50u, true);
+    uint32_t fixed = 0;
+    CHECK(cro::load(MENU_BUF, MENU_RUN, CRO_SIZE, MENU_DATA, 0x100, 0, 0, false, 1, &fixed) == 0);
+    // Placed in CRS.PREVIOUS_CRO (manual-link list), not CRS.NEXT_CRO.
+    CHECK(mem::read32(CRS_BUF + 0x088) == 0u);
+    CHECK(mem::read32(CRS_BUF + 0x08C) == MENU_RUN);
+    // ina_menu's own import from CRS is resolved, while CRS's import of "menu_entry" stays unresolved
+    // until explicit LinkCRO is invoked.
+    CHECK(mem::read32(MENU_DATA + 0x00) == CRS_API);
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+    // PREL31 internal .data relocation must preserve bit 31 from the in-buffer .data image in both copies.
+    const uint32_t expected_prel31 =
+        0x80000000u | (((MENU_RUN + 0x200u + 0x20u) - (MENU_DATA + 0x08u)) & 0x7FFFFFFFu);
+    CHECK(mem::read32(MENU_BUF + 0x408) == expected_prel31);
+    CHECK(mem::read32(MENU_DATA + 0x08) == expected_prel31);
+
+    // 2) Explicit LinkCRO (0x0006) MUST publish named exports of an auto_link=false module to CRS!
+    CHECK(call_ldr(0x0006, {MENU_RUN}) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == MENU_RUN + 0x250u);
+    CHECK(mem::read32(CRS_BUF + 0x08C) == MENU_RUN);
+
+    // 3) Subsequent module importing "menu_entry" must resolve it via find_symbol() after LinkCRO.
+    std::memset(mem::ptr(HELPER_BUF), 0, CRO_SIZE);
+    std::memcpy(mem::ptr(HELPER_BUF + 0x080), "CRO0", 4);
+    w32(HELPER_BUF + 0x0AC, (0x10u << 4) | 0u);
+    w32(HELPER_BUF + 0x0B0, 0x200);
+    w32(HELPER_BUF + 0x0B4, 0x100);
+    w32(HELPER_BUF + 0x0C0, 0x300);
+    wstr(HELPER_BUF + 0x300, "helper");
+    w32(HELPER_BUF + 0x0C8, 0x320);
+    w32(HELPER_BUF + 0x0CC, 2);
+    w32(HELPER_BUF + 0x320, 0x200);
+    w32(HELPER_BUF + 0x324, 0x100);
+    w32(HELPER_BUF + 0x328, 0);
+    w32(HELPER_BUF + 0x32C, 0x400);
+    w32(HELPER_BUF + 0x330, 0x100);
+    w32(HELPER_BUF + 0x334, 2);
+    w32(HELPER_BUF + 0x0F8, 0x360);
+    w32(HELPER_BUF + 0x0FC, 1);
+    w32(HELPER_BUF + 0x360, (0x00u << 4) | 1u);
+    w8(HELPER_BUF + 0x364, 2);
+    w8(HELPER_BUF + 0x365, 1);
+    w32(HELPER_BUF + 0x368, 0);
+    w32(HELPER_BUF + 0x100, 0x380);
+    w32(HELPER_BUF + 0x104, 1);
+    w32(HELPER_BUF + 0x380, 0x390);
+    w32(HELPER_BUF + 0x384, 0x360);
+    wstr(HELPER_BUF + 0x390, "menu_entry");
+    CHECK(cro::load(HELPER_BUF, HELPER_RUN, CRO_SIZE, HELPER_DATA, 0x100, 0, 0, false, 0, &fixed) == 0);
+    CHECK(mem::read32(HELPER_DATA + 0x00) == MENU_RUN + 0x250u);
+    CHECK(cro::unload(HELPER_RUN) == 0);
+
+    // 4) UnlinkCRO + LinkCRO round-trip on an auto_link=false module.
+    CHECK(call_ldr(0x0007, {MENU_RUN}) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+    CHECK(mem::read32(MENU_DATA + 0x00) == MENU_RUN + 0x210u);
+    CHECK(mem::read32(CRS_BUF + 0x08C) == 0u);
+    CHECK(call_ldr(0x0006, {MENU_RUN}) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == MENU_RUN + 0x250u);
+    CHECK(mem::read32(MENU_DATA + 0x00) == CRS_API);
+    CHECK(mem::read32(CRS_BUF + 0x08C) == MENU_RUN);
+
+    // 5) Unload ina_menu, then load ina_main with auto_link=false + LinkCRO (exact IE3 transition).
+    CHECK(cro::unload(MENU_RUN) == 0);
+    CHECK(!mem::is_committed(MENU_RUN));
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+    CHECK(mem::read32(CRS_BUF + 0x08C) == 0u);
+
+    build_ie3_cro(MAIN_BUF, "ina_main3ogre", 0x60u, false);
+    CHECK(cro::load(MAIN_BUF, MAIN_RUN, CRO_SIZE, MAIN_DATA, 0x100, 0, 0, false, 1, &fixed) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+    CHECK(call_ldr(0x0006, {MAIN_RUN}) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == MAIN_RUN + 0x260u);
+
+    // 6) Loading and unloading an auto_link=false module that never had LinkCRO called must not
+    // disturb CRS's active "menu_entry" binding from ina_main3ogre.
+    std::memset(mem::ptr(SHADOW_BUF), 0, CRO_SIZE);
+    std::memcpy(mem::ptr(SHADOW_BUF + 0x080), "CRO0", 4);
+    w32(SHADOW_BUF + 0x0B0, 0x200);
+    w32(SHADOW_BUF + 0x0B4, 0x100);
+    w32(SHADOW_BUF + 0x0C0, 0x300);
+    wstr(SHADOW_BUF + 0x300, "shadow_unlinked");
+    w32(SHADOW_BUF + 0x0C8, 0x320);
+    w32(SHADOW_BUF + 0x0CC, 1);
+    w32(SHADOW_BUF + 0x320, 0x200);
+    w32(SHADOW_BUF + 0x324, 0x100);
+    w32(SHADOW_BUF + 0x328, 0);
+    w32(SHADOW_BUF + 0x0D0, 0x340);
+    w32(SHADOW_BUF + 0x0D4, 1);
+    w32(SHADOW_BUF + 0x340, 0x350);
+    w32(SHADOW_BUF + 0x344, (0x70u << 4) | 0u);
+    wstr(SHADOW_BUF + 0x350, "menu_entry");
+    CHECK(cro::load(SHADOW_BUF, SHADOW_RUN, CRO_SIZE, 0, 0, 0, 0, false, 0, &fixed) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == MAIN_RUN + 0x260u);
+    CHECK(cro::unload(SHADOW_RUN) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == MAIN_RUN + 0x260u);
+
+    CHECK(cro::unload(MAIN_RUN) == 0);
+    CHECK(mem::read32(CRS_DATA + 0x00) == CRS_UNRESOLVED);
+
+    cro::reset_for_test();
+    for (uint32_t p : {CRS_BUF, CRS_DATA, MENU_BUF, MENU_DATA, HELPER_BUF, HELPER_DATA, MAIN_BUF, MAIN_DATA, SHADOW_BUF})
+        mem::decommit(p, mem::PAGE);
+}
+
 // ---- 3DS-15: Task fiber cancellation frees stack and thread exit cleans up remaining fibers ----
 
 static void test_task_cancellation_and_thread_teardown() {
@@ -920,6 +1171,7 @@ int main() {
     test_pica_and_lighting_guards();
     test_gsp_hw_regs_force_black_and_multithread_swaps();
     test_cro_rebase_failure_data_reloc_and_link_unlink();
+    test_cro_ie3_manual_link_sequence();
     test_task_cancellation_and_thread_teardown();
     std::printf("test_video_cro: all checks passed\n");
     return 0;
