@@ -84,6 +84,7 @@ struct ScreenLayoutInput {
     std::string layout = "hybrid";         // hybrid, stacked, side-by-side, single
     std::string widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
     float top_width = float(TOP_WIDTH);    // 400 (native/16:10), 428 (16:9), 560 (21:9)
+    bool second_window = false;
     bool swap_screens = false;
     bool pip = true;
     std::string pip_spot = "bottom-right";
@@ -112,6 +113,21 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     out.src[1] = {0.0f, 0.0f, W[1], H};
     out.alpha[0] = out.alpha[1] = 1.0f;
     out.framed = false;
+
+    if (in.second_window || in.layout == "second_window" || in.layout == "second-window" ||
+        in.layout == "separate") {
+        const int primary = in.swap_screens ? 1 : 0;
+        const int secondary = 1 - primary;
+        out.w = W[primary];
+        out.h = H;
+        out.rect[primary] = {0.0f, 0.0f, W[primary], H};
+        out.rect[secondary] = {0.0f, 0.0f, 0.0f, 0.0f};
+        out.shown[primary] = true;
+        out.shown[secondary] = false;
+        out.first = primary;
+        out.framed = false;
+        return out;
+    }
 
     if (in.layout == "stacked") {
         const int top = in.swap_screens ? 1 : 0;

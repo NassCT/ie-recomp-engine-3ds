@@ -76,6 +76,7 @@ struct IeConfigValues {
     bool effective_widescreen = true;
     int effective_widescreen_margin = 14;      // 0 = off or 16:10 (native 5:3), 14 = 16:9, 80 = 21:9
     std::string layout = "hybrid";             // hybrid, stacked, side-by-side, single
+    bool second_window = false;
     bool swap_screens = false;
     bool pip = true;
     std::string pip_spot = "bottom-right";     // 8 snap spots or "custom"

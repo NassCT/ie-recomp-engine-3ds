@@ -335,6 +335,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "widescreen = auto\n"
       << "; Screen layout: hybrid (large primary screen beside small secondary screen), stacked, side-by-side or single.\n"
       << "layout = hybrid\n"
+      << "second_window = false\n"
       << "swap_screens = false\n"
       << "pip = true\n"
       << "; Small screen position (8 snap spots or custom) and height percent (10..60).\n"
@@ -425,11 +426,13 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.effective_widescreen = (v.effective_widescreen_shape != "off");
 
     std::string lay = to_lower_ascii(ini.get("video", "layout", "hybrid"));
+    bool layout_requests_second = (lay == "second_window" || lay == "second-window" || lay == "separate");
     if (lay == "stacked" || lay == "side-by-side" || lay == "single" || lay == "hybrid") {
         v.layout = lay;
     } else {
         v.layout = "hybrid";
     }
+    v.second_window = ini.get_bool("video", "second_window", layout_requests_second) || layout_requests_second;
 
     v.swap_screens = ini.get_bool("video", "swap_screens", false);
     v.pip = ini.get_bool("video", "pip", true);
@@ -527,6 +530,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : "60");
     ini.set("video", "widescreen", v.widescreen_mode);
     ini.set("video", "layout", v.layout);
+    ini.set("video", "second_window", v.second_window ? "true" : "false");
     ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
     ini.set("video", "pip", v.pip ? "true" : "false");
     ini.set("video", "pip_spot", v.pip_spot.empty() ? "bottom-right" : v.pip_spot);

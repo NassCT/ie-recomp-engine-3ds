@@ -158,9 +158,9 @@ int main(int argc, char **argv) {
     auto print_usage = [&](std::FILE *out) {
         std::fprintf(out,
                      "IE Recomp 3DS engine\n"
-                     "usage: %s [--launcher | --play] [--headless] [--data-dir <dir>] [--shots-dir <dir>] "
-                     "[--config <file.ini>] [--module-dir <dir>] [--update <update (.cia/.cxi)>] "
-                     "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
+                     "usage: %s [--launcher | --play] [--headless] [--benchmark] [--data-dir <dir>] "
+                     "[--shots-dir <dir> | --captures-dir <dir>] [--config <file.ini>] [--module-dir <dir>] "
+                     "[--update <update (.cia/.cxi)>] [your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
                      argv[0]);
     };
     const char *dump = nullptr;
@@ -186,11 +186,12 @@ int main(int argc, char **argv) {
         if (std::strcmp(arg, "--launcher") == 0) force_launcher = true;
         else if (std::strcmp(arg, "--play") == 0) play = true; // straight into the game
         else if (std::strcmp(arg, "--headless") == 0) frontend::set_headless(true);
+        else if (std::strcmp(arg, "--benchmark") == 0) frontend::set_benchmark_cli(true);
         else if (std::strcmp(arg, "--data-dir") == 0) {
             const char *v = next_val(arg);
             if (!v) return 2;
             platform::set_data_dir(v);
-        } else if (std::strcmp(arg, "--shots-dir") == 0) {
+        } else if (std::strcmp(arg, "--shots-dir") == 0 || std::strcmp(arg, "--captures-dir") == 0) {
             const char *v = next_val(arg);
             if (!v) return 2;
             platform::set_shots_dir(v);

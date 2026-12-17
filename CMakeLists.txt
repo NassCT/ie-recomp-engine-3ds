@@ -458,3 +458,41 @@ else()
     target_link_libraries(test_pica_padded_targets PRIVATE m)
 endif()
 add_test(NAME test_pica_padded_targets COMMAND test_pica_padded_targets)
+
+add_executable(test_second_window
+    runtime/tests/test_second_window.cpp
+    runtime/src/frontend/ie_config.cpp
+)
+target_include_directories(test_second_window PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_second_window PRIVATE /W4)
+else()
+    target_compile_options(test_second_window PRIVATE -Wall -Wextra)
+    target_link_libraries(test_second_window PRIVATE m)
+endif()
+add_test(NAME test_second_window COMMAND test_second_window)
+
+add_executable(test_benchmark
+    runtime/tests/test_benchmark.cpp
+)
+target_include_directories(test_benchmark PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_benchmark PRIVATE /W4)
+else()
+    target_compile_options(test_benchmark PRIVATE -Wall -Wextra)
+    target_link_libraries(test_benchmark PRIVATE m)
+endif()
+add_test(NAME test_benchmark COMMAND test_benchmark)
+
+add_executable(test_comfort
+    runtime/tests/test_comfort.cpp
+    runtime/src/frontend/ie_config.cpp
+)
+target_include_directories(test_comfort PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_comfort PRIVATE /W4)
+else()
+    target_compile_options(test_comfort PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_comfort COMMAND test_comfort)
+

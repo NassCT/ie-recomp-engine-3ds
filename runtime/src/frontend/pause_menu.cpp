@@ -77,6 +77,7 @@ struct State {
     bool capture_append = false;
     int capture_index = -1;
 
+    bool show_bench_modal = false;
     Action pending_action = Action::None;
 };
 
@@ -706,14 +707,19 @@ void draw_display_page() {
         changed = true;
     }
 
-    int lay_idx = (s.screen_layout == "stacked") ? 1
+    changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
+                          ui::L("Opens the bottom screen in a separate window you can move to another monitor; closing it goes back to one window."));
+
+    int lay_idx = s.second_window ? -1
+                  : (s.screen_layout == "stacked") ? 1
                   : (s.screen_layout == "side-by-side") ? 2
                   : (s.screen_layout == "single") ? 3
-                                                   : 0;
+                                                  : 0;
     if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
                    {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")},
                    ui::L("How the two 3DS screens share the window: Hybrid places the large primary screen beside the smaller secondary screen, or choose Stacked, Side by side or Single screen."))) {
         static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side", "single"};
+        s.second_window = false;
         s.screen_layout = kLayouts[lay_idx];
         changed = true;
     }
@@ -721,9 +727,9 @@ void draw_display_page() {
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
     changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
-                          ui::L("Shows the second screen as a movable inset in Single screen layout."));
+                          ui::L("Shows the second screen as a movable inset in Single screen layout."), s.second_window);
     tip_box(ui::L("With the mouse: drag the small screen with the right button to place it, turn the wheel over it to resize it, and double-click it with the right button to put it back at its default place and size."));
-    if (s.picture_in_picture && s.screen_layout == "single") {
+    if (s.picture_in_picture && s.screen_layout == "single" && !s.second_window) {
         changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
                               ui::L("Its height, as a share of the window's height."));
     }
@@ -746,6 +752,102 @@ void draw_display_page() {
             s.resolution = res_idx;
         }
         changed = true;
+    }
+
+    if (g_st.cb.benchmark_status) {
+        const BenchmarkUi bench = g_st.cb.benchmark_status();
+        if (bench.available) {
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            const float btn_h_css = 34.0f;
+            const float btn_h = U(btn_h_css);
+            auto measure_btn = [&](const char *lbl, bool has_ico) {
+                return std::max(U(96.0f), text_size(g_st.fonts.label, 13.0f, lbl).x + U(has_ico ? 52.0f : 30.0f));
+            };
+            if (bench.running) {
+                char desc[256];
+                const int pct = int(std::lround(std::clamp(bench.progress, 0.0f, 1.0f) * 100.0f));
+                if (bench.in_warmup) {
+                    std::snprintf(desc, sizeof desc,
+                                  ui::L("Measuring ×%d (%d/%d): warming up (%d%%). Resume the game to continue."),
+                                  bench.current_scale, bench.phase_index, bench.total_phases, pct);
+                } else {
+                    std::snprintf(desc, sizeof desc,
+                                  ui::L("Measuring ×%d (%d/%d): %d%%. Resume the game to continue."),
+                                  bench.current_scale, bench.phase_index, bench.total_phases, pct);
+                }
+                const char *stop_lbl = ui::L("Stop");
+                const float stop_w = measure_btn(stop_lbl, false);
+                const float text_bottom = draw_row_text(start, avail, avail - stop_w - U(24.0f),
+                                                        ui::L("Performance benchmark"), desc);
+                const float y = start.y + U(10.0f);
+                ImGui::SetCursorScreenPos(ImVec2(start.x + avail - stop_w - U(8.0f), y));
+                if (slanted_button("disp_bench_stop", stop_lbl, nullptr, stop_w, btn_h_css, Tone::Red) &&
+                    g_st.cb.benchmark_stop) {
+                    g_st.cb.benchmark_stop();
+                }
+                ImGui::SetCursorScreenPos(ImVec2(start.x, std::max(text_bottom, y + btn_h) + U(10.0f)));
+                ImGui::Dummy(ImVec2(1, 0));
+            } else if (bench.completed && bench.recommended_scale >= 1) {
+                char desc[320];
+                if (bench.limited_3d) {
+                    std::snprintf(desc, sizeof desc,
+                                  ui::L("Recommended 3D resolution: ×%d (no 3D frames observed: run during a 3D scene for full accuracy)."),
+                                  bench.recommended_scale);
+                } else {
+                    std::snprintf(desc, sizeof desc,
+                                  ui::L("Recommended 3D resolution: ×%d (average %.1f ms, p95 %.1f ms)."),
+                                  bench.recommended_scale, bench.recommended_mean_ms, bench.recommended_p95_ms);
+                }
+                char apply_lbl[64];
+                std::snprintf(apply_lbl, sizeof apply_lbl, ui::L("Apply ×%d"), bench.recommended_scale);
+                const char *rerun_lbl = ui::L("Run again");
+                const float apply_w = measure_btn(apply_lbl, true);
+                const float rerun_w = measure_btn(rerun_lbl, true);
+                const float gap = U(8.0f);
+                const float total_w = apply_w + gap + rerun_w;
+                const bool side_by_side = (avail - total_w - U(24.0f)) >= U(220.0f);
+                const float text_bottom =
+                    draw_row_text(start, avail, side_by_side ? (avail - total_w - U(24.0f)) : (avail - U(10.0f)),
+                                  ui::L("Performance benchmark"), desc);
+                const float x = side_by_side ? (start.x + avail - total_w - U(8.0f)) : (start.x + U(4.0f));
+                const float y = side_by_side ? (start.y + U(10.0f)) : (text_bottom + U(8.0f));
+                const bool already_applied = (!s.resolution_auto && s.resolution == bench.recommended_scale);
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                if (slanted_button("disp_bench_apply", apply_lbl, "check", apply_w, btn_h_css,
+                                   already_applied ? Tone::Glass : Tone::On)) {
+                    s.resolution_auto = false;
+                    s.resolution = std::clamp(bench.recommended_scale, 1, 4);
+                    changed = true;
+                    if (g_st.cb.benchmark_applied) g_st.cb.benchmark_applied(s.resolution);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(x + apply_w + gap, y));
+                if (slanted_button("disp_bench_rerun", rerun_lbl, "refresh", rerun_w, btn_h_css, Tone::Glass) &&
+                    g_st.cb.benchmark_start) {
+                    g_st.show_bench_modal = false;
+                    g_st.cb.benchmark_start();
+                    g_st.pending_action = Action::Resume;
+                }
+                ImGui::SetCursorScreenPos(ImVec2(start.x, std::max(text_bottom, y + btn_h) + U(10.0f)));
+                ImGui::Dummy(ImVec2(1, 0));
+            } else {
+                const char *run_lbl = ui::L("Run benchmark");
+                const float run_w = measure_btn(run_lbl, true);
+                const float text_bottom = draw_row_text(
+                    start, avail, avail - run_w - U(24.0f), ui::L("Performance benchmark"),
+                    ui::L("Measures 3D resolutions from ×1 to ×4 over about a minute during gameplay and recommends the highest smooth setting for your PC."));
+                const float y = start.y + U(10.0f);
+                ImGui::SetCursorScreenPos(ImVec2(start.x + avail - run_w - U(8.0f), y));
+                if (slanted_button("disp_bench_start", run_lbl, "play", run_w, btn_h_css, Tone::Glass) &&
+                    g_st.cb.benchmark_start) {
+                    g_st.show_bench_modal = false;
+                    g_st.cb.benchmark_start();
+                    g_st.pending_action = Action::Resume;
+                }
+                ImGui::SetCursorScreenPos(ImVec2(start.x, std::max(text_bottom, y + btn_h) + U(10.0f)));
+                ImGui::Dummy(ImVec2(1, 0));
+            }
+        }
     }
 
     int flt_idx = (s.filter_mode == "linear") ? 1
@@ -2103,6 +2205,14 @@ void shutdown() {
 void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
 void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
 
+void open_benchmark_results() {
+    g_st.page = 0;
+    g_st.show_bench_modal = true;
+}
+
+bool is_modal_open() { return g_st.open && g_st.show_bench_modal; }
+void dismiss_modal() { g_st.show_bench_modal = false; }
+
 void track_input_device(const SDL_Event &e) {
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         g_st.last_was_gamepad = false;
@@ -2129,6 +2239,7 @@ void set_open(bool open) {
         g_st.controls_tab_chosen = false;
     } else {
         g_st.capturing = false;
+        g_st.show_bench_modal = false;
         g_st.pending_action = Action::None;
     }
 }
@@ -2274,6 +2385,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     const float sx = card_lo.x + U(20.0f);
     const float bw = side_w - U(24.0f);
 
+    ImGui::BeginDisabled(g_st.show_bench_modal);
     ImGui::SetCursorScreenPos(ImVec2(sx, sy));
     if (slanted_button("act_resume", ui::L("Resume"), "play", bw, 40.0f, Tone::On, true)) {
         g_st.pending_action = Action::Resume;
@@ -2314,6 +2426,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     default: draw_general_page(); break;
     }
     ImGui::EndChild();
+    ImGui::EndDisabled();
 
     // Footer hint bar (follows [ui] button_icons)
     const float fy = card_hi.y - footer_h;
@@ -2323,9 +2436,182 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
 
     ImGui::End();
 
+    // Benchmark result modal overlay (opened automatically on menu benchmark completion)
+    if (g_st.show_bench_modal && g_st.cb.benchmark_status) {
+        const BenchmarkUi bench = g_st.cb.benchmark_status();
+        if (!bench.completed || bench.scales.empty()) {
+            g_st.show_bench_modal = false;
+        } else {
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(screen);
+            constexpr ImGuiWindowFlags kModalFlags =
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+            ImGui::Begin("##ie_bench_modal", nullptr, kModalFlags);
+            ImDrawList *mdl = ImGui::GetWindowDrawList();
+            mdl->AddRectFilled(ImVec2(0, 0), screen, rgba(2, 6, 18, 0.72f));
+
+            const float mw = std::min(screen.x - U(64.0f), U(640.0f));
+            const float row_h = U(34.0f);
+            const float mh = std::min(screen.y - U(64.0f), U(246.0f) + float(bench.scales.size()) * row_h);
+            const ImVec2 mlo((screen.x - mw) * 0.5f, (screen.y - mh) * 0.5f);
+            const ImVec2 mhi(mlo.x + mw, mlo.y + mh);
+            mdl->AddRectFilled(mlo, mhi, rgba(9, 24, 62, 0.98f), U(12.0f));
+            mdl->AddRect(mlo, mhi, rgba(58, 208, 255, 0.55f), U(12.0f), 0, U(1.6f));
+
+            const float pad = U(24.0f);
+            float y = mlo.y + U(20.0f);
+            text_at(mdl, g_st.fonts.heavy, 19.0f, ImVec2(mlo.x + pad, y), IM_COL32_WHITE,
+                    ui::L("Performance benchmark"));
+            y += U(34.0f);
+
+            char summary[320];
+            if (bench.limited_3d) {
+                std::snprintf(summary, sizeof summary,
+                              ui::L("Recommended 3D resolution: ×%d (no 3D frames observed: run during a 3D scene for full accuracy)."),
+                              bench.recommended_scale);
+            } else {
+                std::snprintf(summary, sizeof summary,
+                              ui::L("Recommended 3D resolution: ×%d (average %.1f ms, p95 %.1f ms)."),
+                              bench.recommended_scale, bench.recommended_mean_ms, bench.recommended_p95_ms);
+            }
+            const ImVec2 sum_sz = text_size(g_st.fonts.text, 13.0f, summary, mw - pad * 2.0f);
+            text_at(mdl, g_st.fonts.text, 13.0f, ImVec2(mlo.x + pad, y), kCyan, summary, mw - pad * 2.0f);
+            y += sum_sz.y + U(16.0f);
+
+            // Column headers
+            const float col_x[5] = {mlo.x + pad + U(10.0f), mlo.x + pad + U(96.0f), mlo.x + pad + U(210.0f),
+                                    mlo.x + pad + U(324.0f), mlo.x + pad + U(438.0f)};
+            char budget_hdr[32];
+            std::snprintf(budget_hdr, sizeof budget_hdr, "<= %.1f ms", bench.target_budget_ms);
+            text_at(mdl, g_st.fonts.label, 11.5f, ImVec2(col_x[0], y), kMute, "3D");
+            text_at(mdl, g_st.fonts.label, 11.5f, ImVec2(col_x[1], y), kMute, "p50");
+            text_at(mdl, g_st.fonts.label, 11.5f, ImVec2(col_x[2], y), kMute, "p95");
+            text_at(mdl, g_st.fonts.label, 11.5f, ImVec2(col_x[3], y), kMute, "p99");
+            text_at(mdl, g_st.fonts.label, 11.5f, ImVec2(col_x[4], y), kMute, budget_hdr);
+            y += U(22.0f);
+            mdl->AddLine(ImVec2(mlo.x + pad, y), ImVec2(mhi.x - pad, y), kLine, 1.0f);
+            y += U(6.0f);
+
+            for (const BenchmarkUiScale &row : bench.scales) {
+                const bool is_rec = (row.scale == bench.recommended_scale);
+                if (is_rec) {
+                    mdl->AddRectFilled(ImVec2(mlo.x + pad, y), ImVec2(mhi.x - pad, y + row_h - U(4.0f)),
+                                       rgba(42, 107, 255, 0.28f), U(6.0f));
+                    mdl->AddRect(ImVec2(mlo.x + pad, y), ImVec2(mhi.x - pad, y + row_h - U(4.0f)),
+                                 rgba(58, 208, 255, 0.50f), U(6.0f), 0, U(1.1f));
+                }
+                const ImU32 col = is_rec ? IM_COL32_WHITE : (row.sustainable ? kInk : kMute);
+                char c0[24], c1[24], c2[24], c3[24], c4[24];
+                std::snprintf(c0, sizeof c0, "\xC3\x97%d", row.scale);
+                std::snprintf(c1, sizeof c1, "%.1f ms", row.p50_ms);
+                std::snprintf(c2, sizeof c2, "%.1f ms", row.p95_ms);
+                std::snprintf(c3, sizeof c3, "%.1f ms", row.p99_ms);
+                std::snprintf(c4, sizeof c4, "%.1f%%", row.within_budget_pct);
+                const float ty = y + U(6.0f);
+                text_at(mdl, is_rec ? g_st.fonts.bold : g_st.fonts.text, 13.0f, ImVec2(col_x[0], ty),
+                        is_rec ? kYellow : col, c0);
+                text_at(mdl, g_st.fonts.text, 13.0f, ImVec2(col_x[1], ty), col, c1);
+                text_at(mdl, g_st.fonts.text, 13.0f, ImVec2(col_x[2], ty), col, c2);
+                text_at(mdl, g_st.fonts.text, 13.0f, ImVec2(col_x[3], ty), col, c3);
+                text_at(mdl, g_st.fonts.text, 13.0f, ImVec2(col_x[4], ty), col, c4);
+                y += row_h;
+            }
+
+            char apply_lbl[64];
+            std::snprintf(apply_lbl, sizeof apply_lbl, ui::L("Apply ×%d"), bench.recommended_scale);
+            const char *rerun_lbl = ui::L("Run again");
+            const char *cancel_lbl = ui::L("Cancel");
+            auto measure_btn = [&](const char *lbl, bool has_ico) {
+                return std::max(U(104.0f), text_size(g_st.fonts.label, 13.0f, lbl).x + U(has_ico ? 52.0f : 32.0f));
+            };
+            const float apply_w = measure_btn(apply_lbl, true);
+            const float rerun_w = measure_btn(rerun_lbl, true);
+            const float cancel_w = measure_btn(cancel_lbl, false);
+            const float gap = U(10.0f);
+            const float by = mhi.y - U(54.0f);
+            float bx = mhi.x - pad - cancel_w;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (slanted_button("modal_bench_cancel", cancel_lbl, nullptr, cancel_w, 36.0f, Tone::Glass)) {
+                g_st.show_bench_modal = false;
+            }
+            bx -= gap + rerun_w;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (slanted_button("modal_bench_rerun", rerun_lbl, "refresh", rerun_w, 36.0f, Tone::Glass) &&
+                g_st.cb.benchmark_start) {
+                g_st.show_bench_modal = false;
+                g_st.cb.benchmark_start();
+                g_st.pending_action = Action::Resume;
+            }
+            bx -= gap + apply_w;
+            ImGui::SetCursorScreenPos(ImVec2(bx, by));
+            if (slanted_button("modal_bench_apply", apply_lbl, "check", apply_w, 36.0f, Tone::On)) {
+                Settings &s = settings();
+                s.resolution_auto = false;
+                s.resolution = std::clamp(bench.recommended_scale, 1, 4);
+                if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
+                else s.save();
+                if (g_st.cb.benchmark_applied) g_st.cb.benchmark_applied(s.resolution);
+                g_st.show_bench_modal = false;
+            }
+            ImGui::End();
+        }
+    }
+
     ImGui::Render();
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
     return g_st.pending_action;
 }
 
+void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge) {
+    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty())) return;
+
+    int win_w = 1280, win_h = 720;
+    SDL_GetWindowSize(window, &win_w, &win_h);
+    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f);
+
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+
+    const ImVec2 screen{float(win_w), float(win_h)};
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(screen);
+    constexpr ImGuiWindowFlags kHudFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing;
+    ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+
+    if (!badge.empty()) {
+        const ImVec2 ts = text_size(g_st.fonts.label, 13.0f, badge.c_str());
+        const float px = U(14.0f), py = U(6.0f);
+        const float bw = ts.x + px * 2.0f;
+        const float bh = ts.y + py * 2.0f;
+        const ImVec2 lo(screen.x - bw - U(18.0f), U(14.0f));
+        const ImVec2 hi(lo.x + bw, lo.y + bh);
+        fill_slanted(dl, lo, hi, kSkew, rgba(8, 22, 56, 0.84f), rgba(16, 44, 108, 0.88f), -1, U(5));
+        outline_slanted(dl, lo, hi, kSkew, rgba(58, 208, 255, 0.65f), U(1.2f), -1, U(5));
+        text_at(dl, g_st.fonts.label, 13.0f, ImVec2(lo.x + px, lo.y + py), kYellow, badge.c_str());
+    }
+
+    if (!toast.empty()) {
+        const float max_w = std::max(U(180.0f), screen.x - U(80.0f));
+        const ImVec2 ts = text_size(g_st.fonts.bold, 13.5f, toast.c_str(), max_w);
+        const float px = U(18.0f), py = U(8.0f);
+        const float bw = std::min(max_w + px * 2.0f, ts.x + px * 2.0f);
+        const float bh = ts.y + py * 2.0f;
+        const ImVec2 lo((screen.x - bw) * 0.5f, screen.y - bh - U(20.0f));
+        const ImVec2 hi(lo.x + bw, lo.y + bh);
+        fill_slanted(dl, lo, hi, kSkew, rgba(8, 20, 52, 0.88f), rgba(14, 38, 92, 0.92f), -1, U(6));
+        outline_slanted(dl, lo, hi, kSkew, rgba(58, 208, 255, 0.60f), U(1.2f), -1, U(6));
+        text_at(dl, g_st.fonts.bold, 13.5f, ImVec2(lo.x + px, lo.y + py), IM_COL32_WHITE, toast.c_str(), max_w);
+    }
+
+    ImGui::End();
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+}
+
 } // namespace frontend::pause_menu
+
