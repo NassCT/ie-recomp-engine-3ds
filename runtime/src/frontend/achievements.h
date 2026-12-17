@@ -1,0 +1,201 @@
+#pragma once
+// IE3 3DS local achievements engine, atomic JSON persistence, and optional RecompLauncher
+// RL_SESSION channel client (Recomp Achievements SDK v1, line-framed JSON).
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <mutex>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace frontend::achievements {
+
+struct AchievementDef {
+    std::string id;
+    std::string name_en, name_fr, name_it, name_ja, name_es, name_de;
+    std::string desc_en, desc_fr, desc_it, desc_ja, desc_es, desc_de;
+    int points = 0;
+    bool secret = false;
+
+    const std::string &name(const std::string &lang) const;
+    const std::string &description(const std::string &lang) const;
+};
+
+struct AchievementStatus {
+    bool unlocked = false;
+    std::string unlocked_at; // ISO 8601 local time with UTC offset
+};
+
+struct AchievementView {
+    std::string id;
+    std::string name;        // masked if secret && !unlocked
+    std::string description; // masked if secret && !unlocked
+    int points = 0;
+    bool secret = false;
+    bool unlocked = false;
+    std::string unlocked_at;
+};
+
+struct PopupEvent {
+    std::string id;
+    std::string name;
+    std::string description;
+    int points = 0;
+};
+
+// Pure helpers for IE3 runtime hooks and formatting.
+bool is_ie3_title_cro(const std::string &module_name);
+bool is_ie3_gameplay_cro(const std::string &module_name);
+bool is_ie3_save_filename(const std::string &filename);
+std::string local_timestamp();
+std::string short_date(const std::string &iso_timestamp);
+std::filesystem::path find_definitions_path(const std::filesystem::path &exe_dir,
+                                            const std::filesystem::path &data_dir);
+
+// Optional RecompLauncher RL_SESSION client (SDK v1). Strictly silent no-op when RL_SESSION is unset.
+class RlSessionClient {
+public:
+    static constexpr int kSdkVersion = 1;
+    static constexpr size_t kQueueMax = 512;
+    static constexpr uint64_t kRetryMs = 2000;
+    static constexpr size_t kMaxLine = 65536;
+    static constexpr size_t kMaxPresenceBytes = 255;
+
+    RlSessionClient() = default;
+    ~RlSessionClient();
+    RlSessionClient(const RlSessionClient &) = delete;
+    RlSessionClient &operator=(const RlSessionClient &) = delete;
+
+    // Pure wire-format serializers (compact JSON followed by '\n').
+    static std::string utf8_truncate(const std::string &text, size_t max_bytes);
+    static std::string encode_hello(const std::string &game_id, const std::string &version,
+                                    const std::string &console = "3ds");
+    static std::string encode_event(const std::string &name, uint64_t frame, bool earlier = false);
+    static std::string encode_presence(const std::string &text);
+    static std::string encode_save_loaded(uint64_t frame);
+    static std::string encode_casual(const std::string &reason);
+
+    void set_info(const std::string &game_id, const std::string &version);
+    void set_session(const std::string &session);
+
+    // Starts the channel if RL_SESSION (or set_session) is non-empty; otherwise silent no-op.
+    bool init(const std::string &console = "3ds");
+    void frame();
+    void send_event(const std::string &name, bool earlier = false);
+    void send_presence(const std::string &text);
+    void send_save_loaded();
+    void send_casual(const std::string &reason);
+    void shutdown(uint64_t drain_ms = 150);
+
+    bool active() const { return active_.load(std::memory_order_acquire); }
+    bool connected() const { return connected_.load(std::memory_order_acquire); }
+    bool quiet_toasts() const { return quiet_toasts_.load(std::memory_order_acquire); }
+    uint64_t frame_count() const;
+
+private:
+    static constexpr intptr_t kNoConn = -1;
+    static uint64_t now_ms();
+
+    intptr_t open_conn(const std::string &addr, bool wait) const;
+    void close_conn_locked();
+    long write_some_locked(const char *data, size_t len) const;
+    int read_some_locked(char *buf, size_t cap) const;
+    void enqueue_locked(std::string line, bool front);
+    void reconnect_locked();
+    void flush_locked();
+    void pump_locked();
+    void handle_line_locked(const std::string &line);
+    void send_line_locked(std::string line, bool keep);
+
+    mutable std::mutex mutex_;
+    bool ready_ = false;
+    intptr_t conn_ = kNoConn;
+    std::string session_;
+    std::string addr_;
+    std::string game_;
+    std::string version_;
+    std::string console_ = "3ds";
+    std::string inbuf_;
+    std::string last_presence_;
+    std::deque<std::string> queue_;
+    size_t qoff_ = 0;
+    uint64_t retry_at_ = 0;
+    uint64_t frame_ = 0;
+    std::set<std::string> casual_reasons_;
+
+    std::atomic<bool> active_{false};
+    std::atomic<bool> connected_{false};
+    std::atomic<bool> quiet_toasts_{false};
+};
+
+// Thread-safe achievements manager supporting localized definitions, atomic JSON persistence,
+// popup queuing, and optional RL_SESSION event forwarding.
+class AchievementsManager {
+public:
+    AchievementsManager() = default;
+    ~AchievementsManager();
+    AchievementsManager(const AchievementsManager &) = delete;
+    AchievementsManager &operator=(const AchievementsManager &) = delete;
+
+    // Loads achievements/achievements.json. Returns false cleanly when absent or invalid JSON.
+    bool load_definitions(const std::filesystem::path &path);
+    // Loads <data>/saves/<stem>/achievements.json (no-op if absent).
+    bool load_state(const std::filesystem::path &state_path);
+    // Atomically writes state (.tmp -> rename), preserving unknown previously unlocked entries.
+    bool save_state() const;
+    // Resets definitions, state, and pending popups.
+    void clear();
+
+    // Unlocks achievement `id`. Returns true only on the first unlock (idempotent thereafter).
+    bool unlock(const std::string &id);
+
+    // Verified IE3 runtime hooks.
+    void on_cro_loaded(const std::string &module_name);
+    void on_save_written(const std::filesystem::path &path, uint64_t bytes_written);
+
+    bool has_definitions() const;
+    bool is_unlocked(const std::string &id) const;
+    AchievementStatus status(const std::string &id) const;
+    int unlocked_count() const;
+    int total_count() const;
+    int unlocked_points() const;
+    int total_points() const;
+    std::vector<AchievementDef> definitions() const;
+
+    // Sorted view (unlocked newest-first, then locked in catalogue order) with secret masking.
+    std::vector<AchievementView> snapshot(const std::string &lang, const std::string &secret_title,
+                                          const std::string &secret_desc) const;
+
+    // Pops the next pending unlock popup, localized to `lang`. Returns false when queue is empty.
+    bool pop_popup(PopupEvent &out, const std::string &lang);
+
+    // RecompLauncher RL_SESSION integration.
+    void set_rl_info(const std::string &game_id, const std::string &version);
+    bool init_rl_session(const std::string &explicit_session = "");
+    void tick_rl_session();
+    void set_rl_presence(const std::string &text);
+    bool rl_quiet_toasts() const;
+    void shutdown();
+
+private:
+    bool save_state_locked() const;
+    const AchievementStatus *find_status_locked(const std::string &id) const;
+
+    mutable std::mutex mutex_;
+    std::vector<AchievementDef> defs_;
+    std::vector<std::pair<std::string, AchievementStatus>> state_;
+    std::filesystem::path state_path_;
+    std::deque<std::string> pending_popups_;
+    RlSessionClient rl_;
+};
+
+AchievementsManager &manager();
+
+} // namespace frontend::achievements

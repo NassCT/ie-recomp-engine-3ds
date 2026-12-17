@@ -130,6 +130,10 @@ class KitTest(unittest.TestCase):
                 self.assertTrue((stage / "sdk" / name).is_file(), f"sdk/{name}")
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())
             self.assertTrue((stage / "dumps.json").is_file())
+            ach_file = stage / "achievements" / "achievements.json"
+            self.assertTrue(ach_file.is_file())
+            ach_doc = json.loads(ach_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(ach_doc.get("achievements", [])), 8)
             for lic in (
                 "LICENSE",
                 "THIRD_PARTY.md",

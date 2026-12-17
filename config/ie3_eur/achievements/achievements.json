@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "game": "ie3_eur",
+  "achievements": [
+    {
+      "id": "first_launch",
+      "points": 10,
+      "secret": false,
+      "name": {
+        "en": "First Kickoff",
+        "fr": "Premier coup d'envoi",
+        "it": "Primo calcio d'inizio",
+        "ja": "初起動",
+        "es": "Primer saque inicial",
+        "de": "Erster Anstoß"
+      },
+      "description": {
+        "en": "Boot Inazuma Eleven 3 natively on PC.",
+        "fr": "Lance Inazuma Eleven 3 nativement sur PC.",
+        "it": "Avvia Inazuma Eleven 3 nativamente su PC.",
+        "ja": "PCでイナズマイレブン3を起動する。",
+        "es": "Inicia Inazuma Eleven 3 de forma nativa en PC.",
+        "de": "Starte Inazuma Eleven 3 nativ auf dem PC."
+      }
+    },
+    {
+      "id": "kickoff_story",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "The Adventure Begins",
+        "fr": "L'aventure commence",
+        "it": "L'avventura ha inizio",
+        "ja": "キックオフ",
+        "es": "Comienza la aventura",
+        "de": "Das Abenteuer beginnt"
+      },
+      "description": {
+        "en": "Enter Inazuma Eleven 3 gameplay.",
+        "fr": "Entre dans une partie d'Inazuma Eleven 3.",
+        "it": "Entra in gioco in Inazuma Eleven 3.",
+        "ja": "イナズマイレブン3のストーリーに入る。",
+        "es": "Entra en la partida de Inazuma Eleven 3.",
+        "de": "Betritt das Spielgeschehen von Inazuma Eleven 3."
+      }
+    },
+    {
+      "id": "first_save",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "First Save",
+        "fr": "Première sauvegarde",
+        "it": "Primo salvataggio",
+        "ja": "はじめてのセーブ",
+        "es": "Primera partida guardada",
+        "de": "Erster Spielstand"
+      },
+      "description": {
+        "en": "Save your adventure for the first time.",
+        "fr": "Sauvegarde ton aventure pour la première fois.",
+        "it": "Salva la tua avventura per la prima volta.",
+        "ja": "はじめてゲームをセーブする。",
+        "es": "Guarda tu aventura por primera vez.",
+        "de": "Speichere dein Abenteuer zum ersten Mal."
+      }
+    },
+    {
+      "id": "widescreen_match",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Wide Pitch",
+        "fr": "Terrain panoramique",
+        "it": "Campo panoramico",
+        "ja": "ワイドスクリーン",
+        "es": "Campo panorámico",
+        "de": "Breites Spielfeld"
+      },
+      "description": {
+        "en": "Play a 3D scene in Widescreen.",
+        "fr": "Joue une scène 3D en écran large.",
+        "it": "Gioca una scena 3D in schermo panoramico.",
+        "ja": "ワイドスクリーンで3Dシーンをプレイする。",
+        "es": "Juega una escena 3D en pantalla panorámica.",
+        "de": "Spiele eine 3D-Szene im Breitbild."
+      }
+    },
+    {
+      "id": "second_window_pro",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Dual-Screen Pro",
+        "fr": "Pro du double écran",
+        "it": "Esperto doppio schermo",
+        "ja": "別ウィンドウの達人",
+        "es": "Experto en doble pantalla",
+        "de": "Zweifenster-Profi"
+      },
+      "description": {
+        "en": "Open the bottom screen in Second window mode.",
+        "fr": "Ouvre l'écran du bas en mode Deuxième fenêtre.",
+        "it": "Apri lo schermo inferiore in Seconda finestra.",
+        "ja": "下画面を別ウィンドウで開く。",
+        "es": "Abre la pantalla inferior en Segunda ventana.",
+        "de": "Öffne den unteren Bildschirm im Modus Zweites Fenster."
+      }
+    },
+    {
+      "id": "speed_runner",
+      "points": 10,
+      "secret": false,
+      "name": {
+        "en": "Full Speed",
+        "fr": "Pleine vitesse",
+        "it": "A tutta velocità",
+        "ja": "フルスピード",
+        "es": "A toda velocidad",
+        "de": "Volle Geschwindigkeit"
+      },
+      "description": {
+        "en": "Use fast-forward during gameplay.",
+        "fr": "Utilise l'accélération pendant la partie.",
+        "it": "Usa l'avanzamento rapido durante la partita.",
+        "ja": "プレイ中に早送りを使用する。",
+        "es": "Usa el avance rápido durante la partida.",
+        "de": "Nutze das Vorspulen während des Spiels."
+      }
+    },
+    {
+      "id": "photographer",
+      "points": 10,
+      "secret": false,
+      "name": {
+        "en": "Match Photographer",
+        "fr": "Photographe de match",
+        "it": "Fotografo di campo",
+        "ja": "カメラマン",
+        "es": "Fotógrafo de partido",
+        "de": "Spiel-Fotograf"
+      },
+      "description": {
+        "en": "Capture an in-game PNG screenshot with F12.",
+        "fr": "Enregistre une capture d'écran PNG en jeu avec F12.",
+        "it": "Salva uno screenshot PNG in gioco con F12.",
+        "ja": "F12でPNGスクリーンショットを保存する。",
+        "es": "Guarda una captura de pantalla PNG en el juego con F12.",
+        "de": "Erstelle im Spiel einen PNG-Screenshot mit F12."
+      }
+    },
+    {
+      "id": "benchmarker",
+      "points": 10,
+      "secret": false,
+      "name": {
+        "en": "3D Benchmarker",
+        "fr": "Testeur 3D",
+        "it": "Esperto 3D",
+        "ja": "3Dベンチマーク",
+        "es": "Analista 3D",
+        "de": "3D-Tester"
+      },
+      "description": {
+        "en": "Complete the built-in 3D performance benchmark.",
+        "fr": "Termine le test de performance 3D intégré.",
+        "it": "Completa il benchmark delle prestazioni 3D integrato.",
+        "ja": "3Dパフォーマンスベンチマークを終了する。",
+        "es": "Completa la prueba de rendimiento 3D integrada.",
+        "de": "Schließe den integrierten 3D-Leistungstest ab."
+      }
+    }
+  ]
+}

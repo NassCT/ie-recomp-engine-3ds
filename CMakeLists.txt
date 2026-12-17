@@ -44,6 +44,7 @@ add_library(runtime OBJECT
     runtime/src/audio/bcstm.cpp
     runtime/src/audio/dsp_hle.cpp
     runtime/src/dump.cpp
+    runtime/src/frontend/achievements.cpp
     runtime/src/frontend/autobuild.cpp
     runtime/src/game_code.cpp
     runtime/src/level5.cpp
@@ -163,6 +164,12 @@ foreach(entry IN LISTS CLOCKWORK_GAMES)
          "const size_t *const clockwork_linked_cro_module_count = ${cro_count};\n")
     add_executable(${name} "${CMAKE_BINARY_DIR}/${name}_binary.c")
     target_link_libraries(${name} PRIVATE runtime ${name}_code)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements/achievements.json")
+        add_custom_command(TARGET ${name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements"
+                "$<TARGET_FILE_DIR:${name}>/achievements")
+    endif()
     list(APPEND built_games ${name})
 endforeach()
 message(STATUS "Games: ${built_games}")
@@ -180,6 +187,12 @@ file(WRITE "${CMAKE_BINARY_DIR}/clockwork_binary.c"
 add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
 target_include_directories(clockwork PRIVATE runtime/include)
 target_link_libraries(clockwork PRIVATE runtime)
+if(EXISTS "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements/achievements.json")
+    add_custom_command(TARGET clockwork POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements"
+            "$<TARGET_FILE_DIR:clockwork>/achievements")
+endif()
 endif() # NOT CLOCKWORK_TESTS_ONLY
 
 enable_testing()
@@ -520,3 +533,20 @@ else()
     target_link_libraries(test_pica_perf_equiv PRIVATE m)
 endif()
 add_test(NAME test_pica_perf_equiv COMMAND test_pica_perf_equiv)
+
+add_executable(test_achievements
+    runtime/tests/test_achievements.cpp
+    runtime/src/frontend/achievements.cpp
+)
+target_include_directories(test_achievements PRIVATE runtime/src)
+target_compile_definitions(test_achievements PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_achievements PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_achievements PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_achievements PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_achievements PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_achievements COMMAND test_achievements)

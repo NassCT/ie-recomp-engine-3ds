@@ -74,9 +74,18 @@ bool handle_event(const SDL_Event &e);
 // chooses Resume, Restart, or Quit.
 Action render(SDL_Window *window, SDL_Renderer *renderer);
 
-// Draws non-interactive localized HUD toast (bottom-center) and/or status badge (top-right)
-// during unpaused gameplay using the embedded 6-language fonts. No-op when both are empty.
-void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge);
+struct AchievementToast {
+    std::string title;
+    std::string description;
+    int points = 0;
+    float shown = 0.0f; // 0..1 slide/fade progress
+};
+
+// Draws non-interactive localized HUD toast (bottom-center), status badge (top-right),
+// and/or sliding achievement unlock banner during unpaused gameplay using the embedded
+// 6-language fonts. No-op when nothing is visible.
+void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
+                        const AchievementToast *achievement = nullptr);
 
 } // namespace frontend::pause_menu
 

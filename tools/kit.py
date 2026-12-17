@@ -189,6 +189,12 @@ def build_kit_dir(
     )
     shutil.copy2(repo_root / "config" / "ie3_eur" / "dumps.json", out_dir / "dumps.json")
 
+    ach_src = repo_root / "config" / "ie3_eur" / "achievements" / "achievements.json"
+    if ach_src.is_file():
+        ach_dir = out_dir / "achievements"
+        ach_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ach_src, ach_dir / "achievements.json")
+
     for src in (clockwork, ctrx, recomp):
         shutil.copy2(src, bin_dir / src.name)
 

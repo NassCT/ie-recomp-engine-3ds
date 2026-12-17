@@ -4,6 +4,7 @@
 // Rendering is done by the software PICA200 rasterizer into guest memory; this side only
 // uploads the two finished 400x240/320x240 images each frame, so SDL_Renderer on whichever
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
+#include "achievements.h"
 #include "audio/audio_pacer.h"
 #include "benchmark.h"
 #include "comfort.h"
@@ -495,6 +496,7 @@ struct HeadlessBenchmark {
         if (step.completed) {
             active = false;
             pica::set_resolution_scale(step.next_scale);
+            achievements::manager().unlock("benchmarker");
             const BenchmarkReport &report = runner.report();
             log_benchmark_lines(report.format_log_summary());
             const std::string &out_path = runner.config().output_json_path;
@@ -505,6 +507,7 @@ struct HeadlessBenchmark {
                     LOG("[bench] skipped report output for path '%s'", out_path.c_str());
                 }
             }
+            achievements::manager().shutdown();
             hle::fs::flush_all();
             flush_audio();
             std::fflush(nullptr);
@@ -598,6 +601,7 @@ private:
                 SDL_DestroySurface(it.surface);
                 it.surface = nullptr;
             }
+            if (written > 0) achievements::manager().unlock("photographer");
             if (written == 0) post_toast(ui::L("Could not save the screenshot"));
             else if (written == 1) post_toast(std::string(ui::L("Screenshot: ")) + first_name);
             else post_toast(std::string(ui::L("Screenshots: ")) + job.base_name + " (" + std::to_string(written) + ")");
@@ -1349,6 +1353,31 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         },
         nullptr);
     Settings &s = settings();
+    auto init_achievements_runtime = [&](uint64_t program_id, const KnownDump *known) {
+        std::filesystem::path exe_dir;
+        if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
+        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
+        auto &ach = achievements::manager();
+        const bool loaded = !def_path.empty() && ach.load_definitions(def_path);
+        const std::filesystem::path state_path = platform::game_dir(program_id) / "achievements.json";
+        ach.load_state(state_path);
+        const char *stem = ie_stem(program_id);
+        const std::string rl_game = stem ? (std::string("ie-recomp--") + stem) : std::string("ie-recomp--ie3");
+        const std::string rl_ver = (known && known->version && *known->version) ? known->version : "ie3_eur";
+        ach.set_rl_info(rl_game, rl_ver);
+        ach.init_rl_session();
+        cro::set_module_loaded_callback([](const std::string &name) { achievements::manager().on_cro_loaded(name); });
+        hle::fs::set_save_write_callback(
+            [](const std::filesystem::path &path, uint64_t bytes) { achievements::manager().on_save_written(path, bytes); });
+        if (loaded) {
+            LOG("achievements: loaded %d definitions (%d unlocked)", ach.total_count(), ach.unlocked_count());
+        }
+    };
+    auto shutdown_achievements_runtime = [] {
+        cro::set_module_loaded_callback(nullptr);
+        hle::fs::set_save_write_callback(nullptr);
+        achievements::manager().shutdown();
+    };
     auto load_headless_ie_config = [&](const char *dump_path) {
         if (!dump_path) return;
         uint64_t program_id = 0;
@@ -1363,6 +1392,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        init_achievements_runtime(program_id, known);
     };
     const char *env_headless = std::getenv("YW2_HEADLESS");
     if (headless.load(std::memory_order_acquire) || (env_headless && *env_headless && std::strcmp(env_headless, "0") != 0)) {
@@ -1374,6 +1404,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (const char *scale = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(scale));
         headless_bench.start_if_requested();
         start(cli_dump);
+        shutdown_achievements_runtime();
         hle::fs::flush_all();
         flush_audio();
         std::fflush(nullptr);
@@ -1389,6 +1420,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         load_headless_ie_config(cli_dump);
         headless_bench.start_if_requested();
         start(cli_dump);
+        shutdown_achievements_runtime();
         hle::fs::flush_all();
         flush_audio();
         std::fflush(nullptr);
@@ -1525,6 +1557,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         s.load_ie_config(ie_cfg_path, title, disp_aspect, disp_hz);
     }
     ui::set_language_code(s.ui_language);
+    init_achievements_runtime(program_id, known);
 
     if (s.gpu_renderer != created_gpu || s.video_api != created_api ||
         s.prefer_integrated_gpu != created_prefer_igpu) { // changed in launcher or IE config
@@ -1764,6 +1797,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         focus.set_secondary_open(true);
         if (paused) SDL_RaiseWindow(window);
         LOG("window: second window opened (%dx%d, %s)", sw, sh, sub.gpu_shared ? "shared GPU" : "renderer");
+        achievements::manager().unlock("second_window_pro");
         return true;
     };
 
@@ -1911,6 +1945,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         screenshot_writer.flush_and_stop();
         if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
         pause_menu::shutdown();
+        shutdown_achievements_runtime();
         hle::fs::flush_all();
         flush_audio();
         std::fflush(nullptr);
@@ -2016,10 +2051,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const uint64_t gen = cro::module_generation();
         if (!force && gen == last_cro_gen) return;
         last_cro_gen = gen;
-        const std::string place = discord::place_for_cro_modules(cro::loaded_modules());
+        const std::vector<std::string> mods = cro::loaded_modules();
+        const std::string place = discord::place_for_cro_modules(mods);
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
+            if (const char *en_place = discord::place_key_for_cro_modules(mods)) {
+                achievements::manager().set_rl_presence(en_place);
+            }
         }
     };
 
@@ -2065,6 +2104,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto finish_benchmark = [&](const BenchmarkStep &step) {
         ff_state.set_benchmark_running(false);
         restore_benchmark_scale(step.next_scale, bench.original_was_auto());
+        achievements::manager().unlock("benchmarker");
         bench.set_metadata(active_renderer_label(),
                            discord::place_for_cro_modules(cro::loaded_modules()));
         const BenchmarkReport &report = bench.report();
@@ -2344,6 +2384,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
+    bool ach_ws_unlocked = achievements::manager().is_unlocked("widescreen_match");
+    bool ach_banner_active = false;
+    achievements::PopupEvent ach_banner{};
+    uint64_t ach_banner_start_ms = 0;
+    constexpr uint64_t kAchFadeMs = 350;
+    constexpr uint64_t kAchHoldMs = 3500;
+    constexpr uint64_t kAchTotalMs = kAchFadeMs * 2 + kAchHoldMs;
+
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
@@ -2532,6 +2580,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
         // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
         sync_discord_place(false);
+        achievements::manager().tick_rl_session();
+        if (!paused && !ach_ws_unlocked && s.widescreen && s.widescreen_margin > 0) {
+            if (pica::scene_info().top_3d_draws > 0) {
+                achievements::manager().unlock("widescreen_match");
+                ach_ws_unlocked = true;
+            }
+        }
 
         if (std::string completed_toast; screenshot_writer.take_toast(completed_toast)) {
             show_message(std::move(completed_toast));
@@ -2624,6 +2679,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const bool want_ff = ff_state.active();
         if (want_ff != ff_active) {
             ff_active = want_ff;
+            if (ff_active) achievements::manager().unlock("speed_runner");
             ff_present_counter = 0;
             ff_last_present_ns = frame_start_ns;
             next_present_ns = 0;
@@ -2849,7 +2905,39 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         if (!paused) {
-            const std::string active_toast = (!message.empty() && SDL_GetTicks() < message_until) ? message : std::string();
+            const uint64_t now_ms = SDL_GetTicks();
+            if (!ach_banner_active) {
+                achievements::PopupEvent next_ev;
+                if (achievements::manager().pop_popup(next_ev, s.ui_language)) {
+                    if (s.achievement_popups && !achievements::manager().rl_quiet_toasts()) {
+                        ach_banner = std::move(next_ev);
+                        ach_banner_start_ms = now_ms;
+                        ach_banner_active = true;
+                    }
+                }
+            }
+            pause_menu::AchievementToast ach_toast;
+            const pause_menu::AchievementToast *ach_toast_ptr = nullptr;
+            if (ach_banner_active) {
+                const uint64_t elapsed = now_ms - ach_banner_start_ms;
+                if (elapsed >= kAchTotalMs) {
+                    ach_banner_active = false;
+                } else {
+                    float t = 1.0f;
+                    if (elapsed < kAchFadeMs) t = float(elapsed) / float(kAchFadeMs);
+                    else if (elapsed > kAchFadeMs + kAchHoldMs)
+                        t = float(kAchTotalMs - elapsed) / float(kAchFadeMs);
+                    t = std::clamp(t, 0.0f, 1.0f);
+                    const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+                    ach_toast.title = ach_banner.name;
+                    ach_toast.description = ach_banner.description;
+                    ach_toast.points = ach_banner.points;
+                    ach_toast.shown = eased;
+                    ach_toast_ptr = &ach_toast;
+                }
+            }
+
+            const std::string active_toast = (!message.empty() && now_ms < message_until) ? message : std::string();
             std::string hud_badge;
             if (bench.running()) {
                 char bbuf[64];
@@ -2859,9 +2947,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else {
                 hud_badge = ff_state.hud_badge();
             }
-            if (!active_toast.empty() || !hud_badge.empty()) {
+            if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge);
+                pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h),
                                                  SDL_LOGICAL_PRESENTATION_LETTERBOX);
             }
@@ -2879,6 +2967,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 screenshot_writer.flush_and_stop();
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
+                shutdown_achievements_runtime();
                 hle::fs::flush_all();
                 flush_audio();
                 if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
