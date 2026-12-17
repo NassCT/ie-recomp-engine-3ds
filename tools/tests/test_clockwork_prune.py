@@ -38,6 +38,100 @@ PINNED_THIRD_PARTY_ACTIONS = (
 )
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Strips an unquoted trailing YAML comment (# ...) from a single line."""
+    in_single = False
+    in_double = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            if not (in_double and i > 0 and line[i - 1] == "\\"):
+                in_double = not in_double
+        elif ch == "#" and not in_single and not in_double and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+        i += 1
+    return line
+
+
+def find_job_level_matrix_ifs(yaml_text: str) -> list[tuple[int, str, str]]:
+    """Returns (line_no, job_id, expr) for every job-level `if:` referencing `matrix.`."""
+    offenders: list[tuple[int, str, str]] = []
+    lines = yaml_text.splitlines()
+    in_jobs = False
+    job_indent: int | None = None
+    prop_indent: int | None = None
+    current_job: str | None = None
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        stripped = _strip_yaml_comment(raw).rstrip()
+        if not stripped.strip():
+            i += 1
+            continue
+        indent = len(stripped) - len(stripped.lstrip(" "))
+        content = stripped[indent:]
+
+        if indent == 0:
+            in_jobs = bool(re.match(r"^jobs\s*:\s*$", content))
+            job_indent = None
+            prop_indent = None
+            current_job = None
+            i += 1
+            continue
+
+        if not in_jobs:
+            i += 1
+            continue
+
+        if job_indent is None or indent <= job_indent:
+            if job_indent is None:
+                job_indent = indent
+            if indent == job_indent:
+                m_job = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*$", content)
+                current_job = m_job.group(1) if m_job else None
+                prop_indent = None
+            i += 1
+            continue
+
+        if current_job is None:
+            i += 1
+            continue
+
+        if prop_indent is None:
+            prop_indent = indent
+
+        if indent == prop_indent:
+            m_if = re.match(r"^if\s*:(.*)$", content)
+            if m_if:
+                start_line = i + 1
+                parts = [m_if.group(1).strip()]
+                j = i + 1
+                while j < len(lines):
+                    nxt_raw = lines[j]
+                    nxt = _strip_yaml_comment(nxt_raw).rstrip()
+                    if not nxt.strip():
+                        j += 1
+                        continue
+                    nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                    if nxt_indent <= prop_indent:
+                        break
+                    parts.append(nxt.strip())
+                    j += 1
+                expr = " ".join(p for p in parts if p)
+                if re.search(r"\bmatrix\.", expr):
+                    offenders.append((start_line, current_job, expr))
+                i = j
+                continue
+
+        i += 1
+
+    return offenders
+
+
 class ClockworkPruneAndHardenTest(unittest.TestCase):
     def test_pruned_legacy_files_stay_absent(self):
         present = [rel for rel in PRUNED_FILES if (ROOT / rel).exists()]
@@ -116,6 +210,54 @@ class ClockworkPruneAndHardenTest(unittest.TestCase):
                     r"^[^@]+@[0-9a-f]{40}$",
                     f"{wf_name} has unpinned third-party action: {ref}",
                 )
+
+    def test_workflows_have_no_job_level_matrix_if(self):
+        wf_dir = ROOT / ".github" / "workflows"
+        wf_files = sorted(p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"})
+        self.assertTrue(wf_files, "No GitHub Actions workflows found")
+        offenders: list[str] = []
+        for path in wf_files:
+            text = path.read_text(encoding="utf-8")
+            for line_no, job_id, expr in find_job_level_matrix_ifs(text):
+                offenders.append(f"{path.name}:{line_no} (job {job_id}): {expr}")
+        self.assertEqual(
+            offenders,
+            [],
+            "GitHub Actions rejects `matrix.` inside a job-level `if:`:\n" + "\n".join(offenders),
+        )
+        # Ensure macOS remains isolated in a separate MACOS_KIT-gated job in build.yml.
+        build_yml = (wf_dir / "build.yml").read_text(encoding="utf-8")
+        self.assertIn("build-macos:", build_yml)
+        self.assertIn("vars.MACOS_KIT == 'true'", build_yml)
+
+    def test_job_level_matrix_if_scanner(self):
+        sample = """
+name: Sample
+jobs:
+  bad_single:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    if: ${{ matrix.os != 'macos-latest' || vars.MACOS_KIT == 'true' }}
+    steps:
+      - run: echo hi
+  bad_multi:
+    runs-on: ${{ matrix.os }}
+    if: >-
+      ${{ matrix.os != 'macos-latest' }}
+    steps:
+      - run: echo hi
+  good_step_if:
+    runs-on: ${{ matrix.os }}
+    if: ${{ vars.MACOS_KIT == 'true' }} # matrix.os in comment is ignored
+    steps:
+      - name: Conditional step
+        if: matrix.os == 'ubuntu-24.04'
+        run: echo ok
+"""
+        hits = find_job_level_matrix_ifs(sample)
+        self.assertEqual([h[1] for h in hits], ["bad_single", "bad_multi"], f"Unexpected hits: {hits}")
 
 
 if __name__ == "__main__":

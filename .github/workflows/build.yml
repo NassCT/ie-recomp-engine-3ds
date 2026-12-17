@@ -23,9 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-latest]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    if: ${{ matrix.os != 'macos-latest' || vars.MACOS_KIT == 'true' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -57,11 +56,6 @@ jobs:
           cmake --build sdl/build
           cmake --install sdl/build
           echo "CMAKE_PREFIX_PATH=$PWD/sdl-install" >> "$GITHUB_ENV"
-      - name: Libraries (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install ninja sdl3
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix sdl3)" >> "$GITHUB_ENV"
       - name: Libraries (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -100,25 +94,13 @@ jobs:
             ctest --test-dir build --output-on-failure
             LIB_ARGS=()
             LIC_ARGS=()
-            if [ "$RUNNER_OS" = Linux ]; then
-              if [ -f "$PWD/sdl-install/lib/libSDL3.so.0" ]; then
-                LIB_ARGS+=(--lib "$PWD/sdl-install/lib/libSDL3.so.0")
-              fi
-              if [ -f "$PWD/sdl-install/share/licenses/SDL3/LICENSE.txt" ]; then
-                LIC_ARGS+=(--license "LICENSE-SDL3.txt=$PWD/sdl-install/share/licenses/SDL3/LICENSE.txt")
-              elif [ -f "$PWD/sdl/LICENSE.txt" ]; then
-                LIC_ARGS+=(--license "LICENSE-SDL3.txt=$PWD/sdl/LICENSE.txt")
-              fi
-            elif [ "$RUNNER_OS" = macOS ]; then
-              SDL_PREFIX="$(brew --prefix sdl3)"
-              for dylib in "$SDL_PREFIX"/lib/libSDL3*.dylib; do
-                [ -f "$dylib" ] && LIB_ARGS+=(--lib "$dylib")
-              done
-              if [ -f "$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt" ]; then
-                LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt")
-              elif [ -f "$SDL_PREFIX/LICENSE.txt" ]; then
-                LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/LICENSE.txt")
-              fi
+            if [ -f "$PWD/sdl-install/lib/libSDL3.so.0" ]; then
+              LIB_ARGS+=(--lib "$PWD/sdl-install/lib/libSDL3.so.0")
+            fi
+            if [ -f "$PWD/sdl-install/share/licenses/SDL3/LICENSE.txt" ]; then
+              LIC_ARGS+=(--license "LICENSE-SDL3.txt=$PWD/sdl-install/share/licenses/SDL3/LICENSE.txt")
+            elif [ -f "$PWD/sdl/LICENSE.txt" ]; then
+              LIC_ARGS+=(--license "LICENSE-SDL3.txt=$PWD/sdl/LICENSE.txt")
             fi
             python tools/kit.py \
               --clockwork build/clockwork \
@@ -137,3 +119,63 @@ jobs:
           path: dist/ie-recomp-kit-3ds-*.zip
           if-no-files-found: error
 
+  build-macos:
+    if: ${{ vars.MACOS_KIT == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Tools
+        run: |
+          cargo clippy --workspace --release -- -D warnings
+          cargo build --workspace --release
+
+      - name: Libraries (macOS)
+        run: |
+          brew install ninja sdl3
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix sdl3)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Runtime
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          SDL_PREFIX="$(brew --prefix sdl3)"
+          LIB_ARGS=()
+          for dylib in "$SDL_PREFIX"/lib/libSDL3*.dylib; do
+            [ -f "$dylib" ] && LIB_ARGS+=(--lib "$dylib")
+          done
+          LIC_ARGS=()
+          if [ -f "$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt" ]; then
+            LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt")
+          elif [ -f "$SDL_PREFIX/LICENSE.txt" ]; then
+            LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/LICENSE.txt")
+          fi
+          python tools/kit.py \
+            --clockwork build/clockwork \
+            --ctrx target/release/ctrx \
+            --recomp target/release/recomp \
+            "${LIB_ARGS[@]}" \
+            "${LIC_ARGS[@]}" \
+            --out "dist/ie-recomp-kit-3ds-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).zip"
+          python tools/check_package.py dist/ie-recomp-kit-3ds-*.zip
+
+      - name: Upload 3DS kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: ie-recomp-kit-3ds-macos-latest
+          path: dist/ie-recomp-kit-3ds-*.zip
+          if-no-files-found: error
