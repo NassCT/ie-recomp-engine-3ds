@@ -12,6 +12,8 @@
 #include <vector>
 
 #if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
 #include <process.h>
 #define GETPID() _getpid()
 #else
@@ -54,6 +56,10 @@ int run_child_mode(int argc, char **argv) {
         return 0;
     }
     if (mode == "--child-stream") {
+#if defined(_WIN32)
+        // Prevent Windows CRT text mode from translating "\r\n" into "\r\r\n".
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
         std::string long_line(10000, 'X');
         std::cout << "first-line\r\n" << long_line << "\ntrailing-no-newline";
         std::cout.flush();
