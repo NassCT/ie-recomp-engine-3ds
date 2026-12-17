@@ -476,7 +476,7 @@ void test_dsp_ipc_wraparound_and_lock_decoupling() {
     put16_mem(REGION1 + DSP_CONFIG + 22, 1u);
 
     // Advance kernel clock by 1 audio frame (~5 ms) and pump under k().lock:
-    // First frame dequeues buffer; second frame resamples & plays samples.
+    // Buffer dequeues and plays immediately with no silent dead frame.
     constexpr uint64_t ONE_FRAME_NS = 5'000'000ull;
     for (int f = 0; f < 3; f++) {
         if (f == 1) put16_mem(REGION0 + FRAME_COUNTER, 0x0001u); // wraps cleanly to REGION0 (1 > 0)
@@ -491,23 +491,35 @@ void test_dsp_ipc_wraparound_and_lock_decoupling() {
     // Verify mixed stereo PCM output reached frontend
     CHECK(g_last_audio_samples[0] == 1000 && g_last_audio_samples[1] == -1000);
 
-    // Test queued buffer ID 16-bit wraparound: enqueue 0x0000 and 0xFFFF in one frame -> 0xFFFF dequeues first!
+    // Prepare two distinct 320-sample (2-frame) mono PCM16 buffers for seamless boundary testing
+    int16_t *pcm_b1 = reinterpret_cast<int16_t *>(mem::ptr(mem::LINEAR_BASE + 0x1000u));
+    int16_t *pcm_b0 = reinterpret_cast<int16_t *>(mem::ptr(mem::LINEAR_BASE + 0x2000u));
+    for (int i = 0; i < 320; i++) {
+        pcm_b1[i] = 2000;
+        pcm_b0[i] = 4000;
+    }
+
+    // Test queued buffer ID 16-bit wraparound AND seamless exact-160-sample boundary transition:
+    // enqueue 0x0000 and 0xFFFF in one frame -> 0xFFFF dequeues first, plays 320 samples over 2
+    // frames, and transitions to 0x0000 on frame 3 with zero silent dropout samples!
     uint32_t c1 = REGION0 + SOURCE_CONFIG + 192u; // voice 1
     put16_mem(REGION0 + FRAME_COUNTER, 0x0003u);
-    put32_mem(c1 + 0, (1u << 29) | (1u << 16) | (1u << 18) | (1u << 19) | (1u << 0) | (1u << 1));
+    put32_mem(c1 + 0, (1u << 29) | (1u << 16) | (1u << 18) | (1u << 19) | (1u << 25) | (1u << 0) | (1u << 1));
+    putf32_mem(c1 + 4, 1.0f);
+    putf32_mem(c1 + 8, 1.0f);
     putf32_mem(c1 + 52, 1.0f);
     mem::ptr(c1 + 160)[0] = 1;
     put16_mem(c1 + 180, (1u << 2) | 1u); // PCM16 mono
     put16_mem(c1 + 74, 0x3u);            // 2 queued buffers dirty
     // Slot 0: id = 0x0000 (comes AFTER 0xFFFF!)
     uint32_t b0 = c1 + 76u;
-    put32dsp_mem(b0 + 0, 0x20000000u);
-    put32dsp_mem(b0 + 4, 80u);
+    put32dsp_mem(b0 + 0, 0x20002000u);
+    put32dsp_mem(b0 + 4, 320u);
     put16_mem(b0 + 16, 0x0000u);
     // Slot 1: id = 0xFFFF (must dequeue FIRST despite numerically > 0x0000!)
     uint32_t b1 = c1 + 76u + 20u;
-    put32dsp_mem(b1 + 0, 0x20000000u);
-    put32dsp_mem(b1 + 4, 80u);
+    put32dsp_mem(b1 + 0, 0x20001000u);
+    put32dsp_mem(b1 + 4, 320u);
     put16_mem(b1 + 16, 0xFFFFu);
 
     g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS);
@@ -515,8 +527,31 @@ void test_dsp_ipc_wraparound_and_lock_decoupling() {
         std::unique_lock lk(kernel::k().lock);
         dsp_pump();
     }
-    // REGION1 received voice 1 status (cur_id at offset +8)
+    // REGION1 received voice 1 status (cur_id at offset +8): 0xFFFF dequeued first and played immediately
     CHECK(get16_mem(REGION1 + SOURCE_STATUS + 12u + 8u) == 0xFFFFu);
+    // Voice 1 ramps from 0 -> +2000 over frame 1, reaching Voice 0 (+1000 L) + Voice 1 (+2000 L) = +3000
+    // immediately on frame 1 (no 160-sample silent lead-in)
+    CHECK(g_last_audio_samples[318] == 3000);
+
+    // Frame 2 finishes the remaining 160 samples of 0xFFFF (exact 320-sample boundary)
+    put16_mem(REGION1 + FRAME_COUNTER, 0x0004u);
+    g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(g_last_audio_samples[0] == 3000 && g_last_audio_samples[318] == 3000);
+
+    // Frame 3 MUST dequeue 0x0000 and immediately output +4000 (+1000 from voice 0 = +5000) with ZERO gap!
+    // (Samples 0..1 carry the 2-sample resampler history xn2/xn1 from end of 0xFFFF; samples 2..159 are +5000.)
+    put16_mem(REGION0 + FRAME_COUNTER, 0x0005u);
+    g_test_ticks += kernel::ns_to_ticks(ONE_FRAME_NS);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(get16_mem(REGION1 + SOURCE_STATUS + 12u + 8u) == 0x0000u);
+    CHECK(g_last_audio_samples[0] == 3000 && g_last_audio_samples[4] == 5000 && g_last_audio_samples[318] == 5000);
 
     // UnloadComponent (0x0012): sets running = false, clears pipes, calls audio_fade_out() unlocked!
     {
