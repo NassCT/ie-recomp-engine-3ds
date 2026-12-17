@@ -223,6 +223,7 @@ struct Gsp : Service {
                 pica::gpu::before_cpu_read(c[1], c[3]);
                 std::memmove(mem::ptr(c[2]), mem::ptr(c[1]), c[3]);
                 pica::gpu::invalidate(c[2], c[3]);
+                pica::invalidate_texture_cache(c[2], c[3]);
             }
             raise(DMA);
             break;
@@ -249,6 +250,8 @@ struct Gsp : Service {
             LOG_GPU("memory fill %08x-%08x = %08x, %08x-%08x = %08x", c[1], c[3], c[2], c[4], c[6], c[5]);
             memory_fill(c[1], c[2], c[3], c[7] & 0xFFFF);
             memory_fill(c[4], c[5], c[6], c[7] >> 16);
+            if (c[3] > c[1]) pica::invalidate_texture_cache(c[1], c[3] - c[1]);
+            if (c[6] > c[4]) pica::invalidate_texture_cache(c[4], c[6] - c[4]);
             pica::wide_memory_filled(c[1], c[3]);
             pica::wide_memory_filled(c[4], c[6]);
             pica::gpu::memory_fill(c[1], c[3], c[2], c[7] & 0xFFFF);

@@ -785,7 +785,8 @@ void open_audio() {
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, AUDIO_RATE};
     audio_stream = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
     if (!audio_stream) {
-        LOG("no audio output (%s)", SDL_GetError());
+        if (log_cfg::diagnostic) LOG("audio: output unavailable (%s)", SDL_GetError());
+        else LOG("audio: output unavailable; continuing silently");
         return;
     }
     SDL_LockAudioStream(audio_stream);
@@ -1417,8 +1418,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Renderer *renderer = nullptr;
     SDL_GPUDevice *device = nullptr;
     std::string created_api;
+    bool created_gpu = false;
+    bool created_prefer_igpu = false;
+    auto create_2d_renderer = [&] {
+        const char *driver = sdl_renderer_driver_for_api(s.video_api);
+        if (driver) {
+            renderer = SDL_CreateRenderer(window, driver);
+            if (!renderer) LOG("video: backend %s unavailable; using default renderer", driver);
+        }
+        if (!renderer && !(renderer = SDL_CreateRenderer(window, nullptr)))
+            fatal("cannot create a renderer: %s", SDL_GetError());
+    };
     auto create_renderer = [&] {
         created_api = s.video_api;
+        created_gpu = s.gpu_renderer;
+        created_prefer_igpu = s.prefer_integrated_gpu;
         gpu_description.clear();
         if (s.gpu_renderer) {
             SDL_PropertiesID props = SDL_CreateProperties();
@@ -1459,15 +1473,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
-        if (!renderer) {
-            const char *driver = sdl_renderer_driver_for_api(s.video_api);
-            if (driver) {
-                renderer = SDL_CreateRenderer(window, driver);
-                if (!renderer) LOG("video: backend %s unavailable; using default renderer", driver);
-            }
-            if (!renderer && !(renderer = SDL_CreateRenderer(window, nullptr)))
-                fatal("cannot create a renderer: %s", SDL_GetError());
-        }
+        if (!renderer) create_2d_renderer();
     };
     create_renderer();
     fatal_window = window;
@@ -1520,13 +1526,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     ui::set_language_code(s.ui_language);
 
-    if (s.gpu_renderer != (device != nullptr) || s.video_api != created_api) { // changed in launcher or IE config
+    if (s.gpu_renderer != created_gpu || s.video_api != created_api ||
+        s.prefer_integrated_gpu != created_prefer_igpu) { // changed in launcher or IE config
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         if (device) SDL_DestroyGPUDevice(device), device = nullptr;
         create_renderer();
     }
-    if (device && !pica::gpu::init(device)) LOG("GPU renderer unavailable; drawing on the CPU");
+    if (device && !pica::gpu::init(device)) {
+        LOG("gpu: renderer unavailable; drawing on the CPU");
+        SDL_DestroyRenderer(renderer);
+        renderer = nullptr;
+        SDL_DestroyGPUDevice(device);
+        device = nullptr;
+        create_2d_renderer();
+    }
 
     // apply the settings
     bool hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);

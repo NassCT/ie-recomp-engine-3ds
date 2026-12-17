@@ -134,11 +134,11 @@ bool overwritten(Surface *s) {
 
 uint32_t to_physical(uint32_t addr) {
     if (addr >= mem::VRAM_BASE && addr < mem::VRAM_BASE + mem::VRAM_SIZE) return addr - mem::VRAM_BASE + 0x18000000;
-    if (addr >= mem::LINEAR_BASE && addr < mem::LINEAR_BASE + 0x08000000) return addr - mem::LINEAR_BASE + 0x20000000;
+    if (addr >= mem::LINEAR_BASE && addr < mem::LINEAR_BASE + mem::LINEAR_SIZE) return addr - mem::LINEAR_BASE + 0x20000000;
     return addr;
 }
 
-SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
+SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
@@ -146,7 +146,11 @@ SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format
     info.width = w, info.height = h;
     info.layer_count_or_depth = 1, info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    SDL_GPUTexture *t = SDL_CreateGPUTexture(dev, &info);
+    return SDL_CreateGPUTexture(dev, &info);
+}
+
+SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
+    SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
     if (!t) fatal("GPU texture %ux%u: %s", w, h, SDL_GetError());
     return t;
 }
@@ -1259,13 +1263,31 @@ void discard_interp_frame() {
     moved_3d = jumped_3d = 0;
 }
 
+void cleanup_init_resources() {
+    if (!dev) return;
+    if (lcd_lock) SDL_DestroyMutex(lcd_lock), lcd_lock = nullptr;
+    if (blit_pipeline) SDL_ReleaseGPUGraphicsPipeline(dev, blit_pipeline), blit_pipeline = nullptr;
+    if (linear_clamp) SDL_ReleaseGPUSampler(dev, linear_clamp), linear_clamp = nullptr;
+    if (nearest_clamp) SDL_ReleaseGPUSampler(dev, nearest_clamp), nearest_clamp = nullptr;
+    if (dummy_tex) SDL_ReleaseGPUTexture(dev, dummy_tex), dummy_tex = nullptr;
+    if (lut_tex) SDL_ReleaseGPUTexture(dev, lut_tex), lut_tex = nullptr;
+    if (fs_blit) SDL_ReleaseGPUShader(dev, fs_blit), fs_blit = nullptr;
+    if (vs_full) SDL_ReleaseGPUShader(dev, vs_full), vs_full = nullptr;
+    if (fs_pica_wdepth) SDL_ReleaseGPUShader(dev, fs_pica_wdepth), fs_pica_wdepth = nullptr;
+    if (fs_pica) SDL_ReleaseGPUShader(dev, fs_pica), fs_pica = nullptr;
+    if (vs_pica) SDL_ReleaseGPUShader(dev, vs_pica), vs_pica = nullptr;
+    dev = nullptr;
+}
+
 } // namespace
 
 bool init(SDL_GPUDevice *device) {
+    if (!device) return false;
     dev = device;
     const ShaderSelection sel = select_shader_backend(SDL_GetGPUShaderFormats(dev));
     if (sel.backend == ShaderBackend::None) {
         LOG("gpu: this GPU backend doesn't take SPIR-V or MSL; using the software renderer");
+        dev = nullptr;
         return false;
     }
     const ShaderCode pica_vert{SPIRV_pica_vert, sizeof SPIRV_pica_vert, MSL_pica_vert, sizeof MSL_pica_vert};
@@ -1281,20 +1303,35 @@ bool init(SDL_GPUDevice *device) {
     fs_pica_wdepth = make_shader(sel, pica_wdepth, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
     vs_full = make_shader(sel, full_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     fs_blit = make_shader(sel, blit_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-    if (!vs_pica || !fs_pica || !fs_pica_wdepth || !vs_full || !fs_blit) return false;
+    if (!vs_pica || !fs_pica || !fs_pica_wdepth || !vs_full || !fs_blit) {
+        cleanup_init_resources();
+        return false;
+    }
 
     depth_format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
     if (!SDL_GPUTextureSupportsFormat(dev, depth_format, SDL_GPU_TEXTURETYPE_2D,
                                       SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
         depth_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
 
-    lut_tex = make_texture(256, 25, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    dummy_tex = make_texture(1, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    lut_tex = try_make_texture(256, 25, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    dummy_tex = try_make_texture(1, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (!lut_tex || !dummy_tex) {
+        if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: init texture: %s", SDL_GetError());
+        else LOG("gpu: texture allocation unavailable; falling back to software renderer");
+        cleanup_init_resources();
+        return false;
+    }
     SDL_GPUSamplerCreateInfo si{};
     si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     nearest_clamp = SDL_CreateGPUSampler(dev, &si);
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
     linear_clamp = SDL_CreateGPUSampler(dev, &si);
+    if (!nearest_clamp || !linear_clamp) {
+        if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: init sampler: %s", SDL_GetError());
+        else LOG("gpu: sampler unavailable; falling back to software renderer");
+        cleanup_init_resources();
+        return false;
+    }
 
     SDL_GPUColorTargetDescription color{};
     color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -1307,9 +1344,16 @@ bool init(SDL_GPUDevice *device) {
     if (!blit_pipeline) {
         if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: %s", SDL_GetError());
         else LOG("gpu: blit pipeline unavailable; falling back to software renderer");
+        cleanup_init_resources();
         return false;
     }
     lcd_lock = SDL_CreateMutex();
+    if (!lcd_lock) {
+        if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: init mutex: %s", SDL_GetError());
+        else LOG("gpu: synchronization unavailable; falling back to software renderer");
+        cleanup_init_resources();
+        return false;
+    }
     std::memset(fog_done, 0xFF, sizeof fog_done);
     ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),

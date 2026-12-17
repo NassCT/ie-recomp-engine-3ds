@@ -7,6 +7,7 @@
 #include "memory.h"
 #include "video/color.h"
 #include "video/gpu/gpu.h"
+#include "video/pica.h"
 
 #include <algorithm>
 #include <cstring>
@@ -134,6 +135,7 @@ struct Buffer {
         each_run(uint32_t(v.size()), [&](uint8_t *p, uint32_t guest, uint32_t off, uint32_t n) {
             std::memcpy(p, v.data() + off, n);
             pica::gpu::invalidate(guest, n);
+            pica::invalidate_texture_cache(guest, n);
         });
     }
 };

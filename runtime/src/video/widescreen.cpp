@@ -54,7 +54,7 @@ std::map<uint32_t, WideFrame> wide_frames; // by LCD framebuffer address
 
 uint32_t to_physical(uint32_t addr) {
     if (addr >= mem::VRAM_BASE && addr < mem::VRAM_BASE + mem::VRAM_SIZE) return addr - mem::VRAM_BASE + 0x18000000;
-    if (addr >= mem::LINEAR_BASE && addr < mem::LINEAR_BASE + 0x08000000) return addr - mem::LINEAR_BASE + 0x20000000;
+    if (addr >= mem::LINEAR_BASE && addr < mem::LINEAR_BASE + mem::LINEAR_SIZE) return addr - mem::LINEAR_BASE + 0x20000000;
     return addr;
 }
 
@@ -86,6 +86,7 @@ void sync_to_guest(const Shadow &sh) {
             fb_encode(fmt, {uint8_t(r / n), uint8_t(g / n), uint8_t(b / n), uint8_t(a / n)}, dst);
         }
     }
+    invalidate_texture_cache(sh.color_addr, w * vh * bpp);
 }
 
 Shadow &acquire_shadow(uint32_t color_addr, uint32_t width, uint32_t height) {

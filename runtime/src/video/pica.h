@@ -82,4 +82,13 @@ void read_lcd_host(const uint8_t *fb, uint32_t stride, uint32_t format, int widt
 // row-major `width` x 240. `addr` may be virtual or physical.
 void read_lcd(uint32_t addr, uint32_t stride, uint32_t format, int width, uint8_t *out);
 
+// Invalidates decoded software textures overlapping [addr, addr + size) (virtual or physical).
+void invalidate_texture_cache(uint32_t addr, uint32_t size);
+// Clears the software texture decode cache (mainly for deterministic unit testing).
+void clear_texture_cache();
+
+// Configures the software rasterizer worker thread count (0 = auto / YW2_3D_THREADS, 1..8 = fixed).
+void set_raster_threads(int threads);
+int raster_threads();
+
 } // namespace pica
