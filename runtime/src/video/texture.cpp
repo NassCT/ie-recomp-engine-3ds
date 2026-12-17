@@ -1,16 +1,22 @@
-// Texture units: format decoding (all formats are 8x8-tiled, ETC1 in 4x4 blocks), wrapping
-// and filtering. Rows are stored bottom to top.
+// Texture units: format decoding (all formats are 8x8-tiled, ETC1 in 4x4 blocks), wrapping,
+// filtering, and an LRU decoded RGBA8 cache keyed by GPU address + dimensions + format + hash.
+// Rows are stored bottom to top.
 #include "internal.h"
 #include "pica.h"
 
 #include "log.h"
+#include "memory.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 namespace pica {
 namespace {
@@ -24,8 +30,21 @@ constexpr uint32_t BITS[16] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 
 constexpr uint32_t UNIT_BASE[3] = {TEX0_BORDER, 0x091, 0x099};
 constexpr uint32_t UNIT_FORMAT[3] = {TEX0_FORMAT, 0x096, 0x09E};
 
+constexpr int ETC1_MODIFIERS[8][2] = {{2, 8}, {5, 17}, {9, 29}, {13, 42}, {18, 60}, {24, 80}, {33, 106}, {47, 183}};
+
+// Morton (Z-order) lookup within an 8x8 tile: tile index i in [0, 63] -> (x, y) in [0, 7]x[0, 7]
+constexpr uint8_t MORTON_X[64] = {
+    0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7, 4, 5, 4, 5, 6, 7, 6, 7,
+    0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7, 4, 5, 4, 5, 6, 7, 6, 7,
+};
+constexpr uint8_t MORTON_Y[64] = {
+    0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3,
+    4, 4, 5, 5, 4, 4, 5, 5, 6, 6, 7, 7, 6, 6, 7, 7, 4, 4, 5, 5, 4, 4, 5, 5, 6, 6, 7, 7, 6, 6, 7, 7,
+};
+
+inline uint8_t clamp_u8(int v) { return uint8_t(v < 0 ? 0 : (v > 255 ? 255 : v)); }
+
 Rgba etc1(uint64_t block, uint32_t x, uint32_t y) {
-    static constexpr int MODIFIERS[8][2] = {{2, 8}, {5, 17}, {9, 29}, {13, 42}, {18, 60}, {24, 80}, {33, 106}, {47, 183}};
     uint32_t texel = 4 * x + y;
     if ((block >> 32) & 1) std::swap(x, y); // flip: sub-blocks are stacked vertically
     bool second = x >= 2;
@@ -41,10 +60,9 @@ Rgba etc1(uint64_t block, uint32_t x, uint32_t y) {
         b = expand4((block >> (40 + shift)) & 15);
     }
     uint32_t table = second ? (block >> 34) & 7 : (block >> 37) & 7;
-    int m = MODIFIERS[table][(block >> texel) & 1];
+    int m = ETC1_MODIFIERS[table][(block >> texel) & 1];
     if ((block >> (16 + texel)) & 1) m = -m;
-    auto clamp = [](int v) { return uint8_t(std::clamp(v, 0, 255)); };
-    return {clamp(r + m), clamp(g + m), clamp(b + m), 255};
+    return {clamp_u8(r + m), clamp_u8(g + m), clamp_u8(b + m), 255};
 }
 
 Rgba texel(const Texture &t, uint32_t x, uint32_t y) {
@@ -90,26 +108,243 @@ Rgba texel(const Texture &t, uint32_t x, uint32_t y) {
     }
 }
 
-// wrap modes 4-7 are variants of clamp-to-edge, clamp-to-border and repeat
-int wrap(int c, int size, uint32_t mode) {
-    switch (mode & 7) {
-    case 2:
-    case 6:
-    case 7: return ((c % size) + size) % size;
-    case 3: {
-        int p = ((c % (2 * size)) + 2 * size) % (2 * size);
-        return p < size ? p : 2 * size - 1 - p;
+// Decodes a full tiled texture into linear RGBA8 in fetch row order (row 0 = v = 0, i.e. y_tiled = height - 1).
+// Bit-for-bit identical to calling texel(t, x, t.height - 1 - fy) for every (x, fy).
+void decode_to_rgba_flipped(const Texture &t, Rgba *out) {
+    const uint8_t *d = t.data;
+    const uint32_t w = t.width, h = t.height;
+    const uint32_t tiles_x = w >> 3, tiles_y = h >> 3;
+
+    if (t.format == T_ETC1 || t.format == T_ETC1A4) {
+        const bool has_alpha = (t.format == T_ETC1A4);
+        const size_t tile_stride = has_alpha ? 64u : 32u;
+        const size_t sub_stride = has_alpha ? 16u : 8u;
+        for (uint32_t ty = 0; ty < tiles_y; ++ty) {
+            for (uint32_t tx = 0; tx < tiles_x; ++tx) {
+                const uint8_t *tile = d + (size_t(ty) * tiles_x + tx) * tile_stride;
+                for (uint32_t sy = 0; sy < 2; ++sy) {
+                    for (uint32_t sx = 0; sx < 2; ++sx) {
+                        const uint8_t *sub = tile + (sx + 2 * sy) * sub_stride;
+                        uint64_t alpha_word = 0;
+                        if (has_alpha) {
+                            std::memcpy(&alpha_word, sub, 8);
+                            sub += 8;
+                        }
+                        uint64_t block = 0;
+                        std::memcpy(&block, sub, 8);
+                        const bool flip = ((block >> 32) & 1u) != 0;
+                        const bool diff = ((block >> 33) & 1u) != 0;
+                        int br[2], bg[2], bb[2];
+                        if (diff) {
+                            auto delta = [&](int shift) { return int(int64_t(block << (61 - shift)) >> 61); };
+                            const int r0 = int((block >> 59) & 31u);
+                            const int g0 = int((block >> 51) & 31u);
+                            const int b0 = int((block >> 43) & 31u);
+                            br[0] = expand5(uint32_t(r0));
+                            bg[0] = expand5(uint32_t(g0));
+                            bb[0] = expand5(uint32_t(b0));
+                            br[1] = expand5(uint32_t(r0 + delta(56)) & 31u);
+                            bg[1] = expand5(uint32_t(g0 + delta(48)) & 31u);
+                            bb[1] = expand5(uint32_t(b0 + delta(40)) & 31u);
+                        } else {
+                            br[0] = expand4(uint32_t((block >> 60) & 15u));
+                            bg[0] = expand4(uint32_t((block >> 52) & 15u));
+                            bb[0] = expand4(uint32_t((block >> 44) & 15u));
+                            br[1] = expand4(uint32_t((block >> 56) & 15u));
+                            bg[1] = expand4(uint32_t((block >> 48) & 15u));
+                            bb[1] = expand4(uint32_t((block >> 40) & 15u));
+                        }
+                        const int *tbl[2] = {ETC1_MODIFIERS[(block >> 37) & 7u], ETC1_MODIFIERS[(block >> 34) & 7u]};
+                        const uint32_t bx = (tx << 3) + (sx << 2);
+                        const uint32_t by = (ty << 3) + (sy << 2);
+                        for (uint32_t lx = 0; lx < 4; ++lx) {
+                            for (uint32_t ly = 0; ly < 4; ++ly) {
+                                const uint32_t tidx = (lx << 2) | ly;
+                                const int s = (flip ? (ly >= 2) : (lx >= 2)) ? 1 : 0;
+                                int m = tbl[s][(block >> tidx) & 1u];
+                                if ((block >> (16u + tidx)) & 1u) m = -m;
+                                const uint8_t a = has_alpha ? expand4(uint32_t((alpha_word >> (tidx << 2)) & 15u)) : 255u;
+                                const uint32_t fy = h - 1u - (by + ly);
+                                out[size_t(fy) * w + (bx + lx)] = {clamp_u8(br[s] + m), clamp_u8(bg[s] + m),
+                                                                   clamp_u8(bb[s] + m), a};
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
     }
-    default: return std::clamp(c, 0, size - 1);
+
+    auto decode_tiles = [&](auto &&decode_one) {
+        size_t base_i = 0;
+        for (uint32_t ty = 0; ty < tiles_y; ++ty) {
+            const uint32_t by = ty << 3;
+            for (uint32_t tx = 0; tx < tiles_x; ++tx, base_i += 64u) {
+                const uint32_t bx = tx << 3;
+                for (uint32_t k = 0; k < 64u; ++k) {
+                    const uint32_t fy = h - 1u - (by + MORTON_Y[k]);
+                    out[size_t(fy) * w + (bx + MORTON_X[k])] = decode_one(base_i + k);
+                }
+            }
+        }
+    };
+
+    switch (t.format) {
+    case T_RGBA8:
+        decode_tiles([d](size_t i) -> Rgba { return fb_decode(FB_RGBA8, d + i * 4); });
+        break;
+    case T_RGB8:
+        decode_tiles([d](size_t i) -> Rgba { return fb_decode(FB_RGB8, d + i * 3); });
+        break;
+    case T_RGB5A1:
+        decode_tiles([d](size_t i) -> Rgba { return fb_decode(FB_RGB5A1, d + i * 2); });
+        break;
+    case T_RGB565:
+        decode_tiles([d](size_t i) -> Rgba { return fb_decode(FB_RGB565, d + i * 2); });
+        break;
+    case T_RGBA4:
+        decode_tiles([d](size_t i) -> Rgba { return fb_decode(FB_RGBA4, d + i * 2); });
+        break;
+    case T_IA8:
+        decode_tiles([d](size_t i) -> Rgba { return {d[i * 2 + 1], d[i * 2 + 1], d[i * 2 + 1], d[i * 2]}; });
+        break;
+    case T_RG8:
+        decode_tiles([d](size_t i) -> Rgba { return {d[i * 2 + 1], d[i * 2], 0, 255}; });
+        break;
+    case T_I8:
+        decode_tiles([d](size_t i) -> Rgba { return {d[i], d[i], d[i], 255}; });
+        break;
+    case T_A8:
+        decode_tiles([d](size_t i) -> Rgba { return {0, 0, 0, d[i]}; });
+        break;
+    case T_IA4:
+        decode_tiles([d](size_t i) -> Rgba {
+            uint8_t v = expand4(d[i] >> 4);
+            return {v, v, v, expand4(d[i] & 15u)};
+        });
+        break;
+    case T_I4:
+        decode_tiles([d](size_t i) -> Rgba {
+            uint8_t v = expand4((i & 1u ? d[i >> 1] >> 4 : d[i >> 1]) & 15u);
+            return {v, v, v, 255};
+        });
+        break;
+    case T_A4:
+        decode_tiles([d](size_t i) -> Rgba {
+            return {0, 0, 0, expand4((i & 1u ? d[i >> 1] >> 4 : d[i >> 1]) & 15u)};
+        });
+        break;
+    default:
+        std::memset(out, 0, size_t(w) * h * sizeof(Rgba));
+        break;
     }
 }
 
-Rgba fetch(const Texture &t, int x, int y) {
-    bool border_s = (t.wrap_s & 3) == 1, border_t = (t.wrap_t & 3) == 1;
+// ---- decoded RGBA8 texture cache ----
+
+uint64_t hash_tex_bytes(const uint8_t *p, size_t n) {
+    constexpr uint64_t kP0 = 0x9e3779b185ebca87ull;
+    constexpr uint64_t kP1 = 0xc2b2ae3d27d4eb4full;
+    constexpr uint64_t kP2 = 0x165667b19e3779f9ull;
+    constexpr uint64_t kP3 = 0x85ebca77c2b2ae63ull;
+    uint64_t h0 = 0xcbf29ce484222325ull ^ n;
+    uint64_t h1 = 0x9e3779b97f4a7c15ull;
+    uint64_t h2 = 0x517cc1b727220a95ull;
+    uint64_t h3 = 0x94d049bb133111ebull;
+    size_t i = 0;
+    for (; i + 32 <= n; i += 32) {
+        uint64_t w0, w1, w2, w3;
+        std::memcpy(&w0, p + i + 0, 8);
+        std::memcpy(&w1, p + i + 8, 8);
+        std::memcpy(&w2, p + i + 16, 8);
+        std::memcpy(&w3, p + i + 24, 8);
+        h0 = (h0 ^ w0) * kP0;
+        h1 = (h1 ^ w1) * kP1;
+        h2 = (h2 ^ w2) * kP2;
+        h3 = (h3 ^ w3) * kP3;
+    }
+    uint64_t h = (h0 ^ (h0 >> 29)) ^ ((h1 ^ (h1 >> 31)) * kP0) ^ ((h2 ^ (h2 >> 33)) * kP1) ^
+                 ((h3 ^ (h3 >> 27)) * kP2);
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * kP0;
+        h ^= h >> 29;
+    }
+    for (; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33;
+    return h;
+}
+
+uint32_t to_phys_addr(uint32_t addr) {
+    if (addr >= mem::VRAM_BASE && addr < mem::VRAM_BASE + mem::VRAM_SIZE) return addr - mem::VRAM_BASE + 0x18000000u;
+    if (addr >= mem::LINEAR_BASE && addr < mem::LINEAR_BASE + mem::LINEAR_SIZE) return addr - mem::LINEAR_BASE + 0x20000000u;
+    return addr;
+}
+
+struct TexCacheKey {
+    uint32_t addr, width, height, format;
+    bool operator==(const TexCacheKey &o) const {
+        return addr == o.addr && width == o.width && height == o.height && format == o.format;
+    }
+};
+
+struct TexCacheKeyHash {
+    size_t operator()(const TexCacheKey &k) const {
+        uint64_t a = (uint64_t(k.addr) << 32) ^ (uint64_t(k.width) << 16) ^ (uint64_t(k.height) << 4) ^ k.format;
+        a ^= a >> 33;
+        a *= 0xff51afd7ed558ccdull;
+        a ^= a >> 33;
+        return size_t(a);
+    }
+};
+
+struct TexCacheEntry {
+    uint32_t bytes = 0;
+    size_t decoded_bytes = 0;
+    uint64_t hash = 0;
+    uint64_t last_used = 0;
+    std::shared_ptr<const Rgba[]> pixels;
+};
+
+constexpr size_t kMaxTexCacheBytes = 32u * 1024u * 1024u;
+constexpr size_t kMaxTexCacheEntries = 512u;
+
+std::mutex g_tex_cache_lock;
+std::unordered_map<TexCacheKey, TexCacheEntry, TexCacheKeyHash> g_tex_cache;
+size_t g_tex_cache_bytes = 0;
+uint64_t g_tex_cache_clock = 0;
+std::atomic<uint64_t> g_invalidation_gen{0};
+
+// Command-list scoped decoded texture reuse (GPU command thread only: zero mutex locks on repeat binds).
+bool g_in_command_list = false;
+uint64_t g_seen_invalidation_gen = 0;
+std::unordered_map<TexCacheKey, std::shared_ptr<const Rgba[]>, TexCacheKeyHash> g_list_decoded;
+
+void evict_tex_cache_locked() {
+    while (g_tex_cache.size() > kMaxTexCacheEntries || g_tex_cache_bytes > kMaxTexCacheBytes) {
+        auto victim = g_tex_cache.begin();
+        for (auto it = g_tex_cache.begin(); it != g_tex_cache.end(); ++it) {
+            if (it->second.last_used < victim->second.last_used) victim = it;
+        }
+        if (victim == g_tex_cache.end()) break;
+        g_tex_cache_bytes -= victim->second.decoded_bytes;
+        g_tex_cache.erase(victim);
+    }
+}
+
+Rgba fetch_fallback(const Texture &t, int x, int y) {
+    const bool border_s = (t.wrap_s & 3u) == 1u;
+    const bool border_t = (t.wrap_t & 3u) == 1u;
     if ((border_s && (x < 0 || x >= int(t.width))) || (border_t && (y < 0 || y >= int(t.height)))) return t.border;
-    x = wrap(x, int(t.width), t.wrap_s);
-    y = wrap(y, int(t.height), t.wrap_t);
-    return texel(t, uint32_t(x), t.height - 1 - uint32_t(y));
+    const bool pow2_w = (t.width & (t.width - 1u)) == 0;
+    const bool pow2_h = (t.height & (t.height - 1u)) == 0;
+    x = wrap_coord_fast(x, int(t.width), t.wrap_s, pow2_w);
+    y = wrap_coord_fast(y, int(t.height), t.wrap_t, pow2_h);
+    return texel(t, uint32_t(x), t.height - 1u - uint32_t(y));
 }
 
 // YW2_DUMP_TEXTURES=<dir>: writes each distinct texture (address, size, format) once as PPM
@@ -153,13 +388,111 @@ Texture load_texture(int unit) {
     t.min_linear = (param >> 2) & 1;
     t.wrap_t = (param >> 8) & 7;
     t.wrap_s = (param >> 12) & 7;
+    t.pow2_w = (t.width & (t.width - 1u)) == 0;
+    t.pow2_h = (t.height & (t.height - 1u)) == 0;
+    t.border_s = (t.wrap_s & 3u) == 1u;
+    t.border_t = (t.wrap_t & 3u) == 1u;
     t.border = {uint8_t(r[0]), uint8_t(r[0] >> 8), uint8_t(r[0] >> 16), uint8_t(r[0] >> 24)};
     uint32_t bytes = t.width * t.height * BITS[t.format] / 8;
     if (!t.width || !t.height || !bytes || (t.width | t.height) & 7) return Texture{};
     t.addr = (r[4] & 0x0FFFFFFF) << 3, t.bytes = bytes;
     t.data = phys(t.addr, bytes);
-    dump_texture(t, (r[4] & 0x0FFFFFFF) << 3);
+    dump_texture(t, t.addr);
     return t;
+}
+
+void tex_cache_begin_list() {
+    g_in_command_list = true;
+    g_list_decoded.clear();
+    g_seen_invalidation_gen = g_invalidation_gen.load(std::memory_order_acquire);
+}
+
+void tex_cache_end_list() {
+    g_in_command_list = false;
+    g_list_decoded.clear();
+}
+
+void invalidate_texture_cache(uint32_t addr, uint32_t size) {
+    if (!size) return;
+    const uint32_t phys_addr = to_phys_addr(addr);
+    const uint64_t end = uint64_t(phys_addr) + uint64_t(size);
+    std::lock_guard lk(g_tex_cache_lock);
+    bool any_erased = false;
+    for (auto it = g_tex_cache.begin(); it != g_tex_cache.end();) {
+        const uint64_t e_start = it->first.addr;
+        const uint64_t e_end = e_start + it->second.bytes;
+        if (e_start < end && phys_addr < e_end) {
+            g_tex_cache_bytes -= it->second.decoded_bytes;
+            it = g_tex_cache.erase(it);
+            any_erased = true;
+        } else {
+            ++it;
+        }
+    }
+    if (any_erased) g_invalidation_gen.fetch_add(1, std::memory_order_release);
+}
+
+void clear_texture_cache() {
+    std::lock_guard lk(g_tex_cache_lock);
+    g_tex_cache.clear();
+    g_tex_cache_bytes = 0;
+    g_invalidation_gen.fetch_add(1, std::memory_order_release);
+    g_list_decoded.clear();
+}
+
+void ensure_decoded_texture(Texture &t) {
+    if (!t.data || !t.width || !t.height || !t.bytes) return;
+    t.pow2_w = (t.width & (t.width - 1u)) == 0;
+    t.pow2_h = (t.height & (t.height - 1u)) == 0;
+    t.border_s = (t.wrap_s & 3u) == 1u;
+    t.border_t = (t.wrap_t & 3u) == 1u;
+
+    const TexCacheKey key{t.addr, t.width, t.height, t.format};
+    if (g_in_command_list) {
+        const uint64_t gen = g_invalidation_gen.load(std::memory_order_acquire);
+        if (g_seen_invalidation_gen != gen) {
+            g_list_decoded.clear();
+            g_seen_invalidation_gen = gen;
+        } else if (auto hit = g_list_decoded.find(key); hit != g_list_decoded.end()) {
+            t.decoded_owner = hit->second;
+            t.decoded = t.decoded_owner.get();
+            return;
+        }
+    }
+
+    const uint64_t h = hash_tex_bytes(t.data, t.bytes);
+    {
+        std::lock_guard lk(g_tex_cache_lock);
+        auto it = g_tex_cache.find(key);
+        if (it != g_tex_cache.end() && it->second.hash == h) {
+            it->second.last_used = ++g_tex_cache_clock;
+            t.decoded_owner = it->second.pixels;
+            t.decoded = t.decoded_owner.get();
+            if (g_in_command_list) g_list_decoded.emplace(key, t.decoded_owner);
+            return;
+        }
+    }
+
+    const size_t pixel_count = size_t(t.width) * size_t(t.height);
+    std::shared_ptr<Rgba[]> buf(new Rgba[pixel_count]);
+    decode_to_rgba_flipped(t, buf.get());
+    std::shared_ptr<const Rgba[]> cbuf = std::move(buf);
+
+    {
+        std::lock_guard lk(g_tex_cache_lock);
+        TexCacheEntry &e = g_tex_cache[key];
+        g_tex_cache_bytes -= e.decoded_bytes;
+        e.bytes = t.bytes;
+        e.decoded_bytes = pixel_count * sizeof(Rgba);
+        e.hash = h;
+        e.last_used = ++g_tex_cache_clock;
+        e.pixels = cbuf;
+        g_tex_cache_bytes += e.decoded_bytes;
+        evict_tex_cache_locked();
+    }
+    if (g_in_command_list) g_list_decoded[key] = cbuf;
+    t.decoded_owner = std::move(cbuf);
+    t.decoded = t.decoded_owner.get();
 }
 
 void decode_texture(const Texture &t, uint8_t *rgba) {
@@ -173,23 +506,29 @@ void decode_texture(const Texture &t, uint8_t *rgba) {
 
 Rgba sample_texture(const Texture &t, float u, float v) {
     if (!t.data) return {0, 0, 0, 0};
+    if (t.decoded) return sample_texture_cached(t, u, v);
     float s = u * float(t.width), tt = v * float(t.height);
     if (!std::isfinite(s) || !std::isfinite(tt)) return {0, 0, 0, 0};
     s = std::clamp(s, -1e6f, 1e6f), tt = std::clamp(tt, -1e6f, 1e6f);
-    if (!t.mag_linear) return fetch(t, int(std::floor(s)), int(std::floor(tt)));
+    if (!t.mag_linear) return fetch_fallback(t, int(std::floor(s)), int(std::floor(tt)));
 
     s -= 0.5f, tt -= 0.5f;
     float fs = std::floor(s), ft = std::floor(tt);
-    int x = int(fs), y = int(ft);
-    // 4-bit filter weights, like the hardware
-    int wx = int((s - fs) * 16.0f), wy = int((tt - ft) * 16.0f);
-    Rgba c00 = fetch(t, x, y), c10 = fetch(t, x + 1, y), c01 = fetch(t, x, y + 1), c11 = fetch(t, x + 1, y + 1);
-    auto mix = [&](uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
-        int top = a * (16 - wx) + b * wx, bottom = c * (16 - wx) + d * wx;
-        return uint8_t((top * (16 - wy) + bottom * wy + 128) >> 8);
-    };
-    return {mix(c00.r, c10.r, c01.r, c11.r), mix(c00.g, c10.g, c01.g, c11.g), mix(c00.b, c10.b, c01.b, c11.b),
-            mix(c00.a, c10.a, c01.a, c11.a)};
+    const int x = int(fs), y = int(ft);
+    const int wx = int((s - fs) * 16.0f), wy = int((tt - ft) * 16.0f);
+    Rgba c00 = fetch_fallback(t, x, y);
+    Rgba c10 = fetch_fallback(t, x + 1, y);
+    Rgba c01 = fetch_fallback(t, x, y + 1);
+    Rgba c11 = fetch_fallback(t, x + 1, y + 1);
+    if ((wx | wy) == 0) return c00;
+    const int w00 = (16 - wx) * (16 - wy);
+    const int w10 = wx * (16 - wy);
+    const int w01 = (16 - wx) * wy;
+    const int w11 = wx * wy;
+    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
+            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
+            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
+            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
 }
 
 } // namespace pica

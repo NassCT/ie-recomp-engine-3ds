@@ -149,9 +149,12 @@ struct ShaderSetup {
     Vec4 f[96];
     uint8_t i[4][4]; // loop count, initial aL, increment, unused
     uint16_t b;
+    uint32_t code_version = 1; // incremented on VS_CODE_DATA / VS_SWIZZLE_DATA writes
 };
 extern ShaderSetup vs;
 
+// pre-decodes `s` on the GPU command thread before parallel run_shader calls
+void prepare_shader(const ShaderSetup &s);
 // runs the vertex shader from `entry` on input registers v0-v15, writing o0-o15
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]);
 
@@ -161,12 +164,104 @@ struct Texture {
     uint32_t addr = 0, bytes = 0;  // GPU physical address and size of the texel data
     uint32_t width = 0, height = 0, format = 0, wrap_s = 0, wrap_t = 0;
     bool mag_linear = false, min_linear = false;
+    bool pow2_w = false, pow2_h = false;
+    bool border_s = false, border_t = false;
     Rgba border{};
+    // cached linear RGBA8 buffer in fetch order (row 0 = v = 0, i.e. bottom row), owned for queued draws
+    std::shared_ptr<const Rgba[]> decoded_owner;
+    const Rgba *decoded = nullptr;
 };
 // latches texture unit 0-2 from the registers
 Texture load_texture(int unit);
+// populates `t.decoded` from the software decoded-texture cache (hashes and decodes on miss/change)
+void ensure_decoded_texture(Texture &t);
+// scopes per-command-list texture hash reuse (cleared between lists and on guest writes)
+void tex_cache_begin_list();
+void tex_cache_end_list();
 // samples at normalized coordinates (v = 0 is the bottom row, as on the PICA)
 Rgba sample_texture(const Texture &t, float u, float v);
+
+inline int wrap_coord_fast(int c, int size, uint32_t mode, bool pow2) {
+    switch (mode & 7u) {
+    case 2:
+    case 6:
+    case 7:
+        if (pow2) return c & (size - 1);
+        return ((c % size) + size) % size;
+    case 3: {
+        const int period = size << 1;
+        const int p = pow2 ? (c & (period - 1)) : (((c % period) + period) % period);
+        return p < size ? p : period - 1 - p;
+    }
+    default: return c < 0 ? 0 : (c >= size ? size - 1 : c);
+    }
+}
+
+// Exact floor for finite x already clamped to [-1e6f, 1e6f] (within exact 24-bit integer float range).
+inline int floor_clamped_i(float x) {
+    const int i = int(x);
+    return i - int(x < float(i));
+}
+
+// Inline bit-exact fast path of sample_texture when t.decoded != nullptr (used in raster.cpp inner loops).
+inline Rgba sample_texture_cached(const Texture &t, float u, float v) {
+    const Rgba *dec = t.decoded;
+    if (!dec) return sample_texture(t, u, v);
+    float s = u * float(t.width), tt = v * float(t.height);
+    if (!((s == s) && (s - s == 0.0f) && (tt == tt) && (tt - tt == 0.0f))) return {0, 0, 0, 0};
+    if (s < -1e6f) s = -1e6f;
+    else if (s > 1e6f) s = 1e6f;
+    if (tt < -1e6f) tt = -1e6f;
+    else if (tt > 1e6f) tt = 1e6f;
+
+    const int w = int(t.width), h = int(t.height);
+    if (!t.mag_linear) {
+        const int x = floor_clamped_i(s), y = floor_clamped_i(tt);
+        if (uint32_t(x) < t.width && uint32_t(y) < t.height) return dec[size_t(y) * t.width + size_t(x)];
+        if ((t.border_s && (x < 0 || x >= w)) || (t.border_t && (y < 0 || y >= h))) return t.border;
+        const int wx = wrap_coord_fast(x, w, t.wrap_s, t.pow2_w);
+        const int wy = wrap_coord_fast(y, h, t.wrap_t, t.pow2_h);
+        return dec[size_t(wy) * t.width + size_t(wx)];
+    }
+
+    s -= 0.5f, tt -= 0.5f;
+    const int x = floor_clamped_i(s), y = floor_clamped_i(tt);
+    const int wx = int((s - float(x)) * 16.0f), wy = int((tt - float(y)) * 16.0f);
+
+    Rgba c00, c10, c01, c11;
+    if (x >= 0 && x + 1 < w && y >= 0 && y + 1 < h) {
+        const Rgba *r0 = dec + size_t(y) * t.width + size_t(x);
+        const Rgba *r1 = r0 + t.width;
+        c00 = r0[0];
+        c10 = r0[1];
+        c01 = r1[0];
+        c11 = r1[1];
+    } else {
+        const bool bx0 = t.border_s && (x < 0 || x >= w);
+        const bool bx1 = t.border_s && (x + 1 < 0 || x + 1 >= w);
+        const bool by0 = t.border_t && (y < 0 || y >= h);
+        const bool by1 = t.border_t && (y + 1 < 0 || y + 1 >= h);
+        const int x0 = bx0 ? 0 : wrap_coord_fast(x, w, t.wrap_s, t.pow2_w);
+        const int x1 = bx1 ? 0 : wrap_coord_fast(x + 1, w, t.wrap_s, t.pow2_w);
+        const int y0 = by0 ? 0 : wrap_coord_fast(y, h, t.wrap_t, t.pow2_h);
+        const int y1 = by1 ? 0 : wrap_coord_fast(y + 1, h, t.wrap_t, t.pow2_h);
+        const Rgba *r0 = dec + size_t(y0) * t.width;
+        const Rgba *r1 = dec + size_t(y1) * t.width;
+        c00 = (bx0 || by0) ? t.border : r0[x0];
+        c10 = (bx1 || by0) ? t.border : r0[x1];
+        c01 = (bx0 || by1) ? t.border : r1[x0];
+        c11 = (bx1 || by1) ? t.border : r1[x1];
+    }
+    if ((wx | wy) == 0) return c00;
+    const int w00 = (16 - wx) * (16 - wy);
+    const int w10 = wx * (16 - wy);
+    const int w01 = (16 - wx) * wy;
+    const int w11 = wx * wy;
+    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
+            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
+            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
+            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
+}
 // decodes the whole texture to RGBA bytes, rows in memory order (row 0 is v = 1)
 void decode_texture(const Texture &t, uint8_t *rgba);
 

@@ -132,6 +132,12 @@ class LogHygieneTest(unittest.TestCase):
         sdl_src = (RUNTIME_SRC / "frontend" / "sdl.cpp").read_text(encoding="utf-8")
         self.assertNotIn("SDL assertion:", sdl_src)
         self.assertIn("log_cfg::diagnostic || log_cfg::gpu", sdl_src)
+        self.assertIn("audio: output unavailable; continuing silently", sdl_src)
+        self.assertIn("created_gpu", sdl_src)
+        gpu_src = (RUNTIME_SRC / "video" / "gpu" / "gpu.cpp").read_text(encoding="utf-8")
+        self.assertIn("try_make_texture", gpu_src)
+        self.assertIn("cleanup_init_resources", gpu_src)
+        self.assertIn("texture allocation unavailable; falling back to software renderer", gpu_src)
 
     def test_frd_log_call_is_gated_behind_log_ipc(self):
         frd_src = strip_c_comments((RUNTIME_SRC / "hle" / "frd.cpp").read_text(encoding="utf-8"))

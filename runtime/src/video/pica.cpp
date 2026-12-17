@@ -159,20 +159,36 @@ struct VertexLoader {
 
 // vertex shader outputs -> semantics, per the output map registers
 struct OutputMap {
-    int8_t semantic[16][4];
-    uint32_t mask;
+    struct Entry {
+        uint8_t reg, comp, sem;
+    };
+    Entry entries[64];
+    int count = 0;
+    uint32_t mask = 0;
+    uint32_t entry = 0;
+    uint32_t inputs = 0;
+    uint8_t input_dst[16] = {};
+    bool identity_inputs = true;
 
     OutputMap() {
-        std::memset(semantic, -1, sizeof semantic);
+        entry = regs[VS_ENTRY] & 0xFFFF;
+        inputs = (regs[VS_INPUT_CONFIG] & 0xF) + 1;
+        uint64_t input_map = regs[VS_INPUT_MAP_LO] | (uint64_t(regs[VS_INPUT_MAP_HI]) << 32);
+        for (uint32_t i = 0; i < inputs; i++) {
+            input_dst[i] = uint8_t((input_map >> (4 * i)) & 0xF);
+            if (input_dst[i] != i) identity_inputs = false;
+        }
+        const uint32_t loader_attrs = std::min(((regs[ATTR_FORMAT_HI] >> 28) & 0xFu) + 1u, 12u);
+        if (loader_attrs > inputs) identity_inputs = false;
         mask = regs[VS_OUTPUT_MASK] & 0xFFFF;
-        uint32_t count = regs[VS_OUTPUT_COUNT] & 7, reg = 0;
-        for (uint32_t k = 0; k < count; k++) {
+        uint32_t out_count = regs[VS_OUTPUT_COUNT] & 7, reg = 0;
+        for (uint32_t k = 0; k < out_count; k++) {
             while (reg < 16 && !((mask >> reg) & 1)) reg++;
             if (reg >= 16) break;
             uint32_t m = regs[VS_OUTPUT_MAP + k];
             for (int c = 0; c < 4; c++) {
                 uint32_t sem = (m >> (8 * c)) & 0x1F;
-                semantic[reg][c] = sem < SEMANTIC_COUNT ? int8_t(sem) : -1;
+                if (sem < SEMANTIC_COUNT) entries[count++] = {uint8_t(reg), uint8_t(c), uint8_t(sem)};
             }
             reg++;
         }
@@ -180,16 +196,20 @@ struct OutputMap {
 };
 
 Vertex shade(const Vec4 attrs[16], const OutputMap &map) {
-    Vec4 in[16] = {}, out[16] = {};
-    uint32_t inputs = (regs[VS_INPUT_CONFIG] & 0xF) + 1;
-    uint64_t input_map = regs[VS_INPUT_MAP_LO] | (uint64_t(regs[VS_INPUT_MAP_HI]) << 32);
-    for (uint32_t i = 0; i < inputs; i++) in[(input_map >> (4 * i)) & 0xF] = attrs[i];
-    run_shader(vs, regs[VS_ENTRY] & 0xFFFF, in, out);
+    Vec4 out[16] = {};
+    if (map.identity_inputs) {
+        run_shader(vs, map.entry, attrs, out);
+    } else {
+        Vec4 in[16] = {};
+        for (uint32_t i = 0; i < map.inputs; i++) in[map.input_dst[i]] = attrs[i];
+        run_shader(vs, map.entry, in, out);
+    }
 
     Vertex v{};
-    for (int r = 0; r < 16; r++)
-        for (int c = 0; c < 4; c++)
-            if (map.semantic[r][c] >= 0) v.a[map.semantic[r][c]] = out[r][c];
+    for (int i = 0; i < map.count; i++) {
+        const auto &e = map.entries[i];
+        v.a[e.sem] = out[e.reg][e.comp];
+    }
     // colors are clamped to [0, 1] by magnitude
     for (int c = 0; c < 4; c++) v.a[COLOR + c] = std::fmin(std::fabs(v.a[COLOR + c]), 1.0f);
     return v;
@@ -424,6 +444,7 @@ void draw(bool indexed) {
     }
     VertexLoader loader;
     OutputMap map;
+    prepare_shader(vs);
     uint32_t n = regs[VERTEX_COUNT];
     const uint8_t *indices = nullptr;
     bool wide = regs[INDEX_BUFFER] >> 31;
@@ -442,7 +463,7 @@ void draw(bool indexed) {
     auto index_at = [&](uint32_t i) {
         return indexed ? (wide ? load16(indices + 2 * i) : indices[i]) : regs[VERTEX_OFFSET] + i;
     };
-    if (n >= 512) {
+    if (n >= 128) {
         // big draws: shade each distinct vertex once, spread across the CPU's cores, then
         // assemble in order
         static std::vector<int32_t> slot;   // vertex index -> position in `unique`, or -1
@@ -459,7 +480,7 @@ void draw(bool indexed) {
         }
         shaded.resize(unique.size());
         workers().run_slices(unique.size(), 64, [&](size_t begin, size_t end) {
-            Vec4 attrs[16];
+            Vec4 attrs[16] = {};
             for (size_t k = begin; k < end; k++) {
                 loader.read(unique[k], attrs);
                 shaded[k] = shade(attrs, map);
@@ -469,27 +490,36 @@ void draw(bool indexed) {
         if (!shaded.empty()) w = shaded.back().a[POS + 3];
         for (uint32_t index : unique) slot[index] = -1;
     } else {
-        // indexed draws reuse shaded vertices
-        struct CacheEntry {
-            uint32_t index = ~0u;
-            Vertex v;
-        };
-        static CacheEntry cache[256];
-        for (auto &e : cache) e.index = ~0u;
-        Vec4 attrs[16];
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t index = index_at(i);
-            if (indexed) {
+        Vec4 attrs[16] = {};
+        if (indexed) {
+            // indexed draws reuse shaded vertices; generation tag avoids clearing 256 entries per draw
+            struct CacheEntry {
+                uint32_t gen = 0;
+                uint32_t index = 0;
+                Vertex v;
+            };
+            static CacheEntry cache[256];
+            static uint32_t cache_gen = 0;
+            if (++cache_gen == 0) {
+                for (auto &e : cache) e.gen = 0;
+                cache_gen = 1;
+            }
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t index = wide ? load16(indices + 2 * i) : indices[i];
                 CacheEntry &e = cache[index & 255];
-                if (e.index != index) {
+                if (e.gen != cache_gen || e.index != index) {
                     loader.read(index, attrs);
                     e.v = shade(attrs, map);
                     e.index = index;
+                    e.gen = cache_gen;
                 }
                 assembler.push(e.v);
                 w = e.v.a[POS + 3];
-            } else {
-                loader.read(index, attrs);
+            }
+        } else {
+            const uint32_t base_v = regs[VERTEX_OFFSET];
+            for (uint32_t i = 0; i < n; i++) {
+                loader.read(base_v + i, attrs);
                 Vertex v = shade(attrs, map);
                 assembler.push(v);
                 w = v.a[POS + 3];
@@ -551,6 +581,7 @@ void write_fixed_attr(uint32_t value) {
     if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
         begin_draw();
+        prepare_shader(vs);
         assembler.push(shade(immediate, OutputMap()));
         end_draw();
     }
@@ -592,7 +623,10 @@ int write(uint32_t id, uint32_t value, uint32_t mask) {
             write_float_uniform(value);
         } else if (id >= VS_CODE_DATA && id < VS_CODE_DATA + 8) {
             uint32_t &at = regs[VS_CODE_INDEX];
-            vs.code[at & 4095] = value;
+            if (vs.code[at & 4095] != value) {
+                vs.code[at & 4095] = value;
+                if (++vs.code_version == 0) vs.code_version = 1;
+            }
             at = (at & ~0xFFFu) | ((at + 1) & 0xFFF);
         } else if (id >= LIGHTING_LUT_DATA && id < LIGHTING_LUT_DATA + 8) {
             // index in bits 0-7 and table in bits 8-12 of the index register, auto-incrementing
@@ -606,7 +640,10 @@ int write(uint32_t id, uint32_t value, uint32_t mask) {
             at = (at & ~0x7Fu) | ((at + 1) & 0x7F);
         } else if (id >= VS_SWIZZLE_DATA && id < VS_SWIZZLE_DATA + 8) {
             uint32_t &at = regs[VS_SWIZZLE_INDEX];
-            vs.swizzle[at & 127] = value;
+            if (vs.swizzle[at & 127] != value) {
+                vs.swizzle[at & 127] = value;
+                if (++vs.code_version == 0) vs.code_version = 1;
+            }
             at = (at & ~0x7Fu) | ((at + 1) & 0x7F);
         }
     }
@@ -838,9 +875,11 @@ FrameTiming take_frame_timing() {
 void run_command_list(uint32_t addr, uint32_t size) {
     auto t0 = std::chrono::steady_clock::now();
     if (gpu::active()) gpu::begin_list();
+    else tex_cache_begin_list();
     process_command_list(addr, size);
     auto t1 = std::chrono::steady_clock::now();
     flush_draws(); // the GPU is done with this list once everything in it is drawn
+    if (!gpu::active()) tex_cache_end_list();
     auto t2 = std::chrono::steady_clock::now();
     int64_t commands = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
     int64_t raster = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();

@@ -35,6 +35,44 @@ void convert_transfer(const uint8_t *src, uint32_t in_w, uint32_t in_h, uint8_t 
     uint32_t hs = scale ? 1 : 0, vs = scale == 2 ? 1 : 0;
     uint32_t w = out_w >> hs, h = out_h >> vs;
     uint32_t ibpp = fb_bpp(in_fmt), obpp = fb_bpp(out_fmt);
+
+    // Fast path for the common unscaled tiled-to-linear LCD display transfer (RGBA8/RGB8 -> RGB8/RGBA8).
+    if (!scale && !input_linear && !tiled_both && w <= in_w && h <= in_h &&
+        (in_fmt == FB_RGBA8 || in_fmt == FB_RGB8) && (out_fmt == FB_RGB8 || out_fmt == FB_RGBA8)) {
+        static constexpr uint32_t kMx[8] = {0, 1, 4, 5, 16, 17, 20, 21};
+        static constexpr uint32_t kMy[8] = {0, 2, 8, 10, 32, 34, 40, 42};
+        for (uint32_t y = 0; y < h; y++) {
+            const uint32_t oy = flip ? h - 1u - y : y;
+            const uint32_t row_base = (y & ~7u) * in_w + kMy[y & 7u];
+            uint8_t *row_dst = dst + size_t(oy) * w * obpp;
+            if (in_fmt == FB_RGBA8 && out_fmt == FB_RGB8) {
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint8_t *sp = src + (row_base + ((x & ~7u) << 3) + kMx[x & 7u]) * 4u;
+                    uint8_t *dp = row_dst + x * 3u;
+                    dp[0] = sp[1], dp[1] = sp[2], dp[2] = sp[3];
+                }
+            } else if (in_fmt == FB_RGB8 && out_fmt == FB_RGB8) {
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint8_t *sp = src + (row_base + ((x & ~7u) << 3) + kMx[x & 7u]) * 3u;
+                    uint8_t *dp = row_dst + x * 3u;
+                    dp[0] = sp[0], dp[1] = sp[1], dp[2] = sp[2];
+                }
+            } else if (in_fmt == FB_RGBA8 && out_fmt == FB_RGBA8) {
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint8_t *sp = src + (row_base + ((x & ~7u) << 3) + kMx[x & 7u]) * 4u;
+                    std::memcpy(row_dst + x * 4u, sp, 4);
+                }
+            } else { // FB_RGB8 -> FB_RGBA8
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint8_t *sp = src + (row_base + ((x & ~7u) << 3) + kMx[x & 7u]) * 3u;
+                    uint8_t *dp = row_dst + x * 4u;
+                    dp[0] = 255, dp[1] = sp[0], dp[2] = sp[1], dp[3] = sp[2];
+                }
+            }
+        }
+        return;
+    }
+
     auto src_offset = [&](uint32_t x, uint32_t y) {
         x = std::min(x, in_w - 1), y = std::min(y, in_h - 1);
         return (input_linear && !tiled_both ? x + y * in_w : tiled_index(x, y, in_w)) * ibpp;
@@ -94,6 +132,7 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     wide_display_transfer(in, out, in_w, in_h, out_w, out_h, flags);
     convert_transfer(src, in_w, in_h, dst, out_w, out_h, flags);
     gpu::invalidate(out, uint32_t(dst_bytes));
+    invalidate_texture_cache(out, uint32_t(dst_bytes));
     const int64_t xfer_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     time_transfer += xfer_ns;
     if (scr == ScreenKind::Top && !right_eye) {
@@ -121,6 +160,7 @@ void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, ui
         return;
     }
     gpu::invalidate(out, uint32_t(out_span));
+    invalidate_texture_cache(out, uint32_t(out_span));
     uint32_t ipos = 0, opos = 0;
     while (size) {
         uint32_t n = std::min({in_width - ipos, out_width - opos, size});
