@@ -1,4 +1,5 @@
 #include "frontend/discord.h"
+#include "frontend/games.h"
 #include "frontend/handoff.h"
 #include "frontend/ie_config.h"
 
@@ -203,10 +204,18 @@ static void test_language_mapping() {
     CHECK(ie_language_to_ctr("auto", "en") == 1);
     CHECK(ie_language_to_ctr("auto", "fr") == 2);
     CHECK(ie_language_to_ctr("auto", "it") == 4);
+    CHECK(ie_language_to_ctr("auto", "es") == 5);
     CHECK(ie_language_to_ctr("auto", "ja") == 1);
     CHECK(ie_language_to_ctr("de", "fr") == 3);
     CHECK(ie_language_to_ctr("es", "en") == 5);
     CHECK(ie_language_to_ctr("fr", "en") == 2);
+
+    IniFile es_ini;
+    es_ini.parse("[ui]\nlanguage = es\n");
+    IeConfigValues es_v = load_ie_values(es_ini, 16.0f / 9.0f, 60.0f);
+    CHECK(es_v.ui_language == "es");
+    CHECK(es_v.game_language == "auto");
+    CHECK(es_v.ctr_language == 5);
 }
 
 static void test_preserves_comments_and_unknown_keys() {
@@ -284,14 +293,24 @@ static void test_preserves_comments_and_unknown_keys() {
 static void test_resolve_config_path() {
     auto p1 = resolve_ie3_config_path(0x00040000000F7F00ULL, "/tmp/custom.ini", "/data", false);
     CHECK(p1 == std::filesystem::path("/tmp/custom.ini"));
-    auto p2 = resolve_ie3_config_path(0x00040000000F7F00ULL, {}, "/data", true);
-    CHECK(p2 == std::filesystem::path("/data/ie3ogre.ini"));
-    auto p3 = resolve_ie3_config_path(0x00040000000F7B00ULL, {}, "/data", true);
-    CHECK(p3 == std::filesystem::path("/data/ie3bomb.ini"));
-    auto p4 = resolve_ie3_config_path(0x00040000000F7D00ULL, {}, "/data", true);
-    CHECK(p4 == std::filesystem::path("/data/ie3spark.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F7F00ULL, {}, "/data", true) == std::filesystem::path("/data/ie3ogre.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F8000ULL, {}, "/data", true) == std::filesystem::path("/data/ie3ogre-esit.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F7B00ULL, {}, "/data", true) == std::filesystem::path("/data/ie3bomb.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F7C00ULL, {}, "/data", true) == std::filesystem::path("/data/ie3bomb-esit.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F7D00ULL, {}, "/data", true) == std::filesystem::path("/data/ie3spark.ini"));
+    CHECK(resolve_ie3_config_path(0x00040000000F7E00ULL, {}, "/data", true) == std::filesystem::path("/data/ie3spark-esit.ini"));
     auto p5 = resolve_ie3_config_path(0x00040000000F7F00ULL, {}, "/data", false);
     CHECK(p5.empty());
+
+    // All 6 European IE3 cartridges are recognized in KNOWN_DUMPS with Region::EUR and binary "ie3_eur".
+    for (uint64_t id : {0x00040000000F7B00ULL, 0x00040000000F7C00ULL, 0x00040000000F7D00ULL,
+                        0x00040000000F7E00ULL, 0x00040000000F7F00ULL, 0x00040000000F8000ULL}) {
+        const KnownDump *d = find_dump(id);
+        CHECK(d != nullptr);
+        CHECK(d->region == Region::EUR);
+        CHECK(std::string(d->binary) == "ie3_eur");
+        CHECK(ie_stem(id) != nullptr);
+    }
 }
 
 static void test_atomic_save_and_control_propagation() {
@@ -301,15 +320,24 @@ static void test_atomic_save_and_control_propagation() {
     std::filesystem::create_directories(tmp_dir, ec);
 
     auto ogre = tmp_dir / "ie3ogre.ini";
+    auto ogre_esit = tmp_dir / "ie3ogre-esit.ini";
     auto bomb = tmp_dir / "ie3bomb.ini";
+    auto bomb_esit = tmp_dir / "ie3bomb-esit.ini";
     auto spark = tmp_dir / "ie3spark.ini";
+    auto spark_esit = tmp_dir / "ie3spark-esit.ini";
 
-    IniFile ini_ogre, ini_bomb;
+    IniFile ini_ogre, ini_bomb, ini_ogre_esit, ini_spark_esit;
     ini_ogre.parse(default_ie3_ini("Inazuma Eleven 3 - Team Ogre Attacks!"));
     ini_bomb.parse(default_ie3_ini("Inazuma Eleven 3 - Bomb Blast"));
+    ini_ogre_esit.parse(default_ie3_ini("Inazuma Eleven 3 - Team Ogre Attacks!"));
+    ini_spark_esit.parse(default_ie3_ini("Inazuma Eleven 3 - Lightning Bolt"));
     ini_bomb.set("video", "volume_keep", "custom");
+    ini_ogre_esit.set("ui", "language", "es");
+    ini_spark_esit.set("ui", "language", "it");
     CHECK(ini_ogre.save(ogre));
     CHECK(ini_bomb.save(bomb));
+    CHECK(ini_ogre_esit.save(ogre_esit));
+    CHECK(ini_spark_esit.save(spark_esit));
     CHECK(!std::filesystem::exists(ogre.string() + ".tmp"));
 
     IeConfigValues v = load_ie_values(ini_ogre, 16.0f / 9.0f, 60.0f);
@@ -322,17 +350,28 @@ static void test_atomic_save_and_control_propagation() {
     CHECK(!std::filesystem::exists(ogre.string() + ".tmp"));
     propagate_ie3_controls(ogre, v);
 
-    // Existing sibling ie3bomb.ini receives updated controls & button_icons without losing its own settings;
-    // missing sibling ie3spark.ini is NOT created.
+    // Existing siblings (both En/Fr/De and En/Es/It) receive updated controls & button_icons without
+    // losing their own settings; absent siblings (ie3spark.ini, ie3bomb-esit.ini) are NOT created.
     CHECK(!std::filesystem::exists(spark));
+    CHECK(!std::filesystem::exists(bomb_esit));
     CHECK(!std::filesystem::exists(bomb.string() + ".tmp"));
-    IniFile bomb_after;
+    IniFile bomb_after, ogre_esit_after, spark_esit_after;
     CHECK(bomb_after.load(bomb));
     CHECK(bomb_after.get("keyboard", "A") == "K");
     CHECK(bomb_after.get("gamepad", "A") == "south");
     CHECK(bomb_after.get_bool("keyboard", "by_position", true) == false);
     CHECK(bomb_after.get("ui", "button_icons") == "nintendo");
     CHECK(bomb_after.get("video", "volume_keep") == "custom");
+
+    CHECK(ogre_esit_after.load(ogre_esit));
+    CHECK(ogre_esit_after.get("keyboard", "A") == "K");
+    CHECK(ogre_esit_after.get("gamepad", "A") == "south");
+    CHECK(ogre_esit_after.get("ui", "language") == "es");
+
+    CHECK(spark_esit_after.load(spark_esit));
+    CHECK(spark_esit_after.get("keyboard", "A") == "K");
+    CHECK(spark_esit_after.get("gamepad", "A") == "south");
+    CHECK(spark_esit_after.get("ui", "language") == "it");
 
     std::filesystem::remove_all(tmp_dir, ec);
 }

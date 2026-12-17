@@ -58,8 +58,11 @@ def read_ie3_versions(repo_root: Path) -> list[tuple[str, str]]:
     data = json.loads(dumps_path.read_text(encoding="utf-8"))
     stems = {
         "AXGP": "ie3ogre",
+        "AXGZ": "ie3ogre-esit",
         "AXBP": "ie3bomb",
+        "AXBZ": "ie3bomb-esit",
         "AXSP": "ie3spark",
+        "AXSZ": "ie3spark-esit",
     }
     versions: list[tuple[str, str]] = []
     for entry in data.get("dumps", []):

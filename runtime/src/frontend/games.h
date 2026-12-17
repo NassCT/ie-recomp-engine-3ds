@@ -36,12 +36,14 @@ struct KnownDump {
 };
 
 inline constexpr KnownDump KNOWN_DUMPS[] = {
-    // Inazuma Eleven 3: the English, French and German cartridges (CTR-P-AXBP, AXSP, AXGP). Each
-    // version also has an English, Spanish and Italian cartridge (CTR-P-AXBZ, AXSZ, AXGZ) whose
-    // program ids are still to be read from a dump. The three versions share one executable.
+    // Inazuma Eleven 3 (Europe): English/French/German cartridges (CTR-P-AXBP, AXSP, AXGP) and
+    // English/Spanish/Italian cartridges (CTR-P-AXBZ, AXSZ, AXGZ).
     {0x00040000000F7B00, "ie3", "Bomb Blast", "ie3_eur", Region::EUR},
+    {0x00040000000F7C00, "ie3", "Bomb Blast", "ie3_eur", Region::EUR},
     {0x00040000000F7D00, "ie3", "Lightning Bolt", "ie3_eur", Region::EUR},
+    {0x00040000000F7E00, "ie3", "Lightning Bolt", "ie3_eur", Region::EUR},
     {0x00040000000F7F00, "ie3", "Team Ogre Attacks!", "ie3_eur", Region::EUR},
+    {0x00040000000F8000, "ie3", "Team Ogre Attacks!", "ie3_eur", Region::EUR},
 };
 
 inline const char *region_name(Region r) {
@@ -79,13 +81,17 @@ inline const GameInfo *find_game(const char *id) {
     return nullptr;
 }
 
-// File stem used by the IE Recomp launcher (ie3ogre.ini, ie3bomb.ini, ie3spark.ini, saves/<stem>/).
+// File stem used by the IE Recomp launcher (ie3ogre.ini, ie3ogre-esit.ini, ie3bomb.ini,
+// ie3bomb-esit.ini, ie3spark.ini, ie3spark-esit.ini, saves/<stem>/).
 // Returns nullptr for non-IE3 dumps.
 inline const char *ie_stem(uint64_t program_id) {
     switch (program_id) {
     case 0x00040000000F7F00ull: return "ie3ogre";
+    case 0x00040000000F8000ull: return "ie3ogre-esit";
     case 0x00040000000F7B00ull: return "ie3bomb";
+    case 0x00040000000F7C00ull: return "ie3bomb-esit";
     case 0x00040000000F7D00ull: return "ie3spark";
+    case 0x00040000000F7E00ull: return "ie3spark-esit";
     default: return nullptr;
     }
 }

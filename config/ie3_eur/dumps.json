@@ -2,10 +2,10 @@
   "comment": "Cartridges of Inazuma Eleven 3 (Europe) recognized by the ie3_eur executable (runtime/src/frontend/games.h). program_id: the title id in the NCSD/NCCH header; product: the product code. sha1: of the trimmed, decrypted .3ds, when one was checked.",
   "dumps": [
     {"version": "Team Ogre Attacks!", "program_id": "00040000000F7F00", "product": "CTR-P-AXGP", "languages": ["en", "fr", "de"], "sha1": "1622f3d8143b5e719089c641b67c441a3bca6492", "status": "boots to the first scene"},
-    {"version": "Bomb Blast", "program_id": "00040000000F7B00", "product": "CTR-P-AXBP", "languages": ["en", "fr", "de"], "status": "untested"},
-    {"version": "Lightning Bolt", "program_id": "00040000000F7D00", "product": "CTR-P-AXSP", "languages": ["en", "fr", "de"], "status": "untested"},
-    {"version": "Team Ogre Attacks!", "program_id": null, "product": "CTR-P-AXGZ", "languages": ["en", "es", "it"], "status": "program id unknown"},
-    {"version": "Bomb Blast", "program_id": null, "product": "CTR-P-AXBZ", "languages": ["en", "es", "it"], "status": "program id unknown"},
-    {"version": "Lightning Bolt", "program_id": null, "product": "CTR-P-AXSZ", "languages": ["en", "es", "it"], "status": "program id unknown"}
+    {"version": "Team Ogre Attacks!", "program_id": "00040000000F8000", "product": "CTR-P-AXGZ", "languages": ["en", "es", "it"], "sha1": "bb2996ed93c9d22ea23b9748a04b56eb08fc5439", "status": "boots to the first scene"},
+    {"version": "Bomb Blast", "program_id": "00040000000F7B00", "product": "CTR-P-AXBP", "languages": ["en", "fr", "de"], "sha1": "7a7888a2545bea47c71ad017191170b51ebf58e6", "status": "boots to the first scene"},
+    {"version": "Bomb Blast", "program_id": "00040000000F7C00", "product": "CTR-P-AXBZ", "languages": ["en", "es", "it"], "sha1": "b276813c2eaff9d4b4c1b45b713cdb86146b3ddd", "status": "boots to the first scene"},
+    {"version": "Lightning Bolt", "program_id": "00040000000F7D00", "product": "CTR-P-AXSP", "languages": ["en", "fr", "de"], "sha1": "045c9b5367da6001bb9ff7f3f57dd86bcdfbdf0e", "status": "boots to the first scene"},
+    {"version": "Lightning Bolt", "program_id": "00040000000F7E00", "product": "CTR-P-AXSZ", "languages": ["en", "es", "it"], "sha1": "b06df6181fe37df96cd487fdea6db737160cc8df", "status": "boots to the first scene"}
   ]
 }

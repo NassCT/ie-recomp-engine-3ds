@@ -122,9 +122,10 @@ class KitTest(unittest.TestCase):
             game_txt = (stage / "game.txt").read_text(encoding="utf-8")
             self.assertIn("engine=3ds", game_txt)
             self.assertIn("game=ie3_eur", game_txt)
-            self.assertIn("AXGP:ie3ogre", game_txt)
-            self.assertIn("AXBP:ie3bomb", game_txt)
-            self.assertIn("AXSP:ie3spark", game_txt)
+            self.assertIn(
+                "versions=AXGP:ie3ogre,AXGZ:ie3ogre-esit,AXBP:ie3bomb,AXBZ:ie3bomb-esit,AXSP:ie3spark,AXSZ:ie3spark-esit",
+                game_txt,
+            )
             for name in ("recomp.h", "recomp_module.h", "module.c", "arm_ops.c"):
                 self.assertTrue((stage / "sdk" / name).is_file(), f"sdk/{name}")
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())
@@ -270,10 +271,18 @@ class KitTest(unittest.TestCase):
             (empty_root / "VERSION").write_text("0.4.2\n", encoding="utf-8")
             self.assertEqual(kit.read_version(empty_root, None), "0.4.2")
 
-        versions = dict(kit.read_ie3_versions(ROOT))
-        self.assertEqual(versions.get("AXGP"), "ie3ogre")
-        self.assertEqual(versions.get("AXBP"), "ie3bomb")
-        self.assertEqual(versions.get("AXSP"), "ie3spark")
+        versions_list = kit.read_ie3_versions(ROOT)
+        self.assertEqual(
+            versions_list,
+            [
+                ("AXGP", "ie3ogre"),
+                ("AXGZ", "ie3ogre-esit"),
+                ("AXBP", "ie3bomb"),
+                ("AXBZ", "ie3bomb-esit"),
+                ("AXSP", "ie3spark"),
+                ("AXSZ", "ie3spark-esit"),
+            ],
+        )
 
     def test_ctrx_inspect_json_on_synthetic_ncch(self):
         cmd = _ctrx_command()
