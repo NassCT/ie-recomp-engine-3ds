@@ -11,6 +11,7 @@
 #include "memory.h"
 #include "video/gpu/gpu.h"
 #include "video/pica.h"
+#include "video/target_classify.h"
 
 #include <algorithm>
 #include <array>
@@ -83,8 +84,9 @@ struct Gsp : Service {
     // FrameBufferInfo: active index, left address, right address, stride, format, shown index
     void set_buffer(uint32_t screen, const uint32_t *info) {
         if (screen > 1) return;
-        LOG_GPU("screen %u shows %08x (stride %u, format %u)", screen, info[1], info[3], info[4]);
+        LOG_GPU("screen %u shows %08x (right %08x, stride %u, format %u)", screen, info[1], info[2], info[3], info[4]);
         lcd[screen] = {info[1], info[3], info[4]};
+        pica::register_lcd_buffers(screen, info[1], info[2]);
     }
 
     // games queue framebuffer swaps in shared memory (0x200 + thread * 0x80, one 0x40-byte
@@ -92,6 +94,7 @@ struct Gsp : Service {
     void apply_swaps() {
         if (!shared->mapped || !threads || !range_committed(shared->address, SHARED_SIZE)) return;
         uint32_t n = std::min<uint32_t>(threads, 4);
+        bool swapped = false;
         for (uint32_t t = 0; t < n; t++) {
             for (uint32_t screen = 0; screen < 2; screen++) {
                 uint8_t *u = shm(0x200 + t * 0x80 + screen * 0x40);
@@ -99,10 +102,13 @@ struct Gsp : Service {
                 uint32_t info[7];
                 std::memcpy(info, u + 4 + (u[0] & 1) * 0x1C, sizeof info);
                 set_buffer(screen, info);
-                if (screen == 0) frontend::game_frame();
+                swapped = true;
                 u[1] = 0;
             }
         }
+        // Advance game_frame once per VBlank whenever either screen swapped, so bottom-screen-only
+        // FMVs keep advancing game_frames without double-counting dual-screen frames.
+        if (swapped) frontend::game_frame();
     }
 
     uint32_t frames_rendered = 0; // display transfers to the top screen, for YW2_FPS
@@ -250,11 +256,15 @@ struct Gsp : Service {
             if (c[1]) raise(PSC0);
             if (c[4]) raise(PSC1);
             break;
-        case 0x03: // DisplayTransfer(in, out, in dims, out dims, flags)
-            if ((c[3] >> 16) == 400) frames_rendered++;
+        case 0x03: { // DisplayTransfer(in, out, in dims, out dims, flags)
+            const uint32_t out_w = c[4] & 0xFFFFu, out_h = c[4] >> 16;
+            if (pica::classify_display_transfer(out_w, out_h, c[5]) == pica::ScreenKind::Top &&
+                !pica::is_right_eye_lcd(c[2]))
+                frames_rendered++;
             pica::display_transfer(c[1], c[2], c[3], c[4], c[5]);
             raise(PPF);
             break;
+        }
         case 0x04: // TextureCopy(in, out, size, in line/gap, out line/gap, flags)
             pica::texture_copy(c[1], c[2], c[3], c[4], c[5], c[6]);
             raise(PPF);

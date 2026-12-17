@@ -70,9 +70,10 @@ struct State {
     uint32_t cull = 0, scissor = 0;
     int sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
     float half_w = 0, half_h = 0, vx = 0, vy = 0, depth_scale = 0, depth_offset = 0;
-    bool wide = false;  // drawing into the enhanced shadow of a top-screen target
-    float wide_k = 1.0f; // its width over the original (for the wider 3D frustum)
+    bool wide = false;  // drawing into the enhanced shadow of a top- or bottom-screen target
+    float wide_k = 1.0f; // its width over the original visible width (for the wider 3D frustum)
     int scale = 1, margin = 0;
+    uint32_t orig_height = 0, pad_y = 0;
     bool skip = true;
     uint32_t color_addr = 0, depth_addr = 0; // the game's target buffers (for batching)
     std::shared_ptr<const LightingState> light;
@@ -375,6 +376,11 @@ void shade_pixel(const State &st, int x, int y, const ScreenVertex &v0, const Sc
 
     if (!st.color) return;
     uint8_t *cp = st.color + index * st.color_bpp;
+    const uint32_t wm = st.write_mask;
+    if (!st.blend && st.logic == 3 && wm == 0xF) {
+        fb_encode(st.color_format, color, cp);
+        return;
+    }
     Rgba dst = fb_decode(st.color_format, cp);
     Rgba out;
     if (st.blend) {
@@ -385,7 +391,6 @@ void shade_pixel(const State &st, int x, int y, const ScreenVertex &v0, const Sc
                       : Rgba{logic_op(op, color.r, dst.r), logic_op(op, color.g, dst.g), logic_op(op, color.b, dst.b),
                              logic_op(op, color.a, dst.a)};
     }
-    uint32_t wm = st.write_mask;
     if (wm != 0xF) {
         if (!(wm & 1)) out.r = dst.r;
         if (!(wm & 2)) out.g = dst.g;
@@ -532,14 +537,14 @@ void latch_rasterizer() {
     cur.vx = float(sext10(regs[VIEWPORT_XY] & 0x3FF)), cur.vy = float(sext10((regs[VIEWPORT_XY] >> 16) & 0x3FF));
     cur.depth_scale = f24(regs[DEPTH_SCALE]), cur.depth_offset = f24(regs[DEPTH_OFFSET]);
     cur.wbuffer = !(regs[DEPTHMAP_ENABLE] & 1);
-    if (cur.wide) { // scaled up, with the original 400 rows in the middle of the wider target
+    if (cur.wide) { // scaled up, with the original visible rows centered inside the wider target
         float s = float(cur.scale), m = float(cur.margin);
         cur.half_w *= s, cur.half_h *= s;
         cur.vx *= s, cur.vy = (cur.vy + m) * s;
         if (cur.scissor) {
-            bool full = cur.sy0 <= 0 && cur.sy1 >= 399;
+            bool full = cur.sy0 <= int(cur.pad_y) && cur.sy1 >= int(cur.orig_height) - 1;
             cur.sx0 *= cur.scale, cur.sx1 = (cur.sx1 + 1) * cur.scale - 1;
-            cur.sy0 = full ? 0 : (cur.sy0 + cur.margin) * cur.scale;
+            cur.sy0 = full ? int(cur.pad_y) * cur.scale : (cur.sy0 + cur.margin) * cur.scale;
             cur.sy1 = full ? int(cur.height) - 1 : (cur.sy1 + cur.margin + 1) * cur.scale - 1;
         }
     }
@@ -606,13 +611,16 @@ void begin_draw() {
         wide_before_texture(tex);
     }
     cur.color_addr = color_addr, cur.depth_addr = depth_addr;
+    cur.orig_height = cur.height, cur.pad_y = 0;
     ShadowTarget shadow;
     cur.wide = cur.color && wide_target(color_addr, cur.depth ? depth_addr : 0, cur.width, cur.height, cur.color_format,
                                       cur.depth_format, &shadow);
     if (cur.wide) {
-        cur.wide_k = float(cur.height + 2 * uint32_t(shadow.margin)) / float(cur.height);
+        const uint32_t vis_h = shadow.vis_height ? shadow.vis_height : cur.orig_height;
+        cur.wide_k = float(vis_h + 2u * uint32_t(shadow.margin)) / float(vis_h);
         cur.color = shadow.color, cur.depth = shadow.depth;
         cur.width = shadow.width, cur.height = shadow.height;
+        cur.pad_y = shadow.pad_y;
         cur.scale = shadow.scale, cur.margin = shadow.margin;
     }
 
@@ -691,7 +699,8 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
                 xlo = std::min(xlo, in[i].a[POS] / w), xhi = std::max(xhi, in[i].a[POS] / w);
             }
         }
-        if (draw_fills_screen || (!perspective && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f)) {
+        if (draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
+            (!perspective && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f)) {
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] *= cur.wide_k;
             ky = cur.wide_k;
         } else if (perspective) {

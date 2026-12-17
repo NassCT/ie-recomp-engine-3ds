@@ -92,6 +92,8 @@ SDL_GPUGraphicsPipeline *blit_pipeline;
 
 struct Surface {
     uint32_t addr, width, height, format; // guest buffer: address, size, color or depth format
+    ScreenKind screen = ScreenKind::Unknown;
+    uint32_t vis_height = 0, pad_y = 0; // active rows (400/320) and unused bottom padding (height - vis_height)
     bool depth;
     int scale, margin;
     uint32_t tw, th; // texture size
@@ -149,18 +151,20 @@ SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format
     return t;
 }
 
-Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, bool depth) {
+Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, bool depth, const TargetGeometry &tg) {
     int margin, scale;
     requested_enhancement(&margin, &scale);
-    if (h != 400) margin = 0; // only top-screen targets widen
+    if (tg.screen != ScreenKind::Top) margin = 0; // only top-screen targets widen
+    const uint32_t vis_h = tg.visible_h ? tg.visible_h : h;
     for (auto &s : surfaces)
         if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth &&
-            s->scale == scale && s->margin == margin) {
+            s->scale == scale && s->margin == margin && s->screen == tg.screen && s->vis_height == vis_h) {
             s->last_used = use_clock;
             return s.get();
         }
     auto s = std::make_unique<Surface>();
     s->addr = addr, s->width = w, s->height = h, s->format = format, s->depth = depth;
+    s->screen = tg.screen, s->vis_height = vis_h, s->pad_y = tg.pad_y;
     s->scale = scale, s->margin = margin;
     s->tw = w * uint32_t(scale), s->th = (h + 2 * uint32_t(margin)) * uint32_t(scale);
     s->tex = depth ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
@@ -186,7 +190,7 @@ Surface *find_color_surface(uint32_t addr) {
         if (area > best_area) {
             best = s.get();
         } else if (area == best_area) {
-            const int target_margin = s->height == 400 ? cur_margin : 0;
+            const int target_margin = s->screen == ScreenKind::Top ? cur_margin : 0;
             const bool s_cur = (s->scale == cur_scale && s->margin == target_margin && !s->reload);
             const bool b_cur = (best->scale == cur_scale && best->margin == target_margin && !best->reload);
             if ((s_cur && !b_cur) || (s_cur == b_cur && s->last_used >= best->last_used)) best = s.get();
@@ -1115,7 +1119,7 @@ void interpolate_batch() {
         centroid(&vertices[d.first], d.count, cx, cy);
         this_frame.draws[d.match].push_back({d.tris, slots, cx, cy});
         // the bottom screen shows the game's frames as they come
-        d.interpolated = interp_this && d.color->height != 320;
+        d.interpolated = interp_this && d.color->screen != ScreenKind::Bottom;
         if (!d.interpolated) continue;
         d.ifirst = uint32_t(vertices.size() + mid.size());
         size_t at = mid.size();
@@ -1250,6 +1254,11 @@ void end_interp_frame() {
     }
 }
 
+void discard_interp_frame() {
+    this_frame.clear();
+    moved_3d = jumped_3d = 0;
+}
+
 } // namespace
 
 bool init(SDL_GPUDevice *device) {
@@ -1341,12 +1350,14 @@ void begin_draw() {
 
     DrawRec &d = cur;
     d = DrawRec{};
-    d.color = get_surface(color_addr, w, h, cfmt, false);
-    d.depth = depth_used ? get_surface(depth_addr, w, h, dfmt, true) : nullptr;
+    const TargetGeometry tg = current_target_geometry();
+    d.color = get_surface(color_addr, w, h, cfmt, false, tg);
+    d.depth = depth_used ? get_surface(depth_addr, w, h, dfmt, true, tg) : nullptr;
     prepare_surface(d.color);
     if (d.depth) prepare_surface(d.depth);
     int s = d.color->scale, m = d.color->margin;
-    cur_ky = m ? float(h) / float(h + 2 * uint32_t(m)) : 1.0f;
+    const uint32_t vis_h = d.color->vis_height ? d.color->vis_height : h;
+    cur_ky = m ? float(vis_h) / float(vis_h + 2u * uint32_t(m)) : 1.0f;
     cur_cull = regs[CULL_MODE] & 3;
     cur_tex0 = regs[TEX0_ADDR];
     cur_tris = 0;
@@ -1443,7 +1454,7 @@ void begin_draw() {
         int x0 = int(regs[SCISSOR_MIN] & 0x3FF), y0 = int((regs[SCISSOR_MIN] >> 16) & 0x3FF);
         int x1 = int(regs[SCISSOR_MAX] & 0x3FF), y1 = int((regs[SCISSOR_MAX] >> 16) & 0x3FF);
         if ((regs[SCISSOR_MODE] & 3) == 3) {
-            bool full = y0 <= 0 && y1 >= int(h) - 1;
+            bool full = y0 <= int(d.color->pad_y) && y1 >= int(h) - 1;
             sx0 = x0, sx1 = x1;
             if (!full) sy0 = y0 + m, sy1 = y1 + m;
         }
@@ -1888,14 +1899,15 @@ void scale_hud(uint32_t first, uint32_t count, float k) {
 void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
-    if (cur.count && cur.color->height == 400 && cur_ky != 1.0f && draw_geom.valid) {
+    if (cur.count && cur.color->screen == ScreenKind::Top && cur_ky != 1.0f && draw_geom.valid) {
         // rough place: an element that moves a little (a bar filling) is still the same one
         uint64_t qx = uint64_t(int((draw_geom.xlo + 2.0f) * 10.0f)), qy = uint64_t(int((draw_geom.ylo + 2.0f) * 10.0f));
         uint64_t key = (uint64_t(cur_tex0) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(cur.count) * 0xC2B2AE3D27D4EB4Full) ^ (qx << 16 | qy);
         placed.push_back({cur.first, cur.count, draw_geom, cur_ky, 1, 0, 0, false, key});
     }
     float hud = hud_scale();
-    if (cur.count && hud < 1.0f && cur.color->height == 400 && top_has_3d()) scale_hud(cur.first, cur.count, hud);
+    if (cur.count && hud < 1.0f && cur.color->screen == ScreenKind::Top && top_has_3d())
+        scale_hud(cur.first, cur.count, hud);
     if (cur.count) {
         cur.tris = cur_tris, cur.match = match_key(cur);
         batch.push_back(cur);
@@ -2049,23 +2061,27 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     const int64_t t0 = now_ns();
     apply_pending_invalidations();
     list_hashes.clear();
-    if (in_h == 400) { // a top-screen frame is done
+    const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
+    const bool right_eye = scr == ScreenKind::Top && is_right_eye_lcd(out);
+    const bool top = scr == ScreenKind::Top && !right_eye;
+    if (scr == ScreenKind::Top) { // a top-screen eye pass is done
         anchor_groups();
         placed.clear();
-        hud_boxes.clear(), settle_candidates(), use_clock++;
+        hud_boxes.clear(), settle_candidates();
+        if (!right_eye) use_clock++;
     }
-    bool top = in_h == 400;
     // YW2_TEST_READBACK: every frame goes GPU -> guest memory -> CPU transfer (tests readback)
     static const bool test_readback = std::getenv("YW2_TEST_READBACK") != nullptr;
     if (test_readback) {
         before_cpu_read(in, in_w * in_h * 4);
         if (top) end_interp_frame();
+        else if (right_eye) discard_interp_frame();
         return false;
     }
     uint32_t p = to_physical(in);
     int cur_margin = 0, cur_scale = 1;
     requested_enhancement(&cur_margin, &cur_scale);
-    if (!top) cur_margin = 0;
+    if (scr != ScreenKind::Top) cur_margin = 0;
     Surface *src = nullptr;
     for (auto &s : surfaces) {
         if (s->depth || s->addr != p || s->width != in_w || s->height != in_h) continue;
@@ -2078,9 +2094,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         if ((s_cur && !src_cur) || (s_cur == src_cur && s->last_used >= src->last_used)) src = s.get();
     }
     // the LCDs take linear RGB output; other transfers (into textures) go through guest memory
-    bool to_lcd = !(flags & 2) && !(flags & 0x20) && (((flags >> 12) & 7) <= 1);
+    bool to_lcd = is_lcd_transfer_flags(flags);
     if (!src || !to_lcd) {
         if (top) end_interp_frame();
+        else if (right_eye) discard_interp_frame();
         return false;
     }
     flush();
@@ -2093,8 +2110,14 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         }
     }
     uint32_t hs = ((flags >> 24) & 3) ? 1 : 0, vs = ((flags >> 24) & 3) == 2 ? 1 : 0;
-    int w = int(src->th >> vs), h = int(src->tw >> hs); // upright: rows of the output become columns
-    (void)out_w, (void)out_h;
+    const LcdBlitDims dims =
+        calc_lcd_blit_dims(src->width, src->height, src->vis_height, src->scale, src->margin, out_w, out_h, flags);
+    int w = dims.width, h = dims.height; // upright: visible rows of the output become columns
+    if (w <= 0 || h <= 0) {
+        if (top) end_interp_frame();
+        else if (right_eye) discard_interp_frame();
+        return false;
+    }
 
     SDL_LockMutex(lcd_lock);
     LcdFrames &f = lcd[out];
@@ -2135,6 +2158,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     if (!lcd_target) {
         SDL_UnlockMutex(lcd_lock);
         if (top) end_interp_frame();
+        else if (right_eye) discard_interp_frame();
         return false;
     }
     ++lcd_blits_in_flight;
@@ -2146,6 +2170,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         --lcd_blits_in_flight;
         SDL_UnlockMutex(lcd_lock);
         if (top) end_interp_frame();
+        else if (right_eye) discard_interp_frame();
         return false;
     }
     auto blit = [&](SDL_GPUTexture *from, SDL_GPUTexture *target) {
@@ -2188,7 +2213,9 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     SDL_UnlockMutex(lcd_lock);
     if (top) {
         end_interp_frame();
-        finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d());
+        finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
+    } else if (right_eye) {
+        discard_interp_frame();
     }
     return true;
 }

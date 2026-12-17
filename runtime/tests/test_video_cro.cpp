@@ -166,7 +166,7 @@ float camera_zoom() { return 1.0f; }
 bool wide_target(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, ShadowTarget *) { return false; }
 void wide_before_texture(uint32_t) {}
 void wide_memory_filled(uint32_t, uint32_t) {}
-void wide_display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void wide_display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 const uint8_t *wide_lcd(uint32_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *) { return nullptr; }
 
 namespace gpu {
@@ -569,6 +569,29 @@ static void test_gsp_hw_regs_force_black_and_multithread_swaps() {
     CHECK(fb_upd[1] == 0); // thread 1's swap was consumed
     CHECK(g_game_frames == frames_before + 1);
     CHECK(ev0->signaled && ev1->signaled);
+
+    // Bottom-screen-only swap (e.g. FMVs) must advance game_frame once per VBlank.
+    uint8_t *bot_upd = mem::ptr(SHM_VA + 0x200u + 0u * 0x80u + 1u * 0x40u);
+    bot_upd[0] = 0;
+    bot_upd[1] = 1;
+    std::memcpy(bot_upd + 4, info, sizeof info);
+    frames_before = g_game_frames;
+    g_vblank_cb();
+    CHECK(bot_upd[1] == 0);
+    CHECK(g_game_frames == frames_before + 1);
+
+    // Simultaneous top + bottom swaps in the same VBlank must advance game_frame only once.
+    uint8_t *top_upd = mem::ptr(SHM_VA + 0x200u + 0u * 0x80u + 0u * 0x40u);
+    top_upd[0] = 0;
+    top_upd[1] = 1;
+    std::memcpy(top_upd + 4, info, sizeof info);
+    bot_upd[0] = 0;
+    bot_upd[1] = 1;
+    std::memcpy(bot_upd + 4, info, sizeof info);
+    frames_before = g_game_frames;
+    g_vblank_cb();
+    CHECK(top_upd[1] == 0 && bot_upd[1] == 0);
+    CHECK(g_game_frames == frames_before + 1);
 
     // SetLcdForceBlack(1) must present solid opaque black frames on both screens.
     g_presented[0] = {};

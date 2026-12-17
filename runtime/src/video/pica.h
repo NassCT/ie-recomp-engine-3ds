@@ -19,7 +19,7 @@ extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setu
 // What the game is drawing, per frame, so the window can arrange the screens to suit:
 // the top screen's draws (and how many are 3D) and the textures the bottom screen uses
 struct SceneInfo {
-    int top_draws = 0, top_3d_draws = 0, bottom_draws = 0;
+    int top_draws = 0, top_3d_draws = 0, bottom_draws = 0, bottom_3d_draws = 0;
     std::vector<uint64_t> bottom_textures; // signatures
     uint64_t serial = 0;
 };
@@ -32,6 +32,10 @@ void request_draw_burst(const std::string &dir, int frames);
 void draw_log_note(const char *line);
 // a screen's frame is finished (its display transfer): `height` 400 top, 320 bottom
 void scene_frame_done(uint32_t height);
+// Registers GSP LCD framebuffer left/right addresses so stereoscopic right-eye transfers are
+// excluded from frame timing, FPS counters, and 60 FPS top-screen interpolation.
+void register_lcd_buffers(uint32_t screen, uint32_t left_addr, uint32_t right_addr);
+bool is_right_eye_lcd(uint32_t addr);
 
 // GX commands from gsp::Gpu (addresses are guest virtual)
 void run_command_list(uint32_t addr, uint32_t size);

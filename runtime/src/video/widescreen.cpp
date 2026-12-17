@@ -1,12 +1,12 @@
-// Enhanced top-screen rendering: widescreen and higher internal resolution.
+// Enhanced screen rendering: widescreen (top screen) and higher internal resolution (top & bottom).
 //
-// Draws to a top-screen render target (400 rows tall, because the 3DS renders rotated) go to
-// a host-side "shadow" copy of the target that is `scale` times larger in both directions and
-// has `margin` extra rows on each side (0 for native 5:3 / 16:10, 14 for 16:9, 80 for 21:9).
-// Perspective (3D) triangles are clipped against a correspondingly wider frustum, so the extra
-// columns show more of the scene rather than a stretched picture. The game's own buffer is kept
-// in sync (downsampled, visible rows only) before anything reads it, and display transfers out
-// of the shadow also produce the full-size frame for the window.
+// Draws to a top- or bottom-screen render target (native 240x400 / 240x320 or padded such as IE3's
+// 256x512 / 256x432) go to a host-side "shadow" copy of the target that is `scale` times larger in
+// both directions and, for the top screen, has `margin` extra rows on each side (0 for native 5:3 /
+// 16:10, 14 for 16:9, 80 for 21:9). Perspective (3D) triangles are clipped against a correspondingly
+// wider frustum, so the extra columns show more of the scene rather than a stretched picture. The
+// game's own buffer is kept in sync (downsampled, visible rows only) before anything reads it, and
+// display transfers out of the shadow also produce the full-size frame for the window.
 #include "internal.h"
 #include "pica.h"
 
@@ -29,17 +29,22 @@ namespace {
 std::atomic<int> requested_margin{0}, requested_scale{1};
 int scale = 1;
 
-constexpr uint32_t TOP_ROWS = 400; // a top-screen render target's height (the screen's width)
-
 struct Shadow {
-    uint32_t color_addr = 0, depth_addr = 0; // GPU physical addresses of the game's buffers
-    uint32_t width = 0, color_format = 0, depth_format = 0; // the game's width (unscaled)
-    std::vector<uint8_t> color, depth; // columns() x rows(), tiled like the originals
+    uint32_t color_addr = 0, depth_addr = 0;               // GPU physical addresses of the game's buffers
+    uint32_t width = 0, height = 0;                        // game framebuffer dimensions (unscaled)
+    uint32_t vis_height = 0, pad_y = 0;                    // active rows (400/320) and unused bottom padding
+    uint32_t color_format = 0, depth_format = 0;
+    std::vector<uint8_t> color, depth;                     // columns() x rows(), tiled like the originals
     int margin = 0, scale = 1;
+    uint64_t last_used = 0;
 
-    uint32_t rows() const { return (TOP_ROWS + 2 * uint32_t(margin)) * uint32_t(scale); }
+    uint32_t rows() const { return (height + 2u * uint32_t(margin)) * uint32_t(scale); }
     uint32_t columns() const { return width * uint32_t(scale); }
-} shadow;
+};
+
+std::vector<Shadow> shadows;
+uint64_t shadow_clock = 0;
+constexpr size_t kMaxShadows = 4;
 
 struct WideFrame {
     std::vector<uint8_t> pixels; // LCD layout: one row of `column_height` pixels per screen column
@@ -55,29 +60,51 @@ uint32_t to_physical(uint32_t addr) {
 
 uint32_t depth_bpp(uint32_t format) { return format == 0 ? 2 : format == 3 ? 4 : 3; }
 
-// copies the visible rows of the shadow color buffer into the game's buffer, averaging each
+// copies the visible rows of a shadow color buffer into the game's buffer, averaging each
 // scale x scale block
-void sync_to_guest() {
-    if (shadow.color.empty()) return;
-    uint32_t fmt = shadow.color_format, bpp = fb_bpp(fmt), w = shadow.width, m = uint32_t(shadow.margin);
-    uint32_t s = uint32_t(shadow.scale), sw = shadow.columns(), n = s * s;
-    uint8_t *guest = phys(shadow.color_addr, w * TOP_ROWS * bpp);
+void sync_to_guest(const Shadow &sh) {
+    if (sh.color.empty()) return;
+    const uint32_t fmt = sh.color_format, bpp = fb_bpp(fmt);
+    const uint32_t w = sh.width, vh = sh.vis_height ? sh.vis_height : sh.height;
+    const uint32_t m = uint32_t(sh.margin), s = uint32_t(sh.scale), sw = sh.columns(), n = s * s;
+    uint8_t *guest = phys(sh.color_addr, w * vh * bpp);
     if (!guest) return;
-    for (uint32_t y = 0; y < TOP_ROWS; y++)
+    for (uint32_t y = 0; y < vh; y++) {
         for (uint32_t x = 0; x < w; x++) {
             uint8_t *dst = guest + tiled_index(x, y, w) * bpp;
             if (s == 1) {
-                std::memcpy(dst, shadow.color.data() + tiled_index(x, y + m, sw) * bpp, bpp);
+                std::memcpy(dst, sh.color.data() + tiled_index(x, y + m, sw) * bpp, bpp);
                 continue;
             }
             uint32_t r = 0, g = 0, b = 0, a = 0;
-            for (uint32_t j = 0; j < s; j++)
+            for (uint32_t j = 0; j < s; j++) {
                 for (uint32_t i = 0; i < s; i++) {
-                    Rgba c = fb_decode(fmt, shadow.color.data() + tiled_index(x * s + i, (y + m) * s + j, sw) * bpp);
+                    Rgba c = fb_decode(fmt, sh.color.data() + tiled_index(x * s + i, (y + m) * s + j, sw) * bpp);
                     r += c.r, g += c.g, b += c.b, a += c.a;
                 }
+            }
             fb_encode(fmt, {uint8_t(r / n), uint8_t(g / n), uint8_t(b / n), uint8_t(a / n)}, dst);
         }
+    }
+}
+
+Shadow &acquire_shadow(uint32_t color_addr, uint32_t width, uint32_t height) {
+    for (Shadow &sh : shadows) {
+        if (sh.color_addr == color_addr && sh.width == width && sh.height == height) {
+            sh.last_used = ++shadow_clock;
+            return sh;
+        }
+    }
+    if (shadows.size() >= kMaxShadows) {
+        auto victim = std::min_element(shadows.begin(), shadows.end(),
+                                       [](const Shadow &a, const Shadow &b) { return a.last_used < b.last_used; });
+        *victim = Shadow{};
+        victim->last_used = ++shadow_clock;
+        return *victim;
+    }
+    shadows.emplace_back();
+    shadows.back().last_used = ++shadow_clock;
+    return shadows.back();
 }
 
 } // namespace
@@ -104,61 +131,101 @@ float camera_zoom() { return float(zoom_percent) / 100.0f; }
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out) {
     wide_margin = requested_margin, scale = requested_scale;
-    if ((!wide_margin && scale == 1) || height != TOP_ROWS || !color_addr) return false;
-    if (shadow.color_addr != color_addr || shadow.width != width || shadow.color_format != color_format ||
-        shadow.depth_format != depth_format || shadow.margin != wide_margin || shadow.scale != scale) {
-        shadow.color_addr = color_addr, shadow.width = width, shadow.margin = wide_margin, shadow.scale = scale;
-        shadow.color_format = color_format, shadow.depth_format = depth_format;
+    if (!color_addr || (!wide_margin && scale == 1)) return false;
+
+    const TargetGeometry tg = current_target_geometry();
+    if (tg.screen != ScreenKind::Top && tg.screen != ScreenKind::Bottom) return false;
+    const int target_margin = tg.screen == ScreenKind::Top ? wide_margin : 0;
+    if (!target_margin && scale == 1) return false;
+
+    Shadow &sh = acquire_shadow(color_addr, width, height);
+    if (sh.color.empty() || sh.color_addr != color_addr || sh.width != width || sh.height != height ||
+        sh.vis_height != tg.visible_h || sh.pad_y != tg.pad_y || sh.color_format != color_format ||
+        sh.depth_format != depth_format || sh.margin != target_margin || sh.scale != scale) {
+        sh.color_addr = color_addr, sh.width = width, sh.height = height;
+        sh.vis_height = tg.visible_h, sh.pad_y = tg.pad_y;
+        sh.margin = target_margin, sh.scale = scale;
+        sh.color_format = color_format, sh.depth_format = depth_format;
         // tiled surfaces are stored in whole 8-row tiles (428 rows take 432 rows of memory)
-        size_t pixels = size_t(shadow.columns()) * ((shadow.rows() + 7) & ~7u);
-        shadow.color.assign(pixels * fb_bpp(color_format), 0);
-        shadow.depth.assign(pixels * depth_bpp(depth_format), 0);
+        size_t pixels = size_t(sh.columns()) * ((sh.rows() + 7u) & ~7u);
+        sh.color.assign(pixels * fb_bpp(color_format), 0);
+        sh.depth.assign(pixels * depth_bpp(depth_format), 0);
     }
-    if (depth_addr) shadow.depth_addr = depth_addr; // remembered across draws without depth, for clears
-    out->color = shadow.color.data();
-    out->depth = depth_addr ? shadow.depth.data() : nullptr;
-    out->width = shadow.columns(), out->height = shadow.rows();
-    out->scale = scale, out->margin = wide_margin;
+    if (depth_addr) sh.depth_addr = depth_addr; // remembered across draws without depth, for clears
+    out->color = sh.color.data();
+    out->depth = depth_addr ? sh.depth.data() : nullptr;
+    out->width = sh.columns(), out->height = sh.rows();
+    out->vis_height = sh.vis_height, out->pad_y = sh.pad_y;
+    out->scale = sh.scale, out->margin = sh.margin;
     return true;
 }
 
 void wide_before_texture(uint32_t addr) {
-    if (!shadow.color.empty() && addr == shadow.color_addr) sync_to_guest();
+    for (const Shadow &sh : shadows) {
+        if (!sh.color.empty() && addr == sh.color_addr) sync_to_guest(sh);
+    }
 }
 
 void wide_memory_filled(uint32_t start, uint32_t end) {
-    if (shadow.color.empty()) return;
+    if (shadows.empty()) return;
     start = to_physical(start), end = to_physical(end);
-    // repeat the pattern the fill wrote at the start of the game's buffer over the whole shadow
+    if (end <= start) return;
+    // repeat the pattern the fill wrote at the start of the game's buffer over matching shadows
     auto fill = [&](uint32_t addr, std::vector<uint8_t> &buf, uint32_t bpp) {
-        if (!addr || start != addr || end <= start) return;
+        if (!addr || start != addr) return;
         const uint8_t *p = phys(addr, bpp);
         if (!p) return;
         for (size_t i = 0; i + bpp <= buf.size(); i += bpp) std::memcpy(&buf[i], p, bpp);
     };
-    fill(shadow.color_addr, shadow.color, fb_bpp(shadow.color_format));
-    fill(shadow.depth_addr, shadow.depth, depth_bpp(shadow.depth_format));
+    for (Shadow &sh : shadows) {
+        if (sh.color.empty()) continue;
+        fill(sh.color_addr, sh.color, fb_bpp(sh.color_format));
+        fill(sh.depth_addr, sh.depth, depth_bpp(sh.depth_format));
+    }
 }
 
-void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t flags) {
-    if (shadow.color.empty() || to_physical(in) != shadow.color_addr || in_h != TOP_ROWS || in_w != shadow.width ||
-        (!wide_margin && scale == 1)) {
+void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
+                           uint32_t flags) {
+    const uint32_t phys_in = to_physical(in);
+    Shadow *sh = nullptr;
+    for (Shadow &cand : shadows) {
+        if (!cand.color.empty() && cand.color_addr == phys_in && cand.width == in_w && cand.height == in_h) {
+            sh = &cand;
+            break;
+        }
+    }
+    const int cur_margin = requested_margin.load(std::memory_order_relaxed);
+    const int cur_scale = requested_scale.load(std::memory_order_relaxed);
+    if (!sh || !is_lcd_transfer_flags(flags) || (!cur_margin && cur_scale == 1) || (!sh->margin && sh->scale == 1)) {
         wide_frames.erase(out); // this framebuffer now holds an ordinary frame
         return;
     }
-    uint32_t rows = shadow.rows(), s = uint32_t(shadow.scale);
-    uint32_t out_fmt = (flags >> 12) & 7, downscale = (flags >> 24) & 3;
-    uint32_t column_height = (out_w * s) >> (downscale ? 1 : 0); // output pixels per row (screen height)
+    const LcdBlitDims dims =
+        calc_lcd_blit_dims(sh->width, sh->height, sh->vis_height, sh->scale, sh->margin, out_w, out_h, flags);
+    if (dims.width <= 0 || dims.height <= 0) {
+        wide_frames.erase(out);
+        return;
+    }
+    const uint32_t out_fmt = (flags >> 12) & 7u;
+    const uint32_t s = uint32_t(sh->scale);
+    const uint32_t crop_w = (out_w && out_w <= sh->width) ? out_w : sh->width;
+    const uint32_t crop_h = (out_h && out_h <= sh->height) ? out_h : sh->height;
+    const uint32_t wide_h = crop_h + (dims.widened ? 2u * uint32_t(sh->margin) : 0u);
+
     WideFrame &f = wide_frames[out];
-    f.columns = rows, f.column_height = column_height, f.stride = column_height * fb_bpp(out_fmt), f.format = out_fmt;
-    f.pixels.assign(size_t(f.stride) * rows, 0);
-    convert_transfer(shadow.color.data(), shadow.columns(), rows, f.pixels.data(), out_w * s, rows, flags);
-    sync_to_guest();
+    f.columns = uint32_t(dims.width);
+    f.column_height = uint32_t(dims.height);
+    f.stride = f.column_height * fb_bpp(out_fmt);
+    f.format = out_fmt;
+    f.pixels.assign(size_t(f.stride) * f.columns, 0);
+    convert_transfer(sh->color.data(), sh->columns(), sh->rows(), f.pixels.data(), crop_w * s, wide_h * s, flags);
+    sync_to_guest(*sh);
 }
 
 const uint8_t *wide_lcd(uint32_t addr, uint32_t *columns, uint32_t *column_height, uint32_t *stride,
                         uint32_t *format) {
-    if (!wide_margin && scale == 1) return nullptr;
+    if (!requested_margin.load(std::memory_order_relaxed) && requested_scale.load(std::memory_order_relaxed) == 1)
+        return nullptr;
     auto it = wide_frames.find(addr);
     if (it == wide_frames.end()) return nullptr;
     const WideFrame &f = it->second;

@@ -1,0 +1,161 @@
+#pragma once
+// Render-target and display-transfer classification for native and padded PICA200 framebuffers.
+//
+// Some 3DS titles allocate exact LCD-sized render targets (240x400 top, 240x320 bottom), while
+// others (such as Inazuma Eleven 3) allocate padded targets (e.g. 256x512 top -> 240x400 LCD,
+// 256x432 bottom -> 240x320 LCD) and render into the active viewport region at the top of memory.
+// Header-only and SDL-free so it can be unit-tested standalone (CLOCKWORK_TESTS_ONLY=ON).
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+namespace pica {
+
+enum class ScreenKind : uint8_t { Unknown = 0, Top = 1, Bottom = 2 };
+
+struct TargetGeometry {
+    ScreenKind screen = ScreenKind::Unknown;
+    uint32_t visible_w = 0; // active PICA X extent (screen height, e.g. 240)
+    uint32_t visible_h = 0; // active PICA Y extent (screen width, e.g. 400 top / 320 bottom)
+    uint32_t pad_y = 0;     // unused PICA Y rows below the active viewport (fb_h - visible_h)
+};
+
+// True when DisplayTransfer flags produce a linear RGB LCD image (not tiled / texture output).
+inline bool is_lcd_transfer_flags(uint32_t flags) {
+    return !(flags & 2u) && !(flags & 0x20u) && (((flags >> 12) & 7u) <= 1u);
+}
+
+// Classifies a GX DisplayTransfer by its effective post-downscale output dimensions.
+inline ScreenKind classify_display_transfer(uint32_t out_w, uint32_t out_h, uint32_t flags) {
+    if (!is_lcd_transfer_flags(flags) || !out_w || !out_h) return ScreenKind::Unknown;
+    const uint32_t scale = (flags >> 24) & 3u;
+    const uint32_t hs = scale ? 1u : 0u;
+    const uint32_t vs = scale == 2u ? 1u : 0u;
+    const uint32_t eff_w = out_w >> hs;
+    const uint32_t eff_h = out_h >> vs;
+    if (eff_w == 240u && eff_h == 400u) return ScreenKind::Top;
+    if (eff_w == 240u && eff_h == 320u) return ScreenKind::Bottom;
+    return ScreenKind::Unknown;
+}
+
+// Classifies a PICA200 render target from its FB_DIM (fb_w x fb_h), current viewport Y origin/span
+// (vp_y, vp_h = 2 * VIEWPORT_HEIGHT), and any previously observed padded top/bottom transfer heights.
+inline TargetGeometry classify_render_target(uint32_t fb_w, uint32_t fb_h, float vp_y, float vp_h,
+                                             uint32_t observed_top_h = 0, uint32_t observed_bottom_h = 0) {
+    TargetGeometry g{};
+    g.visible_w = fb_w;
+    g.visible_h = fb_h;
+    if (!fb_w || fb_h < 2u) return g;
+
+    // Exact LCD heights (native 1x, 2x1 AA, or 2x2 AA).
+    if (fb_h == 400u) {
+        g.screen = ScreenKind::Top;
+        g.visible_w = std::min(fb_w, 240u);
+        g.visible_h = 400u;
+        return g;
+    }
+    if (fb_h == 320u) {
+        g.screen = ScreenKind::Bottom;
+        g.visible_w = std::min(fb_w, 240u);
+        g.visible_h = 320u;
+        return g;
+    }
+    if (fb_w == 480u && fb_h == 800u) {
+        g.screen = ScreenKind::Top;
+        g.visible_w = 480u;
+        g.visible_h = 800u;
+        return g;
+    }
+
+    // Padded LCD render targets (e.g. IE3's 256x512 -> 240x400 top and 256x432 -> 240x320 bottom).
+    if (fb_w >= 240u && fb_w <= 256u && fb_h > 320u && fb_h <= 512u) {
+        const bool vp_at_top = std::isfinite(vp_y) && std::isfinite(vp_h) && vp_h > 0.0f &&
+                               (vp_y + vp_h) >= float(fb_h) - 2.0f && (vp_y + vp_h) <= float(fb_h) + 2.0f;
+        const bool vp_is_400 = vp_at_top && std::fabs(vp_h - 400.0f) <= 2.0f && fb_h >= 400u;
+        const bool vp_is_320 = vp_at_top && std::fabs(vp_h - 320.0f) <= 2.0f;
+
+        if (vp_is_400 || (fb_h >= 400u && observed_top_h == fb_h && !vp_is_320)) {
+            g.screen = ScreenKind::Top;
+            g.visible_w = 240u;
+            g.visible_h = 400u;
+            g.pad_y = fb_h - 400u;
+            return g;
+        }
+        if (vp_is_320 || (observed_bottom_h == fb_h && observed_top_h != fb_h)) {
+            g.screen = ScreenKind::Bottom;
+            g.visible_w = 240u;
+            g.visible_h = 320u;
+            g.pad_y = fb_h - 320u;
+            return g;
+        }
+    }
+
+    return g;
+}
+
+struct LcdBlitDims {
+    int width = 0;  // upright LCD width (columns; PICA Y axis)
+    int height = 0; // upright LCD height (rows per column; PICA X axis)
+    bool widened = false;
+};
+
+// Computes the upright LCD image dimensions for a DisplayTransfer out of a (possibly padded,
+// upscaled, and/or widened) render target.
+inline LcdBlitDims calc_lcd_blit_dims(uint32_t src_w, uint32_t src_h, uint32_t src_vis_h, int src_scale,
+                                      int src_margin, uint32_t xfer_out_w, uint32_t xfer_out_h, uint32_t flags) {
+    LcdBlitDims d{};
+    const uint32_t downscale = (flags >> 24) & 3u;
+    const uint32_t hs = downscale ? 1u : 0u;
+    const uint32_t vs = downscale == 2u ? 1u : 0u;
+    const uint32_t s = uint32_t(std::clamp(src_scale, 1, 4));
+    const uint32_t crop_w = (xfer_out_w && xfer_out_w <= src_w) ? xfer_out_w : src_w;
+    const uint32_t crop_h = (xfer_out_h && xfer_out_h <= src_h) ? xfer_out_h : src_h;
+    const uint32_t expected_vis = src_vis_h ? src_vis_h : src_h;
+    const bool apply_margin = src_margin > 0 && crop_h == expected_vis;
+    const uint32_t wide_h = crop_h + (apply_margin ? 2u * uint32_t(src_margin) : 0u);
+    d.width = int((wide_h * s) >> vs);
+    d.height = int((crop_w * s) >> hs);
+    d.widened = apply_margin;
+    return d;
+}
+
+// Parses YW2_WIDESCREEN environment values:
+//   "0" / "off" / "false" / "16:10" -> 0
+//   "1" / "on" / "true" / "16:9"    -> 14
+//   "21:9"                          -> 80
+//   numeric margin (e.g. "14", "80") -> clamped to [0, 120]
+// Returns false if val is null or empty.
+inline bool parse_widescreen_env(const char *val, int *margin_out) {
+    if (!val || !*val || !margin_out) return false;
+    std::string s;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(val); *p; ++p) {
+        if (!std::isspace(*p)) s.push_back(char(std::tolower(*p)));
+    }
+    if (s.empty()) return false;
+    if (s == "0" || s == "off" || s == "false" || s == "no" || s == "16:10") {
+        *margin_out = 0;
+        return true;
+    }
+    if (s == "1" || s == "on" || s == "true" || s == "yes" || s == "16:9") {
+        *margin_out = 14;
+        return true;
+    }
+    if (s == "21:9") {
+        *margin_out = 80;
+        return true;
+    }
+    char *end = nullptr;
+    long n = std::strtol(s.c_str(), &end, 10);
+    if (end && *end == '\0') {
+        *margin_out = int(std::clamp<long>(n, 0, 120));
+        return true;
+    }
+    *margin_out = 14;
+    return true;
+}
+
+} // namespace pica

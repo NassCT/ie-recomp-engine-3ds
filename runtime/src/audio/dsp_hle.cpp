@@ -376,17 +376,21 @@ struct Voice {
             }
         }
         if (empty()) {
-            if (dequeue()) return;
-            enabled = false;
-            buffer_update = true;
-            last_id = cur_id;
-            cur_id = 0;
-            return;
+            if (!dequeue()) {
+                enabled = false;
+                buffer_update = true;
+                last_id = cur_id;
+                cur_id = 0;
+                return;
+            }
+            if (empty()) return; // unmapped or empty dequeued buffer
         }
         size_t out = 0;
         while (out < frame.size()) {
-            if (empty() && !dequeue()) break;
+            if (empty() && (!dequeue() || empty())) break;
+            size_t before_out = out, before_pos = pos;
             resample(out);
+            if (out == before_out && pos == before_pos) break;
             if (empty() && out < frame.size() && queue.empty()) break;
         }
         filters.process(frame);

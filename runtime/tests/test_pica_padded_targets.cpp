@@ -1,0 +1,310 @@
+// Regression tests for padded PICA200 render targets (e.g. IE3's 256x512 top -> 240x400 LCD
+// and 256x432 bottom -> 240x320 LCD), widescreen + internal resolution scaling on padded targets,
+// stereoscopic right-eye exclusion, YW2_WIDESCREEN parsing, and pica.frag safe normalization.
+#include "memory.h"
+#include "video/gpu/gpu.h"
+#include "video/internal.h"
+#include "video/pica.h"
+#include "video/target_classify.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);                            \
+            std::abort();                                                                                              \
+        }                                                                                                              \
+    } while (0)
+
+// Minimal GPU stubs so this test links cleanly without SDL3 (works under CLOCKWORK_TESTS_ONLY=ON).
+namespace pica::gpu {
+Costs costs{};
+bool active() { return false; }
+int take_readback_count() { return 0; }
+void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
+void begin_list() {}
+void begin_draw() {}
+void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void end_draw() {}
+void flush() {}
+bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+void before_cpu_read(uint32_t, uint32_t) {}
+void invalidate(uint32_t, uint32_t) {}
+void vblank() {}
+SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
+SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
+} // namespace pica::gpu
+
+namespace {
+
+uint32_t pack_f24(float f) {
+    if (f == 0.0f) return 0;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, 4);
+    uint32_t sign = (bits >> 31) & 1u;
+    int exp = int((bits >> 23) & 0xFFu) - 127 + 63;
+    uint32_t mant = (bits >> 7) & 0xFFFFu;
+    if (exp <= 0) return 0;
+    if (exp > 127) exp = 127;
+    return (sign << 23) | (uint32_t(exp) << 16) | mant;
+}
+
+void setup_basic_pica_state(uint32_t color_paddr, uint32_t fb_w, uint32_t fb_h, uint32_t vp_x, uint32_t vp_y,
+                            float vp_w, float vp_h, uint32_t sc_y0, uint32_t sc_y1) {
+    std::memset(pica::regs, 0, sizeof pica::regs);
+    pica::regs[pica::COLOR_ADDR] = color_paddr >> 3;
+    pica::regs[pica::COLOR_FORMAT] = (pica::FB_RGBA8 << 16);
+    pica::regs[pica::COLOR_WRITE_ALLOW] = 0xF;
+    pica::regs[pica::FB_DIM] = (fb_w & 0x7FFu) | (((fb_h - 1u) & 0x3FFu) << 12);
+    pica::regs[pica::DEPTH_COLOR_MASK] = (0xFu << 8); // write RGBA, no depth test
+    pica::regs[pica::LOGIC_OP] = 3u;                  // COPY
+    pica::regs[pica::LIGHTING_OFF] = 1u;
+    pica::regs[pica::VIEWPORT_WIDTH] = pack_f24(vp_w * 0.5f);
+    pica::regs[pica::VIEWPORT_HEIGHT] = pack_f24(vp_h * 0.5f);
+    pica::regs[pica::VIEWPORT_XY] = (vp_x & 0x3FFu) | ((vp_y & 0x3FFu) << 16);
+    pica::regs[pica::SCISSOR_MODE] = 3u; // include
+    pica::regs[pica::SCISSOR_MIN] = (0u) | ((sc_y0 & 0x3FFu) << 16);
+    pica::regs[pica::SCISSOR_MAX] = ((fb_w - 1u) & 0x3FFu) | ((sc_y1 & 0x3FFu) << 16);
+    // TEV stage 0: output primary color (src=0, op=0, comb=REPLACE)
+    pica::regs[0x0C0] = 0u;
+    pica::regs[0x0C1] = 0u;
+    pica::regs[0x0C2] = 0u;
+    for (int i = 1; i < 6; ++i) {
+        static constexpr uint32_t kStage[6] = {0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8};
+        pica::regs[kStage[i] + 0] = 0x000F000Fu; // passthrough previous
+        pica::regs[kStage[i] + 1] = 0u;
+        pica::regs[kStage[i] + 2] = 0u;
+    }
+}
+
+pica::Vertex make_vtx(float x, float y, float z, float w, float r, float g, float b) {
+    pica::Vertex v{};
+    v.a[pica::POS + 0] = x;
+    v.a[pica::POS + 1] = y;
+    v.a[pica::POS + 2] = z;
+    v.a[pica::POS + 3] = w;
+    v.a[pica::COLOR + 0] = r;
+    v.a[pica::COLOR + 1] = g;
+    v.a[pica::COLOR + 2] = b;
+    v.a[pica::COLOR + 3] = 1.0f;
+    return v;
+}
+
+void test_pure_classification() {
+    using namespace pica;
+
+    // DisplayTransfer classification: native, padded IE3, AA downscale, and non-LCD texture outputs
+    CHECK(classify_display_transfer(240, 400, 0x00001000u) == ScreenKind::Top);
+    CHECK(classify_display_transfer(240, 320, 0x00001000u) == ScreenKind::Bottom);
+    CHECK(classify_display_transfer(240, 400, 0x00001004u) == ScreenKind::Top);    // IE3 top flags
+    CHECK(classify_display_transfer(240, 320, 0x00001004u) == ScreenKind::Bottom); // IE3 bottom flags
+    CHECK(classify_display_transfer(480, 400, (1u << 24) | 0x1000u) == ScreenKind::Top);
+    CHECK(classify_display_transfer(480, 800, (2u << 24) | 0x1000u) == ScreenKind::Top);
+    CHECK(classify_display_transfer(240, 400, 0x00001002u) == ScreenKind::Unknown); // linear->tiled texture
+    CHECK(classify_display_transfer(240, 400, 0x00001020u) == ScreenKind::Unknown); // tiled->tiled
+    CHECK(classify_display_transfer(240, 400, 0x00002000u) == ScreenKind::Unknown); // RGB565 non-LCD
+
+    // Render target classification: exact + padded + sub-viewport fallback + offscreen rejection
+    TargetGeometry g = classify_render_target(240, 400, 0.0f, 400.0f);
+    CHECK(g.screen == ScreenKind::Top && g.visible_h == 400 && g.pad_y == 0);
+
+    g = classify_render_target(240, 320, 0.0f, 320.0f);
+    CHECK(g.screen == ScreenKind::Bottom && g.visible_h == 320 && g.pad_y == 0);
+
+    g = classify_render_target(256, 512, 112.0f, 400.0f); // IE3 top screen
+    CHECK(g.screen == ScreenKind::Top && g.visible_w == 240 && g.visible_h == 400 && g.pad_y == 112);
+
+    g = classify_render_target(256, 432, 112.0f, 320.0f); // IE3 bottom screen
+    CHECK(g.screen == ScreenKind::Bottom && g.visible_w == 240 && g.visible_h == 320 && g.pad_y == 112);
+
+    // Sub-viewport draw inside IE3's 256x512 / 256x432 using observed DisplayTransfer hints
+    g = classify_render_target(256, 512, 200.0f, 100.0f, 512, 432);
+    CHECK(g.screen == ScreenKind::Top && g.visible_h == 400 && g.pad_y == 112);
+    g = classify_render_target(256, 432, 160.0f, 100.0f, 512, 432);
+    CHECK(g.screen == ScreenKind::Bottom && g.visible_h == 320 && g.pad_y == 112);
+
+    // Offscreen shadow/RTT targets must remain Unknown
+    CHECK(classify_render_target(256, 256, 0.0f, 256.0f, 512, 432).screen == ScreenKind::Unknown);
+    CHECK(classify_render_target(128, 128, 0.0f, 128.0f, 512, 432).screen == ScreenKind::Unknown);
+    CHECK(classify_render_target(512, 512, 0.0f, 512.0f, 512, 432).screen == ScreenKind::Unknown);
+
+    // Exact LCD cropping & widening dimensions (the GPU display_transfer fix!)
+    LcdBlitDims d = calc_lcd_blit_dims(256, 512, 400, 1, 0, 240, 400, 0x1004u);
+    CHECK(d.width == 400 && d.height == 240 && !d.widened);
+
+    d = calc_lcd_blit_dims(256, 512, 400, 2, 14, 240, 400, 0x1004u);
+    CHECK(d.width == 856 && d.height == 480 && d.widened);
+
+    d = calc_lcd_blit_dims(256, 512, 400, 1, 80, 240, 400, 0x1004u);
+    CHECK(d.width == 560 && d.height == 240 && d.widened);
+
+    d = calc_lcd_blit_dims(256, 432, 320, 2, 0, 240, 320, 0x1004u);
+    CHECK(d.width == 640 && d.height == 480 && !d.widened);
+
+    // 2x2 AA downscale shifts both width (vs) and height (hs)
+    d = calc_lcd_blit_dims(480, 800, 800, 2, 14, 480, 800, (2u << 24) | 0x1000u);
+    CHECK(d.width == 828 && d.height == 480 && d.widened);
+
+    // YW2_WIDESCREEN parsing (including "0" / "off" / "21:9")
+    int m = -1;
+    CHECK(!parse_widescreen_env(nullptr, &m));
+    CHECK(!parse_widescreen_env("", &m));
+    CHECK(parse_widescreen_env("0", &m) && m == 0);
+    CHECK(parse_widescreen_env("off", &m) && m == 0);
+    CHECK(parse_widescreen_env("16:10", &m) && m == 0);
+    CHECK(parse_widescreen_env("1", &m) && m == 14);
+    CHECK(parse_widescreen_env("16:9", &m) && m == 14);
+    CHECK(parse_widescreen_env("21:9", &m) && m == 80);
+    CHECK(parse_widescreen_env("48", &m) && m == 48);
+    CHECK(parse_widescreen_env("999", &m) && m == 120);
+}
+
+void test_padded_software_widescreen_and_scale() {
+    using namespace pica;
+    mem::init();
+    mem::commit(mem::VRAM_BASE, mem::VRAM_SIZE);
+    std::memset(mem::ptr(mem::VRAM_BASE), 0, mem::VRAM_SIZE);
+
+    constexpr uint32_t FB_PADDR = 0x180C4E00u;
+    constexpr uint32_t FB_VADDR = mem::VRAM_BASE + 0x0C4E00u;
+    constexpr uint32_t LCD_TOP_L = mem::VRAM_BASE + 0x300000u;
+    constexpr uint32_t LCD_TOP_R = mem::VRAM_BASE + 0x346500u;
+    constexpr uint32_t LCD_BOT = mem::VRAM_BASE + 0x38CA00u;
+
+    register_lcd_buffers(0, LCD_TOP_L, LCD_TOP_R);
+    register_lcd_buffers(1, LCD_BOT, 0u);
+    CHECK(!is_right_eye_lcd(LCD_TOP_L));
+    CHECK(is_right_eye_lcd(LCD_TOP_R));
+    CHECK(!is_right_eye_lcd(LCD_BOT));
+
+    // 1. Padded 256x512 top screen @ 16:9 (margin=14) & 2x scale -> 856x480 upright!
+    set_widescreen_margin(14);
+    set_resolution_scale(2);
+    set_camera_zoom(1.0f);
+
+    setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
+    begin_draw();
+    // Draw a wide perspective 3D red quad spanning beyond [-1, +1] (w = 2.0 -> perspective)
+    const Vertex a = make_vtx(-2.0f, -3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex b = make_vtx(2.0f, -3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex c = make_vtx(2.0f, 3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex d = make_vtx(-2.0f, 3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    draw_triangle(a, b, c);
+    draw_triangle(a, c, d);
+    end_draw();
+    flush_draws();
+
+    const uint64_t serial_before = take_frame_timing().serial;
+    display_transfer(FB_VADDR, LCD_TOP_L, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+
+    const FrameTiming ft_left = take_frame_timing();
+    CHECK(ft_left.serial == serial_before + 1);
+    CHECK(ft_left.scale == 2);
+
+    uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
+    const uint8_t *wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_top != nullptr);
+    CHECK(cols == 856u && col_h == 480u && fmt == FB_RGB8);
+
+    std::vector<uint8_t> rgba(size_t(cols) * col_h * 4u, 0);
+    read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
+    auto px = [&](int x, int y) -> const uint8_t * { return &rgba[(size_t(y) * cols + size_t(x)) * 4u]; };
+    // Verify left widescreen margin, center, and right widescreen margin all received solid red!
+    CHECK(px(4, 240)[0] == 255 && px(4, 240)[1] == 0 && px(4, 240)[2] == 0);
+    CHECK(px(428, 240)[0] == 255 && px(428, 240)[1] == 0 && px(428, 240)[2] == 0);
+    CHECK(px(851, 240)[0] == 255 && px(851, 240)[1] == 0 && px(851, 240)[2] == 0);
+
+    // 2. Stereoscopic right-eye transfer MUST NOT advance AutoResolution frame timing!
+    display_transfer(FB_VADDR, LCD_TOP_R, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+    CHECK(take_frame_timing().serial == ft_left.serial);
+
+    // 3. Padded 256x432 bottom screen reusing SAME FB_PADDR @ 2x -> 640x480 upright solid green!
+    setup_basic_pica_state(FB_PADDR, 256, 432, 0, 112, 240.0f, 320.0f, 112, 431);
+    begin_draw();
+    const Vertex ga = make_vtx(-2.0f, -2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gb = make_vtx(2.0f, -2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gc = make_vtx(2.0f, 2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gd = make_vtx(-2.0f, 2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    draw_triangle(ga, gb, gc);
+    draw_triangle(ga, gc, gd);
+    end_draw();
+    flush_draws();
+    display_transfer(FB_VADDR, LCD_BOT, (432u << 16) | 256u, (320u << 16) | 240u, 0x00001004u);
+
+    const uint8_t *wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_bot != nullptr);
+    CHECK(cols == 640u && col_h == 480u && fmt == FB_RGB8);
+    rgba.assign(size_t(cols) * col_h * 4u, 0);
+    read_lcd_host(wide_bot, stride, fmt, int(cols), int(col_h), rgba.data());
+    CHECK(px(10, 240)[0] == 0 && px(10, 240)[1] == 255 && px(10, 240)[2] == 0);
+    CHECK(px(629, 240)[0] == 0 && px(629, 240)[1] == 255 && px(629, 240)[2] == 0);
+
+    // Top screen wide_lcd entry must still remain intact after bottom screen transfer!
+    CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) != nullptr);
+    CHECK(cols == 856u && col_h == 480u);
+
+    // 4. Verify 21:9 (margin=80) @ 1x -> 560x240 upright!
+    set_widescreen_margin(80);
+    set_resolution_scale(1);
+    setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
+    begin_draw();
+    const Vertex ba = make_vtx(-2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bb = make_vtx(2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bc = make_vtx(2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bd = make_vtx(-2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    draw_triangle(ba, bb, bc);
+    draw_triangle(ba, bc, bd);
+    end_draw();
+    flush_draws();
+    display_transfer(FB_VADDR, LCD_TOP_L, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+
+    wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_top != nullptr);
+    CHECK(cols == 560u && col_h == 240u);
+    rgba.assign(size_t(cols) * col_h * 4u, 0);
+    read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
+    CHECK(px(4, 120)[0] == 0 && px(4, 120)[1] == 0 && px(4, 120)[2] == 255);
+    CHECK(px(555, 120)[0] == 0 && px(555, 120)[1] == 0 && px(555, 120)[2] == 255);
+
+    // 5. Reset enhancements -> native 1x disables wide_lcd cleanly
+    set_widescreen_margin(0);
+    set_resolution_scale(1);
+    CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) == nullptr);
+}
+
+void test_pica_frag_safe_normalize() {
+#ifdef CLOCKWORK_SOURCE_DIR
+    const std::string path = std::string(CLOCKWORK_SOURCE_DIR) + "/runtime/src/video/gpu/shaders/pica.frag";
+    std::ifstream f(path);
+    CHECK(f.is_open());
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    const std::string src = ss.str();
+    CHECK(src.find("vec3 safe_normalize(") != std::string::npos);
+    CHECK(src.find("safe_normalize(view)") != std::string::npos);
+    CHECK(src.find("safe_normalize(half_v)") != std::string::npos);
+    CHECK(src.find("normalize(view)") == std::string::npos ||
+          src.find("normalize(view)") == src.find("safe_normalize(view)") + 5);
+    CHECK(src.find("normalize(half_v)") == std::string::npos ||
+          src.find("normalize(half_v)") == src.find("safe_normalize(half_v)") + 5);
+#endif
+}
+
+} // namespace
+
+int main() {
+    test_pure_classification();
+    test_padded_software_widescreen_and_scale();
+    test_pica_frag_safe_normalize();
+    std::printf("test_pica_padded_targets: all checks passed\n");
+    return 0;
+}

@@ -66,7 +66,10 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     uint32_t in_w = in_dims & 0xFFFF, in_h = in_dims >> 16;
     uint32_t out_w = out_dims & 0xFFFF, out_h = out_dims >> 16;
     uint32_t in_fmt = (flags >> 8) & 7, out_fmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
-    scene_frame_done(in_h);
+    note_display_transfer_target(in_w, in_h, out_w, out_h, flags);
+    const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
+    const bool right_eye = scr == ScreenKind::Top && is_right_eye_lcd(out);
+    scene_frame_done(scr, right_eye);
     if (flags & 8) {
         LOG("pica: display transfer in raw-copy mode is not supported");
         return;
@@ -88,15 +91,15 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     gpu::before_cpu_read(in, uint32_t(src_bytes));
     src = any_ptr(in, uint32_t(src_bytes));
     if (!src) return;
-    wide_display_transfer(in, out, in_w, in_h, out_w, flags);
+    wide_display_transfer(in, out, in_w, in_h, out_w, out_h, flags);
     convert_transfer(src, in_w, in_h, dst, out_w, out_h, flags);
     gpu::invalidate(out, uint32_t(dst_bytes));
     const int64_t xfer_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     time_transfer += xfer_ns;
-    if (in_h == 400) {
+    if (scr == ScreenKind::Top && !right_eye) {
         int margin = 0, s = 1;
         requested_enhancement(&margin, &s);
-        finish_top_frame_timing(xfer_ns, s, top_has_3d());
+        finish_top_frame_timing(xfer_ns, s, top_has_3d() || bottom_has_3d());
     }
 }
 

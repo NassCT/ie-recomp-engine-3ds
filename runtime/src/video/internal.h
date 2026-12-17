@@ -1,6 +1,7 @@
 #pragma once
 // Shared state of the PICA200 implementation (command processor, shaders, rasterizer).
 #include "color.h"
+#include "target_classify.h"
 
 #include <cstdint>
 #include <cstring>
@@ -208,18 +209,28 @@ struct DrawGeom {
     bool full_width; // reaches both sides (a banner, a title bar): stretched to the wide screen's edges
 };
 extern DrawGeom draw_geom;
+
 struct ShadowTarget {
     uint8_t *color, *depth;
-    uint32_t width, height; // in shadow pixels
-    int scale, margin;      // resolution factor; extra (unscaled) rows on each side
+    uint32_t width, height;     // in shadow pixels
+    uint32_t vis_height, pad_y; // active unscaled rows (400/320) and unused bottom padding (fb_h - vis_height)
+    int scale, margin;          // resolution factor; extra (unscaled) rows on each side
 };
-// redirects a top-screen render target to its enhanced shadow; false if this target isn't one
+// Records the source framebuffer dimensions observed in a DisplayTransfer to an LCD screen.
+void note_display_transfer_target(uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, uint32_t flags);
+// Classifies the active PICA200 render target (FB_DIM + viewport + observed DisplayTransfers).
+TargetGeometry current_target_geometry();
+// Publishes scene counters on display transfer (right_eye resets building state without publishing).
+void scene_frame_done(ScreenKind screen, bool right_eye);
+bool bottom_has_3d();
+// redirects a top/bottom render target to its enhanced shadow; false if this target isn't enhanced
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out);
 // call before a draw samples a texture at `addr`, so render-to-texture sees current pixels
 void wide_before_texture(uint32_t addr);
-// display-transfer hook: makes the wide frame and syncs the game's buffer (if `in` is shadowed)
-void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t flags);
+// display-transfer hook: makes the wide/upscaled frame and syncs the game's buffer (if `in` is shadowed)
+void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
+                           uint32_t flags);
 
 // Fragment lighting: a snapshot of the lighting registers and LUTs, taken per draw (and reused
 // while they don't change), so queued draws keep the lighting they were issued with

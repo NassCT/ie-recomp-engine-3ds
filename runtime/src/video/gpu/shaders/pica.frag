@@ -59,6 +59,11 @@ float lut_value(int table, int index, float delta) {
     return e.x + e.y * delta;
 }
 
+vec3 safe_normalize(vec3 v) {
+    float l = length(v);
+    return l > 0.0 ? v / l : vec3(0.0);
+}
+
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 // lights' primary (diffuse) and secondary (specular) colors
@@ -86,7 +91,7 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
         }
     }
     vec3 normal = rotate(q, surface_normal), tangent = rotate(q, surface_tangent);
-    vec3 nview = normalize(view);
+    vec3 nview = safe_normalize(view);
     vec3 diffuse_sum = vec3(0), specular_sum = vec3(0);
     float diffuse_alpha = 1.0, specular_alpha = 1.0;
 
@@ -97,8 +102,9 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
         bool two_sided = spot.w != 0.0;
         vec3 lv = pos.w != 0.0 ? pos.xyz : pos.xyz + view;
         float len = length(lv);
-        lv = len > 0.0 ? lv / len : lv;
+        lv = len > 0.0 ? lv / len : vec3(0.0);
         vec3 half_v = nview + lv;
+        vec3 nhalf = safe_normalize(half_v);
 
         float dist_atten = 1.0;
         if (((c1 >> (24 + num)) & 1) == 0) {
@@ -113,22 +119,22 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
             if (lut_use[u].x == 0) continue;
             float x = 0.0;
             int sel = lut_use[u].z;
-            if (sel == 0) x = dot(normal, normalize(half_v));
-            else if (sel == 1) x = dot(nview, normalize(half_v));
+            if (sel == 0) x = dot(normal, nhalf);
+            else if (sel == 1) x = dot(nview, nhalf);
             else if (sel == 2) x = dot(normal, nview);
             else if (sel == 3) x = dot(lv, normal);
             else if (sel == 4) x = dot(lv, spot.xyz);
             else if (sel == 5 && config == 8) {
-                vec3 h = normalize(half_v);
-                x = dot(h - normal * dot(normal, h), tangent);
+                x = dot(nhalf - normal * dot(normal, nhalf), tangent);
             }
             int index;
             float delta;
             if (lut_use[u].y != 0) {
-                x = two_sided ? abs(x) : max(x, 0.0);
+                x = clamp(two_sided ? abs(x) : max(x, 0.0), 0.0, 1.0);
                 index = int(clamp(floor(x * 256.0), 0.0, 255.0));
                 delta = x * 256.0 - float(index);
             } else {
+                x = clamp(x, -1.0, 1.0);
                 int s = int(clamp(floor(x * 128.0), -128.0, 127.0));
                 delta = x * 128.0 - float(s);
                 index = s & 0xFF;
