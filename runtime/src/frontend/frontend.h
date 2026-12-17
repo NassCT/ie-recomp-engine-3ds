@@ -28,6 +28,9 @@ Input input();
 // true when running headless (--headless, YW2_HEADLESS, or no display available)
 bool is_headless();
 void set_headless(bool on);
+// true when --benchmark was passed on the command line
+bool is_benchmark_cli();
+void set_benchmark_cli(bool on);
 // true when scripted/automated input (YW2_CONTROL, YW2_PRESS, YW2_CAPTURE_TITLE) is active
 bool is_scripted_input();
 

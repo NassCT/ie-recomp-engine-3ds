@@ -61,7 +61,7 @@ struct Settings {
     bool menu_music = true;          // the built-in launcher plays menu-music.wav if present (menu_music.h)
 
     // display
-    bool single_screen = false, swap_screens = false, picture_in_picture = true;
+    bool single_screen = false, second_window = false, swap_screens = false, picture_in_picture = true;
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
     int fps_cap = 60; // 60 (default) or 30

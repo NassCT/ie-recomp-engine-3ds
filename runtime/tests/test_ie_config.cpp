@@ -34,6 +34,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.effective_widescreen == true);
     CHECK(v.effective_widescreen_margin == 14);
     CHECK(v.layout == "hybrid");
+    CHECK(v.second_window == false);
     CHECK(v.swap_screens == false);
     CHECK(v.pip == true);
     CHECK(v.pip_spot == "bottom-right");

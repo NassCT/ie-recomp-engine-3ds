@@ -4,15 +4,47 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace frontend::pause_menu {
 
 enum class Action { None, Resume, Restart, Quit };
 
+struct BenchmarkUiScale {
+    int scale = 1;
+    double mean_ms = 0.0;
+    double p50_ms = 0.0;
+    double p95_ms = 0.0;
+    double p99_ms = 0.0;
+    double within_budget_pct = 0.0;
+    bool sustainable = false;
+};
+
+struct BenchmarkUi {
+    bool available = false;
+    bool running = false;
+    bool completed = false;
+    bool in_warmup = false;
+    bool limited_3d = false;
+    int current_scale = 1;
+    int phase_index = 1; // 1-based for display
+    int total_phases = 4;
+    float progress = 0.0f;
+    int recommended_scale = 1;
+    double target_budget_ms = 33.333;
+    double recommended_mean_ms = 0.0;
+    double recommended_p95_ms = 0.0;
+    std::vector<BenchmarkUiScale> scales;
+};
+
 struct Callbacks {
     std::function<void()> on_display_changed;
     std::function<void()> on_audio_changed;
     std::function<void()> on_language_changed;
+    std::function<BenchmarkUi()> benchmark_status;
+    std::function<void()> benchmark_start;
+    std::function<void()> benchmark_stop;
+    std::function<void(int)> benchmark_applied;
 };
 
 void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_title, const Callbacks &callbacks);
@@ -22,6 +54,10 @@ void shutdown();
 void set_active_renderer(const std::string &name);
 // Updates the currently active scale chosen by resolution_3d = auto (0 when fixed).
 void set_auto_resolution_scale(int scale);
+// Switches to Display and opens the Performance Benchmark result modal.
+void open_benchmark_results();
+bool is_modal_open();
+void dismiss_modal();
 // Tracks the last input device (keyboard/mouse vs gamepad) for button_icons = auto.
 void track_input_device(const SDL_Event &e);
 // Records the connected controller type so button_icons = auto picks Xbox/PlayStation/Nintendo labels.
@@ -38,4 +74,9 @@ bool handle_event(const SDL_Event &e);
 // chooses Resume, Restart, or Quit.
 Action render(SDL_Window *window, SDL_Renderer *renderer);
 
+// Draws non-interactive localized HUD toast (bottom-center) and/or status badge (top-right)
+// during unpaused gameplay using the embedded 6-language fonts. No-op when both are empty.
+void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge);
+
 } // namespace frontend::pause_menu
+
