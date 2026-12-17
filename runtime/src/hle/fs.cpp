@@ -9,6 +9,7 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -146,10 +147,13 @@ void format_short_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_o
 struct File;
 std::mutex host_files_lock;
 std::set<File *> open_host_files;
+std::atomic<fs::SaveWriteCallback> save_write_cb{nullptr};
 
 struct File : Service {
     // RomFS-backed (read-only: the game's, or its update's) or a host file
     bool romfs = false, update = false;
+    bool is_save_archive = false;
+    uint64_t bytes_written = 0;
     std::fstream host;
     stdfs::path host_path;
 
@@ -209,6 +213,7 @@ struct File : Service {
                 break;
             }
             bool ok = false;
+            uint64_t total_written = 0;
             {
                 std::lock_guard lk(host_files_lock);
                 host.clear();
@@ -216,6 +221,10 @@ struct File : Service {
                 host.write(reinterpret_cast<const char *>(mem::ptr(src)), len);
                 host.flush();
                 ok = !host.fail();
+                if (ok && len > 0) {
+                    bytes_written += len;
+                    total_written = bytes_written;
+                }
             }
             if (!ok) {
                 LOG("fs: write to %s did not complete", host_path.string().c_str());
@@ -224,6 +233,9 @@ struct File : Service {
                 r.push(desc);
                 r.push(src);
                 break;
+            }
+            if (is_save_archive && total_written > 0) {
+                if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
             }
             auto r = req.reply(2, 2);
             r.push(len);
@@ -248,18 +260,32 @@ struct File : Service {
             break;
         }
         case 0x0808: { // Close
-            std::lock_guard lk(host_files_lock);
-            open_host_files.erase(this);
-            if (host.is_open()) {
-                host.flush();
-                host.close();
+            uint64_t total_written = 0;
+            {
+                std::lock_guard lk(host_files_lock);
+                open_host_files.erase(this);
+                if (host.is_open()) {
+                    host.flush();
+                    host.close();
+                }
+                total_written = bytes_written;
+            }
+            if (is_save_archive && total_written > 0) {
+                if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
             }
             req.reply(1, 0);
             break;
         }
         case 0x0809: { // Flush
-            std::lock_guard lk(host_files_lock);
-            flush_locked();
+            uint64_t total_written = 0;
+            {
+                std::lock_guard lk(host_files_lock);
+                flush_locked();
+                total_written = bytes_written;
+            }
+            if (is_save_archive && total_written > 0) {
+                if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
+            }
             req.reply(1, 0);
             break;
         }
@@ -476,6 +502,7 @@ struct FsUser : Service {
             if (!create) return ERR_FILE_NOT_FOUND;
             std::ofstream(*p, std::ios::binary);
         }
+        f->is_save_archive = (a.id == SAVE_DATA);
         f->host_path = *p;
         {
             std::lock_guard lk(host_files_lock);
@@ -765,6 +792,10 @@ namespace fs {
 void flush_all() {
     std::lock_guard lk(host_files_lock);
     for (File *f : open_host_files) f->flush_locked();
+}
+
+void set_save_write_callback(SaveWriteCallback cb) {
+    save_write_cb.store(cb, std::memory_order_release);
 }
 
 std::optional<std::filesystem::path> resolve_archive_path(const std::filesystem::path &root, uint32_t path_type,

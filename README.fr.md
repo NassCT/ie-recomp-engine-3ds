@@ -15,25 +15,28 @@ Ce dépôt héberge le moteur 3DS du projet IE Recomp. **Le launcher est [IE Rec
 > **Le jeu n'est pas inclus.** Ce dépôt ne contient aucune donnée ni aucun code du jeu. Apportez le dump décrypté d'une cartouche que vous possédez : le jeu est extrait, recompilé et compilé localement sur votre PC. Projet de fans à but non lucratif, sans affiliation avec LEVEL-5 ni Nintendo.
 
 > [!NOTE]
-> **Travail en cours (0.1.0, non publiée).** Sur *Les Ogres attaquent !* (Europe : En/Fr/De), le jeu démarre et tourne avec le son à travers le logo Level-5, l'écran titre, Nouvelle partie, la saisie du nom et la première scène dans la rue — sans aucun fichier `shared_font.bin` externe requis (police système de secours SIL OFL synthétisée en mémoire).
+> **Travail en cours (0.1.0, non publiée).** Les **6 cartouches européennes** (*Les Ogres attaquent !*, *Feu Explosif* et *Foudre Céleste*, éditions En/Fr/De et En/Es/It) démarrent et tournent avec le son à travers le logo Level-5, l'écran titre, Nouvelle partie, la saisie du nom et la première scène du chapitre 1 — sans aucun fichier `shared_font.bin` externe requis (police système de secours SIL OFL synthétisée en mémoire).
 >
 > Principales fonctionnalités déjà en place :
-> - Cadenceur audio adaptatif (`AudioPacer`) avec fondus anti-clic et journaux compatibles avec le dépannage RecompLauncher ;
-> - Écran large (`Auto`, `16:10`, `16:9`, `21:9`, `Désactivé`), résolution 3D fixe (`×1` à `×4`) et automatique (`Auto`), plafond `30`/`60` i/s, filtre `LCD` et petit écran PiP déplaçable à la souris ;
-> - Menu pause en jeu au style IE Recomp (EN/FR/IT/JA) avec phrases d'aide par option, raccourcis clavier/manette multi-liaisons (gâchettes et sticks) et accélération ×2 à ×10 (`R2` / `Tab` maintenu, `F2` bascule) ;
-> - Présence Discord (RPC) toujours active par IPC local, intégration CLI/INI au launcher (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`) et empaquetage du kit (`tools/kit.py`).
+> - **Vidéo et PICA200** : rasteriseur logiciel PICA200 optimisé ×3,15 à ×3,47 bit à bit, shaders SPIR-V Vulkan/D3D12 et **Metal MSL 2.3** natifs avec repli GPU durci, écran large (`Auto`, `16:10`, `16:9`, `21:9`, `Désactivé`), résolution 3D fixe (`×1` à `×4`) et automatique (`Auto`), **test de performance 3D** intégré (`--benchmark` / menu pause), plafond `30`/`60` i/s, filtre `LCD`, petit écran PiP déplaçable à la souris et **mode deuxième fenêtre** (`second_window`) ;
+> - **Audio et confort** : cadenceur adaptatif (`AudioPacer`) avec fondus anti-clic et journaux compatibles RecompLauncher, **accélération** ×2 à ×10 (`R2` / `Tab` maintenu, `F2` bascule) avec indicateur en incrustation et **captures d'écran PNG `F12`** asynchrones ;
+> - **Menu pause et commandes** : menu pause en jeu au style IE Recomp en **6 langues** (EN / FR / IT / JA / ES / DE) avec phrases d'aide par option, **schéma interactif de la console 3DS** et raccourcis clavier/manette multi-liaisons (gâchettes et sticks) ;
+> - **Succès et écosystème** : onglet **Succès** et notifications coulissantes de déblocage avec persistance JSON atomique et prise en charge optionnelle du canal RecompLauncher `RL_SESSION`, présence Discord (RPC) toujours active par IPC local, intégration CLI/INI au launcher (`ie3*.ini` sur les 6 éditions) et empaquetage du kit (`tools/kit.py`).
 >
 > Des captures d'écran arriveront avec la première version publiée.
 
 ## Dumps acceptés
 
-| Jeu | Code produit | Title ID | Avancement |
-|---|---|---|---|
-| Inazuma Eleven 3 : Team Ogre Attacks! (Europe, En/Fr/De) | `CTR-P-AXGP` | `00040000000F7F00` | première scène |
-| Inazuma Eleven 3 : Bomb Blast (Europe, En/Fr/De) | `CTR-P-AXBP` | `00040000000F7B00` | non testé |
-| Inazuma Eleven 3 : Lightning Bolt (Europe, En/Fr/De) | `CTR-P-AXSP` | `00040000000F7D00` | non testé |
+| Jeu | Langues | Code produit | Title ID | Avancement |
+|---|---|---|---|---|
+| Inazuma Eleven 3 : Les Ogres attaquent ! (Europe) | En / Fr / De | `CTR-P-AXGP` | `00040000000F7F00` | chapitre 1 (première scène) |
+| Inazuma Eleven 3 : Les Ogres attaquent ! (Europe) | En / Es / It | `CTR-P-AXGZ` | `00040000000F8000` | chapitre 1 (première scène) |
+| Inazuma Eleven 3 : Feu Explosif (Europe) | En / Fr / De | `CTR-P-AXBP` | `00040000000F7B00` | chapitre 1 (première scène) |
+| Inazuma Eleven 3 : Feu Explosif (Europe) | En / Es / It | `CTR-P-AXBZ` | `00040000000F7C00` | chapitre 1 (première scène) |
+| Inazuma Eleven 3 : Foudre Céleste (Europe) | En / Fr / De | `CTR-P-AXSP` | `00040000000F7D00` | chapitre 1 (première scène) |
+| Inazuma Eleven 3 : Foudre Céleste (Europe) | En / Es / It | `CTR-P-AXSZ` | `00040000000F7E00` | chapitre 1 (première scène) |
 
-Les cartouches anglais, espagnol et italien (`AXGZ`, `AXBZ`, `AXSZ`) viendront ensuite. La liste complète se trouve dans [`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json).
+La liste complète avec empreintes SHA-1 vérifiées se trouve dans [`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json).
 
 Pour préparer votre dump :
 1. Copiez la cartouche avec GodMode9 (*Dump cart (trimmed)*).

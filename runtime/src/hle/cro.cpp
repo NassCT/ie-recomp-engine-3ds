@@ -202,6 +202,7 @@ std::vector<Running> running;
 std::mutex active_modules_lock;
 std::vector<std::string> active_module_names;
 std::atomic<uint64_t> active_modules_gen{0};
+std::atomic<ModuleLoadedCallback> module_loaded_cb{nullptr};
 
 void publish_active_modules(const Loader &l) {
     std::vector<std::string> names;
@@ -696,6 +697,10 @@ std::vector<std::string> loaded_modules() {
 
 uint64_t module_generation() { return active_modules_gen.load(std::memory_order_acquire); }
 
+void set_module_loaded_callback(ModuleLoadedCallback cb) {
+    module_loaded_cb.store(cb, std::memory_order_release);
+}
+
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
     bool created_copy = false;
     uint32_t base = copy_in(address, buffer, size, &created_copy);
@@ -758,6 +763,9 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
     }
     place_code(added.name, base, size);
     publish_active_modules(l);
+    if (ModuleLoadedCallback cb = module_loaded_cb.load(std::memory_order_acquire); cb && !added.name.empty()) {
+        cb(added.name);
+    }
     LOG("ldr:ro: loaded %s at %08x (data %08x, bss %08x, fixed %#x)", added.name.c_str(), base, data, bss, fixed);
     return 0;
 }
@@ -776,6 +784,9 @@ uint32_t link(uint32_t address) {
     // (e.g. IE3 loads ina_menu / ina_main3ogre with auto_link=0 and then invokes LinkCRO).
     link_exports(target, true);
     publish_active_modules(l);
+    if (ModuleLoadedCallback cb = module_loaded_cb.load(std::memory_order_acquire); cb && !target.name.empty()) {
+        cb(target.name);
+    }
     return 0;
 }
 

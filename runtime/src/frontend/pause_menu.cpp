@@ -1,5 +1,6 @@
 #include "pause_menu.h"
 
+#include "achievements.h"
 #include "controls_diagram.h"
 #include "settings.h"
 #include "ui/fonts_embedded.h"
@@ -58,7 +59,7 @@ enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
 struct State {
     bool initialized = false;
     bool open = false;
-    int page = 0; // 0 Display, 1 Sound, 2 Controls, 3 General
+    int page = 0; // 0 Display, 1 Sound, 2 Controls, 3 Achievements, 4 General
     int controls_tab = 0; // 0 Keyboard, 1 Gamepad
     bool controls_tab_chosen = false;
     int diagram_selected = C_A;
@@ -2085,6 +2086,116 @@ void draw_controls_page() {
     }
 }
 
+void draw_achievement_badge(ImDrawList *dl, ImVec2 lo, float size, bool unlocked, bool secret_locked,
+                            float alpha = 1.0f) {
+    const ImVec2 hi(lo.x + size, lo.y + size);
+    const float r = U(7.0f);
+    if (unlocked) {
+        fill_rect_vgrad(dl, lo, hi, faded(rgba(22, 54, 128), 0.92f * alpha), faded(rgba(10, 26, 68), 0.95f * alpha), r);
+        dl->AddRect(lo, hi, faded(rgba(58, 208, 255), 0.65f * alpha), r, 0, U(1.3f));
+        draw_icon(dl, "trophy", ImVec2(lo.x + size * 0.5f, lo.y + size * 0.5f), size * 0.56f, faded(kYellow, alpha),
+                  faded(rgba(10, 24, 62), alpha));
+    } else {
+        fill_rect_vgrad(dl, lo, hi, faded(rgba(12, 24, 58), 0.72f * alpha), faded(rgba(8, 16, 42), 0.80f * alpha), r);
+        dl->AddRect(lo, hi, faded(rgba(120, 190, 255), 0.22f * alpha), r, 0, U(1.0f));
+        draw_icon(dl, secret_locked ? "lock" : "trophy", ImVec2(lo.x + size * 0.5f, lo.y + size * 0.5f), size * 0.52f,
+                  faded(kMute, 0.52f * alpha), faded(rgba(8, 16, 42), alpha));
+    }
+}
+
+void draw_achievements_page() {
+    const achievements::AchievementsManager &mgr = achievements::manager();
+    const std::vector<achievements::AchievementView> items =
+        mgr.snapshot(ui::language_code(), ui::L("Secret achievement"), ui::L("Keep playing to find out."));
+    if (items.empty()) {
+        note_box(ui::L("No achievements found (achievements/achievements.json next to the game)."));
+        return;
+    }
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const int unlocked = mgr.unlocked_count();
+    const int total = int(items.size());
+    {
+        char count[32], of[64];
+        std::snprintf(count, sizeof count, "%d", unlocked);
+        std::snprintf(of, sizeof of, ui::L("/ %d unlocked"), total);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float avail = std::max(U(120.0f), ImGui::GetContentRegionAvail().x - U(8.0f));
+        const ImVec2 cs = text_size(g_st.fonts.heavy, 26.0f, count);
+        const ImVec2 os = text_size(g_st.fonts.label, 13.0f, of);
+        text_at(dl, g_st.fonts.heavy, 26.0f, at, kYellow, count);
+        text_at(dl, g_st.fonts.label, 13.0f, ImVec2(at.x + cs.x + U(8.0f), at.y + cs.y - os.y - U(5.0f)), kMute, of);
+
+        const float bar_x = at.x + cs.x + U(8.0f) + os.x + U(18.0f);
+        const float bar_w = avail - (bar_x - at.x);
+        if (bar_w >= U(40.0f)) {
+            const float bar_h = U(9.0f);
+            const ImVec2 blo(bar_x, at.y + (cs.y - bar_h) * 0.5f);
+            const ImVec2 bhi(bar_x + bar_w, blo.y + bar_h);
+            fill_slanted(dl, blo, bhi, kSkew, rgba(10, 26, 66, 0.85f), rgba(14, 34, 84, 0.85f), -1, U(3.5f));
+            const float frac = total > 0 ? float(unlocked) / float(total) : 0.0f;
+            if (frac > 0.005f) {
+                fill_slanted(dl, blo, ImVec2(blo.x + std::max(U(6.0f), bar_w * frac), bhi.y), kSkew, kOnLeft, kCyan, -1,
+                             U(3.5f));
+            }
+            outline_slanted(dl, blo, bhi, kSkew, rgba(120, 190, 255, 0.35f), U(1.0f), -1, U(3.5f));
+        }
+
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + cs.y + U(10.0f)));
+        ImGui::Dummy(ImVec2(avail, 0));
+    }
+
+    const float badge_sz = U(44.0f);
+    const float pad = U(9.0f);
+    for (const achievements::AchievementView &item : items) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float avail = std::max(U(120.0f), ImGui::GetContentRegionAvail().x - U(8.0f));
+        const bool secret_locked = item.secret && !item.unlocked;
+
+        const std::string when = item.unlocked ? achievements::short_date(item.unlocked_at) : std::string();
+        char pts_buf[24] = {};
+        if (!secret_locked && item.points > 0) std::snprintf(pts_buf, sizeof pts_buf, "+%d", item.points);
+        const float when_w = when.empty() ? 0.0f : text_size(g_st.fonts.label, 12.0f, when.c_str()).x;
+        const float pts_w = pts_buf[0] ? text_size(g_st.fonts.bold, 12.0f, pts_buf).x : 0.0f;
+        const float right_w = std::max(when_w, pts_w) + ((when_w > 0.0f || pts_w > 0.0f) ? U(16.0f) : 0.0f);
+
+        const float text_x = p.x + badge_sz + U(14.0f);
+        const float text_w = std::max(U(80.0f), avail - (text_x - p.x) - right_w);
+        const ImVec2 ns = text_size(g_st.fonts.label, 14.5f, item.name.c_str(), text_w);
+        const ImVec2 ds = text_size(g_st.fonts.text, 12.0f, item.description.c_str(), text_w);
+        const float row_h = std::max(badge_sz, ns.y + ds.y + U(2.0f)) + pad * 2.0f;
+
+        dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + avail, p.y), kLine, 1.0f);
+        draw_achievement_badge(dl, ImVec2(p.x, p.y + (row_h - badge_sz) * 0.5f), badge_sz, item.unlocked,
+                               secret_locked);
+
+        const float ty = p.y + (row_h - ns.y - ds.y - U(2.0f)) * 0.5f;
+        const float fade = item.unlocked ? 1.0f : 0.62f;
+        text_at(dl, g_st.fonts.label, 14.5f, ImVec2(text_x, ty), faded(kInk, fade), item.name.c_str(), text_w);
+        text_at(dl, g_st.fonts.text, 12.0f, ImVec2(text_x, ty + ns.y + U(2.0f)), faded(kMute, fade),
+                item.description.c_str(), text_w);
+
+        if (!when.empty() && pts_buf[0]) {
+            const ImVec2 ws = text_size(g_st.fonts.label, 12.0f, when.c_str());
+            const ImVec2 ps = text_size(g_st.fonts.bold, 12.0f, pts_buf);
+            const float ry = p.y + (row_h - ws.y - ps.y - U(2.0f)) * 0.5f;
+            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(p.x + avail - ws.x, ry), kYellow, when.c_str());
+            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(p.x + avail - ps.x, ry + ws.y + U(2.0f)), kCyan, pts_buf);
+        } else if (!when.empty()) {
+            const ImVec2 ws = text_size(g_st.fonts.label, 12.0f, when.c_str());
+            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(p.x + avail - ws.x, p.y + (row_h - ws.y) * 0.5f), kYellow,
+                    when.c_str());
+        } else if (pts_buf[0]) {
+            const ImVec2 ps = text_size(g_st.fonts.bold, 12.0f, pts_buf);
+            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(p.x + avail - ps.x, p.y + (row_h - ps.y) * 0.5f),
+                    faded(kMute, 0.72f), pts_buf);
+        }
+
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + row_h));
+        ImGui::Dummy(ImVec2(avail, 0));
+    }
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
@@ -2374,10 +2485,11 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         const char *label;
         const char *icon;
     };
-    static constexpr TabDef kTabs[4] = {
+    static constexpr TabDef kTabs[5] = {
         {"tab_display", "Display", "monitor"},
         {"tab_sound", "Sound", "speaker"},
         {"tab_controls", "Controls", "pad"},
+        {"tab_achievements", "Achievements", "trophy"},
         {"tab_general", "General", "globe"},
     };
 
@@ -2392,7 +2504,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
     sy += U(52.0f);
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         ImGui::SetCursorScreenPos(ImVec2(sx, sy));
         if (slanted_button(kTabs[i].id, ui::L(kTabs[i].label), kTabs[i].icon, bw, 36.0f,
                            g_st.page == i ? Tone::On : Tone::Glass, true)) {
@@ -2423,6 +2535,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     case 0: draw_display_page(); break;
     case 1: draw_sound_page(); break;
     case 2: draw_controls_page(); break;
+    case 3: draw_achievements_page(); break;
     default: draw_general_page(); break;
     }
     ImGui::EndChild();
@@ -2562,8 +2675,10 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     return g_st.pending_action;
 }
 
-void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge) {
-    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty())) return;
+void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
+                        const AchievementToast *achievement) {
+    const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
+    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty() && !show_ach)) return;
 
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
@@ -2583,16 +2698,58 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
 
+    float top_right_y = U(14.0f);
     if (!badge.empty()) {
         const ImVec2 ts = text_size(g_st.fonts.label, 13.0f, badge.c_str());
         const float px = U(14.0f), py = U(6.0f);
         const float bw = ts.x + px * 2.0f;
         const float bh = ts.y + py * 2.0f;
-        const ImVec2 lo(screen.x - bw - U(18.0f), U(14.0f));
+        const ImVec2 lo(screen.x - bw - U(18.0f), top_right_y);
         const ImVec2 hi(lo.x + bw, lo.y + bh);
         fill_slanted(dl, lo, hi, kSkew, rgba(8, 22, 56, 0.84f), rgba(16, 44, 108, 0.88f), -1, U(5));
         outline_slanted(dl, lo, hi, kSkew, rgba(58, 208, 255, 0.65f), U(1.2f), -1, U(5));
         text_at(dl, g_st.fonts.label, 13.0f, ImVec2(lo.x + px, lo.y + py), kYellow, badge.c_str());
+        top_right_y = hi.y + U(10.0f);
+    }
+
+    if (show_ach) {
+        const float shown = std::clamp(achievement->shown, 0.0f, 1.0f);
+        const float pad = U(12.0f), icon_sz = U(42.0f);
+        const char *hdr = ui::L("ACHIEVEMENT UNLOCKED");
+        const ImVec2 t1 = text_size(g_st.fonts.heavy, 11.0f, hdr);
+        const ImVec2 t2 = text_size(g_st.fonts.label, 14.5f, achievement->title.c_str());
+        char pts_buf[24] = {};
+        if (achievement->points > 0) std::snprintf(pts_buf, sizeof pts_buf, "+%d", achievement->points);
+        const float pts_w = pts_buf[0] ? (text_size(g_st.fonts.bold, 12.0f, pts_buf).x + U(12.0f)) : 0.0f;
+        const float text_w = std::max(t1.x, t2.x + pts_w);
+        const float width = std::min(icon_sz + text_w + pad * 3.0f, std::max(U(180.0f), screen.x - pad * 2.0f));
+        const float height = icon_sz + pad * 2.0f;
+        const float y = top_right_y - (1.0f - shown) * (height + top_right_y);
+        const ImVec2 lo(screen.x - width - U(16.0f), y);
+        const ImVec2 hi(lo.x + width, lo.y + height);
+        dl->AddRectFilledMultiColor(lo, hi, faded(rgba(10, 24, 62), 0.95f * shown),
+                                    faded(rgba(10, 24, 62), 0.95f * shown), faded(rgba(6, 14, 40), 0.97f * shown),
+                                    faded(rgba(6, 14, 40), 0.97f * shown));
+        dl->AddRect(lo, hi, faded(rgba(120, 190, 255, 0.35f), shown), U(6.0f), 0, U(1.2f));
+        const ImVec2 strip[4] = {lo, ImVec2(lo.x + width * 0.62f, lo.y),
+                                 ImVec2(lo.x + width * 0.62f - U(6.0f), lo.y + U(3.0f)), ImVec2(lo.x, lo.y + U(3.0f))};
+        const int first = dl->VtxBuffer.Size;
+        dl->AddConvexPolyFilled(strip, 4, faded(kCyan, shown));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size, lo, strip[1], faded(kCyan, shown),
+                                                      faded(kBlue, shown));
+        draw_achievement_badge(dl, ImVec2(lo.x + pad, lo.y + pad), icon_sz, true, false, shown);
+        const float text_x = lo.x + pad * 2.0f + icon_sz;
+        const float text_y = lo.y + (height - t1.y - t2.y) * 0.5f;
+        dl->PushClipRect(lo, ImVec2(hi.x - pad, hi.y), true);
+        text_at(dl, g_st.fonts.heavy, 11.0f, ImVec2(text_x, text_y), faded(kYellow, shown), hdr);
+        text_at(dl, g_st.fonts.label, 14.5f, ImVec2(text_x, text_y + t1.y), faded(IM_COL32_WHITE, shown),
+                achievement->title.c_str());
+        if (pts_buf[0]) {
+            const ImVec2 ps = text_size(g_st.fonts.bold, 12.0f, pts_buf);
+            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(hi.x - pad - ps.x, text_y + t1.y + (t2.y - ps.y) * 0.5f),
+                    faded(kCyan, shown), pts_buf);
+        }
+        dl->PopClipRect();
     }
 
     if (!toast.empty()) {

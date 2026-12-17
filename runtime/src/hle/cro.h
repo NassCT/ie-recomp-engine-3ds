@@ -24,6 +24,10 @@ std::vector<std::string> loaded_modules();
 // Monotonically increasing counter bumped whenever the linked dynamic CRO set changes.
 uint64_t module_generation();
 
+// Optional callback invoked when a dynamic CRO module is loaded or linked.
+using ModuleLoadedCallback = void (*)(const std::string &name);
+void set_module_loaded_callback(ModuleLoadedCallback cb);
+
 // ldr:ro's work; all return a result code (0 for success). Call with the kernel lock held.
 uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address);
 uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, uint32_t data_size, uint32_t bss,

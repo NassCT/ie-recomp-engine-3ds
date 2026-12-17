@@ -21,28 +21,31 @@ The Nintendo DS games (Inazuma Eleven 1 and 2) have their own engine.
 > project with no affiliation to LEVEL-5 or Nintendo.
 
 > [!NOTE]
-> **Early work (0.1.0, not released).** On *Team Ogre Attacks!* (Europe: En/Fr/De), the game boots and runs with
-> sound through the Level-5 logo, title screen, New Game, name entry, and the first scene in the street — with
-> zero external `shared_font.bin` required (clean-room SIL OFL fallback font synthesized in memory).
+> **Early work (0.1.0, not released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and
+> *Lightning Bolt*, both En/Fr/De and En/Es/It editions) boot and run with sound through the Level-5 logo, title
+> screen, New Game, name entry, and the first scene of Chapter 1 — with zero external `shared_font.bin` required
+> (clean-room SIL OFL fallback font synthesized in memory).
 >
 > Key engine features already in place:
-> - Adaptive `AudioPacer` with anti-click fade ramps and RecompLauncher-safe logs;
-> - Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, `30`/`60` fps presentation cap, `LCD` filter, and mouse-draggable PiP;
-> - IE Recomp in-game pause menu (EN/FR/IT/JA) with per-option help lines, multi-binding keyboard/gamepad controls (triggers & sticks), and ×2–×10 fast-forward (`R2` / `Tab` hold, `F2` toggle);
-> - Always-on Discord Rich Presence over local IPC, launcher CLI/INI integration (`ie3ogre.ini`, `ie3bomb.ini`, `ie3spark.ini`), and kit packaging (`tools/kit.py`).
+> - **Video & PICA200**: ×3.15–×3.47 bit-exact PICA200 software rasterizer optimization, Vulkan/D3D12 SPIR-V and native **Metal MSL 2.3** shaders with hardened GPU fallback, Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, integrated **3D Performance Benchmark** (`--benchmark` / Pause menu), `30`/`60` fps cap, `LCD` filter, mouse-draggable PiP, and **Second Window Mode** (`second_window`);
+> - **Audio & Comfort**: adaptive `AudioPacer` with anti-click fade ramps and RecompLauncher-safe logs, ×2–×10 **Fast-Forward** (`R2` / `Tab` hold, `F2` toggle) with HUD badge, and non-blocking async **`F12` PNG screenshots**;
+> - **Pause Menu & Controls**: IE Recomp in-game pause menu in **6 languages** (EN / FR / IT / JA / ES / DE) with per-option help lines, an **interactive 3DS controls diagram**, and multi-binding keyboard/controller mappings (triggers & sticks);
+> - **Achievements & Ecosystem**: local **Achievements** tab and sliding unlock notifications backed by atomic JSON persistence plus optional RecompLauncher `RL_SESSION` integration, always-on Discord Rich Presence over local IPC, launcher CLI/INI integration (`ie3*.ini` across all 6 editions), and kit packaging (`tools/kit.py`).
 >
 > Screenshots will come with the first release.
 
 ## Accepted dumps
 
-| Game | Product code | Title ID | Progress |
-|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks! (Europe, En/Fr/De) | `CTR-P-AXGP` | `00040000000F7F00` | first scene |
-| Inazuma Eleven 3: Bomb Blast (Europe, En/Fr/De) | `CTR-P-AXBP` | `00040000000F7B00` | not tested |
-| Inazuma Eleven 3: Lightning Bolt (Europe, En/Fr/De) | `CTR-P-AXSP` | `00040000000F7D00` | not tested |
+| Game | Languages | Product code | Title ID | Progress |
+|---|---|---|---|---|
+| Inazuma Eleven 3: Team Ogre Attacks! (Europe) | En / Fr / De | `CTR-P-AXGP` | `00040000000F7F00` | Chapter 1 first scene |
+| Inazuma Eleven 3: Team Ogre Attacks! (Europe) | En / Es / It | `CTR-P-AXGZ` | `00040000000F8000` | Chapter 1 first scene |
+| Inazuma Eleven 3: Bomb Blast (Europe) | En / Fr / De | `CTR-P-AXBP` | `00040000000F7B00` | Chapter 1 first scene |
+| Inazuma Eleven 3: Bomb Blast (Europe) | En / Es / It | `CTR-P-AXBZ` | `00040000000F7C00` | Chapter 1 first scene |
+| Inazuma Eleven 3: Lightning Bolt (Europe) | En / Fr / De | `CTR-P-AXSP` | `00040000000F7D00` | Chapter 1 first scene |
+| Inazuma Eleven 3: Lightning Bolt (Europe) | En / Es / It | `CTR-P-AXSZ` | `00040000000F7E00` | Chapter 1 first scene |
 
-The cartridges with English, Spanish and Italian (`AXGZ`, `AXBZ`, `AXSZ`) come later. The full list is in
-[`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json).
+The full list with verified SHA-1 hashes is in [`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json).
 
 To get your dump:
 1. Dump the cartridge with GodMode9 (*Dump cart (trimmed)*).
