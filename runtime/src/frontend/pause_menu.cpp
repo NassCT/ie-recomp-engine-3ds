@@ -1,5 +1,6 @@
 #include "pause_menu.h"
 
+#include "controls_diagram.h"
 #include "settings.h"
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
@@ -60,6 +61,7 @@ struct State {
     int page = 0; // 0 Display, 1 Sound, 2 Controls, 3 General
     int controls_tab = 0; // 0 Keyboard, 1 Gamepad
     bool controls_tab_chosen = false;
+    int diagram_selected = C_A;
     std::string game_title;
     std::string active_renderer;
     int auto_res_scale = 0;
@@ -875,6 +877,7 @@ void draw_binding_row(const char *id, const char *label, bool is_shortcut, int i
         g_st.capture_shortcut = is_shortcut;
         g_st.capture_append = false;
         g_st.capture_index = index;
+        if (!is_shortcut && index >= 0 && index < CONTROL_COUNT) g_st.diagram_selected = index;
     }
 
     ImGui::SetCursorScreenPos(ImVec2(add_x, y));
@@ -885,6 +888,7 @@ void draw_binding_row(const char *id, const char *label, bool is_shortcut, int i
         g_st.capture_shortcut = is_shortcut;
         g_st.capture_append = true;
         g_st.capture_index = index;
+        if (!is_shortcut && index >= 0 && index < CONTROL_COUNT) g_st.diagram_selected = index;
     }
 
     ImGui::SetCursorScreenPos(ImVec2(clear_x, y));
@@ -902,6 +906,982 @@ void draw_binding_row(const char *id, const char *label, bool is_shortcut, int i
 
     const float next_y = std::max(text_bottom, y + U(32.0f)) + U(10.0f);
     ImGui::SetCursorScreenPos(ImVec2(start.x, next_y));
+    ImGui::Dummy(ImVec2(1, 0));
+}
+
+void fill_rect_vgrad(ImDrawList *dl, ImVec2 lo, ImVec2 hi, ImU32 top_col, ImU32 bot_col, float r = 0.0f,
+                     ImDrawFlags flags = ImDrawFlags_RoundCornersAll) {
+    const int first = dl->VtxBuffer.Size;
+    dl->AddRectFilled(lo, hi, top_col, r, flags);
+    if (top_col != bot_col && first < dl->VtxBuffer.Size) {
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size, lo, ImVec2(lo.x, hi.y),
+                                                      top_col, bot_col);
+    }
+}
+
+void fill_circle_vgrad(ImDrawList *dl, ImVec2 c, float r, ImU32 top_col, ImU32 bot_col, int segs = 28) {
+    const int first = dl->VtxBuffer.Size;
+    dl->AddCircleFilled(c, r, top_col, segs);
+    if (top_col != bot_col && first < dl->VtxBuffer.Size) {
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size,
+                                                      ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), top_col, bot_col);
+    }
+}
+
+float diagram_font_px(const ImFont *font, float canonical_px, float scale) {
+    return std::max(9.0f, canonical_px * scale) * line_per_em(font);
+}
+
+bool has_arrow_utf8(const char *text) { return text && std::strstr(text, "\xE2\x86") != nullptr; }
+
+std::string short_key_label(int scancode) {
+    switch (scancode) {
+    case SDL_SCANCODE_UP: return "\xE2\x86\x91";    // ↑
+    case SDL_SCANCODE_DOWN: return "\xE2\x86\x93";  // ↓
+    case SDL_SCANCODE_LEFT: return "\xE2\x86\x90";  // ←
+    case SDL_SCANCODE_RIGHT: return "\xE2\x86\x92"; // →
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: return "Enter";
+    case SDL_SCANCODE_BACKSPACE: return "Bksp";
+    case SDL_SCANCODE_LSHIFT: return "LShift";
+    case SDL_SCANCODE_RSHIFT: return "RShift";
+    case SDL_SCANCODE_LCTRL: return "LCtrl";
+    case SDL_SCANCODE_RCTRL: return "RCtrl";
+    case SDL_SCANCODE_LALT: return "LAlt";
+    case SDL_SCANCODE_RALT: return "RAlt";
+    case SDL_SCANCODE_ESCAPE: return "Esc";
+    case SDL_SCANCODE_SPACE: return "Space";
+    case SDL_SCANCODE_TAB: return "Tab";
+    default: return key_display_name(scancode);
+    }
+}
+
+const char *diagram_badge_label(int control) {
+    switch (control) {
+    case C_ZL: return "ZL";
+    case C_L: return "L";
+    case C_ZR: return "ZR";
+    case C_R: return "R";
+    case C_X: return "X";
+    case C_A: return "A";
+    case C_B: return "B";
+    case C_Y: return "Y";
+    case C_START: return ui::L("Start");
+    case C_SELECT: return ui::L("Select");
+    case C_UP: return ui::L("Up");
+    case C_DOWN: return ui::L("Down");
+    case C_LEFT: return ui::L("Left");
+    case C_RIGHT: return ui::L("Right");
+    case C_CIRCLE_UP: return "C \xE2\x86\x91";
+    case C_CIRCLE_DOWN: return "C \xE2\x86\x93";
+    case C_CIRCLE_LEFT: return "C \xE2\x86\x90";
+    case C_CIRCLE_RIGHT: return "C \xE2\x86\x92";
+    default: return "";
+    }
+}
+
+// Truncates a UTF-8 string cleanly so its rendered width fits within `max_w`.
+std::string fit_utf8_text(ImFont *font, float px, const std::string &src, float max_w) {
+    if (font->CalcTextSizeA(px, FLT_MAX, 0.0f, src.c_str()).x <= max_w) return src;
+    static const char *kEllipsis = "\xE2\x80\xA6";
+    const float ell_w = font->CalcTextSizeA(px, FLT_MAX, 0.0f, kEllipsis).x;
+    if (max_w <= ell_w) return kEllipsis;
+    size_t best = 0;
+    size_t i = 0;
+    while (i < src.size()) {
+        const unsigned char c = static_cast<unsigned char>(src[i]);
+        size_t adv = (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+        if (i + adv > src.size()) adv = src.size() - i;
+        std::string cand = src.substr(0, i + adv) + kEllipsis;
+        if (font->CalcTextSizeA(px, FLT_MAX, 0.0f, cand.c_str()).x > max_w) break;
+        i += adv;
+        best = i;
+    }
+    return best > 0 ? (src.substr(0, best) + kEllipsis) : std::string(kEllipsis);
+}
+
+// Draws centered multi-line text inside a horizontal band [cx - max_w/2, cx + max_w/2].
+// Returns total height consumed.
+float draw_centered_wrapped(ImDrawList *dl, ImFont *font, float px, float cx, float top_y, float max_w, ImU32 col,
+                            const char *text, bool dry_run = false) {
+    if (!text || !*text || max_w <= 4.0f) return 0.0f;
+    const std::string s(text);
+    // Word-wrap on ASCII spaces when available; fall back to ImGui wrap for CJK strings without spaces.
+    if (s.find(' ') == std::string::npos) {
+        const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, max_w, text);
+        if (!dry_run) {
+            const float x = (ts.x < max_w) ? (cx - ts.x * 0.5f) : (cx - max_w * 0.5f);
+            dl->AddText(font, px, ImVec2(x, top_y), col, text, nullptr, max_w);
+        }
+        return ts.y;
+    }
+    std::vector<std::string> lines;
+    std::string cur;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t sp = s.find(' ', pos);
+        if (sp == std::string::npos) sp = s.size();
+        std::string word = s.substr(pos, sp - pos);
+        std::string cand = cur.empty() ? word : (cur + " " + word);
+        if (!cur.empty() && font->CalcTextSizeA(px, FLT_MAX, 0.0f, cand.c_str()).x > max_w) {
+            lines.push_back(cur);
+            cur = word;
+        } else {
+            cur = std::move(cand);
+        }
+        pos = (sp < s.size()) ? (sp + 1) : s.size();
+    }
+    if (!cur.empty()) lines.push_back(cur);
+    const float line_h = font->CalcTextSizeA(px, FLT_MAX, 0.0f, "Ag").y;
+    const float step = line_h * 1.08f;
+    float y = top_y;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, lines[i].c_str());
+        if (!dry_run) {
+            dl->AddText(font, px, ImVec2(cx - ts.x * 0.5f, y), col, lines[i].c_str());
+        }
+        y += (i + 1 < lines.size()) ? step : line_h;
+    }
+    return y - top_y;
+}
+
+// Draws a rounded keyboard keycap centered vertically on `cy` and anchored at left (`right_align=false`)
+// or right (`right_align=true`).
+void draw_keycap_scaled(ImDrawList *dl, float anchor_x, float cy, float max_w, float h, float scale,
+                        const std::string &raw_label, bool right_align) {
+    ImFont *font = has_arrow_utf8(raw_label.c_str()) ? g_st.fonts.label : g_st.fonts.bold;
+    const float px = diagram_font_px(font, 14.5f, scale);
+    const float pad = 9.0f * scale;
+    const std::string label = fit_utf8_text(font, px, raw_label, std::max(8.0f, max_w - pad * 2.0f));
+    const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, label.c_str());
+    const float w = std::clamp(ts.x + pad * 2.0f, h * 1.05f, max_w);
+    const float x0 = right_align ? (anchor_x - w) : anchor_x;
+    const ImVec2 lo(x0, cy - h * 0.5f);
+    const ImVec2 hi(x0 + w, cy + h * 0.5f);
+    const float r = std::max(2.5f, 4.0f * scale);
+    fill_rect_vgrad(dl, lo, hi, rgba(28, 46, 92), rgba(16, 28, 60), r);
+    dl->AddRect(lo, hi, rgba(78, 114, 186, 0.72f), r, 0, std::max(1.0f, 1.3f * scale));
+    dl->AddLine(ImVec2(lo.x + r * 0.6f, hi.y - 1.0f), ImVec2(hi.x - r * 0.6f, hi.y - 1.0f), rgba(6, 12, 30),
+                std::max(1.5f, 2.2f * scale));
+    dl->AddText(font, px, ImVec2(lo.x + (w - ts.x) * 0.5f, cy - ts.y * 0.5f - 0.5f * scale), kSkInk, label.c_str());
+}
+
+void draw_pad_pill_scaled(ImDrawList *dl, float anchor_x, float cy, float max_w, float h, float scale,
+                          const char *text, bool right_align) {
+    ImFont *font = g_st.fonts.heavy;
+    const float px = diagram_font_px(font, 13.0f, scale);
+    const float pad = 8.0f * scale;
+    const std::string fitted = fit_utf8_text(font, px, text, std::max(8.0f, max_w - pad * 2.0f));
+    const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, fitted.c_str());
+    const float w = std::clamp(ts.x + pad * 2.0f, h * 1.25f, max_w);
+    const float x0 = right_align ? (anchor_x - w) : anchor_x;
+    const ImVec2 lo(x0, cy - h * 0.5f);
+    const ImVec2 hi(x0 + w, cy + h * 0.5f);
+    const float r = std::max(3.0f, 5.0f * scale);
+    dl->AddRectFilled(lo, hi, rgba(17, 24, 46), r);
+    dl->AddRect(lo, hi, rgba(255, 255, 255, 0.34f), r, 0, std::max(1.0f, 1.3f * scale));
+    dl->AddText(font, px, ImVec2(lo.x + (w - ts.x) * 0.5f, cy - ts.y * 0.5f), IM_COL32_WHITE, fitted.c_str());
+}
+
+// Draws a colored controller icon matching the launcher's Glyph.tsx (Xbox / PlayStation / Nintendo).
+void draw_pad_glyph_scaled(ImDrawList *dl, float anchor_x, float cy, float max_w, float sz, float scale,
+                           int code, PadFamily fam, bool right_align) {
+    const float cx = right_align ? (anchor_x - sz * 0.5f) : (anchor_x + sz * 0.5f);
+    const ImVec2 c(cx, cy);
+    const float r = sz * 0.48f;
+    const float sw = std::max(1.1f, sz * 0.085f);
+
+    // 1. Face buttons (South / East / West / North)
+    int face = -1;
+    if (code == SDL_GAMEPAD_BUTTON_SOUTH) face = 0;
+    else if (code == SDL_GAMEPAD_BUTTON_EAST) face = 1;
+    else if (code == SDL_GAMEPAD_BUTTON_WEST) face = 2;
+    else if (code == SDL_GAMEPAD_BUTTON_NORTH) face = 3;
+    if (face >= 0) {
+        const ImU32 body = (fam == PadFamily::Nintendo) ? rgba(42, 47, 61) : rgba(17, 24, 46);
+        dl->AddCircleFilled(c, r, body, 24);
+        dl->AddCircle(c, r, rgba(255, 255, 255, 0.26f), 24, std::max(1.0f, sz * 0.055f));
+        if (fam == PadFamily::PlayStation) {
+            const float a = r * 0.38f;
+            if (face == 0) {
+                dl->AddLine(ImVec2(c.x - a, c.y - a), ImVec2(c.x + a, c.y + a), rgba(143, 178, 255), sw);
+                dl->AddLine(ImVec2(c.x + a, c.y - a), ImVec2(c.x - a, c.y + a), rgba(143, 178, 255), sw);
+            } else if (face == 1) {
+                dl->AddCircle(c, r * 0.44f, rgba(255, 107, 107), 18, sw);
+            } else if (face == 2) {
+                dl->AddRect(ImVec2(c.x - a, c.y - a), ImVec2(c.x + a, c.y + a), rgba(242, 143, 208), 1.0f, 0, sw);
+            } else {
+                dl->AddTriangle(ImVec2(c.x, c.y - r * 0.46f), ImVec2(c.x + r * 0.48f, c.y + r * 0.36f),
+                                ImVec2(c.x - r * 0.48f, c.y + r * 0.36f), rgba(79, 209, 165), sw);
+            }
+            return;
+        }
+        static const char *const kXboxLetters[4] = {"A", "B", "X", "Y"};
+        static const char *const kNinLetters[4] = {"B", "A", "Y", "X"};
+        static const ImU32 kXboxCols[4] = {rgba(95, 211, 95), rgba(255, 90, 90), rgba(79, 163, 255), rgba(255, 204, 51)};
+        const char *letter = (fam == PadFamily::Nintendo) ? kNinLetters[face] : kXboxLetters[face];
+        const ImU32 col = (fam == PadFamily::Nintendo) ? IM_COL32_WHITE : kXboxCols[face];
+        const float px = std::max(9.0f, sz * 0.56f) * line_per_em(g_st.fonts.heavy);
+        const ImVec2 ts = g_st.fonts.heavy->CalcTextSizeA(px, FLT_MAX, 0.0f, letter);
+        dl->AddText(g_st.fonts.heavy, px, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), col, letter);
+        return;
+    }
+
+    // 2. D-Pad directions
+    int dpad = -1;
+    if (code == SDL_GAMEPAD_BUTTON_DPAD_UP) dpad = 0;
+    else if (code == SDL_GAMEPAD_BUTTON_DPAD_DOWN) dpad = 1;
+    else if (code == SDL_GAMEPAD_BUTTON_DPAD_LEFT) dpad = 2;
+    else if (code == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) dpad = 3;
+    if (dpad >= 0) {
+        const float k = sz / 22.0f;
+        auto p = [&](float x, float y) { return ImVec2(c.x + (x - 11.0f) * k, c.y + (y - 11.0f) * k); };
+        const ImVec2 cross[12] = {p(8, 1.5f),  p(14, 1.5f), p(14, 8),    p(20.5f, 8), p(20.5f, 14), p(14, 14),
+                                  p(14, 20.5f), p(8, 20.5f), p(8, 14),    p(1.5f, 14), p(1.5f, 8),   p(8, 8)};
+        dl->AddConcavePolyFilled(cross, 12, rgba(17, 24, 46));
+        if (dpad == 0) dl->AddRectFilled(p(8, 1.5f), p(14, 8), kBlue);
+        else if (dpad == 1) dl->AddRectFilled(p(8, 14), p(14, 20.5f), kBlue);
+        else if (dpad == 2) dl->AddRectFilled(p(1.5f, 8), p(8, 14), kBlue);
+        else dl->AddRectFilled(p(14, 8), p(20.5f, 14), kBlue);
+        dl->AddPolyline(cross, 12, rgba(255, 255, 255, 0.34f), ImDrawFlags_Closed, std::max(1.0f, 1.1f * k));
+        if (dpad == 0) dl->AddTriangleFilled(p(11, 3.6f), p(13.4f, 6.6f), p(8.6f, 6.6f), IM_COL32_WHITE);
+        else if (dpad == 1) dl->AddTriangleFilled(p(11, 18.4f), p(8.6f, 15.4f), p(13.4f, 15.4f), IM_COL32_WHITE);
+        else if (dpad == 2) dl->AddTriangleFilled(p(3.6f, 11), p(6.6f, 8.6f), p(6.6f, 13.4f), IM_COL32_WHITE);
+        else dl->AddTriangleFilled(p(18.4f, 11), p(15.4f, 13.4f), p(15.4f, 8.6f), IM_COL32_WHITE);
+        return;
+    }
+
+    // 3. Analog sticks (L/R axes or clicks)
+    const char *stick_side = nullptr;
+    int stick_dir = -1; // -1 click, 0 up, 1 down, 2 left, 3 right
+    if (code == SDL_GAMEPAD_BUTTON_LEFT_STICK) stick_side = "L";
+    else if (code == SDL_GAMEPAD_BUTTON_RIGHT_STICK) stick_side = "R";
+    else if (code == PAD_LEFTY_NEG) { stick_side = "L"; stick_dir = 0; }
+    else if (code == PAD_LEFTY_POS) { stick_side = "L"; stick_dir = 1; }
+    else if (code == PAD_LEFTX_NEG) { stick_side = "L"; stick_dir = 2; }
+    else if (code == PAD_LEFTX_POS) { stick_side = "L"; stick_dir = 3; }
+    else if (code == PAD_RIGHTY_NEG) { stick_side = "R"; stick_dir = 0; }
+    else if (code == PAD_RIGHTY_POS) { stick_side = "R"; stick_dir = 1; }
+    else if (code == PAD_RIGHTX_NEG) { stick_side = "R"; stick_dir = 2; }
+    else if (code == PAD_RIGHTX_POS) { stick_side = "R"; stick_dir = 3; }
+    if (stick_side) {
+        const float k = sz / 22.0f;
+        auto p = [&](float x, float y) { return ImVec2(c.x + (x - 11.0f) * k, c.y + (y - 11.0f) * k); };
+        dl->AddCircleFilled(c, r, rgba(17, 24, 46), 24);
+        dl->AddCircle(c, r, rgba(255, 255, 255, 0.24f), 24, std::max(1.0f, 1.1f * k));
+        dl->AddCircleFilled(c, 5.6f * k, stick_dir < 0 ? kBlue : rgba(29, 38, 64), 20);
+        dl->AddCircle(c, 5.6f * k, rgba(255, 255, 255, 0.36f), 20, std::max(1.0f, k));
+        const float px = std::max(8.0f, 7.8f * k) * line_per_em(g_st.fonts.heavy);
+        const ImVec2 ts = g_st.fonts.heavy->CalcTextSizeA(px, FLT_MAX, 0.0f, stick_side);
+        dl->AddText(g_st.fonts.heavy, px, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32_WHITE, stick_side);
+        if (stick_dir == 0) dl->AddTriangleFilled(p(11, 2.0f), p(13.6f, 5.2f), p(8.4f, 5.2f), kCyan);
+        else if (stick_dir == 1) dl->AddTriangleFilled(p(11, 20.0f), p(8.4f, 16.8f), p(13.6f, 16.8f), kCyan);
+        else if (stick_dir == 2) dl->AddTriangleFilled(p(2.0f, 11), p(5.2f, 8.4f), p(5.2f, 13.6f), kCyan);
+        else if (stick_dir == 3) dl->AddTriangleFilled(p(20.0f, 11), p(16.8f, 13.6f), p(16.8f, 8.4f), kCyan);
+        return;
+    }
+
+    // 4. Shoulders / Triggers
+    auto pick = [&](const char *x, const char *p, const char *n) {
+        return fam == PadFamily::PlayStation ? p : (fam == PadFamily::Nintendo ? n : x);
+    };
+    const float pill_h = sz * 0.86f;
+    if (code == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) {
+        draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, pick("LB", "L1", "L"), right_align);
+        return;
+    }
+    if (code == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
+        draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, pick("RB", "R1", "R"), right_align);
+        return;
+    }
+    if (code == PAD_LEFT_TRIGGER) {
+        draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, pick("LT", "L2", "ZL"), right_align);
+        return;
+    }
+    if (code == PAD_RIGHT_TRIGGER) {
+        draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, pick("RT", "R2", "ZR"), right_align);
+        return;
+    }
+
+    // 5. System buttons (Start / Back / Guide)
+    if (code == SDL_GAMEPAD_BUTTON_START || code == SDL_GAMEPAD_BUTTON_BACK || code == SDL_GAMEPAD_BUTTON_GUIDE) {
+        if (fam == PadFamily::PlayStation) {
+            const char *lbl = (code == SDL_GAMEPAD_BUTTON_START) ? "OPT" : (code == SDL_GAMEPAD_BUTTON_BACK ? "SHR" : "PS");
+            draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, lbl, right_align);
+            return;
+        }
+        const ImU32 body = (fam == PadFamily::Nintendo) ? rgba(42, 47, 61) : rgba(17, 24, 46);
+        dl->AddCircleFilled(c, r, body, 24);
+        dl->AddCircle(c, r, rgba(255, 255, 255, 0.26f), 24, std::max(1.0f, sz * 0.055f));
+        const float a = r * 0.42f;
+        if (fam == PadFamily::Nintendo) {
+            if (code == SDL_GAMEPAD_BUTTON_START) {
+                dl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), IM_COL32_WHITE, sw);
+                dl->AddLine(ImVec2(c.x, c.y - a), ImVec2(c.x, c.y + a), IM_COL32_WHITE, sw);
+            } else if (code == SDL_GAMEPAD_BUTTON_BACK) {
+                dl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), IM_COL32_WHITE, sw);
+            } else {
+                dl->AddTriangle(ImVec2(c.x, c.y - a), ImVec2(c.x + a, c.y), ImVec2(c.x - a, c.y), IM_COL32_WHITE, sw * 0.85f);
+                dl->AddRect(ImVec2(c.x - a * 0.65f, c.y), ImVec2(c.x + a * 0.65f, c.y + a * 0.85f), IM_COL32_WHITE, 0, 0,
+                            sw * 0.85f);
+            }
+            return;
+        }
+        // Xbox Menu / View / Guide
+        if (code == SDL_GAMEPAD_BUTTON_START) {
+            dl->AddLine(ImVec2(c.x - a, c.y - a * 0.65f), ImVec2(c.x + a, c.y - a * 0.65f), IM_COL32_WHITE, sw * 0.85f);
+            dl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), IM_COL32_WHITE, sw * 0.85f);
+            dl->AddLine(ImVec2(c.x - a, c.y + a * 0.65f), ImVec2(c.x + a, c.y + a * 0.65f), IM_COL32_WHITE, sw * 0.85f);
+        } else if (code == SDL_GAMEPAD_BUTTON_BACK) {
+            dl->AddRect(ImVec2(c.x - a * 0.95f, c.y - a * 0.95f), ImVec2(c.x + a * 0.25f, c.y + a * 0.25f),
+                        IM_COL32_WHITE, 1.0f, 0, sw * 0.8f);
+            dl->AddRect(ImVec2(c.x - a * 0.25f, c.y - a * 0.25f), ImVec2(c.x + a * 0.95f, c.y + a * 0.95f),
+                        IM_COL32_WHITE, 1.0f, 0, sw * 0.8f);
+        } else {
+            dl->AddCircle(c, r * 0.46f, rgba(95, 211, 95), 18, sw);
+        }
+        return;
+    }
+
+    draw_pad_pill_scaled(dl, anchor_x, cy, max_w, pill_h, scale, pad_label_for_family(code, fam).c_str(), right_align);
+}
+
+// Draws the interactive Nintendo 3DS console diagram right above the Controls binding rows.
+// Automatically hidden when panel width < U(kDiagramMinWidthCss) so narrow layouts never overflow.
+void draw_3ds_diagram(bool is_pad) {
+    Settings &s = settings();
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const DiagramLayout lay = calc_3ds_diagram_layout(start.x, start.y + U(4.0f), avail, g_u);
+    if (!lay.visible) return;
+
+    const float sc = lay.scale;
+    const PadFamily fam = active_pad_family();
+    const double now = ImGui::GetTime();
+    const float pulse = 0.55f + 0.45f * float(std::sin(now * 5.0));
+
+    // Step 1: Register interactive hitboxes FIRST so hover/focus/click update with 0-frame lag.
+    int hovered_ctrl = -1;
+    int focused_badge_ctrl = -1;
+    for (int i = 0; i < CONTROL_COUNT; ++i) {
+        const DiagramCallout &c = lay.callouts[i];
+        char id_hot[32], id_lbl[32];
+        std::snprintf(id_hot, sizeof id_hot, "##3ds_hot_%d", c.control);
+        std::snprintf(id_lbl, sizeof id_lbl, "##3ds_lbl_%d", c.control);
+
+        // Shell hotspot: mouse clickable (no duplicate keyboard/gamepad tab stop)
+        ImGui::SetCursorScreenPos(ImVec2(c.hotspot.x, c.hotspot.y));
+        const bool hot_clicked = ImGui::InvisibleButton(id_hot, ImVec2(c.hotspot.w, c.hotspot.h));
+        if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
+
+        // Callout badge: mouse clickable AND keyboard/gamepad focusable
+        ImGui::SetCursorScreenPos(ImVec2(c.badge.x, c.badge.y));
+        const bool lbl_clicked = ImGui::InvisibleButton(id_lbl, ImVec2(c.badge.w, c.badge.h), kNavButton);
+        if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
+        if (nav_focused()) {
+            focused_badge_ctrl = c.control;
+            g_st.diagram_selected = c.control;
+        }
+
+        if (hot_clicked || lbl_clicked) {
+            g_st.diagram_selected = c.control;
+            g_st.capturing = true;
+            g_st.capture_gamepad = is_pad;
+            g_st.capture_shortcut = false;
+            g_st.capture_append = false;
+            g_st.capture_index = c.control;
+        }
+    }
+
+    const int waiting_ctrl =
+        (g_st.capturing && !g_st.capture_shortcut && g_st.capture_gamepad == is_pad &&
+         g_st.capture_index >= 0 && g_st.capture_index < CONTROL_COUNT)
+            ? g_st.capture_index
+            : -1;
+    const int selected_ctrl =
+        (g_st.diagram_selected >= 0 && g_st.diagram_selected < CONTROL_COUNT) ? g_st.diagram_selected : C_A;
+
+    enum class SpotState { Normal, Hovered, Selected, Waiting };
+    auto state_of = [&](int ctrl) -> SpotState {
+        if (ctrl == waiting_ctrl) return SpotState::Waiting;
+        if (ctrl == hovered_ctrl) return SpotState::Hovered;
+        if (ctrl == selected_ctrl) return SpotState::Selected;
+        return SpotState::Normal;
+    };
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    auto v2 = [](const DiagramPoint &p) { return ImVec2(p.x, p.y); };
+    auto lo_of = [](const DiagramRect &r) { return ImVec2(r.x, r.y); };
+    auto hi_of = [](const DiagramRect &r) { return ImVec2(r.right(), r.bottom()); };
+
+    // Step 2: Console shell (navy glass clamshell matching ds.svg + Binder.tsx)
+    auto draw_drop_shadow = [&](const DiagramRect &r, float rad) {
+        for (int k = 3; k >= 1; --k) {
+            const float exp = float(k) * 3.0f * sc;
+            const float dy = float(k) * 3.5f * sc;
+            dl->AddRectFilled(ImVec2(r.x - exp * 0.35f, r.y + dy),
+                              ImVec2(r.right() + exp * 0.35f, r.bottom() + dy + exp * 0.45f),
+                              rgba(0, 0, 0, 0.14f), rad + exp * 0.3f);
+        }
+    };
+
+    // 2a. Top lid
+    const float shell_r = 26.0f * sc;
+    draw_drop_shadow(lay.lid, shell_r);
+    fill_rect_vgrad(dl, lo_of(lay.lid), hi_of(lay.lid), rgba(44, 55, 84), rgba(17, 24, 41), shell_r);
+    // Subtle top gloss sheen clipped to lid
+    dl->PushClipRect(lo_of(lay.lid), ImVec2(lay.lid.right(), lay.lid.y + lay.lid.h * 0.36f), true);
+    fill_rect_vgrad(dl, lo_of(lay.lid), ImVec2(lay.lid.right(), lay.lid.y + lay.lid.h * 0.36f),
+                    rgba(255, 255, 255, 0.13f), rgba(255, 255, 255, 0.0f), shell_r, ImDrawFlags_RoundCornersTop);
+    dl->PopClipRect();
+    dl->AddRect(lo_of(lay.lid), hi_of(lay.lid), rgba(135, 198, 255, 0.42f), shell_r, 0, std::max(1.0f, 1.5f * sc));
+
+    // Top screen glossy black bezel + webcam + speakers + 3D depth slider accent
+    const float bezel_r = 10.0f * sc;
+    dl->AddRectFilled(lo_of(lay.top_bezel), hi_of(lay.top_bezel), rgba(7, 11, 22), bezel_r);
+    dl->AddRect(lo_of(lay.top_bezel), hi_of(lay.top_bezel), rgba(255, 255, 255, 0.09f), bezel_r, 0, 1.0f);
+
+    // Camera lens centered above top screen
+    const ImVec2 cam(lay.top_screen.cx(), (lay.top_bezel.y + lay.top_screen.y) * 0.5f);
+    dl->AddCircleFilled(cam, 3.6f * sc, rgba(16, 24, 44), 16);
+    dl->AddCircleFilled(cam, 1.8f * sc, rgba(58, 208, 255, 0.35f), 12);
+
+    // Speaker dot clusters (left & right of top bezel, matching ds.svg)
+    auto draw_speakers = [&](float center_x) {
+        const float cy_spk = lay.lid.cy();
+        const float dx = 8.5f * sc, dy = 9.0f * sc, dot_r = 2.1f * sc;
+        const ImU32 hole = rgba(7, 11, 22, 0.92f);
+        for (int row = -1; row <= 1; ++row) {
+            const float y = cy_spk + float(row) * dy;
+            if (row == 0) {
+                dl->AddCircleFilled(ImVec2(center_x - dx * 0.5f, y), dot_r, hole, 12);
+                dl->AddCircleFilled(ImVec2(center_x + dx * 0.5f, y), dot_r, hole, 12);
+            } else {
+                dl->AddCircleFilled(ImVec2(center_x - dx, y), dot_r, hole, 12);
+                dl->AddCircleFilled(ImVec2(center_x, y), dot_r, hole, 12);
+                dl->AddCircleFilled(ImVec2(center_x + dx, y), dot_r, hole, 12);
+            }
+        }
+    };
+    draw_speakers((lay.lid.x + lay.top_bezel.x) * 0.5f);
+    draw_speakers((lay.top_bezel.right() + lay.lid.right()) * 0.5f);
+
+    // Subtle 3D slider accent on right side of top bezel
+    const float sl_x = (lay.top_screen.right() + lay.top_bezel.right()) * 0.5f;
+    const float sl_y0 = lay.top_screen.cy() - 22.0f * sc;
+    const float sl_y1 = lay.top_screen.cy() + 22.0f * sc;
+    dl->AddRectFilled(ImVec2(sl_x - 2.0f * sc, sl_y0), ImVec2(sl_x + 2.0f * sc, sl_y1), rgba(24, 34, 58), 2.0f * sc);
+    dl->AddRectFilled(ImVec2(sl_x - 3.6f * sc, sl_y0 + 10.0f * sc), ImVec2(sl_x + 3.6f * sc, sl_y0 + 20.0f * sc),
+                      rgba(120, 175, 235, 0.55f), 2.0f * sc);
+
+    // 5:3 Top screen surface
+    auto draw_screen_surface = [&](const DiagramRect &scr, bool is_top) {
+        const ImVec2 slo = lo_of(scr), shi = hi_of(scr);
+        const float sr = 2.5f * sc;
+        fill_rect_vgrad(dl, slo, shi, rgba(11, 34, 87), rgba(5, 16, 46), sr);
+        dl->PushClipRect(slo, shi, true);
+        // Subtle cyan center glow
+        dl->AddCircleFilled(ImVec2(scr.cx(), scr.y + scr.h * 0.42f), scr.w * 0.52f, rgba(58, 208, 255, 0.09f), 32);
+        // Faint diagonal scanlines matching ds.svg
+        const float step = std::max(8.0f, 14.0f * sc);
+        for (float x = slo.x - scr.h; x < shi.x + scr.h; x += step) {
+            dl->AddLine(ImVec2(x, shi.y), ImVec2(x + scr.h * 0.55f, slo.y), rgba(255, 255, 255, 0.032f), 1.5f);
+        }
+        // Signature IE Recomp accent bar
+        if (is_top) {
+            const float bar_w = scr.w * 0.56f;
+            const float bar_h = std::max(2.0f, 4.5f * sc);
+            const ImVec2 bar[4] = {slo, ImVec2(slo.x + bar_w, slo.y), ImVec2(slo.x + bar_w - bar_h * 2.0f, slo.y + bar_h),
+                                   ImVec2(slo.x, slo.y + bar_h)};
+            dl->AddConvexPolyFilled(bar, 4, rgba(58, 208, 255, 0.62f));
+        } else {
+            const float bar_w = scr.w * 0.48f;
+            const float bar_h = std::max(2.0f, 4.5f * sc);
+            const ImVec2 bar[4] = {ImVec2(shi.x - bar_w + bar_h * 2.0f, shi.y - bar_h), ImVec2(shi.x, shi.y - bar_h),
+                                   shi, ImVec2(shi.x - bar_w, shi.y)};
+            dl->AddConvexPolyFilled(bar, 4, rgba(42, 107, 255, 0.65f));
+        }
+        dl->PopClipRect();
+        dl->AddRect(slo, shi, rgba(120, 190, 255, 0.20f), sr, 0, 1.0f);
+    };
+    draw_screen_surface(lay.top_screen, true);
+
+    // Top screen content: active device (Keyboard / Controller) + mode subtitle
+    {
+        const DiagramRect &ts = lay.top_screen;
+        dl->PushClipRect(lo_of(ts), hi_of(ts), true);
+        const char *dev_title = is_pad ? ui::L("Controller") : ui::L("Keyboard");
+        const std::string dev_sub =
+            is_pad ? std::string(fam == PadFamily::PlayStation ? "PlayStation" : (fam == PadFamily::Nintendo ? "Nintendo" : "Xbox"))
+                   : std::string(s.keys_by_position ? ui::L("Keys by their place") : ui::L("3DS BUTTONS"));
+        const float title_px = diagram_font_px(g_st.fonts.heavy, 22.0f, sc);
+        const float sub_px = diagram_font_px(g_st.fonts.text, 14.5f, sc);
+        const float max_w = ts.w - 22.0f * sc;
+        const float h_title = draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, ts.cx(), 0.0f, max_w, IM_COL32_WHITE, dev_title, true);
+        const float h_sub = draw_centered_wrapped(dl, g_st.fonts.text, sub_px, ts.cx(), 0.0f, max_w, kSkInk, dev_sub.c_str(), true);
+        const float gap = 8.0f * sc;
+        const float ico_h = is_pad ? 20.0f * sc : 0.0f;
+        const float ico_gap = is_pad ? 8.0f * sc : 0.0f;
+        float cur_y = ts.cy() - (ico_h + ico_gap + h_title + gap + h_sub) * 0.5f;
+        if (is_pad) {
+            draw_icon(dl, "pad", ImVec2(ts.cx(), cur_y + ico_h * 0.5f), ico_h, kCyan, rgba(8, 22, 56));
+            cur_y += ico_h + ico_gap;
+        }
+        draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, ts.cx(), cur_y, max_w, IM_COL32_WHITE, dev_title);
+        draw_centered_wrapped(dl, g_st.fonts.text, sub_px, ts.cx(), cur_y + h_title + gap, max_w,
+                              rgba(214, 232, 255, 0.80f), dev_sub.c_str());
+        dl->PopClipRect();
+    }
+
+    // 2b. Shoulder buttons (drawn behind top edge of lower shell, matching ds.svg)
+    for (int ctrl : {C_L, C_ZL, C_ZR, C_R}) {
+        const DiagramCallout *c = lay.find_callout(ctrl);
+        if (!c) continue;
+        const SpotState st = state_of(ctrl);
+        const ImVec2 slo = lo_of(c->hotspot);
+        const ImVec2 shi(c->hotspot.right(), c->hotspot.bottom() + 6.0f * sc);
+        const float sr = c->hotspot_radius;
+        fill_rect_vgrad(dl, slo, shi, rgba(74, 85, 118), rgba(26, 34, 54), sr, ImDrawFlags_RoundCornersTop);
+        dl->AddRect(slo, shi, rgba(0, 0, 0, 0.52f), sr, ImDrawFlags_RoundCornersTop, 1.0f);
+        dl->AddLine(ImVec2(slo.x + sr * 0.8f, slo.y + 2.0f * sc), ImVec2(shi.x - sr * 0.8f, slo.y + 2.0f * sc),
+                    rgba(255, 255, 255, 0.25f), std::max(1.0f, 1.3f * sc));
+        if (st != SpotState::Normal) {
+            const ImU32 fill_c = (st == SpotState::Waiting)
+                                     ? rgba(255, 211, 77, 0.24f * pulse + 0.10f)
+                                     : (st == SpotState::Selected ? rgba(58, 208, 255, 0.24f) : rgba(159, 211, 255, 0.18f));
+            const ImU32 rim_c = (st == SpotState::Waiting) ? kYellow : (st == SpotState::Selected ? kCyan : kOnEdge);
+            dl->AddRectFilled(lo_of(c->hotspot), hi_of(c->hotspot), fill_c, sr, ImDrawFlags_RoundCornersTop);
+            dl->AddRect(lo_of(c->hotspot), hi_of(c->hotspot), rim_c, sr, ImDrawFlags_RoundCornersTop,
+                        std::max(1.5f, 2.0f * sc));
+        }
+        const char *lbl = diagram_badge_label(ctrl);
+        const float lpx = diagram_font_px(g_st.fonts.label, 11.2f, sc);
+        const ImVec2 lsz = g_st.fonts.label->CalcTextSizeA(lpx, FLT_MAX, 0.0f, lbl);
+        const ImU32 lcol = (st == SpotState::Waiting) ? kYellow : (st != SpotState::Normal ? IM_COL32_WHITE : rgba(190, 212, 245, 0.90f));
+        const float vis_cy = (c->hotspot.y + lay.base.y) * 0.5f;
+        dl->AddText(g_st.fonts.label, lpx, ImVec2(c->hotspot.cx() - lsz.x * 0.5f, vis_cy - lsz.y * 0.5f),
+                    lcol, lbl);
+    }
+
+    // 2c. Lower half (base)
+    draw_drop_shadow(lay.base, shell_r);
+    fill_rect_vgrad(dl, lo_of(lay.base), hi_of(lay.base), rgba(38, 48, 75), rgba(15, 21, 37), shell_r);
+    dl->PushClipRect(lo_of(lay.base), ImVec2(lay.base.right(), lay.base.y + lay.base.h * 0.22f), true);
+    fill_rect_vgrad(dl, lo_of(lay.base), ImVec2(lay.base.right(), lay.base.y + lay.base.h * 0.22f),
+                    rgba(255, 255, 255, 0.10f), rgba(255, 255, 255, 0.0f), shell_r, ImDrawFlags_RoundCornersTop);
+    dl->PopClipRect();
+    dl->AddRect(lo_of(lay.base), hi_of(lay.base), rgba(135, 198, 255, 0.42f), shell_r, 0, std::max(1.0f, 1.5f * sc));
+
+    // Bottom bezel + 4:3 touchscreen surface
+    dl->AddRectFilled(lo_of(lay.bottom_bezel), hi_of(lay.bottom_bezel), rgba(7, 11, 22), bezel_r);
+    dl->AddRect(lo_of(lay.bottom_bezel), hi_of(lay.bottom_bezel), rgba(255, 255, 255, 0.08f), bezel_r, 0, 1.0f);
+    draw_screen_surface(lay.bottom_screen, false);
+
+    // Decorative 3DS base details: HOME pill below bottom screen, power LED bottom-left, stylus slot bottom-right
+    {
+        const float hx = lay.base.cx();
+        const float hy = (lay.bottom_bezel.bottom() + lay.base.bottom()) * 0.5f;
+        const ImVec2 hlo(hx - 24.0f * sc, hy - 8.0f * sc);
+        const ImVec2 hhi(hx + 24.0f * sc, hy + 8.0f * sc);
+        fill_rect_vgrad(dl, hlo, hhi, rgba(46, 56, 84), rgba(20, 27, 46), 7.0f * sc);
+        dl->AddRect(hlo, hhi, rgba(255, 255, 255, 0.14f), 7.0f * sc, 0, 1.0f);
+        // Tiny house outline inside decorative HOME button
+        const float a = 4.0f * sc;
+        dl->AddTriangle(ImVec2(hx, hy - a), ImVec2(hx + a * 1.1f, hy), ImVec2(hx - a * 1.1f, hy),
+                        rgba(143, 163, 203, 0.6f), 1.0f);
+        dl->AddRect(ImVec2(hx - a * 0.65f, hy), ImVec2(hx + a * 0.65f, hy + a * 0.85f), rgba(143, 163, 203, 0.6f), 0, 0, 1.0f);
+
+        // Power LED (bottom-left) & stylus slot (bottom-right)
+        const ImVec2 pwr(lay.base.x + 36.0f * sc, lay.base.bottom() - 28.0f * sc);
+        dl->AddCircleFilled(pwr, 6.0f * sc, rgba(58, 208, 255, 0.18f), 16);
+        dl->AddCircleFilled(pwr, 2.8f * sc, rgba(58, 208, 255, 0.88f), 12);
+        const ImVec2 sty_lo(lay.base.right() - 46.0f * sc, lay.base.bottom() - 28.0f * sc);
+        const ImVec2 sty_hi(lay.base.right() - 20.0f * sc, lay.base.bottom() - 22.0f * sc);
+        dl->AddRectFilled(sty_lo, sty_hi, rgba(5, 8, 15, 0.72f), 3.0f * sc);
+    }
+
+    // 2d. Metallic cylindrical hinge bar with mic pinhole & cyan/amber LEDs
+    {
+        const float hr = 14.0f * sc;
+        const ImVec2 hlo = lo_of(lay.hinge), hhi = hi_of(lay.hinge);
+        const float hmid = lay.hinge.cy();
+        fill_rect_vgrad(dl, hlo, ImVec2(hhi.x, hmid), rgba(14, 19, 34), rgba(74, 85, 118), hr, ImDrawFlags_RoundCornersTop);
+        fill_rect_vgrad(dl, ImVec2(hlo.x, hmid), hhi, rgba(64, 75, 108), rgba(10, 15, 28), hr, ImDrawFlags_RoundCornersBottom);
+        dl->AddRect(hlo, hhi, rgba(0, 0, 0, 0.55f), hr, 0, 1.0f);
+        // Mic hole
+        dl->AddCircleFilled(ImVec2(lay.hinge.cx(), hmid), 2.2f * sc, rgba(5, 8, 15), 12);
+        // Cyan LED + glow halo
+        const ImVec2 led_c(lay.hinge.right() - 34.0f * sc, hmid);
+        dl->AddCircleFilled(led_c, 7.5f * sc, rgba(58, 208, 255, 0.22f), 16);
+        dl->AddCircleFilled(led_c, 3.0f * sc, kCyan, 14);
+        // Amber notification/charge LED
+        const ImVec2 led_a(lay.hinge.right() - 18.0f * sc, hmid);
+        dl->AddCircleFilled(led_a, 2.8f * sc, rgba(255, 122, 20, 0.65f), 12);
+    }
+
+    // Step 3: Interactive controls drawn directly on the 3DS lower shell
+
+    // 3a. Circle Pad (top-left thumbstick)
+    {
+        const ImVec2 cp = v2(lay.circle_pad_center);
+        fill_circle_vgrad(dl, cp, lay.circle_pad_well_r, rgba(10, 15, 28, 0.85f), rgba(30, 39, 64, 0.65f), 32);
+        dl->AddCircle(cp, lay.circle_pad_well_r, rgba(255, 255, 255, 0.08f), 32, 1.0f);
+        // Thumbstick shadow + matte beveled disc
+        dl->AddCircleFilled(ImVec2(cp.x, cp.y + 2.5f * sc), lay.circle_pad_cap_r, rgba(6, 10, 20, 0.75f), 28);
+        fill_circle_vgrad(dl, cp, lay.circle_pad_cap_r, rgba(72, 84, 114), rgba(34, 43, 66), 28);
+        dl->AddCircle(cp, lay.circle_pad_cap_r, rgba(255, 255, 255, 0.18f), 28, 1.0f);
+        dl->AddCircle(cp, lay.circle_pad_cap_r * 0.66f, rgba(10, 15, 28, 0.35f), 24, std::max(1.0f, 1.4f * sc));
+
+        // 4 directional chevrons + active directional hotspot highlights
+        const int cdirs[4] = {C_CIRCLE_UP, C_CIRCLE_DOWN, C_CIRCLE_LEFT, C_CIRCLE_RIGHT};
+        for (int d = 0; d < 4; ++d) {
+            const DiagramCallout *c = lay.find_callout(cdirs[d]);
+            if (!c) continue;
+            const SpotState st = state_of(cdirs[d]);
+            if (st != SpotState::Normal) {
+                const ImU32 fill_c = (st == SpotState::Waiting)
+                                         ? rgba(255, 211, 77, 0.22f * pulse + 0.08f)
+                                         : (st == SpotState::Selected ? rgba(58, 208, 255, 0.22f) : rgba(159, 211, 255, 0.16f));
+                const ImU32 rim_c = (st == SpotState::Waiting) ? kYellow : (st == SpotState::Selected ? kCyan : kOnEdge);
+                dl->AddRectFilled(lo_of(c->hotspot), hi_of(c->hotspot), fill_c, c->hotspot_radius);
+                dl->AddRect(lo_of(c->hotspot), hi_of(c->hotspot), rim_c, c->hotspot_radius, 0, std::max(1.4f, 1.9f * sc));
+            }
+            const ImU32 tri_c = (st == SpotState::Waiting)
+                                    ? kYellow
+                                    : (st == SpotState::Selected ? kCyan
+                                                                 : (st == SpotState::Hovered ? IM_COL32_WHITE : rgba(143, 163, 203, 0.52f)));
+            const float off = lay.circle_pad_cap_r * 1.18f;
+            const float sz = 4.2f * sc;
+            if (d == 0)
+                dl->AddTriangleFilled(ImVec2(cp.x, cp.y - off - sz), ImVec2(cp.x + sz, cp.y - off + sz * 0.5f),
+                                      ImVec2(cp.x - sz, cp.y - off + sz * 0.5f), tri_c);
+            else if (d == 1)
+                dl->AddTriangleFilled(ImVec2(cp.x, cp.y + off + sz), ImVec2(cp.x - sz, cp.y + off - sz * 0.5f),
+                                      ImVec2(cp.x + sz, cp.y + off - sz * 0.5f), tri_c);
+            else if (d == 2)
+                dl->AddTriangleFilled(ImVec2(cp.x - off - sz, cp.y), ImVec2(cp.x - off + sz * 0.5f, cp.y - sz),
+                                      ImVec2(cp.x - off + sz * 0.5f, cp.y + sz), tri_c);
+            else
+                dl->AddTriangleFilled(ImVec2(cp.x + off + sz, cp.y), ImVec2(cp.x + off - sz * 0.5f, cp.y + sz),
+                                      ImVec2(cp.x + off - sz * 0.5f, cp.y - sz), tri_c);
+        }
+    }
+
+    // 3b. D-Pad (lower-left cross)
+    {
+        const ImVec2 dp = v2(lay.dpad_center);
+        const float arm = lay.dpad_arm_len;
+        const float hw = lay.dpad_arm_half_w;
+        const float cr = 4.0f * sc;
+        fill_circle_vgrad(dl, dp, lay.dpad_well_r, rgba(10, 15, 28, 0.72f), rgba(30, 39, 64, 0.45f), 32);
+        // Drop shadow cross
+        const float sh = 2.0f * sc;
+        dl->AddRectFilled(ImVec2(dp.x - hw, dp.y - arm + sh), ImVec2(dp.x + hw, dp.y + arm + sh), rgba(10, 15, 28), cr);
+        dl->AddRectFilled(ImVec2(dp.x - arm, dp.y - hw + sh), ImVec2(dp.x + arm, dp.y + hw + sh), rgba(10, 15, 28), cr);
+        // Raised slate cross
+        fill_rect_vgrad(dl, ImVec2(dp.x - hw, dp.y - arm), ImVec2(dp.x + hw, dp.y + arm), rgba(58, 69, 100), rgba(21, 28, 46), cr);
+        fill_rect_vgrad(dl, ImVec2(dp.x - arm, dp.y - hw), ImVec2(dp.x + arm, dp.y + hw), rgba(50, 60, 88), rgba(24, 31, 50), cr);
+        const ImVec2 cross_outline[12] = {
+            {dp.x - hw, dp.y - arm}, {dp.x + hw, dp.y - arm}, {dp.x + hw, dp.y - hw}, {dp.x + arm, dp.y - hw},
+            {dp.x + arm, dp.y + hw}, {dp.x + hw, dp.y + hw},  {dp.x + hw, dp.y + arm}, {dp.x - hw, dp.y + arm},
+            {dp.x - hw, dp.y + hw},  {dp.x - arm, dp.y + hw}, {dp.x - arm, dp.y - hw}, {dp.x - hw, dp.y - hw},
+        };
+        dl->AddPolyline(cross_outline, 12, rgba(255, 255, 255, 0.14f), ImDrawFlags_Closed, 1.0f);
+        dl->AddCircleFilled(dp, 5.5f * sc, rgba(0, 0, 0, 0.25f), 16);
+
+        const int ddirs[4] = {C_UP, C_DOWN, C_LEFT, C_RIGHT};
+        for (int d = 0; d < 4; ++d) {
+            const DiagramCallout *c = lay.find_callout(ddirs[d]);
+            if (!c) continue;
+            const SpotState st = state_of(ddirs[d]);
+            if (st != SpotState::Normal) {
+                const ImU32 fill_c = (st == SpotState::Waiting)
+                                         ? rgba(255, 211, 77, 0.24f * pulse + 0.10f)
+                                         : (st == SpotState::Selected ? rgba(58, 208, 255, 0.24f) : rgba(159, 211, 255, 0.18f));
+                const ImU32 rim_c = (st == SpotState::Waiting) ? kYellow : (st == SpotState::Selected ? kCyan : kOnEdge);
+                dl->AddRectFilled(lo_of(c->hotspot), hi_of(c->hotspot), fill_c, c->hotspot_radius);
+                dl->AddRect(lo_of(c->hotspot), hi_of(c->hotspot), rim_c, c->hotspot_radius, 0, std::max(1.4f, 1.9f * sc));
+            }
+            const ImU32 tri_c = (st == SpotState::Waiting)
+                                    ? kYellow
+                                    : (st == SpotState::Selected ? kCyan
+                                                                 : (st == SpotState::Hovered ? IM_COL32_WHITE : rgba(143, 163, 203, 0.60f)));
+            const float off = arm * 0.72f;
+            const float sz = 4.2f * sc;
+            if (d == 0)
+                dl->AddTriangleFilled(ImVec2(dp.x, dp.y - off - sz * 0.8f), ImVec2(dp.x + sz, dp.y - off + sz * 0.7f),
+                                      ImVec2(dp.x - sz, dp.y - off + sz * 0.7f), tri_c);
+            else if (d == 1)
+                dl->AddTriangleFilled(ImVec2(dp.x, dp.y + off + sz * 0.8f), ImVec2(dp.x - sz, dp.y + off - sz * 0.7f),
+                                      ImVec2(dp.x + sz, dp.y + off - sz * 0.7f), tri_c);
+            else if (d == 2)
+                dl->AddTriangleFilled(ImVec2(dp.x - off - sz * 0.8f, dp.y), ImVec2(dp.x - off + sz * 0.7f, dp.y - sz),
+                                      ImVec2(dp.x - off + sz * 0.7f, dp.y + sz), tri_c);
+            else
+                dl->AddTriangleFilled(ImVec2(dp.x + off + sz * 0.8f, dp.y), ImVec2(dp.x + off - sz * 0.7f, dp.y + sz),
+                                      ImVec2(dp.x + off - sz * 0.7f, dp.y - sz), tri_c);
+        }
+    }
+
+    // 3c. Face buttons X / A / B / Y (right diamond)
+    {
+        const ImVec2 fc = v2(lay.face_center);
+        fill_circle_vgrad(dl, fc, lay.face_well_r, rgba(10, 15, 28, 0.58f), rgba(30, 39, 64, 0.36f), 36);
+        const struct {
+            int ctrl;
+            const char *letter;
+        } kFaces[4] = {{C_X, "X"}, {C_A, "A"}, {C_B, "B"}, {C_Y, "Y"}};
+        const float fpx = diagram_font_px(g_st.fonts.heavy, 14.5f, sc);
+        for (const auto &f : kFaces) {
+            const DiagramCallout *c = lay.find_callout(f.ctrl);
+            if (!c) continue;
+            const SpotState st = state_of(f.ctrl);
+            const ImVec2 bc(c->hotspot.cx(), c->hotspot.cy());
+            const float br = c->hotspot.w * 0.5f;
+            dl->AddCircleFilled(ImVec2(bc.x, bc.y + 2.0f * sc), br, rgba(10, 15, 28), 24);
+            fill_circle_vgrad(dl, bc, br, rgba(58, 69, 100), rgba(21, 28, 46), 24);
+            dl->AddCircle(bc, br, rgba(255, 255, 255, 0.16f), 24, 1.0f);
+            if (st != SpotState::Normal) {
+                const ImU32 fill_c = (st == SpotState::Waiting)
+                                         ? rgba(255, 211, 77, 0.24f * pulse + 0.08f)
+                                         : (st == SpotState::Selected ? rgba(58, 208, 255, 0.22f) : rgba(159, 211, 255, 0.16f));
+                const ImU32 rim_c = (st == SpotState::Waiting) ? kYellow : (st == SpotState::Selected ? kCyan : kOnEdge);
+                dl->AddCircleFilled(bc, br, fill_c, 24);
+                dl->AddCircle(bc, br + 0.8f * sc, rim_c, 24, std::max(1.6f, 2.1f * sc));
+            }
+            const ImU32 lcol = (st == SpotState::Waiting) ? kYellow : (st != SpotState::Normal ? IM_COL32_WHITE : rgba(155, 178, 218, 0.90f));
+            const ImVec2 ts = g_st.fonts.heavy->CalcTextSizeA(fpx, FLT_MAX, 0.0f, f.letter);
+            dl->AddText(g_st.fonts.heavy, fpx, ImVec2(bc.x - ts.x * 0.5f, bc.y - ts.y * 0.5f), lcol, f.letter);
+        }
+    }
+
+    // 3d. Start & Select pills (bottom-right)
+    {
+        const struct {
+            int ctrl;
+            const char *tag;
+        } kSys[2] = {{C_START, "START"}, {C_SELECT, "SELECT"}};
+        const float spx = diagram_font_px(g_st.fonts.label, 8.2f, sc);
+        for (const auto &sy : kSys) {
+            const DiagramCallout *c = lay.find_callout(sy.ctrl);
+            if (!c) continue;
+            const SpotState st = state_of(sy.ctrl);
+            const ImVec2 plo = lo_of(c->hotspot), phi = hi_of(c->hotspot);
+            const float pr = c->hotspot_radius;
+            fill_rect_vgrad(dl, plo, phi, rgba(58, 69, 100), rgba(21, 28, 46), pr);
+            dl->AddRect(plo, phi, rgba(255, 255, 255, 0.16f), pr, 0, 1.0f);
+            if (st != SpotState::Normal) {
+                const ImU32 fill_c = (st == SpotState::Waiting)
+                                         ? rgba(255, 211, 77, 0.24f * pulse + 0.10f)
+                                         : (st == SpotState::Selected ? rgba(58, 208, 255, 0.24f) : rgba(159, 211, 255, 0.18f));
+                const ImU32 rim_c = (st == SpotState::Waiting) ? kYellow : (st == SpotState::Selected ? kCyan : kOnEdge);
+                dl->AddRectFilled(plo, phi, fill_c, pr);
+                dl->AddRect(plo, phi, rim_c, pr, 0, std::max(1.5f, 1.9f * sc));
+            }
+            const ImVec2 ts = g_st.fonts.label->CalcTextSizeA(spx, FLT_MAX, 0.0f, sy.tag);
+            const ImU32 tcol = (st == SpotState::Waiting) ? kYellow : (st != SpotState::Normal ? kInk : rgba(111, 129, 168, 0.85f));
+            dl->AddText(g_st.fonts.label, spx, ImVec2(plo.x - ts.x - 5.0f * sc, c->hotspot.cy() - ts.y * 0.5f), tcol, sy.tag);
+        }
+    }
+
+    // Step 4: Crisp orthogonal leader lines (idle pass first, highlighted pass on top)
+    auto draw_leader = [&](const DiagramCallout &c, SpotState st) {
+        if (c.line_count < 2) return;
+        ImVec2 pts[6];
+        for (int p = 0; p < c.line_count; ++p) pts[p] = v2(c.line[p]);
+        ImU32 col = rgba(120, 190, 255, 0.30f);
+        float thick = std::max(1.0f, 1.3f * sc);
+        if (st == SpotState::Hovered) {
+            col = rgba(159, 211, 255, 0.78f);
+            thick = std::max(1.4f, 1.8f * sc);
+        } else if (st == SpotState::Selected) {
+            dl->AddPolyline(pts, c.line_count, rgba(58, 208, 255, 0.24f), ImDrawFlags_None, std::max(3.5f, 4.6f * sc));
+            col = kCyan;
+            thick = std::max(1.6f, 2.0f * sc);
+        } else if (st == SpotState::Waiting) {
+            dl->AddPolyline(pts, c.line_count, rgba(255, 211, 77, 0.24f * pulse + 0.12f), ImDrawFlags_None,
+                            std::max(4.0f, 5.2f * sc));
+            col = kYellow;
+            thick = std::max(1.8f, 2.2f * sc);
+        }
+        dl->AddPolyline(pts, c.line_count, col, ImDrawFlags_None, thick);
+        dl->AddCircleFilled(pts[c.line_count - 1], std::max(2.0f, 2.8f * sc), col, 12);
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < CONTROL_COUNT; ++i) {
+            const SpotState st = state_of(lay.callouts[i].control);
+            if ((pass == 0) == (st == SpotState::Normal)) draw_leader(lay.callouts[i], st);
+        }
+    }
+
+    // Step 5: Clickable slanted callout badges (Left & Right columns)
+    for (int i = 0; i < CONTROL_COUNT; ++i) {
+        const DiagramCallout &c = lay.callouts[i];
+        const SpotState st = state_of(c.control);
+        const ImVec2 blo = lo_of(c.badge), bhi = hi_of(c.badge);
+        const float br = std::max(2.5f, 4.0f * sc);
+
+        ImU32 bg_l = rgba(26, 46, 96, 0.92f);
+        ImU32 bg_r = rgba(12, 22, 54, 0.94f);
+        ImU32 edge = rgba(120, 190, 255, 0.30f);
+        float edge_w = std::max(1.0f, 1.3f * sc);
+        if (st == SpotState::Hovered) {
+            bg_l = rgba(34, 60, 120, 0.95f);
+            bg_r = rgba(18, 34, 76, 0.95f);
+            edge = rgba(159, 211, 255, 0.80f);
+            edge_w = std::max(1.3f, 1.6f * sc);
+        } else if (st == SpotState::Selected) {
+            bg_l = rgba(24, 54, 114, 0.95f);
+            bg_r = rgba(12, 30, 68, 0.95f);
+            edge = kCyan;
+            edge_w = std::max(1.5f, 1.9f * sc);
+        } else if (st == SpotState::Waiting) {
+            bg_l = rgba(70, 56, 12, 0.94f);
+            bg_r = rgba(34, 26, 8, 0.94f);
+            edge = kYellow;
+            edge_w = std::max(1.6f, 2.0f * sc);
+        }
+
+        fill_slanted(dl, blo, bhi, kSkew, bg_l, bg_r, -1, br);
+        outline_slanted(dl, blo, bhi, kSkew, edge, edge_w, -1, br);
+        if (focused_badge_ctrl == c.control) {
+            outline_slanted(dl, ImVec2(blo.x - U(2.5f), blo.y - U(2.5f)), ImVec2(bhi.x + U(2.5f), bhi.y + U(2.5f)),
+                            kSkew, kYellow, U(2.0f), -1, br + U(1.5f));
+        }
+
+        // Badge inner layout:
+        // Left column:  [Input glyph/keycap]   [GOLD NAME] (facing leader line on right)
+        // Right column: [GOLD NAME] (facing leader line on left)   [Input glyph/keycap]
+        const float pad_x = 13.0f * sc;
+        const float gap_x = 8.0f * sc;
+        const float cy = c.badge.cy();
+        const char *name_str = diagram_badge_label(c.control);
+        const float name_px = diagram_font_px(g_st.fonts.label, 14.5f, sc);
+        const float max_name_w = c.badge.w * 0.48f;
+        const std::string fitted_name = fit_utf8_text(g_st.fonts.label, name_px, name_str, max_name_w);
+        const ImVec2 nsz = g_st.fonts.label->CalcTextSizeA(name_px, FLT_MAX, 0.0f, fitted_name.c_str());
+        const ImU32 name_col = (st == SpotState::Waiting) ? IM_COL32_WHITE : kYellow;
+
+        const float input_max_w = std::max(24.0f * sc, c.badge.w - pad_x * 2.0f - nsz.x - gap_x);
+        const bool is_left = (c.side == DiagramSide::Left);
+        const float name_x = is_left ? (bhi.x - pad_x - nsz.x) : (blo.x + pad_x);
+        dl->AddText(g_st.fonts.label, name_px, ImVec2(name_x, cy - nsz.y * 0.5f), name_col, fitted_name.c_str());
+
+        const float input_anchor_x = is_left ? (blo.x + pad_x) : (bhi.x - pad_x);
+        const bool input_right_align = !is_left;
+        if (st == SpotState::Waiting) {
+            static const char *kDots = "\xE2\x80\xA6";
+            const float wpx = diagram_font_px(g_st.fonts.heavy, 18.0f, sc);
+            const ImVec2 wsz = g_st.fonts.heavy->CalcTextSizeA(wpx, FLT_MAX, 0.0f, kDots);
+            const float wx = input_right_align ? (input_anchor_x - wsz.x) : input_anchor_x;
+            dl->AddText(g_st.fonts.heavy, wpx, ImVec2(wx, cy - wsz.y * 0.5f), faded(kYellow, pulse), kDots);
+        } else if (is_pad) {
+            const std::vector<int> &plist = s.pad_list[c.control];
+            if (plist.empty()) {
+                static const char *kDash = "\xE2\x80\x94";
+                const float dpx = diagram_font_px(g_st.fonts.label, 15.0f, sc);
+                const ImVec2 dsz = g_st.fonts.label->CalcTextSizeA(dpx, FLT_MAX, 0.0f, kDash);
+                const float dx = input_right_align ? (input_anchor_x - dsz.x) : input_anchor_x;
+                dl->AddText(g_st.fonts.label, dpx, ImVec2(dx, cy - dsz.y * 0.5f), kMute, kDash);
+            } else {
+                const float gsz = std::min(c.badge.h * 0.68f, input_max_w);
+                draw_pad_glyph_scaled(dl, input_anchor_x, cy, input_max_w, gsz, sc, plist[0], fam, input_right_align);
+            }
+        } else {
+            const std::vector<int> &klist = s.key_list[c.control];
+            if (klist.empty()) {
+                static const char *kDash = "\xE2\x80\x94";
+                const float dpx = diagram_font_px(g_st.fonts.label, 15.0f, sc);
+                const ImVec2 dsz = g_st.fonts.label->CalcTextSizeA(dpx, FLT_MAX, 0.0f, kDash);
+                const float dx = input_right_align ? (input_anchor_x - dsz.x) : input_anchor_x;
+                dl->AddText(g_st.fonts.label, dpx, ImVec2(dx, cy - dsz.y * 0.5f), kMute, kDash);
+            } else {
+                const float kh = c.badge.h * 0.68f;
+                draw_keycap_scaled(dl, input_anchor_x, cy, input_max_w, kh, sc, short_key_label(klist[0]),
+                                   input_right_align);
+            }
+        }
+    }
+
+    // Step 6: Bottom touchscreen interactive status / capture prompt + Cancel button
+    {
+        const DiagramRect &bs = lay.bottom_screen;
+        const float max_w = bs.w - 20.0f * sc;
+        if (waiting_ctrl >= 0) {
+            dl->AddRectFilled(lo_of(bs), hi_of(bs), rgba(255, 211, 77, 0.09f), 2.5f * sc);
+            dl->AddRect(lo_of(bs), hi_of(bs), faded(kYellow, 0.55f + 0.45f * pulse), 2.5f * sc, 0,
+                        std::max(1.5f, 2.0f * sc));
+
+            const char *btn_name = ui::L(CONTROLS[waiting_ctrl].label);
+            const char *prompt = is_pad ? ui::L("Press a button or move a stick") : ui::L("Press a key…");
+            const float title_px = diagram_font_px(g_st.fonts.heavy, 19.0f, sc);
+            const float prompt_px = diagram_font_px(g_st.fonts.text, 13.8f, sc);
+            const float h_title = draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, bs.cx(), 0.0f, max_w, kYellow, btn_name, true);
+            const float h_prompt = draw_centered_wrapped(dl, g_st.fonts.text, prompt_px, bs.cx(), 0.0f, max_w, IM_COL32_WHITE, prompt, true);
+            const float cancel_w = std::min(bs.w * 0.58f, 128.0f * sc);
+            const float cancel_h = std::clamp(30.0f * sc, 20.0f, bs.h * 0.24f);
+            const float gap1 = 7.0f * sc, gap2 = 12.0f * sc;
+            const float total_h = h_title + gap1 + h_prompt + gap2 + cancel_h;
+            const float top_y = bs.cy() - total_h * 0.5f;
+
+            dl->PushClipRect(lo_of(bs), hi_of(bs), true);
+            draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, bs.cx(), top_y, max_w, kYellow, btn_name);
+            draw_centered_wrapped(dl, g_st.fonts.text, prompt_px, bs.cx(), top_y + h_title + gap1, max_w,
+                                  faded(IM_COL32_WHITE, 0.55f + 0.45f * pulse), prompt);
+            dl->PopClipRect();
+
+            // Clickable Cancel button inside the bottom screen
+            const ImVec2 clo(bs.cx() - cancel_w * 0.5f, top_y + h_title + gap1 + h_prompt + gap2);
+            const ImVec2 chi(clo.x + cancel_w, clo.y + cancel_h);
+            ImGui::SetCursorScreenPos(clo);
+            const bool cancel_clicked = ImGui::InvisibleButton("##3ds_cancel_capture", ImVec2(cancel_w, cancel_h), kNavButton);
+            const bool hov = ImGui::IsItemHovered();
+            fill_slanted(dl, clo, chi, kSkew,
+                         rgba(14, 34, 86, hov ? 0.90f : 0.72f), rgba(20, 48, 114, hov ? 0.92f : 0.78f),
+                         -1, std::max(2.5f, 4.0f * sc));
+            outline_slanted(dl, clo, chi, kSkew, hov ? kCyan : rgba(159, 211, 255, 0.55f),
+                            std::max(1.0f, 1.3f * sc), -1, std::max(2.5f, 4.0f * sc));
+            focus_ring(dl, clo, chi, kSkew);
+            const char *cancel_lbl = ui::L("Cancel");
+            const float cpx = diagram_font_px(g_st.fonts.label, 13.5f, sc);
+            const ImVec2 csz = g_st.fonts.label->CalcTextSizeA(cpx, FLT_MAX, 0.0f, cancel_lbl);
+            dl->AddText(g_st.fonts.label, cpx, ImVec2(bs.cx() - csz.x * 0.5f, (clo.y + chi.y - csz.y) * 0.5f),
+                        hov ? IM_COL32_WHITE : kSkInk, cancel_lbl);
+            if (cancel_clicked) {
+                g_st.capturing = false;
+            }
+        } else {
+            const int active_ctrl = (hovered_ctrl >= 0) ? hovered_ctrl : selected_ctrl;
+            const char *btn_name = ui::L(CONTROLS[active_ctrl].label);
+            std::string cur_bind = is_pad ? format_pad_list(s.pad_list[active_ctrl])
+                                          : format_key_list(s.key_list[active_ctrl]);
+            if (is_pad && s.pad_list[active_ctrl].empty() &&
+                active_ctrl >= C_CIRCLE_UP && active_ctrl <= C_CIRCLE_RIGHT) {
+                cur_bind = ui::L("Left stick");
+            }
+            const char *hint = ui::L("Click a binding to change it, or Clear to remove it.");
+            const float title_px = diagram_font_px(g_st.fonts.heavy, 18.0f, sc);
+            const float bind_px = diagram_font_px(g_st.fonts.bold, 14.0f, sc);
+            const float hint_px = diagram_font_px(g_st.fonts.text, 12.8f, sc);
+            const float h_title = draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, bs.cx(), 0.0f, max_w, kCyan, btn_name, true);
+            const float h_bind = draw_centered_wrapped(dl, g_st.fonts.bold, bind_px, bs.cx(), 0.0f, max_w, kInk, cur_bind.c_str(), true);
+            const float h_hint = draw_centered_wrapped(dl, g_st.fonts.text, hint_px, bs.cx(), 0.0f, max_w, kMute, hint, true);
+            const float gap1 = 5.0f * sc, gap2 = 10.0f * sc;
+            const float top_y = bs.cy() - (h_title + gap1 + h_bind + gap2 + h_hint) * 0.5f;
+
+            dl->PushClipRect(lo_of(bs), hi_of(bs), true);
+            draw_centered_wrapped(dl, g_st.fonts.heavy, title_px, bs.cx(), top_y, max_w,
+                                  hovered_ctrl >= 0 ? IM_COL32_WHITE : kCyan, btn_name);
+            draw_centered_wrapped(dl, g_st.fonts.bold, bind_px, bs.cx(), top_y + h_title + gap1, max_w,
+                                  kYellow, cur_bind.c_str());
+            draw_centered_wrapped(dl, g_st.fonts.text, hint_px, bs.cx(), top_y + h_title + gap1 + h_bind + gap2,
+                                  max_w, rgba(214, 232, 255, 0.72f), hint);
+            dl->PopClipRect();
+        }
+    }
+
+    // Advance ImGui cursor cleanly below the diagram stage
+    ImGui::SetCursorScreenPos(ImVec2(start.x, lay.stage.bottom() + U(12.0f)));
     ImGui::Dummy(ImVec2(1, 0));
 }
 
@@ -946,6 +1926,7 @@ void draw_controls_page() {
     }
     ImGui::SetCursorScreenPos(ImVec2(tab_start.x + avail - U(204), tab_start.y + U(8)));
     if (slanted_button("ctrl_reset", ui::L("Reset controls"), "refresh", U(196), 34.0f, Tone::Glass)) {
+        g_st.capturing = false;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();
@@ -960,6 +1941,10 @@ void draw_controls_page() {
         }
     }
 
+    const bool is_pad = g_st.controls_tab == 1;
+    section_header(ui::L("3DS BUTTONS"));
+    draw_3ds_diagram(is_pad);
+
     if (g_st.capturing) {
         tip_box(g_st.capture_gamepad ? ui::L("Press a button or Esc to cancel…")
                                      : ui::L("Press a key or Esc to cancel…"));
@@ -967,8 +1952,6 @@ void draw_controls_page() {
         note_box(ui::L("Click a binding to change it, or Clear to remove it."));
     }
 
-    const bool is_pad = g_st.controls_tab == 1;
-    section_header(ui::L("3DS BUTTONS"));
     for (int i = 0; i < CONTROL_COUNT; ++i) {
         std::string bid = std::string("bind_c_") + std::to_string(i);
         draw_binding_row(bid.c_str(), ui::L(CONTROLS[i].label), false, i, is_pad);
@@ -1147,6 +2130,11 @@ bool handle_event(const SDL_Event &e) {
     if (!g_st.initialized || !g_st.open) return false;
 
     if (g_st.capturing) {
+        if (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+            e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL) {
+            ImGui_ImplSDL3_ProcessEvent(&e);
+            return true;
+        }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.scancode == SDL_SCANCODE_ESCAPE) {
                 g_st.capturing = false;

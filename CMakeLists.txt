@@ -359,6 +359,18 @@ else()
 endif()
 add_test(NAME test_screen_layout COMMAND test_screen_layout)
 
+add_executable(test_controls_diagram
+    runtime/tests/test_controls_diagram.cpp
+)
+target_include_directories(test_controls_diagram PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_controls_diagram PRIVATE /W4)
+else()
+    target_compile_options(test_controls_diagram PRIVATE -Wall -Wextra)
+    target_link_libraries(test_controls_diagram PRIVATE m)
+endif()
+add_test(NAME test_controls_diagram COMMAND test_controls_diagram)
+
 add_executable(test_ui_lang
     runtime/tests/test_ui_lang.cpp
     runtime/src/frontend/ui/ui_lang.cpp
