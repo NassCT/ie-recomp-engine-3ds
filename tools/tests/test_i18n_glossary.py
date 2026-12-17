@@ -1,6 +1,6 @@
 # Copyright (c) 2026 NassCT
 # SPDX-License-Identifier: MIT
-"""Checks 5-language UI catalogues (ui_lang_{fr,it,ja,es}.h) for coverage, sorting, printf parity,
+"""Checks 6-language UI catalogues (ui_lang_{fr,it,ja,es,de}.h) for coverage, sorting, printf parity,
 glossary compliance (glossaire-i18n.md), and embedded font glyph coverage."""
 import re
 import struct
@@ -113,9 +113,10 @@ class I18nGlossaryTest(unittest.TestCase):
         self.it = parse_catalogue(UI_DIR / "ui_lang_it.h")
         self.ja = parse_catalogue(UI_DIR / "ui_lang_ja.h")
         self.es = parse_catalogue(UI_DIR / "ui_lang_es.h")
+        self.de = parse_catalogue(UI_DIR / "ui_lang_de.h")
 
     def test_catalogues_sorted_unique_and_aligned(self):
-        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es)):
+        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es), ("de", self.de)):
             keys = [en for en, _ in entries]
             self.assertEqual(len(keys), len(set(keys)), f"Duplicate keys in {name}")
             self.assertEqual(
@@ -134,52 +135,58 @@ class I18nGlossaryTest(unittest.TestCase):
         self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.it])
         self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.ja])
         self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.es])
+        self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.de])
 
     def test_all_pause_menu_and_frontend_keys_covered(self):
         used = extract_frontend_ui_keys()
         self.assertGreater(len(used), 100)
-        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es)):
+        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es), ("de", self.de)):
             table_keys = {en for en, _ in entries}
             missing = sorted(used - table_keys)
             self.assertEqual(missing, [], f"Keys used in frontend but absent from ui_lang_{name}.h: {missing}")
 
-    def test_glossary_compliance_all_five_languages(self):
+    def test_glossary_compliance_all_six_languages(self):
         fr_map = dict(self.fr)
         it_map = dict(self.it)
         ja_map = dict(self.ja)
         es_map = dict(self.es)
+        de_map = dict(self.de)
 
         # Canonical terms from docs/glossaire-i18n.md
         canonical = [
-            ("Fullscreen", "Plein écran", "Schermo intero", "フルスクリーン", "Pantalla completa"),
-            ("Widescreen", "Écran large", "Schermo panoramico", "ワイドスクリーン", "Pantalla panorámica"),
-            ("VSync", "Synchro verticale", "VSync", "垂直同期", "Sincronización vertical"),
-            ("Auto", "Auto", "Auto", "自動", "Auto"),
-            ("On", "Activé", "Attivo", "オン", "Activado"),
-            ("Off", "Désactivé", "Disattivo", "オフ", "Desactivado"),
-            ("3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度", "Resolución 3D"),
-            ("Original DS", "DS d'origine", "DS originale", "DSオリジナル", "DS original"),
-            ("Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル", "3DS original"),
-            ("Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター", "Filtro de pantalla"),
-            ("Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー", "Motor de renderizado"),
-            ("Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト", "Disposición de pantallas"),
-            ("Swap screens", "Inverser les écrans", "Scambia schermi", "画面を入れ替え", "Intercambiar pantallas"),
-            ("Hybrid", "Hybride", "Ibrido", "ハイブリッド", "Híbrido"),
-            ("Cubic", "Cubique", "Cubico", "キュービック", "Cúbico"),
-            ("Quick save", "Sauvegarde rapide", "Salvataggio rapido", "クイックセーブ", "Guardado rápido"),
-            ("Restart", "Redémarrer", "Riavvia", "再起動", "Reiniciar"),
-            ("Pause menu", "Menu pause", "Menu pausa", "ポーズメニュー", "Menú de pausa"),
-            ("Controller", "Manette", "Controller", "コントローラー", "Mando"),
-            ("Button icons", "Icônes des boutons", "Icone dei pulsanti", "ボタンアイコン", "Iconos de botones"),
-            ("Cursor speed", "Vitesse du curseur", "Velocità del cursore", "カーソル速度", "Velocidad del cursor"),
-            ("Achievement notifications", "Notifications de succès", "Notifiche obiettivi", "実績通知", "Notificaciones de logros"),
-            ("Press a key…", "Appuie sur une touche…", "Premi un tasto…", "キーを押してください…", "Pulsa una tecla…"),
+            ("Fullscreen", "Plein écran", "Schermo intero", "フルスクリーン", "Pantalla completa", "Vollbild"),
+            ("Widescreen", "Écran large", "Schermo panoramico", "ワイドスクリーン", "Pantalla panorámica", "Breitbild"),
+            ("VSync", "Synchro verticale", "VSync", "垂直同期", "Sincronización vertical", "VSync"),
+            ("Auto", "Auto", "Auto", "自動", "Auto", "Auto"),
+            ("On", "Activé", "Attivo", "オン", "Activado", "Ein"),
+            ("Off", "Désactivé", "Disattivo", "オフ", "Desactivado", "Aus"),
+            ("3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度", "Resolución 3D", "3D-Auflösung"),
+            ("Original DS", "DS d'origine", "DS originale", "DSオリジナル", "DS original", "Original-DS"),
+            ("Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル", "3DS original", "Original-3DS"),
+            ("Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター", "Filtro de pantalla", "Bildschirmfilter"),
+            ("Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー", "Motor de renderizado", "Renderer"),
+            ("Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト", "Disposición de pantallas", "Bildschirmanordnung"),
+            ("Swap screens", "Inverser les écrans", "Scambia schermi", "画面を入れ替え", "Intercambiar pantallas", "Bildschirme tauschen"),
+            ("Hybrid", "Hybride", "Ibrido", "ハイブリッド", "Híbrido", "Hybrid"),
+            ("Cubic", "Cubique", "Cubico", "キュービック", "Cúbico", "Kubisch"),
+            ("Quick save", "Sauvegarde rapide", "Salvataggio rapido", "クイックセーブ", "Guardado rápido", "Schnellspeicherung"),
+            ("Restart", "Redémarrer", "Riavvia", "再起動", "Reiniciar", "Neu starten"),
+            ("Pause menu", "Menu pause", "Menu pausa", "ポーズメニュー", "Menú de pausa", "Pausenmenü"),
+            ("Controller", "Manette", "Controller", "コントローラー", "Mando", "Controller"),
+            ("Button icons", "Icônes des boutons", "Icone dei pulsanti", "ボタンアイコン", "Iconos de botones", "Tastensymbole"),
+            ("Cursor speed", "Vitesse du curseur", "Velocità del cursore", "カーソル速度", "Velocidad del cursor", "Zeigergeschwindigkeit"),
+            ("Achievement notifications", "Notifications de succès", "Notifiche obiettivi", "実績通知", "Notificaciones de logros", "Erfolgsbenachrichtigungen"),
+            ("Press a key…", "Appuie sur une touche…", "Premi un tasto…", "キーを押してください…", "Pulsa una tecla…", "Taste drücken…"),
+            ("Stylus cursor", "Curseur du stylet", "Cursore dello stilo", "タッチペンのカーソル", "Cursor del lápiz táctil", "Touchpen-Zeiger"),
+            ("Fast-forward (hold)", "Accélération (maintenir)", "Avanzamento rapido (tieni premuto)", "早送り（押している間）", "Avance rápido (mantener)", "Vorspulen (halten)"),
+            ("Rewind", "Retour en arrière", "Riavvolgimento", "巻き戻し", "Rebobinado", "Zurückspulen"),
         ]
-        for en, efr, eit, eja, ees in canonical:
+        for en, efr, eit, eja, ees, ede in canonical:
             self.assertEqual(fr_map.get(en), efr, f"FR mismatch for {en!r}")
             self.assertEqual(it_map.get(en), eit, f"IT mismatch for {en!r}")
             self.assertEqual(ja_map.get(en), eja, f"JA mismatch for {en!r}")
             self.assertEqual(es_map.get(en), ees, f"ES mismatch for {en!r}")
+            self.assertEqual(de_map.get(en), ede, f"DE mismatch for {en!r}")
 
         # Forbidden patterns across all entries
         for en, tr in self.fr:
@@ -223,6 +230,14 @@ class I18nGlossaryTest(unittest.TestCase):
             if "!" in tr:
                 self.assertIn("¡", tr, f"Missing opening ¡ in ES translation for {en!r}: {tr!r}")
 
+        for en, tr in self.de:
+            self.assertNotRegex(tr, r"(?i)\bsavestate")
+            self.assertNotRegex(tr, r"(?i)\bgamepad\b")
+            self.assertNotRegex(tr, r"\b(Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres|Ihnen)\b")
+            self.assertNotIn("...", tr)
+            self.assertNotIn("«", tr)
+            self.assertNotIn("»", tr)
+
         # Check pause_menu.cpp & ie_config.cpp player-facing comments/strings
         for rel in ("pause_menu.cpp", "ie_config.cpp"):
             src = (FRONTEND_DIR / rel).read_text(encoding="utf-8")
@@ -242,7 +257,9 @@ class I18nGlossaryTest(unittest.TestCase):
     def test_latin_catalogue_glyphs_present_in_embedded_fonts(self):
         for font_name in ("kTextFont", "kBoldFont", "kTitleFont", "kLabelFont"):
             cps = load_embedded_font_codepoints(font_name)
-            for lang_name, entries in (("fr", self.fr), ("it", self.it), ("es", self.es)):
+            for ch in "äöüÄÖÜß":
+                self.assertIn(ord(ch), cps, f"German character {ch!r} missing from {font_name}")
+            for lang_name, entries in (("fr", self.fr), ("it", self.it), ("es", self.es), ("de", self.de)):
                 missing: list[tuple[str, str]] = []
                 for en, tr in entries:
                     for ch in tr:

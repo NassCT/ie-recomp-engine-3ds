@@ -1,5 +1,5 @@
 #pragma once
-// Interface translation lookup for the 3DS in-game pause menu (en, fr, it, ja, es).
+// Interface translation lookup for the 3DS in-game pause menu (en, fr, it, ja, es, de).
 #include <string>
 
 namespace frontend::ui {

@@ -943,6 +943,7 @@ void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRec
 const char *sdl_renderer_driver_for_api(const std::string &api) {
     if (api == "d3d11") return "direct3d11";
     if (api == "d3d12") return "direct3d12";
+    if (api == "metal") return "metal";
     if (api == "vulkan") return "vulkan";
     if (api == "opengl") return "opengl";
     return nullptr;
@@ -1227,9 +1228,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (s.gpu_renderer) {
             SDL_PropertiesID props = SDL_CreateProperties();
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, s.prefer_integrated_gpu);
             if (s.video_api == "vulkan")
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+            else if (s.video_api == "metal")
+                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "metal");
             else if (s.video_api == "d3d12")
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
             device = SDL_CreateGPUDeviceWithProperties(props);
@@ -1247,14 +1251,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 device = nullptr;
             }
             if (!device) {
-                bool vulkan = false;
-                for (int i = 0; i < SDL_GetNumGPUDrivers(); i++)
-                    vulkan |= std::string_view(SDL_GetGPUDriver(i)) == "vulkan";
+                bool gpu_driver = false;
+                for (int i = 0; i < SDL_GetNumGPUDrivers(); i++) {
+                    const std::string_view drv(SDL_GetGPUDriver(i));
+                    gpu_driver |= (drv == "vulkan" || drv == "metal");
+                }
                 if (log_cfg::diagnostic || log_cfg::gpu) {
                     LOG("gpu: software renderer fallback (%s%s)", SDL_GetError(),
-                        vulkan ? "" : "; SDL3 built without Vulkan");
+                        gpu_driver ? "" : "; SDL3 built without Vulkan/Metal");
                 } else {
-                    LOG("gpu: using software renderer (%s)", vulkan ? "CPU fallback" : "Vulkan driver unavailable");
+                    LOG("gpu: using software renderer (%s)", gpu_driver ? "CPU fallback" : "GPU driver unavailable");
                 }
             }
         }

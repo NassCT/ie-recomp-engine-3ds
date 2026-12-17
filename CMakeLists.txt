@@ -421,3 +421,14 @@ else()
     target_compile_options(test_discord_rpc PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_discord_rpc COMMAND test_discord_rpc)
+
+add_executable(test_gpu_shader_select
+    runtime/tests/test_gpu_shader_select.cpp
+)
+target_include_directories(test_gpu_shader_select PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_gpu_shader_select PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_shader_select PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_shader_select COMMAND test_gpu_shader_select)
