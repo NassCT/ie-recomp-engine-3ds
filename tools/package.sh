@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages a release of Clockwork for this OS: dist/clockwork-<name>.zip (Windows) or .tar.gz.
 #
-#   tools/package.sh <name> <folder with the built clockwork and clockwork-relay>
+#   tools/package.sh <name> <folder with the built clockwork executable>
 #
 # The package holds the clockwork program (launcher and runtime, no game), the libraries it needs,
 # the tools that unpack and recompile a dump (tools/), and the sources compiled with a game's
@@ -35,18 +35,19 @@ Darwin) OS=macos X= ;;
 *) OS=linux X= ;;
 esac
 
-cp -- "$BIN/clockwork$X" "$BIN/clockwork-relay$X" "$OUT/"
+cp -- "$BIN/clockwork$X" "$OUT/"
 cp -- "$R/target/release/ctrx$X" "$R/target/release/recomp$X" "$OUT/tools/"
 cp -- "$R/runtime/include/recomp.h" "$R/runtime/include/recomp_module.h" "$R/runtime/module/module.c" \
     "$R/runtime/src/arm_ops.c" "$OUT/sdk/"
-cp -- "$R/LICENSE" "$R/THIRD_PARTY.md" "$R/runtime/third_party/imgui/LICENSE.txt" \
+cp -- "$R/LICENSE" "$R/THIRD_PARTY.md" \
     "$R/runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt" \
     "$R/runtime/src/frontend/ui/fonts/OFL-Kanit.txt" \
     "$R/runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt" "$OUT/licenses/"
+cp -- "$R/runtime/third_party/imgui/LICENSE.txt" "$OUT/licenses/LICENSE-imgui.txt"
 
 case "$OS" in
 windows)
-    cp -- "$BIN"/*.dll "$OUT/" # SDL3, curl, libarchive and theirs, put there by vcpkg
+    cp -- "$BIN"/*.dll "$OUT/" # SDL3 and its runtime dependencies
     ;;
 macos)
     # Homebrew's libraries, copied in and pointed at from the program
@@ -55,14 +56,20 @@ macos)
     for f in "$OUT/clockwork" "$OUT/lib"/*.dylib; do codesign --force -s - "$f"; done
     ;;
 linux)
-    # SDL3 goes with it (few distributions have it yet); curl and libarchive are everywhere
+    # SDL3 goes with it (few distributions have it yet)
     mkdir -p -- "$OUT/lib"
     sdl=$(ldd "$OUT/clockwork" | awk '/libSDL3/ {print $3; exit}')
     if [ -n "$sdl" ] && [ -f "$sdl" ]; then
         cp -L -- "$sdl" "$OUT/lib/"
+        sdl_prefix=$(cd "$(dirname "$sdl")/.." && pwd)
+        if [ -f "$sdl_prefix/share/licenses/SDL3/LICENSE.txt" ]; then
+            cp -- "$sdl_prefix/share/licenses/SDL3/LICENSE.txt" "$OUT/licenses/LICENSE-SDL3.txt"
+        elif [ -f "$sdl_prefix/LICENSE.txt" ]; then
+            cp -- "$sdl_prefix/LICENSE.txt" "$OUT/licenses/LICENSE-SDL3.txt"
+        fi
     fi
     patchelf --set-rpath '$ORIGIN/lib' "$OUT/clockwork"
-    strip -- "$OUT/clockwork" "$OUT/clockwork-relay"
+    strip -- "$OUT/clockwork"
     ;;
 esac
 
