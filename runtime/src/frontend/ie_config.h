@@ -1,6 +1,7 @@
 #pragma once
-// IE Recomp INI configuration (ie3ogre.ini, ie3bomb.ini, ie3spark.ini): comment- and
-// unknown-key-preserving INI parser/writer plus pure setting mapping helpers.
+// IE Recomp INI configuration (ie3ogre.ini, ie3ogre-esit.ini, ie3bomb.ini, ie3bomb-esit.ini,
+// ie3spark.ini, ie3spark-esit.ini): comment- and unknown-key-preserving INI parser/writer plus
+// pure setting mapping helpers.
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -104,7 +105,7 @@ struct IeConfigValues {
     int fast_forward_speed = kFastForwardDefault; // 2..10
 
     // [ui]
-    std::string ui_language = "en";       // en, fr, it, ja
+    std::string ui_language = "en";       // en, fr, it, ja, es
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 NassCT
 # SPDX-License-Identifier: MIT
-"""Checks 4-language UI catalogues (ui_lang_{fr,it,ja}.h) for coverage, sorting, printf parity,
-glossary compliance (glossaire-i18n.md), and embedded Japanese font glyph coverage."""
+"""Checks 5-language UI catalogues (ui_lang_{fr,it,ja,es}.h) for coverage, sorting, printf parity,
+glossary compliance (glossaire-i18n.md), and embedded font glyph coverage."""
 import re
 import struct
 import unittest
@@ -70,10 +70,10 @@ def extract_frontend_ui_keys() -> set[str]:
     return keys
 
 
-def load_embedded_japanese_codepoints() -> set[int]:
+def load_embedded_font_codepoints(array_name: str) -> set[int]:
     txt = (UI_DIR / "fonts_embedded.h").read_text(encoding="utf-8")
-    m = re.search(r"kJapaneseFont\[\d+\]\s*=\s*\{([^}]+)\}", txt, re.S)
-    assert m is not None, "kJapaneseFont array not found in fonts_embedded.h"
+    m = re.search(rf"{array_name}\[\d+\]\s*=\s*\{{([^}}]+)\}}", txt, re.S)
+    assert m is not None, f"{array_name} array not found in fonts_embedded.h"
     data = bytes(int(x, 0) for x in re.findall(r"\d+", m.group(1)))
     num_tables = struct.unpack(">H", data[4:6])[0]
     cmap_off = None
@@ -82,7 +82,7 @@ def load_embedded_japanese_codepoints() -> set[int]:
         if tag == b"cmap":
             cmap_off = off
             break
-    assert cmap_off is not None, "cmap table missing from kJapaneseFont"
+    assert cmap_off is not None, f"cmap table missing from {array_name}"
     num_sub = struct.unpack(">H", data[cmap_off + 2 : cmap_off + 4])[0]
     cps: set[int] = set()
     for i in range(num_sub):
@@ -112,9 +112,10 @@ class I18nGlossaryTest(unittest.TestCase):
         self.fr = parse_catalogue(UI_DIR / "ui_lang_fr.h")
         self.it = parse_catalogue(UI_DIR / "ui_lang_it.h")
         self.ja = parse_catalogue(UI_DIR / "ui_lang_ja.h")
+        self.es = parse_catalogue(UI_DIR / "ui_lang_es.h")
 
     def test_catalogues_sorted_unique_and_aligned(self):
-        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja)):
+        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es)):
             keys = [en for en, _ in entries]
             self.assertEqual(len(keys), len(set(keys)), f"Duplicate keys in {name}")
             self.assertEqual(
@@ -132,50 +133,53 @@ class I18nGlossaryTest(unittest.TestCase):
 
         self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.it])
         self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.ja])
+        self.assertEqual([k for k, _ in self.fr], [k for k, _ in self.es])
 
     def test_all_pause_menu_and_frontend_keys_covered(self):
         used = extract_frontend_ui_keys()
         self.assertGreater(len(used), 100)
-        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja)):
+        for name, entries in (("fr", self.fr), ("it", self.it), ("ja", self.ja), ("es", self.es)):
             table_keys = {en for en, _ in entries}
             missing = sorted(used - table_keys)
             self.assertEqual(missing, [], f"Keys used in frontend but absent from ui_lang_{name}.h: {missing}")
 
-    def test_glossary_compliance_all_four_languages(self):
+    def test_glossary_compliance_all_five_languages(self):
         fr_map = dict(self.fr)
         it_map = dict(self.it)
         ja_map = dict(self.ja)
+        es_map = dict(self.es)
 
         # Canonical terms from docs/glossaire-i18n.md
         canonical = [
-            ("Fullscreen", "Plein écran", "Schermo intero", "フルスクリーン"),
-            ("Widescreen", "Écran large", "Schermo panoramico", "ワイドスクリーン"),
-            ("VSync", "Synchro verticale", "VSync", "垂直同期"),
-            ("Auto", "Auto", "Auto", "自動"),
-            ("On", "Activé", "Attivo", "オン"),
-            ("Off", "Désactivé", "Disattivo", "オフ"),
-            ("3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度"),
-            ("Original DS", "DS d'origine", "DS originale", "DSオリジナル"),
-            ("Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル"),
-            ("Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター"),
-            ("Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー"),
-            ("Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト"),
-            ("Swap screens", "Inverser les écrans", "Scambia schermi", "画面を入れ替え"),
-            ("Hybrid", "Hybride", "Ibrido", "ハイブリッド"),
-            ("Cubic", "Cubique", "Cubico", "キュービック"),
-            ("Quick save", "Sauvegarde rapide", "Salvataggio rapido", "クイックセーブ"),
-            ("Restart", "Redémarrer", "Riavvia", "再起動"),
-            ("Pause menu", "Menu pause", "Menu pausa", "ポーズメニュー"),
-            ("Controller", "Manette", "Controller", "コントローラー"),
-            ("Button icons", "Icônes des boutons", "Icone dei pulsanti", "ボタンアイコン"),
-            ("Cursor speed", "Vitesse du curseur", "Velocità del cursore", "カーソル速度"),
-            ("Achievement notifications", "Notifications de succès", "Notifiche obiettivi", "実績通知"),
-            ("Press a key…", "Appuie sur une touche…", "Premi un tasto…", "キーを押してください…"),
+            ("Fullscreen", "Plein écran", "Schermo intero", "フルスクリーン", "Pantalla completa"),
+            ("Widescreen", "Écran large", "Schermo panoramico", "ワイドスクリーン", "Pantalla panorámica"),
+            ("VSync", "Synchro verticale", "VSync", "垂直同期", "Sincronización vertical"),
+            ("Auto", "Auto", "Auto", "自動", "Auto"),
+            ("On", "Activé", "Attivo", "オン", "Activado"),
+            ("Off", "Désactivé", "Disattivo", "オフ", "Desactivado"),
+            ("3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度", "Resolución 3D"),
+            ("Original DS", "DS d'origine", "DS originale", "DSオリジナル", "DS original"),
+            ("Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル", "3DS original"),
+            ("Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター", "Filtro de pantalla"),
+            ("Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー", "Motor de renderizado"),
+            ("Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト", "Disposición de pantallas"),
+            ("Swap screens", "Inverser les écrans", "Scambia schermi", "画面を入れ替え", "Intercambiar pantallas"),
+            ("Hybrid", "Hybride", "Ibrido", "ハイブリッド", "Híbrido"),
+            ("Cubic", "Cubique", "Cubico", "キュービック", "Cúbico"),
+            ("Quick save", "Sauvegarde rapide", "Salvataggio rapido", "クイックセーブ", "Guardado rápido"),
+            ("Restart", "Redémarrer", "Riavvia", "再起動", "Reiniciar"),
+            ("Pause menu", "Menu pause", "Menu pausa", "ポーズメニュー", "Menú de pausa"),
+            ("Controller", "Manette", "Controller", "コントローラー", "Mando"),
+            ("Button icons", "Icônes des boutons", "Icone dei pulsanti", "ボタンアイコン", "Iconos de botones"),
+            ("Cursor speed", "Vitesse du curseur", "Velocità del cursore", "カーソル速度", "Velocidad del cursor"),
+            ("Achievement notifications", "Notifications de succès", "Notifiche obiettivi", "実績通知", "Notificaciones de logros"),
+            ("Press a key…", "Appuie sur une touche…", "Premi un tasto…", "キーを押してください…", "Pulsa una tecla…"),
         ]
-        for en, efr, eit, eja in canonical:
+        for en, efr, eit, eja, ees in canonical:
             self.assertEqual(fr_map.get(en), efr, f"FR mismatch for {en!r}")
             self.assertEqual(it_map.get(en), eit, f"IT mismatch for {en!r}")
             self.assertEqual(ja_map.get(en), eja, f"JA mismatch for {en!r}")
+            self.assertEqual(es_map.get(en), ees, f"ES mismatch for {en!r}")
 
         # Forbidden patterns across all entries
         for en, tr in self.fr:
@@ -208,6 +212,17 @@ class I18nGlossaryTest(unittest.TestCase):
             self.assertNotIn("DS 本来", tr)
             self.assertNotIn("...", tr)
 
+        for en, tr in self.es:
+            self.assertNotRegex(tr, r"(?i)\bsavestate")
+            self.assertNotRegex(tr, r"(?i)\bgamepad\b")
+            self.assertNotRegex(tr, r"(?i)\busted(?:es)?\b")
+            self.assertNotIn("...", tr)
+            # Spanish questions must carry an opening inverted question mark.
+            if "?" in tr:
+                self.assertIn("¿", tr, f"Missing opening ¿ in ES translation for {en!r}: {tr!r}")
+            if "!" in tr:
+                self.assertIn("¡", tr, f"Missing opening ¡ in ES translation for {en!r}: {tr!r}")
+
         # Check pause_menu.cpp & ie_config.cpp player-facing comments/strings
         for rel in ("pause_menu.cpp", "ie_config.cpp"):
             src = (FRONTEND_DIR / rel).read_text(encoding="utf-8")
@@ -216,13 +231,28 @@ class I18nGlossaryTest(unittest.TestCase):
             self.assertNotIn("»", src)
 
     def test_japanese_catalogue_glyphs_present_in_embedded_font(self):
-        ja_cps = load_embedded_japanese_codepoints()
+        ja_cps = load_embedded_font_codepoints("kJapaneseFont")
         missing: list[tuple[str, str]] = []
         for en, tr in self.ja:
             for ch in tr:
                 if ord(ch) >= 0x3000 and ord(ch) not in ja_cps:
                     missing.append((en, ch))
         self.assertEqual(missing, [], f"Japanese glyphs missing from kJapaneseFont: {missing}")
+
+    def test_latin_catalogue_glyphs_present_in_embedded_fonts(self):
+        for font_name in ("kTextFont", "kBoldFont", "kTitleFont", "kLabelFont"):
+            cps = load_embedded_font_codepoints(font_name)
+            for lang_name, entries in (("fr", self.fr), ("it", self.it), ("es", self.es)):
+                missing: list[tuple[str, str]] = []
+                for en, tr in entries:
+                    for ch in tr:
+                        if ord(ch) >= 0x20 and ord(ch) not in cps:
+                            missing.append((en, ch))
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"Glyphs for {lang_name} missing from {font_name}: {missing[:10]}",
+                )
 
 
 if __name__ == "__main__":

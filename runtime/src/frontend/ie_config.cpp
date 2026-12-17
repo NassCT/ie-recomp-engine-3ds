@@ -374,7 +374,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "fast_forward_speed = 4\n"
       << "\n"
       << "[ui]\n"
-      << "; Language of the pause menu: en, fr, it or ja.\n"
+      << "; Language of the pause menu: en, fr, it, ja or es.\n"
       << "language = en\n"
       << "achievement_popups = true\n"
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
@@ -494,7 +494,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.audio_latency = ini.get_int("audio", "latency", 0, 2, 1);
 
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
-    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja") v.ui_language = ul;
+    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es") v.ui_language = ul;
     else v.ui_language = "en";
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
@@ -567,7 +567,11 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 }
 
 void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v) {
-    static constexpr const char *kSiblings[] = {"ie3ogre.ini", "ie3bomb.ini", "ie3spark.ini"};
+    static constexpr const char *kSiblings[] = {
+        "ie3ogre.ini", "ie3ogre-esit.ini",
+        "ie3bomb.ini", "ie3bomb-esit.ini",
+        "ie3spark.ini", "ie3spark-esit.ini",
+    };
     std::string saved_name = to_lower_ascii(saved_path.filename().string());
     bool is_ie3 = false;
     for (const char *s : kSiblings)

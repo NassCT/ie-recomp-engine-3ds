@@ -1,5 +1,6 @@
 #include "ui_lang.h"
 
+#include "ui_lang_es.h"
 #include "ui_lang_fr.h"
 #include "ui_lang_it.h"
 #include "ui_lang_ja.h"
@@ -12,7 +13,7 @@ namespace frontend::ui {
 
 namespace {
 
-enum class Lang { En, Fr, It, Ja };
+enum class Lang { En, Fr, It, Ja, Es };
 
 std::atomic<Lang> g_lang{Lang::En};
 
@@ -21,6 +22,7 @@ std::span<const ntr::UiText> catalogue(Lang l) {
     case Lang::Fr: return ntr::kUiFrench;
     case Lang::It: return ntr::kUiItalian;
     case Lang::Ja: return ntr::kUiJapanese;
+    case Lang::Es: return ntr::kUiSpanish;
     default: return {};
     }
 }
@@ -49,6 +51,7 @@ void set_language_code(const std::string &code) {
     if (code.rfind("fr", 0) == 0) g_lang.store(Lang::Fr, std::memory_order_relaxed);
     else if (code.rfind("it", 0) == 0) g_lang.store(Lang::It, std::memory_order_relaxed);
     else if (code.rfind("ja", 0) == 0) g_lang.store(Lang::Ja, std::memory_order_relaxed);
+    else if (code.rfind("es", 0) == 0) g_lang.store(Lang::Es, std::memory_order_relaxed);
     else g_lang.store(Lang::En, std::memory_order_relaxed);
 }
 
@@ -57,6 +60,7 @@ const char *language_code() {
     case Lang::Fr: return "fr";
     case Lang::It: return "it";
     case Lang::Ja: return "ja";
+    case Lang::Es: return "es";
     default: return "en";
     }
 }

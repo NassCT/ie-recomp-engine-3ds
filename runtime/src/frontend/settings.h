@@ -90,7 +90,7 @@ struct Settings {
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
     std::string video_api = "auto";       // auto, vulkan, d3d12, d3d11, opengl
     bool mute = false;
-    std::string ui_language = "en";       // en, fr, it, ja
+    std::string ui_language = "en";       // en, fr, it, ja, es
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     int fast_forward_speed = kFastForwardDefault; // 2..10
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard

@@ -2005,13 +2005,18 @@ void draw_general_page() {
 
     section_header(ui::L("INTERFACE"));
 
-    int ui_idx = (s.ui_language == "fr") ? 1 : (s.ui_language == "it" ? 2 : (s.ui_language == "ja" ? 3 : 0));
+    int ui_idx = (s.ui_language == "fr") ? 1
+                 : (s.ui_language == "it") ? 2
+                 : (s.ui_language == "ja") ? 3
+                 : (s.ui_language == "es") ? 4
+                                           : 0;
     if (choice_row("gen_ui_lang", ui::L("Interface language"), ui_idx,
-                   {"English", "Français", "Italiano", "日本語"},
+                   {"English", "Français", "Italiano", "日本語", "Español"},
                    ui::L("The pause menu's language; the game's own text stays in the cartridge's language."))) {
-        static const char *const kLangs[] = {"en", "fr", "it", "ja"};
+        static const char *const kLangs[] = {"en", "fr", "it", "ja", "es"};
         s.ui_language = kLangs[ui_idx];
         ui::set_language_code(s.ui_language);
+        s.language = ie_language_to_ctr(s.game_language, s.ui_language);
         changed = true;
     }
 
