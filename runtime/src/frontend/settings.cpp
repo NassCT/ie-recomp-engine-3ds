@@ -325,8 +325,6 @@ void Settings::load() {
         else if (k == "show_launcher") show_launcher = b;
         else if (k == "launcher_fullscreen") launcher_fullscreen = b;
         else if (k == "menu_music") menu_music = b;
-        else if (k == "check_updates") check_updates = b;
-        else if (k == "update_channel") update_channel = v;
         else if (k == "single_screen") single_screen = b;
         else if (k == "screen_layout" &&
                  (v == "hybrid" || v == "stacked" || v == "side-by-side" || v == "single"))
@@ -354,11 +352,7 @@ void Settings::load() {
         else if (k == "audio_device") audio_device = v;
         else if (k == "mute_in_background") mute_in_background = b;
         else if (k == "mono") mono = b;
-        else if (k == "relay") relay = v;
         else if (k == "player_name") player_name = v;
-        else if (k == "room") room = v;
-        else if (k == "room_password") room_password = v;
-        else if (k == "online") online = b;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
@@ -568,8 +562,6 @@ void Settings::save() const {
         f << "show_launcher=" << show_launcher << "\n"
           << "launcher_fullscreen=" << launcher_fullscreen << "\n"
           << "menu_music=" << menu_music << "\n"
-          << "check_updates=" << check_updates << "\n"
-          << "update_channel=" << update_channel << "\n"
           << "single_screen=" << single_screen << "\n"
           << "screen_layout=" << screen_layout << "\n"
           << "swap_screens=" << swap_screens << "\n"
@@ -595,11 +587,7 @@ void Settings::save() const {
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
-          << "relay=" << relay << "\n"
-          << "player_name=" << player_name << "\n"
-          << "room=" << room << "\n"
-          << "room_password=" << room_password << "\n"
-          << "online=" << online << "\n";
+          << "player_name=" << player_name << "\n";
         for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
         for (int i = 0; i < CONTROL_COUNT; i++) {
             std::vector<std::string> kb;

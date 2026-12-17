@@ -47,7 +47,7 @@ Autres langues : [English](README.md).
 <details>
 <summary><b>Étapes de compilation</b></summary>
 
-Prérequis : Rust, CMake 3.24+, Ninja, un compilateur C/C++ (Clang, GCC ou MSVC), SDL3, libcurl et libarchive.
+Prérequis : Rust, CMake 3.24+, Ninja, un compilateur C/C++ (Clang, GCC ou MSVC) et SDL3.
 
 ```sh
 cargo run --release -p ctrx -- --code-only dump/ie3.3ds build/extracted-ie3   # code.bin, exheader, modules CRO

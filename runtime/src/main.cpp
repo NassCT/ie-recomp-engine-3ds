@@ -8,7 +8,6 @@
 #include "loader.h"
 #include "log.h"
 #include "memory.h"
-#include "net/air.h"
 
 #include <csignal>
 #include <cstring>
@@ -46,7 +45,6 @@ void game_main(const char *dump_path) {
     }
     game = load_game();
     kernel::init(game);
-    if (net::air_wanted()) net::air_start(); // in the room from the start, so the others see us
     kernel::run(game);
 }
 
@@ -72,7 +70,7 @@ void on_fault(int sig, siginfo_t *info, void *) {
     for (int i = 0; i < count; i++) {
         Dl_info d{};
         if (dladdr(frames[i], &d) && d.dli_fbase == self.dli_fbase)
-            std::fprintf(stderr, "  host frame %d: yw2+%#lx\n", i,
+            std::fprintf(stderr, "  host frame %d: %s+%#lx\n", i, clockwork_binary,
                          (unsigned long)(uintptr_t(frames[i]) - uintptr_t(self.dli_fbase)));
     }
 #endif
@@ -84,7 +82,7 @@ void on_quit(int) { kernel::dump_threads(); }
 
 // YW2_PROFILE=<file>: samples the host program counter of whichever thread is using CPU
 // (SIGPROF), and on SIGTERM/SIGINT writes "<count> <offset in executable>" lines for
-// `addr2line -f -C -e yw2`
+// `addr2line -f -C -e ie3_eur`
 #if defined(__linux__) && defined(__x86_64__)
 constexpr size_t PROFILE_MAX = 1 << 22;
 uintptr_t *profile_samples;

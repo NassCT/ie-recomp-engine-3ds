@@ -24,7 +24,7 @@ std::string update_for(uint64_t program_id);
 // --update: `path` is its game's update, whatever the launcher found; false if it isn't an update
 bool use_update(const std::string &path);
 // the executable (or game module) with a dump's code: with its update, the update's code, which is
-// another program, built apart ("blasters_upd"; versions updated alike share it as before)
+// another program, built apart ("ie3_eur_upd"; versions updated alike share it as before)
 std::string code_binary(const KnownDump &dump, bool updated);
 std::string code_binary(const KnownDump &dump); // with the update found for it, if any
 

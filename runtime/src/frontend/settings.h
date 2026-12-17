@@ -58,9 +58,7 @@ struct Settings {
     std::map<uint64_t, std::string> updates; // their updates found (decrypted .cia/.cxi), by the game's program id
     bool show_launcher = true;
     bool launcher_fullscreen = true; // the launcher fills the screen (F11 toggles); the game has its own
-    bool menu_music = true;          // the launcher plays Blasters' menu theme (menu_music.h)
-    bool check_updates = true;       // the launcher looks for a newer build (updater.h)
-    std::string update_channel;      // "nightly" or "releases"; empty: the one this build came from
+    bool menu_music = true;          // the built-in launcher plays menu-music.wav if present (menu_music.h)
 
     // display
     bool single_screen = false, swap_screens = false, picture_in_picture = true;
@@ -106,13 +104,8 @@ struct Settings {
     bool mono = false;           // left and right mixed together
     int audio_latency = 1;       // buffering: 0 low, 1 normal, 2 high (fewer crackles on a busy PC)
 
-    // local wireless over the internet (the Rooms tab; see net/air.h)
-    std::string relay;        // "host[:port]" of a relay; empty: this PC only (two windows)
-    std::string player_name;  // shown to the others in the room
-    std::string room, room_password;
-
-    // online play on Youmakai Network (the Online tab; see net/online.h)
-    bool online = false;            // games go online through Youmakai Network
+    // local console profile name reported to frd:u
+    std::string player_name;
 
     // European releases: the language the console is set to (3DS codes: 1 English, 2 French,
     // 3 German, 4 Italian, 5 Spanish), which the game is shown in

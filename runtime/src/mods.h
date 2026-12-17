@@ -1,10 +1,9 @@
 #pragma once
 // Mods, applied to the RomFS when a game starts (the dump itself is never changed). In the data
 // folder:
-//   mods/<game>/<mod>/          installed mods for a game ("yw2"), in name order; a mod is off while
+//   mods/<game>/<mod>/          installed mods for a game ("ie3"), in name order; a mod is off while
 //                               it has a file named "disabled". Each may have:
-//     include/<path>            files inside the game's .fa archives ("data/res/..."), as
-//                               GameBanana's Yo-kai Watch mods ship them (with a ywml.json)
+//     include/<path>            files inside the game's .fa archives ("data/res/...")
 //     romfs/<path>              whole RomFS files (LayeredFS-style, as translations ship)
 //     loose/<path>              game files without their full path (some mods ship "t131d20/x.cfg.bin"):
 //                               each matched to the one archive path ending with it

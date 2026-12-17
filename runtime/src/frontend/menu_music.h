@@ -1,7 +1,5 @@
 #pragma once
-// Music for the launcher: menu-music.wav in the data folder if the player put one there, else
-// Yo-kai Watch Blasters' version-select theme, read from the player's own Blasters dump (nothing
-// from the game ships with Clockwork). Silent if there's neither.
+// Music for the built-in launcher: plays menu-music.wav in the data folder if present; silent otherwise.
 
 namespace frontend::menu_music {
 

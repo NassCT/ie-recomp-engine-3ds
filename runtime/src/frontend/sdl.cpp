@@ -633,16 +633,14 @@ Context classify(const pica::SceneInfo &s) {
     // nothing on the bottom screen (item fanfares, movies): no inset covering the top screen
     if (s.bottom_draws <= 1) return CTX_SCENE;
     // 3D on top: exploring (the map below), a cutscene or dialogue (little or nothing below),
-    // or a battle (busy controls below). The map draws each Yo-kai and NPC marker on its own, so
-    // a crowded map reaches battle-like draw counts (15) from few textures (5); battle controls
-    // need many different ones too
+    // or a battle (busy controls below).
     if (s.top_3d_draws > 0) {
         if (s.bottom_draws > 14 && s.bottom_textures.size() >= 8) return CTX_BATTLE;
         return s.bottom_draws >= 4 ? CTX_FIELD : CTX_SCENE;
     }
-    // a menu (Yo-kai Pad and friends): just a backdrop on top, the menu below
+    // a menu: just a backdrop on top, the menu below
     if (s.top_draws <= 3 && s.bottom_draws >= 4) return CTX_MENU;
-    // 2D on both: a menu whose top screen shows something too (Blasters' team beside the Yo-kai Pad)
+    // 2D on both: a menu whose top screen shows something too
     if (s.bottom_draws >= 4) return CTX_DUAL;
     return CTX_OTHER;
 }
@@ -655,31 +653,24 @@ const char *const LAYOUT_LABELS[] = {"Other screen in a corner", "Top screen onl
                                      "Bottom screen large, bottom right", "Bottom screen large, top right",
                                      "Bottom screen over the top", "Side by side"};
 
-// Each game's layouts, by what it shows: its screens are set up differently. Changed with F5 and
-// remembered per game (Settings::layouts). The games share one so far; a game whose screens work
-// differently gets its own entry.
+// Each game's layouts, by what it shows. Changed with F5 and remembered per game (Settings::layouts).
 struct LayoutProfile {
     const char *game; // GameInfo::id
     LayoutKind for_context[CTX_COUNT];
 };
 // Menus keep the field's layout (the bottom screen small in the corner) instead of zooming in on
 // it (L_MENU): switching back and forth as menus open and close was distracting. F5 still picks
-// L_MENU for a game's menus
-//                                     other      field       scene        menu    battle      dual
-constexpr LayoutProfile YW2_PROFILE = {"yw2", {L_DEFAULT, L_MINIMAP, L_TOP_ONLY, L_MINIMAP, L_CONTROLS, L_DEFAULT}};
+// L_MENU for a game's menus.
+//                                         other      field       scene        menu    battle      dual
+constexpr LayoutProfile DEFAULT_PROFILE = {"ie3", {L_DEFAULT, L_MINIMAP, L_TOP_ONLY, L_MINIMAP, L_CONTROLS, L_DEFAULT}};
 constexpr LayoutProfile PROFILES[] = {
-    YW2_PROFILE,
-    // Blasters' bottom screen is always its map: a busy one reads as battle controls, but stays small
-    {"blasters", {L_DEFAULT, L_MINIMAP, L_TOP_ONLY, L_MINIMAP, L_MINIMAP, L_DEFAULT}},
-    // Yo-kai Watch 3's battles: the controls top right, where its map is, so the bottom screen
-    // stays put when a battle's bottom screen briefly looks like the map
-    {"yw3", {L_DEFAULT, L_MINIMAP, L_TOP_ONLY, L_MINIMAP, L_CONTROLS_TOP, L_DEFAULT}},
+    DEFAULT_PROFILE,
 };
 
 LayoutKind profile_layout(const std::string &game, Context c) {
     for (const LayoutProfile &p : PROFILES)
         if (game == p.game) return p.for_context[c];
-    return YW2_PROFILE.for_context[c];
+    return DEFAULT_PROFILE.for_context[c];
 }
 
 // the layout for a kind of scene in a game: the player's choice (F5), or the game's profile

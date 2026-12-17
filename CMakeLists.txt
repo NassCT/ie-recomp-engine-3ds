@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(yw2_recomp C CXX)
+project(ie_recomp_3ds C CXX)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3/CURL/LibArchive required)" OFF)
+option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 required)" OFF)
 
 if(NOT CLOCKWORK_TESTS_ONLY)
 
@@ -17,43 +17,18 @@ if(NOT CLOCKWORK_TESTS_ONLY)
 # output of `recomp emit`, generated from the player's own dump; never committed). A game is
 # built when its generated code is there. The launcher hands a dump to whichever one runs it.
 # Each executable's folder is the cache variable <NAME>_GENERATED_DIR (the launcher's builder reads
-# it): build/generated for yw2, build/generated-<name> for the rest. One executable per region's
-# release (see KNOWN_DUMPS in runtime/src/frontend/games.h), and one more, <name>_upd, for its
-# code as updated (code_binary in runtime/src/frontend/handoff.h)
+# it): build/generated-<name>. One executable per region's release (see KNOWN_DUMPS in
+# runtime/src/frontend/games.h), and one more, <name>_upd, for its code as updated (code_binary in
+# runtime/src/frontend/handoff.h).
 set(CLOCKWORK_EXECUTABLES
-    "yw1|Yo-kai Watch"
-    "yw2|Yo-kai Watch 2: Psychic Specters"
-    "yw2bf|Yo-kai Watch 2: Bony Spirits and Fleshy Souls"
-    "blasters|Yo-kai Watch Blasters: Red Cat Corps and White Dog Squad"
-    "yw3|Yo-kai Watch 3"
-    "busters2|Yo-kai Watch Busters 2: Sword and Magnum (Japan)"
-    "yw1_eur|Yo-kai Watch (Europe)"
-    "yw2_eur|Yo-kai Watch 2: Psychic Specters (Europe)"
-    "yw2bf_eur|Yo-kai Watch 2: Bony Spirits and Fleshy Souls (Europe)"
-    "blasters_eur|Yo-kai Watch Blasters: Red Cat Corps and White Dog Squad (Europe)"
-    "yw3_eur|Yo-kai Watch 3 (Europe)"
-    "ie3_eur|Inazuma Eleven 3: Bomb Blast, Lightning Bolt and Team Ogre Attacks! (Europe)"
-    "yw1_jpn|Yo-kai Watch (Japan)"
-    "yw2_jpn|Yo-kai Watch 2: Shin'uchi (Japan)"
-    "yw2bf_jpn|Yo-kai Watch 2: Ganso and Honke (Japan)"
-    "blasters_jpn|Yo-kai Watch Busters: Red Cat Corps and White Dog Squad (Japan)"
-    "yw3_jpn|Yo-kai Watch 3: Sushi and Tempura (Japan)"
-    "yw3sk_jpn|Yo-kai Watch 3: Sukiyaki (Japan)"
-    "yw1_kor|Yo-kai Watch (Korea)"
-    "yw2_kor|Yo-kai Watch 2: Psychic Specters (Korea)"
-    "yw2bf_kor|Yo-kai Watch 2: Bony Spirits and Fleshy Souls (Korea)"
-    "blasters_kor|Yo-kai Watch Blasters: Red Cat Corps and White Dog Squad (Korea)")
+    "ie3_eur|Inazuma Eleven 3: Bomb Blast, Lightning Bolt and Team Ogre Attacks! (Europe)")
 set(CLOCKWORK_GAMES "")
 foreach(entry IN LISTS CLOCKWORK_EXECUTABLES)
     string(REPLACE "|" ";" parts "${entry}")
     list(GET parts 0 name)
     list(GET parts 1 what)
     string(TOUPPER "${name}" var)
-    if(name STREQUAL "yw2")
-        set(default_dir "${CMAKE_SOURCE_DIR}/build/generated")
-    else()
-        set(default_dir "${CMAKE_SOURCE_DIR}/build/generated-${name}")
-    endif()
+    set(default_dir "${CMAKE_SOURCE_DIR}/build/generated-${name}")
     set(${var}_GENERATED_DIR "${default_dir}" CACHE PATH "Generated C for ${what} (the ${name} executable)")
     set(${var}_UPD_GENERATED_DIR "${CMAKE_SOURCE_DIR}/build/generated-${name}_upd" CACHE PATH
         "Generated C for ${what}, updated (the ${name}_upd executable)")
@@ -64,12 +39,6 @@ if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN) # windows.h's min/max macros break std::min
 endif()
 
-# what the updater compares with GitHub's releases: v<version> or nightly-<commit>, set by the release
-# workflow. Empty (a build from source) never updates itself
-set(CLOCKWORK_BUILD "" CACHE STRING "Build name for the updater (empty: built from source)")
-set_source_files_properties(runtime/src/frontend/updater.cpp PROPERTIES
-    COMPILE_DEFINITIONS "CLOCKWORK_BUILD=\"${CLOCKWORK_BUILD}\"")
-
 add_library(runtime OBJECT
     runtime/src/arm_ops.c
     runtime/src/audio/bcstm.cpp
@@ -79,10 +48,8 @@ add_library(runtime OBJECT
     runtime/src/game_code.cpp
     runtime/src/level5.cpp
     runtime/src/frontend/discord.cpp
-    runtime/src/frontend/gamebanana.cpp
     runtime/src/frontend/handoff.cpp
     runtime/src/frontend/ie_config.cpp
-    runtime/src/frontend/json.cpp
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
     runtime/src/frontend/pause_menu.cpp
@@ -91,7 +58,6 @@ add_library(runtime OBJECT
     runtime/src/frontend/sdl.cpp
     runtime/src/frontend/settings.cpp
     runtime/src/frontend/ui/ui_lang.cpp
-    runtime/src/frontend/updater.cpp
     runtime/src/hle/apt.cpp
     runtime/src/hle/cecd.cpp
     runtime/src/hle/cfg.cpp
@@ -120,9 +86,6 @@ add_library(runtime OBJECT
     runtime/src/main.cpp
     runtime/src/memory.cpp
     runtime/src/mods.cpp
-    runtime/src/net/air.cpp
-    runtime/src/net/online.cpp
-    runtime/src/net/relay.cpp
     runtime/src/platform.cpp
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/lighting.cpp
@@ -151,20 +114,6 @@ target_link_libraries(runtime PUBLIC imgui)
 find_package(Threads REQUIRED)
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3)
 target_link_libraries(runtime PUBLIC Threads::Threads SDL3::SDL3)
-# mods from GameBanana: HTTPS downloads, and unpacking zip/7z/rar
-find_package(CURL REQUIRED)
-find_package(LibArchive REQUIRED)
-target_link_libraries(runtime PUBLIC CURL::libcurl LibArchive::LibArchive)
-if(WIN32)
-    target_link_libraries(runtime PUBLIC ws2_32) # local wireless over UDP (net/air.cpp)
-endif()
-
-# the relay server for Rooms: just sockets, no SDL, so it runs on any small server
-add_executable(clockwork-relay runtime/src/net/relay.cpp runtime/src/net/relay_main.cpp)
-target_include_directories(clockwork-relay PRIVATE runtime/src)
-if(WIN32)
-    target_link_libraries(clockwork-relay PRIVATE ws2_32)
-endif()
 if(MSVC)
     target_compile_options(runtime PRIVATE /W4)
 else()
