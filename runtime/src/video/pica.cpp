@@ -321,6 +321,14 @@ int side_of(const std::vector<Vertex> &tris) {
             return 0;
         }
     }
+    // Only shift 2D HUD pieces to the widened edges when a 3D scene is active on the top screen;
+    // pure-2D screens (minimaps, scoreboards, menus) keep their composite UI aligned in the center
+    // while full-screen backgrounds and full-width bars still span the widened frame.
+    if (!top_has_3d()) {
+        stats.anchor = 0;
+        draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, false, false};
+        return 0;
+    }
     int side = 0;
     if (ylo <= -0.97f && yhi < 0.0f) side = -1;
     else if (yhi >= 0.97f && ylo > 0.0f) side = 1;
@@ -351,7 +359,7 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
 void start_deferring() {
     int margin = 0, scale = 1;
     requested_enhancement(&margin, &scale);
-    deferring = margin && ((regs[FB_DIM] >> 12) & 0x3FF) + 1 == 400;
+    deferring = margin && current_target_geometry().screen == ScreenKind::Top;
     draw_fills_screen = false;
 }
 
@@ -510,12 +518,13 @@ uint64_t texture_signature(const Texture &t) {
 }
 
 void count_draw(bool is_3d) {
-    uint32_t height = ((regs[FB_DIM] >> 12) & 0x3FF) + 1;
-    if (height == 400) {
+    const ScreenKind scr = current_target_geometry().screen;
+    if (scr == ScreenKind::Top) {
         scene_building.top_draws++;
         if (is_3d) scene_building.top_3d_draws++;
-    } else if (height == 320) {
+    } else if (scr == ScreenKind::Bottom) {
         scene_building.bottom_draws++;
+        if (is_3d) scene_building.bottom_3d_draws++;
         Texture t = load_texture(0);
         if (t.data) {
             uint64_t sig = texture_signature(t);
@@ -684,44 +693,108 @@ void request_draw_burst(const std::string &dir, int frames) {
     draw_log_state = 1;
 }
 
-void scene_frame_done(uint32_t height) {
-    if (height == 400) anchored.clear(), centered.clear();
-    if (height == 400 && draw_log_state) {
-        std::lock_guard lk(draw_log_lock);
-        if (draw_log_state == 2) {
-            if (FILE *f = std::fopen(draw_log_path.c_str(), "w")) {
-                std::fputs("# every draw of one top-screen frame, in order. x/y: normalized device coordinates of\n"
-                           "# the vertices in front of the eye; on the top screen x runs along its height (-1 =\n"
-                           "# bottom) and y along its width\n", f);
-                std::fputs(draw_log_text.c_str(), f);
-                std::fclose(f);
-            }
-            draw_log_state = 0;
-            if (--draw_burst_left > 0) { // the next frame of a burst
-                char name[16];
-                std::snprintf(name, sizeof name, "/%03d_draws.txt", draw_burst_at++);
-                draw_log_path = draw_burst_dir + name, draw_log_text.clear();
+namespace {
+std::atomic<uint32_t> observed_top_fb_h{0};
+std::atomic<uint32_t> observed_bottom_fb_h{0};
+std::vector<uint32_t> right_eye_addrs;
+} // namespace
+
+void note_display_transfer_target(uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, uint32_t flags) {
+    if (in_w < 240u || in_w > 256u || in_h <= 320u || in_h > 512u) return;
+    const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
+    if (scr == ScreenKind::Top && in_h > 400u) {
+        observed_top_fb_h.store(in_h, std::memory_order_relaxed);
+    } else if (scr == ScreenKind::Bottom && in_h != 400u &&
+               observed_top_fb_h.load(std::memory_order_relaxed) != in_h) {
+        observed_bottom_fb_h.store(in_h, std::memory_order_relaxed);
+    }
+}
+
+TargetGeometry current_target_geometry() {
+    auto sext10 = [](uint32_t v) { return int32_t(v << 22) >> 22; };
+    const uint32_t dim = regs[FB_DIM];
+    const uint32_t fb_w = dim & 0x7FFu;
+    const uint32_t fb_h = ((dim >> 12) & 0x3FFu) + 1u;
+    const float vp_y = float(sext10((regs[VIEWPORT_XY] >> 16) & 0x3FFu));
+    const float vp_h = 2.0f * f24(regs[VIEWPORT_HEIGHT]);
+    return classify_render_target(fb_w, fb_h, vp_y, vp_h, observed_top_fb_h.load(std::memory_order_relaxed),
+                                  observed_bottom_fb_h.load(std::memory_order_relaxed));
+}
+
+void register_lcd_buffers(uint32_t screen, uint32_t left_addr, uint32_t right_addr) {
+    std::lock_guard lk(scene_lock);
+    auto erase_addr = [](uint32_t a) {
+        if (!a) return;
+        right_eye_addrs.erase(std::remove(right_eye_addrs.begin(), right_eye_addrs.end(), a), right_eye_addrs.end());
+    };
+    // Any buffer actively presented as a primary/left or bottom screen is not a right-eye-only target.
+    erase_addr(left_addr);
+    if (screen == 0 && right_addr && right_addr != left_addr) {
+        if (std::find(right_eye_addrs.begin(), right_eye_addrs.end(), right_addr) == right_eye_addrs.end()) {
+            if (right_eye_addrs.size() >= 8) right_eye_addrs.erase(right_eye_addrs.begin());
+            right_eye_addrs.push_back(right_addr);
+        }
+    }
+}
+
+bool is_right_eye_lcd(uint32_t addr) {
+    if (!addr) return false;
+    std::lock_guard lk(scene_lock);
+    return std::find(right_eye_addrs.begin(), right_eye_addrs.end(), addr) != right_eye_addrs.end();
+}
+
+void scene_frame_done(ScreenKind screen, bool right_eye) {
+    if (screen == ScreenKind::Top) {
+        anchored.clear(), centered.clear();
+        if (right_eye) {
+            std::lock_guard lk(scene_lock);
+            scene_building.top_draws = scene_building.top_3d_draws = 0;
+            return;
+        }
+        if (draw_log_state) {
+            std::lock_guard lk(draw_log_lock);
+            if (draw_log_state == 2) {
+                if (FILE *f = std::fopen(draw_log_path.c_str(), "w")) {
+                    std::fputs("# every draw of one top-screen frame, in order. x/y: normalized device coordinates of\n"
+                               "# the vertices in front of the eye; on the top screen x runs along its height (-1 =\n"
+                               "# bottom) and y along its width\n", f);
+                    std::fputs(draw_log_text.c_str(), f);
+                    std::fclose(f);
+                }
+                draw_log_state = 0;
+                if (--draw_burst_left > 0) { // the next frame of a burst
+                    char name[16];
+                    std::snprintf(name, sizeof name, "/%03d_draws.txt", draw_burst_at++);
+                    draw_log_path = draw_burst_dir + name, draw_log_text.clear();
+                    draw_log_state = 2;
+                }
+            } else {
                 draw_log_state = 2;
             }
-        } else {
-            draw_log_state = 2;
         }
     }
     std::lock_guard lk(scene_lock);
-    if (height == 400) {
+    if (screen == ScreenKind::Top) {
         scene_published.top_draws = scene_building.top_draws;
         scene_published.top_3d_draws = scene_building.top_3d_draws;
         scene_building.top_draws = scene_building.top_3d_draws = 0;
-    } else if (height == 320) {
+    } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
+        scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);
-        scene_building.bottom_draws = 0;
+        scene_building.bottom_draws = scene_building.bottom_3d_draws = 0;
         scene_building.bottom_textures.clear();
     }
     scene_published.serial++;
 }
 
+void scene_frame_done(uint32_t height) {
+    ScreenKind scr = height == 400u ? ScreenKind::Top : height == 320u ? ScreenKind::Bottom : ScreenKind::Unknown;
+    scene_frame_done(scr, false);
+}
+
 bool top_has_3d() { return scene_published.top_3d_draws > 0 || scene_building.top_3d_draws > 0; }
+bool bottom_has_3d() { return scene_published.bottom_3d_draws > 0 || scene_building.bottom_3d_draws > 0; }
 
 SceneInfo scene_info() {
     std::lock_guard lk(scene_lock);

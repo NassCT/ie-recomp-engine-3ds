@@ -432,3 +432,29 @@ else()
     target_compile_options(test_gpu_shader_select PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gpu_shader_select COMMAND test_gpu_shader_select)
+
+add_executable(test_pica_padded_targets
+    runtime/tests/test_pica_padded_targets.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/video/lighting.cpp
+    runtime/src/video/pica.cpp
+    runtime/src/video/transfer.cpp
+    runtime/src/video/shader.cpp
+    runtime/src/video/texture.cpp
+    runtime/src/video/raster.cpp
+    runtime/src/video/widescreen.cpp
+)
+target_include_directories(test_pica_padded_targets PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_pica_padded_targets PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_pica_padded_targets PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_pica_padded_targets PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_pica_padded_targets PRIVATE /W4)
+else()
+    target_compile_options(test_pica_padded_targets PRIVATE -Wall -Wextra)
+    target_link_libraries(test_pica_padded_targets PRIVATE m)
+endif()
+add_test(NAME test_pica_padded_targets COMMAND test_pica_padded_targets)

@@ -23,6 +23,7 @@
 #include "video/gpu/gpu.h"
 #include "video/pica.h"
 #include "video/res_auto.h"
+#include "video/target_classify.h"
 #include "video/upscale.h"
 #include "platform.h"
 
@@ -1176,7 +1177,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!cli_dump) fatal("headless mode needs the dump path on the command line");
         if (std::string problem; !hand_off_or_explain(cli_dump, &problem)) fatal("%s", problem.c_str());
         load_headless_ie_config(cli_dump);
-        if (std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(true);
+        if (int m = 0; pica::parse_widescreen_env(std::getenv("YW2_WIDESCREEN"), &m)) pica::set_widescreen_margin(m);
         if (const char *scale = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(scale));
         start(cli_dump);
         hle::fs::flush_all();
@@ -1350,7 +1351,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (const char *e = std::getenv("YW2_HUD")) pica::set_hud_scale(float(std::atoi(e)) / 100.0f);
     const bool env_scale_override = std::getenv("YW2_SCALE") != nullptr;
     if (const char *e = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(e)); // test overrides
-    if (const char *e = std::getenv("YW2_WIDESCREEN")) pica::set_widescreen(std::atoi(e) != 0);
+    if (int m = 0; pica::parse_widescreen_env(std::getenv("YW2_WIDESCREEN"), &m)) pica::set_widescreen_margin(m);
     open_audio();
     bool window_focused = true;
     {
