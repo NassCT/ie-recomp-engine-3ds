@@ -16,6 +16,7 @@
 // second time, halfway between its place in the last frame and this one, into twin surfaces, which
 // make an in-between frame shown one VBlank before the game's own (through a short queue).
 #include "gpu.h"
+#include "shader_select.h"
 
 #include "log.h"
 #include "memory.h"
@@ -915,12 +916,24 @@ void clear_new_depth(SDL_GPUCommandBuffer *cmd) {
     depth_clears.clear();
 }
 
-SDL_GPUShader *make_shader(const unsigned char *code, size_t size, SDL_GPUShaderStage stage, uint32_t samplers_n,
-                           uint32_t uniforms) {
+static_assert(kShaderFormatSpirv == SDL_GPU_SHADERFORMAT_SPIRV, "SPIR-V shader format bit mismatch");
+static_assert(kShaderFormatMsl == SDL_GPU_SHADERFORMAT_MSL, "MSL shader format bit mismatch");
+
+struct ShaderCode {
+    const unsigned char *spirv;
+    size_t spirv_size;
+    const unsigned char *msl;
+    size_t msl_size;
+};
+
+SDL_GPUShader *make_shader(const ShaderSelection &sel, const ShaderCode &code, SDL_GPUShaderStage stage,
+                           uint32_t samplers_n, uint32_t uniforms) {
+    const bool use_msl = (sel.backend == ShaderBackend::Msl);
     SDL_GPUShaderCreateInfo info{};
-    info.code = code, info.code_size = size;
-    info.entrypoint = "main";
-    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    info.code = use_msl ? code.msl : code.spirv;
+    info.code_size = use_msl ? code.msl_size : code.spirv_size;
+    info.entrypoint = sel.entrypoint;
+    info.format = static_cast<SDL_GPUShaderFormat>(sel.sdl_format);
     info.stage = stage;
     info.num_samplers = samplers_n;
     info.num_uniform_buffers = uniforms;
@@ -1241,15 +1254,24 @@ void end_interp_frame() {
 
 bool init(SDL_GPUDevice *device) {
     dev = device;
-    if (!(SDL_GetGPUShaderFormats(dev) & SDL_GPU_SHADERFORMAT_SPIRV)) {
-        LOG("gpu: this GPU backend doesn't take SPIR-V; using the software renderer");
+    const ShaderSelection sel = select_shader_backend(SDL_GetGPUShaderFormats(dev));
+    if (sel.backend == ShaderBackend::None) {
+        LOG("gpu: this GPU backend doesn't take SPIR-V or MSL; using the software renderer");
         return false;
     }
-    vs_pica = make_shader(SPIRV_pica_vert, sizeof SPIRV_pica_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    fs_pica = make_shader(SPIRV_pica_frag, sizeof SPIRV_pica_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
-    fs_pica_wdepth = make_shader(SPIRV_pica_wdepth_frag, sizeof SPIRV_pica_wdepth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
-    vs_full = make_shader(SPIRV_fullscreen_vert, sizeof SPIRV_fullscreen_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    fs_blit = make_shader(SPIRV_blit_lcd_frag, sizeof SPIRV_blit_lcd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    const ShaderCode pica_vert{SPIRV_pica_vert, sizeof SPIRV_pica_vert, MSL_pica_vert, sizeof MSL_pica_vert};
+    const ShaderCode pica_frag{SPIRV_pica_frag, sizeof SPIRV_pica_frag, MSL_pica_frag, sizeof MSL_pica_frag};
+    const ShaderCode pica_wdepth{SPIRV_pica_wdepth_frag, sizeof SPIRV_pica_wdepth_frag,
+                                 MSL_pica_wdepth_frag, sizeof MSL_pica_wdepth_frag};
+    const ShaderCode full_vert{SPIRV_fullscreen_vert, sizeof SPIRV_fullscreen_vert,
+                               MSL_fullscreen_vert, sizeof MSL_fullscreen_vert};
+    const ShaderCode blit_frag{SPIRV_blit_lcd_frag, sizeof SPIRV_blit_lcd_frag,
+                               MSL_blit_lcd_frag, sizeof MSL_blit_lcd_frag};
+    vs_pica = make_shader(sel, pica_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    fs_pica = make_shader(sel, pica_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+    fs_pica_wdepth = make_shader(sel, pica_wdepth, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+    vs_full = make_shader(sel, full_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    fs_blit = make_shader(sel, blit_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     if (!vs_pica || !fs_pica || !fs_pica_wdepth || !vs_full || !fs_blit) return false;
 
     depth_format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
@@ -1281,7 +1303,8 @@ bool init(SDL_GPUDevice *device) {
     lcd_lock = SDL_CreateMutex();
     std::memset(fog_done, 0xFF, sizeof fog_done);
     ok.store(true, std::memory_order_release);
-    LOG("gpu: renderer active (%s)", SDL_GetGPUDeviceDriver(dev));
+    LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),
+        sel.backend == ShaderBackend::Msl ? "MSL" : "SPIR-V");
     return true;
 }
 

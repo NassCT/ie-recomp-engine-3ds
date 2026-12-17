@@ -786,6 +786,9 @@ void draw_display_page() {
     apis.push_back({"d3d11", "Direct3D 11"});
     apis.push_back({"d3d12", "Direct3D 12"});
 #endif
+#ifdef __APPLE__
+    apis.push_back({"metal", "Metal"});
+#endif
     apis.push_back({"vulkan", "Vulkan"});
     apis.push_back({"opengl", "OpenGL"});
     int api_idx = 0;
@@ -2009,11 +2012,12 @@ void draw_general_page() {
                  : (s.ui_language == "it") ? 2
                  : (s.ui_language == "ja") ? 3
                  : (s.ui_language == "es") ? 4
+                 : (s.ui_language == "de") ? 5
                                            : 0;
     if (choice_row("gen_ui_lang", ui::L("Interface language"), ui_idx,
-                   {"English", "Français", "Italiano", "日本語", "Español"},
+                   {"English", "Français", "Italiano", "日本語", "Español", "Deutsch"},
                    ui::L("The pause menu's language; the game's own text stays in the cartridge's language."))) {
-        static const char *const kLangs[] = {"en", "fr", "it", "ja", "es"};
+        static const char *const kLangs[] = {"en", "fr", "it", "ja", "es", "de"};
         s.ui_language = kLangs[ui_idx];
         ui::set_language_code(s.ui_language);
         s.language = ie_language_to_ctr(s.game_language, s.ui_language);

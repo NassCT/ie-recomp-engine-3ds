@@ -198,11 +198,19 @@ static void test_fps_cap_filter_icons_and_pip() {
         ic.parse(std::string("[ui]\nbutton_icons = ") + choice + "\n");
         CHECK(load_ie_values(ic, 16.0f / 9.0f, 60.0f).button_icons == choice);
     }
+
+    // Metal GPU backend API choice accepted and enables gpu_renderer
+    IniFile metal_ini;
+    metal_ini.parse("[video]\napi = metal\n");
+    IeConfigValues metal_v = load_ie_values(metal_ini, 16.0f / 9.0f, 60.0f);
+    CHECK(metal_v.api == "metal");
+    CHECK(metal_v.gpu_renderer == true);
 }
 
 static void test_language_mapping() {
     CHECK(ie_language_to_ctr("auto", "en") == 1);
     CHECK(ie_language_to_ctr("auto", "fr") == 2);
+    CHECK(ie_language_to_ctr("auto", "de") == 3);
     CHECK(ie_language_to_ctr("auto", "it") == 4);
     CHECK(ie_language_to_ctr("auto", "es") == 5);
     CHECK(ie_language_to_ctr("auto", "ja") == 1);
@@ -216,6 +224,13 @@ static void test_language_mapping() {
     CHECK(es_v.ui_language == "es");
     CHECK(es_v.game_language == "auto");
     CHECK(es_v.ctr_language == 5);
+
+    IniFile de_ini;
+    de_ini.parse("[ui]\nlanguage = de\n");
+    IeConfigValues de_v = load_ie_values(de_ini, 16.0f / 9.0f, 60.0f);
+    CHECK(de_v.ui_language == "de");
+    CHECK(de_v.game_language == "auto");
+    CHECK(de_v.ctr_language == 3);
 }
 
 static void test_preserves_comments_and_unknown_keys() {

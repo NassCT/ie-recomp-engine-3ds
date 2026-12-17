@@ -157,7 +157,7 @@ static void test_cro_module_key_mapping_and_four_languages() {
     CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu", "ina_main3ogre"}), "Story mode") == 0);
     CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre", "ina_menu"}), "Story mode") == 0);
 
-    // Verify all 5 UI languages (EN, FR, IT, JA, ES) for both CRO states and Playing/Paused states.
+    // Verify all 6 UI languages (EN, FR, IT, JA, ES, DE) for both CRO states and Playing/Paused states.
     struct LangExpect {
         const char *code;
         const char *title_screen;
@@ -171,6 +171,7 @@ static void test_cro_module_key_mapping_and_four_languages() {
         {"it", "Schermata del titolo", "In modalità storia", "In gioco", "In pausa"},
         {"ja", "タイトル画面", "ストーリーモード", "プレイ中", "一時停止中"},
         {"es", "Pantalla de título", "Modo historia", "Jugando", "En pausa"},
+        {"de", "Titelbildschirm", "Story-Modus", "Im Spiel", "Pausiert"},
     };
 
     for (const LangExpect &le : langs) {
@@ -262,11 +263,13 @@ static void test_live_cro_lifecycle_drives_ie3_presence() {
     CHECK(cro::loaded_modules() == std::vector<std::string>{"ina_main3ogre"});
     CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "En mode histoire");
 
-    // Switching language to Japanese or Spanish updates the place immediately.
+    // Switching language to Japanese, Spanish, or German updates the place immediately.
     ui::set_language_code("ja");
     CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "ストーリーモード");
     ui::set_language_code("es");
     CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "Modo historia");
+    ui::set_language_code("de");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "Story-Modus");
 
     // 5) Unload ina_main3ogre -> empty place again.
     CHECK(cro::unload(MAIN_RUN) == 0);

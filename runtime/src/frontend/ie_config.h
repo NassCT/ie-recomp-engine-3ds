@@ -87,7 +87,7 @@ struct IeConfigValues {
     int resolution_3d = 2;                     // 1..4
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool interpolate_3d = false;
-    std::string api = "auto";                  // auto, vulkan, d3d12, d3d11, opengl
+    std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int hud_size = 80;                         // 50..120
     int camera_zoom = 90;                      // 60..120
@@ -105,7 +105,7 @@ struct IeConfigValues {
     int fast_forward_speed = kFastForwardDefault; // 2..10
 
     // [ui]
-    std::string ui_language = "en";       // en, fr, it, ja, es
+    std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
 

@@ -350,7 +350,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "fullscreen = true\n"
       << "; Image scaling: nearest, linear, sharp or lcd.\n"
       << "filter = nearest\n"
-      << "; Graphics API: auto, vulkan, d3d12, d3d11 or opengl.\n"
+      << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
@@ -374,7 +374,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "fast_forward_speed = 4\n"
       << "\n"
       << "[ui]\n"
-      << "; Language of the pause menu: en, fr, it, ja or es.\n"
+      << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
       << "language = en\n"
       << "achievement_popups = true\n"
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
@@ -477,7 +477,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
 
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
-    if (api == "auto" || api == "vulkan" || api == "d3d12" || api == "d3d11" || api == "opengl") {
+    if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
         v.api = api;
     } else {
         v.api = "auto";
@@ -494,7 +494,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.audio_latency = ini.get_int("audio", "latency", 0, 2, 1);
 
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
-    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es") v.ui_language = ul;
+    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es" || ul == "de") v.ui_language = ul;
     else v.ui_language = "en";
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
