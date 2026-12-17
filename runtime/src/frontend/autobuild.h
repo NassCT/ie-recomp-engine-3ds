@@ -25,8 +25,8 @@ struct BuildJob {
     std::mutex lock;
     bool running = false, finished = false, ok = false;
     std::string binary;     // the executable being built
-    std::string title;      // "Yo-kai Watch 2: Bony Spirits, Fleshy Souls"
-    std::string step;       // what it's doing: "Unpacking Bony Spirits"
+    std::string title;      // "Inazuma Eleven 3: Team Ogre Attacks!"
+    std::string step;       // what it's doing: "Unpacking Team Ogre Attacks!"
     int step_index = 0, step_count = 0;
     float progress = -1;    // within the step, 0-1 (compiling); -1 when unknown
     std::string last_line;  // the tools' latest output

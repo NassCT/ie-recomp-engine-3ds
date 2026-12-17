@@ -140,7 +140,7 @@ static void test_cro_module_key_mapping_and_four_languages() {
     // Empty / non-IE3 modules never invent a fake place.
     CHECK(discord::place_key_for_cro_modules({}) == nullptr);
     CHECK(discord::place_key_for_cro_modules({"static"}) == nullptr);
-    CHECK(discord::place_key_for_cro_modules({"yw2_map", "helper"}) == nullptr);
+    CHECK(discord::place_key_for_cro_modules({"other_mod", "helper"}) == nullptr);
 
     // IE3 menu module -> "Title screen".
     CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu"}), "Title screen") == 0);

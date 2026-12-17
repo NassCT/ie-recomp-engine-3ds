@@ -12,11 +12,9 @@ TRIGGER_RE = re.compile(r"\b(missing|not found|error|failed)\b", re.IGNORECASE)
 LOG_MACRO_RE = re.compile(r"\b(LOG|LOG_SVC|LOG_IPC|LOG_GPU|LOG_DSP)\s*\(")
 STRING_LIT_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
-# Genuine non-fatal error logs outside the normal IE Recomp runtime path (e.g. Clockwork's own
-# autobuild failure or disabled Youmakai NASC login failure).
+# Genuine non-fatal error logs outside the normal IE Recomp runtime path (built-in autobuild failure).
 ALLOWED_ERROR_LOGS = {
     ("runtime/src/frontend/autobuild.cpp", "build: %s failed: %s"),
-    ("runtime/src/net/online.cpp", "online: NASC login for %s failed: %s"),
 }
 
 

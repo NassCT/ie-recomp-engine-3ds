@@ -5,17 +5,13 @@
 
 #include "autobuild.h"
 #include "dump.h"
-#include "gamebanana.h"
 #include "mods.h"
 #include "games.h"
 #include "handoff.h"
 #include "log.h"
-#include "net/online.h"
-#include "net/relay.h"
 #include "platform.h"
 #include "saves.h"
 #include "settings.h"
-#include "updater.h"
 #include "video/upscale.h"
 
 #include <SDL3/SDL.h>
@@ -43,23 +39,9 @@
 namespace frontend {
 namespace {
 
-// Graphics: Real-ESRGAN texture upscaling, and Real-ESRGAN's one-time download
-#if defined(_WIN32)
-const char *const REALESRGAN_URL =
-    "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
-#elif defined(__APPLE__)
-const char *const REALESRGAN_URL =
-    "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip";
-#else
-const char *const REALESRGAN_URL =
-    "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip";
-#endif
-
+// Graphics: optional local Real-ESRGAN texture upscaling (no third-party downloader)
 void ai_upscale_settings(Settings &s) {
     if (platform::ie_recomp_mode()) return;
-    static std::atomic<float> progress{0};
-    static std::atomic<int> state{0}; // 0 idle, 1 downloading, 2 failed
-    static std::string error;
     ImGui::Checkbox("Upscale textures (Real-ESRGAN)", &s.ai_upscale);
     ImGui::TextDisabled("GPU renderer: each texture is upscaled once in the background and drawn sharper from then "
                         "on. HD texture packs win over it. Takes effect the next time the game starts.");
@@ -68,34 +50,11 @@ void ai_upscale_settings(Settings &s) {
     static const char *FACTORS[] = {"2x", "4x (more GPU memory; large textures stay 2x)"};
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
     if (ImGui::Combo("Upscale by", &f, FACTORS, 2)) s.ai_upscale_factor = f ? 4 : 2;
-    if (state == 1) {
-        ImGui::ProgressBar(progress, ImVec2(ImGui::GetFontSize() * 18, 0), "Downloading Real-ESRGAN...");
-        return;
-    }
     if (!upscale::tool().empty()) {
         ImGui::TextDisabled("Real-ESRGAN is installed. Upscaled textures are kept in the data folder's upscaled/.");
         return;
     }
-    ImGui::TextColored({1, 0.8f, 0.3f, 1}, "Needs Real-ESRGAN (ncnn Vulkan build, about 45 MB) in tools/realesrgan.");
-    if (state == 2) ImGui::TextColored({1, 0.5f, 0.3f, 1}, "%s", error.c_str());
-    if (ImGui::Button("Download Real-ESRGAN")) {
-        state = 1;
-        std::thread([] {
-            std::string e;
-            bool ok = gamebanana::fetch_archive(REALESRGAN_URL, upscale::tool_folder(), progress, e);
-            if (ok && upscale::tool().empty()) ok = false, e = "The download doesn't have realesrgan-ncnn-vulkan in it.";
-#if !defined(_WIN32)
-            std::error_code ec;
-            if (ok)
-                std::filesystem::permissions(upscale::tool(), std::filesystem::perms::owner_exec |
-                                                                  std::filesystem::perms::group_exec |
-                                                                  std::filesystem::perms::others_exec,
-                                             std::filesystem::perm_options::add, ec);
-#endif
-            if (!ok) error = e;
-            state = ok ? 0 : 2;
-        }).detach();
-    }
+    ImGui::TextColored({1, 0.8f, 0.3f, 1}, "Place realesrgan-ncnn-vulkan in tools/realesrgan in the data folder to enable.");
 }
 
 // the file dialog reports back on another thread
@@ -170,10 +129,7 @@ struct Capture {
     bool pad = false;
 };
 
-// The look of Yo-kai Watch Blasters' version select (Red Cat Corps / Moon Rabbit Crew): deep blue
-// scanlines with a light band across, angled panels, cards with thick bevelled borders, and bars
-// with pointed ends ("VIP Link") lettered in heavy outlined italics. Nothing from the game is used:
-// it's all drawn here.
+// Built-in launcher palette: deep blue scanlines, angled panels, bevelled cards, and pointed bars.
 const ImVec4 NAVY = {0.07f, 0.13f, 0.47f, 1}, NAVY_DARK = {0.03f, 0.06f, 0.27f, 1}, ROYAL = {0.14f, 0.30f, 0.80f, 1};
 const ImVec4 CYAN = {0.38f, 0.82f, 1.0f, 1}, EDGE = {0.56f, 0.76f, 1.0f, 1};
 const ImVec4 GOLD = {1.0f, 0.80f, 0.10f, 1}, GOLD_LIGHT = {1.0f, 0.94f, 0.50f, 1}, ORANGE = {1.0f, 0.56f, 0.06f, 1};
@@ -377,67 +333,6 @@ void section(const char *title) {
     ImGui::Spacing();
 }
 
-// what the updater is doing, and its buttons; true when "Restart" is pressed
-bool update_controls(const updater::Status &u) {
-    using updater::State;
-    switch (u.state) {
-    case State::AVAILABLE:
-        if (ImGui::Button(("Update to " + u.latest).c_str())) updater::install();
-        break;
-    case State::DOWNLOADING:
-        ImGui::ProgressBar(u.progress, ImVec2(ImGui::GetFontSize() * 18, 0), "Downloading the update...");
-        break;
-    case State::READY:
-        ImGui::TextColored({0.5f, 1, 0.6f, 1}, "Updated to %s.", u.latest.c_str());
-        ImGui::SameLine();
-        return ImGui::Button("Restart IE Recomp");
-    case State::FAILED: ImGui::TextColored({1, 0.5f, 0.3f, 1}, "%s", u.error.c_str()); break;
-    default: break;
-    }
-    return false;
-}
-
-// at the top of the Library: an update to install, or installed; true to restart
-bool update_banner() {
-    updater::Status u = updater::status();
-    if (u.state != updater::State::AVAILABLE && u.state != updater::State::DOWNLOADING &&
-        u.state != updater::State::READY && !u.install_failed)
-        return false;
-    if (u.state == updater::State::AVAILABLE) {
-        ImGui::TextColored({1, 0.85f, 0.3f, 1}, "A newer IE Recomp build is out: %s (you have %s).", u.latest.c_str(),
-                           updater::build_label().c_str());
-        ImGui::SameLine();
-    }
-    return update_controls(u);
-}
-
-// Settings > Updates; true to restart
-bool update_settings(Settings &s, bool nightly) {
-    section("Updates");
-    ImGui::Text("This is IE Recomp 3DS %s.", updater::build_label().c_str());
-    if (!updater::enabled()) {
-        ImGui::TextDisabled("Built from source, so it doesn't update itself: pull and build again.");
-        return false;
-    }
-    ImGui::Checkbox("Look for updates when the launcher opens", &s.check_updates);
-    int channel = nightly ? 1 : 0;
-    ImGui::RadioButton("Nightly: every fix as soon as it's made (recommended)", &channel, 1);
-    ImGui::RadioButton("Versions only: fewer, bigger updates", &channel, 0);
-    if (channel != (nightly ? 1 : 0)) {
-        s.update_channel = channel ? "nightly" : "releases";
-        updater::check(channel == 1);
-    }
-    updater::Status u = updater::status();
-    if (u.state == updater::State::CHECKING) ImGui::TextDisabled("Looking for updates...");
-    if (u.state == updater::State::UP_TO_DATE) ImGui::TextDisabled("Up to date.");
-    if (u.state != updater::State::CHECKING && u.state != updater::State::DOWNLOADING &&
-        ImGui::Button("Look for updates now"))
-        updater::check(nightly);
-    bool restart = update_controls(u);
-    ImGui::TextDisabled("Updates replace the files in IE Recomp's folder; saves, settings and built games stay.");
-    return restart;
-}
-
 // the logo: a clock face inside a gear, hands at ten past ten
 void draw_logo(ImDrawList *dl, ImVec2 c, float r) {
     const ImU32 rim = col(WHITE), face = col(ROYAL), mark = col(EDGE), hands = col(WHITE);
@@ -467,10 +362,10 @@ void draw_logo(ImDrawList *dl, ImVec2 c, float r) {
     dl->AddCircleFilled(c, r * 0.08f, col(GOLD), 16);
 }
 
-// a game's name without the series name: "Blasters", "Busters 2", "3"; the series for the first
+// a game's name without the series name
 std::string short_title(const GameInfo &g) {
     std::string rest = g.title;
-    const std::string brand = "Yo-kai Watch";
+    const std::string brand = "Inazuma Eleven";
     if (rest.rfind(brand, 0) == 0) rest = rest.substr(brand.size());
     while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
     return rest.empty() ? brand : rest;
@@ -489,15 +384,15 @@ void draw_placeholder(ImDrawList *dl, ImVec2 a, ImVec2 b, const GameInfo &g, flo
     dl->PopClipRect();
     (void)rounding;
     std::string rest = short_title(g);
-    bool series = rest == "Yo-kai Watch";
+    bool series = rest == "Inazuma Eleven";
     float w = b.x - a.x, h = b.y - a.y, small = h * 0.15f, big = h * 0.30f;
-    ImVec2 bs = display_size(small, "YO-KAI WATCH");
+    ImVec2 bs = display_size(small, "INAZUMA ELEVEN");
     float big_w = series ? 0 : display_size(big, rest.c_str()).x;
     if (big_w > w * 0.86f) big *= w * 0.86f / big_w, big_w = w * 0.86f; // fit long names
     float total = small + (series ? 0 : big);
     float y = a.y + (h - total) / 2;
-    if (series) small *= 1.4f, bs = display_size(small, "YO-KAI WATCH"), y = a.y + (h - small) / 2;
-    outlined_text(dl, small, {a.x + (w - bs.x) / 2, y}, col(WHITE), col(NAVY_DARK), "YO-KAI WATCH", display_font);
+    if (series) small *= 1.4f, bs = display_size(small, "INAZUMA ELEVEN"), y = a.y + (h - small) / 2;
+    outlined_text(dl, small, {a.x + (w - bs.x) / 2, y}, col(WHITE), col(NAVY_DARK), "INAZUMA ELEVEN", display_font);
     if (!series) outlined_text(dl, big, {a.x + (w - big_w) / 2, y + small}, col(GOLD_LIGHT), col(RED), rest.c_str(), display_font);
 }
 
@@ -680,28 +575,15 @@ void stop_title_capture(TitleJob &job) {
     job.game = -1;
 }
 
-// The Mods tab's state: GameBanana requests run on their own threads and report back here
+// Local installed mods state for the Mods tab
 struct ModsState {
-    std::mutex lock;
-    std::string game; // what the list below is for
-    std::vector<gamebanana::Mod> list;
-    int page = 0;
-    bool more = false, loading = false;
-    std::string message; // the last thing that happened (an error, or "installed")
-    // installing: choosing among a mod's files, then downloading
-    long long choosing = 0; // a mod whose files are listed
-    gamebanana::Mod choosing_mod;
-    std::vector<gamebanana::File> files;
-    bool busy = false;
-    std::atomic<float> progress{0};
-    std::string busy_what;
+    std::string game;
     bool installed_changed = true;
 };
 
 struct InstalledMod {
     std::filesystem::path dir;
     std::string name;
-    long long gamebanana = 0;
     bool enabled = true;
 };
 
@@ -715,28 +597,11 @@ std::vector<InstalledMod> installed_mods(const std::string &game) {
         std::ifstream ini(e.path() / "mod.ini");
         for (std::string line; std::getline(ini, line);) {
             if (line.rfind("name=", 0) == 0) m.name = line.substr(5);
-            if (line.rfind("gamebanana=", 0) == 0) m.gamebanana = std::atoll(line.c_str() + 11);
         }
         out.push_back(std::move(m));
     }
     std::sort(out.begin(), out.end(), [](auto &a, auto &b) { return a.dir < b.dir; });
     return out;
-}
-
-void install_async(const std::shared_ptr<ModsState> &st, const std::string &game, const gamebanana::Mod &mod,
-                   const gamebanana::File &file) {
-    {
-        std::lock_guard lk(st->lock);
-        st->busy = true, st->progress = 0, st->busy_what = "Installing " + mod.name, st->choosing = 0;
-    }
-    std::thread([st, game, mod, file] {
-        std::string error;
-        bool ok = gamebanana::install(game, mod, file, st->progress, error);
-        std::lock_guard lk(st->lock);
-        st->busy = false, st->installed_changed = true;
-        st->message = ok ? mod.name + " installed. It's used the next time the game starts." : error;
-        if (!ok) LOG("mods: couldn't install %s: %s", mod.name.c_str(), error.c_str());
-    }).detach();
 }
 
 // the Mods tab, for the chosen game
@@ -747,9 +612,8 @@ void mods_tab(const std::shared_ptr<ModsState> &st, const std::string &game, con
         ImGui::TextWrapped("Choose a game in the Library first: its mods show here.");
         return;
     }
-    std::lock_guard lk(st->lock);
-    if (st->game != game) { // another game: start over
-        st->game = game, st->list.clear(), st->page = 0, st->more = false, st->message.clear(), st->choosing = 0;
+    if (st->game != game) {
+        st->game = game;
         st->installed_changed = true;
     }
     if (st->installed_changed) installed = installed_mods(game), st->installed_changed = false;
@@ -780,150 +644,10 @@ void mods_tab(const std::shared_ptr<ModsState> &st, const std::string &game, con
         ImGui::PopID();
     }
     ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
-    ImGui::TextWrapped("Mods are used when the game starts. Where two change the same file, the one lower in the "
-                       "list wins.");
+    ImGui::TextWrapped("Place local mods under %s. Mods are used when the game starts; where two change the same "
+                       "file, the one lower in the list wins.",
+                       mods::game_folder(game).string().c_str());
     ImGui::PopStyleColor();
-
-    section("On GameBanana");
-    int gb = gamebanana::game_id(game);
-    if (!gb) {
-        ImGui::TextDisabled("IE Recomp doesn't know this game's GameBanana page.");
-        return;
-    }
-    if (st->busy) {
-        ImGui::TextUnformatted(st->busy_what.c_str());
-        ImGui::ProgressBar(st->progress, {-1, 0});
-    }
-    if (!st->message.empty()) ImGui::TextWrapped("%s", st->message.c_str());
-    if (st->choosing) { // a mod with several files: which one
-        ImGui::Text("%s has several files:", st->choosing_mod.name.c_str());
-        for (const gamebanana::File &f : st->files) {
-            ImGui::PushID(int(f.id));
-            ImGui::BeginDisabled(st->busy);
-            if (ImGui::SmallButton("Install")) {
-                gamebanana::Mod mod = st->choosing_mod;
-                gamebanana::File file = f;
-                st->lock.unlock();
-                install_async(st, game, mod, file);
-                st->lock.lock();
-            }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::Text("%s (%.1f MB)", f.name.c_str(), double(f.size) / 1e6);
-            if (!f.description.empty()) ImGui::TextDisabled("    %s", f.description.c_str());
-            ImGui::PopID();
-        }
-        if (ImGui::SmallButton("Cancel")) st->choosing = 0;
-        ImGui::Separator();
-    }
-    if (st->list.empty() && !st->loading && ImGui::Button("Show mods from gamebanana.com")) st->page = 0, st->more = true;
-    // the next page, when asked for
-    auto load_page = [&] {
-        st->loading = true;
-        int page = st->page + 1;
-        std::thread([st, gb, page, game] {
-            std::vector<gamebanana::Mod> got;
-            bool more = false;
-            std::string error;
-            bool ok = gamebanana::list_mods(gb, page, got, more, error);
-            std::lock_guard lk(st->lock);
-            st->loading = false;
-            if (st->game != game) return;
-            if (!ok) {
-                st->message = error, st->more = false;
-                return;
-            }
-            st->list.insert(st->list.end(), got.begin(), got.end());
-            st->page = page, st->more = more;
-        }).detach();
-    };
-    if (st->list.empty() && st->more && !st->loading) load_page();
-    for (const gamebanana::Mod &m : st->list) {
-        ImGui::PushID(int(m.id));
-        bool have = std::any_of(installed.begin(), installed.end(), [&](auto &i) { return i.gamebanana == m.id; });
-        ImGui::BeginDisabled(st->busy);
-        if (ImGui::SmallButton(have ? "Reinstall" : "Install")) {
-            gamebanana::Mod mod = m;
-            st->message.clear();
-            st->busy = true, st->busy_what = "Looking at " + m.name + "'s files", st->progress = 0;
-            std::thread([st, mod, game] {
-                std::vector<gamebanana::File> files;
-                std::string error;
-                bool ok = gamebanana::mod_files(mod.id, files, error);
-                std::unique_lock lk(st->lock);
-                st->busy = false;
-                if (!ok) {
-                    st->message = error;
-                    return;
-                }
-                if (files.size() == 1) {
-                    lk.unlock();
-                    install_async(st, game, mod, files[0]);
-                    return;
-                }
-                st->choosing = mod.id, st->choosing_mod = mod, st->files = std::move(files);
-            }).detach();
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::TextUnformatted(m.name.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s%s%s  %lld likes", m.category.c_str(), m.submitter.empty() ? "" : " by ",
-                            m.submitter.c_str(), m.likes);
-        ImGui::PopID();
-    }
-    if (st->loading) ImGui::TextDisabled("Loading...");
-    else if (!st->list.empty() && st->more && ImGui::Button("More")) load_page();
-    ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
-    ImGui::TextWrapped("From gamebanana.com; each mod is its author's. IE Recomp installs mods with include/ or romfs/ "
-                       "folders; ones that need their own tools or change the game's code won't work.");
-    ImGui::PopStyleColor();
-}
-
-// The Rooms tab's state: the relay is asked who's there on its own thread
-struct RoomsState {
-    std::mutex lock;
-    std::string address; // what `rooms` is from
-    std::vector<net::RoomInfo> rooms;
-    std::string error;
-    bool asking = false, answered = false;
-    std::chrono::steady_clock::time_point asked{};
-};
-
-// "Yo-kai Watch 2: Psychic Specters" for a program id
-std::string game_name(uint64_t program_id) {
-    const KnownDump *d = find_dump(program_id);
-    const GameInfo *g = d ? find_game(d->game) : nullptr;
-    if (!g) return "another game";
-    std::string v = version_label(*d);
-    return std::string(g->title) + (v.empty() ? "" : ": ") + v;
-}
-
-// a text field editing `value`, up to the relay's limit
-void text_field(const char *label, std::string &value, float width, ImGuiInputTextFlags flags = 0) {
-    char buf[net::MAX_TEXT + 1];
-    std::snprintf(buf, sizeof buf, "%s", value.c_str());
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::InputText(label, buf, sizeof buf, flags)) value = buf;
-}
-
-// asks the chosen relay who's there every few seconds (from when the launcher opens, so the
-// Rooms tab has its answer when it's chosen)
-void ask_relay(const std::shared_ptr<RoomsState> &st, const Settings &s) {
-    std::string address = s.relay.empty() ? "127.0.0.1" : s.relay;
-    std::lock_guard lk(st->lock);
-    if (st->address != address) st->address = address, st->rooms.clear(), st->error.clear(), st->answered = false;
-    if (st->asking || std::chrono::steady_clock::now() - st->asked < std::chrono::seconds(2)) return;
-    st->asking = true;
-    std::thread([st, address] {
-        std::vector<net::RoomInfo> rooms;
-        std::string error;
-        bool ok = net::relay_list(address, rooms, error);
-        std::lock_guard lk(st->lock);
-        st->asking = false, st->asked = std::chrono::steady_clock::now();
-        if (st->address != address) return; // changed meanwhile
-        st->answered = ok, st->rooms = std::move(rooms), st->error = std::move(error);
-    }).detach();
 }
 
 // a build's progress, or why it failed (with a way to try again)
@@ -946,149 +670,6 @@ template <typename Retry> void build_status(const std::shared_ptr<BuildJob> &job
     ImGui::TextDisabled("Everything the tools printed is in %s", job->log_path.c_str());
     lk.unlock();
     if (ImGui::Button("Try again")) retry();
-}
-
-// dim text, wrapped
-void note(const char *text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
-    ImGui::TextWrapped("%s", text);
-    ImGui::PopStyleColor();
-}
-
-// the Rooms tab: local wireless with players elsewhere, through a relay
-void rooms_tab(const std::shared_ptr<RoomsState> &st, Settings &s, const char *chosen_game) {
-    ImGuiStyle &style = ImGui::GetStyle();
-    float field = ImGui::GetFontSize() * 16;
-    static bool use_relay = !s.relay.empty();
-    static std::string relay_text = s.relay;
-
-    section("Where");
-    int where = use_relay ? 1 : 0;
-    ImGui::RadioButton("This PC only (two game windows)", &where, 0);
-    ImGui::RadioButton("A relay server:", &where, 1);
-    use_relay = where == 1;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!use_relay);
-    {
-        char buf[256];
-        std::snprintf(buf, sizeof buf, "%s", relay_text.c_str());
-        ImGui::SetNextItemWidth(field);
-        if (ImGui::InputTextWithHint("##relay", "host or host:port", buf, sizeof buf)) relay_text = buf;
-    }
-    ImGui::EndDisabled();
-    s.relay = use_relay ? relay_text : "";
-    note("Everyone on the same relay, in the same room, plays local wireless together: battles, trades and co-op, "
-         "as if side by side.");
-
-    section("You");
-    if (s.player_name.empty()) {
-        const char *user = std::getenv("USER");
-        if (!user) user = std::getenv("USERNAME");
-        s.player_name = user && *user ? user : "Player";
-    }
-    text_field("Your name", s.player_name, field);
-    text_field("Room", s.room, field);
-    text_field("Room password", s.room_password, field, ImGuiInputTextFlags_Password);
-    note("Any name makes a room; the first one in sets its password (or none). The game joins the room when it "
-         "starts.");
-
-    std::lock_guard lk(st->lock);
-    section(s.relay.empty() ? "Rooms on this PC" : ("Rooms on " + s.relay).c_str());
-    if (!st->answered) {
-        if (s.relay.empty()) ImGui::TextDisabled("No game is running on this PC yet.");
-        else if (!st->error.empty()) ImGui::TextColored(WARN, "%s", st->error.c_str());
-        else ImGui::TextDisabled("Asking...");
-    } else if (st->rooms.empty()) {
-        ImGui::TextDisabled("Nobody is in a room yet.");
-    } else if (ImGui::BeginTable("rooms", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-        ImGui::TableSetupColumn("Room", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 9);
-        ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Choose").x + style.FramePadding.x * 2);
-        ImGui::TableHeadersRow();
-        for (const net::RoomInfo &room : st->rooms) {
-            ImGui::PushID(room.name.c_str());
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(room.name.empty() ? "(no name)" : room.name.c_str());
-            if (room.password) ImGui::TextDisabled("password");
-            ImGui::TableNextColumn();
-            for (const net::RoomMember &m : room.members) {
-                const KnownDump *d = find_dump(m.program_id);
-                bool other = chosen_game && *chosen_game && (!d || std::strcmp(d->game, chosen_game) != 0);
-                ImGui::TextUnformatted(m.name.c_str());
-                ImGui::SameLine();
-                if (other) ImGui::TextColored(WARN, "%s", game_name(m.program_id).c_str());
-                else ImGui::TextDisabled("%s", game_name(m.program_id).c_str());
-            }
-            ImGui::TableNextColumn();
-            if (room.name == s.room) ImGui::TextColored(BLUE, "Yours");
-            else if (ImGui::SmallButton("Choose")) s.room = room.name;
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
-    }
-
-    section("Hosting a relay");
-    note("Run clockwork-relay (next to the games) on a PC the others can reach, and forward UDP port 47830 to it. "
-         "Everyone needs the same game (versions that play together on a 3DS do here too).");
-}
-
-// The Online tab's state: registering runs on its own thread
-struct OnlineState {
-    std::mutex lock;
-    online::Account account = online::load_account();
-    bool registering = false;
-    std::string message;
-    bool failed = false;
-};
-
-// the Online tab: online play on Youmakai Network (net/online.h)
-void online_tab(const std::shared_ptr<OnlineState> &st, Settings &s) {
-    section("Online play");
-    ImGui::Checkbox("Play online on Youmakai Network", &s.online);
-    note("Yo-kai Watch 3 and Busters 2: online with everyone on Youmakai Network, 3DS consoles included. Other "
-         "games stay offline.");
-
-    std::lock_guard lk(st->lock);
-    section("Your account");
-    const online::Account &a = st->account;
-    bool here = a.usable();
-    if (here) {
-        ImGui::Text("Friend code %s", a.friend_code.c_str());
-        ImGui::TextDisabled("Principal id %u", a.pid);
-        if (ImGui::Button("Forget this account")) {
-            online::forget_account();
-            st->account = {};
-            st->message.clear();
-        }
-        note("Forgetting it can't be undone: the account stays on the server, but this PC can't log into it again.");
-    } else {
-        if (a.valid())
-            ImGui::TextColored(WARN, "Your saved account was made for an older server and can't be used. Register again.");
-        else ImGui::TextDisabled("No account yet.");
-        ImGui::BeginDisabled(st->registering);
-        if (ImGui::Button(st->registering ? "Registering..." : "Register")) {
-            st->registering = true;
-            st->message.clear();
-            std::thread([st] {
-                online::Account made;
-                std::string error;
-                bool ok = online::register_account(made, error);
-                std::lock_guard lk(st->lock);
-                st->registering = false;
-                st->failed = !ok;
-                if (ok) st->account = made, st->message = "Registered.";
-                else st->message = "Couldn't register: " + error;
-            }).detach();
-        }
-        ImGui::EndDisabled();
-        note("IE Recomp has no 3DS console behind it, so it gets its own account on the server.");
-    }
-    if (!st->message.empty()) {
-        if (st->failed) ImGui::TextColored(WARN, "%s", st->message.c_str());
-        else ImGui::TextColored(BLUE, "%s", st->message.c_str());
-    }
-    if (s.online && !here) ImGui::TextColored(WARN, "Games stay offline until you have an account.");
 }
 
 } // namespace
@@ -1128,7 +709,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
     std::vector<SDL_Gamepad *> pads;
     Capture capture;
     bool play = false, quit = false;
-    bool restart = false; // quit to start the updated launcher
     static const char *FILTERS[] = {"Sharp pixels (recommended)", "Smooth", "Nearest neighbor"};
     static const SDL_DialogFileFilter DUMP_TYPES[] = {{"3DS game dumps and updates", "3ds;cci;cxi;cia;ncch"}, {"All files", "*"}};
 
@@ -1138,15 +718,13 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
     int top_tab = 0, settings_tab = 0; // the page shown
     uint64_t frame_count = 0;
     // top tabs, and the Settings tab's own
-    static const char *TABS[] = {"Library", "Mods", "Rooms", "Online", "Settings"};
-    static const char *SETTINGS_TABS[] = {"Display", "Controls", "Audio", "Updates"};
+    static const char *TABS[] = {"Library", "Mods", "Settings"};
+    static const char *SETTINGS_TABS[] = {"Display", "Controls", "Audio"};
     // screenshot pages: each top tab, and each settings tab
-    static const char *SHOT_NAMES[] = {"Library", "Mods", "Rooms", "Online", "Display", "Controls", "Audio", "Updates"};
-    static const int SHOT_TOP[] = {0, 1, 2, 3, 4, 4, 4, 4}, SHOT_SUB[] = {-1, -1, -1, -1, 0, 1, 2, 3};
+    static const char *SHOT_NAMES[] = {"Library", "Mods", "Display", "Controls", "Audio"};
+    static const int SHOT_TOP[] = {0, 1, 2, 2, 2}, SHOT_SUB[] = {-1, -1, 0, 1, 2};
     auto mods_state = std::make_shared<ModsState>();
     std::vector<InstalledMod> installed;
-    auto rooms_state = std::make_shared<RoomsState>();
-    auto online_state = std::make_shared<OnlineState>();
     // audio devices, for the Audio tab
     std::vector<std::string> audio_devices;
     {
@@ -1168,10 +746,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                     playable[i] = true;
     };
     find_playable();
-    // updates (updater.h): what the last one left behind goes, and a newer build is looked for
-    auto nightly_updates = [&] { return s.update_channel.empty() ? updater::built_nightly() : s.update_channel == "nightly"; };
-    updater::cleanup();
-    if (s.check_updates && !shot) updater::check(nightly_updates());
     // games built from their dumps here (autobuild.h): the dumps found decide what to build, one
     // executable at a time; each is tried once a session (a failure stays on screen until retried)
     auto build_job = std::make_shared<BuildJob>();
@@ -1332,7 +906,7 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
         }
         bool chosen_building = building && dump_route.dump && build_binary == dump_route.binary;
         bool dump_ok = (dump_route.kind == Route::HERE || dump_route.kind == Route::OTHER) && !chosen_building;
-        std::string dump_name; // "Yo-kai Watch 2: Bony Spirits"
+        std::string dump_name; // "Inazuma Eleven 3: Team Ogre Attacks!"
         if (dump_route.dump) {
             const GameInfo *g = find_game(dump_route.dump->game);
             std::string v = version_label(*dump_route.dump);
@@ -1360,7 +934,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 break;
             }
         frame_count++;
-        ask_relay(rooms_state, s);
         if (s.menu_music && !menu_music::started()) menu_music::start();
         {
             bool unfocused = !(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS);
@@ -1395,7 +968,8 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
             ImVec2 ts = display_size(title_size, "IE RECOMP");
             outlined_text(dl, title_size, {x, p.y + (logo - ts.y) / 2}, col(WHITE), col(NAVY_DARK), "IE RECOMP", display_font);
             float bh = logo * 0.6f, bw = ImGui::GetFontSize() * 6.4f, gap = style.ItemSpacing.x * 0.5f;
-            float right = p.x + ImGui::GetContentRegionAvail().x, row = bw * 5 + gap * 4;
+            float right = p.x + ImGui::GetContentRegionAvail().x;
+            float row = bw * float(std::size(TABS)) + gap * float(std::size(TABS) - 1);
             bool beside = right - row >= x + ts.x + gap * 4;
             float tx = beside ? right - row : p.x, ty = beside ? p.y + (logo - bh) / 2 : p.y + logo + style.ItemSpacing.y;
             for (int i = 0; i < int(std::size(TABS)); i++) {
@@ -1423,11 +997,11 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
             auto tab = [&](int i) { return top_tab == i; };
             auto sub_tab = [&](int i) { return settings_tab == i; };
             if (tab(0)) {
-                if (update_banner()) restart = quit = true;
                 section("Games");
                 { // a grid of tiles, as many across as fit
                     float avail = ImGui::GetContentRegionAvail().x, gap = style.ItemSpacing.x * 1.5f;
-                    int columns = std::clamp(int((avail + gap) / (ImGui::GetFontSize() * 11 + gap)), 2, GAME_COUNT);
+                    int columns = std::clamp(int((avail + gap) / (ImGui::GetFontSize() * 11 + gap)), 1,
+                                             std::max(1, GAME_COUNT));
                     float width = (avail - gap * float(columns - 1)) / float(columns);
                     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {gap, gap});
                     for (int i = 0; i < GAME_COUNT; i++) {
@@ -1472,13 +1046,12 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                     if (const GameInfo *g = find_game(dump_route.dump->game); g && *g->note)
                         ImGui::TextColored(WARN, "%s: %s", g->title, g->note);
                 ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
-                ImGui::TextWrapped("Title screens are captured from your dumps. To use your own picture, put %s.png, "
-                                   "%s.png ... in %s", GAMES[0].id, GAMES[1].id, title_dir.string().c_str());
+                ImGui::TextWrapped("Title screens are captured from your dumps. To use your own picture, put %s.png "
+                                   "in %s", GAMES[0].id, title_dir.string().c_str());
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetItemTooltip("yw1.png, yw2.png, blasters.png, yw3.png, busters2.png (any size; a 400x240 "
-                                          "screenshot fits best). Read when the launcher opens. The captured ones are "
-                                          "in titles/auto: delete one to capture it again.");
+                    ImGui::SetItemTooltip("ie3.png (any size; a 400x240 screenshot fits best). Read when the launcher "
+                                          "opens. The captured image is in titles/auto: delete it to capture it again.");
                 section("Your game dumps");
                 ImGui::TextWrapped("Decrypted dumps of your own games (.3ds, .cci, .cxi or .cia), and their updates "
                                    "(.cia or .cxi). Choose one, and the others in its folder are found too.");
@@ -1563,12 +1136,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 mods_tab(mods_state, g ? g->id : "", g ? g->title : "", installed);
             }
             if (tab(2)) {
-                rooms_tab(rooms_state, s, dump_route.dump ? dump_route.dump->game : "");
-            }
-            if (tab(3)) {
-                online_tab(online_state, s);
-            }
-            if (tab(4)) {
             { // the settings' own pages
                 float sbh = ImGui::GetFrameHeight() * 1.2f, sbw = ImGui::GetFontSize() * 6.4f;
                 for (int i = 0; i < int(std::size(SETTINGS_TABS)); i++) {
@@ -1583,7 +1150,7 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 s.single_screen = mode == 1;
                 ImGui::BeginDisabled(!s.single_screen);
                 ImGui::Indent();
-                ImGui::Checkbox("Adapt to what's on screen (map, Yo-kai Pad, battles)", &s.smart_layout);
+                ImGui::Checkbox("Adapt to what's on screen (map, menus, battles)", &s.smart_layout);
                 ImGui::Checkbox("Show the other screen in a corner (picture-in-picture)", &s.picture_in_picture);
                 ImGui::Checkbox("Bottom screen large (swap)", &s.swap_screens);
                 ImGui::Unindent();
@@ -1666,8 +1233,7 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 ImGui::SliderInt("##volume", &s.volume, 0, 100, "%d%%");
                 ImGui::Checkbox("Mute when the game window isn't in front", &s.mute_in_background);
                 ImGui::Checkbox("Music in this launcher", &s.menu_music);
-                ImGui::TextDisabled("Blasters' version-select theme, from your Blasters dump; or your own menu-music.wav "
-                                    "in the data folder.");
+                ImGui::TextDisabled("Plays menu-music.wav in the data folder, if present.");
                 section("Output");
                 std::string current = s.audio_device.empty() ? "System default" : s.audio_device;
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 22);
@@ -1689,7 +1255,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 if (ImGui::Combo("##latency", &latency, LATENCY, 3)) s.audio_latency = latency;
                 ImGui::TextDisabled("Lower answers sooner; higher crackles less when the PC is busy.");
             }
-            if (sub_tab(3) && update_settings(s, nightly_updates())) restart = quit = true;
             }
             }
         }
@@ -1731,7 +1296,6 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     for (SDL_Gamepad *g : pads) SDL_CloseGamepad(g);
-    if (restart) updater::restart();
     return play;
 }
 

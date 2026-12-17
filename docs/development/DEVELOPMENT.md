@@ -28,8 +28,8 @@ use the [IE Recomp launcher](https://github.com/NassCT/ie-recomp).
 | `docs/clockwork` | the upstream project's design notes (Yo-kai Watch), kept for reference |
 | `dump/`, `build/` | your dump and everything made from it: ignored by git, never committed |
 
-The Yo-kai Watch targets inherited from Clockwork stay in `CMakeLists.txt` and `games.h`; this engine works on
-`ie3_eur`.
+This engine targets `ie3_eur` (Clockwork's legacy Yo-kai Watch targets, updater, GameBanana, relay and Youmakai
+Network modules have been removed).
 
 ## Building
 
@@ -219,7 +219,7 @@ What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a bus
 
 ## CI
 
-- `build.yml` builds the tools (with clippy) and the runtime (`clockwork`, `clockwork-relay`) on Linux and
+- `build.yml` builds the tools (with clippy), the runtime (`clockwork`), and the 3DS kit on Linux and
   Windows. macOS runs only when the repository variable `MACOS_KIT` is `true`.
 - `tests.yml` runs `cargo test`, the Python tests and `check_package.py --git` on Linux and Windows.
 - Neither workflow reads game data. There is no release workflow yet.

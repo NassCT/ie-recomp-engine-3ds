@@ -333,13 +333,9 @@ struct Directory : Service {
 
 // ---- archives ----
 
-struct VersionFamily;
-
 struct Archive {
     uint32_t id;
     stdfs::path root; // empty for RomFS-backed archives
-    // another game's link data, whose missing versions are filled in from the ones there
-    const VersionFamily *versions = nullptr;
 };
 
 // shared extdata holding the system-wide Play Coin count
@@ -364,93 +360,10 @@ void create_play_coins(const stdfs::path &root) {
     LOG("fs: created %s", file.string().c_str());
 }
 
-// Each game's save data (and its secure values) is kept apart, by program id, under games/<id> in
-// the data folder. What lives on the SD card stays at the top and is shared, as on the console:
-// extdata is found by its own id, and the three versions of Yo-kai Watch 2 use the same one.
-// Before there was more than one game, Psychic Specters' save was at the top.
-constexpr uint64_t PSYCHIC_SPECTERS = 0x00040000001B2700;
-
-// Region bridge for links: games read other games' link data from those games' extdata, by id, and
-// a Japanese release looks for the Japanese releases' ids. When an id isn't there, its other
-// region's game is used instead, if that one's export is. Experimental: the two regions' exports may
-// not match.
-struct ExtdataBridge {
-    uint32_t wanted, instead;
-    const char *what;
-};
-constexpr ExtdataBridge EXTDATA_BRIDGES[] = {
-    {0x16C7, 0x1CEB, "Busters (Japan) -> Blasters (USA)"},
-    {0x1910, 0x1D67, "Yo-kai Watch 3 (Japan) -> Yo-kai Watch 3 (USA)"},
-};
-
-// Link data: each version of a game exports its own folder in the game's extdata ("yw-b_a" Red Cat
-// Corps, "yw-b_b" White Dog Squad). A game linking with it is shown every version: a version you
-// haven't played reads as one you have, so one copy of a game gives every version's link. Only
-// for reading another game's link data; a game writing its own exports always writes its own.
-struct VersionFamily {
-    uint32_t extdata;
-    const char *prefix, *letters; // folders prefix + letter
-    uint32_t own[4];              // the extdata ids of the games that export here (unique ids)
-};
-constexpr VersionFamily VERSION_FAMILIES[] = {
-    {0x19A9, "yw2_", "abc", {0x19A9, 0x19AA, 0x1B27}},  // Bony Spirits, Fleshy Souls, Psychic Specters
-    {0x1CEB, "yw-b_", "ab", {0x1CEB, 0x1CEF}},          // Red Cat Corps, White Dog Squad
-    {0x1D67, "yw3_", "abc", {0x1D67}},                  // Yo-kai Watch 3
-};
-
-// `p` (under the archive's root), or the same file in another version's folder if `p` isn't there
-stdfs::path fill_version(const Archive &a, const stdfs::path &p) {
-    std::error_code ec;
-    if (!a.versions || stdfs::exists(p, ec)) return p;
-    stdfs::path rel = stdfs::relative(p, a.root, ec);
-    auto it = rel.begin();
-    if (ec || it == rel.end()) return p;
-    std::string first = it->string(), prefix = a.versions->prefix;
-    if (first.size() != prefix.size() + 1 || first.compare(0, prefix.size(), prefix) != 0) return p;
-    stdfs::path rest;
-    for (++it; it != rel.end(); ++it) rest /= *it;
-    for (const char *l = a.versions->letters; *l; l++) {
-        stdfs::path other = a.root / (prefix + *l) / rest;
-        if (stdfs::exists(other, ec)) return other;
-    }
-    return p;
-}
-
-bool should_migrate_yw2_saves_impl(uint64_t program_id, bool ie_recomp_mode) {
-    return !ie_recomp_mode && program_id == PSYCHIC_SPECTERS;
-}
-
-// moves the save from before per-game folders into Psychic Specters' (the only game there was)
-void move_old_saves() {
-    stdfs::path top = platform::state_dir(), to = platform::game_dir(PSYCHIC_SPECTERS);
-    std::error_code ec;
-    if (!stdfs::exists(top / "save", ec) || ec) return;
-    if (stdfs::exists(to / "save", ec) && !ec) {
-        LOG("fs: both %s and %s exist; leaving the old one alone", (top / "save").string().c_str(),
-            (to / "save").string().c_str());
-        return;
-    }
-    stdfs::create_directories(to, ec);
-    if (ec) return;
-    auto move = [&](const stdfs::path &from, const stdfs::path &dest) {
-        std::error_code rec;
-        stdfs::rename(from, dest, rec);
-        if (rec) LOG("fs: could not move %s (%d)", from.string().c_str(), rec.value());
-    };
-    std::vector<std::pair<stdfs::path, stdfs::path>> moves{{top / "save", to / "save"}}; // listed first, then moved
-    for (auto it = stdfs::directory_iterator(top, ec), end = stdfs::directory_iterator(); !ec && it != end;
-         it.increment(ec)) {
-        if (it->path().filename().string().starts_with("save_secure_value_"))
-            moves.push_back({it->path(), to / it->path().filename()});
-    }
-    for (auto &[from, dest] : moves) move(from, dest);
-    LOG("fs: moved Psychic Specters' save data to %s", to.string().c_str());
-}
-
-// this game's own data folder
+// Each game's save data (and its secure values) is kept apart, by program id (or saves/<stem> in
+// IE Recomp mode). What lives on the SD card stays at the top and is shared, as on the console.
 const stdfs::path &game_root() {
     static const stdfs::path root = [] {
-        if (should_migrate_yw2_saves_impl(dump().program_id(), platform::ie_recomp_mode())) move_old_saves();
         stdfs::path r = platform::game_dir(dump().program_id());
         std::error_code ec;
         stdfs::create_directories(r, ec);
@@ -492,21 +405,8 @@ struct FsUser : Service {
             uint32_t w[3] = {};
             std::memcpy(w, path.data.data(), std::min<size_t>(path.data.size(), sizeof w));
             stdfs::path root = extdata_root(w[1], w[2]);
-            if (!platform::ie_recomp_mode() && !stdfs::exists(root, ec) && w[2] == 0)
-                for (const ExtdataBridge &b : EXTDATA_BRIDGES)
-                    if (w[1] == b.wanted && stdfs::exists(extdata_root(b.instead, 0), ec)) {
-                        LOG("fs: extdata %08x isn't here; linking with %08x instead (%s)", b.wanted, b.instead, b.what);
-                        root = extdata_root(b.instead, 0);
-                    }
             if (!stdfs::exists(root, ec)) return ERR_EXTDATA_NOT_FOUND;
             *out = {id, root};
-            if (!platform::ie_recomp_mode()) {
-                uint32_t self = uint32_t(dump().program_id() >> 8) & 0xFFFFF; // the running game's unique id
-                for (const VersionFamily &v : VERSION_FAMILIES)
-                    if (w[2] == 0 && root == extdata_root(v.extdata, 0) &&
-                        std::find(std::begin(v.own), std::end(v.own), self) == std::end(v.own))
-                        out->versions = &v;
-            }
             return kernel::RESULT_OK;
         }
         case SDMC: {
@@ -572,7 +472,6 @@ struct FsUser : Service {
         if (!p || !is_safe_archive_child(a.root, *p)) return ERR_PATH_NOT_FOUND;
         std::error_code ec;
         bool write = flags & 2, create = flags & 4;
-        if (!write && !create) p = fill_version(a, *p);
         if (!stdfs::exists(*p, ec) || ec) {
             if (!create) return ERR_FILE_NOT_FOUND;
             std::ofstream(*p, std::ios::binary);
@@ -746,7 +645,6 @@ struct FsUser : Service {
             Archive *a = archive(req.arg(0), req.arg(1));
             Path path = read_path(req.arg(2), req.arg(3), req.arg(5));
             auto p = a && !a->root.empty() ? host_path(a->root, path) : std::nullopt;
-            if (p) p = fill_version(*a, *p);
             std::error_code ec;
             if (!p || !stdfs::is_directory(*p, ec) || ec) {
                 req.reply(1, 0, ERR_PATH_NOT_FOUND);
@@ -768,21 +666,6 @@ struct FsUser : Service {
                     sz = eec ? 0 : uint64_t(fsz);
                 }
                 d->entries.push_back({it->path().filename().string(), is_dir, sz});
-            }
-            // another game's link data: every version's folder, if any one is there
-            ec.clear();
-            if (a->versions && stdfs::equivalent(*p, a->root, ec) && !ec) {
-                std::string prefix = a->versions->prefix;
-                bool any = std::any_of(d->entries.begin(), d->entries.end(), [&](auto &e) {
-                    return e.dir && e.name.size() == prefix.size() + 1 && e.name.compare(0, prefix.size(), prefix) == 0;
-                });
-                for (const char *l = a->versions->letters; any && *l; l++) {
-                    std::string name = prefix + *l;
-                    if (std::none_of(d->entries.begin(), d->entries.end(), [&](auto &e) { return e.name == name; })) {
-                        d->entries.push_back({name, true, 0});
-                        LOG("fs: link data: %s shown from another version", name.c_str());
-                    }
-                }
             }
             auto r = req.reply(1, 2);
             r.push_handles({kernel::add_handle(std::make_shared<kernel::Session>(d))}, true);
@@ -895,10 +778,6 @@ bool is_safe_delete_target(const std::filesystem::path &root, const std::filesys
 
 void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_out[3]) {
     format_short_83(name, stem_out, ext_out);
-}
-
-bool should_migrate_yw2_saves(uint64_t program_id, bool ie_recomp_mode) {
-    return should_migrate_yw2_saves_impl(program_id, ie_recomp_mode);
 }
 } // namespace fs
 

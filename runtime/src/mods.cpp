@@ -85,7 +85,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
                 return off + n <= file->size && dump.read_romfs(file->offset + off, out, n) == n;
             };
             if (auto arc = level5::read_arc0(read, file->size)) archives.push_back({path, *file, std::move(*arc)});
-            else LOG("mods: %s isn't an archive Clockwork can read", path.c_str());
+            else LOG("mods: %s isn't an archive IE Recomp can read", path.c_str());
         }
         std::map<std::string, std::vector<std::string>> by_name; // file name -> paths with it (each once)
         for (const Archive &a : archives)

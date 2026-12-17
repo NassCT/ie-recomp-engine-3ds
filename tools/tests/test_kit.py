@@ -129,13 +129,92 @@ class KitTest(unittest.TestCase):
                 self.assertTrue((stage / "sdk" / name).is_file(), f"sdk/{name}")
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())
             self.assertTrue((stage / "dumps.json").is_file())
-            self.assertTrue((stage / "licenses" / "LICENSE").is_file())
-            self.assertTrue((stage / "licenses" / "LICENSE-imgui.txt").is_file())
+            for lic in (
+                "LICENSE",
+                "THIRD_PARTY.md",
+                "LICENSE-imgui.txt",
+                "OFL-BarlowSemiCondensed.txt",
+                "OFL-Kanit.txt",
+                "OFL-NotoSansJP.txt",
+            ):
+                self.assertTrue((stage / "licenses" / lic).is_file(), f"licenses/{lic}")
 
             archive = root / "ie-recomp-kit-3ds-linux-x86_64.zip"
             kit.write_kit_zip(stage, archive)
             problems = check_package.problems_in(check_package.package_names(str(archive)))
             self.assertEqual(problems, [])
+
+    def test_lib_license_auto_discovery_and_explicit_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cw, ctrx, recomp, _ = self._make_fake_bins(root)
+
+            # 1. CMake install prefix layout: <prefix>/lib/libSDL3.so.0 + <prefix>/share/licenses/SDL3/LICENSE.txt
+            cmake_prefix = root / "sdl-cmake"
+            (cmake_prefix / "lib").mkdir(parents=True)
+            (cmake_prefix / "share" / "licenses" / "SDL3").mkdir(parents=True)
+            sdl_so = cmake_prefix / "lib" / "libSDL3.so.0"
+            sdl_so.write_bytes(b"elf")
+            (cmake_prefix / "share" / "licenses" / "SDL3" / "LICENSE.txt").write_text("zlib SDL3\n", encoding="utf-8")
+
+            stage1 = root / "kit-cmake"
+            kit.build_kit_dir(stage1, cw, ctrx, recomp, libs=[sdl_so], version="0.1.0-test")
+            self.assertEqual((stage1 / "licenses" / "LICENSE-SDL3.txt").read_text(encoding="utf-8"), "zlib SDL3\n")
+
+            # 2. vcpkg prefix layout: <prefix>/bin/SDL3.dll + <prefix>/share/sdl3/copyright
+            vcpkg_prefix = root / "vcpkg"
+            (vcpkg_prefix / "bin").mkdir(parents=True)
+            (vcpkg_prefix / "share" / "sdl3").mkdir(parents=True)
+            sdl_dll = vcpkg_prefix / "bin" / "SDL3.dll"
+            sdl_dll.write_bytes(b"pe")
+            (vcpkg_prefix / "share" / "sdl3" / "copyright").write_text("vcpkg SDL3\n", encoding="utf-8")
+
+            stage2 = root / "kit-vcpkg"
+            kit.build_kit_dir(stage2, cw, ctrx, recomp, libs=[sdl_dll], version="0.1.0-test")
+            self.assertEqual((stage2 / "licenses" / "LICENSE-SDL3.txt").read_text(encoding="utf-8"), "vcpkg SDL3\n")
+
+            # 3. Homebrew prefix layout: <prefix>/lib/libSDL3.0.dylib + <prefix>/LICENSE.txt
+            brew_prefix = root / "brew-sdl3"
+            (brew_prefix / "lib").mkdir(parents=True)
+            sdl_dylib = brew_prefix / "lib" / "libSDL3.0.dylib"
+            sdl_dylib.write_bytes(b"macho")
+            (brew_prefix / "LICENSE.txt").write_text("brew SDL3\n", encoding="utf-8")
+
+            stage3 = root / "kit-brew"
+            kit.build_kit_dir(stage3, cw, ctrx, recomp, libs=[sdl_dylib], version="0.1.0-test")
+            self.assertEqual((stage3 / "licenses" / "LICENSE-SDL3.txt").read_text(encoding="utf-8"), "brew SDL3\n")
+
+            # 4. Explicit --license DEST=PATH and --license PATH override/add notices cleanly
+            custom_lic = root / "custom-notice.txt"
+            custom_lic.write_text("custom notice\n", encoding="utf-8")
+            override_sdl = root / "override-sdl.txt"
+            override_sdl.write_text("explicit SDL3\n", encoding="utf-8")
+
+            out_dir = root / "kit-explicit"
+            rc = kit.main([
+                "--clockwork", str(cw),
+                "--ctrx", str(ctrx),
+                "--recomp", str(recomp),
+                "--lib", str(sdl_so),
+                "--license", f"LICENSE-SDL3.txt={override_sdl}",
+                "--license", str(custom_lic),
+                "--out", str(out_dir),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual((out_dir / "licenses" / "LICENSE-SDL3.txt").read_text(encoding="utf-8"), "explicit SDL3\n")
+            self.assertEqual((out_dir / "licenses" / "custom-notice.txt").read_text(encoding="utf-8"), "custom notice\n")
+
+            # 5. Unsafe license filename or missing file raises cleanly
+            with self.assertRaises(ValueError):
+                kit.parse_license_spec("../escape.txt=/tmp/x")
+            with self.assertRaises(FileNotFoundError):
+                kit.build_kit_dir(
+                    root / "kit-bad",
+                    cw,
+                    ctrx,
+                    recomp,
+                    extra_licenses=[("missing.txt", root / "nope.txt")],
+                )
 
     def test_missing_binary_or_lib_raises(self):
         with tempfile.TemporaryDirectory() as tmp:

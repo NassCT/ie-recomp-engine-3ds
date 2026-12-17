@@ -41,7 +41,6 @@ std::optional<std::filesystem::path> resolve_archive_path(const std::filesystem:
                                                           const std::vector<uint8_t> &raw);
 bool is_safe_delete_target(const std::filesystem::path &root, const std::filesystem::path &target);
 void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_out[3]);
-bool should_migrate_yw2_saves(uint64_t program_id, bool ie_recomp_mode);
 } // namespace hle::fs
 
 namespace hle {
@@ -403,18 +402,6 @@ void test_fs_hardening() {
     CHECK(try_create_dir("/created_dir") == kernel::RESULT_OK);
     CHECK(stdfs::is_directory(sdmc / "created_dir", ec) && !ec);
     CHECK(try_create_dir("/created_dir") == kErrDirAlreadyExists);
-
-    // YW2 save migration must be completely disabled for IE3 and in IE Recomp mode.
-    constexpr uint64_t kPsychicSpecters = 0x00040000001B2700ull;
-    constexpr uint64_t kIe3OgreEur = 0x00040000000F4800ull;
-    constexpr uint64_t kIe3LightningEur = 0x00040000000F4700ull;
-    constexpr uint64_t kIe3BombEur = 0x00040000000F4600ull;
-    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3OgreEur, true));
-    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3OgreEur, false));
-    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3LightningEur, false));
-    CHECK(!hle::fs::should_migrate_yw2_saves(kIe3BombEur, false));
-    CHECK(!hle::fs::should_migrate_yw2_saves(kPsychicSpecters, true));
-    CHECK(hle::fs::should_migrate_yw2_saves(kPsychicSpecters, false));
 
     // unsigned char case handling for 8.3 short names (no signed char UB on 0x80..0xFF)
     uint8_t stem[8]{}, ext[3]{};

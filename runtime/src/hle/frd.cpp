@@ -1,21 +1,15 @@
-// frd:u: the friends service. Multiplayer menus ask it who you are before local play: a profile
-// (the console's user name), no friends. While online play is on (net/online.h) it is also who the
-// game is on the server: the account's principal id and NEX password, and the NASC login that
-// gives the game its NEX server and token. Unknown commands are logged ("frd:") and succeed, so a
-// menu carries on rather than the game stopping.
+// frd:u: the friends service (offline). Reports the local console profile and empty friends list;
+// unknown commands are logged behind LOG_IPC ("frd:") and succeed so menus carry on cleanly.
 #include "service.h"
 
-#include "dump.h"
 #include "frontend/settings.h"
 #include "log.h"
 #include "memory.h"
-#include "net/online.h"
 #include "platform.h"
 
 #include <algorithm>
 #include <cstring>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace hle {
@@ -29,14 +23,39 @@ uint32_t last_handle(const Request &req) {
 }
 
 uint32_t my_pid() {
-    if (online::enabled()) return online::account().pid;
-    // a made-up principal id (there's no account), one per console: see platform::console_id
+    // a made-up principal id (offline console), one per console: see platform::console_id
     return uint32_t(platform::console_id() * 0x9E3779B97F4A7C15ull >> 32) | 1;
 }
 
+// SHA-1 for standard 3DS friend code checksums (PrincipalIdToFriendCode / IsValidFriendCode)
+uint64_t friend_code_of(uint32_t pid) {
+    uint8_t le[4] = {uint8_t(pid), uint8_t(pid >> 8), uint8_t(pid >> 16), uint8_t(pid >> 24)};
+    uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
+    uint8_t block[64] = {};
+    std::memcpy(block, le, 4);
+    block[4] = 0x80;
+    block[63] = 32; // 4 bytes = 32 bits
+    auto rol = [](uint32_t v, int n) { return (v << n) | (v >> (32 - n)); };
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++)
+        w[i] = uint32_t(block[i * 4]) << 24 | uint32_t(block[i * 4 + 1]) << 16 |
+               uint32_t(block[i * 4 + 2]) << 8 | uint32_t(block[i * 4 + 3]);
+    for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20) f = (b & c) | (~b & d), k = 0x5A827999u;
+        else if (i < 40) f = b ^ c ^ d, k = 0x6ED9EBA1u;
+        else if (i < 60) f = (b & c) | (b & d) | (c & d), k = 0x8F1BBCDCu;
+        else f = b ^ c ^ d, k = 0xCA62C1D6u;
+        uint32_t t = rol(a, 5) + f + e + k + w[i];
+        e = d, d = c, c = rol(b, 30), b = a, a = t;
+    }
+    uint8_t first_byte = uint8_t((h[0] + a) >> 24);
+    return uint64_t(first_byte >> 1) << 32 | pid;
+}
+
 struct Frd : Service {
-    // the last RequestGameAuthentication's answer (GetGameAuthenticationData), kernel lock held
-    online::GameAuth auth;
     bool auth_done = false;
 
     Frd() : Service("frd:u") {}
@@ -59,13 +78,13 @@ struct Frd : Service {
         case 0x0001:   // HasLoggedIn
         case 0x0002: { // IsOnline
             auto r = req.reply(2, 0);
-            r.push(online::enabled() ? 1 : 0);
+            r.push(0);
             break;
         }
-        case 0x0003: { // Login(event): logged in at once while online; the event says it's done
+        case 0x0003: { // Login(event): offline
             log_call(req, "Login");
             if (auto e = kernel::get<kernel::Event>(last_handle(req))) e->signal();
-            req.reply(1, 0, online::enabled() ? kernel::RESULT_OK : 0xC8A0C4A2);
+            req.reply(1, 0, 0xC8A0C4A2);
             break;
         }
         case 0x0004: // Logout
@@ -76,13 +95,11 @@ struct Frd : Service {
             auto r = req.reply(5, 0);
             r.push(pid);
             r.push(0);
-            r.push64(online::enabled() ? online::friend_code_of(pid) : 0);
+            r.push64(0);
             break;
         }
-        case 0x0010: { // GetMyPassword(size) -> static buffer 0: the NEX password
-            std::string pw = online::enabled() ? online::account().password : "";
+        case 0x0010: { // GetMyPassword(size) -> static buffer 0: empty offline
             std::vector<char> out(std::min({req.arg(0), req.static_buffer_size(0), 0x100u}), 0);
-            if (!out.empty()) std::strncpy(out.data(), pw.c_str(), out.size() - 1);
             auto r = req.reply(1, 2);
             req.push_static_buffer(r, 0, out.data(), uint32_t(out.size()));
             break;
@@ -112,7 +129,7 @@ struct Frd : Service {
         }
         case 0x0024: { // PrincipalIdToFriendCode(pid) -> friend code
             auto r = req.reply(3, 0);
-            r.push64(online::friend_code_of(req.arg(0)));
+            r.push64(friend_code_of(req.arg(0)));
             break;
         }
         case 0x0025: { // FriendCodeToPrincipalId(friend code) -> pid
@@ -123,47 +140,20 @@ struct Frd : Service {
         case 0x0026: { // IsValidFriendCode(friend code)
             uint64_t fc = uint64_t(req.arg(1)) << 32 | req.arg(0);
             auto r = req.reply(2, 0);
-            r.push(fc && online::friend_code_of(uint32_t(fc)) == fc ? 1 : 0);
+            r.push(fc && friend_code_of(uint32_t(fc)) == fc ? 1 : 0);
             break;
         }
-        case 0x0028: { // RequestGameAuthentication(game server id, screen name[6], sdk major, sdk minor, process, event)
-            uint32_t game = req.arg(0), sdk_major = req.arg(7), sdk_minor = req.arg(8);
+        case 0x0028: { // RequestGameAuthentication: offline
+            log_call(req, "RequestGameAuthentication");
             auto event = kernel::get<kernel::Event>(last_handle(req));
-            LOG("frd: RequestGameAuthentication for game server %08x (sdk %u.%u)", game, sdk_major, sdk_minor);
-            auth = {};
-            if (!online::enabled()) {
-                auth_done = true;
-                if (event) event->signal();
-                req.reply(1, 0, 0xC8A0C4A2);
-                break;
-            }
-            auth_done = false;
-            uint64_t title = dump().program_id();
-            auto self = std::static_pointer_cast<Frd>(shared_from_this());
-            // the login is an HTTPS request: done on its own thread, and the game's event signaled after
-            std::thread([self, event, game, title, sdk_major, sdk_minor] {
-                online::GameAuth a = online::login(game, title, sdk_major, sdk_minor);
-                std::lock_guard<std::mutex> g(kernel::k().lock);
-                self->auth = a;
-                self->auth_done = true;
-                if (event) event->signal();
-            }).detach();
-            req.reply(1, 0, kernel::RESULT_OK);
+            auth_done = true;
+            if (event) event->signal();
+            req.reply(1, 0, 0xC8A0C4A2);
             break;
         }
-        case 0x0029: { // GetGameAuthenticationData -> static buffer 0: the answer
-            // result, HTTP status, server address[32], port, padding, unused, token[256], server time.
-            // Only as much as the game's receive buffer holds is written (its size is logged once, to check)
+        case 0x0029: { // GetGameAuthenticationData -> static buffer 0: zeroed offline answer
             uint8_t out[0x138] = {};
             uint32_t room = req.static_buffer_size(0);
-            LOG("frd: GetGameAuthenticationData into a %#x-byte buffer: result %d, HTTP %d", room, auth.result,
-                auth.http_status);
-            int32_t head[2] = {auth.result, auth.http_status};
-            std::memcpy(out, head, 8);
-            std::strncpy(reinterpret_cast<char *>(out + 0x08), auth.host.c_str(), 0x1F);
-            std::memcpy(out + 0x28, &auth.port, 2);
-            std::strncpy(reinterpret_cast<char *>(out + 0x30), auth.token.c_str(), 0xF7);
-            std::memcpy(out + 0x128, &auth.server_time, 8);
             auto r = req.reply(1, 2, auth_done ? kernel::RESULT_OK : 0xC8A0C4A2);
             req.push_static_buffer(r, 0, out, std::min<uint32_t>(room, sizeof out));
             break;

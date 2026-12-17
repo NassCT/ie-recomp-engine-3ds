@@ -47,15 +47,17 @@ compile + link game module (.so / .dll / .dylib)    loaded by clockwork via --mo
   `LDREX`/`STREX`/`CLREX` and `FPSCR` rounding modes). When the runtime and module ABI versions differ,
   `clockwork_module` returns `NULL` and the launcher rebuilds the module.
 - **3DS kit (`tools/kit.py`)**: packaged with `--clockwork`, `--ctrx`, `--recomp`, repeatable `--lib <shared-lib>`
-  (for bundled runtime libraries such as SDL3), optional `--version`, and `--out <dir|archive.zip>`:
+  (for bundled runtime libraries such as SDL3), repeatable `--license [NAME=]PATH` (in addition to automatic license
+  discovery for bundled `lib/` libraries), optional `--version`, and `--out <dir|archive.zip>`:
   ```text
   python3 tools/kit.py --clockwork build/clockwork --ctrx target/release/ctrx \
-      --recomp target/release/recomp --lib /path/to/libSDL3.so --out dist/ie-recomp-kit-3ds.zip
+      --recomp target/release/recomp --lib /path/to/libSDL3.so.0 --out dist/ie-recomp-kit-3ds.zip
   ```
   Archive layout (verified game-data-free by `tools/check_package.py`):
   `version.txt`, `game.txt`, `dumps.json`, `bin/{clockwork,ctrx,recomp}`, `lib/` (when `--lib` is passed),
-  `sdk/{recomp.h,recomp_module.h,module.c,arm_ops.c}`, and `licenses/`. The C compiler is downloaded separately, as
-  for DS games; portable releases ship a pinned kit.
+  `sdk/{recomp.h,recomp_module.h,module.c,arm_ops.c}`, and `licenses/` (`LICENSE`, `THIRD_PARTY.md`,
+  `LICENSE-imgui.txt`, `OFL-*.txt`, and notices for bundled `lib/` libraries such as `LICENSE-SDL3.txt`). The C
+  compiler is downloaded separately, as for DS games; portable releases ship a pinned kit.
 - Generated C and object files are deleted once linking succeeds; extracted code is kept to rebuild after an engine
   update.
 - The RomFS is never extracted: the runtime reads it directly from the dump (1.6 GB).
@@ -105,8 +107,8 @@ Defaults match the project's rules across launcher and engines:
   - `language = auto` (`auto`, `en`, `fr`, `de`, `it`, `es`), `fast_forward_speed = 4` (`2..10`, `R2` / `Tab` hold and
     `F2` toggle, coupled to `kernel::set_speed`).
   - `[ui]`: `language = en` (`en`, `fr`, `it`, `ja`), `button_icons = auto`, `achievement_popups = true`.
-  - Always-on Discord Rich Presence (no option to disable). Third-party auto-updaters, online services, and debug
-    hotkeys (`F5`–`F10`) are disabled in IE Recomp mode.
+  - Always-on Discord Rich Presence (no option to disable). Legacy third-party auto-updaters, GameBanana, relay, and
+    online clients have been removed; debug hotkeys (`F5`–`F10`) are disabled in IE Recomp mode.
 
 ## Engine-side status
 
@@ -134,12 +136,12 @@ Implemented:
 8. **Core runtime, CRO & security hardening**: ABI v3 (`CLOCKWORK_MODULE_VERSION = 3`) with exclusive monitor and
    `FPSCR` rounding, hardened `ldr:ro` (`LoadCRO`/`UnloadCRO`/`LinkCRO`/`UnlinkCRO`, `.data` relocation bounds &
    mirroring, all-or-nothing `rebase`/`copy_in` rollback), shell-free `proc_exec`, coalescing 64 MiB linear allocator,
-   thread/TLS reclamation, deferred GPU LCD texture retirement, and 12 standalone Release-active C++ CTests
+   thread/TLS reclamation, deferred GPU LCD texture retirement, and 14 standalone Release-active C++ CTests
    (`test_ie_config`, `test_audio_bcstm`, `test_shared_font`, `test_audio_pacer`, `test_linear_alloc`,
    `test_kernel_fs`, `test_video_cro`, `test_wave4_hle`, `test_res_auto`, `test_proc_exec`, `test_screen_layout`,
-   `test_ui_lang`).
-9. **3DS kit packaging**: `tools/kit.py` (with repeatable `--lib`), verified by `tools/check_package.py` and uploaded
-   as CI artifacts in `build.yml`.
+   `test_ui_lang`, `test_task_fiber`, `test_discord_rpc`).
+9. **3DS kit packaging**: `tools/kit.py` (with repeatable `--lib`, `--license`, and auto-discovered `lib/` notices),
+   verified by `tools/check_package.py` and uploaded as CI artifacts in `build.yml`.
 
 Still to write:
 1. Game-memory area detection for Discord `set_place` and story-flag addresses for achievements.

@@ -15,7 +15,6 @@
 #include "level5.h"
 #include "log.h"
 #include "memory.h"
-#include "net/online.h"
 #include "platform.h"
 #include "video/pica.h"
 
@@ -79,16 +78,6 @@ namespace platform {
 std::filesystem::path data_dir() { return g_test_data_dir; }
 uint64_t console_id() { return 0x1122334455667788ull; }
 } // namespace platform
-
-namespace online {
-bool enabled() { return false; }
-const Account &account() {
-    static Account a;
-    return a;
-}
-GameAuth login(uint32_t, uint64_t, uint32_t, uint32_t) { return {}; }
-uint64_t friend_code_of(uint32_t pid) { return uint64_t(pid) | (uint64_t(0x55AAu) << 32); }
-} // namespace online
 
 namespace pica {
 uint8_t *phys(uint32_t paddr, uint32_t size) {
@@ -878,6 +867,15 @@ void test_cfg_frd_and_service_stubs() {
 
     // Malformed oversized header in FRD Login (normal_count + translates >= 64) must not OOB-read req.in
     CHECK(run_ipc(*frd, {(0x0003u << 16) | (63u << 6) | 63u}, out) == 0xC8A0C4A2u);
+
+    // Offline 3DS friend-code checksum math (0x0024 PrincipalIdToFriendCode / 0x0026 IsValidFriendCode)
+    CHECK(run_ipc(*frd, {(0x0024u << 16) | (1u << 6), 0x12345678u}, out) == kernel::RESULT_OK);
+    const uint32_t fc_lo = out[2], fc_hi = out[3];
+    CHECK(fc_lo == 0x12345678u && (fc_hi >> 7) == 0u);
+    CHECK(run_ipc(*frd, {(0x0026u << 16) | (2u << 6), fc_lo, fc_hi}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 1u);
+    CHECK(run_ipc(*frd, {(0x0026u << 16) | (2u << 6), fc_lo, fc_hi ^ 1u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u);
 
     // service.h Request::arg and Response::push bounds guards
     uint32_t raw_cmd[65];

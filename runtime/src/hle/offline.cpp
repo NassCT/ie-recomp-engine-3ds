@@ -1,14 +1,13 @@
 // Services for things this PC doesn't have, answered so that a menu reaching them reports the
 // feature unavailable instead of the game stopping:
-// - ac:u (internet connection): connected while online play is on (net/online.h), offline otherwise
-// - HTTP, the camera (QR codes), NFC (medals, amiibo), the Circle Pad Pro and head
-//   tracking: Initialize succeeds, everything else fails
+// - ac:u (internet connection): always offline
+// - HTTP, the camera (QR codes), NFC (amiibo), the Circle Pad Pro and head tracking:
+//   Initialize succeeds, everything else fails
 // Each call is logged, to see when a game reaches one.
 #include "service.h"
 
 #include "kernel/kernel.h"
 #include "log.h"
-#include "net/online.h"
 
 #include <algorithm>
 #include <string>
@@ -62,16 +61,18 @@ struct Ac : Service {
             req.reply(1, 0);
             break;
         case 0x0005: // GetConnectResult
+            req.reply(1, 0, ERR_UNAVAILABLE);
+            break;
         case 0x0007: // GetCloseResult
-            req.reply(1, 0, online::enabled() || req.id() == 0x0007 ? kernel::RESULT_OK : ERR_UNAVAILABLE);
+            req.reply(1, 0, kernel::RESULT_OK);
             break;
         case 0x0008: // CloseAsync(process, event)
             if (auto e = kernel::get<kernel::Event>(passed_handle(req))) e->signal();
             req.reply(1, 0);
             break;
-        case 0x000C: { // GetWifiStatus -> 1 (connected to an access point) or 0
+        case 0x000C: { // GetWifiStatus -> 0 (offline)
             auto r = req.reply(2, 0);
-            r.push(online::enabled() ? 1 : 0);
+            r.push(0);
             break;
         }
         case 0x000D: { // GetInfraPriority -> 0 (the internet, not a local network)
@@ -79,9 +80,9 @@ struct Ac : Service {
             r.push(0);
             break;
         }
-        case 0x003E: { // IsConnected
+        case 0x003E: { // IsConnected -> 0 (offline)
             auto r = req.reply(2, 0);
-            r.push(online::enabled() ? 1 : 0);
+            r.push(0);
             break;
         }
         case 0x0040: // SetClientVersion

@@ -1,8 +1,6 @@
 #include "menu_music.h"
 
 #include "audio/bcstm.h"
-#include "dump.h"
-#include "games.h"
 #include "log.h"
 #include "platform.h"
 #include "settings.h"
@@ -19,9 +17,6 @@
 
 namespace frontend::menu_music {
 namespace {
-
-// the version select's music (the menu theme that also plays under the update's notices)
-constexpr const char *BLASTERS_MENU = "snd/product/stream/bgm_B02_menu_a3.dspadpcm.bcstm";
 
 struct Player {
     std::mutex lock; // stream, stopping
@@ -83,38 +78,16 @@ bool load_wav(const std::filesystem::path &path, audio::Stream &out) {
 }
 
 struct LoadParams {
-    std::vector<std::filesystem::path> blasters_dumps;
     std::string audio_device;
 };
-
-// Blasters' theme from a Blasters dump the launcher knows (any version or region)
-bool load_from_dump(const std::vector<std::filesystem::path> &dumps, audio::Stream &out) {
-    constexpr uint64_t MAX_MUSIC_BYTES = 64ull * 1024u * 1024u;
-    std::error_code ec;
-    for (const std::filesystem::path &path : dumps) {
-        if (!std::filesystem::is_regular_file(path, ec)) continue;
-        Dump dump(path);
-        auto file = dump.romfs_file(BLASTERS_MENU);
-        if (!file || file->size == 0 || file->size > MAX_MUSIC_BYTES) continue;
-        std::vector<uint8_t> data(static_cast<size_t>(file->size));
-        if (dump.read_romfs(file->offset, data.data(), data.size()) != data.size()) continue;
-        if (auto st = audio::decode_bcstm(data)) {
-            out = std::move(*st);
-            return true;
-        }
-        LOG("menu music: couldn't decode %s", BLASTERS_MENU);
-    }
-    return false;
-}
 
 void load(LoadParams params) {
     audio::Stream music;
     std::filesystem::path own = platform::data_dir() / "menu-music.wav";
     std::error_code ec;
-    bool found = (std::filesystem::is_regular_file(own, ec) && load_wav(own, music)) ||
-                 load_from_dump(params.blasters_dumps, music);
+    bool found = std::filesystem::is_regular_file(own, ec) && load_wav(own, music);
     if (!found || music.frames.empty()) {
-        LOG("menu music: none (no Blasters dump, and no menu-music.wav in the data folder)");
+        LOG("menu music: none (no menu-music.wav in the data folder)");
         return;
     }
     std::lock_guard lk(player.lock);
@@ -153,11 +126,6 @@ void start() {
         params.audio_device = s.audio_device;
         initial_mono = s.mono;
         initial_volume = (s.menu_music && !s.mute) ? float(std::clamp(s.volume, 0, 100)) / 100.0f : 0.0f;
-        for (const KnownDump &d : KNOWN_DUMPS) {
-            if (std::strcmp(d.game, "blasters") != 0) continue;
-            if (auto it = s.dumps.find(d.program_id); it != s.dumps.end())
-                params.blasters_dumps.emplace_back(it->second);
-        }
     }
     std::lock_guard lk(player.lock);
     if (player.running) return;

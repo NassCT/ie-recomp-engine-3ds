@@ -56,7 +56,7 @@ Other languages: [Français](README.fr.md).
 <details>
 <summary><b>Build steps</b></summary>
 
-Requirements: Rust, CMake 3.24+, Ninja, a C/C++ compiler (Clang, GCC or MSVC), SDL3, libcurl and libarchive.
+Requirements: Rust, CMake 3.24+, Ninja, a C/C++ compiler (Clang, GCC or MSVC) and SDL3.
 
 ```sh
 cargo run --release -p ctrx -- --code-only dump/ie3.3ds build/extracted-ie3   # code.bin, exheader, CRO modules
