@@ -1060,6 +1060,8 @@ void set_raster_threads(int threads) {
 
 int raster_threads() { return raster_pool().lane_count(); }
 
+Pool &worker_pool() { return raster_pool(); }
+
 void begin_draw() {
     if (gpu::active()) return gpu::begin_draw();
     cur.skip = true;

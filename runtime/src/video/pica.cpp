@@ -50,11 +50,6 @@ namespace {
 
 void count_draw(bool is_3d);
 
-Pool &workers() {
-    static Pool w;
-    return w;
-}
-
 // ---- uniform and program uploads ----
 
 uint32_t float_buffer[4];
@@ -279,7 +274,7 @@ void log_draw_begin() {
 }
 
 void log_draw_end(uint32_t n, bool indexed, float w) {
-    if (draw_log_state != 2) return;
+    if (draw_log_state.load(std::memory_order_relaxed) != 2) return;
     char line[512];
     std::snprintf(line, sizeof line,
                   "fb=%08x %ux%u n=%u%s topo=%u 3d=%d tris=%u behind=%u x=[%.2f,%.2f] y=[%.2f,%.2f] fills=%d anchor=%d "
@@ -367,7 +362,7 @@ int side_of(const std::vector<Vertex> &tris) {
 }
 
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
-    if (draw_log_state == 2) {
+    if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
     }
@@ -484,7 +479,7 @@ void draw(bool indexed) {
             }
         }
         shaded.resize(unique.size());
-        workers().run_slices(unique.size(), 64, [&](size_t begin, size_t end) {
+        worker_pool().run_slices(unique.size(), 64, [&](size_t begin, size_t end) {
             Vec4 attrs[16] = {};
             for (size_t k = begin; k < end; k++) {
                 loader.read(unique[k], attrs);
@@ -544,6 +539,14 @@ void draw(bool indexed) {
 std::mutex scene_lock;
 SceneInfo scene_published;
 SceneInfo scene_building; // the frames being drawn now (top and bottom passes)
+// Atomic mirrors of published/building 3D draw counts so top_has_3d() / bottom_has_3d()
+// are data-race-free and lock-free from any thread without taking scene_lock.
+std::atomic<int> published_top_3d_draws{0};
+std::atomic<int> published_bottom_3d_draws{0};
+std::atomic<int> building_top_3d_draws{0};
+std::atomic<int> building_bottom_3d_draws{0};
+// Bottom-screen texture signature hashing is only needed when standalone smart_layout is active.
+std::atomic<bool> g_smart_layout_active{false};
 
 // a cheap identity for a texture: size, format and its first bytes
 uint64_t texture_signature(const Texture &t) {
@@ -556,15 +559,23 @@ void count_draw(bool is_3d) {
     const ScreenKind scr = current_target_geometry().screen;
     if (scr == ScreenKind::Top) {
         scene_building.top_draws++;
-        if (is_3d) scene_building.top_3d_draws++;
+        if (is_3d) {
+            scene_building.top_3d_draws++;
+            building_top_3d_draws.store(scene_building.top_3d_draws, std::memory_order_relaxed);
+        }
     } else if (scr == ScreenKind::Bottom) {
         scene_building.bottom_draws++;
-        if (is_3d) scene_building.bottom_3d_draws++;
-        Texture t = load_texture(0);
-        if (t.data) {
-            uint64_t sig = texture_signature(t);
-            auto &v = scene_building.bottom_textures;
-            if (std::find(v.begin(), v.end(), sig) == v.end() && v.size() < 64) v.push_back(sig);
+        if (is_3d) {
+            scene_building.bottom_3d_draws++;
+            building_bottom_3d_draws.store(scene_building.bottom_3d_draws, std::memory_order_relaxed);
+        }
+        auto &v = scene_building.bottom_textures;
+        if (g_smart_layout_active.load(std::memory_order_relaxed) && v.size() < 64) {
+            Texture t = load_texture(0);
+            if (t.data) {
+                uint64_t sig = texture_signature(t);
+                if (std::find(v.begin(), v.end(), sig) == v.end()) v.push_back(sig);
+            }
         }
     }
 }
@@ -718,12 +729,15 @@ int draw_burst_left = 0, draw_burst_at = 0;
 void request_draw_log(const std::string &path) {
     std::lock_guard lk(draw_log_lock);
     draw_log_path = path, draw_log_text.clear();
-    draw_log_state = 1;
+    draw_log_state.store(1, std::memory_order_release);
 }
 
+bool draw_log_active() { return draw_log_state.load(std::memory_order_relaxed) == 2; }
+
 void draw_log_note(const char *line) {
+    if (!draw_log_active()) return;
     std::lock_guard lk(draw_log_lock);
-    if (draw_log_state == 2) draw_log_text += line;
+    if (draw_log_state.load(std::memory_order_relaxed) == 2) draw_log_text += line;
 }
 
 void request_draw_burst(const std::string &dir, int frames) {
@@ -732,7 +746,7 @@ void request_draw_burst(const std::string &dir, int frames) {
     char name[16];
     std::snprintf(name, sizeof name, "/%03d_draws.txt", draw_burst_at++);
     draw_log_path = dir + name, draw_log_text.clear();
-    draw_log_state = 1;
+    draw_log_state.store(1, std::memory_order_release);
 }
 
 namespace {
@@ -793,11 +807,12 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
         if (right_eye) {
             std::lock_guard lk(scene_lock);
             scene_building.top_draws = scene_building.top_3d_draws = 0;
+            building_top_3d_draws.store(0, std::memory_order_relaxed);
             return;
         }
-        if (draw_log_state) {
+        if (draw_log_state.load(std::memory_order_relaxed)) {
             std::lock_guard lk(draw_log_lock);
-            if (draw_log_state == 2) {
+            if (draw_log_state.load(std::memory_order_relaxed) == 2) {
                 if (FILE *f = std::fopen(draw_log_path.c_str(), "w")) {
                     std::fputs("# every draw of one top-screen frame, in order. x/y: normalized device coordinates of\n"
                                "# the vertices in front of the eye; on the top screen x runs along its height (-1 =\n"
@@ -805,15 +820,15 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
                     std::fputs(draw_log_text.c_str(), f);
                     std::fclose(f);
                 }
-                draw_log_state = 0;
+                draw_log_state.store(0, std::memory_order_release);
                 if (--draw_burst_left > 0) { // the next frame of a burst
                     char name[16];
                     std::snprintf(name, sizeof name, "/%03d_draws.txt", draw_burst_at++);
                     draw_log_path = draw_burst_dir + name, draw_log_text.clear();
-                    draw_log_state = 2;
+                    draw_log_state.store(2, std::memory_order_release);
                 }
             } else {
-                draw_log_state = 2;
+                draw_log_state.store(2, std::memory_order_release);
             }
         }
     }
@@ -821,12 +836,16 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     if (screen == ScreenKind::Top) {
         scene_published.top_draws = scene_building.top_draws;
         scene_published.top_3d_draws = scene_building.top_3d_draws;
+        published_top_3d_draws.store(scene_published.top_3d_draws, std::memory_order_release);
         scene_building.top_draws = scene_building.top_3d_draws = 0;
+        building_top_3d_draws.store(0, std::memory_order_relaxed);
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
+        published_bottom_3d_draws.store(scene_published.bottom_3d_draws, std::memory_order_release);
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);
         scene_building.bottom_draws = scene_building.bottom_3d_draws = 0;
+        building_bottom_3d_draws.store(0, std::memory_order_relaxed);
         scene_building.bottom_textures.clear();
     }
     scene_published.serial++;
@@ -837,13 +856,22 @@ void scene_frame_done(uint32_t height) {
     scene_frame_done(scr, false);
 }
 
-bool top_has_3d() { return scene_published.top_3d_draws > 0 || scene_building.top_3d_draws > 0; }
-bool bottom_has_3d() { return scene_published.bottom_3d_draws > 0 || scene_building.bottom_3d_draws > 0; }
+bool top_has_3d() {
+    return published_top_3d_draws.load(std::memory_order_acquire) > 0 ||
+           building_top_3d_draws.load(std::memory_order_relaxed) > 0;
+}
+bool bottom_has_3d() {
+    return published_bottom_3d_draws.load(std::memory_order_acquire) > 0 ||
+           building_bottom_3d_draws.load(std::memory_order_relaxed) > 0;
+}
 
 SceneInfo scene_info() {
     std::lock_guard lk(scene_lock);
     return scene_published;
 }
+
+void set_smart_layout_active(bool on) { g_smart_layout_active.store(on, std::memory_order_relaxed); }
+bool smart_layout_active() { return g_smart_layout_active.load(std::memory_order_relaxed); }
 
 namespace {
 std::atomic<uint64_t> auto_cmd_ns{0};

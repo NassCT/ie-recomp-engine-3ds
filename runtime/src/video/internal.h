@@ -8,7 +8,12 @@
 #include <atomic>
 #include <memory>
 
+class Pool;
+
 namespace pica {
+
+// Shared worker pool used sequentially by vertex shading (pica.cpp) and software rasterization (raster.cpp).
+Pool &worker_pool();
 
 // Register indices (32-bit words). Names follow 3dbrew's GPU/Internal Registers.
 enum Reg : uint32_t {
