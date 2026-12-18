@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <string>
 
@@ -112,6 +114,73 @@ struct ActiveScreenTracker {
     }
 };
 
+// Returns true iff every pixel in a row-major RGBA32 image has RGB == (0, 0, 0) (alpha ignored).
+// Probes center/quarters first so non-black frames early-out in nanoseconds, then verifies every
+// pixel so a single lit pixel (e.g. cursor or loading dot) is never misclassified as blank.
+inline bool is_rgba_solid_black(const uint8_t *rgba, int width, int height) {
+    if (!rgba || width <= 0 || height <= 0) return true;
+    const size_t n = size_t(width) * size_t(height);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    constexpr uint32_t kRgbMask = 0xFFFFFF00u;
+#else
+    constexpr uint32_t kRgbMask = 0x00FFFFFFu;
+#endif
+    const size_t probes[5] = {n / 2, n / 4, (n * 3) / 4, 0, n - 1};
+    for (size_t idx : probes) {
+        uint32_t px = 0;
+        std::memcpy(&px, rgba + idx * 4, 4);
+        if ((px & kRgbMask) != 0) return false;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t px = 0;
+        std::memcpy(&px, rgba + i * 4, 4);
+        if ((px & kRgbMask) != 0) return false;
+    }
+    return true;
+}
+
+// Auto-hides an all-black secondary PiP inset in Single layout (e.g. solid-black bottom screen
+// during a promoted Top-3D Hissatsu or cutscene). Hides after `hide_frames` consecutive solid-black
+// frames to avoid 1-frame fade flicker, and unhides immediately (0-frame latency) on the first
+// non-black frame, screen swap, layout change, or while the user interacts with the PiP.
+struct BlankPipTracker {
+    int hide_frames = 2;
+    bool hidden = false;
+    int blank_streak = 0;
+    int tracked_screen = -1;
+
+    void reset() {
+        hidden = false;
+        blank_streak = 0;
+        tracked_screen = -1;
+    }
+
+    // Feeds one frame's blank status; returns true iff `hidden` changed.
+    bool update(bool secondary_black, bool single_pip_eligible, bool user_interacting, int secondary_screen = -1) {
+        const bool was_hidden = hidden;
+        if (!single_pip_eligible || user_interacting) {
+            hidden = false;
+            blank_streak = 0;
+            tracked_screen = single_pip_eligible ? secondary_screen : -1;
+            return hidden != was_hidden;
+        }
+        if (secondary_screen != tracked_screen) {
+            tracked_screen = secondary_screen;
+            hidden = false;
+            blank_streak = 0;
+        }
+        if (!secondary_black) {
+            hidden = false;
+            blank_streak = 0;
+            return hidden != was_hidden;
+        }
+        const int needed = std::max(1, hide_frames);
+        if (blank_streak < needed) ++blank_streak;
+        if (blank_streak >= needed) hidden = true;
+        return hidden != was_hidden;
+    }
+};
+
 struct ScreenLayoutInput {
     std::string layout = "hybrid";            // hybrid, stacked, side-by-side, single
     std::string widescreen_shape = "16:9";    // off, 16:10, 16:9, 21:9
@@ -121,6 +190,7 @@ struct ScreenLayoutInput {
     bool swap_screens = false;
     bool top_3d_focus = false; // dynamic Top promotion during Top-3D Hissatsu/cutscenes (Hybrid & Single only)
     bool pip = true;
+    bool hide_blank_pip = false; // auto-hide solid-black secondary PiP in Single layout only
     std::string pip_spot = "bottom-right";
     float pip_x = 70.0f;
     float pip_y = 65.0f;
@@ -200,7 +270,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         out.rect[big] = {0.0f, 0.0f, W[big], H};
         out.rect[small] = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
         out.shown[big] = true;
-        out.shown[small] = in.pip;
+        out.shown[small] = in.pip && !in.hide_blank_pip;
         out.first = big;
         out.framed = true;
         return out;

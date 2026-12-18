@@ -244,10 +244,11 @@ struct Gsp : Service {
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
             int gw, gh;
-            SDL_GPUTexture *frame = screen == 0 ? pica::gpu::top_frame(&gw, &gh) : nullptr;
-            if (!frame) frame = pica::gpu::lcd_frame(lcd[screen].addr, &gw, &gh);
+            bool gpu_black = false;
+            SDL_GPUTexture *frame = screen == 0 ? pica::gpu::top_frame(&gw, &gh, &gpu_black) : nullptr;
+            if (!frame) frame = pica::gpu::lcd_frame(lcd[screen].addr, &gw, &gh, &gpu_black);
             if (frame) {
-                frontend::present_gpu(screen, frame, gw, gh);
+                frontend::present_gpu(screen, frame, gw, gh, gpu_black);
                 lcd_dirty[screen].store(false, std::memory_order_release);
                 last_was_gpu[screen] = true;
                 last_scale[screen] = cur_scale;
