@@ -1,0 +1,132 @@
+# Modding & HD Texture Packs (Inazuma Eleven 3 — 3DS Engine)
+
+How to create, test, and install HD texture packs and RomFS/archive mods for **Inazuma Eleven 3** in IE Recomp 3DS. Mods are applied non-destructively in memory at startup — your cartridge dump is never modified.
+
+Reference implementation: `runtime/src/mods.h`, `runtime/src/mods.cpp`, and `runtime/src/video/gpu/gpu.cpp` (covered by `runtime/tests/test_mods.cpp`).
+
+## Dumping textures (`YW2_DUMP_HD=1`)
+
+To identify the hashes of the textures you want to redraw or upscale, launch the game with the **GPU renderer** enabled (`[video] api = auto`, `vulkan`, or `metal`) and `YW2_DUMP_HD=1` in the environment:
+
+```sh
+YW2_DUMP_HD=1 ./build/ie3_eur --play dump/ie3.3ds
+```
+
+When running through the `clockwork` kit binary, pass the same environment variable alongside `--data-dir`, `--config`, and `--module-dir`:
+
+```sh
+YW2_DUMP_HD=1 ./clockwork --play --data-dir <data> --config <data>/ie3ogre.ini --module-dir <modules> dump/ie3.3ds
+```
+
+Every unique PICA200 texture drawn by the game is hashed from its raw guest memory bytes (`hash_bytes()`, 64-bit address-independent hash) and written once, upright, as an RGBA PNG under:
+
+```text
+<data>/dump/textures/ie3/<16hex>_<width>x<height>_f<format>.png
+```
+
+- **Replacement naming:** place your replacement PNG inside an enabled mod's `hd/textures/` or `textures/` folder (subfolders are scanned recursively). Keep the 16-character hexadecimal hash prefix in the filename — both `<16hex>.png` and `<16hex>_<w>x<h>_f<format>.png` are matched (any `.png` whose filename is at least 20 characters long and begins with 16 valid hex digits).
+- **Arbitrary resolution:** UV coordinates are relative, so replacement textures can be drawn at any size (`×2`, `×4`, etc.) matching the original aspect ratio.
+- **Note on debug shortcuts:** in IE Recomp launcher mode, Clockwork debug keys (`F5`–`F10`) are disabled; always use `YW2_DUMP_HD=1` to dump HD textures. (`YW2_DUMP_TEXTURES=<dir>` is a separate software-rasterizer debugging hook that writes raw `.ppm`/`.pgm` pairs and is not used for HD packs.)
+
+## Mod folder layouts
+
+The engine recognizes both the **IE Recomp launcher layout** and the **legacy per-game folder layout**:
+
+```text
+<data>/
+  mods/
+    my-hd-pack/                          # IE Recomp launcher layout (recommended)
+      mod.ini
+      hd/
+        textures/
+          0123456789abcdef.png           # HD replacement textures (scanned recursively)
+          ui/
+            fedcba9876543210_64x64_f12.png
+      textures/                          # Alternate texture folder (also supported)
+      romfs/                             # Optional: whole RomFS file replacements
+      include/                           # Optional: files patched inside Level-5 .fa (ARC0) archives
+      loose/                             # Optional: archive files matched by unique trailing path
+    ie3/
+      legacy-pack/                       # Legacy standalone layout (scanned when no enabled filter is set)
+        textures/
+          0123456789abcdef.png
+        disabled                         # Presence of this file disables the mod in legacy scan mode
+    00040000000f7f00/                    # Optional per-Title-ID RomFS override (applied last)
+      romfs/
+```
+
+### What a mod can replace
+
+| Folder | Scope |
+|---|---|
+| `hd/textures/` | HD replacement PNGs in the IE Recomp launcher standard layout (recursive). |
+| `textures/` | HD replacement PNGs in the classic 3DS layout (recursive). If a single mod contains both `textures/` and `hd/textures/`, `hd/textures/` is scanned second and wins on duplicate hashes. |
+| `romfs/` | Full RomFS files (LayeredFS style). Any file inside `romfs/` whose relative path is not a top-level RomFS entry is also checked against Level-5 `.fa` archive paths. |
+| `include/` | Files inside the game's Level-5 `.fa` (`ARC0`) archives, addressed by their exact archive-relative path. |
+| `loose/` | Files inside `.fa` archives matched by unique trailing path (ambiguous or absent paths are skipped and logged). |
+
+> [!NOTE]
+> Executable code files (`code.bin`, `code.ips`, `exefs`) cannot be patched by mods because ARM code is statically recompiled ahead of time. Any such file placed under `<data>/mods/<program_id>/` is ignored and logged.
+
+## `mod.ini` manifest
+
+For the IE Recomp launcher to recognize, filter, and install a mod, include a `mod.ini` file at the root of the mod folder (or inside the single top-level folder of a `.zip` archive):
+
+```ini
+[mod]
+name = IE3 HD Texture Pack
+version = 1.0
+author = Your Name
+description = Redrawn menus, pitch lines, and emblems for Inazuma Eleven 3.
+game = AXGP
+```
+
+### Accepted `game` codes for IE3 3DS
+
+Use one or more comma- or space-separated 4-character cartridge codes from [`EDITIONS-IE3.md`](EDITIONS-IE3.md):
+
+| Code | Cartridge |
+|---|---|
+| `AXGP` | *Inazuma Eleven 3: Team Ogre Attacks!* (`EUR · EN / FR / DE`) |
+| `AXGZ` | *Inazuma Eleven 3: Team Ogre Attacks!* (`EUR · EN / ES / IT`) |
+| `AXBP` | *Inazuma Eleven 3: Bomb Blast* (`EUR · EN / FR / DE`) |
+| `AXBZ` | *Inazuma Eleven 3: Bomb Blast* (`EUR · EN / ES / IT`) |
+| `AXSP` | *Inazuma Eleven 3: Lightning Bolt* (`EUR · EN / FR / DE`) |
+| `AXSZ` | *Inazuma Eleven 3: Lightning Bolt* (`EUR · EN / ES / IT`) |
+
+- Because all six European IE3 editions belong to the same `ie3_eur` engine group, declaring `game = AXGP` (or listing all six codes) makes the mod selectable for European IE3 3DS in the launcher while keeping it hidden from Nintendo DS games (*IE1* / *IE2*).
+- **Always set `game = ...`** for 3DS mods: omitting `game` is reserved for legacy *Inazuma Eleven 2* DS mods.
+- For translation packs, add `type = translation` and `language = <code>` (for example `fr`, `en`, `it`, `es`, `de`, `ja`) under `[mod]`.
+
+## Launcher integration & load order
+
+### Installing `.zip` mods in the launcher
+
+On the IE Recomp launcher's **Mods** page, drop a mod folder or `.zip` archive onto the window (or use **Install a mod**):
+- **3DS `.zip` auto-unpack:** because the 3DS engine reads unpacked mod folders, the launcher automatically extracts 3DS `.zip` packs into `<data>/mods/<id>/` (stripping a single wrapper directory around `mod.ini`, skipping symlinks, rejecting path traversal, and enforcing safety limits of `16,384` files, `1 GiB` uncompressed data, and `64 KiB` for `mod.ini`).
+- **Conflict detection:** the launcher inspects `hd/textures/`, `textures/` (normalized to `hd/textures/` so cross-layout packs detect clashes), `romfs/`, and `include/`, showing which enabled mod wins when two packs touch the same asset.
+- **Per-edition INI storage:** enabling or reordering mods writes `[mods] enabled = ...` into the active edition's INI file (`ie3ogre.ini`, `ie3ogre-esit.ini`, `ie3bomb.ini`, `ie3bomb-esit.ini`, `ie3spark.ini`, or `ie3spark-esit.ini`):
+
+```ini
+[mods]
+enabled = base-hd-pack, custom-emblems
+```
+
+### Engine discovery precedence (`runtime/src/mods.cpp`)
+
+At startup, the engine resolves the enabled mod list in the following priority order:
+
+1. **`--mods <id1,id2,...>`** command-line flag (highest precedence; `--mods ""` disables all mods).
+2. **`NTR_MODS`** environment variable (comma-separated list).
+3. **`[mods] enabled = ...`** inside the active `ie3*.ini` file (an explicit empty `enabled =` disables all mods).
+4. **Legacy folder scan** of `<data>/mods/ie3/` in alphabetical order (skipping subfolders containing a `disabled` file), used only when none of the above filters is defined.
+
+When a filter list is active, each valid mod ID (no leading `.`, no path separators, no `..`) is looked up in `<data>/mods/ie3/<id>` first, then in `<data>/mods/<id>`, preserving the **exact listed order**. **Later mods win** when two mods replace the same texture hash or file.
+
+## GPU renderer & texture filtering notes
+
+- **Requires the `SDL_GPU` hardware renderer:** HD texture packs are loaded and sampled by the GPU renderer (`[video] api = auto`, `vulkan` on Windows/Linux, or `metal` on macOS Apple Silicon). The CPU/software PICA200 fallback (used by `api = opengl`, `api = d3d11`, or `--headless`) does not load HD texture packs.
+- **Bounded LRU memory cache:** replacement PNGs are indexed recursively at startup and decoded lazily to RGBA8 inside a CPU-side LRU cache capped at **128 MiB** or **1,024 entries** (`HD_LOADED_MAX_BYTES` / `HD_LOADED_MAX_ENTRIES` in `runtime/src/video/gpu/gpu.cpp`), keeping memory usage bounded even for large multi-hundred-texture packs.
+- **Linear filtering with crisp native textures (`smooth_textures = false`):** IE Recomp 3DS defaults to `[video] smooth_textures = false` so native 3DS 2D sprites and 3D textures remain crisp at ×2–×4 internal resolution. In the GPU renderer, HD replacement textures automatically retain linear filtering whenever the game requests linear sampling (`allow_linear = smooth_textures() || is_hd`), so high-resolution packs appear smooth without blurring untouched native art.
+- **Diagnostics:** startup logs report `textures: <N> HD texture(s)` and `mods: <N> mod(s) on`. Enable **Diagnostic mode** (`Settings › Advanced`) to see detailed PNG decode diagnostics if a custom texture is skipped.
+- **Distribution notice:** only share original artwork, redraws, or clean patches — never redistribute copyrighted textures or RomFS files extracted directly from a cartridge.
