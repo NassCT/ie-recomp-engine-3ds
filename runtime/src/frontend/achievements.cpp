@@ -333,6 +333,10 @@ bool parse_json(const std::string &text, JVal &out) {
     return p.parse(out);
 }
 
+std::filesystem::path utf8_path(const std::string &utf8) {
+    return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
 bool read_file_text(const std::filesystem::path &path, std::string &out) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
@@ -834,6 +838,76 @@ void RlSessionClient::pump_locked() {
     }
 }
 
+void RlSessionClient::test_say_locked(const std::string &line) {
+    std::fprintf(stderr, "[Recomp Achievements] %s\n", line.c_str());
+    if (test_log_.is_open()) {
+        test_log_ << line << '\n';
+        test_log_.flush();
+    }
+}
+
+void RlSessionClient::test_print_event_locked(const std::string &name, bool earlier) {
+    const char *had = earlier ? " (already had it: kept, never Ranked)" : "";
+    if (test_has_list_) {
+        const TestEntry *match = nullptr;
+        for (const TestEntry &entry : test_entries_) {
+            if (entry.event == name) {
+                match = &entry;
+                break;
+            }
+        }
+        if (match) {
+            test_say_locked("Unlocked #" + std::to_string(match->id) + " \"" + match->title + "\" from event \"" +
+                            name + "\"" + had);
+        } else {
+            test_say_locked("PROBLEM: event \"" + name + "\" isn't on your list, so it unlocks nothing. Check the spelling.");
+        }
+    } else {
+        test_say_locked("Event \"" + name + "\"" + had);
+    }
+}
+
+bool RlSessionClient::start_test_mode_locked() {
+    const char *path = std::getenv("RL_ACH_TEST");
+    if (!path || !*path || std::strcmp(path, "0") == 0) return false;
+
+    const char *log_env = std::getenv("RL_ACH_TEST_LOG");
+    const std::string log_path = (log_env && *log_env) ? std::string(log_env) : std::string("rl_achievements_test.log");
+    test_log_.open(utf8_path(log_path), std::ios::binary | std::ios::trunc);
+    test_mode_.store(true, std::memory_order_release);
+    active_.store(true, std::memory_order_release);
+    test_has_list_ = false;
+    test_entries_.clear();
+
+    test_say_locked("Test Mode: no launcher, every unlock is written here (console \"" + console_ + "\", no memory reader)");
+    if (std::strcmp(path, "1") != 0) {
+        std::string text;
+        JVal doc;
+        if (!read_file_text(utf8_path(path), text) || !parse_json(text, doc) || !doc.is_object()) {
+            test_say_locked(std::string("PROBLEM: could not read the list at ") + path + " (unreadable or invalid JSON)");
+        } else {
+            test_has_list_ = true;
+            size_t ach_count = 0;
+            if (const JVal *list = doc.find("achievements"); list && list->is_array()) {
+                ach_count = list->arr.size();
+                for (const JVal &item : list->arr) {
+                    if (!item.is_object()) continue;
+                    TestEntry entry;
+                    if (const JVal *id = item.find("id")) entry.id = static_cast<uint32_t>(std::max(0, id->as_int(0)));
+                    if (const JVal *title = item.find("title")) entry.title = title->as_string();
+                    if (const JVal *ev = item.find("event")) entry.event = ev->as_string();
+                    test_entries_.push_back(std::move(entry));
+                }
+            }
+            size_t boards = 0;
+            if (const JVal *lb = doc.find("leaderboards"); lb && lb->is_array()) boards = lb->arr.size();
+            test_say_locked("List: " + std::to_string(ach_count) +
+                            " achievements, memory rules running: 0, leaderboards: " + std::to_string(boards));
+        }
+    }
+    return true;
+}
+
 void RlSessionClient::send_line_locked(std::string line, bool keep) {
     if (addr_.empty()) return;
     if (keep || conn_ != kNoConn) enqueue_locked(std::move(line), false);
@@ -853,8 +927,12 @@ bool RlSessionClient::init(const std::string &console) {
     inbuf_.clear();
     last_presence_.clear();
     casual_reasons_.clear();
+    if (test_log_.is_open()) test_log_.close();
+    test_has_list_ = false;
+    test_entries_.clear();
     quiet_toasts_.store(false, std::memory_order_release);
     connected_.store(false, std::memory_order_release);
+    test_mode_.store(false, std::memory_order_release);
     active_.store(false, std::memory_order_release);
 
     std::string session = session_;
@@ -862,7 +940,10 @@ bool RlSessionClient::init(const std::string &console) {
         const char *env = std::getenv("RL_SESSION");
         if (env && *env) session = env;
     }
-    if (session.empty()) return false;
+    if (session.empty()) {
+        start_test_mode_locked();
+        return false;
+    }
 
     addr_ = session;
     active_.store(true, std::memory_order_release);
@@ -889,30 +970,52 @@ void RlSessionClient::frame() {
 void RlSessionClient::send_event(const std::string &name, bool earlier) {
     if (name.empty()) return;
     std::lock_guard lk(mutex_);
-    if (!ready_ || addr_.empty()) return;
+    if (!ready_) return;
+    if (test_mode_.load(std::memory_order_acquire)) {
+        test_print_event_locked(name, earlier);
+        return;
+    }
+    if (addr_.empty()) return;
     send_line_locked(encode_event(name, frame_, earlier), true);
 }
 
 void RlSessionClient::send_presence(const std::string &text) {
     std::lock_guard lk(mutex_);
-    if (!ready_ || addr_.empty()) return;
+    if (!ready_) return;
+    const bool in_test = test_mode_.load(std::memory_order_acquire);
+    if (!in_test && addr_.empty()) return;
     const std::string clipped = utf8_truncate(text, kMaxPresenceBytes);
     if (clipped == last_presence_) return;
     last_presence_ = clipped;
+    if (in_test) {
+        test_say_locked("Now playing: " + last_presence_);
+        return;
+    }
     send_line_locked(encode_presence(last_presence_), false);
 }
 
 void RlSessionClient::send_save_loaded() {
     std::lock_guard lk(mutex_);
-    if (!ready_ || addr_.empty()) return;
+    if (!ready_) return;
+    if (test_mode_.load(std::memory_order_acquire)) {
+        test_say_locked("Save loaded: unlocks in the next few seconds count as Casual");
+        return;
+    }
+    if (addr_.empty()) return;
     send_line_locked(encode_save_loaded(frame_), true);
 }
 
 void RlSessionClient::send_casual(const std::string &reason) {
     if (reason.empty()) return;
     std::lock_guard lk(mutex_);
-    if (!ready_ || addr_.empty()) return;
+    if (!ready_) return;
+    const bool in_test = test_mode_.load(std::memory_order_acquire);
+    if (!in_test && addr_.empty()) return;
     if (!casual_reasons_.insert(reason).second) return;
+    if (in_test) {
+        test_say_locked("From now on unlocks count as Casual (" + reason + ")");
+        return;
+    }
     send_line_locked(encode_casual(reason), true);
 }
 
@@ -935,6 +1038,13 @@ void RlSessionClient::shutdown(uint64_t drain_ms) {
     casual_reasons_.clear();
     retry_at_ = 0;
     frame_ = 0;
+    if (test_mode_.load(std::memory_order_acquire)) {
+        test_say_locked("Test Mode: game closed");
+    }
+    if (test_log_.is_open()) test_log_.close();
+    test_has_list_ = false;
+    test_entries_.clear();
+    test_mode_.store(false, std::memory_order_release);
     quiet_toasts_.store(false, std::memory_order_release);
     active_.store(false, std::memory_order_release);
     ready_ = false;
@@ -1360,7 +1470,13 @@ void AchievementsManager::tick_rl_session() { rl_.frame(); }
 
 void AchievementsManager::set_rl_presence(const std::string &text) { rl_.send_presence(text); }
 
+void AchievementsManager::notify_rl_save_loaded() { rl_.send_save_loaded(); }
+
+void AchievementsManager::notify_rl_casual(const std::string &reason) { rl_.send_casual(reason); }
+
 bool AchievementsManager::rl_quiet_toasts() const { return rl_.quiet_toasts(); }
+
+bool AchievementsManager::rl_test_mode() const { return rl_.test_mode(); }
 
 void AchievementsManager::shutdown() { rl_.shutdown(150); }
 

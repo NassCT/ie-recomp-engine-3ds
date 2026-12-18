@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <set>
 #include <string>
@@ -63,7 +64,8 @@ std::string short_date(const std::string &iso_timestamp);
 std::filesystem::path find_definitions_path(const std::filesystem::path &exe_dir,
                                             const std::filesystem::path &data_dir);
 
-// Optional RecompLauncher RL_SESSION client (SDK v1). Strictly silent no-op when RL_SESSION is unset.
+// Optional RecompLauncher RL_SESSION client (SDK v1) with local RL_ACH_TEST test mode.
+// Strictly silent no-op when neither RL_SESSION nor RL_ACH_TEST is set.
 class RlSessionClient {
 public:
     static constexpr int kSdkVersion = 1;
@@ -89,7 +91,8 @@ public:
     void set_info(const std::string &game_id, const std::string &version);
     void set_session(const std::string &session);
 
-    // Starts the channel if RL_SESSION (or set_session) is non-empty; otherwise silent no-op.
+    // Starts the channel (or Test Mode when RL_ACH_TEST is set and no session is present).
+    // Returns true when connected to a launcher right away, false otherwise.
     bool init(const std::string &console = "3ds");
     void frame();
     void send_event(const std::string &name, bool earlier = false);
@@ -101,11 +104,23 @@ public:
     bool active() const { return active_.load(std::memory_order_acquire); }
     bool connected() const { return connected_.load(std::memory_order_acquire); }
     bool quiet_toasts() const { return quiet_toasts_.load(std::memory_order_acquire); }
+    bool test_mode() const { return test_mode_.load(std::memory_order_acquire); }
     uint64_t frame_count() const;
 
 private:
     static constexpr intptr_t kNoConn = -1;
+
+    struct TestEntry {
+        uint32_t id = 0;
+        std::string title;
+        std::string event;
+    };
+
     static uint64_t now_ms();
+
+    bool start_test_mode_locked();
+    void test_say_locked(const std::string &line);
+    void test_print_event_locked(const std::string &name, bool earlier);
 
     intptr_t open_conn(const std::string &addr, bool wait) const;
     void close_conn_locked();
@@ -134,9 +149,14 @@ private:
     uint64_t frame_ = 0;
     std::set<std::string> casual_reasons_;
 
+    bool test_has_list_ = false;
+    std::vector<TestEntry> test_entries_;
+    std::ofstream test_log_;
+
     std::atomic<bool> active_{false};
     std::atomic<bool> connected_{false};
     std::atomic<bool> quiet_toasts_{false};
+    std::atomic<bool> test_mode_{false};
 };
 
 // Thread-safe achievements manager supporting localized definitions, atomic JSON persistence,
@@ -190,12 +210,15 @@ public:
     // Pops the next pending unlock popup, localized to `lang`. Returns false when queue is empty.
     bool pop_popup(PopupEvent &out, const std::string &lang);
 
-    // RecompLauncher RL_SESSION integration.
+    // RecompLauncher RL_SESSION / RL_ACH_TEST integration.
     void set_rl_info(const std::string &game_id, const std::string &version);
     bool init_rl_session(const std::string &explicit_session = "");
     void tick_rl_session();
     void set_rl_presence(const std::string &text);
+    void notify_rl_save_loaded();
+    void notify_rl_casual(const std::string &reason);
     bool rl_quiet_toasts() const;
+    bool rl_test_mode() const;
     void shutdown();
 
 private:

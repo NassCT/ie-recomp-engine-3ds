@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "frontend/achievements.h"
+#include "frontend/games.h"
 
 #include <chrono>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,6 +40,20 @@ using namespace frontend::achievements;
     } while (0)
 
 namespace {
+
+void set_env(const char *name, const char *value) {
+#ifdef _WIN32
+    (void)_putenv_s(name, value ? value : "");
+#else
+    if (value) ::setenv(name, value, 1);
+    else ::unsetenv(name);
+#endif
+}
+
+std::string read_text(const fs::path &p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
 
 fs::path make_temp_dir(const char *tag) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -608,18 +624,20 @@ void test_rl_session_serialization_and_noop() {
     CHECK(RlSessionClient::utf8_truncate("日本語", 4) == "日");
     CHECK(RlSessionClient::utf8_truncate("日本語", 6) == "日本");
 
-    // Strictly silent no-op when RL_SESSION is unset/empty.
+    // Strictly silent no-op when neither RL_SESSION nor RL_ACH_TEST is set.
+    set_env("RL_SESSION", nullptr);
+    set_env("RL_ACH_TEST", nullptr);
+    set_env("RL_ACH_TEST_LOG", nullptr);
     RlSessionClient noop_client;
     noop_client.set_info("ie-recomp--ie3ogre", "0.1.0");
-    if (!std::getenv("RL_SESSION") || !*std::getenv("RL_SESSION")) {
-        CHECK(!noop_client.init("3ds"));
-        CHECK(!noop_client.active());
-        CHECK(!noop_client.connected());
-        noop_client.frame();
-        noop_client.send_event("first_launch", false);
-        noop_client.send_presence("Title screen");
-        noop_client.shutdown(0);
-    }
+    CHECK(!noop_client.init("3ds"));
+    CHECK(!noop_client.active());
+    CHECK(!noop_client.connected());
+    CHECK(!noop_client.test_mode());
+    noop_client.frame();
+    noop_client.send_event("first_launch", false);
+    noop_client.send_presence("Title screen");
+    noop_client.shutdown(0);
 
 #ifndef _WIN32
     // Live POSIX Unix-domain socket round-trip test verifying hello, event, and quiet reply.
@@ -739,6 +757,173 @@ void test_rl_session_serialization_and_noop() {
 #endif
 }
 
+void test_recomp_tile_slug() {
+    using frontend::ie_recomp_tile_slug;
+    using frontend::ie_stem;
+
+    // All 6 EU IE3 program IDs map to the 3 canonical Recomp Achievements Hub tile slugs.
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7F00ull), "ie3ogre") == 0);  // AXGP
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F8000ull), "ie3ogre") == 0);  // AXGZ
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7B00ull), "ie3bomb") == 0);  // AXBP
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7C00ull), "ie3bomb") == 0);  // AXBZ
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7D00ull), "ie3spark") == 0); // AXSP
+    CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7E00ull), "ie3spark") == 0); // AXSZ
+    CHECK(ie_recomp_tile_slug(0ull) == nullptr);
+    CHECK(ie_recomp_tile_slug(0x0004000000123400ull) == nullptr);
+
+    // ie_stem stays unchanged so local .ini and saves/<stem>/ folders remain separated for ES/IT dumps.
+    CHECK(std::strcmp(ie_stem(0x00040000000F7F00ull), "ie3ogre") == 0);
+    CHECK(std::strcmp(ie_stem(0x00040000000F8000ull), "ie3ogre-esit") == 0);
+    CHECK(std::strcmp(ie_stem(0x00040000000F7B00ull), "ie3bomb") == 0);
+    CHECK(std::strcmp(ie_stem(0x00040000000F7C00ull), "ie3bomb-esit") == 0);
+    CHECK(std::strcmp(ie_stem(0x00040000000F7D00ull), "ie3spark") == 0);
+    CHECK(std::strcmp(ie_stem(0x00040000000F7E00ull), "ie3spark-esit") == 0);
+    CHECK(ie_stem(0ull) == nullptr);
+}
+
+void test_rl_ach_test_mode() {
+    const fs::path tmp = make_temp_dir("rltest");
+#ifdef CLOCKWORK_SOURCE_DIR
+    const fs::path list_path = fs::path(CLOCKWORK_SOURCE_DIR) / "docs" / "recomp-achievements" / "ie3ogre.json";
+    const fs::path catalogue = fs::path(CLOCKWORK_SOURCE_DIR) / "config" / "ie3_eur" / "achievements" / "achievements.json";
+#else
+    const fs::path list_path = fs::path("docs") / "recomp-achievements" / "ie3ogre.json";
+    const fs::path catalogue = fs::path("config") / "ie3_eur" / "achievements" / "achievements.json";
+#endif
+
+    // 1. RL_ACH_TEST pointing to real generated SPEC v1 list: known events, earlier events,
+    //    unknown event flagged with PROBLEM, save_loaded, casual deduplication, and rich presence.
+    {
+        const fs::path log_path = tmp / "rl_test_list.log";
+        const std::string list_str = list_path.string();
+        const std::string log_str = log_path.string();
+        set_env("RL_SESSION", nullptr);
+        set_env("RL_ACH_TEST", list_str.c_str());
+        set_env("RL_ACH_TEST_LOG", log_str.c_str());
+
+        RlSessionClient client;
+        client.set_info("ie-recomp--ie3ogre", "0.1.0");
+        CHECK(!client.init("3ds"));
+        CHECK(client.active());
+        CHECK(client.test_mode());
+        CHECK(!client.connected());
+
+        client.send_save_loaded();
+        client.send_event("first_launch", true);
+        client.send_event("story_finished", false);
+        client.send_event("unknown_event_id", false);
+        client.send_casual("save_state");
+        client.send_casual("save_state"); // deduplicated
+        client.send_casual("debug");
+        client.send_presence("Chapter 2 · Inazuma Town");
+        client.send_presence("Chapter 2 · Inazuma Town"); // deduplicated
+        std::string long_utf8(254, 'a');
+        long_utf8 += "\xC3\xA9"; // 2-byte 'é' spanning byte 255 boundary
+        client.send_presence(long_utf8);
+        client.shutdown(0);
+        CHECK(!client.test_mode());
+        CHECK(!client.active());
+
+        const std::string log = read_text(log_path);
+        CHECK(log.find("Test Mode: no launcher") != std::string::npos);
+        CHECK(log.find("console \"3ds\"") != std::string::npos);
+        CHECK(log.find("List: 20 achievements, memory rules running: 0, leaderboards: 0") != std::string::npos);
+        CHECK(log.find("Save loaded: unlocks in the next few seconds count as Casual") != std::string::npos);
+        CHECK(log.find("Unlocked #1 \"First Kickoff\" from event \"first_launch\" (already had it: kept, never Ranked)") !=
+              std::string::npos);
+        CHECK(log.find("Unlocked #15 \"Story Complete\" from event \"story_finished\"\n") != std::string::npos);
+        CHECK(log.find("PROBLEM: event \"unknown_event_id\" isn't on your list") != std::string::npos);
+        const size_t first_casual = log.find("From now on unlocks count as Casual (save_state)");
+        CHECK(first_casual != std::string::npos);
+        CHECK(log.find("From now on unlocks count as Casual (save_state)", first_casual + 1) == std::string::npos);
+        CHECK(log.find("From now on unlocks count as Casual (debug)") != std::string::npos);
+        const size_t first_presence = log.find("Now playing: Chapter 2 · Inazuma Town");
+        CHECK(first_presence != std::string::npos);
+        CHECK(log.find("Now playing: Chapter 2 · Inazuma Town", first_presence + 1) == std::string::npos);
+        CHECK(log.find("Now playing: " + std::string(254, 'a') + "\n") != std::string::npos);
+        CHECK(log.find("Test Mode: game closed") != std::string::npos);
+    }
+
+    // 2. End-to-end through AchievementsManager with RL_ACH_TEST active (prior unlock + live unlock).
+    {
+        const fs::path log_path = tmp / "rl_test_mgr.log";
+        const fs::path state_path = tmp / "mgr_state.json";
+        const std::string list_str = list_path.string();
+        const std::string log_str = log_path.string();
+        set_env("RL_SESSION", nullptr);
+        set_env("RL_ACH_TEST", list_str.c_str());
+        set_env("RL_ACH_TEST_LOG", log_str.c_str());
+
+        AchievementsManager mgr;
+        CHECK(mgr.load_definitions(catalogue));
+        mgr.load_state(state_path);
+        CHECK(mgr.unlock("first_launch")); // pre-existing before init_rl_session
+        mgr.set_rl_info("ie-recomp--ie3ogre", "0.1.0");
+        CHECK(!mgr.init_rl_session());
+        CHECK(mgr.rl_test_mode());
+        mgr.notify_rl_save_loaded();
+        CHECK(mgr.unlock("first_save"));
+        mgr.notify_rl_casual("save_state");
+        mgr.set_rl_presence("Title screen");
+        mgr.shutdown();
+
+        const std::string log = read_text(log_path);
+        CHECK(log.find("Unlocked #1 \"First Kickoff\" from event \"first_launch\" (already had it: kept, never Ranked)") !=
+              std::string::npos);
+        CHECK(log.find("Unlocked #3 \"First Save\" from event \"first_save\"\n") != std::string::npos);
+        CHECK(log.find("Save loaded: unlocks in the next few seconds count as Casual") != std::string::npos);
+        CHECK(log.find("From now on unlocks count as Casual (save_state)") != std::string::npos);
+        CHECK(log.find("Now playing: Title screen") != std::string::npos);
+        CHECK(log.find("PROBLEM:") == std::string::npos);
+    }
+
+    // 3. RL_ACH_TEST=1 logs raw events with no PROBLEM; bad list path flags PROBLEM; RL_ACH_TEST=0 stays idle.
+    {
+        const fs::path log_path = tmp / "rl_test_raw.log";
+        const std::string log_str = log_path.string();
+        set_env("RL_SESSION", nullptr);
+        set_env("RL_ACH_TEST", "1");
+        set_env("RL_ACH_TEST_LOG", log_str.c_str());
+        RlSessionClient client;
+        CHECK(!client.init("3ds"));
+        CHECK(client.test_mode());
+        client.send_event("first_save", false);
+        client.shutdown(0);
+        const std::string log = read_text(log_path);
+        CHECK(log.find("Event \"first_save\"") != std::string::npos);
+        CHECK(log.find("PROBLEM:") == std::string::npos);
+    }
+    {
+        const fs::path log_path = tmp / "rl_test_bad.log";
+        const std::string bad_list = (tmp / "does_not_exist.json").string();
+        const std::string log_str = log_path.string();
+        set_env("RL_SESSION", nullptr);
+        set_env("RL_ACH_TEST", bad_list.c_str());
+        set_env("RL_ACH_TEST_LOG", log_str.c_str());
+        RlSessionClient client;
+        CHECK(!client.init("3ds"));
+        CHECK(client.test_mode());
+        client.shutdown(0);
+        const std::string log = read_text(log_path);
+        CHECK(log.find("PROBLEM: could not read the list") != std::string::npos);
+    }
+    {
+        set_env("RL_SESSION", nullptr);
+        set_env("RL_ACH_TEST", "0");
+        set_env("RL_ACH_TEST_LOG", nullptr);
+        RlSessionClient client;
+        CHECK(!client.init("3ds"));
+        CHECK(!client.test_mode());
+        CHECK(!client.active());
+        client.shutdown(0);
+    }
+
+    set_env("RL_ACH_TEST", nullptr);
+    set_env("RL_ACH_TEST_LOG", nullptr);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 } // namespace
 
 int main() {
@@ -749,6 +934,8 @@ int main() {
     test_live_ram_gating_and_chapter_progression();
     test_absent_and_malformed_files_are_safe();
     test_rl_session_serialization_and_noop();
+    test_recomp_tile_slug();
+    test_rl_ach_test_mode();
     std::printf("test_achievements: all checks passed\n");
     return 0;
 }

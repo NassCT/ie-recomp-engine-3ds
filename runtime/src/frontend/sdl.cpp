@@ -1435,8 +1435,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const bool loaded = !def_path.empty() && ach.load_definitions(def_path);
         const std::filesystem::path state_path = platform::game_dir(program_id) / "achievements.json";
         ach.load_state(state_path);
-        const char *stem = ie_stem(program_id);
-        const std::string rl_game = stem ? (std::string("ie-recomp--") + stem) : std::string("ie-recomp--ie3");
+        const char *tile = ie_recomp_tile_slug(program_id);
+        if (!tile) tile = ie_stem(program_id);
+        const std::string rl_game = tile ? (std::string("ie-recomp--") + tile) : std::string("ie-recomp--ie3");
         const std::string rl_ver = (known && known->version && *known->version) ? known->version : "ie3_eur";
         ach.set_rl_info(rl_game, rl_ver);
         ach.init_rl_session();
