@@ -5,6 +5,8 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 
+#include "ie3_save.h"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -19,6 +21,7 @@ namespace frontend::achievements {
 
 struct AchievementDef {
     std::string id;
+    std::string type; // e.g. "win" for story_finished
     std::string name_en, name_fr, name_it, name_ja, name_es, name_de;
     std::string desc_en, desc_fr, desc_it, desc_ja, desc_es, desc_de;
     int points = 0;
@@ -165,6 +168,9 @@ public:
     // Feeds PICA bottom-screen 3D status for a rendered scene; confirms Story mode and unlocks
     // `kickoff_story` only once genuine bottom-screen 3D gameplay runs under ina_main* (1.7.c-29).
     bool on_scene_3d_state(bool bottom_has_3d, uint64_t scene_serial);
+    // Feeds live ina_main3ogre guest RAM state (~10 Hz): strictly gated against Title/Logo/transitions,
+    // unlocking story, match, chapter, and completion achievements when settled in Adventure or Credits.
+    void on_ie3_memory_state(const ie3_save::Ie3MemoryState &st);
     bool story_gameplay_active() const;
     void on_save_written(const std::filesystem::path &path, uint64_t bytes_written);
 
@@ -193,6 +199,7 @@ public:
     void shutdown();
 
 private:
+    void unlock_story_progress(uint8_t chapter, uint32_t battles_4v4_won, uint16_t matches_11v11_won);
     bool save_state_locked() const;
     const AchievementStatus *find_status_locked(const std::string &id) const;
 

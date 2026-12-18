@@ -66,6 +66,259 @@
       }
     },
     {
+      "id": "first_4v4_win",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "First 4v4 Victory",
+        "fr": "Premier défi remporté",
+        "it": "Prima sfida vinta",
+        "ja": "はじめての4対4バトル",
+        "es": "Primer duelo 4v4",
+        "de": "Erster 4v4-Sieg"
+      },
+      "description": {
+        "en": "Win your first 4v4 battle.",
+        "fr": "Remporte ton premier défi 4v4.",
+        "it": "Vinci la tua prima sfida 4v4.",
+        "ja": "4対4バトルをはじめてクリアする。",
+        "es": "Gana tu primer duelo 4v4.",
+        "de": "Gewinne dein erstes 4v4-Duell."
+      }
+    },
+    {
+      "id": "first_11v11_win",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "First Match Victory",
+        "fr": "Première victoire en match",
+        "it": "Prima partita vinta",
+        "ja": "はじめての試合",
+        "es": "Primera victoria en partido",
+        "de": "Erster Spielsieg"
+      },
+      "description": {
+        "en": "Win your first 11v11 match.",
+        "fr": "Remporte ton premier match à 11 contre 11.",
+        "it": "Vinci la tua prima partita 11 contro 11.",
+        "ja": "11対11の試合をはじめてクリアする。",
+        "es": "Gana tu primer partido 11 contra 11.",
+        "de": "Gewinne dein erstes 11-gegen-11-Spiel."
+      }
+    },
+    {
+      "id": "chapter_02",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Chapter 2",
+        "fr": "Chapitre 2",
+        "it": "Capitolo 2",
+        "ja": "第2章",
+        "es": "Capítulo 2",
+        "de": "Kapitel 2"
+      },
+      "description": {
+        "en": "Reach Chapter 2 of the story.",
+        "fr": "Atteins le chapitre 2 de l'histoire.",
+        "it": "Raggiungi il capitolo 2 della storia.",
+        "ja": "ストーリーの第2章に到達する。",
+        "es": "Llega al capítulo 2 de la historia.",
+        "de": "Erreiche Kapitel 2 der Story."
+      }
+    },
+    {
+      "id": "chapter_03",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Chapter 3",
+        "fr": "Chapitre 3",
+        "it": "Capitolo 3",
+        "ja": "第3章",
+        "es": "Capítulo 3",
+        "de": "Kapitel 3"
+      },
+      "description": {
+        "en": "Reach Chapter 3 of the story.",
+        "fr": "Atteins le chapitre 3 de l'histoire.",
+        "it": "Raggiungi il capitolo 3 della storia.",
+        "ja": "ストーリーの第3章に到達する。",
+        "es": "Llega al capítulo 3 de la historia.",
+        "de": "Erreiche Kapitel 3 der Story."
+      }
+    },
+    {
+      "id": "chapter_04",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Chapter 4",
+        "fr": "Chapitre 4",
+        "it": "Capitolo 4",
+        "ja": "第4章",
+        "es": "Capítulo 4",
+        "de": "Kapitel 4"
+      },
+      "description": {
+        "en": "Reach Chapter 4 of the story.",
+        "fr": "Atteins le chapitre 4 de l'histoire.",
+        "it": "Raggiungi il capitolo 4 della storia.",
+        "ja": "ストーリーの第4章に到達する。",
+        "es": "Llega al capítulo 4 de la historia.",
+        "de": "Erreiche Kapitel 4 der Story."
+      }
+    },
+    {
+      "id": "chapter_05",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Chapter 5",
+        "fr": "Chapitre 5",
+        "it": "Capitolo 5",
+        "ja": "第5章",
+        "es": "Capítulo 5",
+        "de": "Kapitel 5"
+      },
+      "description": {
+        "en": "Reach Chapter 5 of the story.",
+        "fr": "Atteins le chapitre 5 de l'histoire.",
+        "it": "Raggiungi il capitolo 5 della storia.",
+        "ja": "ストーリーの第5章に到達する。",
+        "es": "Llega al capítulo 5 de la historia.",
+        "de": "Erreiche Kapitel 5 der Story."
+      }
+    },
+    {
+      "id": "chapter_06",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Chapter 6",
+        "fr": "Chapitre 6",
+        "it": "Capitolo 6",
+        "ja": "第6章",
+        "es": "Capítulo 6",
+        "de": "Kapitel 6"
+      },
+      "description": {
+        "en": "Reach Chapter 6 of the story.",
+        "fr": "Atteins le chapitre 6 de l'histoire.",
+        "it": "Raggiungi il capitolo 6 della storia.",
+        "ja": "ストーリーの第6章に到達する。",
+        "es": "Llega al capítulo 6 de la historia.",
+        "de": "Erreiche Kapitel 6 der Story."
+      }
+    },
+    {
+      "id": "chapter_07",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Chapter 7",
+        "fr": "Chapitre 7",
+        "it": "Capitolo 7",
+        "ja": "第7章",
+        "es": "Capítulo 7",
+        "de": "Kapitel 7"
+      },
+      "description": {
+        "en": "Reach Chapter 7 of the story.",
+        "fr": "Atteins le chapitre 7 de l'histoire.",
+        "it": "Raggiungi il capitolo 7 della storia.",
+        "ja": "ストーリーの第7章に到達する。",
+        "es": "Llega al capítulo 7 de la historia.",
+        "de": "Erreiche Kapitel 7 der Story."
+      }
+    },
+    {
+      "id": "chapter_08",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Chapter 8",
+        "fr": "Chapitre 8",
+        "it": "Capitolo 8",
+        "ja": "第8章",
+        "es": "Capítulo 8",
+        "de": "Kapitel 8"
+      },
+      "description": {
+        "en": "Reach Chapter 8 of the story.",
+        "fr": "Atteins le chapitre 8 de l'histoire.",
+        "it": "Raggiungi il capitolo 8 della storia.",
+        "ja": "ストーリーの第8章に到達する。",
+        "es": "Llega al capítulo 8 de la historia.",
+        "de": "Erreiche Kapitel 8 der Story."
+      }
+    },
+    {
+      "id": "chapter_09",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Chapter 9",
+        "fr": "Chapitre 9",
+        "it": "Capitolo 9",
+        "ja": "第9章",
+        "es": "Capítulo 9",
+        "de": "Kapitel 9"
+      },
+      "description": {
+        "en": "Reach Chapter 9 of the story.",
+        "fr": "Atteins le chapitre 9 de l'histoire.",
+        "it": "Raggiungi il capitolo 9 della storia.",
+        "ja": "ストーリーの第9章に到達する。",
+        "es": "Llega al capítulo 9 de la historia.",
+        "de": "Erreiche Kapitel 9 der Story."
+      }
+    },
+    {
+      "id": "chapter_10",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Chapter 10",
+        "fr": "Chapitre 10",
+        "it": "Capitolo 10",
+        "ja": "第10章",
+        "es": "Capítulo 10",
+        "de": "Kapitel 10"
+      },
+      "description": {
+        "en": "Reach Chapter 10 of the story.",
+        "fr": "Atteins le chapitre 10 de l'histoire.",
+        "it": "Raggiungi il capitolo 10 della storia.",
+        "ja": "ストーリーの第10章に到達する。",
+        "es": "Llega al capítulo 10 de la historia.",
+        "de": "Erreiche Kapitel 10 der Story."
+      }
+    },
+    {
+      "id": "story_finished",
+      "type": "win",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Story Complete",
+        "fr": "Histoire terminée",
+        "it": "Storia completata",
+        "ja": "ストーリークリア",
+        "es": "Historia completada",
+        "de": "Story abgeschlossen"
+      },
+      "description": {
+        "en": "Complete the Inazuma Eleven 3 main story.",
+        "fr": "Termine l'histoire principale d'Inazuma Eleven 3.",
+        "it": "Completa la storia principale di Inazuma Eleven 3.",
+        "ja": "イナズマイレブン3のメインストーリーをクリアする。",
+        "es": "Completa la historia principal de Inazuma Eleven 3.",
+        "de": "Schließe die Hauptstory von Inazuma Eleven 3 ab."
+      }
+    },
+    {
       "id": "widescreen_match",
       "points": 15,
       "secret": false,

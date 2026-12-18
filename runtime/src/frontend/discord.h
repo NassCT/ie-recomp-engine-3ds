@@ -1,5 +1,7 @@
 #pragma once
 // Always-on Discord Rich Presence over the local Discord IPC pipe/socket (no external SDK).
+#include "ie3_save.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <sstream>
@@ -119,6 +121,20 @@ inline std::string build_activity_payload(const ActivityPayload &p) {
 
 // Translates the active IE3 CRO module state into the current UI language (or empty string).
 std::string place_for_cro_modules(const std::vector<std::string> &modules, bool gameplay_active = false);
+
+// Safely reads live ina_main3ogre guest RAM state when ina_main3ogre is loaded and its
+// .data/.bss pages (0x08B1E000..0x08B42000) are committed; returns valid=false otherwise.
+ie3_save::Ie3MemoryState read_live_ie3_memory_state(const std::vector<std::string> &loaded_modules);
+
+// Builds a rich localized place string from live IE3 RAM state (Chapter/Prologue/Post-game +
+// location, 4v4 Battle / Match + opponent + score, Title screen, Credits), falling back cleanly
+// to CRO-module heuristics when ina_main3ogre is absent or scene_id == 0.
+std::string place_for_ie3_state(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
+                                bool gameplay_active = false);
+
+// Builds the canonical English place string for RL_SESSION presence.
+std::string english_place_for_ie3_state(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
+                                        bool gameplay_active = false);
 
 // Builds a localized SET_ACTIVITY JSON payload using ui::L("Paused") / ui::L("Playing").
 std::string build_localized_activity(const std::string &title, const std::string &subtitle, const std::string &place,

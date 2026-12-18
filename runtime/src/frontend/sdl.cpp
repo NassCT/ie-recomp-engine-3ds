@@ -1353,8 +1353,37 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     if (headless.load(std::memory_order_acquire)) {
         if (screen == 0) headless_bench.on_top_frame();
         if (screen == 1) {
-            const pica::SceneInfo si = pica::scene_info();
-            achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
+            static uint64_t hl_last_cro_gen = UINT64_MAX;
+            static uint64_t hl_last_poll_frame = UINT64_MAX;
+            static std::vector<std::string> hl_mods;
+            static ie3_save::Ie3MemoryState hl_mem{};
+            static std::string hl_last_place;
+            const uint64_t gen = cro::module_generation();
+            const bool cro_changed = (gen != hl_last_cro_gen);
+            if (cro_changed) {
+                hl_last_cro_gen = gen;
+                hl_mods = cro::loaded_modules();
+                achievements::manager().on_cro_modules_changed(hl_mods);
+            }
+            const uint64_t fnum = top_frames.load(std::memory_order_relaxed);
+            const bool has_ie3 = ie3_save::is_ina_main3ogre_loaded(hl_mods);
+            if (!has_ie3) {
+                hl_mem = {};
+            } else if (cro_changed || hl_last_poll_frame == UINT64_MAX || fnum - hl_last_poll_frame >= 6) {
+                hl_last_poll_frame = fnum;
+                hl_mem = discord::read_live_ie3_memory_state(hl_mods);
+                if (hl_mem.valid) achievements::manager().on_ie3_memory_state(hl_mem);
+            }
+            bool story_active = achievements::manager().story_gameplay_active();
+            if (!hl_mem.valid || hl_mem.scene_id == 0) {
+                const pica::SceneInfo si = pica::scene_info();
+                story_active = achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
+            }
+            const std::string place = discord::place_for_ie3_state(hl_mem, hl_mods, story_active);
+            if (!place.empty() && place != hl_last_place) {
+                hl_last_place = place;
+                LOG("discord: place = %s", place.c_str());
+            }
             if (control) control.tick(top_frames, save_screens, frame_hash);
         }
     }
@@ -1421,7 +1450,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto shutdown_achievements_runtime = [] {
         cro::set_module_loaded_callback(nullptr);
         hle::fs::set_save_write_callback(nullptr);
-        achievements::manager().shutdown();
+        auto &ach = achievements::manager();
+        if (ach.total_count() > 0) {
+            LOG("achievements: %d/%d unlocked (%d/%d pts)", ach.unlocked_count(), ach.total_count(),
+                ach.unlocked_points(), ach.total_points());
+        }
+        ach.shutdown();
     };
     auto load_headless_ie_config = [&](const char *dump_path) {
         if (!dump_path) return;
@@ -2119,29 +2153,56 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t last_cro_gen = UINT64_MAX;
     bool last_story_active = false;
     std::string last_discord_place;
+    std::string last_rl_presence;
+    uint64_t last_ie3_poll_ms = 0;
+    bool has_polled_ie3 = false;
+    std::vector<std::string> cached_mods;
+    ie3_save::Ie3MemoryState last_ie3_mem{};
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
         const bool cro_changed = (gen != last_cro_gen);
-        std::vector<std::string> mods;
         if (cro_changed) {
             last_cro_gen = gen;
-            mods = cro::loaded_modules();
-            achievements::manager().on_cro_modules_changed(mods);
-        } else if (!force && last_story_active) {
-            return;
+            cached_mods = cro::loaded_modules();
+            achievements::manager().on_cro_modules_changed(cached_mods);
+            has_polled_ie3 = false;
         }
-        const pica::SceneInfo si = pica::scene_info();
-        const bool story_active = achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
-        if (!force && !cro_changed && story_active == last_story_active) return;
+        const bool has_ie3_main = ie3_save::is_ina_main3ogre_loaded(cached_mods);
+        const uint64_t now_ms = SDL_GetTicks();
+        const bool poll_due = has_ie3_main && (force || cro_changed || !has_polled_ie3 || (now_ms - last_ie3_poll_ms) >= 100);
+        if (!has_ie3_main) {
+            last_ie3_mem = {};
+        } else if (poll_due) {
+            last_ie3_poll_ms = now_ms;
+            has_polled_ie3 = true;
+            last_ie3_mem = discord::read_live_ie3_memory_state(cached_mods);
+            if (last_ie3_mem.valid) {
+                achievements::manager().on_ie3_memory_state(last_ie3_mem);
+            }
+        }
+        if (!force && !cro_changed && !poll_due) {
+            if (has_ie3_main && last_ie3_mem.valid && last_ie3_mem.scene_id != 0) return;
+            if (last_story_active) return;
+        }
+        bool story_active = achievements::manager().story_gameplay_active();
+        if (!last_ie3_mem.valid || last_ie3_mem.scene_id == 0) {
+            const pica::SceneInfo si = pica::scene_info();
+            story_active = achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
+        }
+        if (!force && !cro_changed && !poll_due && story_active == last_story_active) return;
         last_story_active = story_active;
-        if (!cro_changed) mods = cro::loaded_modules();
-        const std::string place = discord::place_for_cro_modules(mods, story_active);
+        const std::string place = discord::place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
-            if (const char *en_place = discord::place_key_for_cro_modules(mods, story_active)) {
-                achievements::manager().set_rl_presence(en_place);
+            if (!place.empty()) {
+                LOG("discord: place = %s", place.c_str());
             }
+        }
+        const std::string en_place = discord::english_place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        if (!en_place.empty() && (force || en_place != last_rl_presence)) {
+            last_rl_presence = en_place;
+            achievements::manager().set_rl_presence(en_place);
         }
     };
 
@@ -3104,6 +3165,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!ach_banner_active) {
                 achievements::PopupEvent next_ev;
                 if (achievements::manager().pop_popup(next_ev, s.ui_language)) {
+                    LOG("achievements: unlocked %s (%d/%d)", next_ev.id.c_str(),
+                        achievements::manager().unlocked_count(), achievements::manager().total_count());
                     if (s.achievement_popups && !achievements::manager().rl_quiet_toasts()) {
                         ach_banner = std::move(next_ev);
                         ach_banner_start_ms = now_ms;

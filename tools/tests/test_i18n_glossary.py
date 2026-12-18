@@ -273,6 +273,43 @@ class I18nGlossaryTest(unittest.TestCase):
                     f"Glyphs for {lang_name} missing from {font_name}: {missing[:10]}",
                 )
 
+    def test_achievements_catalogue_six_languages_and_font_glyphs(self):
+        import json
+
+        ach_path = ROOT / "config" / "ie3_eur" / "achievements" / "achievements.json"
+        doc = json.loads(ach_path.read_text(encoding="utf-8"))
+        items = doc.get("achievements", [])
+        self.assertEqual(len(items), 20)
+        self.assertEqual(sum(item.get("points", 0) for item in items), 335)
+        win_items = [item for item in items if item.get("id") == "story_finished"]
+        self.assertEqual(len(win_items), 1)
+        self.assertEqual(win_items[0].get("type"), "win")
+
+        ja_cps = load_embedded_font_codepoints("kJapaneseFont")
+        latin_fonts = {
+            name: load_embedded_font_codepoints(name)
+            for name in ("kTextFont", "kBoldFont", "kTitleFont", "kLabelFont")
+        }
+        missing_ja: list[tuple[str, str, str]] = []
+        missing_latin: list[tuple[str, str, str, str, str]] = []
+        for item in items:
+            aid = item["id"]
+            for field in ("name", "description"):
+                loc = item[field]
+                for lang in ("en", "fr", "it", "ja", "es", "de"):
+                    self.assertTrue(loc.get(lang), f"Missing {lang} {field} for {aid}")
+                for ch in loc["ja"]:
+                    if ord(ch) >= 0x3000 and ord(ch) not in ja_cps:
+                        missing_ja.append((aid, field, ch))
+                for lang in ("en", "fr", "it", "es", "de"):
+                    for ch in loc[lang]:
+                        if ord(ch) >= 0x20:
+                            for fname, cps in latin_fonts.items():
+                                if ord(ch) not in cps:
+                                    missing_latin.append((aid, field, lang, fname, ch))
+        self.assertEqual(missing_ja, [], f"Achievements JA glyphs missing from kJapaneseFont: {missing_ja}")
+        self.assertEqual(missing_latin, [], f"Achievements Latin glyphs missing from embedded fonts: {missing_latin[:10]}")
+
 
 if __name__ == "__main__":
     unittest.main()
