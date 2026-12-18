@@ -1094,6 +1094,8 @@ void begin_draw() {
     cur.orig_height = cur.height, cur.pad_y = 0;
     cur.screen = current_target_geometry().screen;
     ShadowTarget shadow;
+    // wide_target() calls flush_draws() before any shadow clear, LRU eviction, or reallocation
+    // so queued Draw::st.{color,depth} pointers never dangle.
     cur.wide = cur.color && wide_target(color_addr, cur.depth ? depth_addr : 0, cur.width, cur.height, cur.color_format,
                                       cur.depth_format, &shadow);
     if (cur.wide) {

@@ -5,6 +5,7 @@
 #include "game_code.h"
 #include "hle/fs.h"
 #include "log.h"
+#include "mods.h"
 #include "platform.h"
 #include "settings.h"
 
@@ -114,6 +115,7 @@ void play_in(const char *name, const std::string &dump_path) {
     opts.shots_dir = platform::shots_dir_override();
     opts.config_path = platform::config_path();
     opts.module_dir = platform::module_dir();
+    opts.mods = mods::enabled_override();
     opts.update = id && update_override.first == *id ? update_override.second : "";
     std::vector<std::string> args = build_play_args(exe, dump_path, opts);
 #ifdef _WIN32

@@ -570,3 +570,42 @@ else()
     target_link_libraries(test_dsp_hle PRIVATE m)
 endif()
 add_test(NAME test_dsp_hle COMMAND test_dsp_hle)
+
+add_executable(test_gsp_irq
+    runtime/tests/test_gsp_irq.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/hle/gsp.cpp
+)
+target_include_directories(test_gsp_irq PRIVATE runtime/src runtime/include)
+target_link_libraries(test_gsp_irq PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_gsp_irq PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_gsp_irq PRIVATE /W4)
+else()
+    target_compile_options(test_gsp_irq PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gsp_irq COMMAND test_gsp_irq)
+
+add_executable(test_mods
+    runtime/tests/test_mods.cpp
+    runtime/src/mods.cpp
+    runtime/src/frontend/ie_config.cpp
+    runtime/src/dump.cpp
+    runtime/src/level5.cpp
+    runtime/src/platform.cpp
+    runtime/src/log.cpp
+)
+target_include_directories(test_mods PRIVATE runtime/src runtime/include)
+target_link_libraries(test_mods PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_mods PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_mods PRIVATE /W4)
+else()
+    target_compile_options(test_mods PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_mods COMMAND test_mods)
