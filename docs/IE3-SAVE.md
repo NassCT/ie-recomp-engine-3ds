@@ -1,6 +1,10 @@
 # Inazuma Eleven 3 (3DS, Europe) — Save Format & Live RAM Reference
 
-Technical specification of the Nintendo 3DS European *Inazuma Eleven 3* save image (`ina3{O,B,S}_save.dat`) and the fixed live-memory layout of `ina_main3ogre.cro`. Everything documented here is verified across all six European cartridges ([`EDITIONS-IE3.md`](EDITIONS-IE3.md)) and implemented with zero external dependencies in `runtime/src/frontend/ie3_save.h` and `runtime/src/frontend/ie3_save.cpp` (covered by `runtime/tests/test_ie3_save.cpp`).
+Complete technical specification of the Nintendo 3DS European *Inazuma Eleven 3* save image (`ina3{O,B,S}_save.dat`) and the fixed live-memory layout of `ina_main3ogre.cro`. Every offset and invariant below has been verified live on `CTR-P-AXGP` with a full in-game load and re-save round-trip (`0x11F1 == 0x00` clean) and shares the same schema across all six European cartridges ([`EDITIONS-IE3.md`](EDITIONS-IE3.md)).
+
+Reference implementations (zero external dependencies, MIT):
+- C++ runtime parser & RAM sampler: `runtime/src/frontend/ie3_save.h`, `runtime/src/frontend/ie3_save.cpp` (`runtime/tests/test_ie3_save.cpp`).
+- Python CLI & editing library: [`tools/ie3_save.py`](../tools/ie3_save.py) (`tools/tests/test_ie3_save.py`).
 
 No real save file, ROM data, or personal player data is included in this repository. All multi-byte integers are **little-endian**.
 
@@ -19,9 +23,21 @@ Each European cartridge writes a single 64 KiB save file inside `<data>/saves/<s
 
 All three filenames share the exact same 65,536-byte (`0x10000`) binary schema and `"INAZUMA_ELEVEN3\0"` magic.
 
+## Rule #1: Body Master vs Summary Mirror
+
+> **IMPORTANT — Read before writing any save editor**
+>
+> 1. **Summary (`0x0040–0x00C7`) is a display mirror, NOT live gameplay state.** The game reads Summary **only** to render the **Title → Continue** save card. Only a single `u32` at `0x00A8` (`summary_state_u32`) is copied into live gameplay RAM (`0x08B1E300`).
+> 2. **Body (`0x00C8–0x5A67`) is the authoritative master for all live gameplay.** Specifically, Body Block 1 (`0x00C8–0x11F3`, `0x112C` bytes) is copied verbatim into live RAM at `0x08B40B10` (fixed delta `+0x08B40A48`). Editing only Summary changes the Continue card but does nothing in-game; editing only Body changes gameplay while leaving the Continue card stale.
+> 3. **Mandatory editor checklist:**
+>    - Update **both** the Body master and its Summary mirror whenever editing a mirrored field (`prestige_points`, `player_name`, `team_name`, `play_frames`, `chapter`, `area_id`, `summary_aux_u32`, `party_face_uids`). Note that `friendship_points` (`0x04EC`) exists in **Body only**.
+>    - Recompute `summary.team_level` (`0x0055`) as `(sum + n // 2) // n` (integer mean, halves rounded up) over the levels of all non-zero player UIDs in `lineup_story` (`0x3C74`).
+>    - Keep the runtime anti-tamper buffer `0x11E0–0x11F3` clean (`0x11F1 == 0x00`); never write to it, and verify it stays zero after edits.
+>    - Recompute all **four IEEE CRC32 checksums** in the exact dependency order below.
+
 ## File layout & 4-CRC32 integrity
 
-Minimum and standard file size: **65,536 bytes (`0x10000`)**. On first boot, formatting the save archive initially creates a zero-filled 65,536-byte file (or a formatted empty header with `slot_active = 0`) until the player performs a real in-game save (`slot_active = 1`).
+Standard file size: **65,536 bytes (`0x10000`)**. On first boot, formatting the save archive initially creates a zero-filled 65,536-byte file (or a formatted empty header with `slot_active = 0`) until the player performs a real in-game save (`slot_active = 1`).
 
 | Region | Byte range | Size (bytes) | Protected by |
 |---|---|---:|---|
@@ -33,66 +49,170 @@ Minimum and standard file size: **65,536 bytes (`0x10000`)**. On first boot, for
 
 ### Checksum algorithm & recomputation order
 
-All four checksums use standard **IEEE 802.3 CRC32** (reflected polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, final XOR `0xFFFFFFFF` — identical to Python's `zlib.crc32`).
+All four checksums use standard **IEEE 802.3 CRC32** (reflected polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, final XOR `0xFFFFFFFF` — identical to Python's `zlib.crc32(buf) & 0xFFFFFFFF`).
 
-Because the Summary block (`0x0044–0x00C7`) contains both `body_crc` (`0x0044`) and `extra_crc` (`0x0094`), recomputation must follow this order:
+Because the Summary block (`0x0044–0x00C7`) embeds both `body_crc` (`0x0044`) and `extra_crc` (`0x0094`), recomputation **must** follow this exact order:
 
-1. If `has_extra != 0`, compute CRC32 over `0x5A68–0xFC6F` (`0xA208` B) and write it to `0x0094`.
+1. If `u8[0x0025]` (`has_extra`) `!= 0`, compute CRC32 over `0x5A68–0xFC6F` (`0xA208` B) and write it to `0x0094`.
 2. Compute CRC32 over `0x00C8–0x5A67` (`0x59A0` B) and write it to `0x0044`.
 3. Compute CRC32 over `0x0044–0x00C7` (`0x0084` B) and write it to `0x0040`.
 4. Compute CRC32 over `0x0004–0x003F` (`0x003C` B) and write it to `0x0000`.
 
-Validation semantics in `frontend::ie3_save::parse`:
-- Reject files smaller than `0x10000` (or larger than `4 MiB` in `parse_file`), mismatched magic, `schema_version != 0x24`, `record_offset != 0x40`, or failing `header_crc`.
-- `slot_active == 0`: valid formatted empty slot (`valid = true`, `is_empty() = true`; Summary/Body/Extra CRCs are not required).
-- `slot_active == 1`: active save; requires `header_crc_ok && summary_crc_ok && body_crc_ok && extra_crc_ok` (`is_active() = true`).
+Validation semantics (`frontend::ie3_save::parse` and `tools/ie3_save.py`):
+- Reject files smaller than `0x10000` (or `!= 0x10000` in the editor CLI), mismatched magic, `schema_version != 0x24`, `record_offset != 0x40`, or failing `header_crc`.
+- `slot_active == 0`: valid formatted empty slot (`valid = true`, `is_empty() = true`; Summary/Body/Extra CRCs are not required, and gameplay editing is refused).
+- `slot_active == 1`: active save; requires `header_crc_ok && summary_crc_ok && body_crc_ok && extra_crc_ok` (`is_active() = true`), plus `format_magic == 0x19150A04`, `summary_plus_body_size == 0x5A28`, `extra_size == 0xA208` (when `has_extra != 0`), and clean `u8[0x11F1] == 0x00` in `tools/ie3_save.py`.
 - Any other `slot_active` value (such as `2` = corrupt): rejected (`valid = false`).
 
-## Offset tables
+## Complete binary offset tables
 
-### Header (`0x0000–0x003F`)
+### Header (`0x0000–0x003F`, 64 B)
 
 | Offset | Size | Type | Field | Notes |
 |---|---:|---|---|---|
-| `0x0000` | 4 | `u32` | `header_crc` | IEEE CRC32 of `0x0004–0x003F` (60 B) |
+| `0x0000` | 4 | `u32` | `header_crc` | IEEE CRC32 of `0x0004–0x003F` (`0x003C` B) |
 | `0x0004` | 16 | `char[16]` | `magic` | Exact ASCII string `"INAZUMA_ELEVEN3\0"` |
 | `0x0014` | 4 | `u32` | `save_count` | Monotonic save write counter |
 | `0x0018` | 4 | `u32` | `schema_version` | Expected constant `0x24` |
 | `0x001C` | 4 | `u32` | `record_offset` | Expected constant `0x40` (Summary start offset) |
 | `0x0024` | 1 | `u8` | `slot_active` | `0` = empty, `1` = active, `2` = corrupt |
-| `0x0025` | 1 | `u8` | `has_extra` | Non-zero when the Extra region (`0x5A68–0xFC6F`) is populated and verified via `extra_crc` |
+| `0x0025` | 1 | `u8` | `has_extra` | Non-zero when the Extra region (`0x5A68–0xFC6F`) is active and verified via `extra_crc` |
 
-### Summary (`0x0040–0x00C7`)
+### Summary (`0x0040–0x00C7`, 136 B — Title → Continue card mirror)
+
+| Offset | Size | Type | Field | Body master | Notes |
+|---|---:|---|---|---|---|
+| `0x0040` | 4 | `u32` | `summary_crc` | — | IEEE CRC32 of `0x0044–0x00C7` (`0x0084` B) |
+| `0x0044` | 4 | `u32` | `body_crc` | — | IEEE CRC32 of `0x00C8–0x5A67` (`0x59A0` B) |
+| `0x0048` | 4 | `u32` | `format_magic` | — | Constant `0x19150A04` |
+| `0x004C` | 4 | `u32` | `summary_plus_body_size` | — | Constant `0x5A28` (`0x0088` Summary + `0x59A0` Body) |
+| `0x0050` | 4 | `u32` | `play_frames` | `0x04F0` | Total play time in frames (60 frames/s) |
+| `0x0054` | 1 | `u8` | `chapter` | `0x051E` | Current story chapter (`1`–`10`; `> 10` = Story Complete / Post-game) |
+| `0x0055` | 1 | `u8` | `team_level` | Computed | `(sum + n // 2) // n` over non-zero UIDs in `lineup_story` (`0x3C74`) |
+| `0x0056` | 1 | `u8` | `active_party_count` | Computed | Count of non-zero UIDs in `lineup_story` (`0x3C74`) |
+| `0x0057` | 1 | `u8` | `roster_count` | Computed | Total recruited players (non-zero `player_uid` in `0x11F8–0x3C27`) |
+| `0x0058` | 4 | `u32` | `prestige_points` | `0x04E8` | Prestige points, clamped `0..999,999` (`0x000F423F`) |
+| `0x005C` | 24 | `u8[24]` | `player_name` | `0x04C8` | Hybrid EU/Shift-JIS string (NUL-terminated, max 23 payload B + NUL) |
+| `0x0074` | 23 | `u8[23]` | `team_name` | `0x3C28` (32 B) | Hybrid EU/Shift-JIS string (NUL-terminated, max 22 payload B + NUL; `area_id` starts at `0x008B`) |
+| `0x008B` | 1 | `u8` | `area_id` | `0x0500` | Current overworld area ID |
+| `0x0090` | 4 | `u32` | `summary_aux_u32` | `0x04F8` | Mirrored auxiliary state word |
+| `0x0094` | 4 | `u32` | `extra_crc` | — | IEEE CRC32 of `0x5A68–0xFC6F` (`0xA208` B; checked when `has_extra != 0`) |
+| `0x0098` | 4 | `u32` | `extra_size` | — | Constant `0xA208` (`41,480` B) |
+| `0x00A0` | 8 | `u16[4]` | `party_face_uids` | `0x3CB4` | Up to 4 player UIDs shown as portrait icons on the Continue card |
+| `0x00A8` | 4 | `u32` | `summary_state_u32` | — | **Only** Summary field copied into live gameplay RAM (`0x08B1E300`) |
+
+### Body Block 1: Inventory, Currencies, Counters & Anti-Tamper (`0x00C8–0x11F7`)
+
+The `0x112C`-byte slice `0x00C8–0x11F3` maps directly into `ina_main3ogre.cro` live RAM at `0x08B40B10` (fixed address delta **`+0x08B40A48`**).
+
+| Offset | Live RAM VA | Size | Type | Field | Notes |
+|---|---|---:|---|---|---|
+| `0x00C8` | `0x08B40B10` | 1,024 | `u8[1024]` | `inventory` | Item quantity `0..99` indexed by `item_id` (`0..1023`) |
+| `0x04C8` | `0x08B40F10` | 24 | `u8[24]` | `player_name` | Hybrid EU/Shift-JIS string (mirrored to Summary `0x005C`) |
+| `0x04E8` | `0x08B40F30` | 4 | `u32` | `prestige_points` | Prestige points, clamped `0..999,999` (mirrored to Summary `0x0058`) |
+| `0x04EC` | `0x08B40F34` | 4 | `u32` | `friendship_points` | Friendship points, clamped `0..999,999` (**Body-only**, not in Summary) |
+| `0x04F0` | `0x08B40F38` | 4 | `u32` | `play_frames` | Total play time in frames at 60 fps (mirrored to Summary `0x0050`) |
+| `0x04F8` | `0x08B40F40` | 4 | `u32` | `summary_aux_u32` | Auxiliary state word (mirrored to Summary `0x0090`) |
+| `0x0500` | `0x08B40F48` | 1 | `u8` | `area_id` | Current overworld area ID (mirrored to Summary `0x008B`) |
+| `0x051E` | `0x08B40F66` | 1 | `u8` | `chapter` | Current chapter (`1`–`10`; `> 10` = Post-game; mirrored to Summary `0x0054`) |
+| `0x0564` | `0x08B40FAC` | 4 | `u32` | `battles_4v4_played` | Cumulative 4v4 battles played |
+| `0x0568` | `0x08B40FB0` | 4 | `u32` | `battles_4v4_won` | Cumulative 4v4 battles won |
+| `0x057A` | `0x08B40FC2` | 1 | `u8` | `overworld_party_count` | Number of players visible in the overworld party (`1..4`) |
+| `0x0608` | `0x08B41050` | 2 | `u16` | `matches_11v11_won` | Cumulative 11v11 matches won |
+| `0x0BA6` | `0x08B415EE` | 1 | `u8` | `sound_mode` | Audio output mode: `0` = Speakers, `1` = Headphones |
+| `0x11E0` | `0x08B41C28` | 20 | `u8[20]` | `anti_tamper_buf` | Runtime anti-tamper buffer (`0x11E0–0x11F3`); **`0x11F1 == 0x00`** indicates a clean save |
+
+### Body Block 2: 100 Recruited Player Slots (`0x11F8–0x3C27`)
+
+Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 10,800` B / `0x2A30` B). Slot `k` (`0..99`) starts at `0x11F8 + k * 0x6C`. A slot is **empty if and only if `u16[+0x04] == 0`**.
+
+> **WARNING — Non-intuitive trained stat byte ordering (`+0x4F..+0x55`)**
+>
+> The seven trained stat bonus bytes do **NOT** follow the common on-screen pairing order! Live-verified byte layout:
+> - `+0x4F`: `trained_kick`
+> - `+0x50`: `trained_body`
+> - **`+0x51`: `trained_guard`** *(Guard — **NOT** Control!)*
+> - **`+0x52`: `trained_control`** *(Control — **NOT** Guard!)*
+> - `+0x53`: `trained_speed`
+> - **`+0x54`: `trained_guts`** *(Guts — **NOT** Stamina!)*
+> - **`+0x55`: `trained_stamina`** *(Stamina — **NOT** Guts!)*
+>
+> Swapping `+0x51`/`+0x52` or `+0x54`/`+0x55` silently edits the wrong stat in-game.
 
 | Offset | Size | Type | Field | Notes |
 |---|---:|---|---|---|
-| `0x0040` | 4 | `u32` | `summary_crc` | IEEE CRC32 of `0x0044–0x00C7` (132 B) |
-| `0x0044` | 4 | `u32` | `body_crc` | IEEE CRC32 of `0x00C8–0x5A67` (22,944 B) |
-| `0x0050` | 4 | `u32` | `play_frames` | Total play time in frames (60 frames/s) |
-| `0x0054` | 1 | `u8` | `chapter` | Current story chapter (`1`–`10`; `> 10` = Story Complete / Post-game) |
-| `0x0055` | 1 | `u8` | `team_level` | Team level shown on the load screen |
-| `0x0056` | 1 | `u8` | `active_party_count` | Number of players in the active squad |
-| `0x0057` | 1 | `u8` | `roster_count` | Total recruited players |
-| `0x0058` | 4 | `u32` | `prestige_points` | Prestige points |
-| `0x005C` | 24 | `u8[24]` | `player_name` | Hybrid EU/Shift-JIS string (NUL-terminated, max 24 B) |
-| `0x0074` | 23 | `u8[23]` | `team_name` | Hybrid EU/Shift-JIS string (NUL-terminated, max 23 B) |
-| `0x0094` | 4 | `u32` | `extra_crc` | IEEE CRC32 of `0x5A68–0xFC6F` (41,480 B; checked when `has_extra != 0`) |
+| `+0x00` | 4 | `u32` | `xp` | Cumulative experience points |
+| `+0x04` | 2 | `u16` | `player_uid` | Unique player ID (`0` = empty slot) |
+| `+0x06` | 2 | `u16` | `goals_scored` | Total goals scored by this player |
+| `+0x0A` | 2 | `u16` | `games_played` | Total matches/battles played |
+| `+0x0E` | 2 | `u16` | `wear_kit_id` | Equipped kit / wear item ID |
+| `+0x10` | 2 | `u16` | `equip_boots` | Equipped boots item ID |
+| `+0x12` | 2 | `u16` | `equip_accessory_1` | Equipped accessory / bracelet slot 1 item ID |
+| `+0x14` | 2 | `u16` | `equip_accessory_2` | Equipped accessory / pendant slot 2 item ID |
+| `+0x16` | 2 | `u16` | `equip_slot_3` | **Always cleared on load** — GK gloves are stored in the Team Header (`0x3C5C` / `0x3C72`), not per-player |
+| `+0x18` | 2 | `u16` | `trained_fp_bonus` | Bonus max FP from training |
+| `+0x1A` | 2 | `u16` | `trained_tp_bonus` | Bonus max TP from training |
+| `+0x1C` | 24 | `u16[6][2]` | `coop_move_partners` | 2 partner player UIDs for each of the 6 special move slots (`6 × 2 × u16`) |
+| `+0x34` | 2 | `u16` | `current_fp` | Current Fitness Points (FP) |
+| `+0x36` | 2 | `u16` | `current_tp` | Current Technical Points (TP) |
+| `+0x38` | 12 | `u16[6]` | `special_moves` | 6 Hissatsu / special move IDs (`0` = empty) |
+| `+0x44` | 6 | `u8[6]` | `move_evolution_uses` | Usage / evolution counter for each of the 6 special moves |
+| `+0x4A` | 1 | `u8` | `level` | Current player level (`1..99`); changing this requires recomputing `summary.team_level` (`0x0055`) |
+| `+0x4B` | 1 | `u8` | `join_level` | Level when the player originally joined the roster |
+| `+0x4F` | 1 | `u8` | `trained_kick` | Trained Kick bonus |
+| `+0x50` | 1 | `u8` | `trained_body` | Trained Body bonus |
+| `+0x51` | 1 | `u8` | `trained_guard` | **Trained Guard bonus (NOT Control!)** |
+| `+0x52` | 1 | `u8` | `trained_control` | **Trained Control bonus (NOT Guard!)** |
+| `+0x53` | 1 | `u8` | `trained_speed` | Trained Speed bonus |
+| `+0x54` | 1 | `u8` | `trained_guts` | **Trained Guts bonus (NOT Stamina!)** |
+| `+0x55` | 1 | `u8` | `trained_stamina` | **Trained Stamina bonus (NOT Guts!)** |
+| `+0x56` | 1 | `u8` | `state_byte_56` | Internal player state byte |
+| `+0x57` | 1 | `u8` | `shirt_number` | Squad shirt number |
+| `+0x58` | 1 | `u8` | `roster_order` | Display / sort order in roster |
+| `+0x5A` | 2 | `u16` | `player_flags` | Player status / recruitment bitflags |
+| `+0x5D` | 1 | `u8` | `training_count` | Cumulative special training counter |
+| `+0x5F` | 1 | `u8` | `stat_init_flag` | Non-zero once base stats have been initialized |
+| `+0x60` | 4 | `u8[4]` | `unitstat_aux` | Auxiliary per-unit stat bytes |
 
-### Body (`0x00C8–0x5A67`)
+### Body Block 3: Team Header & 5 Lineups (`0x3C28–0x3D23`, 252 B)
 
 | Offset | Size | Type | Field | Notes |
 |---|---:|---|---|---|
-| `0x0568` | 4 | `u32` | `battles_4v4_won` | Cumulative 4v4 battles won |
-| `0x0608` | 2 | `u16` | `matches_11v11_won` | Cumulative 11v11 matches won |
-| `0x4D8C` | 64 | `u8[64]` | `location_name` | Current map/area name (hybrid EU/Shift-JIS, max 64 B) |
-| `0x54B4` | 4 | `i32` | `story_step` | Story progression ID (`< 10100` = Prologue; `>= 10000` = active story) |
+| `0x3C28` | 32 | `u8[32]` | `team_name` | Hybrid EU/Shift-JIS string (mirrored to Summary `0x0074`, 23 B) |
+| `0x3C48` | 2 | `u16` | `team_id` | Team identifier |
+| `0x3C4A` | 2 | `u16` | `formation_id` | Active formation ID |
+| `0x3C4E` | 2 | `u16` | `kit_wearset_id` | Team kit / wearset ID |
+| `0x3C56` | 2 | `u16` | `captain_uid` | Team captain player UID |
+| `0x3C58` | 2 | `u16` | `default_field_boots` | Default boots ID for outfield players |
+| `0x3C5A` | 2 | `u16` | `default_gk_boots` | Default boots ID for goalkeeper |
+| `0x3C5C` | 2 | `u16` | `team_gloves_id` | Team goalkeeper gloves item ID |
+| `0x3C70` | 2 | `u16` | `team_emblem_or_coach` | Team emblem / coach ID |
+| `0x3C72` | 2 | `u16` | `active_gloves_id` | Active goalkeeper gloves item ID |
+| `0x3C74` | 32 | `u16[16]` | `lineup_story` | Active 16-slot story squad UIDs (`0` = empty); drives `summary.team_level` (`0x0055`) and `active_party_count` (`0x0056`) |
+| `0x3C94` | 32 | `u16[16]` | `lineup_battle` | 16-slot 4v4 / battle squad UIDs |
+| `0x3CB4` | 16 | `u16[4]` + `u16` + `u8[4]` (+ 2 B) | `overworld_party_4` | `0x3CB4`: 4 overworld party UIDs (mirrored to Summary `0x00A0` `party_face_uids`); `0x3CBC`: auxiliary `u16`; `0x3CBE`: `u8[4]` display order |
+| `0x3CC4` | 32 | `u16[16]` | `lineup_connect_1` | Wireless / Connect squad 1 UIDs |
+| `0x3CE4` | 32 | `u16[16]` | `lineup_connect_2` | Wireless / Connect squad 2 UIDs |
+| `0x3D04` | 32 | `u16[16]` | `lineup_connect_3` | Wireless / Connect squad 3 UIDs |
+
+### Remaining Body & Extra Blocks (`0x3D24–0xFFFF`)
+
+| Range | Size (bytes) | Block | Notable offsets |
+|---|---:|---|---|
+| `0x3D24–0x4343` | `1,568` (`0x0620`) | Map characters | Overworld NPC / map character state |
+| `0x4344–0x4943` | `1,536` (`0x0600`) | Overworld actors | Active scene actor records |
+| `0x4944–0x521F` | `2,268` (`0x08DC`) | Location, objective & map | `0x4D4C` `map_label` (e.g. `mr02b05_mn`), `0x4D8C` `location_name` (NUL-terminated hybrid EU/Shift-JIS, read window 64 B), `0x4DCE` `objective` (64 B, hybrid EU/Shift-JIS), `0x4E8C` `map_id` (e.g. `mr02b05`) |
+| `0x5220–0x5A2B` | `2,060` (`0x080C`) | Story & quest flags | `0x54B4` `i32` `story_step` (`< 10100` = Prologue; `>= 10000` = active story) |
+| `0x5A2C–0x5A67` | `60` (`0x003C`) | Auxiliary state | End of Body CRC range (`body_crc` ends at `0x5A67`) |
+| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
+| `0xFC70–0xFFFF` | `912` (`0x0390`) | Trailing padding | Outside all 4 CRCs |
 
 ## Hybrid EU / Shift-JIS text encoding
 
-String fields (`player_name`, `team_name`, `location_name`, and `opponent_team_name` in RAM) are NUL-terminated fixed-width byte buffers decoded into UTF-8 and trimmed of leading/trailing ASCII whitespace by `frontend::ie3_save::decode_ie3_text`:
+String fields (`player_name`, `team_name`, `location_name`, `objective`, and `opponent_team_name` in RAM) are NUL-terminated fixed-width byte buffers decoded into UTF-8 and trimmed of leading/trailing ASCII whitespace by `frontend::ie3_save::decode_ie3_text` (and symmetrically decoded/encoded by `tools/ie3_save.py`):
 
 1. **`0x00`**: string terminator.
-2. **`0x7B` → `ß` (`U+00DF`)**: verified in European `code.bin`, ASCII byte `0x7B` (`'{'`) stores the German sharp s (`ß`).
+2. **`0x7B` ↔ `ß` (`U+00DF`)**: verified in European `code.bin`, ASCII byte `0x7B` (`'{'`) stores the German sharp s (`ß`). A literal `'{'` encodes as the two-byte Shift-JIS sequence `0x81 0x6F`.
 3. **`0x20–0x7E` (excluding `0x7B`)**: standard printable ASCII.
 4. **`0xA1–0xDF` (`EU_CHARSET_HIGH`)**: Level-5's single-byte European accented character table (matching `kEuCharsetHigh` in `ie3_save.cpp` and `EU_CHARSET_HIGH` in the IE Recomp launcher):
 
@@ -107,7 +227,29 @@ String fields (`player_name`, `team_name`, `location_name`, and `opponent_team_n
    - **`0x81 xx`**: fullwidth punctuation and symbols (`0x40` space, `0x41`/`0x43` `,`, `0x42`/`0x44` `.`, `0x45` `·`, `0x46` `:`, `0x47` `;`, `0x48` `?`, `0x49` `!`, `0x51` `_`, `0x5B` `ー`, `0x5C` `—`, `0x5D`/`0x7C` `-`, `0x5E` `/`, `0x60` `~`, `0x63` `…`, `0x65`/`0x66` `'`, `0x67`/`0x68` `"`, `0x69`/`0x6A` `()`, `0x6D`/`0x6E` `[]`, `0x6F`/`0x70` `{}`, `0x75`/`0x76` `「」`, `0x7B` `+`, `0x7E` `×`, `0x81` `=`, `0x93` `%`, `0x94` `#`, `0x95` `&`, `0x96` `*`, `0x97` `@`).
    - **`0x82 xx`**: fullwidth ASCII digits (`0x4F–0x58` → `0–9`), uppercase (`0x60–0x79` → `A–Z`), lowercase (`0x81–0x9A` → `a–z`), and Hiragana (`0x9F–0xF1` → `U+3041–U+3093`).
    - **`0x83 xx`**: Katakana (`0x40–0x7E` → `U+30A1–U+30DF`, `0x80–0x96` → `U+30E0–U+30F6`).
-6. Control bytes and unrecognized values are skipped so the resulting string is always valid UTF-8.
+6. Control bytes and unrecognized values are skipped on decode so output is always valid UTF-8; unencodable characters are rejected on encode to prevent silent data corruption.
+
+## CLI & Python library (`tools/ie3_save.py`)
+
+[`tools/ie3_save.py`](../tools/ie3_save.py) is a pure-stdlib Python library and CLI with parity to the DS `ie1_save.py` tool. It never overwrites its input file, verifies all 4 CRCs and `0x11F1 == 0x00` before editing, writes both Body and Summary mirrors, recomputes `summary.team_level` (`0x0055`), and updates all 4 IEEE CRC32 checksums in order:
+
+```sh
+# Verify structure, anti-tamper byte (0x11F1 == 0x00), and all 4 IEEE CRC32s
+python3 tools/ie3_save.py ina3O_save.dat --check
+
+# Print full parsed save metadata, Body/Summary sync status, team, inventory, and roster as JSON
+python3 tools/ie3_save.py ina3O_save.dat --info
+
+# List all recruited players (level, XP, FP/TP, trained stats, moves)
+python3 tools/ie3_save.py ina3O_save.dat --players
+
+# Edit currencies, names, inventory, sound mode, and player stats into a new output file
+python3 tools/ie3_save.py ina3O_save.dat -o edited.dat \
+  --prestige 5000 --friendship 1500 \
+  --player-name "Mark" --team-name "Inazuma" \
+  --item 16=10 --sound headphones \
+  --player 1:level=25,xp=12000,kick=10,guard=15,control=12,guts=8,stamina=9
+```
 
 ## Fixed live RAM addresses (`ina_main3ogre.cro`)
 
@@ -116,10 +258,12 @@ As documented in [`EDITIONS-IE3.md`](EDITIONS-IE3.md), `ina_main3ogre.cro` is **
 - Module base: `0x00C6B000`
 - `.data` base (`kVaDataBase`): `0x08B1E000`
 - `.bss` base (`kVaBssBase`): `0x08B21F7C`
+- Body Block 1 live mirror base: `0x08B40B10` (copies save `0x00C8–0x11F3`, delta `+0x08B40A48`)
 - Guarded read window end (`kVaBssGuardEnd`): `0x08B42000` (all pages in `[0x08B1E000, 0x08B42000]` are checked as committed before sampling; minimum window size is `0x23052` bytes)
 
 | Guest VA | Offset from `0x08B1E000` | Size / Type | Field | Notes |
 |---|---:|---|---|---|
+| `0x08B1E300` | `+0x00300` | `u32` | `summary_state_u32` | Copied from Summary `0x00A8` on load |
 | `0x08B1E465` | `+0x00465` | `u8` | `scene_id` | Current scene manager ID (see table below) |
 | `0x08B1E466` | `+0x00466` | `u8` | `pending_scene_id` | Non-zero while transitioning between scenes |
 | `0x08B2E018` | `+0x10018` | `i32` | `story_step` | Live story step (`< 10100` = Prologue; `>= 10000` = active story) |
@@ -128,9 +272,10 @@ As documented in [`EDITIONS-IE3.md`](EDITIONS-IE3.md), `ina_main3ogre.cro` is **
 | `0x08B3D6DE` | `+0x1F6DE` | `u8` | `away_score` | Opponent's live score during a match or 4v4 battle |
 | `0x08B3D730` | `+0x1F730` | `u8[23]` | `opponent_team_name` | Current opponent team name (hybrid EU/Shift-JIS) |
 | `0x08B3D9B2` | `+0x1F9B2` | `u16` | `match_flags` | Bit `0x4000` (`kMatchFlag4v4Bit`): `1` = 4v4 battle, `0` = 11v11 match |
-| `0x08B40F66` | `+0x22F66` | `u8` | `live_chapter` | Active chapter (`1`–`10`; `> 10` = Post-game) |
-| `0x08B40FB0` | `+0x22FB0` | `u32` | `battles_4v4_won` | Live 4v4 battle victory count |
-| `0x08B41050` | `+0x23050` | `u16` | `matches_11v11_won` | Live 11v11 match victory count |
+| `0x08B40B10` | `+0x22B10` | `u8[0x112C]` | Body Block 1 base | Direct live copy of save `0x00C8–0x11F3` (delta `+0x08B40A48`) |
+| `0x08B40F66` | `+0x22F66` | `u8` | `live_chapter` | Active chapter (`1`–`10`; `> 10` = Post-game; save `0x051E`) |
+| `0x08B40FB0` | `+0x22FB0` | `u32` | `battles_4v4_won` | Live 4v4 battle victory count (save `0x0568`) |
+| `0x08B41050` | `+0x23050` | `u16` | `matches_11v11_won` | Live 11v11 match victory count (save `0x0608`) |
 
 ### Scene manager IDs (`0x08B1E465`)
 
