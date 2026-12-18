@@ -550,3 +550,23 @@ else()
     target_compile_options(test_achievements PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_achievements COMMAND test_achievements)
+
+add_executable(test_dsp_hle
+    runtime/tests/test_dsp_hle.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/hle/dsp.cpp
+    runtime/src/audio/dsp_hle.cpp
+)
+target_include_directories(test_dsp_hle PRIVATE runtime/src runtime/include)
+target_link_libraries(test_dsp_hle PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_dsp_hle PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_dsp_hle PRIVATE /W4)
+else()
+    target_compile_options(test_dsp_hle PRIVATE -Wall -Wextra)
+    target_link_libraries(test_dsp_hle PRIVATE m)
+endif()
+add_test(NAME test_dsp_hle COMMAND test_dsp_hle)
