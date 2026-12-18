@@ -43,9 +43,11 @@ cmake --build build --target ie3_eur
 ```
 
 The generated C is about 200 MB (9,600 functions for `code.bin`, 14,000 for `ina_main3ogre`, 650 for `ina_menu`),
-and a full build takes a few minutes. The runtime reads the RomFS straight from the dump. The system font goes in
-`<data>/yw2-recomp/sysdata/shared_font.bin`, where `<data>` is `XDG_DATA_HOME` on Linux. The real one is dumped
-from a 3DS; any font in the same format works as a stand-in.
+and a full build takes a few minutes. The runtime reads the RomFS straight from the dump and synthesizes a
+clean-room SIL OFL 1.1 shared font fallback in memory (`runtime/src/hle/shared_font.cpp`). An optional
+player-supplied `shared_font.bin` placed in `<data>/sysdata/shared_font.bin` still overrides the fallback if
+present. See [`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md) for the structural comparison across all 6 European
+cartridges.
 
 ## Architecture
 
@@ -219,7 +221,6 @@ What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a bus
 
 ## CI
 
-- `build.yml` builds the tools (with clippy), the runtime (`clockwork`), and the 3DS kit on Linux and
-  Windows. macOS runs only when the repository variable `MACOS_KIT` is `true`.
-- `tests.yml` runs `cargo test`, the Python tests and `check_package.py --git` on Linux and Windows.
+- `build.yml` builds the tools (with clippy), the runtime (`clockwork`), the standalone C++ tests, and the 3DS kit on Linux (building SDL3 from a SHA-256 verified official release tarball, cached) and Windows. macOS runs only when the repository variable `MACOS_KIT` is `true`.
+- `tests.yml` runs `cargo test --workspace`, standalone C++ unit tests (`CLOCKWORK_TESTS_ONLY=ON`), Python tests (including `test_ci_and_docs.py`, `test_i18n_glossary.py`, `test_log_hygiene.py`, and `test_shaders_msl.py`), and `check_package.py --git` on Linux and Windows.
 - Neither workflow reads game data. There is no release workflow yet.

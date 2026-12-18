@@ -1,0 +1,59 @@
+# IE Recomp エンジン 3DS：イナズマイレブン3
+
+[![Build](https://github.com/NassCT/ie-recomp-engine-3ds/actions/workflows/build.yml/badge.svg?branch=dev)](https://github.com/NassCT/ie-recomp-engine-3ds/actions/workflows/build.yml)
+[![Tests](https://github.com/NassCT/ie-recomp-engine-3ds/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/NassCT/ie-recomp-engine-3ds/actions/workflows/tests.yml)
+[![ライセンス：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-IE%20Recomp-5865F2?logo=discord&logoColor=white)](https://discord.gg/wWQhqh8KJU)
+
+🌐 [English](../../README.md) · [Français](../../README.fr.md) · [Italiano](README.it.md) · **日本語** · [Español](README.es.md) · [Deutsch](README.de.md)
+
+ニンテンドー3DS の **イナズマイレブン3**（欧州版：*Team Ogre Attacks!*［ジ・オーガ］、*Bomb Blast*［ボンバー］、*Lightning Bolt*［スパーク］）を、**静的リコンパイル**によって PC にネイティブ移植するエンジンです。ゲームの ARM コード（本体および CRO モジュール）をあらかじめ C 言語へ変換して PC 向けにコンパイルし、3DS のシステムサービス、GPU（PICA200）、サウンド（DSP）を再実装しています。エミュレーターや 3DS ファームウェアは不要です。
+
+このリポジトリは IE Recomp プロジェクトの 3DS エンジンです。**遊ぶには [IE Recomp ランチャー](https://github.com/NassCT/ie-recomp/releases/latest)（[リポジトリ](https://github.com/NassCT/ie-recomp)）を使用してください。** ニンテンドーDS 版（イナズマイレブン1・2）には専用のエンジンがあります。
+
+> [!IMPORTANT]
+> **ゲーム本体は含まれていません。** このリポジトリにはゲームのデータもコードも一切入っていません。所有しているカートリッジの復号済みダンプを用意すると、PC 上で展開・リコンパイル・ビルドされます。非営利のファンプロジェクトであり、レベルファイブおよび任天堂とは一切関係ありません。
+
+> [!NOTE]
+> **プレビュー（`0.1.0`、未公開）。** **欧州版 6 カートリッジすべて**（`EN / FR / DE` 版・`EN / ES / IT` 版）で、レベルファイブのロゴ、各国語タイトル画面、はじめから、名前入力、セーブデータ初期化、第1章冒頭シーンまで DSP 音声付きで実機ダンプ動作を確認済みです。外部の `shared_font.bin` は不要です（メモリ内で合成するクリーンルーム SIL OFL 1.1 フォントを搭載）。
+>
+> 実装済みの主な機能：
+> - **映像と PICA200：** ビット完全一致で ×3.15〜×3.47 高速化した PICA200 ソフトウェアラスタライザー、Vulkan/D3D12 向け SPIR-V および macOS 向けネイティブ **Metal MSL 2.3** シェーダー（安全なソフトウェアフォールバック付き）、**ワイドスクリーン**（`自動`、`16:10`、`16:9`、`21:9`、`オフ`）、固定（`×1`〜`×4`）および動的 `自動` の **3D解像度**、内蔵 3D ベンチマーク（`--benchmark` またはポーズメニュー）、`30`/`60` fps 上限、`LCD` 画面フィルター、マウス移動できる小画面、**第2ウィンドウモード**（`second_window`）。
+> - **音声と快適機能：** クリック音を防ぐフェード付き適応型 `AudioPacer` とクリーンなログ、×2〜×10 の **早送り**（`R2` / `Tab` 長押し、`F2` 切替）と画面内バッジ、非同期の **`F12` PNG スクリーンショット**。
+> - **ポーズメニューと操作：** 各項目のヘルプ付き **6 言語ポーズメニュー**（EN / FR / IT / JA / ES / DE）、**対話型 3DS コントローラー図**、キーボード・コントローラーの複数割り当て。
+> - **実績と連携：** アトミック JSON 保存による **実績** タブと通知バナー（任意の RecompLauncher `RL_SESSION` 連携対応）、ローカル IPC による常時有効の Discord Rich Presence、6 エディションすべてのランチャー CLI/INI 連携（`ie3*.ini`）、キット生成（`tools/kit.py`）。
+>
+> ゲーム画面のスクリーンショットは初版公開時に追加予定です。
+
+## 対応ダンプ（確認済み欧州版 6 カートリッジ）
+
+| カートリッジ表記（対応版） | 地域・言語 | 製品コード | Title ID | 状態 |
+|---|---|---|---|---|
+| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **プレビュー**（第1章冒頭まで確認済み） |
+
+各カートリッジは選択した言語のオリジナルタイトルを使用します。確認済み SHA-1 ハッシュは [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json)、6 エディションの構造比較は [`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md) にまとめています。
+
+所有カートリッジからのダンプ手順：
+1. GodMode9 でカートリッジをダンプします（*Dump cart (trimmed)*）。
+2. 暗号化されている場合は復号します（*Decrypt file*）。
+3. `dump/` に配置します。
+
+## ビルドと操作
+
+必要なツール：Rust、CMake 3.24+、Ninja、C/C++ コンパイラー（Clang、GCC、または MSVC）、SDL3。ビルド手順と詳細な操作一覧は英語の [README](../../README.md#controls) および [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md) を参照してください。
+
+主なショートカット：ポーズメニュー `Esc`、早送り `Tab` / `R2`（長押し）または `F2`、画面を入れ替え `F4`、フルスクリーン `F11`、スクリーンショット `F12`。
+
+## クレジットと法的表記
+
+- [Clockwork](https://github.com/watchmakerers/clockwork)（watchmakerers、MIT）：静的リコンパイラー、ダンプ展開ツール、ランタイムの基盤。
+- [Zakuro](https://github.com/fearkov/zakuro)（fearkov、MIT）：C++ に移植した CRO モジュールローダーおよび `ldr:ro` サービス。
+- [ctrnative](https://github.com/zeranemesis/ctrnative)（zeranemesis、MIT）：*Inazuma Eleven 3* の CRO モジュール実行に関する参照。
+- [SDL3](https://libsdl.org)（zlib ライセンス）、[Dear ImGui](https://github.com/ocornut/imgui)（MIT）、およびプロジェクトの出発点となった matheus2x に感謝します。
+
+エンジン本体のコードは [MIT ライセンス](../../LICENSE) です（サードパーティ一覧は [`THIRD_PARTY.md`](../../THIRD_PARTY.md)）。*イナズマイレブン* およびそのキャラクターの権利は株式会社レベルファイブに帰属します。プレイには正当なソフトが必要であり、生成されたリコンパイル成果物は個人利用に限られます。

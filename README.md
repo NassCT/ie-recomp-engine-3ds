@@ -5,61 +5,67 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-IE%20Recomp-5865F2?logo=discord&logoColor=white)](https://discord.gg/wWQhqh8KJU)
 
-🌐 Languages: **English** · [Français](README.fr.md)
+🌐 **English** · [Français](README.fr.md) · [Italiano](docs/lang/README.it.md) · [日本語](docs/lang/README.ja.md) · [Español](docs/lang/README.es.md) · [Deutsch](docs/lang/README.de.md)
 
-A native PC port of **Inazuma Eleven 3** (Nintendo 3DS, Europe: *Bomb Blast*, *Lightning Bolt* and *Team Ogre
-Attacks!*) by **static recompilation**. The game's ARM code is translated to C ahead of time, both the main
-program and the CRO modules, and compiled for the PC. The 3DS's system services, GPU (PICA200) and sound (DSP)
-are reimplemented around it. No emulator, no 3DS firmware.
+A native PC port of **Inazuma Eleven 3** (Nintendo 3DS, Europe: *Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt*) by **static recompilation**. The game's ARM code — both the main executable and its CRO modules — is translated to C ahead of time and compiled natively for PC. The 3DS system services, GPU (PICA200), and sound processor (DSP) are reimplemented around it. No emulator, no 3DS firmware.
 
-This is the 3DS engine of the IE Recomp project. **The launcher is [IE Recomp](https://github.com/NassCT/ie-recomp)**.
-The Nintendo DS games (Inazuma Eleven 1 and 2) have their own engine.
+This repository hosts the 3DS engine of the IE Recomp project. **To play, get the [IE Recomp launcher](https://github.com/NassCT/ie-recomp/releases/latest)** ([repository](https://github.com/NassCT/ie-recomp)). The Nintendo DS games (*Inazuma Eleven* and *Inazuma Eleven 2*) have their own engine.
 
 > [!IMPORTANT]
-> **The game is not included.** This repository holds no game data and no game code. Bring your own decrypted
-> dump of a cartridge you own: the game is unpacked, recompiled and compiled on your PC. This is a non-profit fan
-> project with no affiliation to LEVEL-5 or Nintendo.
+> **The game is not included.** This repository holds no game data and no game code. Bring your own decrypted dump of a cartridge you own: the game is unpacked, recompiled, and compiled locally on your PC. This is a non-profit fan project with no affiliation to LEVEL-5 or Nintendo.
 
 > [!NOTE]
-> **Early work (0.1.0, not released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and
-> *Lightning Bolt*, both En/Fr/De and En/Es/It editions) boot and run with sound through the Level-5 logo, title
-> screen, New Game, name entry, and the first scene of Chapter 1 — with zero external `shared_font.bin` required
-> (clean-room SIL OFL fallback font synthesized in memory).
+> **Preview (`0.1.0`, not yet released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt* — both `EN / FR / DE` and `EN / ES / IT` editions) are live-verified with DSP audio through the Level-5 logo, localized title screen, New Game, name entry, save initialization, and the opening scenes of Chapter 1, with zero external `shared_font.bin` required (clean-room SIL OFL 1.1 fallback synthesized in memory).
 >
-> Key engine features already in place:
-> - **Video & PICA200**: ×3.15–×3.47 bit-exact PICA200 software rasterizer optimization, Vulkan/D3D12 SPIR-V and native **Metal MSL 2.3** shaders with hardened GPU fallback, Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, integrated **3D Performance Benchmark** (`--benchmark` / Pause menu), `30`/`60` fps cap, `LCD` filter, mouse-draggable PiP, and **Second Window Mode** (`second_window`);
-> - **Audio & Comfort**: adaptive `AudioPacer` with anti-click fade ramps and RecompLauncher-safe logs, ×2–×10 **Fast-Forward** (`R2` / `Tab` hold, `F2` toggle) with HUD badge, and non-blocking async **`F12` PNG screenshots**;
-> - **Pause Menu & Controls**: IE Recomp in-game pause menu in **6 languages** (EN / FR / IT / JA / ES / DE) with per-option help lines, an **interactive 3DS controls diagram**, and multi-binding keyboard/controller mappings (triggers & sticks);
-> - **Achievements & Ecosystem**: local **Achievements** tab and sliding unlock notifications backed by atomic JSON persistence plus optional RecompLauncher `RL_SESSION` integration, always-on Discord Rich Presence over local IPC, launcher CLI/INI integration (`ie3*.ini` across all 6 editions), and kit packaging (`tools/kit.py`).
+> Key features already in place:
+> - **Video & PICA200:** ×3.15–×3.47 bit-exact PICA200 software rasterizer speedup, Vulkan/D3D12 SPIR-V and native **Metal MSL 2.3** GPU shaders with hardened software fallback, Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, built-in **3D performance benchmark** (`--benchmark` or Pause menu), `30`/`60` fps cap, `LCD` filter, movable Picture-in-picture, and **Second Window Mode** (`second_window`).
+> - **Audio & comfort:** adaptive `AudioPacer` with anti-click fade ramps and clean telemetry logs, ×2–×10 **Fast-forward** (`R2` / `Tab` hold, `F2` toggle) with HUD badge, and non-blocking async **`F12` PNG screenshots**.
+> - **Pause menu & controls:** IE Recomp pause menu in **6 languages** (EN / FR / IT / JA / ES / DE) with per-option help lines, an **interactive 3DS controls diagram**, and keyboard/controller multi-bindings (triggers and sticks).
+> - **Achievements & ecosystem:** local **Achievements** tab and unlock banners backed by atomic JSON persistence with optional RecompLauncher `RL_SESSION` integration, always-on Discord Rich Presence over local IPC, launcher CLI/INI integration across all 6 editions (`ie3*.ini`), and kit packaging (`tools/kit.py`).
 >
-> Screenshots will come with the first release.
+> Gameplay screenshots will be added with the first published release.
 
-## Accepted dumps
+## Accepted dumps (6 verified European cartridges)
 
-| Game | Languages | Product code | Title ID | Progress |
+| Cartridge title | Region · Languages | Product code | Title ID | Status |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks! (Europe) | En / Fr / De | `CTR-P-AXGP` | `00040000000F7F00` | Chapter 1 first scene |
-| Inazuma Eleven 3: Team Ogre Attacks! (Europe) | En / Es / It | `CTR-P-AXGZ` | `00040000000F8000` | Chapter 1 first scene |
-| Inazuma Eleven 3: Bomb Blast (Europe) | En / Fr / De | `CTR-P-AXBP` | `00040000000F7B00` | Chapter 1 first scene |
-| Inazuma Eleven 3: Bomb Blast (Europe) | En / Es / It | `CTR-P-AXBZ` | `00040000000F7C00` | Chapter 1 first scene |
-| Inazuma Eleven 3: Lightning Bolt (Europe) | En / Fr / De | `CTR-P-AXSP` | `00040000000F7D00` | Chapter 1 first scene |
-| Inazuma Eleven 3: Lightning Bolt (Europe) | En / Es / It | `CTR-P-AXSZ` | `00040000000F7E00` | Chapter 1 first scene |
+| Inazuma Eleven 3: Team Ogre Attacks! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Team Ogre Attacks! | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Bomb Blast | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Bomb Blast | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Lightning Bolt | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Lightning Bolt | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Preview** (verified through Ch. 1 prologue) |
 
-The full list with verified SHA-1 hashes is in [`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json).
+Each European cartridge uses its original title for the active cartridge language (*Les Ogres attaquent !* / *Feu Explosif* / *Foudre Céleste* in FR; *Team Oger greift an!* / *Explosion* / *Kettenblitz* in DE; *¡La amenaza del Ogro!* / *Fuego Explosivo* / *Rayo Celeste* in ES; *Ogre all'attacco!* / *Fuoco Esplosivo* / *Lampo Folgorante* in IT). Verified SHA-1 hashes live in [`config/ie3_eur/dumps.json`](config/ie3_eur/dumps.json); structural parity across all 6 editions is documented in [`docs/EDITIONS-IE3.md`](docs/EDITIONS-IE3.md).
 
-To get your dump:
+To prepare your dump from your own cartridge:
 1. Dump the cartridge with GodMode9 (*Dump cart (trimmed)*).
-2. If the dump is encrypted, decrypt it (*Decrypt file*).
-3. Put it in `dump/`.
+2. If encrypted, decrypt it (*Decrypt file*).
+3. Place it in `dump/`.
 
-Other languages: [Français](README.fr.md).
+<a id="controls"></a>
+<details>
+<summary><b>Default controls</b></summary>
+
+| 3DS | Keyboard (QWERTY positions) | Controller |
+|---|---|---|
+| Circle Pad | `W A S D` | Left stick |
+| D-pad | Arrow keys | D-pad |
+| `A` / `B` / `X` / `Y` | `V` / `C` / `X` / `Z` | Face buttons by position (Nintendo layout) |
+| `L` / `R` · `ZL` / `ZR` | `Q` / `E` · `1` / `3` | Shoulders · Triggers |
+| Start / Select | `Enter` / `Shift` or `Backspace` | Start / Back |
+| Touch screen | Mouse on the bottom screen | — |
+
+Pause menu: `Esc`. Fast-forward: `Tab` (hold), `R2` (hold), or `F2` (toggle). Swap screens: `F4`. Fullscreen: `F11`. Screenshot: `F12`. Everything can be remapped from `Pause menu › Controls` (including the interactive 3DS diagram), the launcher, or `ie3*.ini`.
+
+</details>
 
 ## Building
 
 <details>
 <summary><b>Build steps</b></summary>
 
-Requirements: Rust, CMake 3.24+, Ninja, a C/C++ compiler (Clang, GCC or MSVC) and SDL3.
+Requirements: Rust, CMake 3.24+, Ninja, a C/C++ compiler (Clang, GCC, or MSVC), and SDL3.
 
 ```sh
 cargo run --release -p ctrx -- --code-only dump/ie3.3ds build/extracted-ie3   # code.bin, exheader, CRO modules
@@ -74,8 +80,7 @@ python3 -m unittest discover -s tools/tests -t tools     # Python tests (no dump
 python3 tools/check_package.py --git                     # no game data in the repository
 ```
 
-Everything in `build/` and `dump/` stays on your PC. [`docs/development/DEVELOPMENT.md`](docs/development/DEVELOPMENT.md)
-covers the architecture, the environment variables and the frame-hash checkpoints.
+Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DEVELOPMENT.md`](docs/development/DEVELOPMENT.md) covers the architecture, environment variables, and frame-hash checkpoints.
 
 </details>
 
@@ -83,39 +88,29 @@ covers the architecture, the environment variables and the frame-hash checkpoint
 
 | Document | Contents |
 |---|---|
-| [Development](docs/development/DEVELOPMENT.md) | layout, recompiler, runtime, HLE services, PICA200, DSP, CRO loading, tests |
-| [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, kit build, and IE Recomp launcher integration |
-| [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | the upstream project's architecture and plan |
-| [Changelog](CHANGELOG.md) | what changed (in French) |
-| [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui, SIL OFL 1.1 fonts & libraries |
+| [Development](docs/development/DEVELOPMENT.md) | repository layout, recompiler, runtime, HLE services, PICA200, DSP, CRO loading, tests |
+| [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, 3DS kit build, and IE Recomp launcher integration |
+| [IE3 6-edition parity](docs/EDITIONS-IE3.md) | verified structural parity across all 6 European cartridges (`code.bin`, CRO modules, `iz::PACKAGE`, saves) |
+| [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | upstream project architecture and plan (reference) |
+| [Changelog](CHANGELOG.md) | detailed change history (in French) |
+| [Third-party code](THIRD_PARTY.md) | Clockwork, Zakuro, ctrnative, Dear ImGui, stb, SIL OFL 1.1 fonts, SDL3, and Rust crates |
 
 ## Contributing
 
-- Never commit any of these:
-  - dumps;
-  - unpacked files (RomFS, ExeFS, `code.bin`, `.cro`);
-  - generated C;
-  - saves or savestates.
-
-  `.gitignore` blocks the common cases, and `tools/check_package.py --git` checks.
-- Branches: `dev` receives the work and pull requests; `main` holds the published versions.
-- Feedback and bug reports go to the [IE Recomp Discord](https://discord.gg/wWQhqh8KJU).
+- Never commit dumps, extracted files (RomFS, ExeFS, `code.bin`, `.cro`), generated C, saves, or quick saves. `.gitignore` blocks common paths and `tools/check_package.py --git` verifies tracked files.
+- Branches: `dev` receives development work and pull requests; `main` holds published releases.
+- Feedback and bug reports: [IE Recomp Discord](https://discord.gg/wWQhqh8KJU).
 
 ## Credits
 
-- [Clockwork](https://github.com/watchmakerers/clockwork) (watchmakerers, MIT): this engine starts from its
-  static recompiler, dump unpacker and runtime.
-- [Zakuro](https://github.com/fearkov/zakuro) (fearkov, MIT): the CRO module loader and `ldr:ro`, ported to C++.
-- [ctrnative](https://github.com/zeranemesis/ctrnative) (zeranemesis, MIT): the reference for running Inazuma
-  Eleven 3's modules.
-- [SDL3](https://libsdl.org) and [Dear ImGui](https://github.com/ocornut/imgui).
+- [Clockwork](https://github.com/watchmakerers/clockwork) (watchmakerers, MIT): base static recompiler, dump unpacker, and runtime.
+- [Zakuro](https://github.com/fearkov/zakuro) (fearkov, MIT): CRO module loader and `ldr:ro` service, ported to C++.
+- [ctrnative](https://github.com/zeranemesis/ctrnative) (zeranemesis, MIT): reference for running Inazuma Eleven 3's CRO modules.
+- [SDL3](https://libsdl.org) (zlib License) and [Dear ImGui](https://github.com/ocornut/imgui) (MIT).
 - Thanks to matheus2x, whose Inazuma Eleven 3 work started the IE Recomp project.
 
 ## Legal notice
 
-The engine's code is under the [MIT License](LICENSE). Clockwork's copyright line is kept, and the ported code
-keeps its authors' notices ([`THIRD_PARTY.md`](THIRD_PARTY.md)).
+The engine's code is under the [MIT License](LICENSE). Clockwork's copyright line is kept, and ported or bundled third-party components keep their respective notices ([`THIRD_PARTY.md`](THIRD_PARTY.md)).
 
-*Inazuma Eleven* and its characters belong to LEVEL-5 Inc. You need a legitimate copy of the game to play. The
-recompiled game (generated C, game modules and executables) contains the game's code. It is for personal use only
-and must not be distributed.
+*Inazuma Eleven* and its characters belong to LEVEL-5 Inc. You need a legitimate copy of the game to play. Recompiled game artifacts (generated C, game modules, and game executables) contain the game's code: they are strictly for personal use and must not be distributed.

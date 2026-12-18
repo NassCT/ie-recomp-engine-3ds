@@ -1,6 +1,26 @@
 # Third-party code
 
-Code in this repository that comes from, or is ported from, other projects, with their licences.
+Code, fonts, and libraries in this repository — or linked/packaged into kits (`licenses/`) — that come from or are ported from other projects, together with their licences.
+
+All dependencies use permissive open-source licences (MIT, zlib, Apache-2.0, Public Domain, or SIL OFL 1.1). This repository has no GPL, LGPL, or AGPL dependencies.
+
+## Summary
+
+| Component | Version / Source | Licence | Location / Kit staging |
+|---|---|---|---|
+| **Clockwork** | Upstream `422e07e4e86895edb8a7f9af00c1cb95d28326ee` ([watchmakerers/clockwork](https://github.com/watchmakerers/clockwork)) | MIT License | Base engine (`tools/ctrx`, `tools/recomp`, `runtime/`); copyright kept in [`LICENSE`](LICENSE) |
+| **Zakuro** | [fearkov/zakuro](https://github.com/fearkov/zakuro) | MIT License | Ported CRO loader and `ldr:ro` (`runtime/src/hle/{cro,ldr_ro}.cpp`, `tools/recomp/src/cro.rs`) |
+| **ctrnative** | [zeranemesis/ctrnative](https://github.com/zeranemesis/ctrnative) | MIT License | Design reference for IE3 CRO startup (`__aeabi_atexit` → `nnroAeabiAtexit_`); no files copied |
+| **Dear ImGui** | `v1.92.2` ([ocornut/imgui](https://github.com/ocornut/imgui)) | MIT License | Vendored in `runtime/third_party/imgui` ([`LICENSE.txt`](runtime/third_party/imgui/LICENSE.txt), kit `licenses/LICENSE-imgui.txt`) |
+| **stb headers** | Bundled with Dear ImGui (`imstb_truetype.h`, `imstb_rectpack.h`, `imstb_textedit.h`, Sean Barrett) | MIT / Public Domain | `runtime/third_party/imgui/imstb_*.h`; `imstb_truetype.h` also rasterizes the in-memory `shared_font` fallback |
+| **Barlow Semi Condensed** | Copyright 2017 The Barlow Project Authors ([jpt/barlow](https://github.com/jpt/barlow)) | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-BarlowSemiCondensed.txt`](runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt) |
+| **Kanit** | Copyright 2020 The Kanit Project Authors ([cadsondemak/kanit](https://github.com/cadsondemak/kanit)) | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt) |
+| **Noto Sans JP** (subset) | Copyright 2014–2021 Adobe (with Reserved Font Name 'Source') | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt) |
+| **SDL3** | `3.4.16` in Linux CI ([libsdl.org](https://libsdl.org)) | zlib License | Linked at build time; staged in kits (`licenses/LICENSE-SDL3.txt`) |
+| **`memmap2`** | `0.9.11` (`Cargo.lock`) | MIT OR Apache-2.0 | Rust dependency of `tools/ctrx` (memory-mapped dump reading) |
+| **`libc`** | `0.2.190` (`Cargo.lock`) | MIT OR Apache-2.0 | Transitive Unix FFI dependency of `memmap2` in `tools/ctrx` |
+
+> **Offline shader build tools (not linked or bundled):** `tools/build-shaders.sh` optionally uses `glslangValidator` (Apache-2.0 / BSD-3-Clause) and `spirv-cross` (Apache-2.0 / MIT) at development time to regenerate SPIR-V and Metal MSL 2.3 sources in `runtime/src/video/gpu/shaders.inc`. `tools/recomp` has zero external Rust crate dependencies.
 
 ## Clockwork (MIT)
 
@@ -71,22 +91,23 @@ SOFTWARE.
 
 ## Dear ImGui (MIT) & stb headers (MIT / Public Domain)
 
-Vendored in `runtime/third_party/imgui`, with its own [licence](runtime/third_party/imgui/LICENSE.txt).
+Dear ImGui `v1.92.2` (core plus SDL3 and `SDL_Renderer3` backends) is vendored unmodified in `runtime/third_party/imgui`, with its own [licence](runtime/third_party/imgui/LICENSE.txt).
 
 Dear ImGui bundles Sean Barrett's single-file `stb` libraries (`imstb_truetype.h`, `imstb_rectpack.h`, `imstb_textedit.h`, dual-licensed MIT / Public Domain). `imstb_truetype.h` is also used directly by `runtime/src/hle/shared_font.cpp` to rasterize the clean-room 3DS shared font fallback in memory.
 
 ## Embedded fonts (SIL Open Font License 1.1)
 
-Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_embedded.h` under the **SIL Open Font License 1.1**, with their full licence texts stored in `runtime/src/frontend/ui/fonts/`:
+Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_embedded.h` under the **SIL Open Font License 1.1**, with their full licence texts stored in `runtime/src/frontend/ui/fonts/` and copied into kits (`licenses/`):
 
 - **Barlow Semi Condensed** (Copyright 2017 The Barlow Project Authors — [`OFL-BarlowSemiCondensed.txt`](runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt)): used for body text in the in-game pause menu **and** rasterized in memory by `runtime/src/hle/shared_font.cpp` as the clean-room 3DS `shared_font` fallback (removing any requirement for an external Nintendo `shared_font.bin`).
 - **Kanit** (Copyright 2020 The Kanit Project Authors — [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt)): used for headings in the in-game pause menu.
-- **Noto Sans JP** (subset; Copyright 2014–2021 Adobe — [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt)): used for Japanese interface labels in the in-game pause menu.
+- **Noto Sans JP** (subset; Copyright 2014–2021 Adobe, with Reserved Font Name 'Source' — [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt)): used for Japanese interface labels and achievements in the in-game pause menu.
 
 ## External libraries (linked at build time)
 
-- **SDL3** ([zlib License](https://libsdl.org/license.php)): windowing, GPU/renderer backend, audio output, and controller input.
-- **memmap2** (MIT / Apache-2.0): memory-mapped dump reading in `tools/ctrx`.
+- **SDL3** (`3.4.16` in Linux CI, [zlib License](https://libsdl.org/license.php)): windowing, `SDL_GPU` / `SDL_Renderer` backend, audio output, and controller input.
+- **`memmap2`** `0.9.11` (MIT OR Apache-2.0): memory-mapped dump reading in `tools/ctrx`.
+- **`libc`** `0.2.190` (MIT OR Apache-2.0): transitive Unix FFI crate used by `memmap2` in `tools/ctrx`.
 
 ### SDL3 (zlib License)
 
@@ -105,9 +126,7 @@ freely, subject to the following restrictions:
    claim that you wrote the original software. If you use this software
    in a product, an acknowledgment in the product documentation would be
    appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be
-   misrepresented as being the original software.
+2. Altered source versions must be plainly marked as such, and must not
+   be misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 ```
-
-
