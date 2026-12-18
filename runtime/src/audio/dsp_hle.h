@@ -3,6 +3,7 @@
 // ~32.7 kHz) it reads the voice and mixer configuration the game wrote to DSP RAM, plays the
 // queued sample buffers of its 24 voices, mixes them, reports voice status back, and sends
 // the stereo result to the host's audio output.
+#include <cstddef>
 #include <cstdint>
 
 namespace audio {
@@ -28,5 +29,14 @@ void tick();
 // whether the game has written a new frame (a larger frame counter) since the last frame: it
 // answers each frame's interrupt by filling the next one
 bool game_answered();
+
+// Read-only voice buffer stats for unit tests (buffer window bounds and capacity reuse)
+struct VoiceDebugStats {
+    size_t samples_size = 0;
+    size_t samples_capacity = 0;
+    size_t queue_size = 0;
+    size_t queue_capacity = 0;
+};
+VoiceDebugStats voice_debug_stats(int index);
 
 } // namespace audio

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -52,6 +53,14 @@ enum Format : uint8_t { PCM8 = 0, PCM16 = 1, ADPCM = 2 };
 
 using Sample = std::array<int16_t, 2>;
 using Quad = std::array<int32_t, 4>;
+
+inline int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
+inline int16_t round_clamp16(double v) {
+    double r = v >= 0.0 ? v + 0.5 : v - 0.5;
+    if (r >= 32767.0) return 32767;
+    if (r <= -32768.0) return -32768;
+    return int16_t(r);
+}
 
 // ---- region access ----
 
@@ -97,6 +106,7 @@ struct Filters {
     }
 
     void process(std::array<Sample, SAMPLES_PER_FRAME> &frame) {
+        if (!simple_on && !biquad_on) return;
         for (Sample &x : frame) {
             if (simple_on) {
                 for (int c = 0; c < 2; c++) {
@@ -155,14 +165,23 @@ bool decode_into(std::vector<Sample> &out, uint8_t format, bool stereo, uint32_t
             out[i] = {l, stereo ? int16_t(int8_t(p[i * 2 + 1]) * 256) : l};
         }
     } else if (format == PCM16) {
-        for (uint32_t i = 0; i < count; i++) {
-            int16_t l, r;
-            std::memcpy(&l, p + size_t(i) * channels * 2, 2);
-            if (stereo)
-                std::memcpy(&r, p + size_t(i) * 4 + 2, 2);
-            else
-                r = l;
-            out[i] = {l, r};
+        if (stereo) {
+            if constexpr (std::endian::native == std::endian::little) {
+                static_assert(sizeof(Sample) == 4);
+                std::memcpy(out.data(), p, size_t(count) * 4);
+            } else {
+                for (uint32_t i = 0; i < count; i++) {
+                    int16_t l = int16_t(uint16_t(p[size_t(i) * 4] | (p[size_t(i) * 4 + 1] << 8)));
+                    int16_t r = int16_t(uint16_t(p[size_t(i) * 4 + 2] | (p[size_t(i) * 4 + 3] << 8)));
+                    out[i] = {l, r};
+                }
+            }
+        } else {
+            for (uint32_t i = 0; i < count; i++) {
+                int16_t l;
+                std::memcpy(&l, p + size_t(i) * 2, 2);
+                out[i] = {l, l};
+            }
         }
     } else { // DSP-ADPCM: 8-byte frames of a scale/predictor byte and 14 4-bit samples
         int64_t y1 = yn1, y2 = yn2;
@@ -209,13 +228,52 @@ struct Voice {
     uint16_t cur_id = 0, last_id = 0;
     bool buffer_update = false;
 
-    // interpolation
+    // interpolation history (xn3 -> xn2 -> xn1 -> samples[pos])
     uint64_t fpos = 0;
-    Sample xn1{}, xn2{};
+    Sample xn3{}, xn2{}, xn1{};
 
     std::array<Sample, SAMPLES_PER_FRAME> frame{};
 
     bool empty() const { return pos >= samples.size(); }
+
+    bool is_streaming_pcm16() const { return cur_looping && cur_format == PCM16 && cur_addr != 0; }
+
+    uint32_t streaming_window_need(size_t out_remaining) const {
+        double effective_rate = double(std::max(rate, 1.0f));
+        uint64_t fpos_whole = std::max<uint64_t>(fpos >> 24, uint64_t(std::ceil(effective_rate)));
+        uint64_t span = uint64_t(std::ceil(double(out_remaining) * effective_rate)) + 8u;
+        uint64_t total = fpos_whole + span;
+        return total > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(total);
+    }
+
+    bool decode_streaming_pcm16_window(uint32_t addr, uint32_t length, bool is_stereo, uint32_t start_sample,
+                                       size_t out_remaining) {
+        if (!addr || start_sample >= length) return false;
+        uint32_t remaining = length - start_sample;
+        uint32_t need = std::min(remaining, streaming_window_need(out_remaining));
+        uint32_t channels = is_stereo ? 2 : 1;
+        uint32_t base_addr = addr & ~1u;
+        uint64_t byte_off = uint64_t(start_sample) * channels * 2;
+        if (byte_off > 0xFFFFFFFFull - base_addr) return false;
+        int16_t a = 0, b = 0;
+        if (!decode_into(samples, PCM16, is_stereo, uint32_t(base_addr + byte_off), need, coeffs, a, b))
+            return false;
+        pos = 0;
+        return true;
+    }
+
+    // Resets all voice state in place while retaining `queue` and `samples` heap capacity.
+    void reset_in_place() {
+        std::vector<Buffer> saved_queue;
+        std::vector<Sample> saved_samples;
+        saved_queue.swap(queue);
+        saved_samples.swap(samples);
+        saved_queue.clear();
+        saved_samples.clear();
+        *this = Voice{};
+        queue.swap(saved_queue);
+        samples.swap(saved_samples);
+    }
 
     void enqueue(const Buffer &b) {
         auto it = std::upper_bound(queue.begin(), queue.end(), b.id,
@@ -230,7 +288,7 @@ struct Voice {
                 (c - SOURCE_CONFIG) / SOURCE_CONFIG_SIZE, dirty, r.at(c + C_ENABLE)[0], (r.u16(c + C_FLAGS1) >> 2) & 3,
                 r.u16(c + C_FLAGS1), double(r.f32(c + C_RATE)), double(r.f32(c + C_GAIN)), double(r.f32(c + C_GAIN + 4)),
                 r.u32dsp(c + C_ADDR), r.u32dsp(c + C_LENGTH), r.u16(c + C_BUFFERS_DIRTY));
-        if (dirty & D_RESET) *this = Voice{};
+        if (dirty & D_RESET) reset_in_place();
         if (dirty & D_PARTIAL_RESET) queue.clear();
         if (dirty & D_ENABLE) enabled = r.at(c + C_ENABLE)[0] != 0;
         if (dirty & D_SYNC) sync_count = r.u16(c + C_SYNC);
@@ -268,13 +326,22 @@ struct Voice {
 
         // new data written into the playing PCM16 buffer
         if ((dirty & D_PARTIAL_EMBEDDED) && format == PCM16) {
-            int16_t a = 0, b = 0;
             uint32_t len = r.u32dsp(c + C_LENGTH);
-            if (!decode_into(samples, PCM16, stereo, cur_addr, len, coeffs, a, b)) samples.clear();
             cur_length = len, cur_stereo = stereo, cur_format = format;
             cur_looping = flags2 & 2;
-            pos = std::min<size_t>(sample_number, samples.size());
-            if (samples.size() < sample_number) sample_number = 0, pos = 0;
+            if (cur_length < sample_number) sample_number = 0;
+            if (cur_looping && cur_addr) {
+                if (!decode_streaming_pcm16_window(cur_addr, cur_length, cur_stereo, sample_number,
+                                                   SAMPLES_PER_FRAME)) {
+                    samples.clear();
+                    pos = 0;
+                }
+            } else {
+                int16_t a = 0, b = 0;
+                if (!decode_into(samples, PCM16, stereo, cur_addr, len, coeffs, a, b)) samples.clear();
+                pos = std::min<size_t>(sample_number, samples.size());
+                if (samples.size() < sample_number) sample_number = 0, pos = 0;
+            }
         }
         if (dirty & D_EMBEDDED) {
             int32_t length = int32_t(r.u32dsp(c + C_LENGTH));
@@ -305,6 +372,33 @@ struct Voice {
         Buffer b = queue.front();
         queue.erase(queue.begin());
         if (b.adpcm_dirty) yn1 = b.yn1, yn2 = b.yn2;
+        uint32_t start_pos = b.has_played ? 0 : b.play_position;
+        if (b.looping && b.format == PCM16 && b.length) {
+            bool ok = false;
+            if (start_pos < b.length) {
+                ok = decode_streaming_pcm16_window(b.addr, b.length, b.stereo, start_pos, SAMPLES_PER_FRAME);
+            } else {
+                uint32_t sample_bytes = b.stereo ? 4u : 2u;
+                ok = pica::phys(b.addr & ~1u, sample_bytes) != nullptr;
+                samples.clear();
+                pos = 0;
+            }
+            if (!ok) {
+                samples.clear();
+                pos = 0;
+                static bool warned;
+                if (!warned) LOG("dsp: voice buffer at %08x is not in GPU-visible memory", b.addr);
+                warned = true;
+                return true;
+            }
+            sample_number = start_pos;
+            cur_addr = b.addr, cur_length = b.length, cur_stereo = b.stereo, cur_format = b.format;
+            cur_looping = b.looping, cur_id = b.id, last_id = 0;
+            buffer_update = b.from_queue && !b.has_played;
+            b.has_played = true;
+            enqueue(b);
+            return true;
+        }
         if (!decode_into(samples, b.format, b.stereo, b.addr, b.length, coeffs, yn1, yn2)) samples.clear();
         pos = 0;
         if (samples.empty() && b.length) {
@@ -313,7 +407,7 @@ struct Voice {
             warned = true;
             return true;
         }
-        sample_number = b.has_played ? 0 : b.play_position;
+        sample_number = start_pos;
         cur_addr = b.addr, cur_length = b.length, cur_stereo = b.stereo, cur_format = b.format;
         cur_looping = b.looping, cur_id = b.id, last_id = 0;
         buffer_update = b.from_queue && !b.has_played;
@@ -325,7 +419,7 @@ struct Voice {
         return true;
     }
 
-    // linear (or nearest) resampling from the current buffer into frame[out...]
+    // 4-tap Catmull-Rom (interp == 0), linear (interp == 1), or nearest (interp == 2) resampling
     void resample(size_t &out) {
         if (empty()) return;
         size_t avail = samples.size() - pos + 2; // with xn2, xn1 in front
@@ -339,22 +433,42 @@ struct Voice {
                 i = avail - 2;
                 break;
             }
-            const Sample &x0 = at(i), &x1 = at(i + 1);
+            const Sample &p1 = at(i);
             uint64_t frac = fpos & (ONE - 1);
-            if (interp == 2) {
-                frame[out++] = x0;
-            } else {
+            if (interp == 2 || frac == 0) {
+                frame[out++] = p1;
+            } else if (interp == 0) {
+                const Sample &p0 = i > 0 ? at(i - 1) : xn3;
+                const Sample &p2 = at(i + 1);
+                const Sample &p3 = at(i + 2);
+                const double t = double(frac) * (1.0 / double(ONE));
+                const double t2 = t * t;
+                const double t3 = t2 * t;
+                const double w0 = 0.5 * (-t + 2.0 * t2 - t3);
+                const double w1 = 0.5 * (2.0 - 5.0 * t2 + 3.0 * t3);
+                const double w2 = 0.5 * (t + 4.0 * t2 - 3.0 * t3);
+                const double w3 = 0.5 * (-t2 + t3);
                 Sample s;
                 for (int ch = 0; ch < 2; ch++) {
-                    int64_t d = std::clamp<int64_t>(int64_t(x1[ch]) - x0[ch], -32768, 32767);
-                    s[ch] = int16_t(x0[ch] + int64_t(frac) * d / int64_t(ONE));
+                    double v = w0 * p0[ch] + w1 * p1[ch] + w2 * p2[ch] + w3 * p3[ch];
+                    s[ch] = round_clamp16(v);
+                }
+                frame[out++] = s;
+            } else {
+                const Sample &p2 = at(i + 1);
+                Sample s;
+                for (int ch = 0; ch < 2; ch++) {
+                    int32_t d = int32_t(p2[ch]) - int32_t(p1[ch]);
+                    int32_t v = int32_t(p1[ch]) + int32_t((int64_t(frac) * d) / int64_t(ONE));
+                    s[ch] = clamp16(v);
                 }
                 frame[out++] = s;
             }
             fpos += step;
         }
+        Sample n3 = i > 0 ? at(i - 1) : xn3;
         Sample n2 = at(i), n1 = at(i + 1);
-        xn2 = n2, xn1 = n1;
+        xn3 = n3, xn2 = n2, xn1 = n1;
         fpos -= uint64_t(i) << 24;
         pos += i;
         sample_number += uint32_t(i);
@@ -362,36 +476,46 @@ struct Voice {
 
     void generate() {
         frame.fill({});
-        // a looping PCM16 buffer may be refilled while it plays (streamed music)
-        if (cur_looping && cur_format == PCM16 && cur_addr && sample_number < cur_length && !samples.empty()) {
-            uint32_t channels = cur_stereo ? 2 : 1;
-            int16_t a = 0, b = 0;
-            uint32_t base_addr = cur_addr & ~1u;
-            uint64_t byte_off = uint64_t(sample_number) * channels * 2;
-            if (byte_off <= 0xFFFFFFFFull - base_addr) {
-                if (decode_into(samples, PCM16, cur_stereo, uint32_t(base_addr + byte_off),
-                                cur_length - sample_number, coeffs, a, b)) {
-                    pos = 0;
-                }
-            }
+        // a looping PCM16 buffer may be refilled while it plays (streamed music):
+        // decode only the bounded window needed for this frame instead of the entire tail
+        if (is_streaming_pcm16() && sample_number < cur_length && !samples.empty()) {
+            decode_streaming_pcm16_window(cur_addr, cur_length, cur_stereo, sample_number, frame.size());
         }
         if (empty()) {
-            if (!dequeue()) {
-                enabled = false;
-                buffer_update = true;
-                last_id = cur_id;
-                cur_id = 0;
-                return;
+            if (is_streaming_pcm16() && sample_number < cur_length) {
+                if (!decode_streaming_pcm16_window(cur_addr, cur_length, cur_stereo, sample_number, frame.size()) ||
+                    empty())
+                    return;
+            } else {
+                if (!dequeue()) {
+                    enabled = false;
+                    buffer_update = true;
+                    last_id = cur_id;
+                    cur_id = 0;
+                    return;
+                }
+                if (empty()) return; // unmapped or empty dequeued buffer
             }
-            if (empty()) return; // unmapped or empty dequeued buffer
         }
         size_t out = 0;
         while (out < frame.size()) {
-            if (empty() && (!dequeue() || empty())) break;
+            if (empty()) {
+                if (is_streaming_pcm16() && sample_number < cur_length) {
+                    if (!decode_streaming_pcm16_window(cur_addr, cur_length, cur_stereo, sample_number,
+                                                       frame.size() - out) ||
+                        empty())
+                        break;
+                } else if (!dequeue() || empty()) {
+                    break;
+                }
+            }
             size_t before_out = out, before_pos = pos;
+            uint32_t before_sample = sample_number;
             resample(out);
-            if (out == before_out && pos == before_pos) break;
-            if (empty() && out < frame.size() && queue.empty()) break;
+            if (out == before_out && pos == before_pos && sample_number == before_sample) break;
+            if (empty() && out < frame.size() && !(is_streaming_pcm16() && sample_number < cur_length) &&
+                queue.empty())
+                break;
         }
         filters.process(frame);
     }
@@ -403,16 +527,35 @@ struct Voice {
             return;
         }
         const auto &g = gain[m], &s = ramp_start[m];
+        if (!ramp_active[m]) {
+            if (g[0] == 0.0f && g[1] == 0.0f && g[2] == 0.0f && g[3] == 0.0f) return;
+            for (int i = 0; i < SAMPLES_PER_FRAME; i++) {
+                dest[i][0] += int32_t(g[0] * frame[i][0]);
+                dest[i][1] += int32_t(g[1] * frame[i][1]);
+                dest[i][2] += int32_t(g[2] * frame[i][0]);
+                dest[i][3] += int32_t(g[3] * frame[i][1]);
+            }
+            return;
+        }
+        if (s[0] == 0.0f && s[1] == 0.0f && s[2] == 0.0f && s[3] == 0.0f &&
+            g[0] == 0.0f && g[1] == 0.0f && g[2] == 0.0f && g[3] == 0.0f) {
+            ramp_start[m] = g;
+            ramp_active[m] = false;
+            return;
+        }
         for (int i = 0; i < SAMPLES_PER_FRAME; i++) {
             float t = float(i) / float(SAMPLES_PER_FRAME - 1);
-            float k[4];
-            for (int ch = 0; ch < 4; ch++) k[ch] = ramp_active[m] ? s[ch] + (g[ch] - s[ch]) * t : g[ch];
-            dest[i][0] += int32_t(k[0] * frame[i][0]);
-            dest[i][1] += int32_t(k[1] * frame[i][1]);
-            dest[i][2] += int32_t(k[2] * frame[i][0]);
-            dest[i][3] += int32_t(k[3] * frame[i][1]);
+            float k0 = s[0] + (g[0] - s[0]) * t;
+            float k1 = s[1] + (g[1] - s[1]) * t;
+            float k2 = s[2] + (g[2] - s[2]) * t;
+            float k3 = s[3] + (g[3] - s[3]) * t;
+            dest[i][0] += int32_t(k0 * frame[i][0]);
+            dest[i][1] += int32_t(k1 * frame[i][1]);
+            dest[i][2] += int32_t(k2 * frame[i][0]);
+            dest[i][3] += int32_t(k3 * frame[i][1]);
         }
-        if (ramp_active[m]) ramp_start[m] = g, ramp_active[m] = false;
+        ramp_start[m] = g;
+        ramp_active[m] = false;
     }
 
     void status(const Region &w, uint32_t off) {
@@ -430,7 +573,6 @@ struct Mixer {
     float volume[3] = {0, 0, 0}; // master, aux return 0, aux return 1
     bool aux_enabled[2] = {false, false};
     uint16_t output_format = 1;
-    std::array<std::array<Quad, SAMPLES_PER_FRAME>, 3> buffers{};
 
     void parse(const Region &r) {
         uint32_t dirty = r.u32le(DSP_CONFIG);
@@ -463,8 +605,6 @@ bool region1_is_current() {
     return seq16_ge(f1, f0);
 }
 
-int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
-
 uint16_t current_counter() {
     uint32_t region = region1_is_current() ? REGION1 : REGION0;
     return Region{mem::ptr(region)}.u16(FRAME_COUNTER);
@@ -485,6 +625,12 @@ void reset() {
 }
 
 bool game_answered() { return current_counter() != consumed_counter; }
+
+VoiceDebugStats voice_debug_stats(int index) {
+    if (index < 0 || index >= SOURCES) return {};
+    const Voice &v = voices[index];
+    return {v.samples.size(), v.samples.capacity(), v.queue.size(), v.queue.capacity()};
+}
 
 void begin_frame() {
     frame_region_one = region1_is_current();
@@ -516,29 +662,34 @@ void mix_frame(int16_t *out_stereo) {
         for (int m = 0; m < 3; m++) v.mix_into(mixes[m], m);
     }
 
-    // aux buses: with an aux bus enabled the game processes that mix on the CPU, reading it
-    // from the write region and returning it through the read region one frame later
-    for (int a = 0; a < 2; a++) {
-        mixer.buffers[a + 1] = frame_aux_enabled[a] ? aux_in[a] : mixes[a + 1];
-    }
-    mixer.buffers[0] = mixes[0];
-
-    std::memset(out_stereo, 0, sizeof(int16_t) * SAMPLES_PER_FRAME * 2);
+    // Sum main + aux buses in int32_t and clamp once at the end (no premature clipping).
+    // With an aux bus enabled, the game processes that mix on the CPU and returns it one frame later.
+    std::array<int32_t, SAMPLES_PER_FRAME * 2> sum{};
+    constexpr int64_t kMin32 = -2147483648ll;
+    constexpr int64_t kMax32 = 2147483647ll;
     for (int m = 0; m < 3; m++) {
         float g = mixer.volume[m];
-        for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
-            const Quad &q = mixer.buffers[m][s];
-            int16_t l, r;
-            if (mixer.output_format == 0) {
-                l = r = clamp16(int32_t((g * q[0] + g * q[1] + g * q[2] + g * q[3]) / 2));
-            } else {
-                l = clamp16(int32_t(g * q[0] + g * q[2]));
-                r = clamp16(int32_t(g * q[1] + g * q[3]));
+        if (g == 0.0f) continue;
+        const auto &bus = (m == 0) ? mixes[0] : (frame_aux_enabled[m - 1] ? aux_in[m - 1] : mixes[m]);
+        const double gd = double(g);
+        if (mixer.output_format == 0) {
+            for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
+                const Quad &q = bus[s];
+                int64_t mono = int64_t(gd * (double(q[0]) + double(q[1]) + double(q[2]) + double(q[3])) * 0.5);
+                sum[s * 2] = int32_t(std::clamp<int64_t>(int64_t(sum[s * 2]) + mono, kMin32, kMax32));
+                sum[s * 2 + 1] = int32_t(std::clamp<int64_t>(int64_t(sum[s * 2 + 1]) + mono, kMin32, kMax32));
             }
-            out_stereo[s * 2] = clamp16(out_stereo[s * 2] + l);
-            out_stereo[s * 2 + 1] = clamp16(out_stereo[s * 2 + 1] + r);
+        } else {
+            for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
+                const Quad &q = bus[s];
+                int64_t l = int64_t(gd * (double(q[0]) + double(q[2])));
+                int64_t r = int64_t(gd * (double(q[1]) + double(q[3])));
+                sum[s * 2] = int32_t(std::clamp<int64_t>(int64_t(sum[s * 2]) + l, kMin32, kMax32));
+                sum[s * 2 + 1] = int32_t(std::clamp<int64_t>(int64_t(sum[s * 2 + 1]) + r, kMin32, kMax32));
+            }
         }
     }
+    for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) out_stereo[s] = clamp16(sum[s]);
 }
 
 void end_frame(const int16_t *out_stereo) {

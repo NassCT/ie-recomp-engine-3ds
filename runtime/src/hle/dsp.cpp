@@ -35,6 +35,9 @@ struct Dsp : Service {
     std::map<uint32_t, std::deque<uint8_t>> pipes;                                       // DSP -> app data
     bool running = false, clock_started = false;
     bool pumping = false;
+    uint16_t semaphore = 0;
+    uint16_t semaphore_mask = 0;
+    uint8_t headphone_status = 0;
     std::condition_variable pump_cv;
     std::array<int16_t, audio::SAMPLES_PER_FRAME * 2> mix_out{};
 
@@ -51,11 +54,12 @@ struct Dsp : Service {
     // the console it always answers before the next frame; here it is a host thread that may
     // wait for the one running, and when two frames go by unanswered the game loses a whole lap
     // of the ring (1920 samples of music skipped). So a frame waits for the game's answer to the
-    // previous one. The clock checks eight times a frame and catches up after a wait (at most
-    // MAX_OWED frames), so it keeps real time while the game keeps up. A game that has not
-    // answered for MAX_WAIT (loading, or not using the DSP yet) gets its frames anyway until it
-    // answers again.
+    // previous one. The periodic clock polls at FRAME_NS / 2 (~409 Hz, 4x fewer kernel-lock
+    // wakeups than FRAME_NS / 8), and DSP sync/pipe IPCs wake a waiting frame immediately when
+    // the game has answered. After MAX_WAIT without an answer (loading, or not using the DSP yet)
+    // the clock plays free-running frames until the game answers again.
     static constexpr uint64_t MAX_OWED = 8 * FRAME_NS, MAX_WAIT = 20 * FRAME_NS;
+    static constexpr uint64_t CLOCK_POLL_NS = FRAME_NS / 2;
     // times in ns of the kernel clock (real time, or the fixed clock of tests)
     uint64_t last_pump = 0, wait_start = 0, stats_start = 0;
     uint64_t owed_ns = 0;
@@ -134,11 +138,20 @@ struct Dsp : Service {
         }
     }
 
+    // When a frame is parked waiting for the game's answer, flush/pipe/semaphore IPCs can wake it
+    // right away without waiting for the next periodic poll.
+    void pump_if_waiting(Request &req) {
+        if (waiting && running && !pumping && req.lock && req.lock->owns_lock() &&
+            req.lock->mutex() == &kernel::k().lock && audio::game_answered()) {
+            pump();
+        }
+    }
+
     void start_clock() {
         if (clock_started) return;
         clock_started = true;
         last_pump = stats_start = clock_ns();
-        kernel::schedule_periodic(FRAME_NS / 8, [this] { pump(); });
+        kernel::schedule_periodic(CLOCK_POLL_NS, [this] { pump(); });
     }
 
     void write_audio_pipe(Request &req, uint32_t src, uint32_t size) {
@@ -157,12 +170,18 @@ struct Dsp : Service {
             if (state == 0) audio::reset();
             run_unlocked(req, [] { frontend::audio_restart(); });
             running = true;
+            waiting = false;
+            free_running = false;
+            owed_ns = 0;
+            last_pump = clock_ns();
             LOG("dsp: audio %s", state == 0 ? "initialized" : "woken up");
             signal(2, PIPE_AUDIO);
         } else if (state == 1 || state == 3) {
             wait_not_pumping(req);
             bool was_running = running;
             running = false;
+            waiting = false;
+            owed_ns = 0;
             if (was_running) run_unlocked(req, [] { frontend::audio_fade_out(); });
         }
     }
@@ -181,10 +200,34 @@ struct Dsp : Service {
             break;
         }
         case 0x0003: // SendData
-        case 0x0007: // SetSemaphore
         case 0x0013: // FlushDataCache
         case 0x0014: // InvalidateDataCache
-        case 0x0017: // SetSemaphoreMask
+            req.reply(1, 0);
+            pump_if_waiting(req);
+            break;
+        case 0x0007: // SetSemaphore(value)
+            semaphore = uint16_t(req.arg(0));
+            req.reply(1, 0);
+            pump_if_waiting(req);
+            break;
+        case 0x0017: // SetSemaphoreMask(mask)
+            semaphore_mask = uint16_t(req.arg(0));
+            req.reply(1, 0);
+            break;
+        case 0x0018: { // GetSemaphore -> value
+            auto r = req.reply(2, 0);
+            r.push(semaphore);
+            break;
+        }
+        case 0x0019: // ClearSemaphore(mask)
+            semaphore &= uint16_t(~req.arg(0));
+            req.reply(1, 0);
+            pump_if_waiting(req);
+            break;
+        case 0x001C: // SetHeadphoneStatus(status)
+            headphone_status = req.arg(0) != 0 ? 1 : 0;
+            req.reply(1, 0);
+            break;
         case 0x0021: // ForceHeadphoneOut
             req.reply(1, 0);
             break;
@@ -192,7 +235,11 @@ struct Dsp : Service {
             wait_not_pumping(req);
             bool was_running = running;
             running = false;
+            waiting = false;
+            free_running = false;
             owed_ns = 0;
+            semaphore = 0;
+            semaphore_mask = 0;
             pipes.clear();
             if (was_running) run_unlocked(req, [] { frontend::audio_fade_out(); });
             req.reply(1, 0);
@@ -206,6 +253,7 @@ struct Dsp : Service {
         case 0x000D: // WriteProcessPipe(channel, size, buffer)
             if (req.arg(0) == PIPE_AUDIO) write_audio_pipe(req, req.arg(3), req.arg(1));
             req.reply(1, 0);
+            pump_if_waiting(req);
             break;
         case 0x000F: { // GetPipeReadableSize(channel, peer) -> readable byte count
             auto it = pipes.find(req.arg(0));
@@ -253,7 +301,7 @@ struct Dsp : Service {
         }
         case 0x001F: { // GetHeadphoneStatus
             auto r = req.reply(2, 0);
-            r.push(0);
+            r.push(headphone_status);
             break;
         }
         default:
