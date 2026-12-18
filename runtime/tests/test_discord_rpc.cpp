@@ -147,15 +147,26 @@ static void test_cro_module_key_mapping_and_four_languages() {
     CHECK(std::strcmp(discord::place_key_for_cro_modules({"INA_MENU"}), "Title screen") == 0);
     CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu3ogre"}), "Title screen") == 0);
 
-    // IE3 story / main game modules (Team Ogre Attacks!, Bomb Blast, Lightning Bolt) -> "Story mode".
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre"}), "Story mode") == 0);
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3bomb"}), "Story mode") == 0);
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3spark"}), "Story mode") == 0);
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"INA_MAIN3OGRE"}), "Story mode") == 0);
+    // IE3 main modules stay "Title screen" until real gameplay starts (1.7.c-29: IE3 unloads
+    // ina_menu and loads ina_main3ogre BEFORE the title screen is even shown!).
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre"}), "Title screen") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3bomb"}), "Title screen") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3spark"}), "Title screen") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"INA_MAIN3OGRE"}), "Title screen") == 0);
 
-    // Overlap precedence: ina_main* wins over ina_menu during module transitions.
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu", "ina_main3ogre"}), "Story mode") == 0);
-    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre", "ina_menu"}), "Story mode") == 0);
+    // Once active gameplay is confirmed (bottom 3D / real save), ina_main* -> "Story mode".
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre"}, true), "Story mode") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3bomb"}, true), "Story mode") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3spark"}, true), "Story mode") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"INA_MAIN3OGRE"}, true), "Story mode") == 0);
+
+    // ina_menu remains "Title screen" even if gameplay_active is passed as true.
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu"}, true), "Title screen") == 0);
+
+    // Overlap precedence: ina_main* wins over ina_menu once gameplay is active.
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu", "ina_main3ogre"}, false), "Title screen") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_menu", "ina_main3ogre"}, true), "Story mode") == 0);
+    CHECK(std::strcmp(discord::place_key_for_cro_modules({"ina_main3ogre", "ina_menu"}, true), "Story mode") == 0);
 
     // Verify all 6 UI languages (EN, FR, IT, JA, ES, DE) for both CRO states and Playing/Paused states.
     struct LangExpect {
@@ -179,11 +190,12 @@ static void test_cro_module_key_mapping_and_four_languages() {
         CHECK(discord::place_for_cro_modules({}).empty());
         CHECK(discord::place_for_cro_modules({"static"}).empty());
         CHECK(discord::place_for_cro_modules({"ina_menu"}) == le.title_screen);
-        CHECK(discord::place_for_cro_modules({"ina_main3ogre"}) == le.story_mode);
+        CHECK(discord::place_for_cro_modules({"ina_main3ogre"}, false) == le.title_screen);
+        CHECK(discord::place_for_cro_modules({"ina_main3ogre"}, true) == le.story_mode);
 
         const std::string title_json = discord::build_localized_activity(
             "Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!",
-            discord::place_for_cro_modules({"ina_menu"}), false, 1700000100, 1234, 1);
+            discord::place_for_cro_modules({"ina_main3ogre"}, false), false, 1700000100, 1234, 1);
         CHECK(is_valid_utf8(title_json));
         CHECK(title_json.find(std::string("\"details\":\"Inazuma Eleven 3 - Team Ogre Attacks! · ") +
                               le.title_screen + "\"") != std::string::npos);
@@ -195,7 +207,7 @@ static void test_cro_module_key_mapping_and_four_languages() {
 
         const std::string story_paused_json = discord::build_localized_activity(
             "Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!",
-            discord::place_for_cro_modules({"ina_main3ogre"}), true, 1700000100, 1234, 2);
+            discord::place_for_cro_modules({"ina_main3ogre"}, true), true, 1700000100, 1234, 2);
         CHECK(is_valid_utf8(story_paused_json));
         CHECK(story_paused_json.find(std::string("\"details\":\"Inazuma Eleven 3 - Team Ogre Attacks! · ") +
                                      le.story_mode + "\"") != std::string::npos);
@@ -254,27 +266,30 @@ static void test_live_cro_lifecycle_drives_ie3_presence() {
     CHECK(cro::link(MENU_RUN) == 0);
     CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "Écran titre");
 
-    // 4) Unload ina_menu, load ina_main3ogre + LinkCRO -> "En mode histoire".
+    // 4) Unload ina_menu, load ina_main3ogre + LinkCRO: stays "Écran titre" on the title screen
+    //    (1.7.c-29) and switches to "En mode histoire" once active gameplay is confirmed.
     CHECK(cro::unload(MENU_RUN) == 0);
     CHECK(cro::loaded_modules().empty());
     build_minimal_cro_image(MAIN_BUF, "CRO0", "ina_main3ogre");
     CHECK(cro::load(MAIN_BUF, MAIN_RUN, CRO_SIZE, 0, 0, 0, 0, false, 1, &fixed) == 0);
     CHECK(cro::link(MAIN_RUN) == 0);
     CHECK(cro::loaded_modules() == std::vector<std::string>{"ina_main3ogre"});
-    CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "En mode histoire");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), false) == "Écran titre");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), true) == "En mode histoire");
 
     // Switching language to Japanese, Spanish, or German updates the place immediately.
     ui::set_language_code("ja");
-    CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "ストーリーモード");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), false) == "タイトル画面");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), true) == "ストーリーモード");
     ui::set_language_code("es");
-    CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "Modo historia");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), true) == "Modo historia");
     ui::set_language_code("de");
-    CHECK(discord::place_for_cro_modules(cro::loaded_modules()) == "Story-Modus");
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), true) == "Story-Modus");
 
     // 5) Unload ina_main3ogre -> empty place again.
     CHECK(cro::unload(MAIN_RUN) == 0);
     CHECK(cro::loaded_modules().empty());
-    CHECK(discord::place_for_cro_modules(cro::loaded_modules()).empty());
+    CHECK(discord::place_for_cro_modules(cro::loaded_modules(), true).empty());
 
     cro::reset_for_test();
     for (uint32_t p : {CRS_BUF, MENU_BUF, MAIN_BUF}) mem::decommit(p, mem::PAGE);

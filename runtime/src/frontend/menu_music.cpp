@@ -61,7 +61,8 @@ bool load_wav(const std::filesystem::path &path, audio::Stream &out) {
     Uint8 *buf = nullptr;
     Uint32 len = 0;
     if (!SDL_LoadWAV(path.string().c_str(), &spec, &buf, &len)) {
-        LOG("menu music: %s: %s", path.string().c_str(), SDL_GetError());
+        if (log_cfg::diagnostic) LOG("menu music: %s (%s)", path.string().c_str(), SDL_GetError());
+        else LOG("menu music: skipped %s", path.string().c_str());
         return false;
     }
     SDL_AudioSpec want{SDL_AUDIO_S16, 2, spec.freq};

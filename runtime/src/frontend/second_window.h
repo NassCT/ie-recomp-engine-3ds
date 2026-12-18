@@ -180,6 +180,14 @@ struct FocusState {
     }
 };
 
+// Guards against stale/zero frame texture dimensions or zero/minimized window output sizes
+// during live resize or GPU resolution scale transitions (H4).
+inline bool valid_frame_dims(int w, int h) { return w > 0 && h > 0 && w <= 16384 && h <= 16384; }
+
+inline bool can_present_window(bool minimized, int win_w, int win_h, int out_w, int out_h) {
+    return !minimized && win_w > 0 && win_h > 0 && out_w > 0 && out_h > 0;
+}
+
 // Applies the fallback state when the user closes the second window: falls back cleanly
 // to the single-window hybrid layout without quitting the game.
 inline void apply_dismiss_fallback(bool &second_window, std::string &screen_layout) {

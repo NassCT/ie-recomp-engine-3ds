@@ -48,11 +48,13 @@ inline std::string clip_field(std::string text, size_t max_bytes = 127) {
     return text;
 }
 
-// Maps loaded 3DS dynamic CRO module names to a localizable English ui::L(...) key for
-// Inazuma Eleven 3, or nullptr when no recognized IE3 scene module is active.
-//   - ina_main* (ina_main3ogre, ina_main3bomb, ina_main3spark, ...) -> "Story mode"
-//   - ina_menu / ina_menu_* / ina_menu3*                            -> "Title screen"
-inline const char *place_key_for_cro_modules(const std::vector<std::string> &modules) {
+// Maps loaded 3DS dynamic CRO module names plus whether 3D gameplay / Story mode has been
+// entered to a localizable English ui::L(...) key for Inazuma Eleven 3, or nullptr when no
+// recognized IE3 scene module is active.
+//   - ina_main* + gameplay_active == true  -> "Story mode"
+//   - ina_main* + gameplay_active == false -> "Title screen" (IE3 loads ina_main3ogre before the title screen, 1.7.c-29)
+//   - ina_menu / ina_menu_* / ina_menu3*   -> "Title screen"
+inline const char *place_key_for_cro_modules(const std::vector<std::string> &modules, bool gameplay_active = false) {
     auto ascii_lower = [](unsigned char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : char(c); };
     auto starts_with_ci = [&](const std::string &s, const char *prefix) {
         size_t i = 0;
@@ -69,12 +71,14 @@ inline const char *place_key_for_cro_modules(const std::vector<std::string> &mod
         return i == s.size();
     };
 
+    bool has_main = false;
     bool has_menu = false;
     for (const std::string &name : modules) {
-        if (starts_with_ci(name, "ina_main")) return "Story mode";
-        if (equals_ci(name, "ina_menu") || starts_with_ci(name, "ina_menu_") || starts_with_ci(name, "ina_menu3"))
+        if (starts_with_ci(name, "ina_main")) has_main = true;
+        else if (equals_ci(name, "ina_menu") || starts_with_ci(name, "ina_menu_") || starts_with_ci(name, "ina_menu3"))
             has_menu = true;
     }
+    if (has_main) return gameplay_active ? "Story mode" : "Title screen";
     return has_menu ? "Title screen" : nullptr;
 }
 
@@ -114,7 +118,7 @@ inline std::string build_activity_payload(const ActivityPayload &p) {
 }
 
 // Translates the active IE3 CRO module state into the current UI language (or empty string).
-std::string place_for_cro_modules(const std::vector<std::string> &modules);
+std::string place_for_cro_modules(const std::vector<std::string> &modules, bool gameplay_active = false);
 
 // Builds a localized SET_ACTIVITY JSON payload using ui::L("Paused") / ui::L("Playing").
 std::string build_localized_activity(const std::string &title, const std::string &subtitle, const std::string &place,

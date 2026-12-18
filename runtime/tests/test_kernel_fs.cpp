@@ -1342,6 +1342,86 @@ static void test_shared_memory_reclaim_new_svcs_and_bounds() {
     std::filesystem::remove_all(g_test_state_dir, ec);
 }
 
+void test_save_archive_nonzero_write_callback() {
+    auto fs_svc = hle::get_service("fs:USER");
+    CHECK(fs_svc != nullptr);
+    auto run_fs = [&](hle::Service &s, const std::vector<uint32_t> &words, uint32_t *out = nullptr) {
+        uint32_t cmd[64]{};
+        for (size_t i = 0; i < words.size() && i < 64; i++) cmd[i] = words[i];
+        hle::Request req{};
+        req.cmd = cmd;
+        std::memcpy(req.in, cmd, sizeof cmd);
+        s.handle(req);
+        if (out) std::memcpy(out, cmd, sizeof cmd);
+        return cmd[1];
+    };
+
+    static std::atomic<int> cb_calls{0};
+    static uint64_t last_bytes = 0;
+    static std::string last_file;
+    cb_calls.store(0, std::memory_order_relaxed);
+    last_bytes = 0;
+    last_file.clear();
+    hle::fs::set_save_write_callback([](const std::filesystem::path &path, uint64_t bytes) {
+        cb_calls.fetch_add(1, std::memory_order_acq_rel);
+        last_bytes = bytes;
+        last_file = path.filename().string();
+    });
+
+    g_test_state_dir = std::filesystem::temp_directory_path() / "ie3_test_kernel_fs_save_zero";
+    std::error_code ec;
+    std::filesystem::remove_all(g_test_state_dir, ec);
+
+    // Format and open SAVE_DATA archive (id = 4), matching IE3 first-boot flow.
+    uint32_t fs_out[64]{};
+    CHECK(run_fs(*fs_svc, {(0x084Cu << 16) | (1u << 6), 4u /*SAVE_DATA*/}, fs_out) == kernel::RESULT_OK);
+    CHECK(run_fs(*fs_svc, {(0x080Cu << 16) | (3u << 6) | 2u, 4u /*SAVE_DATA*/, 1u, 0u, 0u, 0u}, fs_out) ==
+          kernel::RESULT_OK);
+    const uint32_t a_lo = fs_out[2], a_hi = fs_out[3];
+
+    // 1) Simulate IE3 first-boot pre-allocation: write 65,536 zero bytes to /ina3O_save.dat, Flush, Close.
+    constexpr uint32_t PATH_ADDR = GUEST_SCRATCH_BASE + 0x600u;
+    constexpr uint32_t BUF_ADDR = GUEST_SCRATCH_BASE + 0x1000u;
+    const char *save_name = "/ina3O_save.dat";
+    std::memcpy(mem::ptr(PATH_ADDR), save_name, std::strlen(save_name) + 1);
+    std::memset(mem::ptr(BUF_ADDR), 0, 4096);
+
+    CHECK(run_fs(*fs_svc,
+                 {(0x0802u << 16) | (7u << 6) | 2u, 0u, a_lo, a_hi, 3u, uint32_t(std::strlen(save_name) + 1), 7u, 0u,
+                  0u, PATH_ADDR},
+                 fs_out) == kernel::RESULT_OK);
+    auto f_zero = kernel::get<kernel::Session>(fs_out[3]);
+    CHECK(f_zero != nullptr && f_zero->service != nullptr);
+    for (uint32_t off = 0; off < 65536; off += 4096) {
+        CHECK(run_fs(*f_zero->service,
+                     {(0x0803u << 16) | (4u << 6) | 2u, off, 0u, 4096u, 0u, 0u, BUF_ADDR}) == kernel::RESULT_OK);
+    }
+    CHECK(run_fs(*f_zero->service, {(0x0809u << 16)}) == kernel::RESULT_OK); // Flush
+    CHECK(run_fs(*f_zero->service, {(0x0808u << 16)}) == kernel::RESULT_OK); // Close
+    // All-zero pre-allocated save must NEVER fire save_write_cb (1.7.c-30).
+    CHECK(cb_calls.load(std::memory_order_acquire) == 0);
+
+    // 2) Real player save write containing non-zero bytes fires save_write_cb cleanly.
+    CHECK(run_fs(*fs_svc,
+                 {(0x0802u << 16) | (7u << 6) | 2u, 0u, a_lo, a_hi, 3u, uint32_t(std::strlen(save_name) + 1), 7u, 0u,
+                  0u, PATH_ADDR},
+                 fs_out) == kernel::RESULT_OK);
+    auto f_real = kernel::get<kernel::Session>(fs_out[3]);
+    CHECK(f_real != nullptr && f_real->service != nullptr);
+    std::memcpy(mem::ptr(BUF_ADDR), "IE3SAVE!", 8);
+    CHECK(run_fs(*f_real->service,
+                 {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 256u, 0u, 0u, BUF_ADDR}) == kernel::RESULT_OK);
+    CHECK(run_fs(*f_real->service, {(0x0809u << 16)}) == kernel::RESULT_OK); // Flush
+    CHECK(run_fs(*f_real->service, {(0x0808u << 16)}) == kernel::RESULT_OK); // Close
+    CHECK(cb_calls.load(std::memory_order_acquire) >= 1);
+    CHECK(last_file == "ina3O_save.dat");
+    CHECK(last_bytes >= 256);
+
+    CHECK(run_fs(*fs_svc, {(0x080Eu << 16) | (2u << 6), a_lo, a_hi}) == kernel::RESULT_OK); // CloseArchive
+    hle::fs::set_save_write_callback(nullptr);
+    std::filesystem::remove_all(g_test_state_dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1354,6 +1434,7 @@ int main() {
     test_recomp_fpscr_and_exclusive_monitor();
     test_cro_lookup_cache_and_invalidation();
     test_shared_memory_reclaim_new_svcs_and_bounds();
+    test_save_archive_nonzero_write_callback();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

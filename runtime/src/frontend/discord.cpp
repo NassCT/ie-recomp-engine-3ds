@@ -400,8 +400,8 @@ template <typename Fn> void mutate(Fn &&fn) {
 
 } // namespace
 
-std::string place_for_cro_modules(const std::vector<std::string> &modules) {
-    const char *key = place_key_for_cro_modules(modules);
+std::string place_for_cro_modules(const std::vector<std::string> &modules, bool gameplay_active) {
+    const char *key = place_key_for_cro_modules(modules, gameplay_active);
     if (!key) return {};
     if (std::strcmp(key, "Story mode") == 0) return ui::L("Story mode");
     if (std::strcmp(key, "Title screen") == 0) return ui::L("Title screen");

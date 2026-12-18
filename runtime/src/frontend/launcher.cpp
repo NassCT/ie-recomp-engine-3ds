@@ -542,7 +542,12 @@ void start_title_capture(TitleJob &job, int game, const std::filesystem::path &e
         SDL_Process *proc = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         SDL_DestroyEnvironment(env);
-        if (!proc) LOG("launcher: couldn't start %s to capture its title: %s", exe.string().c_str(), SDL_GetError());
+        if (!proc) {
+            if (log_cfg::diagnostic)
+                LOG("launcher: couldn't start %s to capture its title (%s)", exe.string().c_str(), SDL_GetError());
+            else
+                LOG("launcher: skipped title capture for %s", exe.string().c_str());
+        }
         {
             std::lock_guard lk(job.lock);
             job.process = proc;
