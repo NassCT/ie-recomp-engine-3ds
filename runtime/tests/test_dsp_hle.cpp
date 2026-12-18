@@ -890,6 +890,61 @@ void test_dsp_service_poll_wakeup_and_commands() {
     }
     CHECK(g_restart_calls == 2);
     CHECK(irq_ev->signaled);
+    irq_ev->clear();
+
+    // During a loading stall (no FRAME_COUNTER increment), MAX_WAIT (6 * FRAME_NS = ~29.3 ms)
+    // MUST enter free_running well before AudioPacer's 50-67 ms queue drains and pump all owed
+    // frames without losing audio time to MAX_OWED clamping.
+    g_play_audio_calls = 0;
+    // Frame 1 sets wait_start; frames 2..6 accumulate 5 * FRAME_NS of wait (< MAX_WAIT = 6 * FRAME_NS).
+    for (int i = 0; i < 6; i++) {
+        g_test_ticks += kernel::ns_to_ticks(FRAME_NS + 10'000ull);
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(g_play_audio_calls == 0);
+    // Frame 7 reaches 6 * FRAME_NS elapsed since wait_start (~34.2 ms total, still < 50 ms
+    // low-latency queue): free_running fires and catches up all 7 owed frames (< MAX_OWED = 8).
+    g_test_ticks += kernel::ns_to_ticks(FRAME_NS + 100'000ull);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(g_play_audio_calls == 7);
+    CHECK(irq_ev->signaled);
+    irq_ev->clear();
+
+    // Once the game answers again, free_running disengages cleanly and returns to synchronized wait.
+    put16(REGION0 + FRAME_COUNTER, 2u);
+    g_test_ticks += kernel::ns_to_ticks(FRAME_NS + 100'000ull);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(g_play_audio_calls == 8);
+    // Next frame without a new answer parks back in waiting == true (not stuck in free_running).
+    g_test_ticks += kernel::ns_to_ticks(FRAME_NS + 100'000ull);
+    {
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    CHECK(g_play_audio_calls == 8);
+
+    // Slow-answering sound thread (e.g. answering every 2 * FRAME_NS < MAX_WAIT during boot load):
+    // once owed_ns reaches MAX_OWED (8 * FRAME_NS), Dsp::pump() MUST emit safety frames so
+    // real-time audio never stalls below 100% rate.
+    const int calls_before_slow = g_play_audio_calls;
+    uint16_t slow_fc = 2u;
+    for (int step = 0; step < 12; step++) {
+        g_test_ticks += kernel::ns_to_ticks(2 * FRAME_NS);
+        slow_fc++;
+        put16((slow_fc & 1u) ? (REGION1 + FRAME_COUNTER) : (REGION0 + FRAME_COUNTER), slow_fc);
+        std::unique_lock lk(kernel::k().lock);
+        dsp_pump();
+    }
+    // 12 steps * 2 FRAME_NS = 24 frames elapsed; with MAX_OWED = 8, at least 16 frames must be emitted
+    // (previously clamped to only 12 frames = 50% speed!).
+    CHECK(g_play_audio_calls - calls_before_slow >= 16);
 
     // UnloadComponent resets semaphore state cleanly
     {

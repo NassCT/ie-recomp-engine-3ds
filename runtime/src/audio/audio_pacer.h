@@ -6,9 +6,13 @@
 // to the last part per million. AudioPacer keeps the stream queue near an adaptive target:
 //   - smoothly bends playback ratio by at most +-0.5 % (inaudible, ~9 cents) using a sample-rate-
 //     invariant PI controller so clock drift never piles up latency or drains the queue;
-//   - on a genuine underrun, raises the target gently (bounded by max_target_) and applies a
-//     4-5 ms linear fade-in on resumption; while the queue was running dry, audio_tail() plays a
-//     short mirrored fade-out instead of a hard click;
+//   - on a genuine underrun after audio has started, raises the target gently (bounded by
+//     max_target_) and applies a 4-5 ms linear fade-in on resumption; while the queue was running
+//     dry, audio_tail() plays a short mirrored fade-out instead of a hard click; pure digital
+//     silence before the first audible frame after boot/restart refills cleanly without growing
+//     the target or logging false underruns;
+//   - on queue overflow (> 3x target), requests a mirrored fade-to-zero tail on the first dropped
+//     frame so the stream ramps smoothly to 0 before the gap and fades cleanly back in on resume;
 //   - after sustained clean playback with spare headroom, gently shrinks the target back toward
 //     the initial latency target;
 //   - on pause/menu open, prepare_pause_fade() emits a 4-5 ms linear fade-out from AudioHistory,
@@ -25,7 +29,7 @@ namespace audio {
 
 constexpr int kPacerDefaultSampleRate = 32728;
 constexpr int kDefaultFadeSamples = 160; // ~4.89 ms at 32728 Hz (one DSP frame)
-constexpr int kTailSamples = 128;        // ~3.91 ms at 32728 Hz (underrun tail)
+constexpr int kTailSamples = 128;        // ~3.91 ms at 32728 Hz (underrun / overflow tail)
 
 class AudioPacer {
 public:
@@ -56,17 +60,25 @@ public:
         int silence = 0;        // stereo samples of silence to queue before this frame
         bool fade_in = false;   // apply a linear fade-in at the start of this frame
         bool fade_out = false;  // apply a linear fade-out at the end of this frame
+        bool fade_tail = false; // emit a mirrored fade-to-zero tail before dropping frames
         double ratio = 1.0;     // playback frequency ratio for the stream
     };
 
     // One chunk of `count` stereo samples is ready; `queued` stereo samples are still waiting
     // in the stream; `underrun_samples` were requested by the device beyond what was queued since
-    // the previous call; `coming` stereo samples are immediately following in a catch-up burst.
-    Decision next(int queued, int count, int underrun_samples, bool fast_forward = false, int coming = 0) {
+    // the previous call; `coming` stereo samples are immediately following in a catch-up burst;
+    // `silent_frame` is true when the current frame is pure digital silence (all zeros).
+    Decision next(int queued, int count, int underrun_samples, bool fast_forward = false, int coming = 0,
+                  bool silent_frame = false) {
         queued = std::max(0, queued);
         count = std::max(1, count);
         underrun_samples = std::max(0, underrun_samples);
         coming = std::max(0, coming);
+
+        if (!started_) {
+            started_ = true;
+            if (silent_frame) awaiting_audio_ = true;
+        }
 
         const bool starved = underrun_samples > 0;
         const double base = base_ratio_ * speed_;
@@ -78,13 +90,16 @@ public:
             d.fade_in = d.fade_out = true;
             smoothed_ = -1.0;
             dropped_ = true;
+            pushed_ = false;
             restart_ = false;
             return d;
         }
 
         if (queued > target_ * 3) {
             d.push = false;
+            d.fade_tail = !dropped_ && pushed_;
             dropped_ = true;
+            pushed_ = false;
             stats_.dropped++;
             d.ratio = base * (1.0 + kMaxAdjust);
             return d;
@@ -96,19 +111,20 @@ public:
 
         if (starved || restart_) {
             const bool on_purpose = restart_;
-            if (!on_purpose) {
+            const bool silent_gap = !on_purpose && (awaiting_audio_ || silent_samples_ >= target_);
+            if (on_purpose) {
+                stats_.refills++;
+            } else if (!silent_gap) {
                 const int grow = std::max(step, underrun_samples) + count;
                 target_ = std::min(target_ + grow, std::max(max_target_, min_target_));
                 stats_.underruns++;
                 stats_.silence_samples += uint64_t(underrun_samples);
-            } else {
-                stats_.refills++;
             }
             calm_samples_ = 0;
             calm_min_ = 1 << 30;
             restart_ = false;
-            d.silence = on_purpose ? std::max(0, target_ - count - queued)
-                                   : std::max(0, min_target_ / 2 - count - queued - coming);
+            d.silence = (on_purpose || silent_gap) ? std::max(0, target_ - count - queued)
+                                                   : std::max(0, min_target_ / 2 - count - queued - coming);
             d.fade_in = true;
             smoothed_ = -1.0;
             integral_ = std::min(integral_, 0.0);
@@ -130,12 +146,24 @@ public:
         const double err = (smoothed_ - target_) / target_;
         integral_ = std::clamp(integral_ + err * kIntegralPerSec * dt, -kMaxAdjust, kMaxAdjust);
         d.ratio = base * (1.0 + std::clamp(err * kGain + integral_, -kMaxAdjust, kMaxAdjust));
+        if (silent_frame) {
+            silent_samples_ = std::min(max_target_, silent_samples_ + count);
+        } else {
+            silent_samples_ = 0;
+            awaiting_audio_ = false;
+        }
+        pushed_ = !d.fade_out;
         return d;
     }
 
     // Marks an intentional gap (startup, pause/resume, DSP reset): the next frame refills up to
     // target with a fade-in and does not count as an underrun or raise the target.
-    void restart() { restart_ = true; }
+    void restart() {
+        restart_ = true;
+        awaiting_audio_ = true;
+        silent_samples_ = 0;
+        pushed_ = false;
+    }
 
     void set_speed(double speed) {
         if (speed > 0.0) speed_ = speed;
@@ -159,6 +187,9 @@ public:
         smoothed_ = -1.0;
         integral_ = 0.0;
         restart_ = true;
+        awaiting_audio_ = true;
+        silent_samples_ = 0;
+        pushed_ = false;
     }
 
     int target() const { return target_; }
@@ -185,7 +216,11 @@ private:
     double speed_ = 1.0;
     double smoothed_ = -1.0;
     double integral_ = 0.0;
+    int silent_samples_ = 0;
     bool dropped_ = false;
+    bool pushed_ = false;
+    bool started_ = false;
+    bool awaiting_audio_ = false;
     bool restart_ = false;
     Stats stats_;
 };
@@ -232,10 +267,21 @@ private:
     int filled_ = 0;
 };
 
-// Generates a smooth fade-to-zero tail when the device runs dry, mirroring the newest `n` stereo
-// samples so the waveform turns back smoothly without a step discontinuity.
+// Returns true if every sample in `frames` stereo s16 frames is digitally zero.
+inline bool is_silent_frames(const int16_t *samples, int frames) {
+    if (!samples || frames <= 0) return true;
+    const int n = frames * 2;
+    for (int i = 0; i < n; i++) {
+        if (samples[i] != 0) return false;
+    }
+    return true;
+}
+
+// Generates a smooth fade-to-zero tail when the device runs dry or drops frames, mirroring the
+// newest `n` stereo samples so the waveform turns back smoothly to exact zero without a click.
 inline void audio_tail(const int16_t *last, int n, int16_t *out, int len) {
     if (!out || len <= 0) return;
+    const int denom = std::max(1, len - 1);
     for (int i = 0; i < len; i++) {
         if (!last || n <= 0) {
             out[i * 2] = 0;
@@ -243,9 +289,9 @@ inline void audio_tail(const int16_t *last, int n, int16_t *out, int len) {
             continue;
         }
         const int from = n - 1 - (i % n);
-        const int gain = len - i; // len/len at start -> 1/len at end
-        out[i * 2] = int16_t(int64_t(last[from * 2]) * gain / len);
-        out[i * 2 + 1] = int16_t(int64_t(last[from * 2 + 1]) * gain / len);
+        const int gain = (len > 1) ? (len - 1 - i) : 0; // 1.0 at start -> exact 0.0 at end
+        out[i * 2] = int16_t(int64_t(last[from * 2]) * gain / denom);
+        out[i * 2 + 1] = int16_t(int64_t(last[from * 2 + 1]) * gain / denom);
     }
 }
 
