@@ -62,11 +62,11 @@ def extract_frontend_ui_keys() -> set[str]:
         for lit in re.findall(r'"((?:[^"\\]|\\.)*)"', blk):
             keys.add(unescape_c(lit))
 
-    m_tabs = re.search(r"kTabs\[\d*\]", pause_cpp)
-    assert m_tabs is not None, "kTabs definition not found in pause_menu.cpp"
-    tabs_idx = m_tabs.start()
-    tabs_blk = pause_cpp[tabs_idx : pause_cpp.index("};", tabs_idx)]
-    for m in re.finditer(r'\{"[^"]+",\s*"((?:[^"\\]|\\.)*)"', tabs_blk):
+    m_nav = re.search(r"kNavEntries\[[^\]]*\]", pause_cpp)
+    assert m_nav is not None, "kNavEntries definition not found in pause_menu.cpp"
+    nav_idx = m_nav.start()
+    nav_blk = pause_cpp[nav_idx : pause_cpp.index("};", nav_idx)]
+    for m in re.finditer(r'\{kPage\w+,\s*"((?:[^"\\]|\\.)*)"', nav_blk):
         keys.add(unescape_c(m.group(1)))
 
     return keys

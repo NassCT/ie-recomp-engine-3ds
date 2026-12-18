@@ -2377,7 +2377,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     menu_cb.benchmark_applied = [&](int scale_val) {
         LOG("[bench] applied recommended 3D resolution: x%d", scale_val);
     };
-    pause_menu::init(window, renderer, title, menu_cb);
+    // Under the menu's title: the cartridge's own title ("Team Ogre Attacks!"), as on the DS menu.
+    pause_menu::init(window, renderer, (known && known->version && *known->version) ? std::string(known->version) : title,
+                     menu_cb);
     pause_menu::set_active_renderer(active_renderer_label());
     apply_resolution_setting(true);
     if (benchmark_requested_from_cli_or_env()) {

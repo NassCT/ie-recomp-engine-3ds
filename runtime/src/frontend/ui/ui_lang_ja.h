@@ -723,6 +723,8 @@ inline constexpr UiText kUiJapanese[] = {
      "チームレベル %d · %d人"},
     {"Texture smoothing",
      "テクスチャスムージング"},
+    {"The 3DS buttons and the port's shortcuts",
+     "3DS のボタンと移植版のショートカット"},
     {"The DS buttons and the port's shortcuts",
      "DS のボタンと移植版のショートカット"},
     {"The buttons drawn on the screen. Auto shows them while no controller is connected.",

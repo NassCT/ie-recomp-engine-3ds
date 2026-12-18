@@ -723,6 +723,8 @@ inline constexpr UiText kUiItalian[] = {
      "Livello squadra %d · %d giocatori"},
     {"Texture smoothing",
      "Filtro texture"},
+    {"The 3DS buttons and the port's shortcuts",
+     "I pulsanti del 3DS e le scorciatoie del port"},
     {"The DS buttons and the port's shortcuts",
      "I pulsanti del DS e le scorciatoie del port"},
     {"The buttons drawn on the screen. Auto shows them while no controller is connected.",
