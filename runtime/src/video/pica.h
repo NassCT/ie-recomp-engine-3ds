@@ -24,10 +24,15 @@ struct SceneInfo {
     uint64_t serial = 0;
 };
 SceneInfo scene_info();
+// Enables/disables per-draw bottom-screen texture signature hashing used only by standalone smart layout.
+void set_smart_layout_active(bool on);
+bool smart_layout_active();
 // records every draw of the next top-screen frame into a text file (F12 captures)
 void request_draw_log(const std::string &path);
 // the same for the next `frames` top frames in a row: <dir>/000_draws.txt, 001_draws.txt, ...
 void request_draw_burst(const std::string &dir, int frames);
+// true while a frame draw log is actively being recorded (allows callers to skip formatting when off)
+bool draw_log_active();
 // adds a line to the draw log being recorded (the renderer's own decisions)
 void draw_log_note(const char *line);
 // a screen's frame is finished (its display transfer): `height` 400 top, 320 bottom
@@ -63,10 +68,10 @@ int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
-// the size of the 2D HUD (dialogue boxes etc.), 0.4-1 (GPU renderer)
+// the size of the 2D HUD (dialogue boxes etc.), 0.4-1.2 (GPU renderer)
 void set_hud_scale(float scale);
-// widescreen: the 3D camera's zoom, 0.6-1 (1: the game's own; less pulls back to show more of the
-// scene around the middle as well as at the sides)
+// widescreen: the 3D camera's zoom, 0.6-1.2 (1: the game's own; less pulls back to show more of the
+// scene around the middle as well as at the sides, >1 zooms in)
 void set_camera_zoom(float zoom);
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60
 void set_frame_interpolation(bool on);

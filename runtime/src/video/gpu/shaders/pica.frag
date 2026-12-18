@@ -1,4 +1,7 @@
 #version 450
+#if defined(NO_ALPHA_TEST) && !defined(WDEPTH)
+layout(early_fragment_tests) in;
+#endif
 // PICA200 fragment pipeline as one shader, configured per draw: texture units 0-2, fragment
 // lighting, the six-stage TEV combiner (in 8-bit integer math, like the hardware), fog and
 // the alpha test. Blending, depth, stencil and the write mask are pipeline state.
@@ -28,7 +31,8 @@ layout(set = 3, binding = 0) uniform Frag {
     ivec4 flags;        // x: bit 0 lighting, 1 fog, 2 fog flip, 3 tex2 uses tex1 coords, 4 tex0 projected, 5 W-buffer;
                         // y: sampled texture units (bits 0-2)
     vec4 fog_color;
-    ivec4 tex_wrap[3];  // x: border on s, y: border on t
+    ivec4 tex_wrap[3];  // x: border on s, y: bit 0 border on t + bits 1-2 wrap_t (0 clamp, 1 repeat, 2 mirror),
+                        // z: widened RTT margin (unscaled rows), w: widened RTT total height (0 = ordinary texture)
     vec4 tex_border[3];
     // fragment lighting
     ivec4 light_misc;   // x: lights, y: config0, z: config1, w: lighting config (LUT set)
@@ -47,9 +51,25 @@ int div255(int x) { return (x + 1 + (x >> 8)) >> 8; }
 
 vec4 sample_unit(int unit, sampler2D s, vec2 uv) {
     if (((flags.y >> unit) & 1) == 0) return vec4(0.0);
-    if ((tex_wrap[unit].x != 0 && (uv.x < 0.0 || uv.x > 1.0)) || (tex_wrap[unit].y != 0 && (uv.y < 0.0 || uv.y > 1.0)))
+    if ((tex_wrap[unit].x != 0 && (uv.x < 0.0 || uv.x > 1.0)) ||
+        ((tex_wrap[unit].y & 1) != 0 && (uv.y < 0.0 || uv.y > 1.0)))
         return tex_border[unit];
-    return texture(s, vec2(uv.x, 1.0 - uv.y));
+    float v = 1.0 - uv.y;
+    if (tex_wrap[unit].w > 0) {
+        int wm = (tex_wrap[unit].y >> 1) & 3;
+        if (wm == 1) {
+            v = fract(v);
+        } else if (wm == 2) {
+            float p = mod(v, 2.0);
+            v = p < 1.0 ? p : 2.0 - p;
+        } else {
+            v = clamp(v, 0.0, 1.0);
+        }
+        float m = float(tex_wrap[unit].z);
+        float total_h = float(tex_wrap[unit].w);
+        v = (m + v * (total_h - 2.0 * m)) / total_h;
+    }
+    return texture(s, vec2(uv.x, v));
 }
 
 // ---- fragment lighting ----
@@ -61,7 +81,7 @@ float lut_value(int table, int index, float delta) {
 
 vec3 safe_normalize(vec3 v) {
     float l = length(v);
-    return l > 0.0 ? v / l : vec3(0.0);
+    return (l > 0.0 && !isnan(l) && !isinf(l)) ? v / l : vec3(0.0);
 }
 
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -71,8 +91,16 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
     int c0 = light_misc.y, c1 = light_misc.z, config = light_misc.w;
     vec4 q = v_quat;
     float ql = length(q);
-    if (ql > 0.0) q /= ql;
-    vec3 view = v_view.xyz;
+    if (ql > 0.0 && !isnan(ql) && !isinf(ql)) {
+        q /= ql;
+    } else {
+        q = vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec3 view = vec3(
+        (isnan(v_view.x) || isinf(v_view.x)) ? 0.0 : v_view.x,
+        (isnan(v_view.y) || isinf(v_view.y)) ? 0.0 : v_view.y,
+        (isnan(v_view.z) || isinf(v_view.z)) ? 0.0 : v_view.z
+    );
 
     vec4 shadow = vec4(1.0);
     if ((c0 & 1) != 0) {
@@ -102,13 +130,15 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
         bool two_sided = spot.w != 0.0;
         vec3 lv = pos.w != 0.0 ? pos.xyz : pos.xyz + view;
         float len = length(lv);
-        lv = len > 0.0 ? lv / len : vec3(0.0);
+        bool len_ok = (len > 0.0 && !isnan(len) && !isinf(len));
+        lv = len_ok ? lv / len : vec3(0.0);
         vec3 half_v = nview + lv;
         vec3 nhalf = safe_normalize(half_v);
 
         float dist_atten = 1.0;
         if (((c1 >> (24 + num)) & 1) == 0) {
-            float loc = clamp(att.y * len + att.x, 0.0, 1.0);
+            float safe_len = len_ok ? len : 0.0;
+            float loc = clamp(att.y * safe_len + att.x, 0.0, 1.0);
             int index = int(clamp(floor(loc * 256.0), 0.0, 255.0));
             dist_atten = lut_value(16 + num, index, loc * 256.0 - float(index));
         }
@@ -160,7 +190,7 @@ void lighting(ivec4 tex[4], out ivec4 primary, out ivec4 secondary) {
         float clamp_h = ((c0 >> 27) & 1) != 0 && nl == 0.0 ? 0.0 : 1.0;
         if (geo != 0) {
             float g = dot(half_v, half_v);
-            g = g == 0.0 ? 0.0 : min(nl / g, 1.0);
+            g = (g > 0.0 && !isnan(g) && !isinf(g)) ? min(nl / g, 1.0) : 0.0;
             if ((geo & 1) != 0) specular0 *= g;
             if ((geo & 2) != 0) specular1 *= g;
         }
@@ -224,6 +254,7 @@ int dot3(ivec3 a, ivec3 b) {
     return clamp(p.x + p.y + p.z, 0, 255);
 }
 
+#ifndef NO_ALPHA_TEST
 bool test(int func, int a, int b) {
     if (func == 0) return false;
     if (func == 1) return true;
@@ -234,10 +265,11 @@ bool test(int func, int a, int b) {
     if (func == 6) return a > b;
     return a >= b;
 }
+#endif
 
 void main() {
     vec2 uv0 = v_tc01.xy;
-    if ((flags.x & 16) != 0 && v_tc2w.z != 0.0) uv0 /= v_tc2w.z;
+    if ((flags.x & 16) != 0 && v_tc2w.z != 0.0 && !isnan(v_tc2w.z) && !isinf(v_tc2w.z)) uv0 /= v_tc2w.z;
     vec2 uv2 = (flags.x & 8) != 0 ? v_tc01.zw : v_tc2w.xy;
     ivec4 tex[4];
     tex[0] = to_u8(sample_unit(0, tex0, uv0));
@@ -286,8 +318,11 @@ void main() {
 
     // the w-buffer (depth from w, not z) is the only depth this shader writes: compiled as the
     // WDEPTH variant for its draws. Writing gl_FragDepth at all turns off the GPU's early depth
-    // test, so every hidden fragment (foliage, walls) would be shaded; at 4x that was most of a frame
-    float depth = (flags.x & 32) != 0 ? clamp(v_wdepth, 0.0, 1.0) : gl_FragCoord.z;
+    // test, so every hidden fragment (foliage, walls) would be shaded; at 4x that was most of a frame.
+    // Opaque draws (alpha test off or always-pass) use the NO_ALPHA_TEST variant which removes
+    // discard and enables layout(early_fragment_tests) in; so Early-Z / Hi-Z stays active.
+    float wdepth_safe = (!isnan(v_wdepth) && !isinf(v_wdepth)) ? clamp(v_wdepth, 0.0, 1.0) : 1.0;
+    float depth = (flags.x & 32) != 0 ? wdepth_safe : gl_FragCoord.z;
 #ifdef WDEPTH
     gl_FragDepth = depth;
 #endif
@@ -299,6 +334,8 @@ void main() {
         color.rgb = ivec3(f * vec3(color.rgb) + (1.0 - f) * fog_color.rgb * 255.0);
     }
 
+#ifndef NO_ALPHA_TEST
     if ((misc.z & 8) != 0 && !test(misc.z & 7, color.a, misc.w)) discard;
+#endif
     out_color = vec4(color) / 255.0;
 }

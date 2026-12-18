@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -108,71 +109,132 @@ Rgba texel(const Texture &t, uint32_t x, uint32_t y) {
     }
 }
 
-// Decodes a full tiled texture into linear RGBA8 in fetch row order (row 0 = v = 0, i.e. y_tiled = height - 1).
-// Bit-for-bit identical to calling texel(t, x, t.height - 1 - fy) for every (x, fy).
-void decode_to_rgba_flipped(const Texture &t, Rgba *out) {
-    const uint8_t *d = t.data;
-    const uint32_t w = t.width, h = t.height;
+// Decodes a full tiled texture into linear RGBA8 (FlipY = true: row 0 = v = 0 for software fetch;
+// FlipY = false: row 0 = memory row 0 / v = 1 for GPU upload). Bit-for-bit identical to calling
+// texel(t, x, FlipY ? (t.height - 1 - fy) : fy) for every (x, fy).
+template <bool FlipY, bool HasAlpha>
+void decode_etc1_to_rgba(const uint8_t *d, uint32_t w, uint32_t h, uint8_t *out_bytes) {
     const uint32_t tiles_x = w >> 3, tiles_y = h >> 3;
-
-    if (t.format == T_ETC1 || t.format == T_ETC1A4) {
-        const bool has_alpha = (t.format == T_ETC1A4);
-        const size_t tile_stride = has_alpha ? 64u : 32u;
-        const size_t sub_stride = has_alpha ? 16u : 8u;
-        for (uint32_t ty = 0; ty < tiles_y; ++ty) {
-            for (uint32_t tx = 0; tx < tiles_x; ++tx) {
-                const uint8_t *tile = d + (size_t(ty) * tiles_x + tx) * tile_stride;
-                for (uint32_t sy = 0; sy < 2; ++sy) {
-                    for (uint32_t sx = 0; sx < 2; ++sx) {
-                        const uint8_t *sub = tile + (sx + 2 * sy) * sub_stride;
-                        uint64_t alpha_word = 0;
-                        if (has_alpha) {
-                            std::memcpy(&alpha_word, sub, 8);
-                            sub += 8;
-                        }
-                        uint64_t block = 0;
-                        std::memcpy(&block, sub, 8);
-                        const bool flip = ((block >> 32) & 1u) != 0;
-                        const bool diff = ((block >> 33) & 1u) != 0;
-                        int br[2], bg[2], bb[2];
-                        if (diff) {
-                            auto delta = [&](int shift) { return int(int64_t(block << (61 - shift)) >> 61); };
-                            const int r0 = int((block >> 59) & 31u);
-                            const int g0 = int((block >> 51) & 31u);
-                            const int b0 = int((block >> 43) & 31u);
-                            br[0] = expand5(uint32_t(r0));
-                            bg[0] = expand5(uint32_t(g0));
-                            bb[0] = expand5(uint32_t(b0));
-                            br[1] = expand5(uint32_t(r0 + delta(56)) & 31u);
-                            bg[1] = expand5(uint32_t(g0 + delta(48)) & 31u);
-                            bb[1] = expand5(uint32_t(b0 + delta(40)) & 31u);
+    constexpr size_t tile_stride = HasAlpha ? 64u : 32u;
+    constexpr size_t sub_stride = HasAlpha ? 16u : 8u;
+    for (uint32_t ty = 0; ty < tiles_y; ++ty) {
+        const uint32_t tile_by = ty << 3;
+        for (uint32_t tx = 0; tx < tiles_x; ++tx) {
+            const uint8_t *tile = d + (size_t(ty) * tiles_x + tx) * tile_stride;
+            const uint32_t tile_bx = tx << 3;
+            for (uint32_t sy = 0; sy < 2; ++sy) {
+                const uint32_t by = tile_by + (sy << 2);
+                for (uint32_t sx = 0; sx < 2; ++sx) {
+                    const uint32_t bx = tile_bx + (sx << 2);
+                    const uint8_t *sub = tile + (sx + 2 * sy) * sub_stride;
+                    uint64_t alpha_word = 0;
+                    if constexpr (HasAlpha) {
+                        std::memcpy(&alpha_word, sub, 8);
+                        sub += 8;
+                    }
+                    uint64_t block = 0;
+                    std::memcpy(&block, sub, 8);
+                    const bool flip = ((block >> 32) & 1u) != 0;
+                    const bool diff = ((block >> 33) & 1u) != 0;
+                    int br0, bg0, bb0, br1, bg1, bb1;
+                    if (diff) {
+                        auto delta = [&](int shift) { return int(int64_t(block << (61 - shift)) >> 61); };
+                        const int r0 = int((block >> 59) & 31u);
+                        const int g0 = int((block >> 51) & 31u);
+                        const int b0 = int((block >> 43) & 31u);
+                        br0 = expand5(uint32_t(r0));
+                        bg0 = expand5(uint32_t(g0));
+                        bb0 = expand5(uint32_t(b0));
+                        br1 = expand5(uint32_t(r0 + delta(56)) & 31u);
+                        bg1 = expand5(uint32_t(g0 + delta(48)) & 31u);
+                        bb1 = expand5(uint32_t(b0 + delta(40)) & 31u);
+                    } else {
+                        br0 = expand4(uint32_t((block >> 60) & 15u));
+                        bg0 = expand4(uint32_t((block >> 52) & 15u));
+                        bb0 = expand4(uint32_t((block >> 44) & 15u));
+                        br1 = expand4(uint32_t((block >> 56) & 15u));
+                        bg1 = expand4(uint32_t((block >> 48) & 15u));
+                        bb1 = expand4(uint32_t((block >> 40) & 15u));
+                    }
+                    const int *t0 = ETC1_MODIFIERS[(block >> 37) & 7u];
+                    const int *t1 = ETC1_MODIFIERS[(block >> 34) & 7u];
+                    auto pack_rgb = [](int r, int g, int b) -> uint32_t {
+                        const uint32_t rb = clamp_u8(r), gb = clamp_u8(g), bb = clamp_u8(b);
+                        if constexpr (std::endian::native == std::endian::little) {
+                            return rb | (gb << 8) | (bb << 16) | (HasAlpha ? 0u : 0xFF000000u);
                         } else {
-                            br[0] = expand4(uint32_t((block >> 60) & 15u));
-                            bg[0] = expand4(uint32_t((block >> 52) & 15u));
-                            bb[0] = expand4(uint32_t((block >> 44) & 15u));
-                            br[1] = expand4(uint32_t((block >> 56) & 15u));
-                            bg[1] = expand4(uint32_t((block >> 48) & 15u));
-                            bb[1] = expand4(uint32_t((block >> 40) & 15u));
+                            const Rgba c{uint8_t(rb), uint8_t(gb), uint8_t(bb), HasAlpha ? uint8_t(0) : uint8_t(255)};
+                            uint32_t v = 0;
+                            std::memcpy(&v, &c, 4);
+                            return v;
                         }
-                        const int *tbl[2] = {ETC1_MODIFIERS[(block >> 37) & 7u], ETC1_MODIFIERS[(block >> 34) & 7u]};
-                        const uint32_t bx = (tx << 3) + (sx << 2);
-                        const uint32_t by = (ty << 3) + (sy << 2);
-                        for (uint32_t lx = 0; lx < 4; ++lx) {
-                            for (uint32_t ly = 0; ly < 4; ++ly) {
-                                const uint32_t tidx = (lx << 2) | ly;
-                                const int s = (flip ? (ly >= 2) : (lx >= 2)) ? 1 : 0;
-                                int m = tbl[s][(block >> tidx) & 1u];
-                                if ((block >> (16u + tidx)) & 1u) m = -m;
-                                const uint8_t a = has_alpha ? expand4(uint32_t((alpha_word >> (tidx << 2)) & 15u)) : 255u;
-                                const uint32_t fy = h - 1u - (by + ly);
-                                out[size_t(fy) * w + (bx + lx)] = {clamp_u8(br[s] + m), clamp_u8(bg[s] + m),
-                                                                   clamp_u8(bb[s] + m), a};
+                    };
+                    const uint32_t pal0[4] = {
+                        pack_rgb(br0 + t0[0], bg0 + t0[0], bb0 + t0[0]),
+                        pack_rgb(br0 + t0[1], bg0 + t0[1], bb0 + t0[1]),
+                        pack_rgb(br0 - t0[0], bg0 - t0[0], bb0 - t0[0]),
+                        pack_rgb(br0 - t0[1], bg0 - t0[1], bb0 - t0[1]),
+                    };
+                    const uint32_t pal1[4] = {
+                        pack_rgb(br1 + t1[0], bg1 + t1[0], bb1 + t1[0]),
+                        pack_rgb(br1 + t1[1], bg1 + t1[1], bb1 + t1[1]),
+                        pack_rgb(br1 - t1[0], bg1 - t1[0], bb1 - t1[0]),
+                        pack_rgb(br1 - t1[1], bg1 - t1[1], bb1 - t1[1]),
+                    };
+                    const uint32_t lo_bits = uint32_t(block);
+                    const uint32_t sign_bits = lo_bits >> 16;
+                    auto write_px = [&](uint8_t *dst, const uint32_t *pal, uint32_t tidx) {
+                        const uint32_t idx = (((sign_bits >> tidx) & 1u) << 1) | ((lo_bits >> tidx) & 1u);
+                        uint32_t px = pal[idx];
+                        if constexpr (HasAlpha) {
+                            const uint32_t a = expand4(uint32_t((alpha_word >> (tidx << 2)) & 15u));
+                            if constexpr (std::endian::native == std::endian::little) {
+                                px |= a << 24;
+                                std::memcpy(dst, &px, 4);
+                            } else {
+                                std::memcpy(dst, &px, 3);
+                                dst[3] = uint8_t(a);
                             }
+                        } else {
+                            std::memcpy(dst, &px, 4);
+                        }
+                    };
+                    const ptrdiff_t row_step = FlipY ? -ptrdiff_t(size_t(w) * 4u) : ptrdiff_t(size_t(w) * 4u);
+                    uint8_t *row = out_bytes + (size_t(FlipY ? (h - 1u - by) : by) * w + bx) * 4u;
+                    if (flip) {
+                        for (uint32_t ly = 0; ly < 4; ++ly, row += row_step) {
+                            const uint32_t *pal = (ly < 2) ? pal0 : pal1;
+                            write_px(row + 0, pal, 0u + ly);
+                            write_px(row + 4, pal, 4u + ly);
+                            write_px(row + 8, pal, 8u + ly);
+                            write_px(row + 12, pal, 12u + ly);
+                        }
+                    } else {
+                        for (uint32_t ly = 0; ly < 4; ++ly, row += row_step) {
+                            write_px(row + 0, pal0, 0u + ly);
+                            write_px(row + 4, pal0, 4u + ly);
+                            write_px(row + 8, pal1, 8u + ly);
+                            write_px(row + 12, pal1, 12u + ly);
                         }
                     }
                 }
             }
         }
+    }
+}
+
+template <bool FlipY>
+void decode_to_rgba_bytes(const Texture &t, uint8_t *out_bytes) {
+    const uint8_t *d = t.data;
+    const uint32_t w = t.width, h = t.height;
+    const uint32_t tiles_x = w >> 3, tiles_y = h >> 3;
+
+    if (t.format == T_ETC1) {
+        decode_etc1_to_rgba<FlipY, false>(d, w, h, out_bytes);
+        return;
+    }
+    if (t.format == T_ETC1A4) {
+        decode_etc1_to_rgba<FlipY, true>(d, w, h, out_bytes);
         return;
     }
 
@@ -183,8 +245,9 @@ void decode_to_rgba_flipped(const Texture &t, Rgba *out) {
             for (uint32_t tx = 0; tx < tiles_x; ++tx, base_i += 64u) {
                 const uint32_t bx = tx << 3;
                 for (uint32_t k = 0; k < 64u; ++k) {
-                    const uint32_t fy = h - 1u - (by + MORTON_Y[k]);
-                    out[size_t(fy) * w + (bx + MORTON_X[k])] = decode_one(base_i + k);
+                    const uint32_t fy = FlipY ? (h - 1u - (by + MORTON_Y[k])) : (by + MORTON_Y[k]);
+                    const Rgba c = decode_one(base_i + k);
+                    std::memcpy(out_bytes + (size_t(fy) * w + (bx + MORTON_X[k])) * 4u, &c, 4);
                 }
             }
         }
@@ -236,9 +299,14 @@ void decode_to_rgba_flipped(const Texture &t, Rgba *out) {
         });
         break;
     default:
-        std::memset(out, 0, size_t(w) * h * sizeof(Rgba));
+        std::memset(out_bytes, 0, size_t(w) * h * 4u);
         break;
     }
+}
+
+void decode_to_rgba_flipped(const Texture &t, Rgba *out) {
+    static_assert(sizeof(Rgba) == 4, "Rgba must be tightly packed RGBA8");
+    decode_to_rgba_bytes<true>(t, reinterpret_cast<uint8_t *>(out));
 }
 
 // ---- decoded RGBA8 texture cache ----
@@ -496,6 +564,11 @@ void ensure_decoded_texture(Texture &t) {
 }
 
 void decode_texture(const Texture &t, uint8_t *rgba) {
+    if (!t.data || !rgba || !t.width || !t.height) return;
+    if (((t.width | t.height) & 7u) == 0u) {
+        decode_to_rgba_bytes<false>(t, rgba);
+        return;
+    }
     for (uint32_t y = 0; y < t.height; y++)
         for (uint32_t x = 0; x < t.width; x++) {
             Rgba c = texel(t, x, y);

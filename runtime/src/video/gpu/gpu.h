@@ -14,6 +14,8 @@ namespace pica::gpu {
 
 // starts the GPU renderer on `device`; false if it can't (the software renderer is used)
 bool init(SDL_GPUDevice *device);
+// releases all persistent GPU buffers, staging textures, cached pipelines/textures/surfaces
+void shutdown();
 bool active();
 int take_readback_count(); // readbacks since the last call
 void take_pass_counts(int *passes, int *flushes); // render passes and batches since the last call

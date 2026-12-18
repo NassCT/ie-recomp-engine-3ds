@@ -21,6 +21,7 @@ SDL_CPP = ROOT / "runtime" / "src" / "frontend" / "sdl.cpp"
 SHADER_NAMES = (
     "pica_vert",
     "pica_frag",
+    "pica_opaque_frag",
     "fullscreen_vert",
     "blit_lcd_frag",
     "pica_wdepth_frag",
@@ -124,14 +125,23 @@ class MetalMslShadersTest(unittest.TestCase):
     def test_pica_frag_and_wdepth_bindings_and_stage_interface_parity(self):
         vert_out = extract_user_varyings(extract_struct_body(self.msl["pica_vert"], "main0_out"))
 
-        for name, expect_wdepth in (("pica_frag", False), ("pica_wdepth_frag", True)):
+        for name, expect_wdepth, expect_early_z in (
+            ("pica_frag", False, False),
+            ("pica_opaque_frag", False, True),
+            ("pica_wdepth_frag", True, False),
+        ):
             src = self.msl[name]
             self.assertIn("fragment main0_out main0(", src)
             self.assertIn("main0_in in [[stage_in]]", src)
             self.assertIn("[[buffer(0)]]", src)
             self.assertNotIn("[[buffer(1)]]", src)
             self.assertIn("[[position]]", src)
-            self.assertIn("discard_fragment();", src)
+            if expect_early_z:
+                self.assertRegex(src, r"\[\[\s*early_fragment_tests\s*\]\]")
+                self.assertNotIn("discard_fragment();", src)
+            else:
+                self.assertIn("discard_fragment();", src)
+                self.assertNotRegex(src, r"\[\[\s*early_fragment_tests\s*\]\]")
 
             # Exact 1:1 stage interface match with pica_vert.
             frag_in = extract_user_varyings(extract_struct_body(src, "main0_in"))
@@ -195,11 +205,12 @@ class MetalMslShadersTest(unittest.TestCase):
         specs = (
             ("pica.vert", "pica_vert", []),
             ("pica.frag", "pica_frag", []),
+            ("pica.frag", "pica_opaque_frag", ["-DNO_ALPHA_TEST"]),
             ("fullscreen.vert", "fullscreen_vert", []),
             ("blit_lcd.frag", "blit_lcd_frag", []),
             ("pica.frag", "pica_wdepth_frag", ["-DWDEPTH"]),
         )
-        attr_re = re.compile(r"\[\[(?:buffer|texture|sampler|attribute|color|depth|user|clip_distance|vertex_id|position|stage_in)[^\]]*\]\]")
+        attr_re = re.compile(r"\[\[\s*(?:buffer|texture|sampler|attribute|color|depth|user|clip_distance|vertex_id|position|stage_in|early_fragment_tests)[^\]]*\]\]")
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             for src_file, name, defs in specs:

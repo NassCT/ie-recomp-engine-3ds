@@ -27,6 +27,7 @@
 // Minimal GPU stubs so this test links cleanly without SDL3 (works under CLOCKWORK_TESTS_ONLY=ON).
 namespace pica::gpu {
 Costs costs{};
+void shutdown() {}
 bool active() { return false; }
 int take_readback_count() { return 0; }
 void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
@@ -316,6 +317,31 @@ void test_smooth_textures_nearest_vs_linear() {
     CHECK(smooth.r > 100 && smooth.r < 156);
 }
 
+void test_hud_and_camera_zoom_120_range() {
+    using namespace pica;
+    set_hud_scale(0.20f);
+    CHECK(std::fabs(hud_scale() - 0.40f) < 1e-4f);
+    set_hud_scale(1.00f);
+    CHECK(std::fabs(hud_scale() - 1.00f) < 1e-4f);
+    set_hud_scale(1.20f);
+    CHECK(std::fabs(hud_scale() - 1.20f) < 1e-4f);
+    set_hud_scale(1.50f);
+    CHECK(std::fabs(hud_scale() - 1.20f) < 1e-4f);
+    set_hud_scale(1.00f);
+
+    set_camera_zoom(0.20f);
+    CHECK(std::fabs(camera_zoom() - 0.60f) < 1e-4f);
+    set_camera_zoom(1.00f);
+    CHECK(std::fabs(camera_zoom() - 1.00f) < 1e-4f);
+    set_camera_zoom(1.15f);
+    CHECK(std::fabs(camera_zoom() - 1.15f) < 1e-4f);
+    set_camera_zoom(1.20f);
+    CHECK(std::fabs(camera_zoom() - 1.20f) < 1e-4f);
+    set_camera_zoom(1.80f);
+    CHECK(std::fabs(camera_zoom() - 1.20f) < 1e-4f);
+    set_camera_zoom(1.00f);
+}
+
 void test_pica_frag_safe_normalize() {
 #ifdef CLOCKWORK_SOURCE_DIR
     const std::string path = std::string(CLOCKWORK_SOURCE_DIR) + "/runtime/src/video/gpu/shaders/pica.frag";
@@ -331,6 +357,10 @@ void test_pica_frag_safe_normalize() {
           src.find("normalize(view)") == src.find("safe_normalize(view)") + 5);
     CHECK(src.find("normalize(half_v)") == std::string::npos ||
           src.find("normalize(half_v)") == src.find("safe_normalize(half_v)") + 5);
+    CHECK(src.find("layout(early_fragment_tests) in;") != std::string::npos);
+    CHECK(src.find("NO_ALPHA_TEST") != std::string::npos);
+    CHECK(src.find("!isnan(ql) && !isinf(ql)") != std::string::npos);
+    CHECK(src.find("tex_wrap[unit].w > 0") != std::string::npos);
 #endif
 }
 
@@ -340,6 +370,7 @@ int main() {
     test_pure_classification();
     test_padded_software_widescreen_and_scale();
     test_smooth_textures_nearest_vs_linear();
+    test_hud_and_camera_zoom_120_range();
     test_pica_frag_safe_normalize();
     std::printf("test_pica_padded_targets: all checks passed\n");
     return 0;

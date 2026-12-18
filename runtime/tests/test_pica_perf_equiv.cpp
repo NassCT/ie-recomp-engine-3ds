@@ -29,6 +29,7 @@
 // Minimal GPU stubs so this test builds cleanly without SDL3 (works under CLOCKWORK_TESTS_ONLY=ON).
 namespace pica::gpu {
 Costs costs{};
+void shutdown() {}
 bool active() { return false; }
 int take_readback_count() { return 0; }
 void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
@@ -513,6 +514,131 @@ void test_vertex_shader_cache_equiv() {
     CHECK(out_cached2[2][0] == 1.5f && out_cached2[2][3] == 3.0f);
 }
 
+// 5. Independent pixel-by-pixel reference ETC1/ETC1A4 decoder vs fast 4x4 block decoder
+// (both non-flipped GPU decode_texture and Y-flipped software ensure_decoded_texture).
+void test_etc1_block_decoder_bit_exact() {
+    using namespace pica;
+    clear_texture_cache();
+    tex_cache_end_list();
+
+    static constexpr int kEtc1Mod[8][2] = {{2, 8}, {5, 17}, {9, 29}, {13, 42}, {18, 60}, {24, 80}, {33, 106}, {47, 183}};
+    auto ref_clamp = [](int v) -> uint8_t { return uint8_t(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+    auto ref_exp4 = [](uint32_t v) -> uint8_t { return uint8_t((v << 4) | v); };
+    auto ref_exp5 = [](uint32_t v) -> uint8_t { return uint8_t((v << 3) | (v >> 2)); };
+
+    auto ref_pixel = [&](const uint8_t *d, uint32_t w, bool alpha, uint32_t x, uint32_t y) -> Rgba {
+        const uint8_t *tile = d + ((y / 8u) * (w / 8u) + x / 8u) * (alpha ? 64u : 32u);
+        const uint8_t *sub = tile + ((x % 8u) / 4u + 2u * ((y % 8u) / 4u)) * (alpha ? 16u : 8u);
+        uint32_t lx = x % 4u, ly = y % 4u;
+        uint8_t a = 255;
+        uint64_t word = 0;
+        if (alpha) {
+            std::memcpy(&word, sub, 8);
+            a = ref_exp4(uint32_t((word >> (4u * (4u * lx + ly))) & 15u));
+            sub += 8;
+        }
+        std::memcpy(&word, sub, 8);
+        const uint32_t tidx = 4u * lx + ly;
+        uint32_t sx = lx, sy = ly;
+        if ((word >> 32) & 1u) std::swap(sx, sy);
+        const bool second = sx >= 2u;
+        int r, g, b;
+        if ((word >> 33) & 1u) {
+            auto delta = [&](int shift) { return int(int64_t(word << (61 - shift)) >> 61); };
+            r = int((word >> 59) & 31u);
+            g = int((word >> 51) & 31u);
+            b = int((word >> 43) & 31u);
+            if (second) r += delta(56), g += delta(48), b += delta(40);
+            r = ref_exp5(uint32_t(r) & 31u);
+            g = ref_exp5(uint32_t(g) & 31u);
+            b = ref_exp5(uint32_t(b) & 31u);
+        } else {
+            const int shift = second ? 0 : 4;
+            r = ref_exp4(uint32_t((word >> (56 + shift)) & 15u));
+            g = ref_exp4(uint32_t((word >> (48 + shift)) & 15u));
+            b = ref_exp4(uint32_t((word >> (40 + shift)) & 15u));
+        }
+        const uint32_t table = uint32_t(second ? ((word >> 34) & 7u) : ((word >> 37) & 7u));
+        int m = kEtc1Mod[table][(word >> tidx) & 1u];
+        if ((word >> (16u + tidx)) & 1u) m = -m;
+        return {ref_clamp(r + m), ref_clamp(g + m), ref_clamp(b + m), a};
+    };
+
+    constexpr uint32_t kTexPhys = 0x18180000u;
+    constexpr uint32_t kW = 64, kH = 64; // 64 8x8 tiles = 256 4x4 ETC1 sub-blocks
+    uint8_t *vram = phys(kTexPhys, kW * kH);
+    CHECK(vram != nullptr);
+
+    for (uint32_t fmt : {12u /* ETC1 */, 13u /* ETC1A4 */}) {
+        const bool has_alpha = (fmt == 13u);
+        const uint32_t bytes = tex_size_bytes(fmt, kW, kH);
+        const size_t sub_stride = has_alpha ? 16u : 8u;
+        const size_t total_blocks = bytes / sub_stride;
+        uint32_t rng = has_alpha ? 0xCAFEBABEu : 0xDEADBEEFu;
+
+        for (size_t blk = 0; blk < total_blocks; ++blk) {
+            uint8_t *p = vram + blk * sub_stride;
+            if (has_alpha) {
+                // Exercise all 16 alpha nibbles deterministically + pseudo-randomly
+                uint64_t aw = (blk < 16) ? (0xFEDCBA9876543210ull ^ (uint64_t(blk) * 0x1111111111111111ull))
+                                         : (uint64_t(next_rng(rng)) | (uint64_t(next_rng(rng)) << 32));
+                std::memcpy(p, &aw, 8);
+                p += 8;
+            }
+            // Exhaustively cover flip (0/1), diff (0/1), all 8 modifier tables, signed delta edges (-4/+3),
+            // extreme 0/31 base colors (clamp 0 and 255), plus randomized bit patterns.
+            uint64_t bw = uint64_t(next_rng(rng)) | (uint64_t(next_rng(rng)) << 32);
+            if (blk < 64) {
+                const uint64_t flip = (blk >> 0) & 1u;
+                const uint64_t diff = (blk >> 1) & 1u;
+                const uint64_t t0 = (blk >> 2) & 7u;
+                const uint64_t t1 = ((blk >> 2) + 3u) & 7u;
+                const uint64_t edge_hi = (blk >> 5) & 1u;
+                const uint64_t color_bits =
+                    diff ? (edge_hi ? 0xFBFCFDFEu : 0x04030201u) // forces 5-bit wrap & clamping edges
+                         : (edge_hi ? 0xF0F0F000u : 0x0F0F0F00u);
+                const uint64_t hi = (color_bits & 0xFFFFFF00u) | (t0 << 5) | (t1 << 2) | (diff << 1) | flip;
+                const uint64_t lo = (blk & 1u) ? 0xAA5533CCull : 0xFFFF0000ull;
+                bw = (hi << 32) | lo;
+            }
+            std::memcpy(p, &bw, 8);
+        }
+
+        clear_texture_cache();
+        configure_tex0(kTexPhys, kW, kH, fmt, false, 0u, 0u);
+        Texture t = load_texture(0);
+        CHECK(t.data != nullptr);
+
+        std::vector<uint8_t> gpu_rgba(size_t(kW) * kH * 4u, 0);
+        decode_texture(t, gpu_rgba.data());
+
+        Texture sw_t = load_texture(0);
+        ensure_decoded_texture(sw_t);
+        CHECK(sw_t.decoded != nullptr);
+
+        for (uint32_t y = 0; y < kH; ++y) {
+            for (uint32_t x = 0; x < kW; ++x) {
+                const Rgba exp = ref_pixel(vram, kW, has_alpha, x, y);
+                const uint8_t *gp = &gpu_rgba[(size_t(y) * kW + x) * 4u];
+                CHECK(gp[0] == exp.r && gp[1] == exp.g && gp[2] == exp.b && gp[3] == exp.a);
+                const Rgba sp = sw_t.decoded[size_t(kH - 1u - y) * kW + x];
+                CHECK(sp.r == exp.r && sp.g == exp.g && sp.b == exp.b && sp.a == exp.a);
+            }
+        }
+    }
+}
+
+// 6. Verify draw_log_active() and smart_layout_active() toggle cleanly without unnecessary work.
+void test_draw_log_and_smart_layout_guards() {
+    using namespace pica;
+    CHECK(!draw_log_active());
+    CHECK(!smart_layout_active());
+    set_smart_layout_active(true);
+    CHECK(smart_layout_active());
+    set_smart_layout_active(false);
+    CHECK(!smart_layout_active());
+}
+
 } // namespace
 
 int main() {
@@ -523,6 +649,8 @@ int main() {
     test_texture_cache_invalidation();
     test_1t_equals_4t_bit_exact();
     test_vertex_shader_cache_equiv();
+    test_etc1_block_decoder_bit_exact();
+    test_draw_log_and_smart_layout_guards();
     std::printf("test_pica_perf_equiv: all checks passed\n");
     return 0;
 }

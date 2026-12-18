@@ -82,11 +82,31 @@ struct BlitUniforms {
 SDL_GPUDevice *dev = nullptr;
 std::atomic<int> readbacks{0}; // GPU -> guest memory copies, for YW2_FPS
 std::atomic<bool> ok{false};
-SDL_GPUShader *vs_pica, *fs_pica, *fs_pica_wdepth, *vs_full, *fs_blit; // fs_pica_wdepth: writes w-buffer depth
+// fs_pica_opaque: no discard + early_fragment_tests; fs_pica_wdepth: writes w-buffer depth
+SDL_GPUShader *vs_pica = nullptr, *fs_pica = nullptr, *fs_pica_opaque = nullptr, *fs_pica_wdepth = nullptr,
+              *vs_full = nullptr, *fs_blit = nullptr;
 SDL_GPUTextureFormat depth_format;
-SDL_GPUTexture *lut_tex, *dummy_tex;
-SDL_GPUSampler *nearest_clamp, *linear_clamp;
-SDL_GPUGraphicsPipeline *blit_pipeline;
+SDL_GPUTexture *lut_tex = nullptr, *dummy_tex = nullptr;
+SDL_GPUSampler *nearest_clamp = nullptr, *linear_clamp = nullptr;
+SDL_GPUGraphicsPipeline *blit_pipeline = nullptr;
+
+// Persistent resizable transfer/vertex buffers and pooled native-size staging textures
+// (eliminates per-batch / per-readback GPU buffer and texture allocation churn).
+SDL_GPUTransferBuffer *upload_tb = nullptr;
+uint32_t upload_tb_cap = 0;
+SDL_GPUTransferBuffer *download_tb = nullptr;
+uint32_t download_tb_cap = 0;
+SDL_GPUBuffer *vertex_buf = nullptr;
+uint32_t vertex_buf_cap = 0;
+
+struct StagingTex {
+    uint32_t w = 0, h = 0;
+    SDL_GPUTexture *tex = nullptr;
+    uint64_t last_used = 0;
+    bool busy = false;
+};
+constexpr size_t kMaxStagingPool = 16;
+std::vector<StagingTex> staging_pool;
 
 // ---- surfaces ----
 
@@ -104,7 +124,8 @@ struct Surface {
     // guest memory when it and the texture last agreed (loaded, downloaded or filled): if it
     // changes, the CPU put something else there (memory is reused, e.g. for streamed map data)
     uint64_t guest_hash;
-    uint64_t last_used; // use_clock when last drawn to or sampled
+    uint64_t verified_gen = 0; // list_gen when guest_hash was last verified unchanged
+    uint64_t last_used;        // use_clock when last drawn to or sampled
     // frame interpolation: the same image as drawn halfway between the last frame and this one
     // (same size and format), holding this frame's in-between image when twin_frame is the frame
     SDL_GPUTexture *twin = nullptr;
@@ -115,20 +136,54 @@ struct Surface {
 };
 std::vector<std::unique_ptr<Surface>> surfaces;
 uint64_t use_clock = 0; // top-screen frames so far, for evicting what the game stopped using
+uint64_t list_gen = 1;  // incremented on begin_list and any guest-memory mutation
 
 uint64_t hash_bytes(const uint8_t *p, size_t n);
 
+// Bounded strided hash for render-to-texture overwrite detection (caps work at 4 KiB per surface
+// instead of scanning entire 512 KiB color buffers on every RTT bind).
+uint64_t hash_surface_sample(const uint8_t *p, size_t n) {
+    constexpr size_t kFullCap = 4096;
+    constexpr size_t kChunk = 64;
+    constexpr size_t kSlices = 64;
+    uint64_t h = 0xcbf29ce484222325ull ^ uint64_t(n);
+    auto mix_chunk = [&](const uint8_t *q, size_t len) {
+        size_t i = 0;
+        for (; i + 8 <= len; i += 8) {
+            uint64_t w;
+            std::memcpy(&w, q + i, 8);
+            h = (h ^ w) * 0x100000001b3ull;
+            h ^= h >> 29;
+        }
+        for (; i < len; ++i) h = (h ^ q[i]) * 0x100000001b3ull;
+    };
+    if (n <= kFullCap) {
+        mix_chunk(p, n);
+        return h;
+    }
+    const size_t span = n - kChunk;
+    for (size_t s = 0; s < kSlices; ++s) {
+        const size_t off = (s * span) / (kSlices - 1);
+        mix_chunk(p + off, kChunk);
+    }
+    return h;
+}
+
 uint64_t guest_hash(const Surface &s) {
     const uint8_t *g = phys(s.addr, s.bytes());
-    return g ? hash_bytes(g, s.bytes()) : 0;
+    return g ? hash_surface_sample(g, s.bytes()) : 0;
 }
 
 // true (and the texture is dropped) if the CPU has replaced the surface's memory since it and
 // the texture last agreed; the GPU's image is then obsolete and must never be written back
-bool overwritten(Surface *s) {
+bool overwritten(Surface *s, bool force_check = false) {
     if (s->depth) return false;
-    if (guest_hash(*s) == s->guest_hash) return false;
-    s->reload = true, s->drawn = false;
+    if (!force_check && s->verified_gen == list_gen) return false;
+    if (guest_hash(*s) == s->guest_hash) {
+        s->verified_gen = list_gen;
+        return false;
+    }
+    s->reload = true, s->drawn = false, s->verified_gen = 0;
     return true;
 }
 
@@ -213,14 +268,34 @@ struct CachedTexture {
     uint32_t changes = 0; // times its contents changed: text the game draws into it, not art
     bool is_hd = false;   // true when backed by an HD texture pack / upscaled replacement
 };
-std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>, CachedTexture> textures;
+struct TexKey {
+    uint32_t addr, width, height, format;
+    bool operator==(const TexKey &o) const {
+        return addr == o.addr && width == o.width && height == o.height && format == o.format;
+    }
+};
+struct TexKeyHash {
+    size_t operator()(const TexKey &k) const noexcept {
+        uint64_t a = (uint64_t(k.addr) << 32) ^ (uint64_t(k.width) << 16) ^ (uint64_t(k.height) << 4) ^ k.format;
+        a ^= a >> 33;
+        a *= 0xff51afd7ed558ccdull;
+        a ^= a >> 33;
+        return size_t(a);
+    }
+};
+std::unordered_map<TexKey, CachedTexture, TexKeyHash> textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
 // a dozen draws a frame, and hashing its half a megabyte for each was most of a draw's setup. The
 // game doesn't change a texture in the middle of a list; anything that writes guest memory here
 // (downloads, fills, transfers, the guest's DMA) clears it
 std::unordered_map<uint64_t, uint64_t> list_hashes;
-std::map<int, SDL_GPUSampler *> samplers;
-std::map<std::string, SDL_GPUGraphicsPipeline *> pipelines;
+SDL_GPUSampler *samplers[256] = {};
+std::unordered_map<PipelineKey, SDL_GPUGraphicsPipeline *, PipelineKeyHash> pipelines;
+
+void invalidate_list_hashes() {
+    list_hashes.clear();
+    ++list_gen;
+}
 
 uint64_t hash_bytes(const uint8_t *p, size_t n) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -236,9 +311,9 @@ uint64_t hash_bytes(const uint8_t *p, size_t n) {
 }
 
 SDL_GPUSampler *sampler(bool mag_linear, bool min_linear, uint32_t wrap_s, uint32_t wrap_t) {
-    int key = int(mag_linear) | int(min_linear) << 1 | int(wrap_s & 7) << 2 | int(wrap_t & 7) << 5;
-    auto it = samplers.find(key);
-    if (it != samplers.end()) return it->second;
+    const uint32_t key =
+        uint32_t(mag_linear) | (uint32_t(min_linear) << 1) | ((wrap_s & 7u) << 2) | ((wrap_t & 7u) << 5);
+    if (samplers[key]) return samplers[key];
     auto mode = [](uint32_t w) {
         switch (w & 7) {
         case 2:
@@ -258,12 +333,6 @@ SDL_GPUSampler *sampler(bool mag_linear, bool min_linear, uint32_t wrap_s, uint3
     samplers[key] = s;
     return s;
 }
-
-struct PipelineKey {
-    uint32_t blend_cfg;
-    uint8_t blend, color_mask, depth_test, depth_func, depth_write, stencil, stencil_func, stencil_fail,
-        stencil_zfail, stencil_zpass, stencil_read, stencil_write, has_depth, wdepth, pad[2];
-};
 
 SDL_GPUBlendFactor blend_factor(uint32_t f) {
     static constexpr SDL_GPUBlendFactor F[16] = {
@@ -309,8 +378,7 @@ int64_t now_ns() {
 }
 
 SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
-    std::string key(reinterpret_cast<const char *>(&k), sizeof k);
-    auto it = pipelines.find(key);
+    auto it = pipelines.find(k);
     if (it != pipelines.end()) return it->second;
     int64_t t0 = now_ns();
 
@@ -330,8 +398,12 @@ SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
     b.enable_color_write_mask = true;
     b.color_write_mask = k.color_mask;
 
+    const auto frag_var = static_cast<PicaFragVariant>(k.frag_variant);
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vs_pica, info.fragment_shader = k.wdepth ? fs_pica_wdepth : fs_pica;
+    info.vertex_shader = vs_pica;
+    info.fragment_shader = frag_var == PicaFragVariant::WDepth       ? fs_pica_wdepth
+                         : frag_var == PicaFragVariant::OpaqueEarlyZ ? fs_pica_opaque
+                                                                     : fs_pica;
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attrs;
@@ -355,7 +427,7 @@ SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
     info.target_info.depth_stencil_format = depth_format;
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &info);
     if (!p) fatal("GPU pipeline: %s", SDL_GetError());
-    pipelines[key] = p;
+    pipelines.emplace(k, p);
     costs.pipelines++, costs.pipeline_ns += now_ns() - t0;
     return p;
 }
@@ -428,6 +500,113 @@ std::vector<uint8_t> read_guest(const Surface &s) {
     return out;
 }
 
+void out_of_gpu_memory();
+
+uint32_t grow_capacity(uint32_t current, uint32_t needed, uint32_t min_cap) {
+    uint64_t cap = std::max<uint64_t>(needed, min_cap);
+    const uint64_t geom = uint64_t(current) + (uint64_t(current) >> 1);
+    if (geom > cap) cap = geom;
+    cap = (cap + 65535u) & ~uint64_t(65535u);
+    if (cap > UINT32_MAX) cap = needed;
+    return uint32_t(cap);
+}
+
+SDL_GPUTransferBuffer *ensure_upload_tb(uint32_t needed) {
+    if (upload_tb && upload_tb_cap >= needed) return upload_tb;
+    const uint32_t prev = upload_tb_cap;
+    if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr, upload_tb_cap = 0;
+    const uint32_t cap = grow_capacity(prev, needed, 256u * 1024u);
+    SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, cap, 0};
+    upload_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (!upload_tb) out_of_gpu_memory(), upload_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (!upload_tb && cap > needed) {
+        tbi.size = needed;
+        upload_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+        if (upload_tb) {
+            upload_tb_cap = needed;
+            return upload_tb;
+        }
+    }
+    if (upload_tb) upload_tb_cap = cap;
+    return upload_tb;
+}
+
+SDL_GPUTransferBuffer *ensure_download_tb(uint32_t needed) {
+    if (download_tb && download_tb_cap >= needed) return download_tb;
+    const uint32_t prev = download_tb_cap;
+    if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr, download_tb_cap = 0;
+    const uint32_t cap = grow_capacity(prev, needed, 256u * 1024u);
+    SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, cap, 0};
+    download_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (!download_tb) out_of_gpu_memory(), download_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (!download_tb && cap > needed) {
+        tbi.size = needed;
+        download_tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
+        if (download_tb) {
+            download_tb_cap = needed;
+            return download_tb;
+        }
+    }
+    if (download_tb) download_tb_cap = cap;
+    return download_tb;
+}
+
+SDL_GPUBuffer *ensure_vertex_buf(uint32_t needed) {
+    if (vertex_buf && vertex_buf_cap >= needed) return vertex_buf;
+    const uint32_t prev = vertex_buf_cap;
+    if (vertex_buf) SDL_ReleaseGPUBuffer(dev, vertex_buf), vertex_buf = nullptr, vertex_buf_cap = 0;
+    const uint32_t cap = grow_capacity(prev, needed, 256u * 1024u);
+    SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, cap, 0};
+    vertex_buf = SDL_CreateGPUBuffer(dev, &bi);
+    if (!vertex_buf) out_of_gpu_memory(), vertex_buf = SDL_CreateGPUBuffer(dev, &bi);
+    if (!vertex_buf && cap > needed) {
+        bi.size = needed;
+        vertex_buf = SDL_CreateGPUBuffer(dev, &bi);
+        if (vertex_buf) {
+            vertex_buf_cap = needed;
+            return vertex_buf;
+        }
+    }
+    if (vertex_buf) vertex_buf_cap = cap;
+    return vertex_buf;
+}
+
+SDL_GPUTexture *acquire_staging_tex(uint32_t w, uint32_t h) {
+    for (StagingTex &e : staging_pool) {
+        if (!e.busy && e.w == w && e.h == h) {
+            e.busy = true;
+            e.last_used = use_clock;
+            return e.tex;
+        }
+    }
+    if (staging_pool.size() >= kMaxStagingPool) {
+        auto victim = staging_pool.end();
+        for (auto it = staging_pool.begin(); it != staging_pool.end(); ++it) {
+            if (!it->busy && (victim == staging_pool.end() || it->last_used < victim->last_used)) victim = it;
+        }
+        if (victim != staging_pool.end()) {
+            SDL_ReleaseGPUTexture(dev, victim->tex);
+            staging_pool.erase(victim);
+        }
+    }
+    constexpr SDL_GPUTextureUsageFlags kUsage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    SDL_GPUTexture *t = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kUsage);
+    if (!t) out_of_gpu_memory(), t = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kUsage);
+    if (!t) return nullptr;
+    staging_pool.push_back({w, h, t, use_clock, true});
+    return t;
+}
+
+void release_staging_busy(SDL_GPUTexture *tex) {
+    if (!tex) return;
+    for (StagingTex &e : staging_pool) {
+        if (e.tex == tex) {
+            e.busy = false;
+            return;
+        }
+    }
+}
+
 void prepare_surface(Surface *s) {
     if (!s->reload) return;
     s->reload = false;
@@ -437,22 +616,28 @@ void prepare_surface(Surface *s) {
     }
     surface_loads.push_back({s, read_guest(*s)});
     s->guest_hash = guest_hash(*s);
+    s->verified_gen = list_gen;
 }
 
 // Copies a surface's image back into guest memory (downsampled to the game's size), so CPU-side
 // transfers and copies out of it see what the GPU drew: e.g. 3D models the game renders
 // off-screen and then copies into a texture.
 void download_surface(Surface *s) {
-    list_hashes.clear();
+    invalidate_list_hashes();
     readbacks++;
     int64_t t0 = now_ns();
     flush();
     uint32_t w = s->width, h = s->height;
-    SDL_GPUTexture *tmp = make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                       SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    SDL_GPUTexture *tmp = acquire_staging_tex(w, h);
+    if (!tmp) return;
+    SDL_GPUTransferBuffer *tb = ensure_download_tb(w * h * 4);
+    if (!tb) {
+        release_staging_busy(tmp);
+        return;
+    }
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) {
-        SDL_ReleaseGPUTexture(dev, tmp);
+        release_staging_busy(tmp);
         return;
     }
     SDL_GPUBlitInfo blit{};
@@ -463,14 +648,8 @@ void download_surface(Surface *s) {
     blit.destination.w = w, blit.destination.h = h;
     blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
     blit.filter = SDL_GPU_FILTER_LINEAR;
+    blit.cycle = true;
     SDL_BlitGPUTexture(cmd, &blit);
-    SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 4, 0};
-    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
-    if (!tb) {
-        SDL_SubmitGPUCommandBuffer(cmd);
-        SDL_ReleaseGPUTexture(dev, tmp);
-        return;
-    }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion src{};
     src.texture = tmp, src.w = w, src.h = h, src.d = 1;
@@ -494,10 +673,10 @@ void download_surface(Surface *s) {
         }
         SDL_UnmapGPUTransferBuffer(dev, tb);
     }
-    SDL_ReleaseGPUTransferBuffer(dev, tb);
-    SDL_ReleaseGPUTexture(dev, tmp);
+    release_staging_busy(tmp);
     s->drawn = false;
     s->guest_hash = guest_hash(*s);
+    s->verified_gen = list_gen;
     costs.downloads++, costs.download_ns += now_ns() - t0;
 }
 
@@ -612,20 +791,25 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
     if (s) SDL_SavePNG(s, (dir / name).string().c_str()), SDL_DestroySurface(s);
 }
 
-SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr) {
+SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
+                            uint32_t *rtt_height_out = nullptr) {
     if (is_hd_out) *is_hd_out = false;
+    if (rtt_margin_out) *rtt_margin_out = 0;
+    if (rtt_height_out) *rtt_height_out = 0;
     // render-to-texture: sample the GPU copy, unless the memory has since been given new
     // contents (then it is an ordinary texture, decoded below)
     Surface *s = find_color_surface(t.addr);
     if (s && s->width == t.width && s->height == t.height && !s->reload && !overwritten(s)) {
         s->last_used = use_clock;
+        if (rtt_margin_out) *rtt_margin_out = s->margin;
+        if (rtt_height_out) *rtt_height_out = s->height;
         return s->tex;
     }
     before_cpu_read(t.addr, t.bytes); // a texture inside a GPU-drawn buffer (not at its start)
     auto [known, fresh] = list_hashes.try_emplace((uint64_t(t.addr) << 32) ^ t.bytes);
     if (fresh) known->second = hash_bytes(t.data, t.bytes);
     uint64_t h = known->second;
-    auto key = std::make_tuple(t.addr, t.width, t.height, t.format);
+    const TexKey key{t.addr, t.width, t.height, t.format};
     auto it = textures.find(key);
     if (it != textures.end() && it->second.hash == h) {
         it->second.last_used = use_clock;
@@ -752,7 +936,88 @@ void fill_lighting(FragUniforms &u) {
 
 std::atomic<int> pass_count{0}, flush_count{0}; // for YW2_FPS: render passes and batches sent
 
-void begin_render_pass(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *&pass, Surface *&bound_color,
+// Tracks active state inside a render pass to skip redundant pipeline/state/sampler/uniform binds.
+struct PassState {
+    SDL_GPUGraphicsPipeline *pipeline = nullptr;
+    SDL_GPUBuffer *vbuf = nullptr;
+    SDL_GPUViewport viewport{};
+    bool has_viewport = false;
+    SDL_Rect scissor{};
+    bool has_scissor = false;
+    uint8_t stencil_ref = 0;
+    bool has_stencil_ref = false;
+    SDL_FColor blend_const{};
+    bool has_blend_const = false;
+    SDL_GPUTexture *tex[4] = {};
+    SDL_GPUSampler *samp[4] = {};
+    bool has_samplers = false;
+    const float *last_depth_map = nullptr;
+    const FragUniforms *last_fu = nullptr;
+
+    void reset() {
+        pipeline = nullptr;
+        vbuf = nullptr;
+        has_viewport = false;
+        has_scissor = false;
+        has_stencil_ref = false;
+        has_blend_const = false;
+        has_samplers = false;
+        last_depth_map = nullptr;
+        last_fu = nullptr;
+    }
+};
+
+void bind_draw_state(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, PassState &st, SDL_GPUBuffer *vbuf,
+                     const DrawRec &d, const SDL_GPUTextureSamplerBinding tex[4]) {
+    if (st.pipeline != d.pipeline) {
+        SDL_BindGPUGraphicsPipeline(pass, d.pipeline);
+        st.pipeline = d.pipeline;
+    }
+    if (!st.has_viewport || std::memcmp(&st.viewport, &d.viewport, sizeof d.viewport) != 0) {
+        SDL_SetGPUViewport(pass, &d.viewport);
+        st.viewport = d.viewport;
+        st.has_viewport = true;
+    }
+    if (!st.has_scissor || std::memcmp(&st.scissor, &d.scissor, sizeof d.scissor) != 0) {
+        SDL_SetGPUScissor(pass, &d.scissor);
+        st.scissor = d.scissor;
+        st.has_scissor = true;
+    }
+    if (!st.has_stencil_ref || st.stencil_ref != d.stencil_ref) {
+        SDL_SetGPUStencilReference(pass, d.stencil_ref);
+        st.stencil_ref = d.stencil_ref;
+        st.has_stencil_ref = true;
+    }
+    if (!st.has_blend_const || std::memcmp(&st.blend_const, &d.blend_const, sizeof d.blend_const) != 0) {
+        SDL_SetGPUBlendConstants(pass, d.blend_const);
+        st.blend_const = d.blend_const;
+        st.has_blend_const = true;
+    }
+    if (st.vbuf != vbuf) {
+        SDL_GPUBufferBinding vb{vbuf, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+        st.vbuf = vbuf;
+    }
+    bool same_samplers = st.has_samplers;
+    for (int i = 0; same_samplers && i < 4; ++i) {
+        if (st.tex[i] != tex[i].texture || st.samp[i] != tex[i].sampler) same_samplers = false;
+    }
+    if (!same_samplers) {
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
+        for (int i = 0; i < 4; ++i) st.tex[i] = tex[i].texture, st.samp[i] = tex[i].sampler;
+        st.has_samplers = true;
+    }
+    if (!st.last_depth_map || std::memcmp(st.last_depth_map, d.depth_map, sizeof d.depth_map) != 0) {
+        SDL_PushGPUVertexUniformData(cmd, 0, d.depth_map, sizeof d.depth_map);
+        st.last_depth_map = d.depth_map;
+    }
+    if (!st.last_fu || std::memcmp(st.last_fu, &d.fu, sizeof d.fu) != 0) {
+        SDL_PushGPUFragmentUniformData(cmd, 0, &d.fu, sizeof d.fu);
+        st.last_fu = &d.fu;
+    }
+}
+
+void begin_render_pass(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *&pass, PassState &st, Surface *&bound_color,
                        Surface *&bound_depth, Surface *color, Surface *depth) {
     if (pass && bound_color == color && bound_depth == depth) return;
     if (pass) SDL_EndGPURenderPass(pass);
@@ -767,6 +1032,7 @@ void begin_render_pass(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *&pass, Surf
     }
     pass = SDL_BeginGPURenderPass(cmd, &ct, 1, depth ? &dt : nullptr);
     bound_color = color, bound_depth = depth;
+    st.reset();
     pass_count++;
 }
 
@@ -789,6 +1055,11 @@ void trim_caches(uint64_t idle) {
         if (s->twin) SDL_ReleaseGPUTexture(dev, s->twin);
         return true;
     });
+    std::erase_if(staging_pool, [&](const StagingTex &e) {
+        if (e.busy || use_clock - e.last_used <= idle) return false;
+        SDL_ReleaseGPUTexture(dev, e.tex);
+        return true;
+    });
 }
 
 // GPU memory ran out: frees everything not used this frame, and says so once
@@ -801,32 +1072,50 @@ void out_of_gpu_memory() {
 
 // copies pending texture, LUT, surface and vertex data to the GPU (one copy pass)
 void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
+    auto align16 = [](size_t n) -> size_t { return (n + 15u) & ~size_t(15u); };
     size_t total = 0;
-    for (auto &u : texture_uploads) total += u.rgba.size();
-    for (auto &l : surface_loads) total += l.rgba.size();
-    if (lut_upload) total += lut_pixels.size() * sizeof(float);
-    size_t vbytes = vertices.size() * sizeof(GpuVertex);
-    total += vbytes;
+    for (auto &u : texture_uploads) total = align16(total) + u.rgba.size();
+    for (auto &l : surface_loads) total = align16(total) + l.rgba.size();
+    if (lut_upload) total = align16(total) + lut_pixels.size() * sizeof(float);
+    const size_t vbytes = vertices.size() * sizeof(GpuVertex);
+    if (vbytes) total = align16(total) + vbytes;
     if (!total) return;
-    SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, uint32_t(total), 0};
-    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
-    if (!tb) out_of_gpu_memory(), tb = SDL_CreateGPUTransferBuffer(dev, &tbi);
-    if (!tb) { // drop this batch's uploads; textures are uploaded again when next used
+
+    auto drop_uploads = [&]() {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
         for (auto &l : surface_loads) l.surface->reload = true;
         texture_uploads.clear(), surface_loads.clear();
+        *vbuf = nullptr;
+    };
+
+    if (total > UINT32_MAX) {
+        drop_uploads();
         return;
     }
-    auto *map = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false));
+
+    // Acquire pooled staging textures and persistent buffers before mapping upload_tb.
+    std::vector<SDL_GPUTexture *> loaded;
+    loaded.reserve(surface_loads.size());
+    for (auto &l : surface_loads) {
+        SDL_GPUTexture *st = acquire_staging_tex(l.surface->width, l.surface->height);
+        if (!st) l.surface->reload = true;
+        loaded.push_back(st);
+    }
+
+    SDL_GPUTransferBuffer *tb = ensure_upload_tb(uint32_t(total));
+    if (!tb) {
+        for (SDL_GPUTexture *st : loaded) release_staging_busy(st);
+        drop_uploads();
+        return;
+    }
+    if (vbytes) *vbuf = ensure_vertex_buf(uint32_t(vbytes));
+
+    auto *map = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, true));
     if (!map) {
-        SDL_ReleaseGPUTransferBuffer(dev, tb);
-        for (auto &u : texture_uploads)
-            for (auto &[key, c] : textures)
-                if (c.tex == u.tex) c.hash = 0;
-        for (auto &l : surface_loads) l.surface->reload = true;
-        texture_uploads.clear(), surface_loads.clear();
+        for (SDL_GPUTexture *st : loaded) release_staging_busy(st);
+        drop_uploads();
         return;
     }
     size_t at = 0;
@@ -836,27 +1125,34 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         uint32_t w, h;
     };
     std::vector<Item> items;
-    std::vector<SDL_GPUTexture *> loaded; // native-size staging textures for surface loads
+    items.reserve(texture_uploads.size() + surface_loads.size());
     for (auto &u : texture_uploads) {
+        at = align16(at);
         std::memcpy(map + at, u.rgba.data(), u.rgba.size());
         items.push_back({at, u.tex, u.w, u.h});
         at += u.rgba.size();
     }
-    for (auto &l : surface_loads) {
+    for (size_t i = 0; i < surface_loads.size(); ++i) {
+        if (!loaded[i]) continue;
+        auto &l = surface_loads[i];
+        at = align16(at);
         std::memcpy(map + at, l.rgba.data(), l.rgba.size());
-        SDL_GPUTexture *staging = make_texture(l.surface->width, l.surface->height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                               SDL_GPU_TEXTUREUSAGE_SAMPLER);
-        loaded.push_back(staging);
-        items.push_back({at, staging, l.surface->width, l.surface->height});
+        items.push_back({at, loaded[i], l.surface->width, l.surface->height});
         at += l.rgba.size();
     }
-    size_t lut_at = at;
+    size_t lut_at = 0;
     if (lut_upload) {
+        at = align16(at);
+        lut_at = at;
         std::memcpy(map + at, lut_pixels.data(), lut_pixels.size() * sizeof(float));
         at += lut_pixels.size() * sizeof(float);
     }
-    size_t vert_at = at;
-    if (vbytes) std::memcpy(map + at, vertices.data(), vbytes);
+    size_t vert_at = 0;
+    if (vbytes && *vbuf) {
+        at = align16(at);
+        vert_at = at;
+        std::memcpy(map + at, vertices.data(), vbytes);
+    }
     SDL_UnmapGPUTransferBuffer(dev, tb);
 
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
@@ -864,29 +1160,24 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         SDL_GPUTextureTransferInfo src{tb, uint32_t(it.offset), it.w, it.h};
         SDL_GPUTextureRegion dst{};
         dst.texture = it.tex, dst.w = it.w, dst.h = it.h, dst.d = 1;
-        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        SDL_UploadToGPUTexture(copy, &src, &dst, true);
     }
     if (lut_upload) {
         SDL_GPUTextureTransferInfo src{tb, uint32_t(lut_at), 256, 25};
         SDL_GPUTextureRegion dst{};
         dst.texture = lut_tex, dst.w = 256, dst.h = 25, dst.d = 1;
-        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        SDL_UploadToGPUTexture(copy, &src, &dst, true);
     }
-    if (vbytes) {
-        SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, uint32_t(vbytes), 0};
-        *vbuf = SDL_CreateGPUBuffer(dev, &bi);
-        if (!*vbuf) out_of_gpu_memory(), *vbuf = SDL_CreateGPUBuffer(dev, &bi);
-        if (*vbuf) { // otherwise this batch isn't drawn
-            SDL_GPUTransferBufferLocation src{tb, uint32_t(vert_at)};
-            SDL_GPUBufferRegion dst{*vbuf, 0, uint32_t(vbytes)};
-            SDL_UploadToGPUBuffer(copy, &src, &dst, false);
-        }
+    if (vbytes && *vbuf) {
+        SDL_GPUTransferBufferLocation src{tb, uint32_t(vert_at)};
+        SDL_GPUBufferRegion dst{*vbuf, 0, uint32_t(vbytes)};
+        SDL_UploadToGPUBuffer(copy, &src, &dst, true);
     }
     SDL_EndGPUCopyPass(copy);
-    SDL_ReleaseGPUTransferBuffer(dev, tb);
 
     // surface loads: scale the guest image into the (possibly larger, wider) surface
     for (size_t i = 0; i < surface_loads.size(); i++) {
+        if (!loaded[i]) continue;
         Surface *s = surface_loads[i].surface;
         SDL_GPUBlitInfo blit{};
         blit.source.texture = loaded[i];
@@ -897,7 +1188,7 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         blit.load_op = SDL_GPU_LOADOP_LOAD;
         blit.filter = smooth_textures() ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(cmd, &blit);
-        SDL_ReleaseGPUTexture(dev, loaded[i]);
+        release_staging_busy(loaded[i]);
     }
     texture_uploads.clear();
     surface_loads.clear();
@@ -967,7 +1258,7 @@ struct LcdFrames {
     int w = 0, h = 0, next = 0, latest = -1;
 };
 std::map<uint32_t, LcdFrames> lcd; // by guest virtual address of the LCD framebuffer
-SDL_Mutex *lcd_lock;
+SDL_Mutex *lcd_lock = nullptr;
 // Retired LCD/top-queue textures wait for the main SDL thread to drop its wrapping SDL_Texture
 // before SDL_ReleaseGPUTexture, preventing cross-thread UAF and VRAM leaks (all under lcd_lock).
 std::vector<SDL_GPUTexture *> retired_lcd_textures;
@@ -987,12 +1278,12 @@ void apply_pending_invalidations() {
     inv.swap(pending_invalidations);
     SDL_UnlockMutex(lcd_lock);
     if (inv.empty()) return;
-    list_hashes.clear();
+    invalidate_list_hashes();
     for (const auto &[p, size] : inv) {
         const uint64_t p_end = uint64_t(p) + size;
         for (auto &s : surfaces) {
             const uint64_t s_end = uint64_t(s->addr) + s->bytes();
-            if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end) s->reload = true, s->drawn = false;
+            if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end) s->reload = true, s->drawn = false, s->verified_gen = 0;
         }
     }
 }
@@ -1023,6 +1314,7 @@ std::atomic<bool> interp_wanted{false};
 bool interp_on = false;    // recording frames (the setting, as of the frame being drawn)
 bool interp_this = false;  // this frame gets an in-between frame: the last one took two VBlanks
 uint64_t frame_serial = 0; // top-screen frames done, for Surface::twin_frame
+uint64_t last_trimmed_clock = 0;
 std::atomic<uint64_t> vblanks{0};
 uint64_t last_frame_vblank = 0;
 float cadence = 1;               // VBlanks per top-screen frame, averaged
@@ -1280,6 +1572,7 @@ void cleanup_init_resources() {
     if (fs_blit) SDL_ReleaseGPUShader(dev, fs_blit), fs_blit = nullptr;
     if (vs_full) SDL_ReleaseGPUShader(dev, vs_full), vs_full = nullptr;
     if (fs_pica_wdepth) SDL_ReleaseGPUShader(dev, fs_pica_wdepth), fs_pica_wdepth = nullptr;
+    if (fs_pica_opaque) SDL_ReleaseGPUShader(dev, fs_pica_opaque), fs_pica_opaque = nullptr;
     if (fs_pica) SDL_ReleaseGPUShader(dev, fs_pica), fs_pica = nullptr;
     if (vs_pica) SDL_ReleaseGPUShader(dev, vs_pica), vs_pica = nullptr;
     dev = nullptr;
@@ -1298,6 +1591,8 @@ bool init(SDL_GPUDevice *device) {
     }
     const ShaderCode pica_vert{SPIRV_pica_vert, sizeof SPIRV_pica_vert, MSL_pica_vert, sizeof MSL_pica_vert};
     const ShaderCode pica_frag{SPIRV_pica_frag, sizeof SPIRV_pica_frag, MSL_pica_frag, sizeof MSL_pica_frag};
+    const ShaderCode pica_opaque{SPIRV_pica_opaque_frag, sizeof SPIRV_pica_opaque_frag,
+                                 MSL_pica_opaque_frag, sizeof MSL_pica_opaque_frag};
     const ShaderCode pica_wdepth{SPIRV_pica_wdepth_frag, sizeof SPIRV_pica_wdepth_frag,
                                  MSL_pica_wdepth_frag, sizeof MSL_pica_wdepth_frag};
     const ShaderCode full_vert{SPIRV_fullscreen_vert, sizeof SPIRV_fullscreen_vert,
@@ -1306,10 +1601,11 @@ bool init(SDL_GPUDevice *device) {
                                MSL_blit_lcd_frag, sizeof MSL_blit_lcd_frag};
     vs_pica = make_shader(sel, pica_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     fs_pica = make_shader(sel, pica_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+    fs_pica_opaque = make_shader(sel, pica_opaque, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
     fs_pica_wdepth = make_shader(sel, pica_wdepth, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
     vs_full = make_shader(sel, full_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     fs_blit = make_shader(sel, blit_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-    if (!vs_pica || !fs_pica || !fs_pica_wdepth || !vs_full || !fs_blit) {
+    if (!vs_pica || !fs_pica || !fs_pica_opaque || !fs_pica_wdepth || !vs_full || !fs_blit) {
         cleanup_init_resources();
         return false;
     }
@@ -1367,6 +1663,87 @@ bool init(SDL_GPUDevice *device) {
     return true;
 }
 
+void reset_hud_state();
+
+void shutdown() {
+    ok.store(false, std::memory_order_release);
+    if (!dev) return;
+
+    if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
+    upload_tb_cap = 0;
+    if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
+    download_tb_cap = 0;
+    if (vertex_buf) SDL_ReleaseGPUBuffer(dev, vertex_buf), vertex_buf = nullptr;
+    vertex_buf_cap = 0;
+
+    for (StagingTex &e : staging_pool)
+        if (e.tex) SDL_ReleaseGPUTexture(dev, e.tex);
+    staging_pool.clear();
+
+    for (auto &[key, c] : textures)
+        if (c.tex) SDL_ReleaseGPUTexture(dev, c.tex);
+    textures.clear();
+
+    for (auto &s : surfaces) {
+        if (s->tex) SDL_ReleaseGPUTexture(dev, s->tex);
+        if (s->twin) SDL_ReleaseGPUTexture(dev, s->twin);
+    }
+    surfaces.clear();
+
+    for (auto &[key, p] : pipelines)
+        if (p) SDL_ReleaseGPUGraphicsPipeline(dev, p);
+    pipelines.clear();
+
+    for (auto *&s : samplers)
+        if (s) SDL_ReleaseGPUSampler(dev, s), s = nullptr;
+
+    if (lcd_lock) {
+        SDL_LockMutex(lcd_lock);
+        for (auto &[addr, f] : lcd)
+            for (auto *&t : f.tex)
+                if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
+        lcd.clear();
+        for (auto *&t : top_queue.tex)
+            if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
+        top_queue.w = top_queue.h = top_queue.next = 0;
+        top_queue.addr = 0;
+        top_queue.reset();
+        for (SDL_GPUTexture *t : retired_lcd_textures)
+            if (t) SDL_ReleaseGPUTexture(dev, t);
+        retired_lcd_textures.clear();
+        pending_invalidations.clear();
+        lcd_blits_in_flight = 0;
+        SDL_UnlockMutex(lcd_lock);
+    }
+
+    batch.clear();
+    vertices.clear();
+    texture_uploads.clear();
+    surface_loads.clear();
+    depth_clears.clear();
+    tri_ids.clear();
+    list_hashes.clear();
+    last_frame.clear();
+    this_frame.clear();
+    hd_files.clear();
+    hd_loaded.clear();
+    hd_lru.clear();
+    dumped.clear();
+    reset_hud_state();
+    hd_loaded_bytes = 0;
+    hd_indexed = false;
+    lut_upload = false;
+    lut_version_done = ~0u;
+    std::memset(fog_done, 0xFF, sizeof fog_done);
+    interp_on = interp_this = false;
+    moved_3d = jumped_3d = 0;
+    frame_serial = 0;
+    use_clock = 0;
+    last_trimmed_clock = 0;
+    list_gen = 1;
+    cleanup_init_resources();
+}
+
 bool active() { return ok.load(std::memory_order_acquire); }
 int take_readback_count() { return readbacks.exchange(0); }
 void take_pass_counts(int *passes, int *flushes) { *passes = pass_count.exchange(0), *flushes = flush_count.exchange(0); }
@@ -1375,7 +1752,7 @@ bool fit_viewport(DrawRec &d);
 
 void begin_list() {
     apply_pending_invalidations();
-    list_hashes.clear();
+    invalidate_list_hashes();
     // Upscaled textures that are ready: drawn in place of the originals from their next use
     if (!upscale::on()) return;
     if (!hd_indexed) index_hd_textures();
@@ -1414,38 +1791,114 @@ void begin_draw() {
 
     FragUniforms &u = d.fu;
     std::memset(&u, 0, sizeof u);
-    // textures
-    bool lighting = !(regs[LIGHTING_OFF] & 1);
+    // TEV stages: compact identity no-op stages (passthrough and MODULATE(PREV, 0xFFFFFFFF))
+    // so common 1-stage draws (like IE3 overworld) run 1 shader loop iteration instead of 4-6.
     uint32_t fogreg = regs[TEV_BUFFER_CONFIG];
     bool fog = (fogreg & 7) == 5;
     static constexpr uint32_t TEV_STAGE[6] = {0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8};
-    int stages = 6;
-    auto passthrough = [](const uint32_t *r) {
-        return (r[2] & 0xF) == 0 && ((r[2] >> 16) & 0xF) == 0 && (r[0] & 0xF) == 0xF && ((r[0] >> 16) & 0xF) == 0xF &&
-               (r[1] & 0xF) == 0 && ((r[1] >> 12) & 7) == 0 && (r[4] & 3) == 0 && ((r[4] >> 16) & 3) == 0;
+    auto comb_ops = [](uint32_t comb) -> int {
+        switch (comb) {
+        case 1:
+        case 2:
+        case 3:
+        case 5:
+        case 6:
+        case 7: return 2;
+        case 4:
+        case 8:
+        case 9: return 3;
+        default: return 1;
+        }
     };
-    while (stages > 0 && passthrough(&regs[TEV_STAGE[stages - 1]])) stages--;
-    bool used[16] = {};
+    struct RawTev {
+        int32_t src[4];
+        int32_t op[4];
+        float constant[4];
+        uint32_t const_rgba;
+        uint8_t csrc[3], asrc[3], cop[3], aop[3];
+        uint8_t ccomb, acomb, cscale, ascale;
+        int c_ops, a_ops;
+    };
+    RawTev raw[6];
+    bool any_buffer_read = false;
     for (int i = 0; i < 6; i++) {
         const uint32_t *r = &regs[TEV_STAGE[i]];
+        RawTev &st = raw[i];
         uint32_t csrc = r[0] & 0xFFF, asrc = (r[0] >> 16) & 0xFFF;
         uint32_t cop = r[1] & 0xFFF, aop = 0;
-        for (int k = 0; k < 3; k++) aop |= ((r[1] >> (12 + 4 * k)) & 7) << (4 * k);
-        u.tev_src[i][0] = int32_t(csrc), u.tev_src[i][1] = int32_t(asrc);
-        u.tev_src[i][2] = int32_t(cop), u.tev_src[i][3] = int32_t(aop);
-        uint32_t cs = r[4] & 3, as = (r[4] >> 16) & 3;
-        u.tev_op[i][0] = int32_t(r[2] & 0xF), u.tev_op[i][1] = int32_t((r[2] >> 16) & 0xF);
-        u.tev_op[i][2] = int32_t(cs == 3 ? 2 : cs), u.tev_op[i][3] = int32_t(as == 3 ? 2 : as);
-        for (int c = 0; c < 4; c++) u.tev_const[i][c] = float((r[3] >> (8 * c)) & 0xFF) / 255.0f;
-        if (i < stages)
-            for (int k = 0; k < 3; k++) used[(csrc >> (4 * k)) & 0xF] = used[(asrc >> (4 * k)) & 0xF] = true;
+        for (int k = 0; k < 3; k++) {
+            uint32_t ak = (r[1] >> (12 + 4 * k)) & 7u;
+            aop |= ak << (4 * k);
+            st.csrc[k] = uint8_t((csrc >> (4 * k)) & 0xFu);
+            st.asrc[k] = uint8_t((asrc >> (4 * k)) & 0xFu);
+            st.cop[k] = uint8_t((cop >> (4 * k)) & 0xFu);
+            st.aop[k] = uint8_t(ak);
+        }
+        st.ccomb = uint8_t(r[2] & 0xFu);
+        st.acomb = uint8_t((r[2] >> 16) & 0xFu);
+        uint32_t cs = r[4] & 3u, as = (r[4] >> 16) & 3u;
+        st.cscale = uint8_t(cs == 3u ? 2u : cs);
+        st.ascale = uint8_t(as == 3u ? 2u : as);
+        st.const_rgba = r[3];
+        st.c_ops = comb_ops(st.ccomb);
+        st.a_ops = st.ccomb == 7 ? 0 : comb_ops(st.acomb);
+        st.src[0] = int32_t(csrc), st.src[1] = int32_t(asrc), st.src[2] = int32_t(cop), st.src[3] = int32_t(aop);
+        st.op[0] = int32_t(st.ccomb), st.op[1] = int32_t(st.acomb), st.op[2] = int32_t(st.cscale),
+        st.op[3] = int32_t(st.ascale);
+        for (int c = 0; c < 4; c++) st.constant[c] = float((r[3] >> (8 * c)) & 0xFFu) / 255.0f;
+        for (int k = 0; k < st.c_ops; k++)
+            if (st.csrc[k] == 0xD) any_buffer_read = true;
+        for (int k = 0; k < st.a_ops; k++)
+            if (st.asrc[k] == 0xD) any_buffer_read = true;
     }
-    uint32_t b = regs[TEV_BUFFER_COLOR];
-    for (int c = 0; c < 4; c++) u.buffer_init[c] = float((b >> (8 * c)) & 0xFF) / 255.0f;
+    auto is_identity = [](const RawTev &st) {
+        if (st.ccomb == 7 || st.cscale != 0 || st.ascale != 0) return false;
+        const bool c_pass =
+            (st.ccomb == 0 && st.csrc[0] == 0xF && st.cop[0] == 0) ||
+            (st.ccomb == 1 && st.cop[0] == 0 && st.cop[1] == 0 && (st.const_rgba & 0x00FFFFFFu) == 0x00FFFFFFu &&
+             ((st.csrc[0] == 0xF && st.csrc[1] == 0xE) || (st.csrc[0] == 0xE && st.csrc[1] == 0xF)));
+        const bool a_pass =
+            (st.acomb == 0 && st.asrc[0] == 0xF && st.aop[0] == 0) ||
+            (st.acomb == 1 && st.aop[0] == 0 && st.aop[1] == 0 && (st.const_rgba >> 24) == 0xFFu &&
+             ((st.asrc[0] == 0xF && st.asrc[1] == 0xE) || (st.asrc[0] == 0xE && st.asrc[1] == 0xF)));
+        return c_pass && a_pass;
+    };
+    int stages = 0;
+    int kept_idx[6];
+    if (!any_buffer_read) {
+        for (int i = 0; i < 6; i++) {
+            if (stages > 0 && is_identity(raw[i])) continue;
+            kept_idx[stages++] = i;
+        }
+        if (stages == 1 && is_identity(raw[kept_idx[0]])) stages = 0;
+    } else {
+        stages = 6;
+        while (stages > 0 && is_identity(raw[stages - 1])) stages--;
+        for (int i = 0; i < stages; i++) kept_idx[i] = i;
+    }
+    bool used[16] = {};
+    for (int out_i = 0; out_i < stages; out_i++) {
+        const RawTev &st = raw[kept_idx[out_i]];
+        std::memcpy(u.tev_src[out_i], st.src, sizeof st.src);
+        std::memcpy(u.tev_op[out_i], st.op, sizeof st.op);
+        std::memcpy(u.tev_const[out_i], st.constant, sizeof st.constant);
+        for (int k = 0; k < st.c_ops; k++) used[st.csrc[k]] = true;
+        for (int k = 0; k < st.a_ops; k++) used[st.asrc[k]] = true;
+    }
+    if (any_buffer_read) {
+        uint32_t b = regs[TEV_BUFFER_COLOR];
+        for (int c = 0; c < 4; c++) u.buffer_init[c] = float((b >> (8 * c)) & 0xFFu) / 255.0f;
+    }
     u.misc[0] = stages;
-    u.misc[1] = int32_t(((fogreg >> 8) & 0xF) | (((fogreg >> 12) & 0xF) << 4));
+    u.misc[1] = any_buffer_read ? int32_t(((fogreg >> 8) & 0xFu) | (((fogreg >> 12) & 0xFu) << 4)) : 0;
     uint32_t at = regs[ALPHA_TEST];
-    u.misc[2] = int32_t((at & 1) << 3 | ((at >> 4) & 7)), u.misc[3] = int32_t((at >> 8) & 0xFF);
+    bool wbuffer = !(regs[DEPTHMAP_ENABLE] & 1);
+    const PicaFragVariant frag_variant = select_pica_frag_variant(d.depth != nullptr && wbuffer, at);
+    if (frag_variant != PicaFragVariant::OpaqueEarlyZ) {
+        u.misc[2] = int32_t((at & 1) << 3 | ((at >> 4) & 7)), u.misc[3] = int32_t((at >> 8) & 0xFF);
+    }
+    // Fragment lighting outputs only feed TEV sources 1 (frag_primary) and 2 (frag_secondary).
+    bool lighting = !(regs[LIGHTING_OFF] & 1) && (used[1] || used[2]);
     bool tex2_uses_tex1 = (regs[TEX_CONFIG] >> 13) & 1;
     uint32_t c0 = regs[LIGHTING_CONFIG0];
     bool lighting_reads_tex = lighting && ((c0 & 1) || ((c0 >> 28) & 3));
@@ -1455,44 +1908,69 @@ void begin_draw() {
         Texture t = load_texture(unit);
         if (!t.data || !(used[3 + unit] || lighting_reads_tex)) continue;
         bool is_hd = false;
-        d.tex[unit] = texture_for(t, &is_hd);
+        int rtt_margin = 0;
+        uint32_t rtt_height = 0;
+        d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height);
         const bool allow_linear = smooth_textures() || is_hd;
         d.samp[unit] = sampler(allow_linear && t.mag_linear, allow_linear && t.min_linear, t.wrap_s, t.wrap_t);
-        u.tex_wrap[unit][0] = (t.wrap_s & 3) == 1, u.tex_wrap[unit][1] = (t.wrap_t & 3) == 1;
+        int wrap_t_mode = 0;
+        switch (t.wrap_t & 7) {
+        case 2:
+        case 6:
+        case 7: wrap_t_mode = 1; break; // repeat
+        case 3: wrap_t_mode = 2; break; // mirror
+        default: wrap_t_mode = 0; break;
+        }
+        u.tex_wrap[unit][0] = (t.wrap_s & 3) == 1;
+        u.tex_wrap[unit][1] = ((t.wrap_t & 3) == 1 ? 1 : 0) | (wrap_t_mode << 1);
+        u.tex_wrap[unit][2] = rtt_margin;
+        u.tex_wrap[unit][3] = rtt_margin > 0 ? int32_t(rtt_height + 2u * uint32_t(rtt_margin)) : 0;
         u.tex_border[unit][0] = t.border.r / 255.0f, u.tex_border[unit][1] = t.border.g / 255.0f;
         u.tex_border[unit][2] = t.border.b / 255.0f, u.tex_border[unit][3] = t.border.a / 255.0f;
         sampled |= 1 << unit;
     }
-    bool wbuffer = !(regs[DEPTHMAP_ENABLE] & 1);
     u.flags[0] = int32_t(lighting) | int32_t(fog) << 1 | int32_t((fogreg >> 16) & 1) << 2 | int32_t(tex2_uses_tex1) << 3 |
                  int32_t(((regs[TEX0_PARAM] >> 28) & 7) == 3) << 4 | int32_t(wbuffer) << 5;
     u.flags[1] = sampled;
-    uint32_t fc = regs[FOG_COLOR];
-    for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
+    if (fog) {
+        uint32_t fc = regs[FOG_COLOR];
+        for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
+    }
     if (lighting) fill_lighting(u);
     update_luts(lighting, fog);
     d.depth_map[0] = f24(regs[DEPTH_SCALE]), d.depth_map[1] = f24(regs[DEPTH_OFFSET]);
 
-    // fixed-function state
+    // fixed-function state (canonicalized to avoid duplicate PSOs for inactive state bits)
     PipelineKey k{};
     k.blend = (regs[COLOR_OP] >> 8) & 1;
     k.blend_cfg = k.blend ? regs[BLEND_FUNC] : 0;
     uint32_t dm = regs[DEPTH_COLOR_MASK];
     k.color_mask = regs[COLOR_WRITE_ALLOW] ? uint8_t((dm >> 8) & 0xF) : 0;
     k.has_depth = d.depth != nullptr;
-    k.wdepth = k.has_depth && wbuffer; // the shader writes the depth (see pica.frag)
-    bool can_write = regs[DEPTH_STENCIL_WRITE_ALLOW] != 0;
-    k.depth_test = dm & 1, k.depth_func = uint8_t((dm >> 4) & 7), k.depth_write = ((dm >> 12) & 1) && can_write;
-    uint32_t st = regs[STENCIL_TEST], so = regs[STENCIL_OP];
-    k.stencil = dfmt == 3 && (st & 1);
-    k.stencil_func = uint8_t((st >> 4) & 7);
-    k.stencil_fail = uint8_t(so & 7), k.stencil_zfail = uint8_t((so >> 4) & 7), k.stencil_zpass = uint8_t((so >> 8) & 7);
-    k.stencil_read = uint8_t(st >> 24), k.stencil_write = can_write ? uint8_t(st >> 8) : 0;
-    d.stencil_ref = uint8_t(st >> 16);
+    k.frag_variant = static_cast<uint8_t>(frag_variant);
+    const bool can_write = regs[DEPTH_STENCIL_WRITE_ALLOW] != 0;
+    if (k.has_depth) {
+        k.depth_test = dm & 1;
+        k.depth_func = k.depth_test ? uint8_t((dm >> 4) & 7) : 0;
+        k.depth_write = ((dm >> 12) & 1) && can_write;
+        uint32_t st = regs[STENCIL_TEST], so = regs[STENCIL_OP];
+        k.stencil = dfmt == 3 && (st & 1);
+        if (k.stencil) {
+            k.stencil_func = uint8_t((st >> 4) & 7);
+            k.stencil_fail = uint8_t(so & 7);
+            k.stencil_zfail = uint8_t((so >> 4) & 7);
+            k.stencil_zpass = uint8_t((so >> 8) & 7);
+            k.stencil_read = uint8_t(st >> 24);
+            k.stencil_write = can_write ? uint8_t(st >> 8) : 0;
+            d.stencil_ref = uint8_t(st >> 16);
+        }
+    }
     d.pipeline = pipeline(k);
-    uint32_t bc = regs[BLEND_COLOR];
-    d.blend_const = {float(bc & 0xFF) / 255.0f, float((bc >> 8) & 0xFF) / 255.0f, float((bc >> 16) & 0xFF) / 255.0f,
-                     float((bc >> 24) & 0xFF) / 255.0f};
+    if (k.blend) {
+        uint32_t bc = regs[BLEND_COLOR];
+        d.blend_const = {float(bc & 0xFF) / 255.0f, float((bc >> 8) & 0xFF) / 255.0f,
+                         float((bc >> 16) & 0xFF) / 255.0f, float((bc >> 24) & 0xFF) / 255.0f};
+    }
 
     // viewport and scissor, in the surface's pixels (top-left origin; rows in memory order)
     auto sext10 = [](uint32_t v) { return int32_t(v << 22) >> 22; };
@@ -1563,8 +2041,10 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         for (auto *x : v) {
             float w = x->a[POS + 3];
             perspective |= std::fabs(w - 1.0f) > 1e-4f;
-            lo = std::min(lo, x->a[POS + 1] / w), hi = std::max(hi, x->a[POS + 1] / w);
-            xlo = std::min(xlo, x->a[POS] / w), xhi = std::max(xhi, x->a[POS] / w);
+            if (std::isfinite(w) && w != 0.0f) {
+                lo = std::min(lo, x->a[POS + 1] / w), hi = std::max(hi, x->a[POS + 1] / w);
+                xlo = std::min(xlo, x->a[POS] / w), xhi = std::max(xhi, x->a[POS] / w);
+            }
         }
         // Only stretch full-screen 2D layers when a 3D scene is active on the widened screen;
         // pure-2D menus keep crisp 4:3 proportions and exact touch alignment.
@@ -1584,7 +2064,7 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     // cull (mode 1 keeps clockwise, 2 counter-clockwise), when the triangle is in front
     if (cur_cull == 1 || cur_cull == 2) {
         float w0 = v0.a[POS + 3], w1 = v1.a[POS + 3], w2 = v2.a[POS + 3];
-        if (w0 > 0 && w1 > 0 && w2 > 0) {
+        if (std::isfinite(w0) && std::isfinite(w1) && std::isfinite(w2) && w0 > 0 && w1 > 0 && w2 > 0) {
             float x0 = v0.a[POS] / w0, y0 = v0.a[POS + 1] / w0, x1 = v1.a[POS] / w1, y1 = v1.a[POS + 1] / w1;
             float x2 = v2.a[POS] / w2, y2 = v2.a[POS + 1] / w2;
             float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
@@ -1683,6 +2163,14 @@ int hold_side(uint64_t key, int want) {
 }
 std::vector<PlacedDraw> placed;
 
+void reset_hud_state() {
+    placed.clear();
+    hud_boxes.clear();
+    candidates.clear();
+    floating.clear();
+    held_sides.clear();
+}
+
 void shrink(uint32_t first, uint32_t count, float ax, float ay, float k, bool keep_width = false);
 
 // HUD at a side of the width shrinks toward a point on that edge: the corner when it touches the
@@ -1760,12 +2248,12 @@ void anchor_groups() {
         const DrawGeom &g = placed[i].g;
         return b.pins ? 0 : b.left && g.yhi <= 0.0f ? -1 : b.right && g.ylo >= 0.0f ? 1 : 0;
     };
-    // pieces that shrank on a bar across the whole width but belong with HUD on a side go with that
+    // pieces that scaled on a bar across the whole width but belong with HUD on a side go with that
     // side (Squeeky's name and HP over the banner along the bottom, while the rest of the party panel
-    // shrank toward its edge); a menu's rows, all on their bars, stay in place
+    // scaled toward its edge); a menu's rows, all on their bars, stay in place
     std::vector<bool> off_bar(n, false);
     for (size_t i = 0; i < n; i++)
-        if (placed[i].k < 1.0f && !placed[i].on_bar && !placed[i].g.alone) off_bar[root(i)] = true;
+        if (placed[i].k != 1.0f && !placed[i].on_bar && !placed[i].g.alone) off_bar[root(i)] = true;
     for (size_t i = 0; i < n; i++) {
         PlacedDraw &d = placed[i];
         int side = half_side(i);
@@ -1779,20 +2267,20 @@ void anchor_groups() {
         }
         d.ax = ax, d.ay = ay, d.on_bar = false;
     }
-    // a group is HUD as a whole: when its largest piece shrank as HUD, the pieces that didn't shrink
+    // a group is HUD as a whole: when its largest piece scaled as HUD, the pieces that didn't scale
     // with it the same way (a portrait reaching past the screen's edge, behind its dialogue box,
-    // otherwise stays full size above the shrunken box)
+    // otherwise stays full size above the scaled box)
     std::vector<size_t> scaled(n, SIZE_MAX); // per root: its largest HUD-scaled piece
     for (size_t i = 0; i < n; i++) {
         size_t r = root(i);
-        if (placed[i].k < 1.0f && (scaled[r] == SIZE_MAX || area(placed[i].g) > area(placed[scaled[r]].g))) scaled[r] = i;
+        if (placed[i].k != 1.0f && (scaled[r] == SIZE_MAX || area(placed[i].g) > area(placed[scaled[r]].g))) scaled[r] = i;
     }
-    // HUD on a side is HUD every frame: in a frame where none of its pieces shrank on its own (the
+    // HUD on a side is HUD every frame: in a frame where none of its pieces scaled on its own (the
     // ones reaching the edge counted as floating), it would pop back to full size
     std::vector<int> pieces(n, 0);
     for (size_t i = 0; i < n; i++) pieces[root(i)]++;
     float hud_k = hud_scale();
-    bool hud_on = hud_k < 1.0f && top_has_3d();
+    bool hud_on = hud_k != 1.0f && top_has_3d();
     for (size_t i = 0; i < n; i++) {
         if (placed[i].k != 1.0f || scaled[root(i)] != SIZE_MAX || !hud_on || pieces[root(i)] < 2) continue;
         int side = half_side(i);
@@ -1807,7 +2295,7 @@ void anchor_groups() {
         const PlacedDraw &hud = placed[s];
         // in a group on one side, the pieces in that half of the width go where pieces of their own
         // touching the edge would (the lower rows of the party panel, whose pieces short of the edge
-        // didn't shrink, while the top row did); the rest goes with the largest piece
+        // didn't scale, while the top row did); the rest goes with the largest piece
         float ax = hud.ax, ay = hud.ay;
         int side = half_side(i);
         const DrawGeom &g = placed[i].g;
@@ -1822,6 +2310,7 @@ void anchor_groups() {
         int own = placed[i].g.own;
         if (own) side[r] = side[r] == 2 || side[r] == own ? own : 3;
     }
+    const bool log_draws = pica::draw_log_active();
     for (size_t i = 0; i < n; i++) {
         size_t r = root(i);
         // no piece touches an edge on its own (Blasters' buttons while the soul gauge pulses just
@@ -1833,10 +2322,12 @@ void anchor_groups() {
         if (!box[r].left && !box[r].right && box[r].ylo < 0.0f && box[r].yhi > 0.0f) want = 0;
         want = hold_side(placed[i].key, want);
         PlacedDraw &d = placed[i];
-        char note[200];
-        std::snprintf(note, sizeof note, "  group %zu: x=[%.2f,%.2f] y=[%.2f,%.2f] own=%d pins=%d side %d -> %d k=%.2f\n", r, d.g.xlo,
-                      d.g.xhi, d.g.ylo, d.g.yhi, d.g.own, d.g.pins, d.g.applied, want, d.k);
-        pica::draw_log_note(note);
+        if (log_draws) {
+            char note[200];
+            std::snprintf(note, sizeof note, "  group %zu: x=[%.2f,%.2f] y=[%.2f,%.2f] own=%d pins=%d side %d -> %d k=%.2f\n", r,
+                          d.g.xlo, d.g.xhi, d.g.ylo, d.g.yhi, d.g.own, d.g.pins, d.g.applied, want, d.k);
+            pica::draw_log_note(note);
+        }
         if (want == d.g.applied) continue;
         float delta = float(want - d.g.applied) * (1.0f - d.ky) * d.k;
         for (uint32_t v = d.first; v < d.first + d.count; v++) vertices[v].pos[1] += delta * vertices[v].pos[3];
@@ -1920,10 +2411,12 @@ void scale_hud(uint32_t first, uint32_t count, float k) {
         float center = (ylo + yhi) / 2;
         ax = 1.0f, ay = center < -1.0f / 3 ? -1.0f : center > 1.0f / 3 ? 1.0f : 0.0f;
     }
-    char note[160];
-    std::snprintf(note, sizeof note, "  hud x=[%.2f,%.2f] y=[%.2f,%.2f] toward (%.2f,%.2f)%s k=%.2f\n", xlo, xhi, ylo, yhi, ax, ay,
-                  under != hud_boxes.end() ? " (over hud)" : "", k);
-    pica::draw_log_note(note);
+    if (pica::draw_log_active()) {
+        char note[160];
+        std::snprintf(note, sizeof note, "  hud x=[%.2f,%.2f] y=[%.2f,%.2f] toward (%.2f,%.2f)%s k=%.2f\n", xlo, xhi, ylo, yhi,
+                      ax, ay, under != hud_boxes.end() ? " (over hud)" : "", k);
+        pica::draw_log_note(note);
+    }
     bool on_bar = under != hud_boxes.end() && under->full_width; // before the push moves the boxes
     hud_boxes.push_back({xlo, xhi, ylo, yhi, ax, ay, full_width});
     shrink(first, count, ax, ay, k, full_width);
@@ -1967,7 +2460,7 @@ void end_draw() {
         placed.push_back({cur.first, cur.count, draw_geom, cur_ky, 1, 0, 0, false, key});
     }
     float hud = hud_scale();
-    if (cur.count && hud < 1.0f && cur.color->screen == ScreenKind::Top && top_has_3d())
+    if (cur.count && hud != 1.0f && cur.color->screen == ScreenKind::Top && top_has_3d())
         scale_hud(cur.first, cur.count, hud);
     if (cur.count) {
         cur.tris = cur_tris, cur.match = match_key(cur);
@@ -2002,21 +2495,13 @@ void flush() {
     if (interp_this) sync_twins(cmd, reloaded);
     SDL_GPURenderPass *pass = nullptr;
     Surface *bc = nullptr, *bd = nullptr;
+    PassState pass_state;
     for (const DrawRec &d : batch) {
-        begin_render_pass(cmd, pass, bc, bd, d.color, d.depth);
+        begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
-        SDL_BindGPUGraphicsPipeline(pass, d.pipeline);
-        SDL_SetGPUViewport(pass, &d.viewport);
-        SDL_SetGPUScissor(pass, &d.scissor);
-        SDL_SetGPUStencilReference(pass, d.stencil_ref);
-        SDL_SetGPUBlendConstants(pass, d.blend_const);
-        SDL_GPUBufferBinding vb{vbuf, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-        SDL_GPUTextureSamplerBinding tex[4] = {
+        const SDL_GPUTextureSamplerBinding tex[4] = {
             {d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]}, {lut_tex, nearest_clamp}};
-        SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
-        SDL_PushGPUVertexUniformData(cmd, 0, d.depth_map, sizeof d.depth_map);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &d.fu, sizeof d.fu);
+        bind_draw_state(cmd, pass, pass_state, vbuf, d, tex);
         SDL_DrawGPUPrimitives(pass, d.count, 1, d.first, 0);
     }
     if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
@@ -2026,6 +2511,7 @@ void flush() {
         for (auto &s : surfaces)
             if (twin_live(s.get())) twin[s->tex] = s->twin;
         SDL_GPUTexture *bound_color = nullptr, *bound_depth = nullptr;
+        PassState twin_state;
         for (const DrawRec &d : batch) {
             if (!d.interpolated) continue;
             SDL_GPUTexture *color = d.color->twin, *depth = d.depth ? d.depth->twin : nullptr;
@@ -2040,41 +2526,31 @@ void flush() {
                 dt.store_op = dt.stencil_store_op = SDL_GPU_STOREOP_STORE;
                 pass = SDL_BeginGPURenderPass(cmd, &ct, 1, depth ? &dt : nullptr);
                 bound_color = color, bound_depth = depth;
+                twin_state.reset();
                 pass_count++;
             }
-            SDL_BindGPUGraphicsPipeline(pass, d.pipeline);
-            SDL_SetGPUViewport(pass, &d.viewport);
-            SDL_SetGPUScissor(pass, &d.scissor);
-            SDL_SetGPUStencilReference(pass, d.stencil_ref);
-            SDL_SetGPUBlendConstants(pass, d.blend_const);
-            SDL_GPUBufferBinding vb{vbuf, 0};
-            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
             SDL_GPUTextureSamplerBinding tex[4] = {{d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]},
                                                    {lut_tex, nearest_clamp}};
             for (int i = 0; i < 3; i++)
                 if (auto it = twin.find(tex[i].texture); it != twin.end()) tex[i].texture = it->second;
-            SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
-            SDL_PushGPUVertexUniformData(cmd, 0, d.depth_map, sizeof d.depth_map);
-            SDL_PushGPUFragmentUniformData(cmd, 0, &d.fu, sizeof d.fu);
+            bind_draw_state(cmd, pass, twin_state, vbuf, d, tex);
             SDL_DrawGPUPrimitives(pass, d.count, 1, d.ifirst, 0);
         }
         if (pass) SDL_EndGPURenderPass(pass);
     }
     SDL_SubmitGPUCommandBuffer(cmd);
-    if (vbuf) SDL_ReleaseGPUBuffer(dev, vbuf);
     batch.clear();
     vertices.clear();
     tri_ids.clear();
     placed.clear();
     settle_candidates(); // their vertices are gone
-    static uint64_t trimmed = 0;
-    if (use_clock - trimmed >= 120) trimmed = use_clock, trim_caches(600); // ~10 s unused
+    if (use_clock - last_trimmed_clock >= 120) last_trimmed_clock = use_clock, trim_caches(600); // ~10 s unused
 }
 
 bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
     if (!ok.load(std::memory_order_acquire) || !start || end <= start) return false;
     apply_pending_invalidations();
-    list_hashes.clear();
+    invalidate_list_hashes();
     uint32_t p = to_physical(start);
     bool hit = false;
     SDL_GPUCommandBuffer *cmd = nullptr;
@@ -2102,7 +2578,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             std::memcpy(bytes, &value, 4);
             uint32_t width = (control >> 8) & 3;
             Rgba c = width == 2 && s->format == FB_RGBA8 ? fb_decode(FB_RGBA8, bytes) : fb_decode(s->format, bytes);
-            s->drawn = false, s->guest_hash = guest_hash(*s); // the fill already wrote guest memory
+            s->drawn = false, s->guest_hash = guest_hash(*s), s->verified_gen = list_gen; // the fill already wrote guest memory
             SDL_GPUColorTargetInfo ct{};
             ct.texture = s->tex;
             ct.clear_color = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f};
@@ -2121,7 +2597,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     if (!ok.load(std::memory_order_acquire)) return false;
     const int64_t t0 = now_ns();
     apply_pending_invalidations();
-    list_hashes.clear();
+    invalidate_list_hashes();
     const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
     const bool right_eye = scr == ScreenKind::Top && is_right_eye_lcd(out);
     const bool top = scr == ScreenKind::Top && !right_eye;
@@ -2168,6 +2644,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
             (s->scale != src->scale || s->margin != src->margin)) {
             s->drawn = false;
             s->reload = true;
+            s->verified_gen = 0;
         }
     }
     uint32_t hs = ((flags >> 24) & 3) ? 1 : 0, vs = ((flags >> 24) & 3) == 2 ? 1 : 0;
@@ -2302,7 +2779,7 @@ void before_cpu_read(uint32_t addr, uint32_t size) {
     for (auto &s : surfaces) {
         if (s->depth || !s->drawn || !overlaps(s.get())) continue;
         if (exact && (s->addr != p || s->bytes() != size)) continue;
-        if (!overwritten(s.get())) download_surface(s.get());
+        if (!overwritten(s.get(), true)) download_surface(s.get());
     }
 }
 
