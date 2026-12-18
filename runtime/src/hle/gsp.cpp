@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -27,6 +28,7 @@ namespace {
 constexpr uint32_t SHARED_SIZE = 0x1000;
 constexpr uint32_t RESULT_FIRST_INIT = 0x2A07; // RegisterInterruptRelayQueue: first registration
 constexpr uint64_t VBLANK_NS = 16715000;       // ~59.83 Hz
+constexpr uint64_t HEAVY_OP_BYTES = 0x4000ull; // 16 KiB threshold for unlocking CPU on fill/DMA
 
 enum Interrupt : uint8_t { PSC0 = 0, PSC1 = 1, PDC0 = 2, PDC1 = 3, PPF = 4, P3D = 5, DMA = 6 };
 
@@ -40,29 +42,61 @@ struct Gsp : Service {
     std::map<uint32_t, uint32_t> regs; // written GPU registers, for the renderer
     bool vblank_started = false;
     bool force_black = false;
+    bool force_black_dirty = false;
     uint32_t command_lists = 0;
 
     // what each LCD scans out (top, bottom), from SetBufferSwap or the shared-memory info
     struct Lcd {
         uint32_t addr = 0, stride = 0, format = 0;
     } lcd[2];
-    std::vector<uint8_t> pixels = std::vector<uint8_t>(frontend::TOP_WIDTH * frontend::SCREEN_HEIGHT * 4);
+    std::atomic<bool> lcd_dirty[2] = {false, false};
+    bool last_was_gpu[2] = {false, false};
+    int last_scale[2] = {1, 1};
+    int pixel_w[2] = {0, 0};
+    int pixel_h[2] = {0, 0};
+    std::vector<uint8_t> pixels[2] = {
+        std::vector<uint8_t>(frontend::TOP_WIDTH * frontend::SCREEN_HEIGHT * 4),
+        std::vector<uint8_t>(frontend::BOTTOM_WIDTH * frontend::SCREEN_HEIGHT * 4),
+    };
 
     Gsp() : Service("gsp::Gpu") {
         shared->size = SHARED_SIZE;
         shared->name = "GSP";
     }
 
-    bool range_committed(uint32_t addr, uint32_t size) const {
-        if (!size) return true;
-        uint64_t end = uint64_t(addr) + uint64_t(size);
-        if (end > (uint64_t(1) << 32)) return false;
-        for (uint64_t page = mem::page_down(addr); page < end; page += mem::PAGE)
-            if (!mem::is_committed(uint32_t(page))) return false;
-        return true;
-    }
+    bool range_committed(uint32_t addr, uint32_t size) const { return mem::range_committed(addr, size); }
 
     uint8_t *shm(uint32_t off) { return mem::ptr(shared->address + off); }
+
+    static uint32_t lcd_bpp(uint32_t format) {
+        switch (format & 7u) {
+        case 0: return 4u; // RGBA8
+        case 1: return 3u; // RGB8
+        case 2:
+        case 3:
+        case 4: return 2u; // RGB565 / RGB5A1 / RGBA4
+        default: return 3u;
+        }
+    }
+
+    uint64_t lcd_byte_size(int screen) const {
+        static constexpr uint32_t widths[2] = {frontend::TOP_WIDTH, frontend::BOTTOM_WIDTH};
+        const uint32_t bpp = lcd_bpp(lcd[screen].format);
+        const uint32_t stride = std::max(lcd[screen].stride, 240u * bpp);
+        return uint64_t(stride) * widths[screen];
+    }
+
+    void mark_lcd_dirty_overlap(uint32_t addr, uint64_t size) {
+        if (!size) return;
+        const uint64_t ws = vaddr(addr);
+        const uint64_t we = ws + size;
+        for (int s = 0; s < 2; s++) {
+            if (!lcd[s].addr) continue;
+            const uint64_t ls = vaddr(lcd[s].addr);
+            const uint64_t le = ls + lcd_byte_size(s);
+            if (ws < le && ls < we) lcd_dirty[s].store(true, std::memory_order_release);
+        }
+    }
 
     // queues an interrupt for every registered thread and signals its event
     void raise(Interrupt irq) {
@@ -86,6 +120,7 @@ struct Gsp : Service {
         if (screen > 1) return;
         LOG_GPU("screen %u shows %08x (right %08x, stride %u, format %u)", screen, info[1], info[2], info[3], info[4]);
         lcd[screen] = {info[1], info[3], info[4]};
+        lcd_dirty[screen].store(true, std::memory_order_release);
         pica::register_lcd_buffers(screen, info[1], info[2]);
     }
 
@@ -113,6 +148,18 @@ struct Gsp : Service {
 
     uint32_t frames_rendered = 0; // display transfers to the top screen, for YW2_FPS
     std::mutex gx_lock;
+    // Protects software display_transfer (wide_frames) against concurrent VBlank present() without
+    // ever taking k().lock inside transfer_lock; present() only try_locks it.
+    std::mutex transfer_lock;
+
+    static bool automated_frame_stepping() {
+        static const bool active =
+            std::getenv("YW2_CONTROL") != nullptr || std::getenv("YW2_PRESS") != nullptr ||
+            std::getenv("YW2_DUMP_FRAMES") != nullptr || std::getenv("YW2_HASH_FRAMES") != nullptr ||
+            std::getenv("YW2_TITLE_CAPTURE") != nullptr || std::getenv("YW2_BENCHMARK") != nullptr ||
+            std::getenv("NTR_BENCHMARK") != nullptr || std::getenv("YW2_TRACE_FROM") != nullptr;
+        return active;
+    }
 
     void present() {
         static const bool fps = std::getenv("YW2_FPS") != nullptr;
@@ -133,15 +180,24 @@ struct Gsp : Service {
             frames_rendered = 0;
         }
         static const int widths[2] = {frontend::TOP_WIDTH, frontend::BOTTOM_WIDTH};
+        const bool step_every_vblank = automated_frame_stepping();
         if (force_black) {
-            for (int screen = 0; screen < 2; screen++) {
-                size_t n = size_t(widths[screen]) * frontend::SCREEN_HEIGHT;
-                pixels.assign(n * 4, 0);
-                for (size_t i = 0; i < n; i++) pixels[i * 4 + 3] = 255;
-                frontend::present(screen, pixels.data(), widths[screen], frontend::SCREEN_HEIGHT);
+            if (force_black_dirty || step_every_vblank) {
+                for (int screen = 0; screen < 2; screen++) {
+                    size_t n = size_t(widths[screen]) * frontend::SCREEN_HEIGHT;
+                    pixels[screen].assign(n * 4, 0);
+                    for (size_t i = 0; i < n; i++) pixels[screen][i * 4 + 3] = 255;
+                    pixel_w[screen] = widths[screen];
+                    pixel_h[screen] = frontend::SCREEN_HEIGHT;
+                    lcd_dirty[screen].store(false, std::memory_order_release);
+                    last_was_gpu[screen] = false;
+                    frontend::present(screen, pixels[screen].data(), widths[screen], frontend::SCREEN_HEIGHT);
+                }
+                force_black_dirty = false;
             }
             return;
         }
+        const int cur_scale = pica::resolution_scale();
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
             int gw, gh;
@@ -149,18 +205,45 @@ struct Gsp : Service {
             if (!frame) frame = pica::gpu::lcd_frame(lcd[screen].addr, &gw, &gh);
             if (frame) {
                 frontend::present_gpu(screen, frame, gw, gh);
+                lcd_dirty[screen].store(false, std::memory_order_release);
+                last_was_gpu[screen] = true;
+                last_scale[screen] = cur_scale;
+                continue;
+            }
+            const bool dirty = lcd_dirty[screen].load(std::memory_order_acquire) || last_was_gpu[screen] ||
+                               last_scale[screen] != cur_scale || pixel_w[screen] == 0;
+            if (!dirty) {
+                if (step_every_vblank && pixel_w[screen] > 0 && pixel_h[screen] > 0) {
+                    frontend::present(screen, pixels[screen].data(), pixel_w[screen], pixel_h[screen]);
+                }
+                continue;
+            }
+            std::unique_lock tlk(transfer_lock, std::try_to_lock);
+            if (!tlk.owns_lock()) {
+                // DisplayTransfer is currently mid-copy; keep lcd_dirty set so next VBlank presents it cleanly.
+                if (step_every_vblank && pixel_w[screen] > 0 && pixel_h[screen] > 0) {
+                    frontend::present(screen, pixels[screen].data(), pixel_w[screen], pixel_h[screen]);
+                }
                 continue;
             }
             uint32_t columns, height, stride, format;
             if (const uint8_t *wide = pica::wide_lcd(lcd[screen].addr, &columns, &height, &stride, &format)) {
-                pixels.resize(size_t(columns) * height * 4);
-                pica::read_lcd_host(wide, stride, format, int(columns), int(height), pixels.data());
-                frontend::present(screen, pixels.data(), int(columns), int(height));
-                continue;
+                pixels[screen].resize(size_t(columns) * height * 4);
+                pica::read_lcd_host(wide, stride, format, int(columns), int(height), pixels[screen].data());
+                pixel_w[screen] = int(columns);
+                pixel_h[screen] = int(height);
+            } else {
+                pixels[screen].resize(size_t(widths[screen]) * frontend::SCREEN_HEIGHT * 4);
+                pica::read_lcd(lcd[screen].addr, lcd[screen].stride, lcd[screen].format, widths[screen],
+                               pixels[screen].data());
+                pixel_w[screen] = widths[screen];
+                pixel_h[screen] = frontend::SCREEN_HEIGHT;
             }
-            pixels.resize(size_t(widths[screen]) * frontend::SCREEN_HEIGHT * 4);
-            pica::read_lcd(lcd[screen].addr, lcd[screen].stride, lcd[screen].format, widths[screen], pixels.data());
-            frontend::present(screen, pixels.data(), widths[screen], frontend::SCREEN_HEIGHT);
+            tlk.unlock();
+            lcd_dirty[screen].store(false, std::memory_order_release);
+            last_was_gpu[screen] = false;
+            last_scale[screen] = cur_scale;
+            frontend::present(screen, pixels[screen].data(), pixel_w[screen], pixel_h[screen]);
         }
     }
 
@@ -184,16 +267,33 @@ struct Gsp : Service {
         if (ve <= vs || !range_committed(vs, ve - vs)) return;
         uint32_t width = (control >> 8) & 3; // 0: 16-bit, 1/3: 24-bit, 2: 32-bit
         uint8_t *p = mem::ptr(vs), *e = mem::ptr(ve);
+        const size_t bytes = size_t(e - p);
+        const uint8_t b0 = uint8_t(value);
+        const uint8_t b1 = uint8_t(value >> 8);
+        const uint8_t b2 = uint8_t(value >> 16);
+        const uint8_t b3 = uint8_t(value >> 24);
         if (width == 2) {
-            for (; p + 4 <= e; p += 4) std::memcpy(p, &value, 4);
+            if (b0 == b1 && b1 == b2 && b2 == b3) {
+                std::memset(p, b0, bytes & ~size_t(3));
+            } else {
+                for (; p + 4 <= e; p += 4) std::memcpy(p, &value, 4);
+            }
         } else if (width == 0) {
-            uint16_t v = uint16_t(value);
-            for (; p + 2 <= e; p += 2) std::memcpy(p, &v, 2);
+            if (b0 == b1) {
+                std::memset(p, b0, bytes & ~size_t(1));
+            } else {
+                uint16_t v = uint16_t(value);
+                for (; p + 2 <= e; p += 2) std::memcpy(p, &v, 2);
+            }
         } else {
-            for (; p + 3 <= e; p += 3) {
-                p[0] = uint8_t(value);
-                p[1] = uint8_t(value >> 8);
-                p[2] = uint8_t(value >> 16);
+            if (b0 == b1 && b1 == b2) {
+                std::memset(p, b0, bytes - (bytes % 3u));
+            } else {
+                for (; p + 3 <= e; p += 3) {
+                    p[0] = b0;
+                    p[1] = b1;
+                    p[2] = b2;
+                }
             }
         }
     }
@@ -205,73 +305,138 @@ struct Gsp : Service {
         return paddr; // already virtual
     }
 
+    template <typename Fn> static void run_unlocked(std::unique_lock<std::mutex> *lk, Fn &&fn) {
+        if (!lk || !lk->owns_lock()) {
+            fn();
+            return;
+        }
+        static const bool hold_env = std::getenv("YW2_GPU_HOLD_CPU") != nullptr;
+        if (hold_env || kernel::fixed_clock()) {
+            // old behavior: this thread stays current while the GPU works (and with the fixed
+            // clock, so that the game's threads run in the same order every time)
+            lk->unlock();
+            struct Relock {
+                std::unique_lock<std::mutex> *lk;
+                ~Relock() { lk->lock(); }
+            } guard{lk};
+            fn();
+        } else {
+            // the GPU works while other guest threads (e.g. map streaming, audio) run
+            kernel::Thread *self = kernel::current_thread();
+            if (self) kernel::release_cpu();
+            lk->unlock();
+            struct Reacquire {
+                std::unique_lock<std::mutex> *lk;
+                kernel::Thread *self;
+                ~Reacquire() {
+                    lk->lock();
+                    if (self) kernel::reacquire_cpu(*lk, self);
+                }
+            } guard{lk, self};
+            fn();
+        }
+    }
+
     // GPU work runs with the kernel lock released, as the real GPU runs alongside the CPU:
-    // this thread stays the scheduler's current thread (no other guest code runs), but timers
-    // (audio frames, VBlank, input sampling) keep their pace while a frame renders
-    void run_command(const uint32_t *c, std::unique_lock<std::mutex> &lk) {
+    // timers (audio frames, VBlank, input sampling) and other guest threads keep their pace
+    // while command lists, display transfers, texture copies, and heavy fills/DMAs execute.
+    void run_command(const uint32_t *c, std::unique_lock<std::mutex> *lk) {
         // One thread at a time drives the GPU. Waiting for it never holds the kernel lock: the
         // thread rendering below runs without it and needs it back when done.
         std::unique_lock gx(gx_lock, std::defer_lock);
         if (!gx.try_lock()) {
-            lk.unlock();
-            gx.lock();
-            lk.lock();
+            if (lk && lk->owns_lock()) {
+                lk->unlock();
+                gx.lock();
+                lk->lock();
+            } else {
+                gx.lock();
+            }
         }
         switch (c[0] & 0xFF) {
-        case 0x00: // RequestDma(src, dst, size)
-            if (c[3] && range_committed(c[1], c[3]) && range_committed(c[2], c[3])) {
-                pica::gpu::before_cpu_read(c[1], c[3]);
-                std::memmove(mem::ptr(c[2]), mem::ptr(c[1]), c[3]);
-                pica::gpu::invalidate(c[2], c[3]);
-                pica::invalidate_texture_cache(c[2], c[3]);
+        case 0x00: { // RequestDma(src, dst, size)
+            const uint32_t src = c[1], dst = c[2], size = c[3];
+            if (size && range_committed(src, size) && range_committed(dst, size)) {
+                auto do_dma = [&] {
+                    pica::gpu::before_cpu_read(src, size);
+                    std::memmove(mem::ptr(dst), mem::ptr(src), size);
+                    pica::gpu::invalidate(dst, size);
+                    pica::invalidate_texture_cache(dst, size);
+                };
+                if (size >= HEAVY_OP_BYTES || pica::gpu::active()) run_unlocked(lk, do_dma);
+                else do_dma();
+                mark_lcd_dirty_overlap(dst, size);
             }
             raise(DMA);
             break;
-        case 0x01: // ProcessCommandList(address, size, flags)
-            if (command_lists++ == 0) LOG("gsp: first GPU command list (%08x, %#x bytes)", c[1], c[2]);
-            if (static const bool hold = std::getenv("YW2_GPU_HOLD_CPU") != nullptr || kernel::fixed_clock(); hold) {
-                // old behavior: this thread stays current while the GPU works (and with the fixed
-                // clock, so that the game's threads run in the same order every time)
-                lk.unlock();
-                pica::run_command_list(c[1], c[2]);
-                lk.lock();
-            } else {
-                // the GPU works while other guest threads (e.g. the game's map streaming) run
-                kernel::Thread *self = kernel::current_thread();
-                kernel::release_cpu();
-                lk.unlock();
-                pica::run_command_list(c[1], c[2]);
-                lk.lock();
-                kernel::reacquire_cpu(lk, self);
-            }
+        }
+        case 0x01: { // ProcessCommandList(address, size, flags)
+            const uint32_t addr = c[1], size = c[2];
+            if (command_lists++ == 0) LOG("gsp: first GPU command list (%08x, %#x bytes)", addr, size);
+            run_unlocked(lk, [&] { pica::run_command_list(addr, size); });
             raise(P3D);
             break;
-        case 0x02: // MemoryFill(start0, value0, end0, start1, value1, end1, control)
-            LOG_GPU("memory fill %08x-%08x = %08x, %08x-%08x = %08x", c[1], c[3], c[2], c[4], c[6], c[5]);
-            memory_fill(c[1], c[2], c[3], c[7] & 0xFFFF);
-            memory_fill(c[4], c[5], c[6], c[7] >> 16);
-            if (c[3] > c[1]) pica::invalidate_texture_cache(c[1], c[3] - c[1]);
-            if (c[6] > c[4]) pica::invalidate_texture_cache(c[4], c[6] - c[4]);
-            pica::wide_memory_filled(c[1], c[3]);
-            pica::wide_memory_filled(c[4], c[6]);
-            pica::gpu::memory_fill(c[1], c[3], c[2], c[7] & 0xFFFF);
-            pica::gpu::memory_fill(c[4], c[6], c[5], c[7] >> 16);
-            if (c[1]) raise(PSC0);
-            if (c[4]) raise(PSC1);
+        }
+        case 0x02: { // MemoryFill(start0, value0, end0, start1, value1, end1, control)
+            const uint32_t s0 = c[1], v0 = c[2], e0 = c[3];
+            const uint32_t s1 = c[4], v1 = c[5], e1 = c[6];
+            const uint32_t ctrl = c[7];
+            LOG_GPU("memory fill %08x-%08x = %08x, %08x-%08x = %08x", s0, e0, v0, s1, e1, v1);
+            const uint64_t len0 = (s0 && e0 > s0) ? uint64_t(e0 - s0) : 0ull;
+            const uint64_t len1 = (s1 && e1 > s1) ? uint64_t(e1 - s1) : 0ull;
+            auto do_fill = [&] {
+                memory_fill(s0, v0, e0, ctrl & 0xFFFFu);
+                memory_fill(s1, v1, e1, ctrl >> 16);
+                if (e0 > s0) pica::invalidate_texture_cache(s0, e0 - s0);
+                if (e1 > s1) pica::invalidate_texture_cache(s1, e1 - s1);
+                pica::wide_memory_filled(s0, e0);
+                pica::wide_memory_filled(s1, e1);
+                pica::gpu::memory_fill(s0, e0, v0, ctrl & 0xFFFFu);
+                pica::gpu::memory_fill(s1, e1, v1, ctrl >> 16);
+            };
+            if (len0 + len1 >= HEAVY_OP_BYTES || (pica::gpu::active() && (len0 || len1))) run_unlocked(lk, do_fill);
+            else do_fill();
+            if (len0) mark_lcd_dirty_overlap(s0, len0);
+            if (len1) mark_lcd_dirty_overlap(s1, len1);
+            if (s0) raise(PSC0);
+            if (s1) raise(PSC1);
             break;
+        }
         case 0x03: { // DisplayTransfer(in, out, in dims, out dims, flags)
-            const uint32_t out_w = c[4] & 0xFFFFu, out_h = c[4] >> 16;
-            if (pica::classify_display_transfer(out_w, out_h, c[5]) == pica::ScreenKind::Top &&
-                !pica::is_right_eye_lcd(c[2]))
+            const uint32_t in_addr = c[1], out_addr = c[2], in_dims = c[3], out_dims = c[4], flags = c[5];
+            const uint32_t out_w = out_dims & 0xFFFFu, out_h = out_dims >> 16;
+            if (pica::classify_display_transfer(out_w, out_h, flags) == pica::ScreenKind::Top &&
+                !pica::is_right_eye_lcd(out_addr))
                 frames_rendered++;
-            pica::display_transfer(c[1], c[2], c[3], c[4], c[5]);
+            run_unlocked(lk, [&] {
+                std::lock_guard tlk(transfer_lock);
+                pica::display_transfer(in_addr, out_addr, in_dims, out_dims, flags);
+            });
+            const uint32_t scale = (flags >> 24) & 3u;
+            const uint32_t w = out_w >> (scale ? 1u : 0u);
+            const uint32_t h = out_h >> (scale == 2u ? 1u : 0u);
+            const uint32_t out_fmt = (flags >> 12) & 7u;
+            const uint32_t obpp = lcd_bpp(out_fmt);
+            const uint64_t out_bytes = uint64_t(w) * uint64_t(h) * obpp;
+            mark_lcd_dirty_overlap(out_addr, out_bytes ? out_bytes : 1ull);
             raise(PPF);
             break;
         }
-        case 0x04: // TextureCopy(in, out, size, in line/gap, out line/gap, flags)
-            pica::texture_copy(c[1], c[2], c[3], c[4], c[5], c[6]);
+        case 0x04: { // TextureCopy(in, out, size, in line/gap, out line/gap, flags)
+            const uint32_t in_addr = c[1], out_addr = c[2], size = c[3];
+            const uint32_t in_line = c[4], out_line = c[5], flags = c[6];
+            run_unlocked(lk, [&] { pica::texture_copy(in_addr, out_addr, size, in_line, out_line, flags); });
+            const uint32_t aligned_size = size & ~15u;
+            const uint32_t out_width = (out_line & 0xFFFFu) * 16u;
+            const uint32_t out_gap = (out_line >> 16) * 16u;
+            if (aligned_size && out_width) {
+                const uint64_t out_span =
+                    uint64_t(aligned_size) + uint64_t((aligned_size - 1u) / out_width) * out_gap;
+                mark_lcd_dirty_overlap(out_addr, out_span);
+            }
             raise(PPF);
             break;
+        }
         case 0x05: // FlushCacheRegions: no caches here
             break;
         default:
@@ -279,7 +444,7 @@ struct Gsp : Service {
         }
     }
 
-    void process_queue(uint32_t thread, std::unique_lock<std::mutex> &lk) {
+    void process_queue(uint32_t thread, std::unique_lock<std::mutex> *lk) {
         if (thread >= 4 || !shared->mapped) return;
         for (int guard = 0; guard < 256; guard++) {
             if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
@@ -289,7 +454,7 @@ struct Gsp : Service {
             uint8_t index = q[0] % 15;
             uint32_t c[8];
             std::memcpy(c, q + 0x20 + index * 0x20, sizeof c);
-            // pop under kernel lock before run_command() can release lk for ProcessCommandList
+            // pop under kernel lock before run_command() can release lk for heavy GX ops
             q[0] = uint8_t((index + 1) % 15);
             q[1] = uint8_t(count - 1);
             run_command(c, lk);
@@ -347,6 +512,9 @@ struct Gsp : Service {
             break;
         case 0x000B: // SetLcdForceBlack(enable)
             force_black = (req.arg(0) & 0xFF) != 0;
+            force_black_dirty = true;
+            lcd_dirty[0].store(true, std::memory_order_release);
+            lcd_dirty[1].store(true, std::memory_order_release);
             req.reply(1, 0);
             break;
         case 0x0008: // FlushDataCache(address, size, process)
@@ -364,7 +532,7 @@ struct Gsp : Service {
             break;
         case 0x000C: { // TriggerCmdReqQueue
             uint32_t n = std::min<uint32_t>(threads, 4);
-            for (uint32_t t = 0; t < n; t++) process_queue(t, *req.lock);
+            for (uint32_t t = 0; t < n; t++) process_queue(t, req.lock);
             req.reply(1, 0);
             break;
         }
@@ -393,8 +561,27 @@ struct Gsp : Service {
     }
 };
 
+std::mutex active_gsp_lock;
+std::weak_ptr<Gsp> active_gsp;
+
 } // namespace
 
-void register_gsp() { register_service({"gsp::Gpu"}, std::make_shared<Gsp>()); }
+void gsp_mark_lcd_dirty(uint32_t addr, uint32_t size) {
+    std::shared_ptr<Gsp> g;
+    {
+        std::lock_guard lk(active_gsp_lock);
+        g = active_gsp.lock();
+    }
+    if (g) g->mark_lcd_dirty_overlap(addr, size);
+}
+
+void register_gsp() {
+    auto g = std::make_shared<Gsp>();
+    {
+        std::lock_guard lk(active_gsp_lock);
+        active_gsp = g;
+    }
+    register_service({"gsp::Gpu"}, std::move(g));
+}
 
 } // namespace hle

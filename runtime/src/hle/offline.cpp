@@ -8,8 +8,10 @@
 
 #include "kernel/kernel.h"
 #include "log.h"
+#include "memory.h"
 
 #include <algorithm>
+#include <random>
 #include <string>
 
 namespace hle {
@@ -104,11 +106,49 @@ struct Unavailable : Service {
     }
 };
 
+// ps:ps: Process9 crypto/random service. Supports GenerateRandomBytes (0x000D) cleanly offline.
+struct PsPs : Service {
+    std::mt19937 rng{std::random_device{}()};
+    PsPs() : Service("ps:ps") {}
+
+    void handle(Request &req) override {
+        switch (req.id()) {
+        case 0x000A: { // GetLocalFriendCodeSeed -> u64
+            auto r = req.reply(3, 0);
+            r.push64(0);
+            break;
+        }
+        case 0x000B: { // GetDeviceId -> u32
+            auto r = req.reply(2, 0);
+            r.push(1);
+            break;
+        }
+        case 0x000D: { // GenerateRandomBytes(size, mapped buffer)
+            uint32_t size = req.arg(0), desc = req.arg(1), dest = req.arg(2);
+            if (size && !mem::range_committed(dest, size)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
+            for (uint32_t i = 0; i < size; i++) mem::ptr(dest)[i] = uint8_t(rng());
+            auto r = req.reply(1, 2);
+            r.push(desc);
+            r.push(dest);
+            break;
+        }
+        default:
+            LOG("ps:ps: command %#06x%s (not available here)", req.id(), args_of(req).c_str());
+            req.reply(1, 0, ERR_UNAVAILABLE);
+        }
+    }
+};
+
 } // namespace
 
 void register_offline() {
     register_service({"ac:u", "ac:i"}, std::make_shared<Ac>());
-    for (const char *name : {"http:C", "cam:u", "nfc:u", "ir:USER", "hid:QTM", "gsp::Lcd", "boss:M"})
+    register_service({"ps:ps"}, std::make_shared<PsPs>());
+    for (const char *name : {"http:C", "cam:u", "nfc:u", "ir:USER", "hid:QTM", "gsp::Lcd", "boss:M", "mic:u",
+                             "news:u", "act:u", "ir:rst", "qtm:u", "dlp:CLNT", "dlp:SRVR", "nim:s", "nwm::EXT"})
         register_service({name}, std::make_shared<Unavailable>(name));
 }
 

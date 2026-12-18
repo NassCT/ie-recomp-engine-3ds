@@ -24,6 +24,10 @@ std::vector<std::string> loaded_modules();
 // Monotonically increasing counter bumped whenever the linked dynamic CRO set changes.
 uint64_t module_generation();
 
+// Monotonically increasing counter bumped whenever recompiled CRO code mappings change
+// (place_code, remove_code, reset_for_test, initialize) so indirect-call caches stay coherent.
+uint64_t code_generation();
+
 // Optional callback invoked when a dynamic CRO module is loaded or linked.
 using ModuleLoadedCallback = void (*)(const std::string &name);
 void set_module_loaded_callback(ModuleLoadedCallback cb);

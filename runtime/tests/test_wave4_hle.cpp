@@ -76,6 +76,7 @@ bool g_audio_fade_out_saw_unlocked_kernel = false;
 
 namespace platform {
 std::filesystem::path data_dir() { return g_test_data_dir; }
+std::filesystem::path state_dir() { return g_test_data_dir; }
 uint64_t console_id() { return 0x1122334455667788ull; }
 } // namespace platform
 
@@ -174,6 +175,12 @@ uint32_t Request::static_buffer_size(uint32_t) const { return 0x100; }
     std::abort();
 }
 } // namespace hle
+
+// Compile offline, stubs, ptm, and cecd directly into this test binary (without modifying CMakeLists.txt).
+#include "hle/offline.cpp"
+#include "hle/stubs.cpp"
+#include "hle/ptm.cpp"
+#include "hle/cecd.cpp"
 
 namespace {
 
@@ -929,6 +936,146 @@ void test_cfg_frd_and_service_stubs() {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+void test_c6_apt_offline_ndm_ptm_cecd_and_bounds() {
+    namespace stdfs = std::filesystem;
+    g_test_data_dir = stdfs::temp_directory_path() / "ie3_test_wave4_c6";
+    std::error_code ec;
+    stdfs::remove_all(g_test_data_dir, ec);
+    stdfs::create_directories(g_test_data_dir, ec);
+
+    constexpr uint32_t BUF = 0x08050000u;
+    constexpr uint32_t UNMAPPED = 0x09950000u;
+    mem::commit(BUF, mem::PAGE);
+    std::memset(mem::ptr(BUF), 0xCC, mem::PAGE);
+
+    uint32_t out[64]{};
+
+    // 1. APT: all new Library Applet / Sleep / Query commands return cleanly (no fatal())
+    auto apt = hle::get_service("APT:U");
+    CHECK(apt != nullptr);
+    CHECK(run_ipc(*apt, {(0x0004u << 16) | (1u << 6), 0x300u}, out) == kernel::RESULT_OK); // Finalize
+    CHECK(run_ipc(*apt, {(0x0005u << 16) | (1u << 6), 0u}, out) == kernel::RESULT_OK);     // GetAppletManInfo
+    CHECK(out[2] == 0u && out[3] == 0u && out[4] == 0x101u && out[5] == 0x300u);
+
+    // Enable queues WAKEUP parameter -> CancelParameter(check_sender=1, sender=0x101) cancels it
+    CHECK(run_ipc(*apt, {(0x0003u << 16) | (1u << 6), 0u}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*apt, {(0x000Fu << 16) | (4u << 6), 1u, 0x999u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u); // wrong sender -> not cancelled
+    CHECK(run_ipc(*apt, {(0x000Fu << 16) | (4u << 6), 1u, 0x101u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 1u); // matched -> cancelled!
+
+    // Library Applet lifecycle: 0x0015..0x0018 + 0x001E immediately queues SIGNAL_WAKEUP_BY_CANCEL (12)
+    for (uint16_t cmd : {uint16_t(0x0015), uint16_t(0x0016), uint16_t(0x0017), uint16_t(0x0018)}) {
+        CHECK(run_ipc(*apt, {(uint32_t(cmd) << 16) | (1u << 6), 0x401u}, out) == kernel::RESULT_OK);
+    }
+    CHECK(run_ipc(*apt, {(0x001Eu << 16) | (2u << 6), 0x401u, 0u}, out) == kernel::RESULT_OK); // StartLibraryApplet
+    CHECK(run_ipc(*apt, {(0x000Du << 16) | (2u << 6), 0x300u, 0u}, out) == kernel::RESULT_OK); // ReceiveParameter
+    CHECK(out[2] == 0x401u && out[3] == 12u); // sender=SWKBD, signal=WakeupByCancel(12)
+
+    // Sleep & query commands: 0x003D, 0x0045, 0x0049, 0x0052
+    CHECK(run_ipc(*apt, {(0x003Du << 16) | (1u << 6), 0x300u}, out) == kernel::RESULT_OK);
+    g_last_static_buf.clear();
+    CHECK(run_ipc(*apt, {(0x0045u << 16) | (1u << 6), 0x20u}, out) == kernel::RESULT_OK);
+    CHECK(g_last_static_buf.size() == 0x20u);
+    CHECK(run_ipc(*apt, {(0x0049u << 16) | (4u << 6), 0u, 0u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*apt, {(0x0052u << 16) | (1u << 6), 0u}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 0u);
+
+    // 2. offline.cpp: all 9 new offline services + ps:ps (0x000D GenerateRandomBytes)
+    hle::register_offline();
+    for (const char *name : {"mic:u", "news:u", "act:u", "ir:rst", "qtm:u", "dlp:CLNT", "dlp:SRVR", "nim:s", "nwm::EXT"}) {
+        auto svc = hle::get_service(name);
+        CHECK(svc != nullptr);
+        CHECK(run_ipc(*svc, {(0x0001u << 16)}, out) == kernel::RESULT_OK); // Initialize
+        CHECK(run_ipc(*svc, {(0x0002u << 16)}, out) == 0xC8A12402u);       // ERR_UNAVAILABLE (no fatal)
+    }
+
+    auto ps = hle::get_service("ps:ps");
+    CHECK(ps != nullptr);
+    CHECK(run_ipc(*ps, {(0x000Au << 16)}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*ps, {(0x000Bu << 16)}, out) == kernel::RESULT_OK && out[2] == 1u);
+    std::memset(mem::ptr(BUF), 0, 64);
+    CHECK(run_ipc(*ps, {(0x000Du << 16) | (1u << 6) | 2u, 64u, (64u << 4) | 0xCu, BUF}, out) == kernel::RESULT_OK);
+    bool any_nonzero = false;
+    for (int i = 0; i < 64; i++) any_nonzero |= (mem::ptr(BUF)[i] != 0);
+    CHECK(any_nonzero);
+    // Uncommitted guest buffer rejected cleanly
+    CHECK(run_ipc(*ps, {(0x000Du << 16) | (1u << 6) | 2u, 64u, (64u << 4) | 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+
+    // 3. stubs.cpp: ssl:C bounds check + ndm:u (0x0003, 0x000A, 0x0011)
+    hle::register_stubs();
+    auto ssl = hle::get_service("ssl:C");
+    auto ndm = hle::get_service("ndm:u");
+    CHECK(ssl != nullptr && ndm != nullptr);
+    CHECK(run_ipc(*ssl, {(0x0011u << 16) | (1u << 6) | 2u, 32u, (32u << 4) | 0xCu, BUF}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*ssl, {(0x0011u << 16) | (1u << 6) | 2u, 32u, (32u << 4) | 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*ndm, {(0x0003u << 16)}, out) == kernel::RESULT_OK && out[2] == 0u);
+    CHECK(run_ipc(*ndm, {(0x000Au << 16)}, out) == kernel::RESULT_OK && out[2] == 0u);
+    CHECK(run_ipc(*ndm, {(0x0011u << 16)}, out) == kernel::RESULT_OK);
+
+    // 4. ptm.cpp: 0x000A, 0x000B (bounds + overflow check), 0x0807
+    hle::register_ptm();
+    auto ptm = hle::get_service("ptm:play");
+    CHECK(ptm != nullptr);
+    std::memset(mem::ptr(BUF), 0xFF, 32);
+    CHECK(run_ipc(*ptm, {(0x000Au << 16) | (3u << 6) | 2u, 16u, 0u, 0u, (32u << 4) | 0xCu, BUF}, out) ==
+          kernel::RESULT_OK);
+    for (int i = 0; i < 32; i++) CHECK(mem::ptr(BUF)[i] == 0u);
+    // Uncommitted buffer and uint32 overflow count (0x80000001 * 2) rejected safely
+    CHECK(run_ipc(*ptm, {(0x000Au << 16) | (3u << 6) | 2u, 16u, 0u, 0u, (32u << 4) | 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*ptm, {(0x000Bu << 16) | (3u << 6) | 2u, 0x80000001u, 0u, 0u, 0xCu, BUF}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    // 0x0807 GetPlayHistory -> 0 entries + echoed mapped buffer
+    CHECK(run_ipc(*ptm, {(0x0807u << 16) | (3u << 6) | 2u, 8u, 0u, 0u, (64u << 4) | 0xCu, BUF}, out) ==
+          kernel::RESULT_OK);
+    CHECK(out[2] == 0u && out[3] == ((64u << 4) | 0xCu) && out[4] == BUF);
+
+    // 5. cecd.cpp: 0x0001..0x0008, 0x000A, 0x000B, 0x0011, 0x0012, 0x0013 + error_code + bounds checks
+    hle::register_cecd();
+    auto cecd = hle::get_service("cecd:u");
+    CHECK(cecd != nullptr);
+    // OpenRawFile read-only on absent box -> ERR_NOT_FOUND
+    CHECK(run_ipc(*cecd, {(0x0001u << 16) | (3u << 6), 0x000D4900u, 1u, 2u}, out) == 0xC880BBFAu);
+    // OpenRawFile with write/create flag (0x0C) -> OK, size 0; WriteRawFile + ReadRawFile round-trip!
+    CHECK(run_ipc(*cecd, {(0x0001u << 16) | (3u << 6), 0x000D4900u, 1u, 0x0Cu}, out) == kernel::RESULT_OK && out[2] == 0u);
+    std::memcpy(mem::ptr(BUF), "IE3OGRE!", 8);
+    CHECK(run_ipc(*cecd, {(0x0005u << 16) | (1u << 6) | 2u, 8u, (8u << 4) | 0xAu, BUF}, out) == kernel::RESULT_OK);
+    // Reopen existing raw file -> reports exact size 8
+    CHECK(run_ipc(*cecd, {(0x0001u << 16) | (3u << 6), 0x000D4900u, 1u, 2u}, out) == kernel::RESULT_OK && out[2] == 8u);
+    std::memset(mem::ptr(BUF + 64), 0, 16);
+    CHECK(run_ipc(*cecd, {(0x0002u << 16) | (1u << 6) | 2u, 8u, (8u << 4) | 0xCu, BUF + 64}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 8u && std::memcmp(mem::ptr(BUF + 64), "IE3OGRE!", 8) == 0);
+    // Uncommitted buffers on 0x0002, 0x0005, 0x000A, 0x0011, 0x0012 rejected cleanly
+    CHECK(run_ipc(*cecd, {(0x0002u << 16) | (1u << 6) | 2u, 8u, 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*cecd, {(0x0005u << 16) | (1u << 6) | 2u, 8u, 0xAu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*cecd, {(0x000Au << 16) | (3u << 6) | 4u, 16u, 1u, 0u, 0xAu, BUF, 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*cecd, {(0x0011u << 16) | (4u << 6) | 4u, 8u, 0x000D4900u, 1u, 0u, 0x20u, 0u, 0xAu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_ipc(*cecd, {(0x0012u << 16) | (4u << 6) | 4u, 8u, 0x000D4900u, 1u, 0u, 0x20u, 0u, 0xCu, UNMAPPED}, out) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    // Remaining CECD commands: 0x0003/0x0004 (ERR_NOT_FOUND), 0x0006/0x0007/0x0008/0x000A/0x000B/0x0013 (OK)
+    CHECK(run_ipc(*cecd, {(0x0003u << 16) | (4u << 6), 0x000D4900u, 0u, 8u, 64u}, out) == 0xC880BBFAu);
+    CHECK(run_ipc(*cecd, {(0x0004u << 16) | (4u << 6), 0x000D4900u, 0u, 8u, 64u}, out) == 0xC880BBFAu);
+    CHECK(run_ipc(*cecd, {(0x0006u << 16) | (2u << 6), 0x000D4900u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*cecd, {(0x0007u << 16) | (2u << 6), 0x000D4900u, 0u}, out) == kernel::RESULT_OK);
+    std::memset(mem::ptr(BUF + 128), 0xAA, 16);
+    CHECK(run_ipc(*cecd, {(0x000Au << 16) | (3u << 6) | 4u, 16u, 1u, 0u, 0xAu, BUF, 0xCu, BUF + 128}, out) ==
+          kernel::RESULT_OK);
+    for (int i = 0; i < 16; i++) CHECK(mem::ptr(BUF + 128)[i] == 0u);
+    CHECK(run_ipc(*cecd, {(0x000Bu << 16) | (1u << 6), 0u}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*cecd, {(0x0013u << 16) | (1u << 6), 0u}, out) == kernel::RESULT_OK && out[2] == 0u);
+    CHECK(run_ipc(*cecd, {(0x0008u << 16) | (2u << 6), 0x000D4900u, 1u}, out) == kernel::RESULT_OK);
+
+    mem::decommit(BUF, mem::PAGE);
+    stdfs::remove_all(g_test_data_dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -938,6 +1085,7 @@ int main() {
     test_dsp_ipc_wraparound_and_lock_decoupling();
     test_dump_and_level5_hardening();
     test_cfg_frd_and_service_stubs();
+    test_c6_apt_offline_ndm_ptm_cecd_and_bounds();
     std::printf("test_wave4_hle: ok\n");
     return 0;
 }

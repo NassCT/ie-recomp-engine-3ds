@@ -14,6 +14,18 @@
 #include "memory.h"
 #include "recomp.h"
 
+namespace mem {
+inline bool range_committed(uint32_t addr, uint64_t size) {
+    if (!size) return true;
+    if (size > (uint64_t(1) << 32)) return false;
+    const uint64_t end = uint64_t(addr) + size;
+    if (end > (uint64_t(1) << 32)) return false;
+    for (uint64_t page = page_down(addr); page < end; page += PAGE)
+        if (!is_committed(uint32_t(page))) return false;
+    return true;
+}
+} // namespace mem
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -255,6 +267,7 @@ struct Thread : WaitObject {
     int32_t priority = 0;
     uint32_t entry = 0;
     uint32_t tls_slot = UINT32_MAX;
+    uint8_t affinity_mask = 0x01;
     ThreadState state = ThreadState::Ready;
     std::condition_variable cv;
 
@@ -289,7 +302,8 @@ struct Kernel {
 
     // heap bookkeeping for ControlMemory / QueryMemory
     uint32_t heap_size = 0;
-    uint32_t next_shared = 0x10000000; // where unplaced shared memory blocks get mapped
+    // bounded shared-memory arena strictly below mem::LINEAR_BASE [0x10000000, 0x14000000)
+    LinearAllocator shared_alloc{0x10000000u, mem::LINEAR_BASE - 0x10000000u, mem::PAGE};
     LinearAllocator linear_alloc{mem::LINEAR_BASE, mem::LINEAR_SIZE, mem::PAGE};
     struct Region {
         uint32_t size;
@@ -320,6 +334,9 @@ struct Kernel {
 };
 
 Kernel &k();
+
+// Resolves a guest code address (static .code or loaded CRO) using a per-thread cache.
+RecompFn lookup(uint32_t addr);
 
 void set_paused(bool paused);
 bool is_paused();

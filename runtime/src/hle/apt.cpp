@@ -24,6 +24,7 @@ namespace {
 constexpr uint32_t APPID_HOMEMENU = 0x101;
 constexpr uint32_t APPID_APPLICATION = 0x300;
 constexpr uint32_t SIGNAL_WAKEUP = 1;
+constexpr uint32_t SIGNAL_WAKEUP_BY_CANCEL = 12;
 
 struct Parameter {
     uint32_t sender = 0;
@@ -132,6 +133,17 @@ struct Apt : Service {
             req.reply(1, 0);
             send_parameter({APPID_HOMEMENU, SIGNAL_WAKEUP, 0});
             break;
+        case 0x0004: // Finalize(app id)
+            req.reply(1, 0);
+            break;
+        case 0x0005: { // GetAppletManInfo(in_pos) -> out_pos, requested_app, home_menu, active_app
+            auto r = req.reply(5, 0);
+            r.push(0);
+            r.push(0);
+            r.push(APPID_HOMEMENU);
+            r.push(APPID_APPLICATION);
+            break;
+        }
         case 0x0009: { // IsRegistered(app id): only the application and the HOME Menu exist here
             uint32_t app = req.arg(0);
             bool registered = app == APPID_HOMEMENU || app == APPID_APPLICATION || app == 0;
@@ -145,6 +157,9 @@ struct Apt : Service {
             r.push(0);
             break;
         }
+        case 0x000C: // SendParameter
+            req.reply(1, 0);
+            break;
         case 0x000D:   // ReceiveParameter(app id, buffer size)
         case 0x000E: { // GlanceParameter: same, but leaves the parameter in place
             if (!has_parameter) {
@@ -162,10 +177,50 @@ struct Apt : Service {
                     parameter.signal, parameter.sender);
             break;
         }
-        case 0x003B: // CancelLibraryApplet(exiting): none running
-        case 0x0043: // NotifyToWait(app id)
+        case 0x000F: { // CancelParameter(check_sender, sender_app_id, check_receiver, receiver_app_id) -> cancelled
+            bool cancelled = false;
+            if (has_parameter) {
+                bool check_sender = (req.arg(0) & 0xFFu) != 0;
+                if (!check_sender || parameter.sender == req.arg(1)) {
+                    has_parameter = false;
+                    cancelled = true;
+                }
+            }
+            auto r = req.reply(2, 0);
+            r.push(cancelled ? 1u : 0u);
+            break;
+        }
+        case 0x0015: // PrepareToStartApplication
+        case 0x0016: // PreloadLibraryApplet(app id)
+        case 0x0017: // FinishPreloadingLibraryApplet(app id)
+        case 0x0018: // PrepareToStartLibraryApplet(app id)
+            LOG_IPC("APT library/app prep %#06x (app %#x)", req.id(), req.arg(0));
             req.reply(1, 0);
             break;
+        case 0x001E: { // StartLibraryApplet(app id, buf size, handle, param): dismiss cleanly as cancelled
+            uint32_t app_id = req.arg(0);
+            LOG_IPC("APT StartLibraryApplet %#x (cancelled immediately)", app_id);
+            req.reply(1, 0);
+            send_parameter({app_id, SIGNAL_WAKEUP_BY_CANCEL, 0});
+            break;
+        }
+        case 0x003B: // CancelLibraryApplet(exiting): none running
+        case 0x003C: // SendDspSleep
+        case 0x003D: // SendDspWakeUp
+        case 0x003F: // ReplySleepNotificationComplete
+        case 0x0040: // SendCaptureBufferInfo
+        case 0x0042: // SleepSystem
+        case 0x0043: // NotifyToWait(app id)
+        case 0x0049: // Reboot
+            req.reply(1, 0);
+            break;
+        case 0x0045: { // GetWirelessRebootInfo(size) -> static buffer of zeros
+            uint32_t size = std::min<uint32_t>(req.arg(0), 0x100u);
+            uint8_t zeros[0x100] = {};
+            auto r = req.reply(1, 2);
+            req.push_static_buffer(r, 0, zeros, size);
+            break;
+        }
         case 0x004B: { // AppletUtility(utility, input size, output size, input) -> result, output
             uint32_t out_size = std::min<uint32_t>(req.arg(2), 0x100);
             uint8_t zeros[0x100] = {};
@@ -203,9 +258,18 @@ struct Apt : Service {
             LOG_IPC("APT GetStartupArgument (type %u, %u bytes)", req.arg(1), size);
             break;
         }
+        case 0x0052: // Query/SetWirelessRebootInfo / sleep check -> safe ok
+            req.reply(1, 0);
+            req.cmd[2] = 0;
+            break;
         case 0x0055: // SetScreenCapPostPermission(permission)
             req.reply(1, 0);
             break;
+        case 0x0056: { // GetScreenCapPostPermission -> 0 (not set)
+            auto r = req.reply(2, 0);
+            r.push(0);
+            break;
+        }
         case 0x0101: { // GetTargetPlatform -> 0: old 3DS
             auto r = req.reply(2, 0);
             r.push(0);
@@ -216,8 +280,8 @@ struct Apt : Service {
             r.push(0);
             break;
         }
-        case 0x003E: // asked when a game opens its e-manual, which isn't available here: carry on
-            LOG("apt: command %#06x (args %08x %08x): no e-manual here", req.id(), req.arg(0), req.arg(1));
+        case 0x003E: // ReplySleepQuery / e-manual query: carry on cleanly
+            LOG("apt: command %#06x (args %08x %08x): handled locally", req.id(), req.arg(0), req.arg(1));
             req.reply(1, 0);
             break;
         case 0x0103: { // GetApplicationRunningMode -> 0: a regular 3DS (multiplayer menus ask)

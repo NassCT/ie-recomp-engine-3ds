@@ -152,7 +152,7 @@ void apply_batch(uint32_t base, uint32_t batch, uint32_t symbol, bool resolved, 
         if (!range_committed(a, RELOCATION_ENTRY)) break;
         apply_external_target(base, r32(a), r8(a + 4), r32(a + 8), symbol, old_data);
         if (r8(a + 5)) break;
-        if (count >= 0x1000) {
+        if (count >= 0x10000) {
             LOG("cro: relocation batch at %08x has no end", batch);
             break;
         }
@@ -198,6 +198,7 @@ struct Running {
 };
 std::shared_mutex running_lock;
 std::vector<Running> running;
+std::atomic<uint64_t> running_code_gen{1};
 
 std::mutex active_modules_lock;
 std::vector<std::string> active_module_names;
@@ -231,6 +232,7 @@ void place_code(const std::string &name, uint32_t base, uint32_t size) {
     std::unique_lock lk(running_lock);
     *code->base = base;
     running.push_back({base + code->code_start, base + code->code_end, base, code});
+    running_code_gen.fetch_add(1, std::memory_order_release);
     LOG("cro: %s at %08x (%zu recompiled functions)", name.c_str(), base, code->function_count);
 }
 
@@ -238,6 +240,7 @@ void remove_code(uint32_t base) {
     std::unique_lock lk(running_lock);
     running.erase(std::remove_if(running.begin(), running.end(), [&](const Running &r) { return r.base == base; }),
                   running.end());
+    running_code_gen.fetch_add(1, std::memory_order_release);
 }
 
 // the lists the game walks: the static module's next field heads the auto-linked modules, its
@@ -697,6 +700,8 @@ std::vector<std::string> loaded_modules() {
 
 uint64_t module_generation() { return active_modules_gen.load(std::memory_order_acquire); }
 
+uint64_t code_generation() { return running_code_gen.load(std::memory_order_acquire); }
+
 void set_module_loaded_callback(ModuleLoadedCallback cb) {
     module_loaded_cb.store(cb, std::memory_order_release);
 }
@@ -716,6 +721,7 @@ uint32_t initialize(uint32_t buffer, uint32_t size, uint32_t address) {
     l.crs = base;
     l.modules.clear();
     l.modules.push_back(describe(base, size, true));
+    running_code_gen.fetch_add(1, std::memory_order_release);
     publish_active_modules(l);
     LOG("ldr:ro: static module at %08x exports %zu symbols", base, l.modules[0].exports.size());
     return 0;
@@ -841,6 +847,7 @@ void reset_for_test() {
     {
         std::unique_lock lk(running_lock);
         running.clear();
+        running_code_gen.fetch_add(1, std::memory_order_release);
     }
     publish_active_modules(l);
 }

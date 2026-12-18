@@ -38,6 +38,10 @@ struct SslC : Service {
             break;
         case 0x0011: { // GenerateRandomData(size, mapped buffer)
             uint32_t size = req.arg(0), addr = req.arg(2);
+            if (size && !mem::range_committed(addr, size)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
             for (uint32_t i = 0; i < size; i++) mem::ptr(addr)[i] = uint8_t(rng());
             auto r = req.reply(1, 2);
             r.push(req.arg(1));
@@ -96,13 +100,21 @@ void register_stubs() {
     register_service({"ndm:u"}, std::make_shared<Stub>("ndm:u", std::map<uint16_t, uint32_t>{
                                                                     {0x0001, 0}, // EnterExclusiveState
                                                                     {0x0002, 0}, // LeaveExclusiveState
+                                                                    {0x0003, 1}, // QueryExclusiveMode
+                                                                    {0x0004, 0}, // LockState
+                                                                    {0x0005, 0}, // UnlockState
                                                                     {0x0006, 0}, // SuspendDaemons
                                                                     {0x0007, 0}, // ResumeDaemons
                                                                     {0x0008, 0}, // SuspendScheduler
                                                                     {0x0009, 0}, // ResumeScheduler
+                                                                    {0x000A, 1}, // GetCurrentState
+                                                                    {0x000B, 1}, // GetTargetState
+                                                                    {0x000D, 1}, // QueryStatus
+                                                                    {0x0011, 0}, // ClearHalfAwakeMacFilter
                                                                     {0x0014, 0}, // OverrideDefaultDaemons
                                                                     {0x0015, 0}, // ResetDefaultDaemons
                                                                     {0x0016, 1}, // GetDefaultDaemons
+                                                                    {0x0017, 0}, // ClearMacFilter
                                                                 }));
 
     // nim:aoc: DLC downloads; offline, so just accept the session setup

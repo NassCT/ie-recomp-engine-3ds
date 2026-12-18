@@ -75,7 +75,7 @@ struct Path {
 Path read_path(uint32_t type, uint32_t size, uint32_t addr) {
     Path p{type, {}};
     uint32_t clamped = std::min<uint32_t>(size, 0x10000u);
-    if (clamped && uint64_t(addr) + clamped <= (uint64_t(1) << 32))
+    if (clamped && mem::range_committed(addr, clamped))
         p.data.assign(mem::ptr(addr), mem::ptr(addr) + clamped);
     return p;
 }
@@ -184,21 +184,26 @@ struct File : Service {
         switch (req.id()) {
         case 0x0802: { // Read(offset, size) -> bytes read, into a mapped buffer
             uint64_t offset = uint64_t(req.arg(0)) | (uint64_t(req.arg(1)) << 32);
-            uint32_t len = req.arg(2), dest = req.arg(4);
-            uint64_t got;
-            if (romfs) {
-                got = update ? dump().read_update_romfs(offset, mem::ptr(dest), len)
-                             : dump().read_romfs(offset, mem::ptr(dest), len);
-            } else {
-                std::lock_guard lk(host_files_lock);
-                host.clear();
-                host.seekg(std::streamoff(offset));
-                host.read(reinterpret_cast<char *>(mem::ptr(dest)), len);
-                got = uint64_t(host.gcount());
+            uint32_t len = req.arg(2), desc = req.arg(3), dest = req.arg(4);
+            if (len && !mem::range_committed(dest, len)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
+            uint64_t got = 0;
+            if (len) {
+                if (romfs) {
+                    got = update ? dump().read_update_romfs(offset, mem::ptr(dest), len)
+                                 : dump().read_romfs(offset, mem::ptr(dest), len);
+                } else {
+                    std::lock_guard lk(host_files_lock);
+                    host.clear();
+                    host.seekg(std::streamoff(offset));
+                    host.read(reinterpret_cast<char *>(mem::ptr(dest)), len);
+                    got = uint64_t(host.gcount());
+                }
             }
             LOG_IPC("fs Read %s %#llx+%#x -> %#llx", romfs ? (update ? "update-romfs" : "romfs") : "file", (unsigned long long)offset, len,
                     (unsigned long long)got);
-            uint32_t desc = req.arg(3);
             auto r = req.reply(2, 2);
             r.push(uint32_t(got));
             r.push(desc);
@@ -212,13 +217,17 @@ struct File : Service {
                 req.reply(1, 0, ERR_UNSUPPORTED);
                 break;
             }
+            if (len && !mem::range_committed(src, len)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
             bool ok = false;
             uint64_t total_written = 0;
             {
                 std::lock_guard lk(host_files_lock);
                 host.clear();
                 host.seekp(std::streamoff(offset));
-                host.write(reinterpret_cast<const char *>(mem::ptr(src)), len);
+                if (len) host.write(reinterpret_cast<const char *>(mem::ptr(src)), len);
                 host.flush();
                 ok = !host.fail();
                 if (ok && len > 0) {
@@ -326,6 +335,10 @@ struct Directory : Service {
         switch (req.id()) {
         case 0x0801: { // Read(count) -> entries read, into a mapped buffer of 0x228-byte entries
             uint32_t count = req.arg(0), desc = req.arg(1), dest = req.arg(2), n = 0;
+            if (count && !mem::range_committed(dest, uint64_t(count) * 0x228ull)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
             for (; n < count && next < entries.size(); n++, next++) {
                 uint8_t *e = mem::ptr(dest + n * 0x228);
                 std::memset(e, 0, 0x228);
