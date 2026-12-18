@@ -96,6 +96,25 @@ inline const char *ie_stem(uint64_t program_id) {
     }
 }
 
+// Canonical Recomp Achievements tile slug shared across regional cartridge variants
+// (e.g. AXGP and AXGZ both report "ie3ogre" -> "ie-recomp--ie3ogre").
+// Returns nullptr for unrecognized dumps.
+inline const char *ie_recomp_tile_slug(uint64_t program_id) {
+    switch (program_id) {
+    case 0x00040000000F7F00ull: // AXGP (Team Ogre Attacks! EN/FR/DE)
+    case 0x00040000000F8000ull: // AXGZ (Team Ogre Attacks! EN/ES/IT)
+        return "ie3ogre";
+    case 0x00040000000F7B00ull: // AXBP (Bomb Blast EN/FR/DE)
+    case 0x00040000000F7C00ull: // AXBZ (Bomb Blast EN/ES/IT)
+        return "ie3bomb";
+    case 0x00040000000F7D00ull: // AXSP (Lightning Bolt EN/FR/DE)
+    case 0x00040000000F7E00ull: // AXSZ (Lightning Bolt EN/ES/IT)
+        return "ie3spark";
+    default:
+        return nullptr;
+    }
+}
+
 // Window title for a recognized dump.
 inline std::string window_title(const KnownDump *d) {
     if (!d) return "Inazuma Eleven 3";

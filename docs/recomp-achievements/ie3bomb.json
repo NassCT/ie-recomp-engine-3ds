@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "game": "ie-recomp--ie3bomb",
+  "source": "events",
+  "console": "3ds",
+  "versions": ">=0.1.0",
+  "achievements": [
+    {
+      "id": 1,
+      "title": "First Kickoff",
+      "description": "Boot Inazuma Eleven 3 natively on PC.",
+      "points": 5,
+      "icon": "controller:red",
+      "event": "first_launch"
+    },
+    {
+      "id": 2,
+      "title": "The Adventure Begins",
+      "description": "Enter Inazuma Eleven 3 gameplay.",
+      "points": 5,
+      "type": "progression",
+      "icon": "compass:orange",
+      "event": "kickoff_story"
+    },
+    {
+      "id": 3,
+      "title": "First Save",
+      "description": "Save your adventure for the first time.",
+      "points": 5,
+      "type": "progression",
+      "icon": "flag:orange",
+      "event": "first_save"
+    },
+    {
+      "id": 4,
+      "title": "First 4v4 Victory",
+      "description": "Win your first 4v4 battle.",
+      "points": 5,
+      "type": "progression",
+      "icon": "swords:red",
+      "event": "first_4v4_win"
+    },
+    {
+      "id": 5,
+      "title": "First Match Victory",
+      "description": "Win your first 11v11 match.",
+      "points": 10,
+      "type": "progression",
+      "icon": "trophy:orange",
+      "event": "first_11v11_win"
+    },
+    {
+      "id": 6,
+      "title": "Chapter 2",
+      "description": "Reach Chapter 2 of the story.",
+      "points": 5,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_02"
+    },
+    {
+      "id": 7,
+      "title": "Chapter 3",
+      "description": "Reach Chapter 3 of the story.",
+      "points": 5,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_03"
+    },
+    {
+      "id": 8,
+      "title": "Chapter 4",
+      "description": "Reach Chapter 4 of the story.",
+      "points": 5,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_04"
+    },
+    {
+      "id": 9,
+      "title": "Chapter 5",
+      "description": "Reach Chapter 5 of the story.",
+      "points": 5,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_05"
+    },
+    {
+      "id": 10,
+      "title": "Chapter 6",
+      "description": "Reach Chapter 6 of the story.",
+      "points": 10,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_06"
+    },
+    {
+      "id": 11,
+      "title": "Chapter 7",
+      "description": "Reach Chapter 7 of the story.",
+      "points": 10,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_07"
+    },
+    {
+      "id": 12,
+      "title": "Chapter 8",
+      "description": "Reach Chapter 8 of the story.",
+      "points": 10,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_08"
+    },
+    {
+      "id": 13,
+      "title": "Chapter 9",
+      "description": "Reach Chapter 9 of the story.",
+      "points": 10,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_09"
+    },
+    {
+      "id": 14,
+      "title": "Chapter 10",
+      "description": "Reach Chapter 10 of the story.",
+      "points": 25,
+      "type": "progression",
+      "icon": "book:red",
+      "event": "chapter_10"
+    },
+    {
+      "id": 15,
+      "title": "Story Complete",
+      "description": "Complete the Inazuma Eleven 3 main story.",
+      "points": 50,
+      "type": "win",
+      "icon": "bomb:red",
+      "event": "story_finished"
+    },
+    {
+      "id": 16,
+      "title": "Wide Pitch",
+      "description": "Play a 3D scene in Widescreen.",
+      "points": 5,
+      "icon": "map:orange",
+      "event": "widescreen_match"
+    },
+    {
+      "id": 17,
+      "title": "Dual-Screen Pro",
+      "description": "Open the bottom screen in Second window mode.",
+      "points": 5,
+      "icon": "sparkles:red",
+      "event": "second_window_pro"
+    },
+    {
+      "id": 18,
+      "title": "Full Speed",
+      "description": "Use fast-forward during gameplay.",
+      "points": 5,
+      "icon": "fast:orange",
+      "event": "speed_runner"
+    },
+    {
+      "id": 19,
+      "title": "Match Photographer",
+      "description": "Capture an in-game PNG screenshot with F12.",
+      "points": 5,
+      "icon": "star:gold",
+      "event": "photographer"
+    },
+    {
+      "id": 20,
+      "title": "3D Benchmarker",
+      "description": "Complete the built-in 3D performance benchmark.",
+      "points": 5,
+      "icon": "timer:red",
+      "event": "benchmarker"
+    }
+  ]
+}
