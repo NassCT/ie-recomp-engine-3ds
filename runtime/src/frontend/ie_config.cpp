@@ -284,9 +284,9 @@ std::string resolve_widescreen_mode(const std::string &mode, float aspect_ratio)
 
 int widescreen_margin_for_mode(const std::string &mode, float aspect_ratio) {
     std::string m = resolve_widescreen_mode(mode, aspect_ratio);
-    if (m == "21:9") return 80; // 560 columns: 21:9 at 240p
-    if (m == "16:9") return 14; // 428 columns: 16:9 at 240p
-    // 16:10 (1.60) uses the 3DS top screen's native 5:3 (400x240, 1.667) without extra side columns.
+    if (m == "21:9") return 120; // 560 columns: 21:9 at 240p (from 320x240 bottom screen)
+    if (m == "16:9") return 54;  // 428 columns: 16:9 at 240p (from 320x240 bottom screen)
+    if (m == "16:10") return 32; // 384 columns: 16:10 at 240p (from 320x240 bottom screen)
     return 0;
 }
 
@@ -351,13 +351,15 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "fullscreen = true\n"
       << "; Image scaling: nearest, linear, sharp or lcd.\n"
       << "filter = nearest\n"
+      << "; Bilinear texture filtering (false keeps crisp 2D sprites and 3D textures at higher resolutions).\n"
+      << "smooth_textures = false\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
       << "; Presentation frame rate cap: 60 (default) or 30 (for external frame generation tools).\n"
       << "fps_cap = 60\n"
-      << "; Top screen 2D HUD size and widescreen camera zoom (percent).\n"
+      << "; 2D HUD size and widescreen camera zoom (percent).\n"
       << "hud_size = 80\n"
       << "camera_zoom = 90\n"
       << "\n"
@@ -477,6 +479,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.filter = "nearest";
     }
 
+    v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
 
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
@@ -543,6 +546,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 4)));
     ini.set("video", "filter", v.filter);
+    ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "hud_size", std::to_string(std::clamp(v.hud_size, 50, 120)));

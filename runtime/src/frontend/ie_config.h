@@ -74,7 +74,7 @@ struct IeConfigValues {
     std::string widescreen_mode = "auto";      // auto, 16:10, 16:9, 21:9, off
     std::string effective_widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
     bool effective_widescreen = true;
-    int effective_widescreen_margin = 14;      // 0 = off or 16:10 (native 5:3), 14 = 16:9, 80 = 21:9
+    int effective_widescreen_margin = 54;      // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string layout = "hybrid";             // hybrid, stacked, side-by-side, single
     bool second_window = false;
     bool swap_screens = false;
@@ -87,6 +87,7 @@ struct IeConfigValues {
     bool resolution_3d_auto = false;
     int resolution_3d = 2;                     // 1..4
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
+    bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;

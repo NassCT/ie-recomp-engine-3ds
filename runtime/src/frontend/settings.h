@@ -65,15 +65,16 @@ struct Settings {
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
     int fps_cap = 60; // 60 (default) or 30
-    int widescreen_margin = 0; // 0 = off or 16:10 (native 5:3), 14 = 16:9, 80 = 21:9
+    int widescreen_margin = 0; // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string widescreen_shape = "16:9"; // resolved shape: off, 16:10, 16:9, 21:9
     std::string pip_spot = "bottom-right"; // 8 snap spots or "custom"
     float pip_x = 70.0f, pip_y = 65.0f;    // percent (0..100) when pip_spot == "custom"
     int pip_size = 30;                     // percent of canvas height (10..60)
     int filter = FILTER_SHARP;
+    bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
     bool resolution_auto = false;
-    int resolution = 1; // internal resolution of the top screen's 3D, times native (1-4)
-    int hud_size = 80;  // percent: the top screen's dialogue boxes and other 2D HUD
+    int resolution = 1; // internal resolution of the 3D render targets, times native (1-4)
+    int hud_size = 80;  // percent: 2D HUD scaling
     int camera_zoom = 90; // percent, in widescreen: the 3D scene's size (less shows more of it)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)

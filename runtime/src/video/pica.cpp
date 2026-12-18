@@ -341,10 +341,9 @@ int side_of(const std::vector<Vertex> &tris) {
             return 0;
         }
     }
-    // Only shift 2D HUD pieces to the widened edges when a 3D scene is active on the top screen;
-    // pure-2D screens (minimaps, scoreboards, menus) keep their composite UI aligned in the center
-    // while full-screen backgrounds and full-width bars still span the widened frame.
-    if (!top_has_3d()) {
+    // On the widened bottom touch screen, keep 2D touch controls and menus centered at their
+    // exact 4:3 touch coordinates (anchor = 0); full-width bars only stretch when 3D is active.
+    if (current_target_geometry().screen == ScreenKind::Bottom || !top_has_3d()) {
         stats.anchor = 0;
         draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, false, false};
         return 0;
@@ -379,15 +378,21 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
 void start_deferring() {
     int margin = 0, scale = 1;
     requested_enhancement(&margin, &scale);
-    deferring = margin && current_target_geometry().screen == ScreenKind::Top;
+    deferring = margin && current_target_geometry().screen == ScreenKind::Bottom;
     draw_fills_screen = false;
 }
 
 void finish_deferring() {
     draw_geom.valid = false;
     if (!deferring) return;
-    draw_fills_screen = stats.fills = fills_screen(deferred);
-    draw_anchor = draw_fills_screen ? 0 : side_of(deferred);
+    // Only stretch full-screen 2D layers (fades, sky, overlays) when a 3D scene is active on
+    // the widened bottom screen; pure-2D menus keep crisp 4:3 proportions and exact touch alignment.
+    const bool allow_stretch = bottom_has_3d();
+    draw_fills_screen = stats.fills = allow_stretch && fills_screen(deferred);
+    draw_anchor = 0;
+    if (allow_stretch && !draw_fills_screen) {
+        (void)side_of(deferred);
+    }
     for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(deferred[i], deferred[i + 1], deferred[i + 2]);
     deferred.clear();
     deferring = draw_fills_screen = false;
@@ -781,8 +786,10 @@ bool is_right_eye_lcd(uint32_t addr) {
 }
 
 void scene_frame_done(ScreenKind screen, bool right_eye) {
-    if (screen == ScreenKind::Top) {
+    if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
+    }
+    if (screen == ScreenKind::Top) {
         if (right_eye) {
             std::lock_guard lk(scene_lock);
             scene_building.top_draws = scene_building.top_3d_draws = 0;
@@ -842,7 +849,19 @@ namespace {
 std::atomic<uint64_t> auto_cmd_ns{0};
 std::atomic<uint64_t> auto_raster_ns{0};
 FrameTiming published_timing;
+// Default true for standalone/headless hardware-accurate tests; the windowed frontend sets this
+// from [video] smooth_textures (default false) so 2D sprites and 3D textures stay crisp at 2x-4x.
+std::atomic<bool> smooth_textures_enabled{true};
 } // namespace
+
+void set_smooth_textures(bool on) {
+    const char *env = std::getenv("YW2_SMOOTH_TEXTURES");
+    if (!env || !*env) env = std::getenv("NTR_SMOOTH_TEXTURES");
+    if (env && *env) on = (env[0] == '1' || env[0] == 't' || env[0] == 'T' || env[0] == 'y' || env[0] == 'Y');
+    smooth_textures_enabled.store(on, std::memory_order_relaxed);
+}
+
+bool smooth_textures() { return smooth_textures_enabled.load(std::memory_order_relaxed); }
 
 void record_command_timing(int64_t cmd_ns, int64_t raster_ns) {
     if (cmd_ns > 0) auto_cmd_ns.fetch_add(uint64_t(cmd_ns), std::memory_order_relaxed);

@@ -158,7 +158,7 @@ SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format
 Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, bool depth, const TargetGeometry &tg) {
     int margin, scale;
     requested_enhancement(&margin, &scale);
-    if (tg.screen != ScreenKind::Top) margin = 0; // only top-screen targets widen
+    if (tg.screen != ScreenKind::Bottom) margin = 0; // only bottom-screen targets widen
     const uint32_t vis_h = tg.visible_h ? tg.visible_h : h;
     for (auto &s : surfaces)
         if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth &&
@@ -194,7 +194,7 @@ Surface *find_color_surface(uint32_t addr) {
         if (area > best_area) {
             best = s.get();
         } else if (area == best_area) {
-            const int target_margin = s->screen == ScreenKind::Top ? cur_margin : 0;
+            const int target_margin = s->screen == ScreenKind::Bottom ? cur_margin : 0;
             const bool s_cur = (s->scale == cur_scale && s->margin == target_margin && !s->reload);
             const bool b_cur = (best->scale == cur_scale && best->margin == target_margin && !best->reload);
             if ((s_cur && !b_cur) || (s_cur == b_cur && s->last_used >= best->last_used)) best = s.get();
@@ -211,6 +211,7 @@ struct CachedTexture {
     uint64_t last_used; // use_clock
     uint32_t w, h;      // the GPU texture's size: the game's, or an HD replacement's
     uint32_t changes = 0; // times its contents changed: text the game draws into it, not art
+    bool is_hd = false;   // true when backed by an HD texture pack / upscaled replacement
 };
 std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>, CachedTexture> textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
@@ -234,8 +235,8 @@ uint64_t hash_bytes(const uint8_t *p, size_t n) {
     return h;
 }
 
-SDL_GPUSampler *sampler(bool linear, uint32_t wrap_s, uint32_t wrap_t) {
-    int key = int(linear) | int(wrap_s & 7) << 1 | int(wrap_t & 7) << 4;
+SDL_GPUSampler *sampler(bool mag_linear, bool min_linear, uint32_t wrap_s, uint32_t wrap_t) {
+    int key = int(mag_linear) | int(min_linear) << 1 | int(wrap_s & 7) << 2 | int(wrap_t & 7) << 5;
     auto it = samplers.find(key);
     if (it != samplers.end()) return it->second;
     auto mode = [](uint32_t w) {
@@ -248,7 +249,8 @@ SDL_GPUSampler *sampler(bool linear, uint32_t wrap_s, uint32_t wrap_t) {
         }
     };
     SDL_GPUSamplerCreateInfo info{};
-    info.min_filter = info.mag_filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    info.mag_filter = mag_linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    info.min_filter = min_linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
     info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
     info.address_mode_u = mode(wrap_s), info.address_mode_v = mode(wrap_t);
     info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -610,7 +612,8 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
     if (s) SDL_SavePNG(s, (dir / name).string().c_str()), SDL_DestroySurface(s);
 }
 
-SDL_GPUTexture *texture_for(const Texture &t) {
+SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr) {
+    if (is_hd_out) *is_hd_out = false;
     // render-to-texture: sample the GPU copy, unless the memory has since been given new
     // contents (then it is an ordinary texture, decoded below)
     Surface *s = find_color_surface(t.addr);
@@ -626,6 +629,7 @@ SDL_GPUTexture *texture_for(const Texture &t) {
     auto it = textures.find(key);
     if (it != textures.end() && it->second.hash == h) {
         it->second.last_used = use_clock;
+        if (is_hd_out) *is_hd_out = it->second.is_hd;
         return it->second.tex;
     }
     int64_t t0 = now_ns();
@@ -640,11 +644,13 @@ SDL_GPUTexture *texture_for(const Texture &t) {
     if (it == textures.end())
         it = textures.emplace(key, CachedTexture{make_texture(w, th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                                               SDL_GPU_TEXTUREUSAGE_SAMPLER),
-                                                 h, use_clock, w, th})
+                                                 h, use_clock, w, th, 0, hd != nullptr})
                  .first;
     it->second.last_used = use_clock;
     it->second.hash = h;
     it->second.changes = std::max(it->second.changes, changes);
+    it->second.is_hd = (hd != nullptr);
+    if (is_hd_out) *is_hd_out = it->second.is_hd;
     TextureUpload u{it->second.tex, {}, w, th};
     if (hd) {
         u.rgba = hd->rgba;
@@ -889,7 +895,7 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         blit.destination.x = 0, blit.destination.y = uint32_t(s->margin * s->scale);
         blit.destination.w = s->tw, blit.destination.h = s->height * uint32_t(s->scale);
         blit.load_op = SDL_GPU_LOADOP_LOAD;
-        blit.filter = SDL_GPU_FILTER_LINEAR;
+        blit.filter = smooth_textures() ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
         SDL_BlitGPUTexture(cmd, &blit);
         SDL_ReleaseGPUTexture(dev, loaded[i]);
     }
@@ -1448,8 +1454,10 @@ void begin_draw() {
         d.tex[unit] = dummy_tex, d.samp[unit] = nearest_clamp;
         Texture t = load_texture(unit);
         if (!t.data || !(used[3 + unit] || lighting_reads_tex)) continue;
-        d.tex[unit] = texture_for(t);
-        d.samp[unit] = sampler(t.mag_linear, t.wrap_s, t.wrap_t);
+        bool is_hd = false;
+        d.tex[unit] = texture_for(t, &is_hd);
+        const bool allow_linear = smooth_textures() || is_hd;
+        d.samp[unit] = sampler(allow_linear && t.mag_linear, allow_linear && t.min_linear, t.wrap_s, t.wrap_t);
         u.tex_wrap[unit][0] = (t.wrap_s & 3) == 1, u.tex_wrap[unit][1] = (t.wrap_t & 3) == 1;
         u.tex_border[unit][0] = t.border.r / 255.0f, u.tex_border[unit][1] = t.border.g / 255.0f;
         u.tex_border[unit][2] = t.border.b / 255.0f, u.tex_border[unit][3] = t.border.a / 255.0f;
@@ -1491,8 +1499,15 @@ void begin_draw() {
     float hw = f24(regs[VIEWPORT_WIDTH]), hh = f24(regs[VIEWPORT_HEIGHT]);
     float vx = float(sext10(regs[VIEWPORT_XY] & 0x3FF)), vy = float(sext10((regs[VIEWPORT_XY] >> 16) & 0x3FF));
     float H = float(h);
-    d.viewport = {vx * float(s), (H - (vy + 2 * hh)) * float(s), 2 * hw * float(s), (2 * hh + 2 * float(m)) * float(s),
-                  0.0f, 1.0f};
+    const bool full_w_vp = m > 0 && std::fabs(2.0f * hh - float(vis_h)) <= 2.0f;
+    if (full_w_vp) {
+        d.viewport = {vx * float(s), (H - (vy + 2.0f * hh)) * float(s), 2.0f * hw * float(s),
+                      (2.0f * hh + 2.0f * float(m)) * float(s), 0.0f, 1.0f};
+    } else {
+        cur_ky = 1.0f; // sub-viewport keeps native width centered inside widened target
+        d.viewport = {vx * float(s), (H + float(m) - (vy + 2.0f * hh)) * float(s), 2.0f * hw * float(s),
+                      2.0f * hh * float(s), 0.0f, 1.0f};
+    }
     int sx0 = 0, sy0 = 0, sx1 = int(w) - 1, sy1 = int(h) - 1 + 2 * m;
     if (regs[SCISSOR_MODE] & 3) { // include mode (exclude mode is rare and not done here)
         int x0 = int(regs[SCISSOR_MIN] & 0x3FF), y0 = int((regs[SCISSOR_MIN] >> 16) & 0x3FF);
@@ -1551,10 +1566,12 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
             lo = std::min(lo, x->a[POS + 1] / w), hi = std::max(hi, x->a[POS + 1] / w);
             xlo = std::min(xlo, x->a[POS] / w), xhi = std::max(xhi, x->a[POS] / w);
         }
-        // only full-screen layers (backgrounds, fades, tints) and bars across the whole width (a
-        // banner, a menu's title bar: see side_of) stretch; other HUD keeps its size
+        // Only stretch full-screen 2D layers when a 3D scene is active on the widened screen;
+        // pure-2D menus keep crisp 4:3 proportions and exact touch alignment.
+        const bool allow_2d_stretch = (cur.color->screen == ScreenKind::Top) || bottom_has_3d();
         bool full_screen = draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
-                           (!perspective && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f);
+                           (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f &&
+                            xhi >= 0.99f);
         if (!full_screen) ky[0] = ky[1] = ky[2] = cur_ky;
         // the camera pulled back: the 3D scene drawn smaller about the middle
         if (!full_screen && perspective) {
@@ -2125,7 +2142,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     uint32_t p = to_physical(in);
     int cur_margin = 0, cur_scale = 1;
     requested_enhancement(&cur_margin, &cur_scale);
-    if (scr != ScreenKind::Top) cur_margin = 0;
+    if (scr != ScreenKind::Bottom) cur_margin = 0;
     Surface *src = nullptr;
     for (auto &s : surfaces) {
         if (s->depth || s->addr != p || s->width != in_w || s->height != in_h) continue;
@@ -2223,7 +2240,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(pass, blit_pipeline);
-        SDL_GPUTextureSamplerBinding b{from, linear_clamp};
+        SDL_GPUTextureSamplerBinding b{from, (hs || vs) ? linear_clamp : nearest_clamp};
         SDL_BindGPUFragmentSamplers(pass, 0, &b, 1);
         BlitUniforms u{{float(w), float(h), float(src->tw), float(src->th)}, {int32_t(flags & 1), int32_t(hs), int32_t(vs), 0}};
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);

@@ -1,9 +1,9 @@
-// Enhanced screen rendering: widescreen (top screen) and higher internal resolution (top & bottom).
+// Enhanced screen rendering: widescreen (bottom touch screen) and higher internal resolution (top & bottom).
 //
 // Draws to a top- or bottom-screen render target (native 240x400 / 240x320 or padded such as IE3's
 // 256x512 / 256x432) go to a host-side "shadow" copy of the target that is `scale` times larger in
-// both directions and, for the top screen, has `margin` extra rows on each side (0 for native 5:3 /
-// 16:10, 14 for 16:9, 80 for 21:9). Perspective (3D) triangles are clipped against a correspondingly
+// both directions and, for the bottom screen, has `margin` extra rows on each side (0 for native 4:3,
+// 32 for 16:10, 54 for 16:9, 120 for 21:9). Perspective (3D) triangles are clipped against a correspondingly
 // wider frustum, so the extra columns show more of the scene rather than a stretched picture. The
 // game's own buffer is kept in sync (downsampled, visible rows only) before anything reads it, and
 // display transfers out of the shadow also produce the full-size frame for the window.
@@ -110,8 +110,9 @@ Shadow &acquire_shadow(uint32_t color_addr, uint32_t width, uint32_t height) {
 
 } // namespace
 
-void set_widescreen(bool on) { requested_margin = on ? 14 : 0; } // 428 columns: 16:9 within a pixel
-// Extra columns per side: 0 = off or 16:10 (native 5:3, 400x240), 14 = 16:9 (428x240), 80 = 21:9 (560x240).
+void set_widescreen(bool on) { requested_margin = on ? 54 : 0; } // 428 columns: 16:9 from 320x240 bottom screen
+// Extra columns per side on the 320x240 bottom screen: 0 = off (320x240), 32 = 16:10 (384x240),
+// 54 = 16:9 (428x240), 120 = 21:9 (560x240).
 void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
 void set_resolution_scale(int s) { requested_scale = s < 1 ? 1 : s > 4 ? 4 : s; }
 int resolution_scale() { return requested_scale.load(std::memory_order_relaxed); }
@@ -136,7 +137,7 @@ bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint3
 
     const TargetGeometry tg = current_target_geometry();
     if (tg.screen != ScreenKind::Top && tg.screen != ScreenKind::Bottom) return false;
-    const int target_margin = tg.screen == ScreenKind::Top ? wide_margin : 0;
+    const int target_margin = tg.screen == ScreenKind::Bottom ? wide_margin : 0;
     if (!target_margin && scale == 1) return false;
 
     Shadow &sh = acquire_shadow(color_addr, width, height);

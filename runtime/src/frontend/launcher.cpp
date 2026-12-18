@@ -1155,7 +1155,7 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 ImGui::Checkbox("Bottom screen large (swap)", &s.swap_screens);
                 ImGui::Unindent();
                 ImGui::EndDisabled();
-                ImGui::Checkbox("Widescreen (16:9 top screen)", &s.widescreen);
+                ImGui::Checkbox("Widescreen (16:9)", &s.widescreen);
                 ImGui::TextDisabled("Shows more of the 3D scene at the sides; menus stay centered.");
                 section("Graphics");
                 ImGui::Checkbox("GPU renderer (recommended)", &s.gpu_renderer);

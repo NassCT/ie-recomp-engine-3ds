@@ -137,33 +137,36 @@ void test_pure_classification() {
     CHECK(classify_render_target(128, 128, 0.0f, 128.0f, 512, 432).screen == ScreenKind::Unknown);
     CHECK(classify_render_target(512, 512, 0.0f, 512.0f, 512, 432).screen == ScreenKind::Unknown);
 
-    // Exact LCD cropping & widening dimensions (the GPU display_transfer fix!)
+    // Exact LCD cropping & widening dimensions
     LcdBlitDims d = calc_lcd_blit_dims(256, 512, 400, 1, 0, 240, 400, 0x1004u);
     CHECK(d.width == 400 && d.height == 240 && !d.widened);
 
-    d = calc_lcd_blit_dims(256, 512, 400, 2, 14, 240, 400, 0x1004u);
+    d = calc_lcd_blit_dims(256, 512, 400, 2, 0, 240, 400, 0x1004u);
+    CHECK(d.width == 800 && d.height == 480 && !d.widened);
+
+    d = calc_lcd_blit_dims(256, 432, 320, 2, 54, 240, 320, 0x1004u);
     CHECK(d.width == 856 && d.height == 480 && d.widened);
 
-    d = calc_lcd_blit_dims(256, 512, 400, 1, 80, 240, 400, 0x1004u);
-    CHECK(d.width == 560 && d.height == 240 && d.widened);
+    d = calc_lcd_blit_dims(256, 432, 320, 2, 32, 240, 320, 0x1004u);
+    CHECK(d.width == 768 && d.height == 480 && d.widened);
 
-    d = calc_lcd_blit_dims(256, 432, 320, 2, 0, 240, 320, 0x1004u);
-    CHECK(d.width == 640 && d.height == 480 && !d.widened);
+    d = calc_lcd_blit_dims(256, 432, 320, 1, 120, 240, 320, 0x1004u);
+    CHECK(d.width == 560 && d.height == 240 && d.widened);
 
     // 2x2 AA downscale shifts both width (vs) and height (hs)
     d = calc_lcd_blit_dims(480, 800, 800, 2, 14, 480, 800, (2u << 24) | 0x1000u);
     CHECK(d.width == 828 && d.height == 480 && d.widened);
 
-    // YW2_WIDESCREEN parsing (including "0" / "off" / "21:9")
+    // YW2_WIDESCREEN parsing (320x240 bottom screen: 16:10=32, 16:9=54, 21:9=120)
     int m = -1;
     CHECK(!parse_widescreen_env(nullptr, &m));
     CHECK(!parse_widescreen_env("", &m));
     CHECK(parse_widescreen_env("0", &m) && m == 0);
     CHECK(parse_widescreen_env("off", &m) && m == 0);
-    CHECK(parse_widescreen_env("16:10", &m) && m == 0);
-    CHECK(parse_widescreen_env("1", &m) && m == 14);
-    CHECK(parse_widescreen_env("16:9", &m) && m == 14);
-    CHECK(parse_widescreen_env("21:9", &m) && m == 80);
+    CHECK(parse_widescreen_env("16:10", &m) && m == 32);
+    CHECK(parse_widescreen_env("1", &m) && m == 54);
+    CHECK(parse_widescreen_env("16:9", &m) && m == 54);
+    CHECK(parse_widescreen_env("21:9", &m) && m == 120);
     CHECK(parse_widescreen_env("48", &m) && m == 48);
     CHECK(parse_widescreen_env("999", &m) && m == 120);
 }
@@ -186,18 +189,17 @@ void test_padded_software_widescreen_and_scale() {
     CHECK(is_right_eye_lcd(LCD_TOP_R));
     CHECK(!is_right_eye_lcd(LCD_BOT));
 
-    // 1. Padded 256x512 top screen @ 16:9 (margin=14) & 2x scale -> 856x480 upright!
-    set_widescreen_margin(14);
+    // 1. Padded 256x512 top screen @ 16:9 (margin=54) & 2x scale stays native 5:3 -> 800x480 upright!
+    set_widescreen_margin(54);
     set_resolution_scale(2);
     set_camera_zoom(1.0f);
 
     setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
     begin_draw();
-    // Draw a wide perspective 3D red quad spanning beyond [-1, +1] (w = 2.0 -> perspective)
-    const Vertex a = make_vtx(-2.0f, -3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex b = make_vtx(2.0f, -3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex c = make_vtx(2.0f, 3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex d = make_vtx(-2.0f, 3.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex a = make_vtx(-2.0f, -2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex b = make_vtx(2.0f, -2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex c = make_vtx(2.0f, 2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
+    const Vertex d = make_vtx(-2.0f, 2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
     draw_triangle(a, b, c);
     draw_triangle(a, c, d);
     end_draw();
@@ -213,27 +215,26 @@ void test_padded_software_widescreen_and_scale() {
     uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
     const uint8_t *wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
     CHECK(wide_top != nullptr);
-    CHECK(cols == 856u && col_h == 480u && fmt == FB_RGB8);
+    CHECK(cols == 800u && col_h == 480u && fmt == FB_RGB8);
 
     std::vector<uint8_t> rgba(size_t(cols) * col_h * 4u, 0);
     read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
     auto px = [&](int x, int y) -> const uint8_t * { return &rgba[(size_t(y) * cols + size_t(x)) * 4u]; };
-    // Verify left widescreen margin, center, and right widescreen margin all received solid red!
     CHECK(px(4, 240)[0] == 255 && px(4, 240)[1] == 0 && px(4, 240)[2] == 0);
-    CHECK(px(428, 240)[0] == 255 && px(428, 240)[1] == 0 && px(428, 240)[2] == 0);
-    CHECK(px(851, 240)[0] == 255 && px(851, 240)[1] == 0 && px(851, 240)[2] == 0);
+    CHECK(px(400, 240)[0] == 255 && px(400, 240)[1] == 0 && px(400, 240)[2] == 0);
+    CHECK(px(795, 240)[0] == 255 && px(795, 240)[1] == 0 && px(795, 240)[2] == 0);
 
     // 2. Stereoscopic right-eye transfer MUST NOT advance AutoResolution frame timing!
     display_transfer(FB_VADDR, LCD_TOP_R, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
     CHECK(take_frame_timing().serial == ft_left.serial);
 
-    // 3. Padded 256x432 bottom screen reusing SAME FB_PADDR @ 2x -> 640x480 upright solid green!
+    // 3. Padded 256x432 bottom screen reusing SAME FB_PADDR @ 16:9 (margin=54) & 2x -> 856x480 upright solid green!
     setup_basic_pica_state(FB_PADDR, 256, 432, 0, 112, 240.0f, 320.0f, 112, 431);
     begin_draw();
-    const Vertex ga = make_vtx(-2.0f, -2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gb = make_vtx(2.0f, -2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gc = make_vtx(2.0f, 2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gd = make_vtx(-2.0f, 2.0f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex ga = make_vtx(-2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gb = make_vtx(2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gc = make_vtx(2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
+    const Vertex gd = make_vtx(-2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
     draw_triangle(ga, gb, gc);
     draw_triangle(ga, gc, gd);
     end_draw();
@@ -242,43 +243,77 @@ void test_padded_software_widescreen_and_scale() {
 
     const uint8_t *wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
     CHECK(wide_bot != nullptr);
-    CHECK(cols == 640u && col_h == 480u && fmt == FB_RGB8);
+    CHECK(cols == 856u && col_h == 480u && fmt == FB_RGB8);
     rgba.assign(size_t(cols) * col_h * 4u, 0);
     read_lcd_host(wide_bot, stride, fmt, int(cols), int(col_h), rgba.data());
-    CHECK(px(10, 240)[0] == 0 && px(10, 240)[1] == 255 && px(10, 240)[2] == 0);
-    CHECK(px(629, 240)[0] == 0 && px(629, 240)[1] == 255 && px(629, 240)[2] == 0);
+    // Left widescreen margin, center, and right widescreen margin all solid green!
+    CHECK(px(4, 240)[0] == 0 && px(4, 240)[1] == 255 && px(4, 240)[2] == 0);
+    CHECK(px(428, 240)[0] == 0 && px(428, 240)[1] == 255 && px(428, 240)[2] == 0);
+    CHECK(px(851, 240)[0] == 0 && px(851, 240)[1] == 255 && px(851, 240)[2] == 0);
 
     // Top screen wide_lcd entry must still remain intact after bottom screen transfer!
     CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) != nullptr);
-    CHECK(cols == 856u && col_h == 480u);
+    CHECK(cols == 800u && col_h == 480u);
 
-    // 4. Verify 21:9 (margin=80) @ 1x -> 560x240 upright!
-    set_widescreen_margin(80);
+    // 4. Verify Bottom 21:9 (margin=120) @ 1x -> 560x240 upright!
+    set_widescreen_margin(120);
     set_resolution_scale(1);
-    setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
+    setup_basic_pica_state(FB_PADDR, 256, 432, 0, 112, 240.0f, 320.0f, 112, 431);
     begin_draw();
-    const Vertex ba = make_vtx(-2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bb = make_vtx(2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bc = make_vtx(2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bd = make_vtx(-2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex ba = make_vtx(-2.0f, -4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bb = make_vtx(2.0f, -4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bc = make_vtx(2.0f, 4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
+    const Vertex bd = make_vtx(-2.0f, 4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
     draw_triangle(ba, bb, bc);
     draw_triangle(ba, bc, bd);
     end_draw();
     flush_draws();
-    display_transfer(FB_VADDR, LCD_TOP_L, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+    display_transfer(FB_VADDR, LCD_BOT, (432u << 16) | 256u, (320u << 16) | 240u, 0x00001004u);
 
-    wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
-    CHECK(wide_top != nullptr);
+    wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_bot != nullptr);
     CHECK(cols == 560u && col_h == 240u);
     rgba.assign(size_t(cols) * col_h * 4u, 0);
-    read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
+    read_lcd_host(wide_bot, stride, fmt, int(cols), int(col_h), rgba.data());
     CHECK(px(4, 120)[0] == 0 && px(4, 120)[1] == 0 && px(4, 120)[2] == 255);
     CHECK(px(555, 120)[0] == 0 && px(555, 120)[1] == 0 && px(555, 120)[2] == 255);
 
     // 5. Reset enhancements -> native 1x disables wide_lcd cleanly
     set_widescreen_margin(0);
     set_resolution_scale(1);
-    CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) == nullptr);
+    CHECK(wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt) == nullptr);
+}
+
+void test_smooth_textures_nearest_vs_linear() {
+    using namespace pica;
+    // Build a 2x2 checkerboard texture (black/white) with mag_linear = true
+    std::vector<Rgba> pixels = {
+        {0, 0, 0, 255},
+        {255, 255, 255, 255},
+        {255, 255, 255, 255},
+        {0, 0, 0, 255},
+    };
+    Texture t{};
+    t.width = 2;
+    t.height = 2;
+    t.pow2_w = true;
+    t.pow2_h = true;
+    t.mag_linear = true;
+    t.min_linear = true;
+    t.decoded = pixels.data();
+    t.data = reinterpret_cast<const uint8_t *>(pixels.data());
+
+    // smooth_textures = false -> crisp nearest texel (either 0 or 255, never blurry mid-gray)
+    set_smooth_textures(false);
+    CHECK(!smooth_textures());
+    const Rgba sharp = sample_texture_cached(t, 0.5f, 0.25f);
+    CHECK(sharp.r == 0 || sharp.r == 255);
+
+    // smooth_textures = true -> bilinear blend halfway between 0 and 255 (~128)
+    set_smooth_textures(true);
+    CHECK(smooth_textures());
+    const Rgba smooth = sample_texture_cached(t, 0.5f, 0.25f);
+    CHECK(smooth.r > 100 && smooth.r < 156);
 }
 
 void test_pica_frag_safe_normalize() {
@@ -304,6 +339,7 @@ void test_pica_frag_safe_normalize() {
 int main() {
     test_pure_classification();
     test_padded_software_widescreen_and_scale();
+    test_smooth_textures_nearest_vs_linear();
     test_pica_frag_safe_normalize();
     std::printf("test_pica_padded_targets: all checks passed\n");
     return 0;

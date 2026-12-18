@@ -696,7 +696,7 @@ void draw_display_page() {
                  : (s.widescreen_mode == "21:9") ? 3
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
-    std::string ws_hint = ui::L("Widens the top screen's 3D view; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
+    std::string ws_hint = ui::L("Widens the 3D view; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
     if (s.widescreen_mode == "auto") {
         const std::string active_shape = (s.widescreen_shape == "off") ? std::string(ui::L("Off")) : s.widescreen_shape;
         ws_hint += std::string(" ") + ui::L("In use: ") + active_shape;
@@ -709,7 +709,7 @@ void draw_display_page() {
     }
 
     changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
-                          ui::L("Opens the bottom screen in a separate window you can move to another monitor; closing it goes back to one window."));
+                          ui::L("Opens the secondary screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
     int lay_idx = s.second_window ? -1
                   : (s.screen_layout == "stacked") ? 1
@@ -861,6 +861,9 @@ void draw_display_page() {
         s.filter_mode = kFilters[flt_idx];
         changed = true;
     }
+
+    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
+                          ui::L("Softens 2D sprites and 3D textures with linear filtering. Off keeps every pixel crisp at higher resolutions."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},

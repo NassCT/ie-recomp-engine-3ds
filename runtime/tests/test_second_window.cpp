@@ -22,34 +22,35 @@ using namespace frontend;
 static bool approx(float a, float b, float eps = 1e-2f) { return std::fabs(a - b) <= eps; }
 
 static void test_screen_assignment_and_main_layout() {
-    CHECK(second_win::primary_screen(false) == 0);
-    CHECK(second_win::secondary_screen(false) == 1);
-    CHECK(second_win::primary_screen(true) == 1);
-    CHECK(second_win::secondary_screen(true) == 0);
+    CHECK(second_win::primary_screen(false) == 1);
+    CHECK(second_win::secondary_screen(false) == 0);
+    CHECK(second_win::primary_screen(true) == 0);
+    CHECK(second_win::secondary_screen(true) == 1);
 
-    // Native (400), 16:9 (428), and 21:9 (560) top-screen widths
-    for (float top_w : {400.0f, 428.0f, 560.0f}) {
+    // Native (320), 16:10 (384), 16:9 (428), and 21:9 (560) bottom-screen widths
+    for (float bot_w : {320.0f, 384.0f, 428.0f, 560.0f}) {
         ScreenLayoutInput in;
         in.layout = "hybrid";
         in.second_window = true;
-        in.top_width = top_w;
+        in.top_width = 400.0f;
+        in.bottom_width = bot_w;
         in.swap_screens = false;
         const ScreenLayoutResult r = compute_screen_layout(in);
-        CHECK(approx(r.w, top_w));
+        CHECK(approx(r.w, bot_w));
         CHECK(approx(r.h, float(SCREEN_HEIGHT)));
-        CHECK(r.shown[0] && !r.shown[1]);
-        CHECK(r.first == 0 && !r.framed);
-        CHECK(approx(r.rect[0].x, 0.0f) && approx(r.rect[0].y, 0.0f));
-        CHECK(approx(r.rect[0].w, top_w) && approx(r.rect[0].h, float(SCREEN_HEIGHT)));
+        CHECK(!r.shown[0] && r.shown[1]);
+        CHECK(r.first == 1 && !r.framed);
+        CHECK(approx(r.rect[1].x, 0.0f) && approx(r.rect[1].y, 0.0f));
+        CHECK(approx(r.rect[1].w, bot_w) && approx(r.rect[1].h, float(SCREEN_HEIGHT)));
 
-        // Swapped: main window shows full 320x240 bottom screen only
+        // Swapped: main window shows full 400x240 top screen only
         in.swap_screens = true;
         const ScreenLayoutResult sw = compute_screen_layout(in);
-        CHECK(approx(sw.w, float(BOTTOM_WIDTH)));
+        CHECK(approx(sw.w, float(TOP_WIDTH)));
         CHECK(approx(sw.h, float(SCREEN_HEIGHT)));
-        CHECK(!sw.shown[0] && sw.shown[1]);
-        CHECK(sw.first == 1 && !sw.framed);
-        CHECK(approx(sw.rect[1].w, float(BOTTOM_WIDTH)) && approx(sw.rect[1].h, float(SCREEN_HEIGHT)));
+        CHECK(sw.shown[0] && !sw.shown[1]);
+        CHECK(sw.first == 0 && !sw.framed);
+        CHECK(approx(sw.rect[0].w, float(TOP_WIDTH)) && approx(sw.rect[0].h, float(SCREEN_HEIGHT)));
     }
 
     // Layout alias strings also trigger second-window main layout
@@ -57,9 +58,9 @@ static void test_screen_assignment_and_main_layout() {
         CHECK(second_win::is_second_window_layout_alias(alias));
         ScreenLayoutInput in;
         in.layout = alias;
-        in.top_width = 428.0f;
+        in.bottom_width = 428.0f;
         const ScreenLayoutResult r = compute_screen_layout(in);
-        CHECK(approx(r.w, 428.0f) && r.shown[0] && !r.shown[1]);
+        CHECK(approx(r.w, 428.0f) && !r.shown[0] && r.shown[1]);
     }
     CHECK(!second_win::is_second_window_layout_alias("hybrid"));
     CHECK(!second_win::is_second_window_layout_alias("single"));
@@ -67,17 +68,17 @@ static void test_screen_assignment_and_main_layout() {
 
 static void test_initial_size_and_aspect_fit() {
     int w = 0, h = 0;
-    // Standard 1080p display, 2x scale bottom screen (320x240 -> 640x480)
-    second_win::initial_size(1, 428.0f, 2, 1920, 1080, w, h);
-    CHECK(w == 640 && h == 480);
+    // Standard 1080p display, 2x scale top screen (400x240 -> 800x480)
+    second_win::initial_size(0, 400.0f, 2, 1920, 1080, w, h, 428.0f);
+    CHECK(w == 800 && h == 480);
 
-    // Clamped to 80% of small monitor while preserving 4:3 aspect ratio
-    second_win::initial_size(1, 428.0f, 4, 800, 600, w, h);
+    // Clamped to 80% of small monitor while preserving 5:3 aspect ratio
+    second_win::initial_size(0, 400.0f, 4, 800, 600, w, h, 428.0f);
     CHECK(w <= 640 && h <= 480);
-    CHECK(approx(float(w) / float(h), 4.0f / 3.0f, 0.02f));
+    CHECK(approx(float(w) / float(h), 400.0f / 240.0f, 0.02f));
 
-    // Swapped: top screen in 16:9 widescreen (428x240 at 2x -> 856x480)
-    second_win::initial_size(0, 428.0f, 2, 1920, 1080, w, h);
+    // Swapped: bottom screen in 16:9 widescreen (428x240 at 2x -> 856x480)
+    second_win::initial_size(1, 400.0f, 2, 1920, 1080, w, h, 428.0f);
     CHECK(w == 856 && h == 480);
 
     // Letterboxed & pillarboxed fit_single_screen
@@ -93,74 +94,87 @@ static void test_initial_size_and_aspect_fit() {
 static void test_second_window_touch_mapping() {
     float tx = -1.0f, ty = -1.0f;
 
-    // 16:9 second window (1280x720): bottom screen sits in [160, 1120) x [0, 720)
-    // Center click maps to (160, 120)
-    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, false, false, tx, ty));
+    // Default (not swapped): second window displays top screen, so touches on second window are rejected
+    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, false, false, tx, ty));
+    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, false, true, tx, ty));
+
+    // Swapped: second window holds bottom screen (4:3 320x240 inside 1280x720 -> [160, 1120) x [0, 720))
+    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, true, false, tx, ty, 320.0f));
     CHECK(approx(tx, 160.0f, 0.2f) && approx(ty, 120.0f, 0.2f));
 
     // Top-left corner of active screen area
-    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 160.0f, 0.0f, false, false, tx, ty));
+    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 160.0f, 0.0f, true, false, tx, ty, 320.0f));
     CHECK(approx(tx, 0.0f, 0.1f) && approx(ty, 0.0f, 0.1f));
 
     // Just inside bottom-right corner
-    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 1119.9f, 719.9f, false, false, tx, ty));
+    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 1119.9f, 719.9f, true, false, tx, ty, 320.0f));
     CHECK(tx >= 319.0f && tx < 320.0f);
     CHECK(ty >= 239.0f && ty < 240.0f);
 
     // Pillarbars rejected without clamp_outside
-    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 80.0f, 360.0f, false, false, tx, ty));
-    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 1200.0f, 360.0f, false, false, tx, ty));
+    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 80.0f, 360.0f, true, false, tx, ty, 320.0f));
+    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 1200.0f, 360.0f, true, false, tx, ty, 320.0f));
 
     // Active drag clamping maps outside points cleanly to nearest edge
-    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 10.0f, -20.0f, false, true, tx, ty));
+    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 10.0f, -20.0f, true, true, tx, ty, 320.0f));
     CHECK(approx(tx, 0.0f, 0.1f) && approx(ty, 0.0f, 0.1f));
-    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 1400.0f, 900.0f, false, true, tx, ty));
+    CHECK(second_win::map_second_window_touch(1280.0f, 720.0f, 1400.0f, 900.0f, true, true, tx, ty, 320.0f));
     CHECK(tx >= 319.9f && tx < 320.0f && ty >= 239.9f && ty < 240.0f);
 
-    // Swapped: second window displays top screen, so touches on second window are rejected
-    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, true, false, tx, ty));
-    CHECK(!second_win::map_second_window_touch(1280.0f, 720.0f, 640.0f, 360.0f, true, true, tx, ty));
+    // Widened 16:9 bottom screen (428x240) in 856x480 second window: center -> 160, side margins clamp
+    CHECK(second_win::map_second_window_touch(856.0f, 480.0f, 428.0f, 240.0f, true, false, tx, ty, 428.0f));
+    CHECK(approx(tx, 160.0f, 0.2f) && approx(ty, 120.0f, 0.2f));
+    CHECK(second_win::map_second_window_touch(856.0f, 480.0f, 20.0f, 240.0f, true, false, tx, ty, 428.0f));
+    CHECK(approx(tx, 0.0f, 0.1f));
+    CHECK(second_win::map_second_window_touch(856.0f, 480.0f, 836.0f, 240.0f, true, false, tx, ty, 428.0f));
+    CHECK(tx >= 319.9f && tx < 320.0f);
 }
 
 static void test_touch_router_focus_and_dismiss() {
     ScreenLayoutInput in;
     in.second_window = true;
-    in.top_width = 428.0f;
+    in.top_width = 400.0f;
+    in.bottom_width = 428.0f;
     in.swap_screens = false;
     const ScreenLayoutResult main_normal = compute_screen_layout(in);
 
     second_win::TouchRouter router;
     float tx = 0.0f, ty = 0.0f;
 
-    // Click in main window (shows top screen only) -> no touch
-    CHECK(!router.map_window_point(1, 1, 2, main_normal, 1280.0f, 720.0f, 640.0f, 480.0f, 640.0f, 360.0f, false, true,
+    // Default: second window shows top screen -> no touch
+    CHECK(!router.map_window_point(2, 1, 2, main_normal, 856.0f, 480.0f, 800.0f, 480.0f, 400.0f, 240.0f, false, true,
                                    tx, ty));
     CHECK(!router.dragging());
 
-    // Click in second window (shows bottom screen) -> exact touch + starts drag
-    CHECK(router.map_window_point(2, 1, 2, main_normal, 1280.0f, 720.0f, 640.0f, 480.0f, 160.0f, 360.0f, false, true,
+    // Default: main window shows widened bottom screen (428x240 in 856x480) -> exact touch + starts drag
+    // Logical x = 54 + 80 = 134 -> window x = 268, logical y = 180 -> window y = 360
+    CHECK(router.map_window_point(1, 1, 2, main_normal, 856.0f, 480.0f, 800.0f, 480.0f, 268.0f, 360.0f, false, true,
                                   tx, ty));
     CHECK(approx(tx, 80.0f, 0.2f) && approx(ty, 180.0f, 0.2f));
-    CHECK(router.dragging() && router.drag_window_id == 2);
+    CHECK(router.dragging() && router.drag_window_id == 1);
 
-    // Drag outside second window -> clamps cleanly
-    CHECK(router.map_window_point(2, 1, 2, main_normal, 1280.0f, 720.0f, 640.0f, 480.0f, 800.0f, -30.0f, false, true,
+    // Drag outside main window -> clamps cleanly
+    CHECK(router.map_window_point(1, 1, 2, main_normal, 856.0f, 480.0f, 800.0f, 480.0f, 1000.0f, -30.0f, false, true,
                                   tx, ty));
     CHECK(tx >= 319.9f && tx < 320.0f && approx(ty, 0.0f, 0.1f));
 
-    // Closing second window clears drag state safely
-    router.on_window_closed(2);
+    // Release clears drag
+    CHECK(!router.map_window_point(1, 1, 2, main_normal, 856.0f, 480.0f, 800.0f, 480.0f, 428.0f, 240.0f, false, false,
+                                   tx, ty));
     CHECK(!router.dragging());
 
-    // Swapped: touch goes to main window instead
+    // Swapped: touch goes to second window (widened bottom 428x240 in 856x480)
     in.swap_screens = true;
     const ScreenLayoutResult main_swapped = compute_screen_layout(in);
-    CHECK(router.map_window_point(1, 1, 2, main_swapped, 640.0f, 480.0f, 856.0f, 480.0f, 320.0f, 240.0f, true, true,
+    CHECK(!router.map_window_point(1, 1, 2, main_swapped, 800.0f, 480.0f, 856.0f, 480.0f, 400.0f, 240.0f, true, true,
+                                   tx, ty));
+    CHECK(router.map_window_point(2, 1, 2, main_swapped, 800.0f, 480.0f, 856.0f, 480.0f, 428.0f, 240.0f, true, true,
                                   tx, ty));
     CHECK(approx(tx, 160.0f, 0.2f) && approx(ty, 120.0f, 0.2f));
-    // Release clears drag
-    CHECK(!router.map_window_point(1, 1, 2, main_swapped, 640.0f, 480.0f, 856.0f, 480.0f, 320.0f, 240.0f, true, false,
-                                   tx, ty));
+    CHECK(router.dragging() && router.drag_window_id == 2);
+
+    // Closing second window clears drag state safely
+    router.on_window_closed(2);
     CHECK(!router.dragging());
 
     // Focus tracking across both windows

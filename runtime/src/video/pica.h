@@ -54,13 +54,16 @@ struct FrameTiming {
 // Returns accumulated render timing since the last call and resets the nanosecond accumulators.
 FrameTiming take_frame_timing();
 
-// Enhanced top screen (see widescreen.cpp): 16:9 / 21:9 instead of 5:3, and an internal resolution
-// of 1-4x the native 400x240
+// Enhanced screen rendering (see widescreen.cpp): 16:10 / 16:9 / 21:9 on the bottom gameplay
+// screen (from 320x240) and internal resolution of 1-4x on both screens
 void set_widescreen(bool on);
 void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
 int resolution_scale();
-// the size of the top screen's 2D HUD (dialogue boxes etc.), 0.4-1 (GPU renderer)
+// Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
+void set_smooth_textures(bool on);
+bool smooth_textures();
+// the size of the 2D HUD (dialogue boxes etc.), 0.4-1 (GPU renderer)
 void set_hud_scale(float scale);
 // widescreen: the 3D camera's zoom, 0.6-1 (1: the game's own; less pulls back to show more of the
 // scene around the middle as well as at the sides)
