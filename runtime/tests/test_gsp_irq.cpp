@@ -89,7 +89,7 @@ uint32_t Request::static_buffer_size(uint32_t) const { return 0x80; }
 namespace frontend {
 void game_frame() {}
 void present(int, const uint8_t *, int, int) {}
-void present_gpu(int, SDL_GPUTexture *, int, int) {}
+void present_gpu(int, SDL_GPUTexture *, int, int, bool) {}
 } // namespace frontend
 
 namespace pica {
@@ -119,8 +119,8 @@ bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) {}
 void vblank() {}
-SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
-SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
+SDL_GPUTexture *top_frame(int *, int *, bool *) { return nullptr; }
+SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu
 } // namespace pica
 
