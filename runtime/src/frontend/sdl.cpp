@@ -65,6 +65,7 @@ std::vector<uint8_t> frames[2] = {std::vector<uint8_t>(TOP_WIDTH * SCREEN_HEIGHT
 int frame_width[2] = {TOP_WIDTH, BOTTOM_WIDTH}, frame_height[2] = {SCREEN_HEIGHT, SCREEN_HEIGHT};
 // frames rendered on the GPU: the texture to show instead of `frames`
 SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
+bool frame_solid_black[2] = {false, false};
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -903,6 +904,7 @@ struct Layout {
     float top_width = TOP_WIDTH;       // the top screen's current width (400 native, wider during Top-3D widescreen)
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
+    bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -979,7 +981,7 @@ struct Layout {
                 shown[1] = false;
                 return;
             }
-            shown[1] = s.picture_in_picture;
+            shown[1] = s.picture_in_picture && !hide_blank_pip;
             if (pip_has_custom_placement(s)) {
                 rect[1] = pip_rect_from_settings(s, w, h, W[1], H);
                 alpha[1] = (kind == L_MINIMAP) ? 0.9f : 0.92f;
@@ -1011,6 +1013,7 @@ struct Layout {
         in.swap_screens = s.swap_screens;
         in.top_3d_focus = top_3d_focus;
         in.pip = s.picture_in_picture;
+        in.hide_blank_pip = hide_blank_pip;
         in.pip_spot = s.pip_spot;
         in.pip_x = s.pip_x;
         in.pip_y = s.pip_y;
@@ -1319,10 +1322,12 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     frame_dump.frame(screen, rgba, width, height);
     frame_hashes.frame(screen, rgba, width, height);
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
+    const bool black = is_rgba_solid_black(rgba, width, height);
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
     frame_width[screen] = width, frame_height[screen] = height;
     gpu_frame[screen] = nullptr;
+    frame_solid_black[screen] = black;
     frame_dirty[screen] = true;
     // with no window, YW2_CONTROL runs once both screens of a frame are in
     if (headless.load(std::memory_order_acquire)) {
@@ -1335,7 +1340,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
 }
 
-void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {
+void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height, bool solid_black) {
     if (screen == 0) {
         static const int trace_from = std::getenv("YW2_TRACE_FROM") ? std::atoi(std::getenv("YW2_TRACE_FROM")) : -1;
         if (++top_frames == trace_from) log_cfg::gpu = true;
@@ -1344,6 +1349,7 @@ void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {
     std::lock_guard lk(frame_lock);
     gpu_frame[screen] = texture;
     frame_width[screen] = width, frame_height[screen] = height;
+    frame_solid_black[screen] = solid_black;
     frame_dirty[screen] = true;
 }
 
@@ -1962,6 +1968,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t last_present_ns = 0;
     bool pip_dragging = false;
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
+    uint64_t pip_edit_hold_until = 0;
+    BlankPipTracker blank_pip_tracker;
+    bool screen_has_frame[2] = {false, false};
+    bool screen_solid_black[2] = {false, false};
+    int last_blank_game_frames = 0;
+    int primary_idle_frames = 0;
 
     auto clean_shutdown = [&](int exit_code) {
         main_loop_active.store(false, std::memory_order_release);
@@ -2111,6 +2123,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (paused == p) return;
         paused = p;
         pip_dragging = false;
+        pip_edit_hold_until = 0;
         touch_router.reset();
         next_present_ns = 0;
         last_present_ns = 0;
@@ -2200,6 +2213,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
             if (sub.lcd_mask) SDL_DestroyTexture(sub.lcd_mask), sub.lcd_mask = nullptr;
         }
+        blank_pip_tracker.reset();
+        layout.hide_blank_pip = false;
         apply_layout();
         s.save();
     };
@@ -2383,6 +2398,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 s.pip_y = 65.0f;
                 s.pip_size = 30;
                 pip_dragging = false;
+                pip_edit_hold_until = SDL_GetTicks() + 600;
                 apply_layout();
                 s.save();
                 LOG("pip: small screen back at its default place and size");
@@ -2430,6 +2446,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         case SDL_EVENT_MOUSE_WHEEL: {
             SDL_RenderCoordinatesFromWindow(renderer, ev.wheel.mouse_x, ev.wheel.mouse_y, &lx, &ly);
             if (!point_in_sdl_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
+            pip_edit_hold_until = SDL_GetTicks() + 600;
             if (!pip_has_custom_placement(s)) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
                 s.pip_spot = (small.y < layout.h * 0.4f) ? "top-right" : "bottom-right";
@@ -2817,6 +2834,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             for (int i = 0; i < 2; i++) {
                 if (!frame_dirty[i]) continue;
                 screen_serial[i]++;
+                screen_has_frame[i] = true;
+                screen_solid_black[i] = frame_solid_black[i];
                 const int fw = frame_width[i], fh = frame_height[i];
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
                     if (second_win::valid_frame_dims(fw, fh)) {
@@ -2859,10 +2878,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 frame_dirty[i] = false;
             }
         }
+        bool top_adv = false, bot_adv = false;
         if (!paused) {
             const pica::SceneInfo si = pica::scene_info();
-            const bool top_adv = si.top_serial != last_focus_top_serial;
-            const bool bot_adv = si.bottom_serial != last_focus_bot_serial;
+            top_adv = si.top_serial != last_focus_top_serial;
+            bot_adv = si.bottom_serial != last_focus_bot_serial;
             if (top_adv || bot_adv) {
                 if (top_adv && !bot_adv) ++top_frames_without_bot, bot_frames_without_top = 0;
                 else if (bot_adv && !top_adv) ++bot_frames_without_top, top_frames_without_bot = 0;
@@ -2885,6 +2905,42 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         if (need_layout) apply_layout();
+        if (!paused) {
+            const bool single_pip_eligible = !s.second_window && layout.framed && s.picture_in_picture;
+            const int small_idx = layout.pip_screen();
+            bool pip_hovered = false;
+            if (single_pip_eligible && !blank_pip_tracker.hidden && layout.has_pip() && focus.primary &&
+                SDL_GetMouseFocus() == window) {
+                float mx = 0.0f, my = 0.0f, lx = 0.0f, ly = 0.0f;
+                SDL_GetMouseState(&mx, &my);
+                SDL_RenderCoordinatesFromWindow(renderer, mx, my, &lx, &ly);
+                pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
+            }
+            const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
+            const bool secondary_black = screen_has_frame[small_idx] && screen_solid_black[small_idx];
+            const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
+            const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
+            const int cur_gf = game_frames.load(std::memory_order_relaxed);
+            const bool gf_adv = (cur_gf != last_blank_game_frames);
+            if (primary_adv) {
+                primary_idle_frames = 0;
+                last_blank_game_frames = cur_gf;
+            } else if (gf_adv || secondary_adv) {
+                if (primary_idle_frames < 4) ++primary_idle_frames;
+                last_blank_game_frames = cur_gf;
+            }
+            const bool frame_tick = primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv));
+            if (!single_pip_eligible || pip_interacting || !secondary_black ||
+                small_idx != blank_pip_tracker.tracked_screen || frame_tick) {
+                if (blank_pip_tracker.update(secondary_black, single_pip_eligible, pip_interacting, small_idx) ||
+                    layout.hide_blank_pip != blank_pip_tracker.hidden) {
+                    layout.hide_blank_pip = blank_pip_tracker.hidden;
+                    layout.update();
+                    if (log_cfg::diagnostic)
+                        LOG("layout: secondary pip %s", layout.hide_blank_pip ? "auto-hidden (blank)" : "shown");
+                }
+            }
+        }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         for (int i : {layout.first, 1 - layout.first}) {

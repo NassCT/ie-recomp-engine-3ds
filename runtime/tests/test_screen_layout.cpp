@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -416,12 +417,161 @@ static void test_dynamic_top_3d_focus_layouts() {
     }
 }
 
+static void test_is_rgba_solid_black() {
+    CHECK(is_rgba_solid_black(nullptr, 320, 240));
+    uint8_t dummy[4] = {255, 255, 255, 255};
+    CHECK(is_rgba_solid_black(dummy, 0, 240));
+    CHECK(is_rgba_solid_black(dummy, 320, 0));
+
+    // All RGB=0 with alpha=255 (typical LCD frame) or alpha=0 -> solid black.
+    std::vector<uint8_t> buf(64 * 64 * 4, 0);
+    CHECK(is_rgba_solid_black(buf.data(), 64, 64));
+    for (size_t i = 0; i < 64 * 64; ++i) buf[i * 4 + 3] = 255;
+    CHECK(is_rgba_solid_black(buf.data(), 64, 64));
+
+    // Any single lit RGB channel anywhere (probed corners/center or arbitrary interior pixel) -> not black.
+    const size_t positions[] = {0, 64 * 64 / 4, 64 * 64 / 2, (64 * 64 * 3) / 4, 64 * 64 - 1, 13 * 64 + 7};
+    for (size_t pos : positions) {
+        for (int ch = 0; ch < 3; ++ch) {
+            buf[pos * 4 + ch] = 1;
+            CHECK(!is_rgba_solid_black(buf.data(), 64, 64));
+            buf[pos * 4 + ch] = 0;
+        }
+    }
+    CHECK(is_rgba_solid_black(buf.data(), 64, 64));
+}
+
+static void test_blank_pip_tracker_hysteresis() {
+    BlankPipTracker tr;
+    CHECK(!tr.hidden && tr.blank_streak == 0);
+
+    // 1 solid-black frame must NOT hide (prevents 1-frame transition flicker).
+    CHECK(!tr.update(true, true, false, 1) && !tr.hidden && tr.blank_streak == 1);
+    CHECK(!tr.update(false, true, false, 1) && !tr.hidden && tr.blank_streak == 0);
+
+    // 2 consecutive solid-black frames hide on frame 2; further black frames keep hidden without re-firing.
+    CHECK(!tr.update(true, true, false, 1) && !tr.hidden);
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
+    CHECK(!tr.update(true, true, false, 1) && tr.hidden);
+
+    // Immediate unhide (0-frame latency) on the VERY FIRST non-black frame.
+    CHECK(tr.update(false, true, false, 1) && !tr.hidden && tr.blank_streak == 0);
+    CHECK(!tr.update(false, true, false, 1) && !tr.hidden);
+
+    // Never hides while user is dragging/resizing/hovering/editing PiP.
+    for (int i = 0; i < 6; ++i) CHECK(!tr.update(true, true, true, 1) && !tr.hidden);
+    // Once interaction stops, requires full 2-frame streak again.
+    CHECK(!tr.update(true, true, false, 1) && !tr.hidden);
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
+    // Starting interaction while hidden unhides immediately.
+    CHECK(tr.update(true, true, true, 1) && !tr.hidden);
+
+    // Never hides outside Single layout (Stacked, Side-by-Side, Hybrid, Second Window, or pip=false).
+    for (int i = 0; i < 6; ++i) CHECK(!tr.update(true, false, false, 1) && !tr.hidden);
+    // Leaving Single layout while hidden unhides immediately.
+    CHECK(!tr.update(true, true, false, 1));
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
+    CHECK(tr.update(true, false, false, 1) && !tr.hidden);
+
+    // Switching secondary screen identity (e.g. Bottom -> Top after Hissatsu) unhides & restarts streak.
+    CHECK(!tr.update(true, true, false, 1));
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
+    CHECK(tr.update(false, true, false, 0) && !tr.hidden);
+    CHECK(!tr.update(true, true, false, 1));
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
+    // Even if the newly swapped screen happens to be black on frame 1, streak restarts cleanly.
+    CHECK(tr.update(true, true, false, 0) && !tr.hidden && tr.blank_streak == 1);
+    CHECK(tr.update(true, true, false, 0) && tr.hidden);
+
+    tr.reset();
+    CHECK(!tr.hidden && tr.blank_streak == 0 && tr.tracked_screen == -1);
+}
+
+static void test_hide_blank_pip_layout_and_touch() {
+    float tx = 0.0f, ty = 0.0f;
+
+    // 1. Promoted Top-3D Hissatsu in Single 16:9: hide_blank_pip hides Bottom PiP cleanly with unchanged canvas
+    //    and rejects all clicks (including directly over the former Bottom PiP rect) so touch never misfires.
+    {
+        ScreenLayoutInput base;
+        base.layout = "single";
+        base.top_width = 428.0f;
+        base.bottom_width = 320.0f;
+        base.top_3d_focus = true;
+        base.pip = true;
+        base.pip_spot = "bottom-right";
+        base.pip_size = 30;
+        const ScreenLayoutResult shown = compute_screen_layout(base);
+        CHECK(shown.first == 0 && shown.framed && shown.shown[0] && shown.shown[1]);
+
+        ScreenLayoutInput hidden_in = base;
+        hidden_in.hide_blank_pip = true;
+        const ScreenLayoutResult hidden = compute_screen_layout(hidden_in);
+        CHECK(hidden.first == 0 && hidden.framed && hidden.shown[0] && !hidden.shown[1]);
+        CHECK(approx(hidden.w, shown.w) && approx(hidden.h, shown.h));
+        CHECK(approx(hidden.rect[0].w, 428.0f) && approx(hidden.rect[0].h, 240.0f));
+        // Clicking where Bottom PiP used to be or anywhere on Top must NOT register touch.
+        CHECK(!map_touch(hidden, shown.rect[1].x + shown.rect[1].w * 0.5f,
+                         shown.rect[1].y + shown.rect[1].h * 0.5f, tx, ty));
+        CHECK(!map_touch(hidden, 214.0f, 120.0f, tx, ty));
+        CHECK(!map_window_touch(hidden, 1280.0f, 720.0f, 1180.0f, 650.0f, tx, ty));
+    }
+
+    // 2. Bottom primary in Single 16:9 with blank Top PiP hidden: touches under the hidden Top PiP pass through!
+    {
+        ScreenLayoutInput in;
+        in.layout = "single";
+        in.top_width = 400.0f;
+        in.bottom_width = 428.0f;
+        in.top_3d_focus = false;
+        in.pip = true;
+        in.pip_spot = "bottom-right";
+        in.pip_size = 30;
+        in.hide_blank_pip = false;
+        const ScreenLayoutResult shown = compute_screen_layout(in);
+        CHECK(shown.first == 1 && shown.shown[0] && shown.shown[1]);
+        CHECK(!map_touch(shown, shown.rect[0].x + shown.rect[0].w * 0.5f,
+                         shown.rect[0].y + shown.rect[0].h * 0.5f, tx, ty));
+
+        in.hide_blank_pip = true;
+        const ScreenLayoutResult hidden = compute_screen_layout(in);
+        CHECK(hidden.first == 1 && !hidden.shown[0] && hidden.shown[1]);
+        CHECK(map_touch(hidden, shown.rect[0].x + shown.rect[0].w * 0.5f,
+                        shown.rect[0].y + shown.rect[0].h * 0.5f, tx, ty));
+    }
+
+    // 3. Non-Single layouts NEVER hide any screen even if hide_blank_pip is true.
+    for (const char *lay : {"hybrid", "stacked", "side-by-side", "second_window"}) {
+        ScreenLayoutInput a;
+        a.layout = lay;
+        a.widescreen_shape = "16:9";
+        a.top_width = 428.0f;
+        a.bottom_width = 320.0f;
+        a.top_3d_focus = true;
+        a.pip = true;
+        a.hide_blank_pip = false;
+        ScreenLayoutInput b = a;
+        b.hide_blank_pip = true;
+        const ScreenLayoutResult ra = compute_screen_layout(a);
+        const ScreenLayoutResult rb = compute_screen_layout(b);
+        CHECK(ra.first == rb.first && approx(ra.w, rb.w) && approx(ra.h, rb.h));
+        for (int i = 0; i < 2; ++i) {
+            CHECK(ra.shown[i] == rb.shown[i]);
+            CHECK(approx(ra.rect[i].x, rb.rect[i].x) && approx(ra.rect[i].y, rb.rect[i].y));
+            CHECK(approx(ra.rect[i].w, rb.rect[i].w) && approx(ra.rect[i].h, rb.rect[i].h));
+        }
+    }
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
     test_hybrid_touch_mapping_exactness();
     test_other_layouts_and_pip();
     test_active_screen_tracker_hysteresis();
     test_dynamic_top_3d_focus_layouts();
+    test_is_rgba_solid_black();
+    test_blank_pip_tracker_hysteresis();
+    test_hide_blank_pip_layout_and_touch();
     std::printf("test_screen_layout: all checks passed\n");
     return 0;
 }

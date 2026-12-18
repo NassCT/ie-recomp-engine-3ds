@@ -40,10 +40,10 @@ void invalidate(uint32_t addr, uint32_t size);
 void vblank();
 // the top screen's frame for this VBlank while interpolating (whichever LCD framebuffer the game
 // shows); null otherwise
-SDL_GPUTexture *top_frame(int *width, int *height);
+SDL_GPUTexture *top_frame(int *width, int *height, bool *solid_black = nullptr);
 
 // the latest GPU-rendered image in an LCD framebuffer (upright, screen orientation), if any
-SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height);
+SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_black = nullptr);
 
 // Drains LCD/top-queue GPU textures retired by the GPU thread once no blit is in flight.
 // The main SDL render thread destroys any wrapping SDL_Texture first, then calls release_lcd_texture().

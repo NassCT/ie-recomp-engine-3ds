@@ -121,6 +121,7 @@ struct Surface {
     bool reload; // guest memory has content the texture lacks
     bool fresh;  // just created: cleared before first use (GPU memory starts with leftovers)
     bool drawn;  // the GPU drew into it since guest memory last had its contents
+    bool solid_black = false; // cleared to RGB(0,0,0) via memory_fill with no draws since
     // guest memory when it and the texture last agreed (loaded, downloaded or filled): if it
     // changes, the CPU put something else there (memory is reused, e.g. for streamed map data)
     uint64_t guest_hash;
@@ -183,7 +184,7 @@ bool overwritten(Surface *s, bool force_check = false) {
         s->verified_gen = list_gen;
         return false;
     }
-    s->reload = true, s->drawn = false, s->verified_gen = 0;
+    s->reload = true, s->drawn = false, s->solid_black = false, s->verified_gen = 0;
     return true;
 }
 
@@ -229,7 +230,7 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     s->tex = depth ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
                    : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    s->reload = true, s->fresh = true, s->drawn = false, s->guest_hash = 0, s->last_used = use_clock;
+    s->reload = true, s->fresh = true, s->drawn = false, s->solid_black = false, s->guest_hash = 0, s->last_used = use_clock;
     surfaces.push_back(std::move(s));
     return surfaces.back().get();
 }
@@ -1180,6 +1181,7 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     for (size_t i = 0; i < surface_loads.size(); i++) {
         if (!loaded[i]) continue;
         Surface *s = surface_loads[i].surface;
+        s->solid_black = false;
         SDL_GPUBlitInfo blit{};
         blit.source.texture = loaded[i];
         blit.source.w = s->width, blit.source.h = s->height;
@@ -1256,6 +1258,7 @@ SDL_GPUShader *make_shader(const ShaderSelection &sel, const ShaderCode &code, S
 // Each LCD framebuffer's GPU images, round robin
 struct LcdFrames {
     SDL_GPUTexture *tex[3] = {};
+    bool solid_black[3] = {false, false, false};
     int w = 0, h = 0, next = 0, latest = -1;
 };
 std::map<uint32_t, LcdFrames> lcd; // by guest virtual address of the LCD framebuffer
@@ -1284,7 +1287,8 @@ void apply_pending_invalidations() {
         const uint64_t p_end = uint64_t(p) + size;
         for (auto &s : surfaces) {
             const uint64_t s_end = uint64_t(s->addr) + s->bytes();
-            if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end) s->reload = true, s->drawn = false, s->verified_gen = 0;
+            if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end)
+                s->reload = true, s->drawn = false, s->solid_black = false, s->verified_gen = 0;
         }
     }
 }
@@ -1505,6 +1509,7 @@ void release_twins() {
 // and the game's), so a frame that comes a VBlank late still finds one; one at 60 fps
 struct TopQueue {
     SDL_GPUTexture *tex[8] = {};
+    bool solid_black[8] = {};
     int w = 0, h = 0, next = 0, latest = -1;
     std::deque<int> ready;
     size_t depth = 1;
@@ -2502,6 +2507,7 @@ void flush() {
     for (const DrawRec &d : batch) {
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
+        d.color->solid_black = false;
         const SDL_GPUTextureSamplerBinding tex[4] = {
             {d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]}, {lut_tex, nearest_clamp}};
         bind_draw_state(cmd, pass, pass_state, vbuf, d, tex);
@@ -2581,7 +2587,9 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             std::memcpy(bytes, &value, 4);
             uint32_t width = (control >> 8) & 3;
             Rgba c = width == 2 && s->format == FB_RGBA8 ? fb_decode(FB_RGBA8, bytes) : fb_decode(s->format, bytes);
-            s->drawn = false, s->guest_hash = guest_hash(*s), s->verified_gen = list_gen; // the fill already wrote guest memory
+            s->drawn = false;
+            s->solid_black = (c.r == 0 && c.g == 0 && c.b == 0);
+            s->guest_hash = guest_hash(*s), s->verified_gen = list_gen; // the fill already wrote guest memory
             SDL_GPUColorTargetInfo ct{};
             ct.texture = s->tex;
             ct.clear_color = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f};
@@ -2644,11 +2652,13 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         return false;
     }
     flush();
+    const bool is_black = (!src->drawn && !src->reload && src->solid_black);
     // Batch is now empty: mark superseded surfaces at other scales/margins for clean cache trimming.
     for (auto &s : surfaces) {
         if (s.get() != src && !s->depth && s->addr == p && s->width == in_w && s->height == in_h &&
             (s->scale != src->scale || s->margin != src->margin)) {
             s->drawn = false;
+            s->solid_black = false;
             s->reload = true;
             s->verified_gen = 0;
         }
@@ -2737,8 +2747,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
 
     SDL_LockMutex(lcd_lock);
     --lcd_blits_in_flight;
-    if (auto it = lcd.find(out); it != lcd.end() && it->second.tex[slot] == lcd_target)
+    if (auto it = lcd.find(out); it != lcd.end() && it->second.tex[slot] == lcd_target) {
+        it->second.solid_black[slot] = is_black;
         it->second.latest = slot;
+    }
     if (queue && q_slot_tex && q.tex[qslot] == q_slot_tex && (!mid || (q_mid_tex && q.tex[qmid] == q_mid_tex))) {
         if (mid) interp_stats.mids++;
         else if (!interp_this) interp_stats.not_planned++;
@@ -2749,8 +2761,13 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         } else {
             q.depth = 3;
         }
-        if (mid) q.ready.push_back(qmid);
-        else if (interp_this) q.ready.push_back(qslot); // no in-between frame: the game's, twice
+        if (mid) {
+            q.solid_black[qmid] = is_black;
+            q.ready.push_back(qmid);
+        } else if (interp_this) {
+            q.ready.push_back(qslot); // no in-between frame: the game's, twice
+        }
+        q.solid_black[qslot] = is_black;
         q.ready.push_back(qslot);
         q.last_push = vblanks.load(), q.addr = out;
     }
@@ -2818,19 +2835,23 @@ void vblank() {
     SDL_UnlockMutex(lcd_lock);
 }
 
-SDL_GPUTexture *top_frame(int *width, int *height) {
+SDL_GPUTexture *top_frame(int *width, int *height, bool *solid_black) {
+    if (solid_black) *solid_black = false;
     if (!ok.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);
     SDL_GPUTexture *t = nullptr;
     const TopQueue &q = top_queue;
     // only while the game's frames keep coming (not when it shows something drawn by the CPU)
-    if (interp_wanted.load(std::memory_order_acquire) && q.latest >= 0 && vblanks.load() - q.last_push < 8)
+    if (interp_wanted.load(std::memory_order_acquire) && q.latest >= 0 && vblanks.load() - q.last_push < 8) {
         t = q.tex[q.latest], *width = q.w, *height = q.h;
+        if (solid_black) *solid_black = q.solid_black[q.latest];
+    }
     SDL_UnlockMutex(lcd_lock);
     return t;
 }
 
-SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height) {
+SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_black) {
+    if (solid_black) *solid_black = false;
     if (!ok.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);
     SDL_GPUTexture *t = nullptr;
@@ -2838,6 +2859,7 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height) {
     if (it != lcd.end() && it->second.latest >= 0) {
         t = it->second.tex[it->second.latest];
         *width = it->second.w, *height = it->second.h;
+        if (solid_black) *solid_black = it->second.solid_black[it->second.latest];
     }
     SDL_UnlockMutex(lcd_lock);
     return t;

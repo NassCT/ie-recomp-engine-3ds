@@ -159,7 +159,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     g_presented[screen].height = height;
     g_presented[screen].rgba.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
 }
-void present_gpu(int, SDL_GPUTexture *, int, int) {}
+void present_gpu(int, SDL_GPUTexture *, int, int, bool) {}
 } // namespace frontend
 
 namespace pica {
@@ -193,8 +193,8 @@ bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memory_order_relaxed); }
 void vblank() {}
-SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
-SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
+SDL_GPUTexture *top_frame(int *, int *, bool *) { return nullptr; }
+SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu
 } // namespace pica
 
