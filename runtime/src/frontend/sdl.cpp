@@ -2012,6 +2012,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const SDL_FRect dst{0.0f, 0.0f, sub.logical_w, float(SCREEN_HEIGHT)};
         if (draw_tex) {
             SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
+            SDL_SetTextureScaleMode(draw_tex, present_scale_mode(float(draw_tex->w), float(draw_tex->h), dst,
+                                                                 output_pixels_per_unit(sub.renderer)));
             SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             if (s.filter == FILTER_LCD) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
         }
@@ -3051,6 +3053,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
+        const float px_per_unit = output_pixels_per_unit(renderer);
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i]) continue;
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
@@ -3059,6 +3062,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
             SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
+            SDL_SetTextureScaleMode(t, present_scale_mode(src.w, src.h, layout.rect[i], px_per_unit));
             SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset

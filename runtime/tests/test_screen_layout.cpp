@@ -563,6 +563,21 @@ static void test_hide_blank_pip_layout_and_touch() {
     }
 }
 
+static void test_present_minifies() {
+    // The inset: the 400x240 top screen drawn in about 340x200 window pixels.
+    CHECK(present_minifies(400.0f, 240.0f, 340.0f, 200.0f));
+    // A x4 frame (1600x960) in a 1080p screen area smaller than it.
+    CHECK(present_minifies(1600.0f, 960.0f, 1440.0f, 864.0f));
+    // Magnified or exact: the chosen filter stays.
+    CHECK(!present_minifies(400.0f, 240.0f, 1600.0f, 960.0f));
+    CHECK(!present_minifies(800.0f, 480.0f, 800.0f, 480.0f));
+    CHECK(!present_minifies(800.0f, 480.0f, 799.6f, 479.6f)); // rounding is not minification
+    // Degenerate sizes never switch the filter.
+    CHECK(!present_minifies(0.0f, 240.0f, 100.0f, 100.0f));
+    CHECK(!present_minifies(400.0f, 240.0f, 0.0f, 0.0f));
+    CHECK(!present_minifies(400.0f, 240.0f, -5.0f, 10.0f));
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
     test_hybrid_touch_mapping_exactness();
@@ -572,6 +587,7 @@ int main() {
     test_is_rgba_solid_black();
     test_blank_pip_tracker_hysteresis();
     test_hide_blank_pip_layout_and_touch();
+    test_present_minifies();
     std::printf("test_screen_layout: all checks passed\n");
     return 0;
 }

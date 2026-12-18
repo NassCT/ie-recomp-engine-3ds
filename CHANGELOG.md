@@ -6,6 +6,9 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 ## [Non publié]
 
+### Corrigé
+- **Texte et lignes fines lisibles quand un écran est affiché plus petit que son image** (audit visuel IE3) : le petit écran incrusté (400 × 240 dans environ 340 × 200 pixels) ou une image 3D ×4 plus grande que la zone de l'écran sautaient des colonnes de pixels avec le filtre « pixel » (« Raimon Gate » lu « Ralmcn Gate », lignes du terrain coupées). L'affichage passe en lissage linéaire seulement dans ce cas (`present_minifies`, `present_scale_mode`, fenêtre principale et deuxième fenêtre), et garde le filtre choisi quand l'écran est agrandi. Test `test_screen_layout` ; à vérifier en jeu sur une cartouche.
+
 ### Ajouté
 - **Inazuma Eleven 3 (Europe)** : nouvel exécutable `ie3_eur` pour les cartouches anglais, français et allemand de *Bomb Blast*, *Lightning Bolt* et *Team Ogre Attacks!*. Il les reconnaît par leur title ID (`games.h`, `config/ie3_eur/dumps.json`). *Team Ogre Attacks!* va jusqu'à la première scène :
   - logo Level-5 ;
