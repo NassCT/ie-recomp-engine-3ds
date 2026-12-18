@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -55,6 +56,7 @@ struct FontSet {
 
 enum class PadFamily { Xbox, PlayStation, Nintendo };
 enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
+enum class ConfirmModal { None, Restart, Quit };
 
 struct State {
     bool initialized = false;
@@ -77,6 +79,13 @@ struct State {
     bool capture_shortcut = false;
     bool capture_append = false;
     int capture_index = -1;
+
+    // DS-parity gamepad navigation & confirmation modal state
+    bool focus_page = false;
+    bool just_opened = false;
+    bool reset_page_scroll = false;
+    ConfirmModal confirm_modal = ConfirmModal::None;
+    bool open_confirm_popup = false;
 
     bool show_bench_modal = false;
     Action pending_action = Action::None;
@@ -166,6 +175,7 @@ void apply_style(float scale) {
     col[ImGuiCol_ScrollbarGrabHovered] = ImGui::ColorConvertU32ToFloat4(kCyan);
     col[ImGuiCol_ScrollbarGrabActive] = ImGui::ColorConvertU32ToFloat4(kBlue);
     col[ImGuiCol_NavCursor] = ImVec4(0, 0, 0, 0);
+    col[ImGuiCol_ModalWindowDimBg] = ImVec4(0.012f, 0.027f, 0.078f, 0.65f);
     s.ScaleAllSizes(scale);
 }
 
@@ -596,23 +606,31 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
     const float x0 = start.x + avail - ctrl_w - U(8.0f);
 
     ImGui::BeginDisabled(disabled);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::SetCursorScreenPos(ImVec2(x0, y));
     if (slanted_button((std::string(id) + "_dec").c_str(), "-", nullptr, btn_w, 32.0f, Tone::Glass)) {
         int next = std::clamp(value - step, min_v, max_v);
         if (next != value) value = next, changed = true;
     }
+    ImGui::PopItemFlag();
 
     const ImVec2 bar_lo(x0 + btn_w + U(8.0f), y + U(4.0f));
     const ImVec2 bar_hi(bar_lo.x + bar_w, y + U(28.0f));
     ImGui::SetCursorScreenPos(bar_lo);
     ImGui::InvisibleButton((std::string(id) + "_bar").c_str(), ImVec2(bar_w, U(24.0f)), kNavButton);
-    if (!disabled && ImGui::IsItemActive()) {
+    if (!disabled && ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         float t = std::clamp((ImGui::GetIO().MousePos.x - bar_lo.x) / std::max(1.0f, bar_w), 0.0f, 1.0f);
         int raw = min_v + int(std::round(t * float(max_v - min_v) / float(step))) * step;
         raw = std::clamp(raw, min_v, max_v);
         if (raw != value) value = raw, changed = true;
     }
-    if (!disabled && nav_focused()) {
+    if (!disabled && ImGui::IsItemFocused()) {
+        // Left and right change the value: navigation must not also leave the slider.
+        const ImGuiDir dir = GImGui->NavMoveDir;
+        if ((GImGui->NavMoveSubmitted || GImGui->NavMoveScoringItems) &&
+            (dir == ImGuiDir_Left || dir == ImGuiDir_Right)) {
+            ImGui::NavMoveRequestCancel();
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft)) {
             int next = std::clamp(value - step, min_v, max_v);
             if (next != value) value = next, changed = true;
@@ -641,11 +659,13 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
             ImVec2(bar_lo.x + (bar_w - vs.x) * 0.5f, (bar_lo.y + bar_hi.y - vs.y) * 0.5f),
             disabled ? faded(IM_COL32_WHITE, 0.55f) : IM_COL32_WHITE, val_buf);
 
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::SetCursorScreenPos(ImVec2(bar_hi.x + U(8.0f), y));
     if (slanted_button((std::string(id) + "_inc").c_str(), "+", nullptr, btn_w, 32.0f, Tone::Glass)) {
         int next = std::clamp(value + step, min_v, max_v);
         if (next != value) value = next, changed = true;
     }
+    ImGui::PopItemFlag();
     ImGui::EndDisabled();
 
     const float next_y = std::max(text_bottom, y + U(32.0f)) + U(10.0f);
@@ -890,7 +910,6 @@ void draw_display_page() {
     std::vector<ApiOption> apis = {{"auto", ui::L("Auto")}};
 #ifdef _WIN32
     apis.push_back({"d3d11", "Direct3D 11"});
-    apis.push_back({"d3d12", "Direct3D 12"});
 #endif
 #ifdef __APPLE__
     apis.push_back({"metal", "Metal"});
@@ -903,7 +922,7 @@ void draw_display_page() {
         api_labels.push_back(apis[i].label);
         if (s.video_api == apis[i].value) api_idx = int(i);
     }
-    std::string api_hint = ui::L("Graphics API used when the game starts; Auto picks Vulkan or Direct3D 12 when available. Takes effect on restart.");
+    std::string api_hint = ui::L("Graphics API used when the game starts; Auto picks Vulkan or Metal when available. Takes effect on restart.");
     if (!g_st.active_renderer.empty()) api_hint += std::string(" ") + ui::L("In use: ") + g_st.active_renderer;
     if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
         s.video_api = apis[size_t(api_idx)].value;
@@ -1370,36 +1389,47 @@ void draw_3ds_diagram(bool is_pad) {
     const float pulse = 0.55f + 0.45f * float(std::sin(now * 5.0));
 
     // Step 1: Register interactive hitboxes FIRST so hover/focus/click update with 0-frame lag.
+    // Pass 1a: Shell hotspots (mouse hover/click only — excluded from keyboard/gamepad nav so there
+    // are no 18 duplicate invisible tab stops on top of the callout badges).
     int hovered_ctrl = -1;
     int focused_badge_ctrl = -1;
+    int clicked_ctrl = -1;
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     for (int i = 0; i < CONTROL_COUNT; ++i) {
         const DiagramCallout &c = lay.callouts[i];
-        char id_hot[32], id_lbl[32];
+        char id_hot[32];
         std::snprintf(id_hot, sizeof id_hot, "##3ds_hot_%d", c.control);
-        std::snprintf(id_lbl, sizeof id_lbl, "##3ds_lbl_%d", c.control);
-
-        // Shell hotspot: mouse clickable (no duplicate keyboard/gamepad tab stop)
         ImGui::SetCursorScreenPos(ImVec2(c.hotspot.x, c.hotspot.y));
-        const bool hot_clicked = ImGui::InvisibleButton(id_hot, ImVec2(c.hotspot.w, c.hotspot.h));
+        if (ImGui::InvisibleButton(id_hot, ImVec2(c.hotspot.w, c.hotspot.h))) {
+            clicked_ctrl = c.control;
+        }
         if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
+    }
+    ImGui::PopItemFlag();
 
-        // Callout badge: mouse clickable AND keyboard/gamepad focusable
+    // Pass 1b: Callout badges (mouse clickable AND keyboard/gamepad focusable in column order)
+    for (int i = 0; i < CONTROL_COUNT; ++i) {
+        const DiagramCallout &c = lay.callouts[i];
+        char id_lbl[32];
+        std::snprintf(id_lbl, sizeof id_lbl, "##3ds_lbl_%d", c.control);
         ImGui::SetCursorScreenPos(ImVec2(c.badge.x, c.badge.y));
-        const bool lbl_clicked = ImGui::InvisibleButton(id_lbl, ImVec2(c.badge.w, c.badge.h), kNavButton);
+        if (ImGui::InvisibleButton(id_lbl, ImVec2(c.badge.w, c.badge.h), kNavButton)) {
+            clicked_ctrl = c.control;
+        }
         if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
         if (nav_focused()) {
             focused_badge_ctrl = c.control;
             g_st.diagram_selected = c.control;
         }
+    }
 
-        if (hot_clicked || lbl_clicked) {
-            g_st.diagram_selected = c.control;
-            g_st.capturing = true;
-            g_st.capture_gamepad = is_pad;
-            g_st.capture_shortcut = false;
-            g_st.capture_append = false;
-            g_st.capture_index = c.control;
-        }
+    if (clicked_ctrl >= 0) {
+        g_st.diagram_selected = clicked_ctrl;
+        g_st.capturing = true;
+        g_st.capture_gamepad = is_pad;
+        g_st.capture_shortcut = false;
+        g_st.capture_append = false;
+        g_st.capture_index = clicked_ctrl;
     }
 
     const int waiting_ctrl =
@@ -1942,9 +1972,11 @@ void draw_3ds_diagram(bool is_pad) {
             // Clickable Cancel button inside the bottom screen
             const ImVec2 clo(bs.cx() - cancel_w * 0.5f, top_y + h_title + gap1 + h_prompt + gap2);
             const ImVec2 chi(clo.x + cancel_w, clo.y + cancel_h);
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
             ImGui::SetCursorScreenPos(clo);
-            const bool cancel_clicked = ImGui::InvisibleButton("##3ds_cancel_capture", ImVec2(cancel_w, cancel_h), kNavButton);
+            const bool cancel_clicked = ImGui::InvisibleButton("##3ds_cancel_capture", ImVec2(cancel_w, cancel_h));
             const bool hov = ImGui::IsItemHovered();
+            ImGui::PopItemFlag();
             fill_slanted(dl, clo, chi, kSkew,
                          rgba(14, 34, 86, hov ? 0.90f : 0.72f), rgba(20, 48, 114, hov ? 0.92f : 0.78f),
                          -1, std::max(2.5f, 4.0f * sc));
@@ -2150,7 +2182,8 @@ void draw_achievements_page() {
 
     const float badge_sz = U(44.0f);
     const float pad = U(9.0f);
-    for (const achievements::AchievementView &item : items) {
+    for (size_t idx = 0; idx < items.size(); ++idx) {
+        const achievements::AchievementView &item = items[idx];
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float avail = std::max(U(120.0f), ImGui::GetContentRegionAvail().x - U(8.0f));
         const bool secret_locked = item.secret && !item.unlocked;
@@ -2168,30 +2201,48 @@ void draw_achievements_page() {
         const ImVec2 ds = text_size(g_st.fonts.text, 12.0f, item.description.c_str(), text_w);
         const float row_h = std::max(badge_sz, ns.y + ds.y + U(2.0f)) + pad * 2.0f;
 
+        // Focusable row hit area so gamepad D-Pad Up/Down scrolls smoothly through the list.
+        char row_id[32];
+        std::snprintf(row_id, sizeof row_id, "##ach_row_%zu", idx);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton(row_id, ImVec2(avail, row_h), kNavButton);
+        const bool row_focused = nav_focused();
+
         dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + avail, p.y), kLine, 1.0f);
-        draw_achievement_badge(dl, ImVec2(p.x, p.y + (row_h - badge_sz) * 0.5f), badge_sz, item.unlocked,
+        if (row_focused) {
+            dl->AddRectFilled(ImVec2(p.x + U(2.0f), p.y + U(2.0f)),
+                              ImVec2(p.x + avail - U(2.0f), p.y + row_h - U(2.0f)), rgba(28, 64, 142, 0.34f), U(6.0f));
+        }
+        draw_achievement_badge(dl, ImVec2(p.x + U(4.0f), p.y + (row_h - badge_sz) * 0.5f), badge_sz, item.unlocked,
                                secret_locked);
 
         const float ty = p.y + (row_h - ns.y - ds.y - U(2.0f)) * 0.5f;
-        const float fade = item.unlocked ? 1.0f : 0.62f;
-        text_at(dl, g_st.fonts.label, 14.5f, ImVec2(text_x, ty), faded(kInk, fade), item.name.c_str(), text_w);
-        text_at(dl, g_st.fonts.text, 12.0f, ImVec2(text_x, ty + ns.y + U(2.0f)), faded(kMute, fade),
-                item.description.c_str(), text_w);
+        const float fade = item.unlocked ? 1.0f : (row_focused ? 0.85f : 0.62f);
+        text_at(dl, g_st.fonts.label, 14.5f, ImVec2(text_x + U(4.0f), ty), faded(kInk, fade), item.name.c_str(),
+                text_w - U(4.0f));
+        text_at(dl, g_st.fonts.text, 12.0f, ImVec2(text_x + U(4.0f), ty + ns.y + U(2.0f)), faded(kMute, fade),
+                item.description.c_str(), text_w - U(4.0f));
 
+        const float right_edge = p.x + avail - U(6.0f);
         if (!when.empty() && pts_buf[0]) {
             const ImVec2 ws = text_size(g_st.fonts.label, 12.0f, when.c_str());
             const ImVec2 ps = text_size(g_st.fonts.bold, 12.0f, pts_buf);
             const float ry = p.y + (row_h - ws.y - ps.y - U(2.0f)) * 0.5f;
-            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(p.x + avail - ws.x, ry), kYellow, when.c_str());
-            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(p.x + avail - ps.x, ry + ws.y + U(2.0f)), kCyan, pts_buf);
+            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(right_edge - ws.x, ry), kYellow, when.c_str());
+            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(right_edge - ps.x, ry + ws.y + U(2.0f)), kCyan, pts_buf);
         } else if (!when.empty()) {
             const ImVec2 ws = text_size(g_st.fonts.label, 12.0f, when.c_str());
-            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(p.x + avail - ws.x, p.y + (row_h - ws.y) * 0.5f), kYellow,
+            text_at(dl, g_st.fonts.label, 12.0f, ImVec2(right_edge - ws.x, p.y + (row_h - ws.y) * 0.5f), kYellow,
                     when.c_str());
         } else if (pts_buf[0]) {
             const ImVec2 ps = text_size(g_st.fonts.bold, 12.0f, pts_buf);
-            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(p.x + avail - ps.x, p.y + (row_h - ps.y) * 0.5f),
+            text_at(dl, g_st.fonts.bold, 12.0f, ImVec2(right_edge - ps.x, p.y + (row_h - ps.y) * 0.5f),
                     faded(kMute, 0.72f), pts_buf);
+        }
+
+        if (row_focused) {
+            outline_slanted(dl, ImVec2(p.x + U(2.0f), p.y + U(2.0f)),
+                            ImVec2(p.x + avail - U(2.0f), p.y + row_h - U(2.0f)), 0.0f, kYellow, U(1.8f), -1, U(6.0f));
         }
 
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + row_h));
@@ -2270,19 +2321,106 @@ std::string build_footer_hint() {
     const std::string sep = " · ";
     switch (fam) {
     case UiFamily::Xbox:
-        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "A: " + ui::L("Confirm") + sep +
-               "B: " + ui::L("Back") + sep + "Xbox: " + ui::L("Resume");
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "LB/RB: " + ui::L("Pages") + sep +
+               "A: " + ui::L("Confirm") + sep + "B: " + ui::L("Back") + sep + "Xbox: " + ui::L("Resume");
     case UiFamily::PlayStation:
-        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + ui::L("Cross") + ": " +
-               ui::L("Confirm") + sep + ui::L("Circle") + ": " + ui::L("Back") + sep + "PS: " + ui::L("Resume");
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "L1/R1: " + ui::L("Pages") + sep +
+               ui::L("Cross") + ": " + ui::L("Confirm") + sep + ui::L("Circle") + ": " + ui::L("Back") + sep +
+               "PS: " + ui::L("Resume");
     case UiFamily::Nintendo:
-        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "B: " + ui::L("Confirm") + sep +
-               "A: " + ui::L("Back") + sep + "Home: " + ui::L("Resume");
+        return std::string(ui::L("D-Pad")) + ": " + ui::L("Navigate") + sep + "L/R: " + ui::L("Pages") + sep +
+               "B: " + ui::L("Confirm") + sep + "A: " + ui::L("Back") + sep + "Home: " + ui::L("Resume");
     case UiFamily::Keyboard:
     default:
         return std::string(ui::L("Arrows")) + ": " + ui::L("Navigate") + sep + ui::L("Enter") + ": " +
                ui::L("Confirm") + sep + "Esc: " + ui::L("Resume");
     }
+}
+
+void draw_confirm_modal(const ImVec2 &screen) {
+    if (g_st.open_confirm_popup) {
+        ImGui::OpenPopup("##ie_confirm_modal");
+        g_st.open_confirm_popup = false;
+    }
+
+    ImGui::SetNextWindowPos(ImVec2(screen.x * 0.5f, screen.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(U(470.0f), screen.x * 0.9f), 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(26.0f), U(22.0f)));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0, 0, 0, 0));
+    const bool open = ImGui::BeginPopupModal(
+        "##ie_confirm_modal", nullptr,
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (!open) {
+        if (!g_st.open_confirm_popup) g_st.confirm_modal = ConfirmModal::None;
+        return;
+    }
+    if (g_st.confirm_modal == ConfirmModal::None) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+
+    const bool is_restart = (g_st.confirm_modal == ConfirmModal::Restart);
+    const char *title = is_restart ? ui::L("Restart") : ui::L("Quit the game");
+    const char *question =
+        is_restart ? ui::L("Go back to the title screen? Progress since the last save will be lost.")
+                   : ui::L("Close the game? Progress since the last save will be lost.");
+    const char *yes_lbl = is_restart ? ui::L("Restart") : ui::L("Quit");
+    const char *cancel_lbl = ui::L("Cancel");
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float wrap = std::max(U(120.0f), ImGui::GetContentRegionAvail().x);
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 22.0f, title, wrap);
+    text_at(dl, g_st.fonts.heavy, 22.0f, at, kInk, title, wrap);
+    const ImVec2 qs = text_size(g_st.fonts.text, 14.0f, question, wrap);
+    text_at(dl, g_st.fonts.text, 14.0f, ImVec2(at.x, at.y + ts.y + U(8.0f)), kSkInk, question, wrap);
+
+    const float row_y = at.y + ts.y + U(8.0f) + qs.y + U(22.0f);
+    auto measure_btn = [&](const char *lbl) {
+        return std::max(U(104.0f), text_size(g_st.fonts.label, 13.0f, lbl).x + U(34.0f));
+    };
+    const float w_cancel = measure_btn(cancel_lbl);
+    const float w_yes = measure_btn(yes_lbl);
+    const float gap = U(12.0f);
+
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - gap - w_cancel - U(6.0f), row_y));
+    if (slanted_button("modal_confirm_cancel", cancel_lbl, nullptr, w_cancel, 36.0f, Tone::Glass)) {
+        g_st.confirm_modal = ConfirmModal::None;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(6.0f), row_y));
+    if (slanted_button("modal_confirm_yes", yes_lbl, nullptr, w_yes, 36.0f, Tone::Red)) {
+        g_st.pending_action = is_restart ? Action::Restart : Action::Quit;
+        g_st.confirm_modal = ConfirmModal::None;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetItemDefaultFocus();
+
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        g_st.confirm_modal = ConfirmModal::None;
+        ImGui::CloseCurrentPopup();
+    }
+
+    dl->ChannelsSetCurrent(0);
+    const ImVec2 wlo = ImGui::GetWindowPos();
+    const ImVec2 whi(wlo.x + ImGui::GetWindowWidth(), wlo.y + ImGui::GetWindowHeight());
+    fill_rect_vgrad(dl, wlo, whi, rgba(10, 26, 66, 0.98f), rgba(6, 15, 42, 0.99f), U(10.0f));
+    const float strip_end = wlo.x + (whi.x - wlo.x) * 0.62f;
+    const ImVec2 strip[4] = {ImVec2(wlo.x + U(4.0f), wlo.y), ImVec2(strip_end, wlo.y),
+                             ImVec2(strip_end - U(6.0f), wlo.y + U(3.5f)), ImVec2(wlo.x + U(4.0f), wlo.y + U(3.5f))};
+    const int first = dl->VtxBuffer.Size;
+    dl->AddConvexPolyFilled(strip, 4, kCyan);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size, strip[0], strip[1], kCyan, kBlue);
+    dl->AddRect(wlo, whi, rgba(58, 208, 255, 0.55f), U(10.0f), 0, U(1.5f));
+    dl->ChannelsMerge();
+    ImGui::EndPopup();
 }
 
 } // namespace
@@ -2297,6 +2435,8 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigNavEscapeClearFocusItem = false;
+    io.ConfigNavEscapeClearFocusWindow = false;
 
     float scale = SDL_GetWindowDisplayScale(window);
     if (scale <= 0.0f) scale = 1.0f;
@@ -2324,8 +2464,13 @@ void open_benchmark_results() {
     g_st.show_bench_modal = true;
 }
 
-bool is_modal_open() { return g_st.open && g_st.show_bench_modal; }
-void dismiss_modal() { g_st.show_bench_modal = false; }
+bool is_modal_open() { return g_st.open && (g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None); }
+
+void dismiss_modal() {
+    g_st.show_bench_modal = false;
+    g_st.confirm_modal = ConfirmModal::None;
+    g_st.open_confirm_popup = false;
+}
 
 void track_input_device(const SDL_Event &e) {
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
@@ -2348,12 +2493,42 @@ void set_connected_gamepad_type(SDL_GamepadType type) {
 bool is_open() { return g_st.open; }
 
 void set_open(bool open) {
+    const bool opening = open && !g_st.open;
     g_st.open = open;
-    if (open) {
+    if (opening) {
         g_st.controls_tab_chosen = false;
-    } else {
+        g_st.just_opened = true;
+        g_st.focus_page = false;
+        g_st.reset_page_scroll = false;
+        if (const char *env_page = std::getenv("NTR_UI_PAGE"); env_page && *env_page) {
+            if (std::strcmp(env_page, "display") == 0) g_st.page = 0;
+            else if (std::strcmp(env_page, "sound") == 0) g_st.page = 1;
+            else if (std::strcmp(env_page, "controls") == 0) {
+                g_st.page = 2;
+                g_st.controls_tab = 0;
+                g_st.controls_tab_chosen = true;
+            } else if (std::strcmp(env_page, "controls-pad") == 0) {
+                g_st.page = 2;
+                g_st.controls_tab = 1;
+                g_st.controls_tab_chosen = true;
+            } else if (std::strcmp(env_page, "achievements") == 0) g_st.page = 3;
+            else if (std::strcmp(env_page, "general") == 0) g_st.page = 4;
+            else if (std::strcmp(env_page, "restart") == 0) {
+                g_st.confirm_modal = ConfirmModal::Restart;
+                g_st.open_confirm_popup = true;
+            } else if (std::strcmp(env_page, "quit") == 0) {
+                g_st.confirm_modal = ConfirmModal::Quit;
+                g_st.open_confirm_popup = true;
+            }
+        }
+    } else if (!open) {
         g_st.capturing = false;
         g_st.show_bench_modal = false;
+        g_st.confirm_modal = ConfirmModal::None;
+        g_st.open_confirm_popup = false;
+        g_st.just_opened = false;
+        g_st.focus_page = false;
+        g_st.reset_page_scroll = false;
         g_st.pending_action = Action::None;
     }
 }
@@ -2496,14 +2671,122 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         {"tab_general", "General", "globe"},
     };
 
+    // DS-parity column navigation:
+    // - Up/Down stay inside the focused column (sidebar vs right page).
+    // - Right from the sidebar enters the first widget of the right page.
+    // - Left at the leftmost widget of a row inside the right page returns to the active sidebar tab.
+    // - LB / RB switch pages and focus the new page's first item.
+    // - Gamepad B / Circle steps back one level: right page -> active sidebar tab -> Resume.
+    if (g_st.just_opened || ImGui::IsWindowAppearing()) g_st.focus_page = false;
+    ImGuiContext &g = *GImGui;
+    const bool popup_open = g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None ||
+                            g_st.open_confirm_popup ||
+                            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const float split_x = card_lo.x + side_w + U(8.0f);
+    bool nav_in_left = true;
+    ImRect cur_nav_rect;
+    if (g.NavWindow && g.NavId != 0) {
+        const ImRect &r = g.NavWindow->NavRectRel[ImGuiNavLayer_Main];
+        if (r.Min.x <= r.Max.x && r.Min.y <= r.Max.y) {
+            cur_nav_rect = ImGui::WindowRectRelToAbs(g.NavWindow, r);
+            nav_in_left = (cur_nav_rect.Min.x + cur_nav_rect.Max.x) * 0.5f < split_x;
+        }
+    }
+
+    bool focus_tab_now = false;
+    if (!g_st.capturing && !popup_open) {
+        const bool prev = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
+        const bool next = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
+        if (prev || next) {
+            g_st.page = (g_st.page + (next ? 1 : 4)) % 5;
+            g_st.capturing = false;
+            g_st.focus_page = true;
+            g_st.reset_page_scroll = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+            if (!nav_in_left) {
+                focus_tab_now = true;
+                if (g.NavMoveScoringItems) ImGui::NavMoveRequestCancel();
+            } else {
+                g_st.pending_action = Action::Resume;
+            }
+        }
+    }
+
+    auto nav_best_result = [&]() -> const ImGuiNavItemData * {
+        const ImGuiNavItemData *res = g.NavMoveResultLocal.ID   ? &g.NavMoveResultLocal
+                                      : g.NavMoveResultOther.ID ? &g.NavMoveResultOther
+                                                                : nullptr;
+        if (res != &g.NavMoveResultOther && g.NavMoveResultOther.ID != 0 && g.NavMoveResultOther.Window &&
+            g.NavMoveResultOther.Window->ParentWindow == g.NavWindow) {
+            if (g.NavMoveResultOther.DistBox < res->DistBox ||
+                (g.NavMoveResultOther.DistBox == res->DistBox && g.NavMoveResultOther.DistCenter < res->DistCenter)) {
+                res = &g.NavMoveResultOther;
+            }
+        }
+        return res;
+    };
+    auto same_row = [](const ImGuiNavItemData *res, const ImRect &ref) -> bool {
+        if (!res || !res->Window) return false;
+        const ImRect rr = ImGui::WindowRectRelToAbs(res->Window, res->RectRel);
+        return rr.Min.y < ref.Max.y && rr.Max.y > ref.Min.y;
+    };
+
+    bool lock_left = false;
+    bool lock_page = false;
+    bool check_right_enter = false;
+    bool check_left_exit = false;
+    if (g.NavMoveScoringItems && g.NavWindow && !popup_open && !focus_tab_now && !g_st.focus_page) {
+        if (g.NavMoveDir == ImGuiDir_Up || g.NavMoveDir == ImGuiDir_Down) {
+            lock_left = !nav_in_left;
+            lock_page = nav_in_left;
+        } else if (g.NavMoveDir == ImGuiDir_Right && nav_in_left && g.NavId != 0) {
+            lock_page = true;
+            check_right_enter = true;
+        } else if (g.NavMoveDir == ImGuiDir_Left && !nav_in_left && g.NavId != 0) {
+            lock_left = true;
+            check_left_exit = true;
+        }
+    }
+
+    struct TabRef {
+        ImGuiWindow *window = nullptr;
+        ImGuiID id = 0;
+        ImGuiID scope = 0;
+        ImRect rect_rel;
+    } current_tab;
+    auto focus_ref = [](const TabRef &ref, bool show_cursor) {
+        if (!ref.window || ref.id == 0) return;
+        ImGui::ClearActiveID();
+        ImGui::SetNavWindow(ref.window);
+        ImGui::SetNavID(ref.id, ImGuiNavLayer_Main, ref.scope, ref.rect_rel);
+        ImGui::SetNavCursorVisible(show_cursor);
+    };
+    auto focus_current_tab = [&] { focus_ref(current_tab, true); };
+
     float sy = body_y;
     const float sx = card_lo.x + U(20.0f);
     const float bw = side_w - U(24.0f);
 
-    ImGui::BeginDisabled(g_st.show_bench_modal);
+    ImGui::BeginDisabled(popup_open);
+    ImGui::SetCursorScreenPos(ImVec2(card_lo.x, body_y - U(6.0f)));
+    ImGui::BeginChild("##ie_pause_nav", ImVec2(side_w + U(8.0f), body_h + std::ceil(U(14.0f))),
+                      ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_left);
+
     ImGui::SetCursorScreenPos(ImVec2(sx, sy));
     if (slanted_button("act_resume", ui::L("Resume"), "play", bw, 40.0f, Tone::On, true)) {
         g_st.pending_action = Action::Resume;
+    }
+    if (g_st.just_opened || ImGui::IsWindowAppearing()) {
+        ImGui::SetItemDefaultFocus();
+        if (g_st.just_opened && !popup_open) {
+            ImGuiWindow *w = ImGui::GetCurrentWindow();
+            const TabRef resume_ref{w, g.LastItemData.ID, g.CurrentFocusScopeId,
+                                    ImGui::WindowRectAbsToRel(w, g.LastItemData.NavRect)};
+            focus_ref(resume_ref, g_st.last_was_gamepad);
+        }
+        g_st.just_opened = false;
     }
     sy += U(52.0f);
 
@@ -2511,8 +2794,18 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         ImGui::SetCursorScreenPos(ImVec2(sx, sy));
         if (slanted_button(kTabs[i].id, ui::L(kTabs[i].label), kTabs[i].icon, bw, 36.0f,
                            g_st.page == i ? Tone::On : Tone::Glass, true)) {
+            if (g_st.page != i) g_st.reset_page_scroll = true;
             g_st.page = i;
             g_st.capturing = false;
+        }
+        if (g_st.page == i) {
+            ImGuiWindow *w = ImGui::GetCurrentWindow();
+            current_tab = {w, g.LastItemData.ID, g.CurrentFocusScopeId,
+                           ImGui::WindowRectAbsToRel(w, g.LastItemData.NavRect)};
+            if (focus_tab_now) {
+                focus_tab_now = false;
+                focus_current_tab();
+            }
         }
         sy += U(44.0f);
     }
@@ -2520,20 +2813,42 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     const float act_y = card_hi.y - footer_h - U(96.0f);
     ImGui::SetCursorScreenPos(ImVec2(sx, act_y));
     if (slanted_button("act_restart", ui::L("Restart"), "refresh", bw, 36.0f, Tone::Glass, true)) {
-        g_st.pending_action = Action::Restart;
+        g_st.confirm_modal = ConfirmModal::Restart;
+        g_st.open_confirm_popup = true;
+        g_st.capturing = false;
     }
     ImGui::SetCursorScreenPos(ImVec2(sx, act_y + U(44.0f)));
     if (slanted_button("act_quit", ui::L("Quit"), nullptr, bw, 36.0f, Tone::Red, true)) {
-        g_st.pending_action = Action::Quit;
+        g_st.confirm_modal = ConfirmModal::Quit;
+        g_st.open_confirm_popup = true;
+        g_st.capturing = false;
+    }
+
+    ImGui::PopItemFlag();
+    ImGui::EndChild();
+    if (check_right_enter && g.NavMoveScoringItems && !same_row(nav_best_result(), cur_nav_rect)) {
+        ImGui::NavMoveRequestCancel();
+        g_st.focus_page = true;
+        lock_page = false;
     }
 
     // Vertical divider
-    dl->AddLine(ImVec2(card_lo.x + side_w + U(8), body_y), ImVec2(card_lo.x + side_w + U(8), body_y + body_h), kLine,
-                1.0f);
+    dl->AddLine(ImVec2(split_x, body_y), ImVec2(split_x, body_y + body_h), kLine, 1.0f);
 
     // Right page content (scrollable)
     ImGui::SetCursorScreenPos(ImVec2(card_lo.x + side_w + U(22.0f), body_y));
-    ImGui::BeginChild("##ie_pause_page", ImVec2(card_w - side_w - U(42.0f), body_h), ImGuiChildFlags_None);
+    ImGui::BeginChild("##ie_pause_page", ImVec2(card_w - side_w - U(42.0f), body_h), ImGuiChildFlags_NavFlattened);
+    if (g_st.reset_page_scroll) {
+        ImGui::SetScrollY(0.0f);
+        g_st.reset_page_scroll = false;
+    }
+    const bool focusing_page = g_st.focus_page;
+    if (g_st.focus_page) {
+        g_st.focus_page = false;
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetNavCursorVisible(true);
+    }
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
     switch (g_st.page) {
     case 0: draw_display_page(); break;
     case 1: draw_sound_page(); break;
@@ -2541,8 +2856,27 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     case 3: draw_achievements_page(); break;
     default: draw_general_page(); break;
     }
+    ImGui::PopItemFlag();
+    ImGui::Dummy(ImVec2(1.0f, U(12.0f)));
+    if (const char *scroll = std::getenv("NTR_UI_SCROLL"); scroll && *scroll) {
+        ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atoi(scroll)) / 100.0f);
+    }
     ImGui::EndChild();
+
+    // Entering an empty page, or pressing Left when already at the leftmost item on a row,
+    // returns focus directly to the active sidebar tab.
+    if (focusing_page && g.NavMoveScoringItems) {
+        ImGui::NavMoveRequestCancel();
+        focus_current_tab();
+    } else if (check_left_exit && g.NavMoveScoringItems && !same_row(nav_best_result(), cur_nav_rect)) {
+        ImGui::NavMoveRequestCancel();
+        focus_current_tab();
+    }
+
     ImGui::EndDisabled();
+
+    // Restart / Quit confirmation modal (DS parity)
+    draw_confirm_modal(screen);
 
     // Footer hint bar (follows [ui] button_icons)
     const float fy = card_hi.y - footer_h;
@@ -2667,6 +3001,10 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
                 if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
                 else s.save();
                 if (g_st.cb.benchmark_applied) g_st.cb.benchmark_applied(s.resolution);
+                g_st.show_bench_modal = false;
+            }
+            if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
+            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 g_st.show_bench_modal = false;
             }
             ImGui::End();

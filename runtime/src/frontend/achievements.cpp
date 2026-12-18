@@ -33,6 +33,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -387,7 +388,71 @@ void disable_sigpipe(int fd) {
 #endif
 }
 
-int open_tcp_channel(const std::string &spec) {
+bool set_nonblocking(int fd) {
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0) return false;
+    return ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+uint64_t steady_now_ms() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+bool connect_nonblocking(int fd, const sockaddr *sa, socklen_t sa_len, int timeout_ms) {
+    if (!set_nonblocking(fd)) return false;
+    if (::connect(fd, sa, sa_len) == 0) return true;
+    if (errno != EINPROGRESS && errno != EAGAIN && errno != EWOULDBLOCK) return false;
+
+    const uint64_t deadline = steady_now_ms() + static_cast<uint64_t>(std::max(1, timeout_ms));
+    for (;;) {
+        const uint64_t now = steady_now_ms();
+        if (now >= deadline) return false;
+        const int rem = static_cast<int>(std::min<uint64_t>(deadline - now, 1000));
+        pollfd pfd{fd, POLLOUT, 0};
+        const int rc = ::poll(&pfd, 1, rem);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (rc == 0) return false;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+        int err = 0;
+        socklen_t err_len = sizeof err;
+        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &err_len) != 0 || err != 0) return false;
+        return true;
+    }
+}
+
+bool send_all_bounded(int fd, const char *data, size_t len, int timeout_ms) {
+    const uint64_t deadline = steady_now_ms() + static_cast<uint64_t>(std::max(1, timeout_ms));
+    size_t off = 0;
+    while (off < len) {
+        const ssize_t w = ::send(fd, data + off, len - off, MSG_NOSIGNAL);
+        if (w > 0) {
+            off += static_cast<size_t>(w);
+            continue;
+        }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const uint64_t now = steady_now_ms();
+            if (now >= deadline) return false;
+            const int rem = static_cast<int>(std::min<uint64_t>(deadline - now, 1000));
+            pollfd pfd{fd, POLLOUT, 0};
+            const int rc = ::poll(&pfd, 1, rem);
+            if (rc <= 0) {
+                if (rc < 0 && errno == EINTR) continue;
+                return false;
+            }
+            if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+int open_tcp_channel(const std::string &spec, bool wait) {
     const size_t colon = spec.find(':');
     if (colon == std::string::npos || colon == 0) return -1;
     const std::string port_str = spec.substr(0, colon);
@@ -411,26 +476,18 @@ int open_tcp_channel(const std::string &spec) {
     sa.sin_family = AF_INET;
     sa.sin_port = htons(static_cast<uint16_t>(port));
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::connect(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof sa) != 0) {
+    const int timeout_ms = wait ? 150 : 25;
+    if (!connect_nonblocking(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof sa, timeout_ms)) {
         ::close(fd);
         return -1;
     }
 
     const std::string handshake = key + "\n";
-    size_t off = 0;
-    while (off < handshake.size()) {
-        const ssize_t w = ::send(fd, handshake.data() + off, handshake.size() - off, MSG_NOSIGNAL);
-        if (w > 0) {
-            off += static_cast<size_t>(w);
-            continue;
-        }
-        if (w < 0 && errno == EINTR) continue;
+    if (!send_all_bounded(fd, handshake.data(), handshake.size(), timeout_ms)) {
         ::close(fd);
         return -1;
     }
 
-    const int flags = ::fcntl(fd, F_GETFL);
-    if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     return fd;
 }
 #endif
@@ -480,6 +537,21 @@ bool is_ie3_save_filename(const std::string &filename) {
     constexpr size_t kMinLen = 4 + 9; // "ina3" + "_save.dat"
     if (s.size() < kMinLen) return false;
     return s.compare(0, 4, kPrefix) == 0 && s.compare(s.size() - 9, 9, kSuffix) == 0;
+}
+
+bool file_has_nonzero_bytes(const std::filesystem::path &path) {
+    if (path.empty()) return false;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    char buf[4096];
+    while (in) {
+        in.read(buf, sizeof buf);
+        const std::streamsize got = in.gcount();
+        for (std::streamsize i = 0; i < got; ++i) {
+            if (buf[i] != 0) return true;
+        }
+    }
+    return false;
 }
 
 std::string local_timestamp() {
@@ -604,11 +676,11 @@ intptr_t RlSessionClient::open_conn(const std::string &addr, bool wait) const {
 #ifdef _WIN32
     std::string path = addr.rfind("\\\\.\\pipe\\", 0) == 0 ? addr : ("\\\\.\\pipe\\" + addr);
     HANDLE h = INVALID_HANDLE_VALUE;
-    const int attempts = wait ? 4 : 1;
+    const int attempts = wait ? 2 : 1;
     for (int i = 0; i < attempts; ++i) {
         h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY || !wait) break;
-        if (!WaitNamedPipeA(path.c_str(), 1000)) break;
+        if (!WaitNamedPipeA(path.c_str(), 100)) break;
     }
     if (h != INVALID_HANDLE_VALUE) {
         DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
@@ -616,8 +688,7 @@ intptr_t RlSessionClient::open_conn(const std::string &addr, bool wait) const {
     }
     return from_handle(h);
 #else
-    (void)wait;
-    if (addr.rfind("tcp:", 0) == 0) return open_tcp_channel(addr.substr(4));
+    if (addr.rfind("tcp:", 0) == 0) return open_tcp_channel(addr.substr(4), wait);
     sockaddr_un sa{};
     if (addr.size() >= sizeof sa.sun_path) return kNoConn;
     const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -626,12 +697,11 @@ intptr_t RlSessionClient::open_conn(const std::string &addr, bool wait) const {
     disable_sigpipe(fd);
     sa.sun_family = AF_UNIX;
     std::memcpy(sa.sun_path, addr.c_str(), addr.size() + 1);
-    if (::connect(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof sa) != 0) {
+    const int timeout_ms = wait ? 150 : 25;
+    if (!connect_nonblocking(fd, reinterpret_cast<const sockaddr *>(&sa), sizeof sa, timeout_ms)) {
         ::close(fd);
         return kNoConn;
     }
-    const int flags = ::fcntl(fd, F_GETFL);
-    if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     return fd;
 #endif
 }
@@ -1028,6 +1098,10 @@ void AchievementsManager::clear() {
     state_.clear();
     state_path_.clear();
     pending_popups_.clear();
+    gameplay_cro_loaded_ = false;
+    story_active_ = false;
+    last_scene_serial_ = 0;
+    consecutive_3d_scenes_ = 0;
 }
 
 bool AchievementsManager::unlock(const std::string &id) {
@@ -1057,15 +1131,72 @@ void AchievementsManager::on_cro_loaded(const std::string &module_name) {
     if (is_ie3_title_cro(module_name)) {
         unlock("first_launch");
     } else if (is_ie3_gameplay_cro(module_name)) {
-        unlock("kickoff_story");
+        {
+            std::lock_guard lk(mutex_);
+            gameplay_cro_loaded_ = true;
+            consecutive_3d_scenes_ = 0;
+        }
+        // IE3 unloads ina_menu and loads ina_main3ogre BEFORE showing the title screen (1.7.c-29),
+        // so bare ina_main* load only confirms boot, never Story mode entry.
+        unlock("first_launch");
     }
+}
+
+void AchievementsManager::on_cro_modules_changed(const std::vector<std::string> &loaded_modules) {
+    const bool has_main = std::any_of(loaded_modules.begin(), loaded_modules.end(),
+                                      [](const std::string &m) { return is_ie3_gameplay_cro(m); });
+    std::lock_guard lk(mutex_);
+    if (!has_main) {
+        gameplay_cro_loaded_ = false;
+        story_active_ = false;
+        consecutive_3d_scenes_ = 0;
+    } else {
+        gameplay_cro_loaded_ = true;
+    }
+}
+
+bool AchievementsManager::on_scene_3d_state(bool bottom_has_3d, uint64_t scene_serial) {
+    bool newly_entered = false;
+    bool active = false;
+    {
+        std::lock_guard lk(mutex_);
+        if (!gameplay_cro_loaded_) return false;
+        if (story_active_) return true;
+        if (scene_serial != 0 && scene_serial == last_scene_serial_) return false;
+        last_scene_serial_ = scene_serial;
+        if (bottom_has_3d) {
+            if (++consecutive_3d_scenes_ >= kStory3dScenesRequired) {
+                story_active_ = true;
+                newly_entered = true;
+            }
+        } else {
+            consecutive_3d_scenes_ = 0;
+        }
+        active = story_active_;
+    }
+    if (newly_entered) unlock("kickoff_story");
+    return active;
+}
+
+bool AchievementsManager::story_gameplay_active() const {
+    std::lock_guard lk(mutex_);
+    return story_active_;
 }
 
 void AchievementsManager::on_save_written(const std::filesystem::path &path, uint64_t bytes_written) {
     if (bytes_written == 0) return;
-    if (is_ie3_save_filename(path.filename().string())) {
-        unlock("first_save");
+    if (!is_ie3_save_filename(path.filename().string())) return;
+    if (!file_has_nonzero_bytes(path)) return;
+    unlock("first_save");
+    bool promote_story = false;
+    {
+        std::lock_guard lk(mutex_);
+        if (gameplay_cro_loaded_ && !story_active_) {
+            story_active_ = true;
+            promote_story = true;
+        }
     }
+    if (promote_story) unlock("kickoff_story");
 }
 
 bool AchievementsManager::has_definitions() const {

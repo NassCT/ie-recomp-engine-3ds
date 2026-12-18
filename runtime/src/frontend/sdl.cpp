@@ -6,6 +6,7 @@
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
 #include "achievements.h"
 #include "audio/audio_pacer.h"
+#include "auto_res_feeder.h"
 #include "benchmark.h"
 #include "comfort.h"
 #include "discord.h"
@@ -97,7 +98,10 @@ struct FrameDump {
                                                const_cast<uint8_t *>(rgba), width * 4);
         if (!s) return;
         std::string path = dir + "/" + (screen ? "bottom_" : "top_") + std::to_string(n / every) + ".png";
-        if (!SDL_SavePNG(s, path.c_str())) LOG("frame dump: %s", SDL_GetError());
+        if (!SDL_SavePNG(s, path.c_str())) {
+            if (log_cfg::diagnostic) LOG("frame dump: %s (%s)", path.c_str(), SDL_GetError());
+            else LOG("frame dump: skipped %s", path.c_str());
+        }
         SDL_DestroySurface(s);
     }
 } frame_dump;
@@ -640,7 +644,10 @@ void save_screens(const std::string &file) {
                         size_t(frame_width[screen]) * 4);
     }
     SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4);
-    if (!s || !SDL_SavePNG(s, file.c_str())) LOG("control shot %s: %s", file.c_str(), SDL_GetError());
+    if (!s || !SDL_SavePNG(s, file.c_str())) {
+        if (log_cfg::diagnostic) LOG("control shot %s (%s)", file.c_str(), SDL_GetError());
+        else LOG("control shot skipped for %s", file.c_str());
+    }
     if (s) SDL_DestroySurface(s);
 }
 
@@ -1318,7 +1325,11 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     // with no window, YW2_CONTROL runs once both screens of a frame are in
     if (headless.load(std::memory_order_acquire)) {
         if (screen == 0) headless_bench.on_top_frame();
-        if (screen == 1 && control) control.tick(top_frames, save_screens, frame_hash);
+        if (screen == 1) {
+            const pica::SceneInfo si = pica::scene_info();
+            achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
+            if (control) control.tick(top_frames, save_screens, frame_hash);
+        }
     }
 }
 
@@ -1481,8 +1492,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
             else if (s.video_api == "metal")
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "metal");
-            else if (s.video_api == "d3d12")
-                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
+            // Direct3D 12 requires DXIL shaders which the 3DS GPU backend does not bundle;
+            // legacy "d3d12" configs stay on auto so SDL_GPU selects Vulkan (SPIR-V) cleanly.
             device = SDL_CreateGPUDeviceWithProperties(props);
             SDL_DestroyProperties(props);
             if (device) { // which GPU and driver: the first thing to check when it runs slowly
@@ -1638,10 +1649,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     std::map<SDL_GPUTexture *, Wrapped> wrapped;
     SDL_Texture *shown_gpu[2] = {nullptr, nullptr};
     SDL_GPUTexture *shown_gpu_raw[2] = {nullptr, nullptr};
+    int shown_gpu_w[2] = {0, 0}, shown_gpu_h[2] = {0, 0};
     uint64_t screen_serial[2] = {0, 0};
     std::vector<SDL_GPUTexture *> pending_retire;
     auto wrap_gpu_for_renderer = [&](SDL_Renderer *target_renderer, std::map<SDL_GPUTexture *, Wrapped> &cache,
                                      SDL_GPUTexture *t, int w, int h) -> SDL_Texture * {
+        if (!target_renderer || !t || !second_win::valid_frame_dims(w, h)) return nullptr;
         Wrapped &wr = cache[t];
         if (wr.tex && (wr.w != w || wr.h != h)) SDL_DestroyTexture(wr.tex), wr.tex = nullptr;
         SDL_Texture *&tex = wr.tex;
@@ -1656,7 +1669,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             tex = SDL_CreateTextureWithProperties(target_renderer, p);
             SDL_DestroyProperties(p);
             if (!tex) {
-                LOG("cannot show a GPU frame: %s", SDL_GetError());
+                if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: skipped frame wrap (%s)", SDL_GetError());
+                else LOG("gpu: skipped frame wrap");
                 cache.erase(t);
                 return nullptr;
             }
@@ -1765,7 +1779,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const std::string sub_t = title + " - " + ui::L(sec == 1 ? "Bottom screen" : "Top screen");
         sub.window = SDL_CreateWindow(sub_t.c_str(), sw, sh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!sub.window) {
-            LOG("window: second window unavailable (%s)", SDL_GetError());
+            if (log_cfg::diagnostic) LOG("window: second window unavailable (%s)", SDL_GetError());
+            else LOG("window: second window unavailable");
             return false;
         }
         if (target_disp != main_disp) {
@@ -1791,7 +1806,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             sub.gpu_shared = false;
         }
         if (!sub.renderer) {
-            LOG("window: second window renderer unavailable (%s)", SDL_GetError());
+            if (log_cfg::diagnostic) LOG("window: second window renderer unavailable (%s)", SDL_GetError());
+            else LOG("window: second window renderer unavailable");
             SDL_DestroyWindow(sub.window);
             sub = SecondWindow{};
             return false;
@@ -1859,6 +1875,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     auto draw_second_window = [&](bool dim, SDL_Surface **capture_out = nullptr) {
         if (!sub.window || !sub.renderer) return;
+        const bool minimized = (SDL_GetWindowFlags(sub.window) & SDL_WINDOW_MINIMIZED) != 0;
+        int win_w = 0, win_h = 0, out_w = 0, out_h = 0;
+        SDL_GetWindowSize(sub.window, &win_w, &win_h);
+        SDL_GetCurrentRenderOutputSize(sub.renderer, &out_w, &out_h);
+        if (!second_win::can_present_window(minimized, win_w, win_h, out_w, out_h)) return;
         const int sec = second_win::secondary_screen(s.swap_screens);
         const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         if (want_w != sub.logical_w) {
@@ -1867,15 +1888,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                              SDL_LOGICAL_PRESENTATION_LETTERBOX);
         }
         SDL_Texture *draw_tex = nullptr;
-        if (shown_gpu_raw[sec] && sub.gpu_shared) {
-            int gw = WIDTHS[sec], gh = SCREEN_HEIGHT;
-            {
-                std::lock_guard lk(frame_lock);
-                gw = frame_width[sec];
-                gh = frame_height[sec];
-            }
+        if (shown_gpu_raw[sec] && sub.gpu_shared && second_win::valid_frame_dims(shown_gpu_w[sec], shown_gpu_h[sec])) {
             sub.shown_gpu_raw = shown_gpu_raw[sec];
-            sub.shown_gpu = wrap_gpu_for_renderer(sub.renderer, sub.wrapped, shown_gpu_raw[sec], gw, gh);
+            sub.shown_gpu = wrap_gpu_for_renderer(sub.renderer, sub.wrapped, shown_gpu_raw[sec], shown_gpu_w[sec],
+                                                  shown_gpu_h[sec]);
             if (!sub.shown_gpu) sub.shown_gpu_raw = nullptr;
             draw_tex = sub.shown_gpu;
         } else {
@@ -1884,7 +1900,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!sub.tex || sub.tex_screen != sec || sub.uploaded_serial != screen_serial[sec]) {
                 std::lock_guard lk(frame_lock);
                 const int fw = frame_width[sec], fh = frame_height[sec];
-                if (fw > 0 && fh > 0 && frames[sec].size() >= size_t(fw) * size_t(fh) * 4) {
+                if (second_win::valid_frame_dims(fw, fh) && frames[sec].size() >= size_t(fw) * size_t(fh) * 4) {
                     if (!sub.tex || sub.tex_w != fw || sub.tex_h != fh) {
                         if (sub.tex) SDL_DestroyTexture(sub.tex);
                         sub.tex = SDL_CreateTexture(sub.renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
@@ -1960,8 +1976,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
 
     pica::AutoResolution auto_res;
+    AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
     uint64_t auto_prev_present_ns = 0;
+    auto restart_auto_res = [&] {
+        if (!auto_res_configured) return;
+        auto_res.restart(SDL_GetTicksNS());
+        auto_res_feeder.reset(pica::take_frame_timing().serial, top_frames.load(std::memory_order_relaxed));
+    };
     auto apply_resolution_setting = [&](bool is_startup) {
         auto_prev_present_ns = 0;
         if (env_scale_override) {
@@ -1977,15 +1999,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pause_menu::set_auto_resolution_scale(fixed_s);
             } else {
                 const uint64_t now_ns = SDL_GetTicksNS();
+                const uint64_t pica_serial = pica::take_frame_timing().serial;
                 if (!auto_res_configured) {
                     const int start_s = is_startup ? pica::AutoResolution::kStartScale : pica::resolution_scale();
                     auto_res.configure(now_ns, start_s);
                     auto_res_configured = true;
-                    (void)pica::take_frame_timing();
+                    auto_res_feeder.reset(pica_serial, top_frames.load(std::memory_order_relaxed));
                     LOG("video: 3D resolution: auto, starting at x%d", auto_res.scale());
                 } else {
                     auto_res.restart(now_ns);
-                    (void)pica::take_frame_timing();
+                    auto_res_feeder.reset(pica_serial, top_frames.load(std::memory_order_relaxed));
                 }
                 pica::set_resolution_scale(auto_res.scale());
                 pause_menu::set_auto_resolution_scale(auto_res.scale());
@@ -2029,8 +2052,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         bench_skip_frames = from_menu ? 2 : 0;
         ff_state.set_benchmark_running(true);
         const int first_scale = bench.start(cfg, orig_scale, was_auto);
-        bench.set_metadata(active_renderer_label(),
-                           discord::place_for_cro_modules(cro::loaded_modules()));
+        bench.set_metadata(
+            active_renderer_label(),
+            discord::place_for_cro_modules(cro::loaded_modules(), achievements::manager().story_gameplay_active()));
         pica::set_resolution_scale(first_scale);
         bench_last_pica_serial = pica::take_frame_timing().serial;
         bench_last_top_frames = top_frames.load(std::memory_order_relaxed);
@@ -2053,17 +2077,29 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // Always-on Discord Rich Presence and IE Recomp in-game pause menu
     discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
     uint64_t last_cro_gen = UINT64_MAX;
+    bool last_story_active = false;
     std::string last_discord_place;
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
-        if (!force && gen == last_cro_gen) return;
-        last_cro_gen = gen;
-        const std::vector<std::string> mods = cro::loaded_modules();
-        const std::string place = discord::place_for_cro_modules(mods);
+        const bool cro_changed = (gen != last_cro_gen);
+        std::vector<std::string> mods;
+        if (cro_changed) {
+            last_cro_gen = gen;
+            mods = cro::loaded_modules();
+            achievements::manager().on_cro_modules_changed(mods);
+        } else if (!force && last_story_active) {
+            return;
+        }
+        const pica::SceneInfo si = pica::scene_info();
+        const bool story_active = achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
+        if (!force && !cro_changed && story_active == last_story_active) return;
+        last_story_active = story_active;
+        if (!cro_changed) mods = cro::loaded_modules();
+        const std::string place = discord::place_for_cro_modules(mods, story_active);
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
-            if (const char *en_place = discord::place_key_for_cro_modules(mods)) {
+            if (const char *en_place = discord::place_key_for_cro_modules(mods, story_active)) {
                 achievements::manager().set_rl_presence(en_place);
             }
         }
@@ -2077,7 +2113,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         next_present_ns = 0;
         last_present_ns = 0;
         auto_prev_present_ns = 0;
-        if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
+        restart_auto_res();
         ff_state.set_paused(p);
         if (p) {
             kernel::set_speed(1);
@@ -2112,8 +2148,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         ff_state.set_benchmark_running(false);
         restore_benchmark_scale(step.next_scale, bench.original_was_auto());
         achievements::manager().unlock("benchmarker");
-        bench.set_metadata(active_renderer_label(),
-                           discord::place_for_cro_modules(cro::loaded_modules()));
+        bench.set_metadata(
+            active_renderer_label(),
+            discord::place_for_cro_modules(cro::loaded_modules(), achievements::manager().story_gameplay_active()));
         const BenchmarkReport &report = bench.report();
         log_benchmark_lines(report.format_log_summary());
         const std::string &out_path = bench.config().output_json_path;
@@ -2218,6 +2255,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     apply_resolution_setting(true);
     if (benchmark_requested_from_cli_or_env()) {
         start_benchmark(BenchmarkConfig::from_env(), true, false);
+    }
+
+    // DS-parity automated pause-menu capture hook: NTR_MENU_SHOT=<frame>:<path> opens the pause
+    // menu at <frame>, renders NTR_MENU_SHOT_AFTER (default 8) frames, writes PNG, and exits cleanly.
+    std::string menu_shot_path;
+    int menu_shot_frame = -1;
+    int menu_shot_after = 8;
+    bool menu_shot_opened = false;
+    int menu_shot_frames = 0;
+    if (const char *spec = std::getenv("NTR_MENU_SHOT"); spec && *spec) {
+        if (const char *colon = std::strchr(spec, ':'); colon && colon > spec && colon[1] != '\0') {
+            menu_shot_frame = std::max(0, std::atoi(spec));
+            menu_shot_path = colon + 1;
+        }
+    }
+    if (const char *after = std::getenv("NTR_MENU_SHOT_AFTER"); after && *after) {
+        menu_shot_after = std::max(1, std::atoi(after));
     }
 
     // the game gets a large host stack: recompiled code nests as deeply as the guest's calls
@@ -2430,7 +2484,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     next_present_ns = 0;
                     last_present_ns = 0;
                     auto_prev_present_ns = 0;
-                    if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
+                    restart_auto_res();
                     apply_layout();
                 }
                 continue;
@@ -2463,7 +2517,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     pip_dragging = false;
                     touch_router.reset();
                     auto_prev_present_ns = 0;
-                    if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
+                    restart_auto_res();
                 }
                 update_audio_focus_gain();
                 if (paused && !is_second_window_event(e)) pause_menu::handle_event(e);
@@ -2481,7 +2535,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 else if (e.window.windowID == main_win_id) focus.set_primary(true);
                 if (!was_focused && focus.any()) {
                     auto_prev_present_ns = 0;
-                    if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
+                    restart_auto_res();
                 }
                 update_audio_focus_gain();
                 if (paused && !is_second_window_event(e)) pause_menu::handle_event(e);
@@ -2694,7 +2748,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             next_present_ns = 0;
             last_present_ns = 0;
             auto_prev_present_ns = 0;
-            if (auto_res_configured) auto_res.restart(SDL_GetTicksNS());
+            restart_auto_res();
             kernel::set_speed(ff_state.effective_kernel_speed());
             update_window_titles();
             {
@@ -2757,32 +2811,45 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             for (int i = 0; i < 2; i++) {
                 if (!frame_dirty[i]) continue;
                 screen_serial[i]++;
+                const int fw = frame_width[i], fh = frame_height[i];
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
-                    float logical = float(frame_width[i]) * SCREEN_HEIGHT / float(frame_height[i]);
-                    if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
-                    if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
-                    shown_gpu_raw[i] = gpu_frame[i];
-                    shown_gpu[i] = gpu_texture(gpu_frame[i], frame_width[i], frame_height[i]);
-                    if (!shown_gpu[i]) shown_gpu_raw[i] = nullptr;
+                    if (second_win::valid_frame_dims(fw, fh)) {
+                        float logical = float(fw) * SCREEN_HEIGHT / float(fh);
+                        if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
+                        if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
+                        shown_gpu_raw[i] = gpu_frame[i];
+                        shown_gpu_w[i] = fw;
+                        shown_gpu_h[i] = fh;
+                        shown_gpu[i] = gpu_texture(gpu_frame[i], fw, fh);
+                        if (!shown_gpu[i]) {
+                            shown_gpu_raw[i] = nullptr;
+                            shown_gpu_w[i] = shown_gpu_h[i] = 0;
+                        }
+                    }
                     frame_dirty[i] = false;
                     continue;
                 }
                 shown_gpu_raw[i] = nullptr;
+                shown_gpu_w[i] = shown_gpu_h[i] = 0;
                 shown_gpu[i] = nullptr;
-                if (textures[i]->w != frame_width[i] || textures[i]->h != frame_height[i]) { // new size
+                if (!second_win::valid_frame_dims(fw, fh) || frames[i].size() < size_t(fw) * size_t(fh) * 4) {
+                    frame_dirty[i] = false;
+                    continue;
+                }
+                if (textures[i]->w != fw || textures[i]->h != fh) { // new size
                     SDL_DestroyTexture(textures[i]);
                     textures[i] = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                                    frame_width[i], frame_height[i]);
+                                                    fw, fh);
                     if (!textures[i]) fatal("cannot recreate screen texture: %s", SDL_GetError());
                     SDL_SetTextureScaleMode(textures[i], scale_mode());
                 }
                 // the layout is in native-resolution units. Checked on every frame: a GPU frame of
                 // another width may have changed it since this texture was made, and the picture
                 // would then be drawn stretched over that width
-                float logical = float(frame_width[i]) * SCREEN_HEIGHT / float(frame_height[i]);
+                float logical = float(fw) * SCREEN_HEIGHT / float(fh);
                 if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
                 if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
-                SDL_UpdateTexture(textures[i], nullptr, frames[i].data(), frame_width[i] * 4);
+                SDL_UpdateTexture(textures[i], nullptr, frames[i].data(), fw * 4);
                 frame_dirty[i] = false;
             }
         }
@@ -2823,7 +2890,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (top_frames >= at + shots_taken * every) {
                 std::string file = prefix + std::to_string(shots_taken) + ".png";
                 SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
-                if (!surface || !SDL_SavePNG(surface, file.c_str())) LOG("window screenshot %s: %s", file.c_str(), SDL_GetError());
+                if (!surface || !SDL_SavePNG(surface, file.c_str())) {
+                    if (log_cfg::diagnostic) LOG("window screenshot %s (%s)", file.c_str(), SDL_GetError());
+                    else LOG("window screenshot skipped for %s", file.c_str());
+                }
                 if (surface) SDL_DestroySurface(surface);
                 if (++shots_taken >= count) {
                     if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
@@ -2834,7 +2904,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (control)
             control.tick(top_frames, [&](const std::string &file) {
                 SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
-                if (!surface || !SDL_SavePNG(surface, file.c_str())) LOG("control shot %s: %s", file.c_str(), SDL_GetError());
+                if (!surface || !SDL_SavePNG(surface, file.c_str())) {
+                    if (log_cfg::diagnostic) LOG("control shot %s (%s)", file.c_str(), SDL_GetError());
+                    else LOG("control shot skipped for %s", file.c_str());
+                }
                 if (surface) SDL_DestroySurface(surface);
             }, [&](int screen) {
                 std::lock_guard lk(frame_lock);
@@ -2963,9 +3036,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                                  SDL_LOGICAL_PRESENTATION_LETTERBOX);
             }
         }
+        if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
+            menu_shot_opened = true;
+            set_game_paused(true);
+        }
         if (paused) {
             SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
             pause_menu::Action act = pause_menu::render(window, renderer);
+            if (menu_shot_opened && ++menu_shot_frames >= menu_shot_after) {
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                if (!surface || !SDL_SavePNG(surface, menu_shot_path.c_str())) {
+                    if (log_cfg::diagnostic) LOG("menu shot %s (%s)", menu_shot_path.c_str(), SDL_GetError());
+                    else LOG("menu shot skipped for %s", menu_shot_path.c_str());
+                }
+                if (surface) SDL_DestroySurface(surface);
+                if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
+                clean_shutdown(0);
+            }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
@@ -3043,13 +3130,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         } else if (s.resolution_auto && auto_res_configured && !env_scale_override && !kernel::fixed_clock() && !paused &&
                    !ff_active && focus.any()) {
             const pica::FrameTiming ft = pica::take_frame_timing();
+            const int cur_top = top_frames.load(std::memory_order_relaxed);
             const uint64_t budget_ns = (s.fps_cap == 30) ? kCap30Ns : kCap60Ns;
-            uint64_t work_ns = 0, scaled_ns = 0;
-            pica::effective_auto_work_ns(ft.work_ns, ft.scaled_ns, ft.cmd_ns, pre_present_ns, sdl_total_present_ns,
-                                         present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
-            const int shown_scale = ft.serial != 0 ? ft.scale : pica::resolution_scale();
             const int prev_scale = auto_res.scale();
-            if (auto_res.frame(last_present_ns, work_ns, scaled_ns, ft.drew_3d, shown_scale, budget_ns)) {
+            if (auto_res_feeder.observe(auto_res, last_present_ns, ft, cur_top, pica::resolution_scale(),
+                                        pre_present_ns, sdl_total_present_ns, present_elapsed_ns, budget_ns,
+                                        hw_vsync)) {
                 pica::set_resolution_scale(auto_res.scale());
                 pause_menu::set_auto_resolution_scale(auto_res.scale());
                 LOG("video: 3D resolution (auto): x%d -> x%d (work %.1f ms, scaled %.1f ms, budget %.1f ms)",

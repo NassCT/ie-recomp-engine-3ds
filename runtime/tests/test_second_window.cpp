@@ -227,12 +227,32 @@ static void test_ini_second_window_round_trip() {
     }
 }
 
+static void test_resize_and_frame_dim_guards() {
+    CHECK(second_win::valid_frame_dims(400, 240));
+    CHECK(second_win::valid_frame_dims(1600, 960));
+    CHECK(second_win::valid_frame_dims(16384, 16384));
+    CHECK(!second_win::valid_frame_dims(0, 240));
+    CHECK(!second_win::valid_frame_dims(400, 0));
+    CHECK(!second_win::valid_frame_dims(-1, 240));
+    CHECK(!second_win::valid_frame_dims(400, -10));
+    CHECK(!second_win::valid_frame_dims(16385, 240));
+
+    CHECK(second_win::can_present_window(false, 800, 480, 800, 480));
+    CHECK(!second_win::can_present_window(true, 800, 480, 800, 480));
+    CHECK(!second_win::can_present_window(false, 0, 480, 800, 480));
+    CHECK(!second_win::can_present_window(false, 800, 0, 800, 480));
+    CHECK(!second_win::can_present_window(false, 800, 480, 0, 480));
+    CHECK(!second_win::can_present_window(false, 800, 480, 800, 0));
+    CHECK(!second_win::can_present_window(false, -1, 480, 800, 480));
+}
+
 int main() {
     test_screen_assignment_and_main_layout();
     test_initial_size_and_aspect_fit();
     test_second_window_touch_mapping();
     test_touch_router_focus_and_dismiss();
     test_ini_second_window_round_trip();
+    test_resize_and_frame_dim_guards();
     std::printf("test_second_window: all checks passed\n");
     return 0;
 }

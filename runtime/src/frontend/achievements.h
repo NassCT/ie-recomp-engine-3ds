@@ -54,6 +54,7 @@ struct PopupEvent {
 bool is_ie3_title_cro(const std::string &module_name);
 bool is_ie3_gameplay_cro(const std::string &module_name);
 bool is_ie3_save_filename(const std::string &filename);
+bool file_has_nonzero_bytes(const std::filesystem::path &path);
 std::string local_timestamp();
 std::string short_date(const std::string &iso_timestamp);
 std::filesystem::path find_definitions_path(const std::filesystem::path &exe_dir,
@@ -139,6 +140,8 @@ private:
 // popup queuing, and optional RL_SESSION event forwarding.
 class AchievementsManager {
 public:
+    static constexpr int kStory3dScenesRequired = 3;
+
     AchievementsManager() = default;
     ~AchievementsManager();
     AchievementsManager(const AchievementsManager &) = delete;
@@ -158,6 +161,11 @@ public:
 
     // Verified IE3 runtime hooks.
     void on_cro_loaded(const std::string &module_name);
+    void on_cro_modules_changed(const std::vector<std::string> &loaded_modules);
+    // Feeds PICA bottom-screen 3D status for a rendered scene; confirms Story mode and unlocks
+    // `kickoff_story` only once genuine bottom-screen 3D gameplay runs under ina_main* (1.7.c-29).
+    bool on_scene_3d_state(bool bottom_has_3d, uint64_t scene_serial);
+    bool story_gameplay_active() const;
     void on_save_written(const std::filesystem::path &path, uint64_t bytes_written);
 
     bool has_definitions() const;
@@ -193,6 +201,10 @@ private:
     std::vector<std::pair<std::string, AchievementStatus>> state_;
     std::filesystem::path state_path_;
     std::deque<std::string> pending_popups_;
+    bool gameplay_cro_loaded_ = false;
+    bool story_active_ = false;
+    uint64_t last_scene_serial_ = 0;
+    int consecutive_3d_scenes_ = 0;
     RlSessionClient rl_;
 };
 

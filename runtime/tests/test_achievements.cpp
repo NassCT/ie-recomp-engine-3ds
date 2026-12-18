@@ -18,7 +18,9 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -247,12 +249,17 @@ void test_ie3_runtime_hooks() {
     CHECK(is_ie3_gameplay_cro("ina_main3spark"));
     CHECK(!is_ie3_gameplay_cro("ina_menu"));
 
+    // Real IE3 cartridge filenames (Team Ogre Attacks!, Bomb Blast, Lightning Bolt) plus legacy aliases.
+    CHECK(is_ie3_save_filename("ina3O_save.dat"));
+    CHECK(is_ie3_save_filename("ina3B_save.dat"));
+    CHECK(is_ie3_save_filename("ina3S_save.dat"));
+    CHECK(is_ie3_save_filename("INA3O_SAVE.DAT"));
     CHECK(is_ie3_save_filename("ina3_save.dat"));
     CHECK(is_ie3_save_filename("ina3ogre_save.dat"));
     CHECK(is_ie3_save_filename("INA3BOMB_SAVE.DAT"));
     CHECK(is_ie3_save_filename("ina3spark_save.dat"));
     CHECK(!is_ie3_save_filename("save.dat"));
-    CHECK(!is_ie3_save_filename("ina3_save.bak"));
+    CHECK(!is_ie3_save_filename("ina3O_save.bak"));
     CHECK(!is_ie3_save_filename("other.bin"));
 
     const fs::path tmp = make_temp_dir("hooks");
@@ -265,20 +272,94 @@ void test_ie3_runtime_hooks() {
     CHECK(mgr.load_definitions(catalogue));
     mgr.load_state(tmp / "state.json");
 
+    // 1.7.c-29: Boot sequence unloads ina_menu and loads ina_main3ogre BEFORE the title screen appears.
+    // Bare ina_main3ogre CRO load unlocks first_launch ONLY — NEVER kickoff_story!
     mgr.on_cro_loaded("STATIC");
     CHECK(mgr.unlocked_count() == 0);
+    CHECK(!mgr.story_gameplay_active());
     mgr.on_cro_loaded("ina_menu");
     CHECK(mgr.is_unlocked("first_launch"));
     CHECK(!mgr.is_unlocked("kickoff_story"));
+    CHECK(!mgr.story_gameplay_active());
+
     mgr.on_cro_loaded("ina_main3ogre");
+    mgr.on_cro_modules_changed({"ina_main3ogre"});
+    CHECK(!mgr.is_unlocked("kickoff_story"));
+    CHECK(!mgr.story_gameplay_active());
+
+    // 2D title/menu scenes (bottom_has_3d == false) and < 3 3D scenes (or duplicate serials) must NOT trigger story.
+    for (uint64_t serial = 1; serial <= 20; ++serial) {
+        CHECK(!mgr.on_scene_3d_state(false, serial));
+    }
+    CHECK(!mgr.is_unlocked("kickoff_story"));
+    CHECK(!mgr.story_gameplay_active());
+
+    CHECK(!mgr.on_scene_3d_state(true, 100));
+    CHECK(!mgr.on_scene_3d_state(true, 100)); // duplicate serial does not advance streak
+    CHECK(!mgr.on_scene_3d_state(true, 101));
+    CHECK(!mgr.is_unlocked("kickoff_story"));
+    // A 2D frame resets the streak before 3 consecutive scenes.
+    CHECK(!mgr.on_scene_3d_state(false, 102));
+    CHECK(!mgr.on_scene_3d_state(true, 103));
+    CHECK(!mgr.on_scene_3d_state(true, 104));
+    CHECK(!mgr.is_unlocked("kickoff_story"));
+    // 3rd distinct consecutive bottom-3D scene confirms active gameplay -> unlocks kickoff_story!
+    CHECK(mgr.on_scene_3d_state(true, 105));
+    CHECK(mgr.story_gameplay_active());
     CHECK(mgr.is_unlocked("kickoff_story"));
 
-    // Empty write or unrelated file does not unlock first_save.
-    mgr.on_save_written(tmp / "ina3ogre_save.dat", 0);
-    mgr.on_save_written(tmp / "settings.ini", 128);
+    // Leaving ina_main* (e.g. back to ina_menu / empty) clears live story_gameplay_active flag.
+    mgr.on_cro_modules_changed({"ina_menu"});
+    CHECK(!mgr.story_gameplay_active());
+
+    // 1.7.c-30: All-zero 65,536-byte pre-allocated save files written during first-boot Chargement...
+    // MUST NOT unlock first_save!
+    const std::string zeros_64k(65536, '\0');
+    for (const char *fname : {"ina3O_save.dat", "ina3B_save.dat", "ina3S_save.dat"}) {
+        const fs::path zp = tmp / fname;
+        write_text(zp, zeros_64k);
+        CHECK(!file_has_nonzero_bytes(zp));
+        mgr.on_save_written(zp, 65536);
+        CHECK(!mgr.is_unlocked("first_save"));
+    }
+
+    // Empty write, missing file, or unrelated non-zero file does not unlock first_save.
+    mgr.on_save_written(tmp / "ina3O_save.dat", 0);
+    mgr.on_save_written(tmp / "missing_ina3O_save.dat", 4096);
+    const fs::path ini_file = tmp / "settings.ini";
+    write_text(ini_file, "[video]\nfullscreen = true\n");
+    mgr.on_save_written(ini_file, 128);
     CHECK(!mgr.is_unlocked("first_save"));
-    mgr.on_save_written(tmp / "ina3ogre_save.dat", 4096);
+
+    // Real non-zero player save file DOES unlock first_save.
+    const fs::path real_save = tmp / "ina3O_save.dat";
+    std::string real_data(65536, '\0');
+    real_data[0] = 'I';
+    real_data[1] = 'E';
+    real_data[2] = '3';
+    real_data[65535] = 0x5A;
+    write_text(real_save, real_data);
+    CHECK(file_has_nonzero_bytes(real_save));
+    mgr.on_save_written(real_save, real_data.size());
     CHECK(mgr.is_unlocked("first_save"));
+
+    // Writing a real non-zero save under ina_main3bomb also confirms active story gameplay
+    // (1.7.c-29 fallback path even without bottom-3D scenes).
+    {
+        AchievementsManager mgr2;
+        CHECK(mgr2.load_definitions(catalogue));
+        mgr2.load_state(tmp / "state2.json");
+        mgr2.on_cro_loaded("ina_main3bomb");
+        CHECK(mgr2.is_unlocked("first_launch"));
+        CHECK(!mgr2.is_unlocked("kickoff_story"));
+        CHECK(!mgr2.story_gameplay_active());
+        const fs::path bomb_save = tmp / "ina3B_save.dat";
+        write_text(bomb_save, real_data);
+        mgr2.on_save_written(bomb_save, real_data.size());
+        CHECK(mgr2.is_unlocked("first_save"));
+        CHECK(mgr2.is_unlocked("kickoff_story"));
+        CHECK(mgr2.story_gameplay_active());
+    }
 
     std::error_code ec;
     fs::remove_all(tmp, ec);
@@ -401,6 +482,71 @@ void test_rl_session_serialization_and_noop() {
 
     std::error_code ec;
     fs::remove_all(sock_dir, ec);
+
+    // M3: Non-blocking POSIX TCP round-trip (tcp:<port>:<key>) + closed-port fast return.
+    {
+        const int tcp_listen = ::socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(tcp_listen >= 0);
+        sockaddr_in sin{};
+        sin.sin_family = AF_INET;
+        sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        sin.sin_port = 0; // ephemeral port
+        CHECK(::bind(tcp_listen, reinterpret_cast<const sockaddr *>(&sin), sizeof sin) == 0);
+        socklen_t slen = sizeof sin;
+        CHECK(::getsockname(tcp_listen, reinterpret_cast<sockaddr *>(&sin), &slen) == 0);
+        const uint16_t port = ntohs(sin.sin_port);
+        CHECK(port > 0);
+        CHECK(::listen(tcp_listen, 1) == 0);
+
+        std::string tcp_received;
+        std::thread tcp_server([&] {
+            const int cfd = ::accept(tcp_listen, nullptr, nullptr);
+            if (cfd < 0) return;
+            const char *quiet_msg = "{\"t\":\"quiet\"}\n";
+            (void)!::send(cfd, quiet_msg, std::strlen(quiet_msg), 0);
+            char buf[1024];
+            for (;;) {
+                const ssize_t n = ::recv(cfd, buf, sizeof buf, 0);
+                if (n <= 0) break;
+                tcp_received.append(buf, static_cast<size_t>(n));
+            }
+            ::close(cfd);
+        });
+
+        RlSessionClient tcp_client;
+        tcp_client.set_info("ie-recomp--ie3ogre", "0.1.0");
+        tcp_client.set_session("tcp:" + std::to_string(port) + ":secretkey123");
+        CHECK(tcp_client.init("3ds"));
+        CHECK(tcp_client.connected());
+        tcp_client.send_event("first_save", false);
+        for (int i = 0; i < 40 && !tcp_client.quiet_toasts(); ++i) {
+            tcp_client.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(tcp_client.quiet_toasts());
+        tcp_client.shutdown(100);
+        tcp_server.join();
+        ::close(tcp_listen);
+
+        CHECK(tcp_received.rfind("secretkey123\n", 0) == 0);
+        CHECK(tcp_received.find("\"t\":\"hello\"") != std::string::npos);
+        CHECK(tcp_received.find("\"t\":\"event\",\"name\":\"first_save\"") != std::string::npos);
+
+        // Now connect to the closed port: non-blocking connect must return false quickly (<< 500 ms)
+        // while keeping the client active for background retries.
+        const auto t0 = std::chrono::steady_clock::now();
+        RlSessionClient dead_client;
+        dead_client.set_info("ie-recomp--ie3ogre", "0.1.0");
+        dead_client.set_session("tcp:" + std::to_string(port) + ":deadkey");
+        CHECK(!dead_client.init("3ds"));
+        CHECK(dead_client.active());
+        CHECK(!dead_client.connected());
+        dead_client.frame();
+        dead_client.shutdown(0);
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(elapsed_ms < 500);
+    }
 #endif
 }
 

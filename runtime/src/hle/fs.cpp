@@ -153,6 +153,7 @@ struct File : Service {
     // RomFS-backed (read-only: the game's, or its update's) or a host file
     bool romfs = false, update = false;
     bool is_save_archive = false;
+    bool has_nonzero_write = false;
     uint64_t bytes_written = 0;
     std::fstream host;
     stdfs::path host_path;
@@ -221,18 +222,31 @@ struct File : Service {
                 req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
                 break;
             }
+            const uint8_t *src_ptr = len ? mem::ptr(src) : nullptr;
+            bool chunk_nonzero = false;
+            if (is_save_archive && src_ptr) {
+                for (uint32_t i = 0; i < len; ++i) {
+                    if (src_ptr[i] != 0) {
+                        chunk_nonzero = true;
+                        break;
+                    }
+                }
+            }
             bool ok = false;
+            bool fire_save_cb = false;
             uint64_t total_written = 0;
             {
                 std::lock_guard lk(host_files_lock);
                 host.clear();
                 host.seekp(std::streamoff(offset));
-                if (len) host.write(reinterpret_cast<const char *>(mem::ptr(src)), len);
+                if (len) host.write(reinterpret_cast<const char *>(src_ptr), len);
                 host.flush();
                 ok = !host.fail();
                 if (ok && len > 0) {
                     bytes_written += len;
+                    if (chunk_nonzero) has_nonzero_write = true;
                     total_written = bytes_written;
+                    fire_save_cb = is_save_archive && has_nonzero_write;
                 }
             }
             if (!ok) {
@@ -243,7 +257,7 @@ struct File : Service {
                 r.push(src);
                 break;
             }
-            if (is_save_archive && total_written > 0) {
+            if (fire_save_cb) {
                 if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
             }
             auto r = req.reply(2, 2);
@@ -270,6 +284,7 @@ struct File : Service {
         }
         case 0x0808: { // Close
             uint64_t total_written = 0;
+            bool fire_save_cb = false;
             {
                 std::lock_guard lk(host_files_lock);
                 open_host_files.erase(this);
@@ -278,8 +293,9 @@ struct File : Service {
                     host.close();
                 }
                 total_written = bytes_written;
+                fire_save_cb = is_save_archive && has_nonzero_write && total_written > 0;
             }
-            if (is_save_archive && total_written > 0) {
+            if (fire_save_cb) {
                 if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
             }
             req.reply(1, 0);
@@ -287,12 +303,14 @@ struct File : Service {
         }
         case 0x0809: { // Flush
             uint64_t total_written = 0;
+            bool fire_save_cb = false;
             {
                 std::lock_guard lk(host_files_lock);
                 flush_locked();
                 total_written = bytes_written;
+                fire_save_cb = is_save_archive && has_nonzero_write && total_written > 0;
             }
-            if (is_save_archive && total_written > 0) {
+            if (fire_save_cb) {
                 if (auto cb = save_write_cb.load(std::memory_order_acquire)) cb(host_path, total_written);
             }
             req.reply(1, 0);

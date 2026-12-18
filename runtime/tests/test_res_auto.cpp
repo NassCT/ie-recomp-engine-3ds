@@ -1,6 +1,7 @@
 // Standalone Release-active unit tests for pica::AutoResolution (3DS-62) and VSync-aware work
 // accounting. Uses unconditional CHECK(...) assertions so tests stay active under -DNDEBUG.
 
+#include "frontend/auto_res_feeder.h"
 #include "video/res_auto.h"
 
 #include <cstdint>
@@ -206,6 +207,129 @@ void test_vsync_aware_work_accounting() {
     CHECK(scaled == 5 * kMs);
 }
 
+void test_high_refresh_auto_resolution_feeder() {
+    // 1) 240 Hz monitor with a 60 fps overloaded guest (4 host ticks per guest frame, 18 ms GPU work
+    //    vs 16.67 ms 60 Hz budget). Without guest-frame gating, 3 empty ticks per guest frame diluted
+    //    average work by 4x (~4.5 ms) and kept AutoResolution stuck at x4 forever.
+    {
+        pica::AutoResolution ar;
+        frontend::AutoResolutionFeeder feeder;
+        uint64_t now = 10 * pica::AutoResolution::kSecond;
+        ar.configure(now, 4);
+        feeder.reset(0, 0);
+        now += pica::AutoResolution::kStartSettleNs + pica::AutoResolution::kSecond;
+
+        constexpr uint64_t kTick240 = 4'166'667ull; // 240 Hz host tick
+        uint64_t serial = 0;
+        int top_frames = 0;
+        int changes = 0;
+        for (int host_tick = 0; host_tick < 4 * 120; ++host_tick) {
+            now += kTick240;
+            const bool guest_done = (host_tick % 4) == 0;
+            if (guest_done) {
+                ++serial;
+                ++top_frames;
+            }
+            pica::FrameTiming ft{};
+            ft.serial = serial;
+            ft.work_ns = 18 * kMs;
+            ft.scaled_ns = 16 * kMs;
+            ft.cmd_ns = 2 * kMs;
+            ft.scale = ar.scale();
+            ft.drew_3d = true;
+            if (feeder.observe(ar, now, ft, top_frames, ar.scale(), /*pre_present_ns=*/200'000ull,
+                               /*sdl_total_present_ns=*/400'000ull, /*present_elapsed_ns=*/kTick240, kPeriod60,
+                               /*hw_vsync=*/false)) {
+                ++changes;
+            }
+        }
+        CHECK(changes == 1);
+        CHECK(ar.scale() == 3);
+    }
+
+    // 2) 144 Hz monitor running a healthy 30 fps 3D game (~5 host ticks per guest frame, 4 ms work
+    //    against 33.33 ms 30 fps budget) promotes cleanly from x2 to x3 after cooldown.
+    {
+        pica::AutoResolution ar;
+        frontend::AutoResolutionFeeder feeder;
+        uint64_t now = 10 * pica::AutoResolution::kSecond;
+        ar.configure(now, 2);
+        feeder.reset(0, 0);
+        now += pica::AutoResolution::kCooldownNs + pica::AutoResolution::kSecond;
+
+        constexpr uint64_t kTick144 = 6'944'444ull; // 144 Hz host tick
+        uint64_t serial = 0;
+        int top_frames = 0;
+        int changes = 0;
+        for (int host_tick = 0; host_tick < 5 * 220; ++host_tick) {
+            now += kTick144;
+            const bool guest_done = (host_tick % 5) == 0;
+            if (guest_done) {
+                ++serial;
+                ++top_frames;
+            }
+            pica::FrameTiming ft{};
+            ft.serial = serial;
+            ft.work_ns = 4 * kMs;
+            ft.scaled_ns = 2 * kMs;
+            ft.cmd_ns = 1 * kMs;
+            ft.scale = ar.scale();
+            ft.drew_3d = true;
+            if (feeder.observe(ar, now, ft, top_frames, ar.scale(), /*pre_present_ns=*/300'000ull,
+                               /*sdl_total_present_ns=*/600'000ull, /*present_elapsed_ns=*/kTick144, kPeriod30,
+                               /*hw_vsync=*/false)) {
+                ++changes;
+            }
+        }
+        CHECK(changes == 1);
+        CHECK(ar.scale() == 3);
+    }
+
+    // 3) Genuine GPU VBlank stall occurring on a skipped host tick is retained in pending_stall_ns
+    //    and applied on the next guest frame so AutoResolution still drops scale when VSync stalls.
+    {
+        pica::AutoResolution ar;
+        frontend::AutoResolutionFeeder feeder;
+        uint64_t now = 10 * pica::AutoResolution::kSecond;
+        ar.configure(now, 4);
+        feeder.reset(0, 0);
+        now += pica::AutoResolution::kStartSettleNs + pica::AutoResolution::kSecond;
+
+        uint64_t serial = 0;
+        int top_frames = 0;
+        int changes = 0;
+        for (int guest = 0; guest < 110; ++guest) {
+            // Skipped host tick sees a 35 ms VSync stall (> 1.25 * 16.67 ms).
+            now += kPeriod60 / 2;
+            pica::FrameTiming idle_ft{};
+            idle_ft.serial = serial;
+            idle_ft.work_ns = 3 * kMs;
+            idle_ft.scaled_ns = 2 * kMs;
+            idle_ft.cmd_ns = 1 * kMs;
+            idle_ft.scale = ar.scale();
+            idle_ft.drew_3d = true;
+            CHECK(!feeder.observe(ar, now, idle_ft, top_frames, ar.scale(), 200'000ull, 35 * kMs, 35 * kMs, kPeriod60,
+                                  /*hw_vsync=*/true));
+            CHECK(feeder.pending_stall_ns == 35 * kMs);
+
+            // Next tick delivers the completed guest frame with small CPU-side work; the carried
+            // stall still drives the step-down.
+            now += kPeriod60 / 2;
+            ++serial;
+            ++top_frames;
+            pica::FrameTiming done_ft = idle_ft;
+            done_ft.serial = serial;
+            if (feeder.observe(ar, now, done_ft, top_frames, ar.scale(), 200'000ull, 16 * kMs, kPeriod60, kPeriod60,
+                               /*hw_vsync=*/true)) {
+                ++changes;
+            }
+            CHECK(feeder.pending_stall_ns == 0);
+        }
+        CHECK(changes >= 1);
+        CHECK(ar.scale() < 4);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -215,6 +339,7 @@ int main() {
     test_anti_oscillation_block_and_retry_margin();
     test_restart_and_shown_scale_mismatch();
     test_vsync_aware_work_accounting();
+    test_high_refresh_auto_resolution_feeder();
     std::printf("test_res_auto: ok\n");
     return 0;
 }
