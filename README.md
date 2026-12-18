@@ -7,6 +7,12 @@
 
 🌐 **English** · [Français](README.fr.md) · [Italiano](docs/lang/README.it.md) · [日本語](docs/lang/README.ja.md) · [Español](docs/lang/README.es.md) · [Deutsch](docs/lang/README.de.md)
 
+<p align="center">
+  <img src="docs/media/compare-ie3-future-3ds.webp" width="240" alt="Future Street on Nintendo 3DS: 2D minimap on the 400×240 top screen, 3D street on the 320×240 bottom screen">
+  <img src="docs/media/compare-ie3-future-recomp.webp" width="513" alt="The same scene in IE Recomp 3DS: crisp 3D ×2 widescreen 16:9 filling the window with the minimap in picture-in-picture">
+  <br><sub><b>Left:</b> Nintendo 3DS (×1, both screens as on the console). <b>Right:</b> the same scene in the port: 3D ×2, crisp pixel textures, widescreen 16:9 with picture-in-picture.</sub>
+</p>
+
 A native PC port of **Inazuma Eleven 3** (Nintendo 3DS, Europe: *Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt*) by **static recompilation**. The game's ARM code — both the main executable and its CRO modules — is translated to C ahead of time and compiled natively for PC. The 3DS system services, GPU (PICA200), and sound processor (DSP) are reimplemented around it. No emulator, no 3DS firmware.
 
 This repository hosts the 3DS engine of the IE Recomp project. **To play, get the [IE Recomp launcher](https://github.com/NassCT/ie-recomp/releases/latest)** ([repository](https://github.com/NassCT/ie-recomp)). The Nintendo DS games (*Inazuma Eleven* and *Inazuma Eleven 2*) have their own engine.
@@ -14,16 +20,20 @@ This repository hosts the 3DS engine of the IE Recomp project. **To play, get th
 > [!IMPORTANT]
 > **The game is not included.** This repository holds no game data and no game code. Bring your own decrypted dump of a cartridge you own: the game is unpacked, recompiled, and compiled locally on your PC. This is a non-profit fan project with no affiliation to LEVEL-5 or Nintendo.
 
+<p align="center">
+  <img src="docs/media/compare-ie3-ch1-3ds.webp" width="185" alt="Chapter 1 (Mark's Street) on Nintendo 3DS at original ×1 resolution">
+  <img src="docs/media/compare-ie3-ch1-recomp.webp" width="575" alt="Chapter 1 (Mark's Street) in IE Recomp 3DS: sharp 3D ×2 widescreen 16:9 alongside the top minimap in Hybrid layout">
+  <br><sub>Chapter 1 (Mark's Street): Nintendo 3DS (×1) and the port in <b>Hybrid</b> layout (3D ×2, crisp pixel textures, 16:9 bottom screen alongside the 5:3 map).</sub>
+</p>
+
 > [!NOTE]
 > **Preview (`0.1.0`, not yet released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt* — both `EN / FR / DE` and `EN / ES / IT` editions) are live-verified with DSP audio through the Level-5 logo, localized title screen, New Game, name entry, save initialization, and the opening scenes of Chapter 1, with zero external `shared_font.bin` required (clean-room SIL OFL 1.1 fallback synthesized in memory).
 >
 > Key features already in place:
-> - **Video & PICA200:** ×3.15–×3.47 bit-exact PICA200 software rasterizer speedup, Vulkan/D3D12 SPIR-V and native **Metal MSL 2.3** GPU shaders with hardened software fallback, Widescreen (`Auto`, `16:10`, `16:9`, `21:9`, `Off`), fixed (`×1`–`×4`) and dynamic `Auto` 3D resolution, built-in **3D performance benchmark** (`--benchmark` or Pause menu), `30`/`60` fps cap, `LCD` filter, movable Picture-in-picture, and **Second Window Mode** (`second_window`).
-> - **Audio & comfort:** adaptive `AudioPacer` with anti-click fade ramps and clean telemetry logs, ×2–×10 **Fast-forward** (`R2` / `Tab` hold, `F2` toggle) with HUD badge, and non-blocking async **`F12` PNG screenshots**.
-> - **Pause menu & controls:** IE Recomp pause menu in **6 languages** (EN / FR / IT / JA / ES / DE) with per-option help lines, an **interactive 3DS controls diagram**, and keyboard/controller multi-bindings (triggers and sticks).
-> - **Achievements & ecosystem:** local **Achievements** tab and unlock banners backed by atomic JSON persistence with optional RecompLauncher `RL_SESSION` integration, always-on Discord Rich Presence over local IPC, launcher CLI/INI integration across all 6 editions (`ie3*.ini`), and kit packaging (`tools/kit.py`).
->
-> Gameplay screenshots will be added with the first published release.
+> - **Video & PICA200:** bottom-screen **Widescreen** (`Auto`, `16:10`, `16:9`, `21:9`, `Off`) keeping 2D menus centered in 4:3 with exact touch mapping, crisp pixel textures by default (`smooth_textures = false`), Early-Z opaque Vulkan/Metal MSL 2.3 GPU shaders with persistent buffers, fast block ETC1 and ×3.15–×3.47 bit-exact software fallback, `×1`–`×4` or dynamic `Auto` **3D resolution**, built-in **3D benchmark** (`--benchmark`), `30`/`60` fps cap, `LCD` filter, movable Picture-in-picture, and **Second Window Mode**.
+> - **Audio, runtime & comfort:** bounded PCM16 streaming decode with 4-tap Catmull-Rom DSP resampling, adaptive `AudioPacer` anti-click ramps, lock-free CRO indirect-call cache and unlocked GSP/Y2R transfers, ×2–×10 **Fast-forward** (`R2` / `Tab` hold, `F2` toggle), and async **`F12` PNG screenshots**.
+> - **Pause menu & controls:** DS-parity two-column gamepad **Pause menu** in **6 languages** (EN / FR / IT / JA / ES / DE) with `LB`/`RB` page switching, confirmation dialogs, per-option help lines, an **interactive 3DS controls diagram**, and keyboard/controller multi-bindings.
+> - **Achievements & ecosystem:** local **Achievements** tab and unlock banners (atomic JSON + optional RecompLauncher `RL_SESSION`), always-on Discord Rich Presence over local IPC, launcher CLI/INI integration across all 6 editions (`ie3*.ini`), and kit packaging (`tools/kit.py`).
 
 ## Accepted dumps (6 verified European cartridges)
 
@@ -111,6 +121,6 @@ Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DE
 
 ## Legal notice
 
-The engine's code is under the [MIT License](LICENSE). Clockwork's copyright line is kept, and ported or bundled third-party components keep their respective notices ([`THIRD_PARTY.md`](THIRD_PARTY.md)).
+The engine's code is under the [MIT License](LICENSE). Clockwork's copyright line is kept, and ported or bundled third-party components keep their respective notices ([`THIRD_PARTY.md`](THIRD_PARTY.md)). The screenshots in `docs/media/` show LEVEL-5's game.
 
 *Inazuma Eleven* and its characters belong to LEVEL-5 Inc. You need a legitimate copy of the game to play. Recompiled game artifacts (generated C, game modules, and game executables) contain the game's code: they are strictly for personal use and must not be distributed.

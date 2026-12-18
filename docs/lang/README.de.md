@@ -7,6 +7,12 @@
 
 🌐 [English](../../README.md) · [Français](../../README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · [Español](README.es.md) · **Deutsch**
 
+<p align="center">
+  <img src="../media/compare-ie3-future-3ds.webp" width="240" alt="Zukunftsstraße auf dem Nintendo 3DS: 2D-Karte auf dem oberen 400×240-Bildschirm, 3D-Straße auf dem unteren 320×240-Bildschirm">
+  <img src="../media/compare-ie3-future-recomp.webp" width="513" alt="Dieselbe Szene in IE Recomp 3DS: scharfes 3D ×2 in 16:9-Breitbild mit Karte als Bild-in-Bild">
+  <br><sub><b>Links:</b> Nintendo 3DS (×1, beide Bildschirme wie auf der Konsole). <b>Rechts:</b> dieselbe Szene im Port: 3D ×2, scharfe Pixel-Texturen, Breitbild 16:9 mit Bild-in-Bild.</sub>
+</p>
+
 Ein nativer PC-Port von **Inazuma Eleven 3** (Nintendo 3DS, Europa: *Team Oger greift an!*, *Explosion* und *Kettenblitz*) durch **statische Rekompilierung**. Der ARM-Code des Spiels — Hauptprogramm und CRO-Module — wird vorab in C übersetzt und nativ für den PC kompiliert. Die 3DS-Systemdienste, die GPU (PICA200) und der Tonprozessor (DSP) werden darum herum neu implementiert. Kein Emulator, keine 3DS-Firmware.
 
 Dieses Repository enthält die 3DS-Engine des IE-Recomp-Projekts. **Zum Spielen lade den [IE Recomp Launcher](https://github.com/NassCT/ie-recomp/releases/latest) herunter** ([Repository](https://github.com/NassCT/ie-recomp)). Die Nintendo-DS-Spiele (*Inazuma Eleven* und *Inazuma Eleven 2*) verwenden eine eigene Engine.
@@ -14,16 +20,20 @@ Dieses Repository enthält die 3DS-Engine des IE-Recomp-Projekts. **Zum Spielen 
 > [!IMPORTANT]
 > **Das Spiel ist nicht enthalten.** Dieses Repository enthält weder Spieldaten noch Spielcode. Verwende einen entschlüsselten Dump deines eigenen Spielmoduls: Das Spiel wird lokal auf deinem PC entpackt, rekompiliert und kompiliert. Nicht-kommerzielles Fanprojekt ohne Verbindung zu LEVEL-5 oder Nintendo.
 
+<p align="center">
+  <img src="../media/compare-ie3-ch1-3ds.webp" width="185" alt="Kapitel 1 (Marks Straße) auf dem Nintendo 3DS in Originalauflösung ×1">
+  <img src="../media/compare-ie3-ch1-recomp.webp" width="575" alt="Kapitel 1 (Marks Straße) in IE Recomp 3DS: scharfes 3D ×2 in 16:9 neben der Karte in der Hybrid-Anordnung">
+  <br><sub>Kapitel 1 (Marks Straße): Nintendo 3DS (×1) und der Port in der <b>Hybrid</b>-Anordnung (3D ×2, scharfe Pixel-Texturen, 16:9-Unterbildschirm neben der 5:3-Karte).</sub>
+</p>
+
 > [!NOTE]
 > **Vorschau (`0.1.0`, noch nicht veröffentlicht).** Alle **6 europäischen Spielmodule** (*Team Oger greift an!*, *Explosion* und *Kettenblitz* — Ausgaben `EN / FR / DE` und `EN / ES / IT`) wurden live mit DSP-Ton vom Level-5-Logo über den lokalisierten Titelbildschirm, Neues Spiel, Namenseingabe und Spielstand-Anlage bis zu den ersten Szenen von Kapitel 1 getestet — ganz ohne externe `shared_font.bin` (im Speicher erzeugte SIL-OFL-1.1-Systemschrift).
 >
 > Bereits vorhandene Funktionen:
-> - **Video und PICA200:** bitidentisch um ×3,15–×3,47 beschleunigter PICA200-Software-Rasterisierer, Vulkan/D3D12-SPIR-V- und native **Metal-MSL-2.3**-Shader mit abgesichertem Software-Fallback, **Breitbild** (`Auto`, `16:10`, `16:9`, `21:9`, `Aus`), feste (`×1`–`×4`) und dynamische `Auto`-**3D-Auflösung**, integrierter 3D-Leistungsbenchmark (`--benchmark` oder Pausenmenü), `30`/`60`-fps-Grenze, `LCD`-Bildschirmfilter, per Maus verschiebbares **Bild-in-Bild** und **Zweitfenster-Modus** (`second_window`).
-> - **Ton und Komfort:** adaptiver `AudioPacer` mit Knack-Schutz-Fades und sauberen Protokollen, **Vorspulen** ×2–×10 (`R2` / `Tab` gedrückt halten, `F2` umschalten) mit Einblendung sowie asynchrone **`F12`-PNG-Screenshots**.
-> - **Pausenmenü und Steuerung:** IE-Recomp-Pausenmenü in **6 Sprachen** (EN / FR / IT / JA / ES / DE) mit Hilfetexten pro Option, **interaktivem Nintendo-3DS-Schaubild** und Mehrfachbelegungen für Tastatur und Controller.
-> - **Erfolge und Ökosystem:** Reiter **Erfolge** und Einblendungen mit atomarer JSON-Speicherung sowie optionaler RecompLauncher-`RL_SESSION`-Anbindung, immer aktive Discord Rich Presence über lokales IPC, Launcher-CLI/INI-Integration für alle 6 Ausgaben (`ie3*.ini`) und Kit-Erstellung (`tools/kit.py`).
->
-> Screenshots folgen mit der ersten veröffentlichten Version.
+> - **Video und PICA200:** **Breitbild** auf dem unteren Bildschirm (`Auto`, `16:10`, `16:9`, `21:9`, `Aus`) mit zentrierten 4:3-2D-Menüs und exakter Touch-Zuordnung, scharfe Pixel-Texturen als Standard (`smooth_textures = false`), opake Early-Z-Vulkan- und native **Metal-MSL-2.3**-Shader mit persistenten Puffern, schneller Block-ETC1-Dekodierung und bitidentischem ×3,15–×3,47-Software-Fallback, feste (`×1`–`×4`) oder dynamische `Auto`-**3D-Auflösung**, integrierter 3D-Benchmark (`--benchmark`), `30`/`60`-fps-Grenze, `LCD`-Bildschirmfilter, verschiebbares **Bild-in-Bild** und **Zweitfenster-Modus**.
+> - **Ton, Runtime und Komfort:** begrenztes PCM16-Streaming mit 4-Tap-Catmull-Rom-DSP-Resampling, adaptiver `AudioPacer` mit Knack-Schutz-Fades, CRO-Aufrufcache und entsperrte GSP/Y2R-Transfers, **Vorspulen** ×2–×10 (`R2` / `Tab` gedrückt halten, `F2` umschalten) sowie asynchrone **`F12`-PNG-Screenshots**.
+> - **Pausenmenü und Steuerung:** zweispaltiges **Pausenmenü** mit vollständiger Controller-Navigation wie auf dem DS (`LB`/`RB`, Bestätigungsdialog) in **6 Sprachen** (EN / FR / IT / JA / ES / DE) mit Hilfetexten pro Option, **interaktivem Nintendo-3DS-Schaubild** und Mehrfachbelegungen für Tastatur und Controller.
+> - **Erfolge und Ökosystem:** Reiter **Erfolge** und Einblendungen (atomare JSON-Speicherung + optionale RecompLauncher-`RL_SESSION`-Anbindung), immer aktive Discord Rich Presence über lokales IPC, Launcher-CLI/INI-Integration für alle 6 Ausgaben (`ie3*.ini`) und Kit-Erstellung (`tools/kit.py`).
 
 ## Unterstützte Dumps (6 geprüfte europäische Module)
 

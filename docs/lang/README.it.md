@@ -7,6 +7,12 @@
 
 🌐 [English](../../README.md) · [Français](../../README.fr.md) · **Italiano** · [日本語](README.ja.md) · [Español](README.es.md) · [Deutsch](README.de.md)
 
+<p align="center">
+  <img src="../media/compare-ie3-future-3ds.webp" width="240" alt="Strada del futuro su Nintendo 3DS: mappa 2D sullo schermo superiore 400×240, scena 3D sullo schermo inferiore 320×240">
+  <img src="../media/compare-ie3-future-recomp.webp" width="513" alt="La stessa scena in IE Recomp 3DS: 3D ×2 nitido in schermo panoramico 16:9 con la mappa nello schermo piccolo">
+  <br><sub><b>A sinistra:</b> Nintendo 3DS (×1, entrambi gli schermi come su console). <b>A destra:</b> la stessa scena nel port: 3D ×2, texture pixel nitide, schermo panoramico 16:9 con schermo piccolo.</sub>
+</p>
+
 Un port nativo per PC di **Inazuma Eleven 3** (Nintendo 3DS, Europa: *Ogre all'attacco!*, *Fuoco Esplosivo* e *Lampo Folgorante*) tramite **ricompilazione statica**. Il codice ARM del gioco — eseguibile principale e moduli CRO — viene tradotto in C in anticipo e compilato nativamente per PC. I servizi di sistema del 3DS, la GPU (PICA200) e il processore audio (DSP) sono reimplementati attorno ad esso. Nessun emulatore, nessun firmware 3DS.
 
 Questo repository ospita il motore 3DS del progetto IE Recomp. **Per giocare, scarica il [launcher IE Recomp](https://github.com/NassCT/ie-recomp/releases/latest)** ([repository](https://github.com/NassCT/ie-recomp)). I giochi Nintendo DS (*Inazuma Eleven* e *Inazuma Eleven 2*) hanno un motore dedicato.
@@ -14,16 +20,20 @@ Questo repository ospita il motore 3DS del progetto IE Recomp. **Per giocare, sc
 > [!IMPORTANT]
 > **Il gioco non è incluso.** Questo repository non contiene dati né codice del gioco. Usa il dump decifrato di una cartuccia che possiedi: il gioco viene estratto, ricompilato e compilato localmente sul tuo PC. Progetto amatoriale senza scopo di lucro, senza alcuna affiliazione con LEVEL-5 o Nintendo.
 
+<p align="center">
+  <img src="../media/compare-ie3-ch1-3ds.webp" width="185" alt="Capitolo 1 (via di Mark) su Nintendo 3DS alla risoluzione originale ×1">
+  <img src="../media/compare-ie3-ch1-recomp.webp" width="575" alt="Capitolo 1 (via di Mark) in IE Recomp 3DS: 3D ×2 nitido in 16:9 accanto alla mappa in disposizione Ibrido">
+  <br><sub>Capitolo 1 (via di Mark): Nintendo 3DS (×1) e port in disposizione <b>Ibrido</b> (3D ×2, texture pixel nitide, schermo inferiore 16:9 accanto alla mappa 5:3).</sub>
+</p>
+
 > [!NOTE]
 > **Anteprima (`0.1.0`, non ancora pubblicata).** Tutte le **6 cartucce europee** (*Ogre all'attacco!*, *Fuoco Esplosivo* e *Lampo Folgorante* — edizioni `EN / FR / DE` e `EN / ES / IT`) sono verificate dal vivo con audio DSP dal logo Level-5 fino alla schermata del titolo localizzata, Nuova partita, inserimento del nome, inizializzazione del salvataggio e prime scene del Capitolo 1, senza alcun file `shared_font.bin` esterno (font di sistema SIL OFL 1.1 sintetizzato in memoria).
 >
 > Funzionalità già integrate:
-> - **Video e PICA200:** rasterizzatore software PICA200 velocizzato ×3,15–×3,47 identico al bit, shader GPU SPIR-V Vulkan/D3D12 e **Metal MSL 2.3** nativi con ripiego software sicuro, **Schermo panoramico** (`Auto`, `16:10`, `16:9`, `21:9`, `Disattivo`), **Risoluzione 3D** fissa (`×1`–`×4`) o `Auto` per il 3D, benchmark 3D integrato (`--benchmark` o menu pausa), limite `30`/`60` fps, filtro schermo `LCD`, schermo piccolo trascinabile con il mouse e **modalità seconda finestra** (`second_window`).
-> - **Audio e comfort:** `AudioPacer` adattivo con dissolvenze anti-click e log puliti, **Avanzamento rapido** ×2–×10 (`R2` / `Tab` tenuto premuto, `F2` attiva/disattiva) con indicatore a schermo e screenshot PNG asincroni (`F12`).
-> - **Menu pausa e comandi:** menu pausa IE Recomp in **6 lingue** (EN / FR / IT / JA / ES / DE) con descrizioni per opzione, **schema interattivo del Nintendo 3DS** e assegnazioni multiple per tastiera e controller.
-> - **Obiettivi ed ecosistema:** scheda **Obiettivi** con notifiche a comparsa, salvataggio JSON atomico e ponte opzionale `RL_SESSION` per RecompLauncher, presenza Discord sempre attiva via IPC locale, integrazione CLI/INI per tutte le 6 edizioni (`ie3*.ini`) e creazione del kit (`tools/kit.py`).
->
-> Gli screenshot arriveranno con la prima versione pubblicata.
+> - **Video e PICA200:** **Schermo panoramico** sullo schermo inferiore (`Auto`, `16:10`, `16:9`, `21:9`, `Disattivo`) con menu 2D centrati in 4:3 e tocco preciso, texture pixel nitide predefinite (`smooth_textures = false`), shader GPU opachi Early-Z Vulkan e **Metal MSL 2.3** con buffer persistenti, decodifica ETC1 rapida e ripiego software PICA200 ×3,15–×3,47 identico al bit, **Risoluzione 3D** fissa (`×1`–`×4`) o `Auto` per il 3D, benchmark 3D integrato (`--benchmark`), limite `30`/`60` fps, filtro schermo `LCD`, schermo piccolo trascinabile e **modalità seconda finestra**.
+> - **Audio, runtime e comfort:** decodifica PCM16 limitata con ricampionamento DSP Catmull-Rom a 4 punti, `AudioPacer` adattivo anti-click, cache chiamate CRO e trasferimenti GSP/Y2R senza blocco, **Avanzamento rapido** ×2–×10 (`R2` / `Tab` tenuto premuto, `F2` attiva/disattiva) e screenshot PNG asincroni (`F12`).
+> - **Menu pausa e comandi:** **Menu pausa** a due colonne navigabile interamente con il controller (parità DS: `LB`/`RB`, finestra di conferma) in **6 lingue** (EN / FR / IT / JA / ES / DE) con descrizioni per opzione, **schema interattivo del Nintendo 3DS** e assegnazioni multiple per tastiera e controller.
+> - **Obiettivi ed ecosistema:** scheda **Obiettivi** con notifiche a comparsa (JSON atomico + ponte opzionale `RL_SESSION` per RecompLauncher), presenza Discord sempre attiva via IPC locale, integrazione CLI/INI per tutte le 6 edizioni (`ie3*.ini`) e creazione del kit (`tools/kit.py`).
 
 ## Dump accettati (6 cartucce europee verificate)
 
