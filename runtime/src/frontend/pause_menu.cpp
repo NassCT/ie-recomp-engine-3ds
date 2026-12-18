@@ -898,7 +898,7 @@ void draw_display_page() {
                                  : ui::L("Draws in-between frames on the GPU renderer so 30 fps 3D scenes move at 60 fps."),
                           cap_30);
     changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%",
-                          ui::L("Size of 2D dialogue boxes and overlays on the top screen in widescreen."));
+                          ui::L("Size of 2D dialogue boxes and overlays in widescreen."));
     changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
                           ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
 

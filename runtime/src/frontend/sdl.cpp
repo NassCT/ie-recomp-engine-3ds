@@ -1546,10 +1546,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (!renderer) create_2d_renderer();
     };
-    create_renderer();
     fatal_window = window;
     fatal_hook = show_fatal;
-    SDL_SetRenderVSync(renderer, 1);
 
     // the launcher, unless turned off (Shift at startup or --launcher brings it back)
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
@@ -1557,11 +1555,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool no_launcher = play || std::getenv("YW2_NO_LAUNCHER") != nullptr; // --play, unattended test runs
     bool launcher = !no_launcher && (s.show_launcher || force_launcher || shift || !have_dump);
     for (;;) { // until a dump this executable plays is chosen
-        if (launcher && !run_launcher(window, renderer, gpu_description)) {
-            hle::fs::flush_all();
-            flush_audio();
-            std::fflush(nullptr);
-            std::_Exit(0);
+        if (launcher) {
+            if (!renderer) {
+                create_renderer();
+                SDL_SetRenderVSync(renderer, 1);
+            }
+            if (!run_launcher(window, renderer, gpu_description)) {
+                hle::fs::flush_all();
+                flush_audio();
+                std::fflush(nullptr);
+                std::_Exit(0);
+            }
         }
         std::string problem;
         if (hand_off_or_explain(s.game_path, &problem)) break;
@@ -1598,8 +1602,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     ui::set_language_code(s.ui_language);
     init_achievements_runtime(program_id, known);
 
-    if (s.gpu_renderer != created_gpu || s.video_api != created_api ||
-        s.prefer_integrated_gpu != created_prefer_igpu) { // changed in launcher or IE config
+    if (!renderer) {
+        create_renderer();
+    } else if (s.gpu_renderer != created_gpu || s.video_api != created_api ||
+               s.prefer_integrated_gpu != created_prefer_igpu) { // changed in launcher or IE config
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         if (device) SDL_DestroyGPUDevice(device), device = nullptr;
