@@ -98,18 +98,61 @@ struct Gsp : Service {
         }
     }
 
+    static constexpr uint8_t IRQ_QUEUE_CAPACITY = 0x34;
+    static constexpr uint8_t IRQ_VBLANK_LIMIT = 0x30; // reserve 4 slots for GX completion IRQs
+    static bool is_vblank_irq(Interrupt irq) { return irq == PDC0 || irq == PDC1; }
+
     // queues an interrupt for every registered thread and signals its event
     void raise(Interrupt irq) {
         if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
+        const bool vblank = is_vblank_irq(irq);
         uint32_t n = std::min<uint32_t>(threads, 4);
         for (uint32_t t = 0; t < n; t++) {
             uint8_t *q = shm(t * 0x40);
             uint8_t index = q[0], count = q[1];
-            if (count >= 0x34) {
+            const uint8_t head = uint8_t(index % IRQ_QUEUE_CAPACITY);
+            const uint8_t queued = std::min<uint8_t>(count, IRQ_QUEUE_CAPACITY);
+            if (vblank) {
+                // Coalesce duplicate pending VBlanks so heavy GX commands or fast-forward never
+                // flood the 52-entry ring buffer and starve P3D/PPF/DMA completion IRQs.
+                bool already_pending = false;
+                for (uint8_t i = 0; i < queued; i++) {
+                    if (q[0xC + (head + i) % IRQ_QUEUE_CAPACITY] == irq) {
+                        already_pending = true;
+                        break;
+                    }
+                }
+                if (already_pending || queued >= IRQ_VBLANK_LIMIT) {
+                    if (events[t]) events[t]->signal();
+                    continue;
+                }
+            }
+            if (count >= IRQ_QUEUE_CAPACITY) {
+                // Guarantee GX completion IRQ delivery by evicting the newest pending VBlank
+                // (preserving FIFO order of all completion IRQs) instead of dropping completions.
+                int evict_pos = -1;
+                if (!vblank) {
+                    for (int i = int(IRQ_QUEUE_CAPACITY) - 1; i >= 0; --i) {
+                        const uint8_t entry = q[0xC + (head + uint8_t(i)) % IRQ_QUEUE_CAPACITY];
+                        if (entry == PDC0 || entry == PDC1) {
+                            evict_pos = i;
+                            break;
+                        }
+                    }
+                }
+                if (evict_pos >= 0) {
+                    for (int i = evict_pos; i + 1 < int(IRQ_QUEUE_CAPACITY); ++i) {
+                        q[0xC + (head + uint8_t(i)) % IRQ_QUEUE_CAPACITY] =
+                            q[0xC + (head + uint8_t(i + 1)) % IRQ_QUEUE_CAPACITY];
+                    }
+                    q[0xC + (head + IRQ_QUEUE_CAPACITY - 1) % IRQ_QUEUE_CAPACITY] = irq;
+                    if (events[t]) events[t]->signal();
+                    continue;
+                }
                 q[2] = 1; // missed
                 continue;
             }
-            q[0xC + (index + count) % 0x34] = irq;
+            q[0xC + (head + count) % IRQ_QUEUE_CAPACITY] = irq;
             q[1] = uint8_t(count + 1);
             if (events[t]) events[t]->signal();
         }
