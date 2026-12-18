@@ -471,6 +471,82 @@ void test_pica_frag_safe_normalize() {
 #endif
 }
 
+void test_mid_batch_scale_margin_and_lru_eviction() {
+    using namespace pica;
+    mem::init();
+    mem::commit(mem::VRAM_BASE, mem::VRAM_SIZE);
+    std::memset(mem::ptr(mem::VRAM_BASE), 0, mem::VRAM_SIZE);
+    reset_scene_widescreen_state();
+
+    constexpr uint32_t DEPTH_PADDR = 0x18000000u;
+    constexpr uint32_t TARGET_BASE = 0x180C0000u;
+    constexpr uint32_t TARGET_STRIDE = 0x060000u; // 384 KiB apart (240*320*4 = 307200 bytes)
+    constexpr uint32_t LCD_BOT = mem::VRAM_BASE + 0x480000u;
+    register_lcd_buffers(1, LCD_BOT, 0u);
+
+    auto queue_draw = [&](uint32_t color_paddr, bool full_screen, float r, float g, float b) {
+        setup_basic_pica_state(color_paddr, 240, 320, 0, 0, 240.0f, 320.0f, 0, 319);
+        // Enable depth buffer so both Draw::st.color and Draw::st.depth point into Shadow vectors.
+        regs[DEPTH_ADDR] = DEPTH_PADDR >> 3;
+        regs[DEPTH_FORMAT] = 3; // D24S8 (4 bpp)
+        regs[DEPTH_STENCIL_READ_ALLOW] = 1;
+        regs[DEPTH_STENCIL_WRITE_ALLOW] = 1;
+        regs[DEPTH_COLOR_MASK] = 0x1F10u; // depth write + always pass + RGBA write
+        begin_draw();
+        const float ext = full_screen ? 1.0f : 0.25f;
+        const Vertex a = make_vtx(-ext, -ext, -0.5f, 1.0f, r, g, b);
+        const Vertex bv = make_vtx(ext, -ext, -0.5f, 1.0f, r, g, b);
+        const Vertex c = make_vtx(ext, ext, -0.5f, 1.0f, r, g, b);
+        const Vertex d = make_vtx(-ext, ext, -0.5f, 1.0f, r, g, b);
+        draw_triangle(a, bv, c);
+        draw_triangle(a, c, d);
+        end_draw();
+    };
+
+    // Prime bottom 3D widescreen latch so margin changes actually resize shadow targets.
+    set_widescreen_margin(54);
+    set_resolution_scale(2);
+    note_scene_draw(ScreenKind::Bottom, true);
+    scene_frame_done(ScreenKind::Bottom, false);
+    commit_widescreen_frame(ScreenKind::Bottom, false);
+    CHECK(screen_widescreen_3d(ScreenKind::Bottom));
+
+    // 1. Live scale & widescreen margin changes MID-BATCH (no explicit flush_draws() between draws).
+    //    Before 1.7.c-34 fix, Shadow::color/depth were reallocated or cleared while batch held raw pointers.
+    queue_draw(TARGET_BASE, true, 1.0f, 0.0f, 0.0f);  // scale 2, margin 54 (multi-threaded batch)
+    set_resolution_scale(4);
+    queue_draw(TARGET_BASE, true, 0.0f, 1.0f, 0.0f);  // scale 4, margin 54 -> realloc
+    set_widescreen_margin(120);
+    queue_draw(TARGET_BASE, false, 0.0f, 0.0f, 1.0f); // scale 4, margin 120 -> realloc
+    set_resolution_scale(1);
+    set_widescreen_margin(0);
+    queue_draw(TARGET_BASE, true, 1.0f, 1.0f, 0.0f);  // scale 1, margin 0 -> clear & sync_to_guest
+    set_resolution_scale(2);
+    set_widescreen_margin(54);
+    queue_draw(TARGET_BASE, true, 0.25f, 0.5f, 0.75f); // re-enable shadow mid-batch
+    flush_draws();
+
+    // 2. Shadow LRU eviction MID-BATCH: cycle 6 distinct render targets (> kMaxShadows = 4) without flushing.
+    for (int round = 0; round < 2; round++) {
+        for (uint32_t i = 0; i < 6; i++) {
+            queue_draw(TARGET_BASE + i * TARGET_STRIDE, (i & 1u) == 0, 0.2f * float(i % 5), 0.8f, 0.4f);
+        }
+    }
+    flush_draws();
+
+    // Verify last target still transfers cleanly to wide LCD after eviction stress.
+    const uint32_t last_paddr = TARGET_BASE + 5u * TARGET_STRIDE;
+    const uint32_t last_vaddr = mem::VRAM_BASE + (last_paddr - 0x18000000u);
+    display_transfer(last_vaddr, LCD_BOT, (320u << 16) | 240u, (320u << 16) | 240u, 0x00001004u);
+    uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
+    const uint8_t *wide = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    CHECK(wide != nullptr && cols == 856u && col_h == 480u);
+
+    set_widescreen_margin(0);
+    set_resolution_scale(1);
+    reset_scene_widescreen_state();
+}
+
 } // namespace
 
 int main() {
@@ -479,6 +555,7 @@ int main() {
     test_smooth_textures_nearest_vs_linear();
     test_hud_and_camera_zoom_120_range();
     test_pica_frag_safe_normalize();
+    test_mid_batch_scale_margin_and_lru_eviction();
     std::printf("test_pica_padded_targets: all checks passed\n");
     return 0;
 }

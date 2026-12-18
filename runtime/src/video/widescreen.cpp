@@ -136,23 +136,50 @@ float camera_zoom() { return float(zoom_percent.load(std::memory_order_relaxed))
 
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out) {
-    wide_margin = requested_margin, scale = requested_scale;
+    const int req_margin = requested_margin.load(std::memory_order_relaxed);
+    const int req_scale = requested_scale.load(std::memory_order_relaxed);
+    wide_margin = req_margin, scale = req_scale;
     if (!color_addr) return false;
 
     const TargetGeometry tg = current_target_geometry();
     if (tg.screen != ScreenKind::Top && tg.screen != ScreenKind::Bottom) return false;
-    const int target_margin = active_widescreen_margin(tg.screen);
+    const int target_margin = screen_widescreen_margin(tg.screen, req_margin, screen_widescreen_3d(tg.screen));
     if (!target_margin && scale == 1) {
         for (Shadow &sh : shadows) {
-            if (sh.color_addr == color_addr && sh.width == width && sh.height == height) sh.color.clear();
+            if (sh.color_addr == color_addr && sh.width == width && sh.height == height) {
+                if (!sh.color.empty() || !sh.depth.empty()) {
+                    // Queued software draws in raster.cpp hold raw pointers into sh.color/sh.depth.
+                    flush_draws();
+                    sync_to_guest(sh);
+                    sh.color.clear();
+                    sh.depth.clear();
+                }
+            }
         }
         return false;
     }
 
+    Shadow *existing = nullptr;
+    for (Shadow &sh : shadows) {
+        if (sh.color_addr == color_addr && sh.width == width && sh.height == height) {
+            existing = &sh;
+            break;
+        }
+    }
+    const bool will_mutate_storage =
+        !existing || existing->color.empty() || existing->depth.empty() || existing->vis_height != tg.visible_h ||
+        existing->pad_y != tg.pad_y || existing->color_format != color_format ||
+        existing->depth_format != depth_format || existing->margin != target_margin || existing->scale != scale;
+    if (will_mutate_storage) {
+        // Flush any queued software draws before LRU eviction or vector reallocation frees backing memory.
+        flush_draws();
+    }
+
     Shadow &sh = acquire_shadow(color_addr, width, height);
-    if (sh.color.empty() || sh.color_addr != color_addr || sh.width != width || sh.height != height ||
-        sh.vis_height != tg.visible_h || sh.pad_y != tg.pad_y || sh.color_format != color_format ||
-        sh.depth_format != depth_format || sh.margin != target_margin || sh.scale != scale) {
+    if (sh.color.empty() || sh.depth.empty() || sh.color_addr != color_addr || sh.width != width ||
+        sh.height != height || sh.vis_height != tg.visible_h || sh.pad_y != tg.pad_y ||
+        sh.color_format != color_format || sh.depth_format != depth_format || sh.margin != target_margin ||
+        sh.scale != scale) {
         sh.color_addr = color_addr, sh.width = width, sh.height = height;
         sh.vis_height = tg.visible_h, sh.pad_y = tg.pad_y;
         sh.margin = target_margin, sh.scale = scale;
