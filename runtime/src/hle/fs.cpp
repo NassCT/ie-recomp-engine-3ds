@@ -193,8 +193,47 @@ struct File : Service {
             uint64_t got = 0;
             if (len) {
                 if (romfs) {
-                    got = update ? dump().read_update_romfs(offset, mem::ptr(dest), len)
-                                 : dump().read_romfs(offset, mem::ptr(dest), len);
+                    const bool is_update = update;
+                    if (req.lock && req.lock->owns_lock()) {
+                        // Perform read-only RomFS host I/O into a local buffer outside k().lock so
+                        // periodic timers (DSP audio frames, VBlank) and higher-priority guest
+                        // threads (sound mixer) keep running during large asset/CRO loads.
+                        constexpr uint32_t kStackBufBytes = 4096;
+                        constexpr uint32_t kHeavyReadBytes = 0x4000;
+                        uint8_t stack_buf[kStackBufBytes];
+                        std::vector<uint8_t> heap_buf;
+                        uint8_t *tmp = stack_buf;
+                        if (len > kStackBufBytes) {
+                            heap_buf.resize(len);
+                            tmp = heap_buf.data();
+                        }
+                        kernel::Thread *self = nullptr;
+                        if (len >= kHeavyReadBytes && req.lock->mutex() == &kernel::k().lock && !kernel::fixed_clock()) {
+                            self = kernel::current_thread();
+                            if (self) kernel::release_cpu();
+                        }
+                        req.lock->unlock();
+                        {
+                            struct ReacquireGuard {
+                                std::unique_lock<std::mutex> *lk;
+                                kernel::Thread *self;
+                                ~ReacquireGuard() {
+                                    lk->lock();
+                                    if (self) kernel::reacquire_cpu(*lk, self);
+                                }
+                            } guard{req.lock, self};
+                            got = is_update ? dump().read_update_romfs(offset, tmp, len)
+                                            : dump().read_romfs(offset, tmp, len);
+                        }
+                        if (got && !mem::range_committed(dest, uint32_t(got))) {
+                            req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                            break;
+                        }
+                        if (got) std::memcpy(mem::ptr(dest), tmp, size_t(got));
+                    } else {
+                        got = is_update ? dump().read_update_romfs(offset, mem::ptr(dest), len)
+                                        : dump().read_romfs(offset, mem::ptr(dest), len);
+                    }
                 } else {
                     std::lock_guard lk(host_files_lock);
                     host.clear();

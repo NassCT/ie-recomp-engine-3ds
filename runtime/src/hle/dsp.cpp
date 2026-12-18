@@ -56,9 +56,10 @@ struct Dsp : Service {
     // of the ring (1920 samples of music skipped). So a frame waits for the game's answer to the
     // previous one. The periodic clock polls at FRAME_NS / 2 (~409 Hz, 4x fewer kernel-lock
     // wakeups than FRAME_NS / 8), and DSP sync/pipe IPCs wake a waiting frame immediately when
-    // the game has answered. After MAX_WAIT without an answer (loading, or not using the DSP yet)
-    // the clock plays free-running frames until the game answers again.
-    static constexpr uint64_t MAX_OWED = 8 * FRAME_NS, MAX_WAIT = 20 * FRAME_NS;
+    // the game has answered. After MAX_WAIT (~29.3 ms, well below the 50-67 ms audio queue target
+    // and within MAX_OWED so no frame time is dropped) without an answer (loading, or not using the
+    // DSP yet) the clock plays free-running frames until the game answers again.
+    static constexpr uint64_t MAX_OWED = 8 * FRAME_NS, MAX_WAIT = 6 * FRAME_NS;
     static constexpr uint64_t CLOCK_POLL_NS = FRAME_NS / 2;
     // times in ns of the kernel clock (real time, or the fixed clock of tests)
     uint64_t last_pump = 0, wait_start = 0, stats_start = 0;
@@ -101,15 +102,22 @@ struct Dsp : Service {
                 owed_ns = 0;
                 break;
             }
-            if (audio::game_answered()) {
+            const bool answered = audio::game_answered();
+            if (answered) {
                 free_running = false;
+                waiting = false;
             } else if (!free_running) {
                 if (!waiting) waiting = true, wait_start = now, stats.waits++;
-                if (ns_between(wait_start, now) < MAX_WAIT) break;
-                free_running = true;
+                if (ns_between(wait_start, now) < MAX_WAIT) {
+                    if (owed_ns < MAX_OWED - FRAME_NS) break;
+                } else {
+                    free_running = true;
+                    waiting = false;
+                }
+            } else {
+                waiting = false;
             }
-            waiting = false;
-            if (free_running) stats.unanswered++;
+            if (free_running || !answered) stats.unanswered++;
 
             audio::begin_frame();
             pumping = true;

@@ -661,10 +661,12 @@ audio::AudioPacer audio_pacer{audio::AudioPacer::target_for_latency(1, AUDIO_RAT
 audio::AudioHistory audio_history; // protected by SDL_LockAudioStream(audio_stream)
 std::atomic<int> audio_underrun_samples{0};
 bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio_stream)
+bool audio_silenced = true;            // protected by SDL_LockAudioStream(audio_stream)
 bool audio_gap = true;                 // protected by audio_lock
 bool audio_mono = false;               // protected by audio_lock
 bool audio_paused = false;             // protected by audio_lock
 bool audio_fast_forward = false;       // protected by audio_lock
+bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
@@ -723,8 +725,9 @@ struct WavDump {
     }
 } wav_dump;
 
-// Called inside SDL's stream get callback (stream lock already held): appends a short mirrored
-// fade-to-zero tail when the device runs dry so audio never hard-cuts.
+// Called with SDL_LockAudioStream held (either in SDL's get callback on underrun or in
+// play_audio() on queue-overflow frame drop): appends a short mirrored fade-to-zero tail so the
+// stream never hard-cuts to zero.
 void play_audio_tail(SDL_AudioStream *stream) {
     if (audio_tail_played) return;
     audio_tail_played = true;
@@ -735,6 +738,7 @@ void play_audio_tail(SDL_AudioStream *stream) {
     audio_history.copy(n, n, last);
     audio::audio_tail(last, n, tail, audio::kTailSamples);
     SDL_PutAudioStreamData(stream, tail, int(sizeof tail));
+    audio_history.push(tail, audio::kTailSamples);
 }
 
 void fit_audio_device_locked() {
@@ -756,13 +760,14 @@ void fit_audio_device_locked() {
 void fade_out_audio_locked() {
     if (!audio_stream) return;
     SDL_LockAudioStream(audio_stream);
-    if (!audio_tail_played) {
+    if (!audio_silenced) {
         const int queued = std::min(SDL_GetAudioStreamQueued(audio_stream) / 4, audio::AudioHistory::kSize);
         SDL_ClearAudioStream(audio_stream);
         int16_t fade[audio::kDefaultFadeSamples * 2];
         const int len = audio::prepare_pause_fade(audio_history, queued, fade, audio::kDefaultFadeSamples);
         if (len > 0) SDL_PutAudioStreamData(audio_stream, fade, len * 4);
         audio_tail_played = true;
+        audio_silenced = true;
     }
     SDL_UnlockAudioStream(audio_stream);
 }
@@ -781,6 +786,7 @@ void open_audio() {
     audio_mono = s.mono;
     audio_paused = false;
     audio_fast_forward = false;
+    audio_device_resumed = false;
     audio_period_underruns = 0;
     audio_period_min_queued = 1 << 30;
     audio_last_log_ms = SDL_GetTicks();
@@ -807,6 +813,7 @@ void open_audio() {
     SDL_LockAudioStream(audio_stream);
     audio_history.clear();
     audio_tail_played = true;
+    audio_silenced = true;
     SDL_UnlockAudioStream(audio_stream);
     SDL_SetAudioStreamGetCallback(
         audio_stream,
@@ -819,7 +826,8 @@ void open_audio() {
         nullptr);
     fit_audio_device_locked();
     restart_audio_locked();
-    SDL_ResumeAudioStreamDevice(audio_stream);
+    // Leave the audio device paused until the first play_audio() call pre-fills the stream,
+    // avoiding pre-DSP startup underruns while the dump and module are loading.
 }
 
 // Screen layout from the settings: both screens stacked like the console, or one large
@@ -1245,7 +1253,7 @@ void play_audio(const int16_t *samples, int frames) {
     const int underrun = audio_underrun_samples.exchange(0, std::memory_order_relaxed);
     const bool was_gap = std::exchange(audio_gap, false);
     const int effective_underrun = was_gap ? 0 : underrun;
-    if (effective_underrun > 0) audio_period_underruns++;
+    const bool silent_frame = audio::is_silent_frames(samples, frames);
 
     // Keep the persistent mono/fade scratch buffer warm before taking the stream lock.
     if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
@@ -1253,8 +1261,11 @@ void play_audio(const int16_t *samples, int frames) {
 
     SDL_LockAudioStream(audio_stream);
     const int queued = SDL_GetAudioStreamQueued(audio_stream) / 4;
-    audio_period_min_queued = std::min(audio_period_min_queued, queued);
-    const audio::AudioPacer::Decision d = audio_pacer.next(queued, frames, effective_underrun);
+    if (audio_device_resumed && !was_gap) audio_period_min_queued = std::min(audio_period_min_queued, queued);
+    const uint32_t prev_underruns = audio_pacer.stats().underruns;
+    const audio::AudioPacer::Decision d =
+        audio_pacer.next(queued, frames, effective_underrun, false, 0, silent_frame);
+    if (audio_pacer.stats().underruns > prev_underruns) audio_period_underruns++;
     SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
     if (d.push) {
         if (d.silence > 0) {
@@ -1274,8 +1285,17 @@ void play_audio(const int16_t *samples, int frames) {
                                         audio_history.push(chunk, n);
                                     });
         audio_tail_played = false;
+        audio_silenced = false;
+    } else if (d.fade_tail) {
+        play_audio_tail(audio_stream);
     }
     SDL_UnlockAudioStream(audio_stream);
+
+    if (!audio_device_resumed && d.push) {
+        SDL_ResumeAudioStreamDevice(audio_stream);
+        audio_device_resumed = true;
+        audio_last_log_ms = SDL_GetTicks();
+    }
 
     static const bool audio_log = [] {
         const char *e = std::getenv("YW2_AUDIO_LOG");
