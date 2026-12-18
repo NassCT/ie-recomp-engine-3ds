@@ -1,6 +1,7 @@
 #include "discord.h"
 
 #include "log.h"
+#include "memory.h"
 #include "ui/ui_lang.h"
 
 #include <algorithm>
@@ -406,6 +407,92 @@ std::string place_for_cro_modules(const std::vector<std::string> &modules, bool 
     if (std::strcmp(key, "Story mode") == 0) return ui::L("Story mode");
     if (std::strcmp(key, "Title screen") == 0) return ui::L("Title screen");
     return ui::L(key);
+}
+
+ie3_save::Ie3MemoryState read_live_ie3_memory_state(const std::vector<std::string> &loaded_modules) {
+    if (!ie3_save::is_ina_main3ogre_loaded(loaded_modules)) return {};
+    if (!mem::is_committed(ie3_save::kVaDataBase) || !mem::is_committed(ie3_save::kVaBssGuardEnd)) return {};
+    for (uint32_t page = ie3_save::kVaDataBase; page <= ie3_save::kVaBssGuardEnd; page += mem::PAGE) {
+        if (!mem::is_committed(page)) return {};
+    }
+    const size_t window_bytes =
+        static_cast<size_t>(ie3_save::kVaBssGuardEnd - ie3_save::kVaDataBase) + static_cast<size_t>(mem::PAGE);
+    return ie3_save::parse_memory_window(mem::ptr(ie3_save::kVaDataBase), window_bytes);
+}
+
+namespace {
+
+std::string format_ie3_place(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
+                             bool gameplay_active, bool localized) {
+    if (st.valid && st.scene_id != 0) {
+        switch (st.scene_id) {
+        case ie3_save::kSceneTitle:
+        case ie3_save::kSceneLogo:
+            return localized ? ui::L("Title screen") : "Title screen";
+        case ie3_save::kSceneEndroll:
+            return localized ? ui::L("Credits") : "Credits";
+        case ie3_save::kScenePlay: {
+            char buf[256];
+            const unsigned home = st.home_score;
+            const unsigned away = st.away_score;
+            if (st.is_4v4) {
+                if (!st.opponent_team_name.empty()) {
+                    const char *fmt = localized ? ui::L("4v4 Battle vs %s (%u-%u)") : "4v4 Battle vs %s (%u-%u)";
+                    std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str(), home, away);
+                } else {
+                    const char *fmt = localized ? ui::L("4v4 Battle (%u-%u)") : "4v4 Battle (%u-%u)";
+                    std::snprintf(buf, sizeof buf, fmt, home, away);
+                }
+            } else {
+                if (!st.opponent_team_name.empty()) {
+                    const char *fmt = localized ? ui::L("Match vs %s (%u-%u)") : "Match vs %s (%u-%u)";
+                    std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str(), home, away);
+                } else {
+                    const char *fmt = localized ? ui::L("Match (%u-%u)") : "Match (%u-%u)";
+                    std::snprintf(buf, sizeof buf, fmt, home, away);
+                }
+            }
+            return std::string(buf);
+        }
+        case ie3_save::kSceneAdventure: {
+            std::string phase;
+            if (st.live_chapter == 1 && st.story_step < ie3_save::kPrologueStepMax) {
+                phase = localized ? ui::L("Prologue") : "Prologue";
+            } else if (st.live_chapter >= 1 && st.live_chapter <= 10) {
+                char buf[64];
+                const char *fmt = localized ? ui::L("Chapter %d") : "Chapter %d";
+                std::snprintf(buf, sizeof buf, fmt, static_cast<int>(st.live_chapter));
+                phase = buf;
+            } else if (st.live_chapter > 10) {
+                phase = localized ? ui::L("Post-game") : "Post-game";
+            } else {
+                return localized ? ui::L("Story mode") : "Story mode";
+            }
+            if (!st.location_name.empty()) {
+                phase += " · ";
+                phase += st.location_name;
+            }
+            return phase;
+        }
+        default:
+            break;
+        }
+    }
+    if (localized) return place_for_cro_modules(modules, gameplay_active);
+    const char *key = place_key_for_cro_modules(modules, gameplay_active);
+    return key ? std::string(key) : std::string();
+}
+
+} // namespace
+
+std::string place_for_ie3_state(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
+                                bool gameplay_active) {
+    return format_ie3_place(st, modules, gameplay_active, true);
+}
+
+std::string english_place_for_ie3_state(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
+                                        bool gameplay_active) {
+    return format_ie3_place(st, modules, gameplay_active, false);
 }
 
 std::string build_localized_activity(const std::string &title, const std::string &subtitle, const std::string &place,

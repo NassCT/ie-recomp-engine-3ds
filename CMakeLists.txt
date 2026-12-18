@@ -51,6 +51,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/discord.cpp
     runtime/src/frontend/handoff.cpp
     runtime/src/frontend/ie_config.cpp
+    runtime/src/frontend/ie3_save.cpp
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
     runtime/src/frontend/pause_menu.cpp
@@ -417,6 +418,7 @@ add_test(NAME test_task_fiber COMMAND test_task_fiber)
 add_executable(test_discord_rpc
     runtime/tests/test_discord_rpc.cpp
     runtime/src/frontend/discord.cpp
+    runtime/src/frontend/ie3_save.cpp
     runtime/src/frontend/ui/ui_lang.cpp
     runtime/src/hle/cro.cpp
     runtime/src/memory.cpp
@@ -537,6 +539,7 @@ add_test(NAME test_pica_perf_equiv COMMAND test_pica_perf_equiv)
 add_executable(test_achievements
     runtime/tests/test_achievements.cpp
     runtime/src/frontend/achievements.cpp
+    runtime/src/frontend/ie3_save.cpp
 )
 target_include_directories(test_achievements PRIVATE runtime/src)
 target_compile_definitions(test_achievements PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -550,6 +553,18 @@ else()
     target_compile_options(test_achievements PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_achievements COMMAND test_achievements)
+
+add_executable(test_ie3_save
+    runtime/tests/test_ie3_save.cpp
+    runtime/src/frontend/ie3_save.cpp
+)
+target_include_directories(test_ie3_save PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_ie3_save PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_ie3_save PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ie3_save COMMAND test_ie3_save)
 
 add_executable(test_dsp_hle
     runtime/tests/test_dsp_hle.cpp

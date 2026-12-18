@@ -133,7 +133,12 @@ class KitTest(unittest.TestCase):
             ach_file = stage / "achievements" / "achievements.json"
             self.assertTrue(ach_file.is_file())
             ach_doc = json.loads(ach_file.read_text(encoding="utf-8"))
-            self.assertEqual(len(ach_doc.get("achievements", [])), 8)
+            ach_list = ach_doc.get("achievements", [])
+            self.assertEqual(len(ach_list), 20)
+            self.assertEqual(sum(a.get("points", 0) for a in ach_list), 335)
+            story_fin = [a for a in ach_list if a.get("id") == "story_finished"]
+            self.assertEqual(len(story_fin), 1)
+            self.assertEqual(story_fin[0].get("type"), "win")
             for lic in (
                 "LICENSE",
                 "THIRD_PARTY.md",

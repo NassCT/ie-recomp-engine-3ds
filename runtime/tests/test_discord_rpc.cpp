@@ -341,10 +341,176 @@ static void test_source_policy_always_on_and_no_party_secrets() {
 #endif
 }
 
+static void test_rich_ie3_rpc_six_languages_and_live_ram() {
+    using namespace frontend;
+    using namespace frontend::ie3_save;
+
+    const std::vector<std::string> main_mods = {"ina_main3ogre"};
+
+    struct RichLangExpect {
+        const char *code;
+        const char *title_screen;
+        const char *prologue_loc;
+        const char *chapter1_loc;
+        const char *battle4_opp;
+        const char *battle4_plain;
+        const char *match_opp;
+        const char *match_plain;
+        const char *post_game;
+        const char *credits;
+        const char *story_mode;
+    };
+    const RichLangExpect langs[] = {
+        {"en", "Title screen", "Prologue · Future - Street", "Chapter 1 · Shopping Area",
+         "4v4 Battle vs Runners (1-0)", "4v4 Battle (1-0)", "Match vs Inazuma Japan (2-1)", "Match (2-1)",
+         "Post-game", "Credits", "Story mode"},
+        {"fr", "Écran titre", "Prologue · Future - Street", "Chapitre 1 · Shopping Area",
+         "Défi 4v4 contre Runners (1-0)", "Défi 4v4 (1-0)", "Match contre Inazuma Japan (2-1)", "Match (2-1)",
+         "Après-jeu", "Générique", "En mode histoire"},
+        {"it", "Schermata del titolo", "Prologo · Future - Street", "Capitolo 1 · Shopping Area",
+         "Sfida 4v4 contro Runners (1-0)", "Sfida 4v4 (1-0)", "Partita contro Inazuma Japan (2-1)", "Partita (2-1)",
+         "Post-storia", "Titoli di coda", "In modalità storia"},
+        {"ja", "タイトル画面", "プロローグ · Future - Street", "第1章 · Shopping Area",
+         "4対4バトル vs Runners（1-0）", "4対4バトル（1-0）", "試合 vs Inazuma Japan（2-1）", "試合（2-1）",
+         "クリア後", "スタッフロール", "ストーリーモード"},
+        {"es", "Pantalla de título", "Prólogo · Future - Street", "Capítulo 1 · Shopping Area",
+         "Duelo 4v4 contra Runners (1-0)", "Duelo 4v4 (1-0)", "Partido contra Inazuma Japan (2-1)", "Partido (2-1)",
+         "Posjuego", "Créditos", "Modo historia"},
+        {"de", "Titelbildschirm", "Prolog · Future - Street", "Kapitel 1 · Shopping Area",
+         "4v4-Duell gegen Runners (1-0)", "4v4-Duell (1-0)", "Spiel gegen Inazuma Japan (2-1)", "Spiel (2-1)",
+         "Post-Game", "Abspann", "Story-Modus"},
+    };
+
+    Ie3MemoryState st_title{};
+    st_title.valid = true;
+    st_title.scene_id = kSceneTitle;
+
+    Ie3MemoryState st_logo = st_title;
+    st_logo.scene_id = kSceneLogo;
+
+    Ie3MemoryState st_prologue{};
+    st_prologue.valid = true;
+    st_prologue.scene_id = kSceneAdventure;
+    st_prologue.live_chapter = 1;
+    st_prologue.story_step = 10040;
+    st_prologue.location_name = "Future - Street";
+
+    Ie3MemoryState st_ch1{};
+    st_ch1.valid = true;
+    st_ch1.scene_id = kSceneAdventure;
+    st_ch1.live_chapter = 1;
+    st_ch1.story_step = 10400;
+    st_ch1.location_name = "Shopping Area";
+
+    Ie3MemoryState st_4v4{};
+    st_4v4.valid = true;
+    st_4v4.scene_id = kScenePlay;
+    st_4v4.is_4v4 = true;
+    st_4v4.opponent_team_name = "Runners";
+    st_4v4.home_score = 1;
+    st_4v4.away_score = 0;
+
+    Ie3MemoryState st_4v4_no_opp = st_4v4;
+    st_4v4_no_opp.opponent_team_name.clear();
+
+    Ie3MemoryState st_match{};
+    st_match.valid = true;
+    st_match.scene_id = kScenePlay;
+    st_match.is_4v4 = false;
+    st_match.opponent_team_name = "Inazuma Japan";
+    st_match.home_score = 2;
+    st_match.away_score = 1;
+
+    Ie3MemoryState st_match_no_opp = st_match;
+    st_match_no_opp.opponent_team_name.clear();
+
+    Ie3MemoryState st_post{};
+    st_post.valid = true;
+    st_post.scene_id = kSceneAdventure;
+    st_post.live_chapter = 11;
+    st_post.story_step = 20000;
+
+    Ie3MemoryState st_credits{};
+    st_credits.valid = true;
+    st_credits.scene_id = kSceneEndroll;
+
+    Ie3MemoryState st_adv_fallback{};
+    st_adv_fallback.valid = true;
+    st_adv_fallback.scene_id = kSceneAdventure;
+    st_adv_fallback.live_chapter = 0;
+
+    Ie3MemoryState st_invalid{};
+
+    for (const RichLangExpect &le : langs) {
+        ui::set_language_code(le.code);
+        CHECK(discord::place_for_ie3_state(st_title, main_mods, true) == le.title_screen);
+        CHECK(discord::place_for_ie3_state(st_logo, main_mods, true) == le.title_screen);
+        CHECK(discord::place_for_ie3_state(st_prologue, main_mods, true) == le.prologue_loc);
+        CHECK(discord::place_for_ie3_state(st_ch1, main_mods, true) == le.chapter1_loc);
+        CHECK(discord::place_for_ie3_state(st_4v4, main_mods, true) == le.battle4_opp);
+        CHECK(discord::place_for_ie3_state(st_4v4_no_opp, main_mods, true) == le.battle4_plain);
+        CHECK(discord::place_for_ie3_state(st_match, main_mods, true) == le.match_opp);
+        CHECK(discord::place_for_ie3_state(st_match_no_opp, main_mods, true) == le.match_plain);
+        CHECK(discord::place_for_ie3_state(st_post, main_mods, true) == le.post_game);
+        CHECK(discord::place_for_ie3_state(st_credits, main_mods, true) == le.credits);
+        CHECK(discord::place_for_ie3_state(st_adv_fallback, main_mods, true) == le.story_mode);
+        // Invalid / scene 0 falls back cleanly to CRO heuristic
+        CHECK(discord::place_for_ie3_state(st_invalid, main_mods, false) == le.title_screen);
+        CHECK(discord::place_for_ie3_state(st_invalid, main_mods, true) == le.story_mode);
+
+        // Canonical English RL_SESSION presence stays English regardless of UI language.
+        CHECK(discord::english_place_for_ie3_state(st_ch1, main_mods, true) == "Chapter 1 · Shopping Area");
+        CHECK(discord::english_place_for_ie3_state(st_4v4, main_mods, true) == "4v4 Battle vs Runners (1-0)");
+        CHECK(discord::english_place_for_ie3_state(st_match, main_mods, true) == "Match vs Inazuma Japan (2-1)");
+        CHECK(discord::english_place_for_ie3_state(st_credits, main_mods, true) == "Credits");
+
+        // Full SET_ACTIVITY JSON payload stays valid UTF-8 and free of fake party/secrets/join.
+        const std::string json = discord::build_localized_activity(
+            "Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!",
+            discord::place_for_ie3_state(st_match, main_mods, true), false, 1700000200, 4242, 7);
+        CHECK(is_valid_utf8(json));
+        CHECK(json.find(le.match_opp) != std::string::npos);
+        CHECK(json.find("\"party\"") == std::string::npos);
+        CHECK(json.find("\"secrets\"") == std::string::npos);
+        CHECK(json.find("\"join\"") == std::string::npos);
+    }
+
+    // Live guarded guest RAM reading via read_live_ie3_memory_state():
+    // 1) Before committing pages (or without ina_main3ogre loaded): returns valid=false without faulting.
+    CHECK(!discord::read_live_ie3_memory_state({}).valid);
+    CHECK(!discord::read_live_ie3_memory_state({"ina_menu"}).valid);
+    CHECK(!discord::read_live_ie3_memory_state({"ina_main3ogre"}).valid);
+
+    // 2) Commit ina_main3ogre .data/.bss range [0x08B1E000, 0x08B43000) and populate live fields.
+    constexpr uint32_t kRamSize = (kVaBssGuardEnd - kVaDataBase) + mem::PAGE;
+    mem::commit(kVaDataBase, kRamSize);
+    std::memset(mem::ptr(kVaDataBase), 0, kRamSize);
+    *mem::ptr(kVaSceneId) = kSceneAdventure;
+    *mem::ptr(kVaPendingSceneId) = 0;
+    *mem::ptr(kVaLiveChapter) = 1;
+    mem::write32(kVaStoryStep, 10400);
+    mem::write32(kVaBattles4v4Won, 1);
+    std::memcpy(mem::ptr(kVaLocationName), "Shopping Area", 14);
+
+    const Ie3MemoryState live = discord::read_live_ie3_memory_state({"ina_main3ogre"});
+    CHECK(live.valid);
+    CHECK(live.scene_id == kSceneAdventure);
+    CHECK(live.live_chapter == 1);
+    CHECK(live.story_step == 10400);
+    CHECK(live.battles_4v4_won == 1);
+    CHECK(live.location_name == "Shopping Area");
+    ui::set_language_code("fr");
+    CHECK(discord::place_for_ie3_state(live, main_mods, true) == "Chapitre 1 · Shopping Area");
+
+    mem::decommit(kVaDataBase, kRamSize);
+    ui::set_language_code("en");
+}
+
 int main() {
     mem::init();
     test_cro_module_key_mapping_and_four_languages();
     test_live_cro_lifecycle_drives_ie3_presence();
+    test_rich_ie3_rpc_six_languages_and_live_ram();
     test_pre_start_mutations_are_safe();
     test_source_policy_always_on_and_no_party_secrets();
     std::printf("test_discord_rpc: all checks passed\n");

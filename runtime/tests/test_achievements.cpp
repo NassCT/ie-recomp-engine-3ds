@@ -66,26 +66,44 @@ void test_real_ie3_catalogue_and_six_languages() {
     AchievementsManager mgr;
     CHECK(mgr.load_definitions(catalogue));
     CHECK(mgr.has_definitions());
-    CHECK(mgr.total_count() == 8);
+    CHECK(mgr.total_count() == 20);
     CHECK(mgr.unlocked_count() == 0);
-    CHECK(mgr.total_points() == 100);
+    CHECK(mgr.total_points() == 335);
     CHECK(mgr.unlocked_points() == 0);
 
     const std::vector<AchievementDef> defs = mgr.definitions();
-    CHECK(defs.size() == 8);
-    const char *const kExpectedIds[8] = {
-        "first_launch",
-        "kickoff_story",
-        "first_save",
-        "widescreen_match",
-        "second_window_pro",
-        "speed_runner",
-        "photographer",
-        "benchmarker",
+    CHECK(defs.size() == 20);
+    struct ExpectAch {
+        const char *id;
+        int points;
+        const char *type;
     };
-    for (size_t i = 0; i < 8; ++i) {
-        CHECK(defs[i].id == kExpectedIds[i]);
-        CHECK(defs[i].points > 0);
+    const ExpectAch kExpected[20] = {
+        {"first_launch", 10, ""},
+        {"kickoff_story", 15, ""},
+        {"first_save", 15, ""},
+        {"first_4v4_win", 15, ""},
+        {"first_11v11_win", 20, ""},
+        {"chapter_02", 15, ""},
+        {"chapter_03", 15, ""},
+        {"chapter_04", 15, ""},
+        {"chapter_05", 20, ""},
+        {"chapter_06", 20, ""},
+        {"chapter_07", 20, ""},
+        {"chapter_08", 20, ""},
+        {"chapter_09", 25, ""},
+        {"chapter_10", 25, ""},
+        {"story_finished", 25, "win"},
+        {"widescreen_match", 15, ""},
+        {"second_window_pro", 15, ""},
+        {"speed_runner", 10, ""},
+        {"photographer", 10, ""},
+        {"benchmarker", 10, ""},
+    };
+    for (size_t i = 0; i < 20; ++i) {
+        CHECK(defs[i].id == kExpected[i].id);
+        CHECK(defs[i].points == kExpected[i].points);
+        CHECK(defs[i].type == kExpected[i].type);
         // Every achievement must have non-empty strings in all 6 languages.
         for (const char *lang : {"en", "fr", "it", "ja", "es", "de"}) {
             CHECK(!defs[i].name(lang).empty());
@@ -107,6 +125,9 @@ void test_real_ie3_catalogue_and_six_languages() {
     CHECK(defs[0].name("ja") == "初起動");
     CHECK(defs[0].name("es") == "Primer saque inicial");
     CHECK(defs[0].name("de") == "Erster Anstoß");
+    CHECK(defs[14].id == "story_finished" && defs[14].type == "win");
+    CHECK(defs[14].name("fr") == "Histoire terminée");
+    CHECK(defs[14].name("ja") == "ストーリークリア");
 }
 
 void test_persistence_roundtrip_idempotency_and_popups() {
@@ -331,20 +352,72 @@ void test_ie3_runtime_hooks() {
     mgr.on_save_written(ini_file, 128);
     CHECK(!mgr.is_unlocked("first_save"));
 
-    // Real non-zero player save file DOES unlock first_save.
+    // Helper to build a valid 4-CRC32 ina3{O,B,S}_save.dat image.
+    auto make_valid_ie3_save = [](uint8_t slot_active, uint8_t chapter, uint32_t wins4, uint16_t wins11,
+                                  int32_t story_step) {
+        using namespace frontend::ie3_save;
+        std::vector<uint8_t> buf(kMinSaveSize, 0);
+        auto put16 = [&](size_t off, uint16_t v) {
+            buf[off] = static_cast<uint8_t>(v & 0xFFu);
+            buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto put32 = [&](size_t off, uint32_t v) {
+            buf[off] = static_cast<uint8_t>(v & 0xFFu);
+            buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+            buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+            buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        };
+        std::memcpy(buf.data() + kMagicOffset, kMagicBytes, kMagicSize);
+        put32(kSaveCountOffset, 1);
+        put32(kSchemaVersionOffset, kExpectedSchemaVersion);
+        put32(kRecordOffsetField, kExpectedRecordOffset);
+        buf[kSlotActiveOffset] = slot_active;
+        buf[kHasExtraOffset] = 1;
+        put32(kBattles4v4WonOffset, wins4);
+        put16(kMatches11v11WonOffset, wins11);
+        put32(kStoryStepOffset, static_cast<uint32_t>(story_step));
+        buf[0x051E] = chapter;
+        put32(kBodyCrcOffset, crc32(buf.data() + kBodyCrcRangeStart, kBodyCrcRangeSize));
+        put32(kPlayFramesOffset, 36000);
+        buf[kChapterOffset] = chapter;
+        buf[kTeamLevelOffset] = 10;
+        buf[kActivePartyCountOffset] = 11;
+        buf[kRosterCountOffset] = 16;
+        put32(kPrestigePointsOffset, 500);
+        put32(kExtraCrcOffset, crc32(buf.data() + kExtraCrcRangeStart, kExtraCrcRangeSize));
+        put32(kSummaryCrcOffset, crc32(buf.data() + kSummaryCrcRangeStart, kSummaryCrcRangeSize));
+        put32(kHeaderCrcOffset, crc32(buf.data() + kHeaderCrcRangeStart, kHeaderCrcRangeSize));
+        return std::string(reinterpret_cast<const char *>(buf.data()), buf.size());
+    };
+
+    // Formatted empty save (slot_active == 0) and corrupt-CRC non-zero save MUST NOT unlock first_save.
+    const fs::path empty_slot_save = tmp / "ina3O_save.dat";
+    write_text(empty_slot_save, make_valid_ie3_save(0, 1, 0, 0, 10040));
+    mgr.on_save_written(empty_slot_save, 65536);
+    CHECK(!mgr.is_unlocked("first_save"));
+
+    std::string corrupt_data = make_valid_ie3_save(1, 5, 3, 2, 12000);
+    corrupt_data[0x0568] ^= 0x01; // invalidate body CRC32
+    write_text(empty_slot_save, corrupt_data);
+    mgr.on_save_written(empty_slot_save, corrupt_data.size());
+    CHECK(!mgr.is_unlocked("first_save"));
+    CHECK(!mgr.is_unlocked("chapter_05"));
+
+    // Valid 4-CRC32 active save DOES unlock first_save + earned battle/chapter achievements.
     const fs::path real_save = tmp / "ina3O_save.dat";
-    std::string real_data(65536, '\0');
-    real_data[0] = 'I';
-    real_data[1] = 'E';
-    real_data[2] = '3';
-    real_data[65535] = 0x5A;
+    const std::string real_data = make_valid_ie3_save(1, 3, 1, 0, 11500);
     write_text(real_save, real_data);
     CHECK(file_has_nonzero_bytes(real_save));
     mgr.on_save_written(real_save, real_data.size());
     CHECK(mgr.is_unlocked("first_save"));
+    CHECK(mgr.is_unlocked("first_4v4_win"));
+    CHECK(!mgr.is_unlocked("first_11v11_win"));
+    CHECK(mgr.is_unlocked("chapter_02"));
+    CHECK(mgr.is_unlocked("chapter_03"));
+    CHECK(!mgr.is_unlocked("chapter_04"));
 
-    // Writing a real non-zero save under ina_main3bomb also confirms active story gameplay
-    // (1.7.c-29 fallback path even without bottom-3D scenes).
+    // Writing a valid 4-CRC32 save under ina_main3bomb also confirms active story gameplay
+    // and unlocks story_finished when chapter > 10.
     {
         AchievementsManager mgr2;
         CHECK(mgr2.load_definitions(catalogue));
@@ -354,11 +427,127 @@ void test_ie3_runtime_hooks() {
         CHECK(!mgr2.is_unlocked("kickoff_story"));
         CHECK(!mgr2.story_gameplay_active());
         const fs::path bomb_save = tmp / "ina3B_save.dat";
-        write_text(bomb_save, real_data);
-        mgr2.on_save_written(bomb_save, real_data.size());
+        const std::string cleared_data = make_valid_ie3_save(1, 11, 4, 2, 20000);
+        write_text(bomb_save, cleared_data);
+        mgr2.on_save_written(bomb_save, cleared_data.size());
         CHECK(mgr2.is_unlocked("first_save"));
         CHECK(mgr2.is_unlocked("kickoff_story"));
+        CHECK(mgr2.is_unlocked("first_4v4_win"));
+        CHECK(mgr2.is_unlocked("first_11v11_win"));
+        CHECK(mgr2.is_unlocked("chapter_10"));
+        CHECK(mgr2.is_unlocked("story_finished"));
         CHECK(mgr2.story_gameplay_active());
+    }
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_live_ram_gating_and_chapter_progression() {
+    using namespace frontend::ie3_save;
+    const fs::path tmp = make_temp_dir("liveram");
+#ifdef CLOCKWORK_SOURCE_DIR
+    const fs::path catalogue = fs::path(CLOCKWORK_SOURCE_DIR) / "config" / "ie3_eur" / "achievements" / "achievements.json";
+#else
+    const fs::path catalogue = fs::path("config") / "ie3_eur" / "achievements" / "achievements.json";
+#endif
+    AchievementsManager mgr;
+    CHECK(mgr.load_definitions(catalogue));
+    mgr.load_state(tmp / "state.json");
+    mgr.on_cro_loaded("ina_main3ogre");
+    CHECK(mgr.unlocked_count() == 1); // first_launch only
+
+    // 1) Title screen (scene_id == 1) and Logo (scene_id == 4) MUST NEVER unlock gameplay achievements
+    //    even if CGameData/summary fields already contain high chapter/win counts!
+    Ie3MemoryState title{};
+    title.valid = true;
+    title.scene_id = kSceneTitle;
+    title.pending_scene_id = 0;
+    title.live_chapter = 11;
+    title.story_step = 99999;
+    title.battles_4v4_won = 10;
+    title.matches_11v11_won = 5;
+    mgr.on_ie3_memory_state(title);
+    CHECK(mgr.unlocked_count() == 1);
+    CHECK(!mgr.is_unlocked("kickoff_story"));
+    CHECK(!mgr.is_unlocked("first_4v4_win"));
+    CHECK(!mgr.is_unlocked("chapter_02"));
+    CHECK(!mgr.is_unlocked("story_finished"));
+    CHECK(!mgr.story_gameplay_active());
+
+    Ie3MemoryState logo = title;
+    logo.scene_id = kSceneLogo;
+    mgr.on_ie3_memory_state(logo);
+    CHECK(mgr.unlocked_count() == 1);
+
+    // 2) Scene transition (pending_scene_id != 0) MUST NOT unlock gameplay achievements.
+    Ie3MemoryState transit = title;
+    transit.scene_id = kSceneAdventure;
+    transit.pending_scene_id = kScenePlay;
+    mgr.on_ie3_memory_state(transit);
+    CHECK(mgr.unlocked_count() == 1);
+
+    // 3) Settled Adventure (scene_id == 3, pending == 0) in Prologue: unlocks kickoff_story only.
+    Ie3MemoryState adv{};
+    adv.valid = true;
+    adv.scene_id = kSceneAdventure;
+    adv.pending_scene_id = 0;
+    adv.live_chapter = 1;
+    adv.story_step = 10040;
+    mgr.on_ie3_memory_state(adv);
+    CHECK(mgr.is_unlocked("kickoff_story"));
+    CHECK(mgr.story_gameplay_active());
+    CHECK(!mgr.is_unlocked("first_4v4_win"));
+    CHECK(!mgr.is_unlocked("chapter_02"));
+    CHECK(mgr.unlocked_count() == 2);
+
+    // 4) Chapter 1 after winning first 4v4 battle -> unlocks first_4v4_win.
+    adv.story_step = 10400;
+    adv.battles_4v4_won = 1;
+    mgr.on_ie3_memory_state(adv);
+    CHECK(mgr.is_unlocked("first_4v4_win"));
+    CHECK(!mgr.is_unlocked("first_11v11_win"));
+    CHECK(mgr.unlocked_count() == 3);
+
+    // 5) Winning first 11v11 match and progressing through chapters 2..10.
+    adv.matches_11v11_won = 1;
+    adv.live_chapter = 2;
+    mgr.on_ie3_memory_state(adv);
+    CHECK(mgr.is_unlocked("first_11v11_win"));
+    CHECK(mgr.is_unlocked("chapter_02"));
+    CHECK(!mgr.is_unlocked("chapter_03"));
+
+    adv.live_chapter = 10;
+    mgr.on_ie3_memory_state(adv);
+    for (const char *cid : {"chapter_02", "chapter_03", "chapter_04", "chapter_05", "chapter_06",
+                            "chapter_07", "chapter_08", "chapter_09", "chapter_10"}) {
+        CHECK(mgr.is_unlocked(cid));
+    }
+    CHECK(!mgr.is_unlocked("story_finished"));
+
+    // 6) Chapter > 10 (Post-game) unlocks story_finished.
+    adv.live_chapter = 11;
+    mgr.on_ie3_memory_state(adv);
+    CHECK(mgr.is_unlocked("story_finished"));
+
+    // 7) Returning to Title clears live story_gameplay_active flag cleanly.
+    mgr.on_ie3_memory_state(title);
+    CHECK(!mgr.story_gameplay_active());
+
+    // 8) Credits / Endroll (scene_id == 6, pending == 0) unlocks story_finished directly on a fresh manager.
+    {
+        AchievementsManager mgr_credits;
+        CHECK(mgr_credits.load_definitions(catalogue));
+        mgr_credits.load_state(tmp / "state_credits.json");
+        Ie3MemoryState credits{};
+        credits.valid = true;
+        credits.scene_id = kSceneEndroll;
+        credits.pending_scene_id = 1; // pending -> gated
+        mgr_credits.on_ie3_memory_state(credits);
+        CHECK(!mgr_credits.is_unlocked("story_finished"));
+        credits.pending_scene_id = 0; // settled -> unlocks!
+        mgr_credits.on_ie3_memory_state(credits);
+        CHECK(mgr_credits.is_unlocked("story_finished"));
     }
 
     std::error_code ec;
@@ -557,6 +746,7 @@ int main() {
     test_persistence_roundtrip_idempotency_and_popups();
     test_secret_masking_and_ordering();
     test_ie3_runtime_hooks();
+    test_live_ram_gating_and_chapter_progression();
     test_absent_and_malformed_files_are_safe();
     test_rl_session_serialization_and_noop();
     std::printf("test_achievements: all checks passed\n");

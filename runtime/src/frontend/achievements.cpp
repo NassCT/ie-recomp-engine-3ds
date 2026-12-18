@@ -962,6 +962,7 @@ bool AchievementsManager::load_definitions(const std::filesystem::path &path) {
         if (def.id.empty()) continue;
         const bool dup = std::any_of(defs_.begin(), defs_.end(), [&](const AchievementDef &o) { return o.id == def.id; });
         if (dup) continue;
+        if (const JVal *tp = item.find("type")) def.type = tp->as_string();
 
         const JVal *name = item.find("name");
         if (!name) name = item.find("title");
@@ -1178,6 +1179,46 @@ bool AchievementsManager::on_scene_3d_state(bool bottom_has_3d, uint64_t scene_s
     return active;
 }
 
+void AchievementsManager::unlock_story_progress(uint8_t chapter, uint32_t battles_4v4_won, uint16_t matches_11v11_won) {
+    if (battles_4v4_won >= 1) unlock("first_4v4_win");
+    if (matches_11v11_won >= 1) unlock("first_11v11_win");
+    static constexpr const char *kChapterIds[9] = {
+        "chapter_02", "chapter_03", "chapter_04", "chapter_05", "chapter_06",
+        "chapter_07", "chapter_08", "chapter_09", "chapter_10",
+    };
+    for (uint8_t ch = 2; ch <= 10; ++ch) {
+        if (chapter >= ch) unlock(kChapterIds[ch - 2]);
+    }
+    if (chapter > 10) unlock("story_finished");
+}
+
+void AchievementsManager::on_ie3_memory_state(const ie3_save::Ie3MemoryState &st) {
+    if (!st.valid) return;
+    if (st.scene_id == ie3_save::kSceneTitle || st.scene_id == ie3_save::kSceneLogo) {
+        std::lock_guard lk(mutex_);
+        story_active_ = false;
+        consecutive_3d_scenes_ = 0;
+        return;
+    }
+    if (st.pending_scene_id != 0) return;
+
+    if (st.scene_id == ie3_save::kSceneAdventure) {
+        if (st.live_chapter >= 1 && st.story_step >= ie3_save::kMinActiveStoryStep) {
+            {
+                std::lock_guard lk(mutex_);
+                story_active_ = true;
+            }
+            unlock("kickoff_story");
+        }
+        unlock_story_progress(st.live_chapter, st.battles_4v4_won, st.matches_11v11_won);
+    } else if (st.scene_id == ie3_save::kSceneEndroll) {
+        unlock("story_finished");
+    } else if (st.scene_id == ie3_save::kScenePlay) {
+        std::lock_guard lk(mutex_);
+        story_active_ = true;
+    }
+}
+
 bool AchievementsManager::story_gameplay_active() const {
     std::lock_guard lk(mutex_);
     return story_active_;
@@ -1186,17 +1227,16 @@ bool AchievementsManager::story_gameplay_active() const {
 void AchievementsManager::on_save_written(const std::filesystem::path &path, uint64_t bytes_written) {
     if (bytes_written == 0) return;
     if (!is_ie3_save_filename(path.filename().string())) return;
-    if (!file_has_nonzero_bytes(path)) return;
+    const ie3_save::SaveData save = ie3_save::parse_file(path);
+    if (!save.is_active()) return;
+
     unlock("first_save");
-    bool promote_story = false;
     {
         std::lock_guard lk(mutex_);
-        if (gameplay_cro_loaded_ && !story_active_) {
-            story_active_ = true;
-            promote_story = true;
-        }
+        if (gameplay_cro_loaded_) story_active_ = true;
     }
-    if (promote_story) unlock("kickoff_story");
+    unlock("kickoff_story");
+    unlock_story_progress(save.chapter, save.battles_4v4_won, save.matches_11v11_won);
 }
 
 bool AchievementsManager::has_definitions() const {
