@@ -1,13 +1,16 @@
 #include "mods.h"
 
 #include "dump.h"
+#include "frontend/ie_config.h"
 #include "level5.h"
 #include "log.h"
 #include "platform.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -19,24 +22,87 @@ fs::path game_folder(const std::string &game) { return platform::data_dir() / "m
 namespace {
 std::vector<fs::path> textures;
 std::string current_game;
+std::optional<std::string> g_enabled_override;
+
+bool is_safe_mod_id(const std::string &name) {
+    return !name.empty() && name[0] != '.' && name.find('/') == std::string::npos &&
+           name.find('\\') == std::string::npos && name.find("..") == std::string::npos;
+}
 } // namespace
+
+void set_enabled_override(const std::string &list) { g_enabled_override = list; }
+void clear_enabled_override() { g_enabled_override.reset(); }
+const std::optional<std::string> &enabled_override() { return g_enabled_override; }
 
 const std::vector<fs::path> &texture_folders() { return textures; }
 const std::string &game() { return current_game; }
+
+Discovery discover(const fs::path &data_dir, const std::string &game, const fs::path &ini_path,
+                   const std::optional<std::string> &override_list) {
+    Discovery out;
+    std::error_code ec;
+
+    bool has_filter = false;
+    std::vector<std::string> filter_names;
+    if (override_list.has_value()) {
+        has_filter = true;
+        filter_names = frontend::parse_binding_list(*override_list);
+    } else if (!ini_path.empty()) {
+        frontend::IniFile ini;
+        if (ini.load(ini_path) && ini.has("mods", "enabled")) {
+            has_filter = true;
+            filter_names = frontend::parse_binding_list(ini.get("mods", "enabled"));
+        }
+    }
+
+    if (has_filter) {
+        std::set<std::string> seen;
+        for (const std::string &name : filter_names) {
+            if (!is_safe_mod_id(name)) continue;
+            if (!seen.insert(name).second) continue;
+            fs::path cand;
+            if (!game.empty() && fs::is_directory(data_dir / "mods" / game / name, ec)) {
+                cand = data_dir / "mods" / game / name;
+            } else if (fs::is_directory(data_dir / "mods" / name, ec)) {
+                cand = data_dir / "mods" / name;
+            }
+            if (!cand.empty()) {
+                out.enabled_mods.push_back(std::move(cand));
+            } else {
+                LOG("mods: skipped %s (folder unavailable)", name.c_str());
+            }
+        }
+    } else if (!game.empty()) {
+        const fs::path folder = data_dir / "mods" / game;
+        if (fs::is_directory(folder, ec)) {
+            for (auto &e : fs::directory_iterator(folder, ec))
+                if (e.is_directory(ec) && !fs::exists(e.path() / "disabled", ec))
+                    out.enabled_mods.push_back(e.path());
+            std::sort(out.enabled_mods.begin(), out.enabled_mods.end());
+        }
+    }
+
+    for (const fs::path &mod : out.enabled_mods) {
+        if (fs::is_directory(mod / "textures", ec)) out.texture_folders.push_back(mod / "textures");
+        if (fs::is_directory(mod / "hd" / "textures", ec)) out.texture_folders.push_back(mod / "hd" / "textures");
+    }
+    return out;
+}
 
 void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     std::error_code ec;
     fs::create_directories(platform::data_dir() / "mods", ec); // so it's there to find
 
-    // the game's enabled mods, in name order
-    std::vector<fs::path> enabled;
-    if (!game.empty())
-        for (auto &e : fs::directory_iterator(game_folder(game), ec))
-            if (e.is_directory(ec) && !fs::exists(e.path() / "disabled", ec)) enabled.push_back(e.path());
-    std::sort(enabled.begin(), enabled.end());
+    std::optional<std::string> effective_override = g_enabled_override;
+    if (!effective_override.has_value()) {
+        if (const char *env = std::getenv("NTR_MODS")) effective_override = std::string(env);
+    }
+    const fs::path ini_path = frontend::resolve_ie3_config_path(program_id, platform::config_path(),
+                                                                platform::data_dir(), platform::ie_recomp_mode());
+    Discovery disc = discover(platform::data_dir(), game, ini_path, effective_override);
+    std::vector<fs::path> enabled = std::move(disc.enabled_mods);
     current_game = game;
-    for (const fs::path &mod : enabled)
-        if (fs::is_directory(mod / "textures", ec)) textures.push_back(mod / "textures");
+    textures = std::move(disc.texture_folders);
 
     char id[17];
     std::snprintf(id, sizeof id, "%016llx", (unsigned long long)program_id);

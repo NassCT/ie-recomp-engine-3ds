@@ -6,6 +6,7 @@
 #include "proc_exec.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,7 @@ struct HandoffOptions {
     std::filesystem::path config_path;
     std::filesystem::path module_dir;
     std::string update;
+    std::optional<std::string> mods;
 };
 
 // Builds the argv vector for relaunching/handing off a dump while preserving launcher CLI options.
@@ -73,6 +75,10 @@ inline std::vector<std::string> build_play_args(const std::string &exe, const st
     if (!opts.module_dir.empty()) {
         args.push_back("--module-dir");
         args.push_back(opts.module_dir.string());
+    }
+    if (opts.mods.has_value()) {
+        args.push_back("--mods");
+        args.push_back(*opts.mods);
     }
     if (!opts.update.empty()) {
         args.push_back("--update");

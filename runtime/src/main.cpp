@@ -160,7 +160,8 @@ int main(int argc, char **argv) {
                      "IE Recomp 3DS engine\n"
                      "usage: %s [--launcher | --play] [--headless] [--benchmark] [--data-dir <dir>] "
                      "[--shots-dir <dir> | --captures-dir <dir>] [--config <file.ini>] [--module-dir <dir>] "
-                     "[--update <update (.cia/.cxi)>] [your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
+                     "[--mods <mod1,mod2>] [--update <update (.cia/.cxi)>] "
+                     "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
                      argv[0]);
     };
     const char *dump = nullptr;
@@ -203,6 +204,10 @@ int main(int argc, char **argv) {
             const char *v = next_val(arg);
             if (!v) return 2;
             platform::set_module_dir(v);
+        } else if (std::strcmp(arg, "--mods") == 0) {
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            mods::set_enabled_override(v);
         } else if (std::strcmp(arg, "--update") == 0) {
             const char *v = next_val(arg);
             if (!v) return 2;
