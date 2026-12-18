@@ -40,6 +40,17 @@ inline bool rects_overlap(const Rect &a, const Rect &b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+// True when a screen frame of src_w x src_h texels is drawn into fewer output pixels than it has
+// (dst_px_w x dst_px_h, in real window pixels). The small inset shows the 400x240 top screen in
+// about 340x200 pixels in a 1088x612 window, and a 3D frame rendered at x4 (1712x960) is larger
+// than a 1080p screen area. Nearest and pixel-art sampling then skip whole texel columns and rows:
+// text loses strokes ("Raimon Gate" read "Ralmcn Gate") and thin field lines break up. The
+// presenter minifies such frames with linear filtering and keeps the chosen filter otherwise.
+inline bool present_minifies(float src_w, float src_h, float dst_px_w, float dst_px_h) {
+    if (!(src_w > 0.0f) || !(src_h > 0.0f) || !(dst_px_w > 0.0f) || !(dst_px_h > 0.0f)) return false;
+    return src_w > dst_px_w + 0.5f || src_h > dst_px_h + 0.5f;
+}
+
 inline Rect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h,
                               int size_pct) {
     constexpr float kMargin = 4.0f;

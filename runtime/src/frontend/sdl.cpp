@@ -1139,6 +1139,26 @@ SDL_ScaleMode scale_mode() {
     }
 }
 
+// Window pixels per logical unit of a renderer drawing with a letterboxed logical presentation
+// (1 when there is none): screen rects are in logical units, the minification test needs pixels.
+float output_pixels_per_unit(SDL_Renderer *r) {
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    if (!r || !SDL_GetRenderLogicalPresentation(r, &lw, &lh, &mode) || mode == SDL_LOGICAL_PRESENTATION_DISABLED ||
+        lw <= 0)
+        return 1.0f;
+    SDL_FRect rect{};
+    if (!SDL_GetRenderLogicalPresentationRect(r, &rect) || !(rect.w > 0.0f)) return 1.0f;
+    return rect.w / float(lw);
+}
+
+// The chosen filter while a screen is magnified; linear while it is drawn smaller than its frame
+// (see frontend::present_minifies), so no texel column or row is skipped.
+SDL_ScaleMode present_scale_mode(float src_w, float src_h, const SDL_FRect &dst, float px_per_unit) {
+    return present_minifies(src_w, src_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
+                                                                                     : scale_mode();
+}
+
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
 void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRect &dst) {
     constexpr int kCell = 4;
