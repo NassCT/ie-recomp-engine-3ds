@@ -12,15 +12,19 @@
 
 namespace frontend::second_win {
 
-inline int primary_screen(bool swap_screens) { return swap_screens ? 1 : 0; }
-inline int secondary_screen(bool swap_screens) { return swap_screens ? 0 : 1; }
+inline int primary_screen(bool swap_screens) { return swap_screens ? 0 : 1; }
+inline int secondary_screen(bool swap_screens) { return swap_screens ? 1 : 0; }
 
 inline float sanitized_top_width(float top_width) {
     return (top_width >= 1.0f && std::isfinite(top_width)) ? top_width : float(TOP_WIDTH);
 }
 
-inline float native_screen_width(int screen, float top_width) {
-    return screen == 0 ? sanitized_top_width(top_width) : float(BOTTOM_WIDTH);
+inline float sanitized_bottom_width(float bottom_width) {
+    return (bottom_width >= 1.0f && std::isfinite(bottom_width)) ? bottom_width : float(BOTTOM_WIDTH);
+}
+
+inline float native_screen_width(int screen, float top_width, float bottom_width = float(BOTTOM_WIDTH)) {
+    return screen == 0 ? sanitized_top_width(top_width) : sanitized_bottom_width(bottom_width);
 }
 
 inline bool is_second_window_layout_alias(const std::string &layout_lc) {
@@ -53,9 +57,10 @@ inline Rect fit_single_screen(float win_w, float win_h, float screen_w, float sc
 
 // Computes an initial resizable window size for the secondary screen (default ~2x-3x native,
 // clamped to 80% of the target display's usable bounds while preserving exact aspect ratio).
-inline void initial_size(int screen, float top_width, int scale, int usable_w, int usable_h, int &out_w, int &out_h) {
+inline void initial_size(int screen, float top_width, int scale, int usable_w, int usable_h, int &out_w, int &out_h,
+                         float bottom_width = float(BOTTOM_WIDTH)) {
     scale = std::clamp(scale, 1, 8);
-    const int base_w = std::max(1, int(std::lround(native_screen_width(screen, top_width))));
+    const int base_w = std::max(1, int(std::lround(native_screen_width(screen, top_width, bottom_width))));
     const int base_h = SCREEN_HEIGHT;
     int w = base_w * scale;
     int h = base_h * scale;
@@ -75,30 +80,35 @@ inline void initial_size(int screen, float top_width, int scale, int usable_w, i
 
 // Maps window coordinates `(wx, wy)` in the second window (`win_w` x `win_h`) to native
 // 3DS bottom-screen touch coordinates [0, 320) x [0, 240).
-// Returns false when swapped (second window holds top screen) or outside the screen rect
+// Returns false when not swapped (second window holds top screen) or outside the screen rect
 // (unless `clamp_outside` is true for an active drag that originated on the bottom screen).
 inline bool map_second_window_touch(float win_w, float win_h, float wx, float wy, bool swap_screens,
-                                    bool clamp_outside, float &tx, float &ty) {
+                                    bool clamp_outside, float &tx, float &ty,
+                                    float bottom_width = float(BOTTOM_WIDTH)) {
     if (secondary_screen(swap_screens) != 1) return false;
     if (win_w <= 0.0f || win_h <= 0.0f) return false;
-    const Rect r = fit_single_screen(win_w, win_h, float(BOTTOM_WIDTH), float(SCREEN_HEIGHT));
+    const float bw = sanitized_bottom_width(bottom_width);
+    const Rect r = fit_single_screen(win_w, win_h, bw, float(SCREEN_HEIGHT));
     if (r.w <= 0.0f || r.h <= 0.0f) return false;
     if (!clamp_outside && !point_in_rect(r, wx, wy)) return false;
     const float nx = std::clamp((wx - r.x) / r.w, 0.0f, 1.0f);
     const float ny = std::clamp((wy - r.y) / r.h, 0.0f, 1.0f);
-    tx = std::clamp(nx * float(BOTTOM_WIDTH), 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    const float margin = std::max(0.0f, (bw - float(BOTTOM_WIDTH)) * 0.5f);
+    tx = std::clamp(nx * bw - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
     ty = std::clamp(ny * float(SCREEN_HEIGHT), 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
     return true;
 }
 
 // Maps logical coordinates `(lx, ly)` in the second window (under letterbox presentation
-// with logical dimensions `BOTTOM_WIDTH x SCREEN_HEIGHT`) to touch coordinates.
+// with logical dimensions `bottom_width x SCREEN_HEIGHT`) to touch coordinates.
 inline bool map_second_window_logical_touch(float lx, float ly, bool swap_screens, bool clamp_outside, float &tx,
-                                            float &ty) {
+                                            float &ty, float bottom_width = float(BOTTOM_WIDTH)) {
     if (secondary_screen(swap_screens) != 1) return false;
-    const Rect r{0.0f, 0.0f, float(BOTTOM_WIDTH), float(SCREEN_HEIGHT)};
+    const float bw = sanitized_bottom_width(bottom_width);
+    const Rect r{0.0f, 0.0f, bw, float(SCREEN_HEIGHT)};
     if (!clamp_outside && !point_in_rect(r, lx, ly)) return false;
-    tx = std::clamp(lx, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    const float margin = std::max(0.0f, (bw - float(BOTTOM_WIDTH)) * 0.5f);
+    tx = std::clamp(lx - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
     ty = std::clamp(ly, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
     return true;
 }
@@ -126,7 +136,8 @@ struct TouchRouter {
         const bool clamp = (drag_window_id != 0 && drag_window_id == window_id);
         bool hit = false;
         if (sub_window_id != 0 && window_id == sub_window_id) {
-            hit = map_second_window_touch(sub_win_w, sub_win_h, wx, wy, swap_screens, clamp, tx, ty);
+            const float bw = sanitized_bottom_width(main_layout.src[1].w);
+            hit = map_second_window_touch(sub_win_w, sub_win_h, wx, wy, swap_screens, clamp, tx, ty, bw);
         } else if (window_id == main_window_id) {
             if (clamp && main_layout.shown[1] && main_layout.rect[1].w > 0.0f && main_layout.rect[1].h > 0.0f &&
                 main_win_w > 0.0f && main_win_h > 0.0f && main_layout.w > 0.0f && main_layout.h > 0.0f) {
@@ -139,7 +150,8 @@ struct TouchRouter {
                 const Rect &c = main_layout.src[1];
                 const float nx = std::clamp((lx - r.x) / r.w, 0.0f, 1.0f);
                 const float ny = std::clamp((ly - r.y) / r.h, 0.0f, 1.0f);
-                tx = std::clamp(c.x + nx * c.w, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+                const float margin = std::max(0.0f, (c.w - float(BOTTOM_WIDTH)) * 0.5f);
+                tx = std::clamp(c.x + nx * c.w - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
                 ty = std::clamp(c.y + ny * c.h, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
                 hit = true;
             } else {

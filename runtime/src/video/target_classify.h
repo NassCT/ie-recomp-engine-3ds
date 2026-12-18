@@ -123,11 +123,12 @@ inline LcdBlitDims calc_lcd_blit_dims(uint32_t src_w, uint32_t src_h, uint32_t s
     return d;
 }
 
-// Parses YW2_WIDESCREEN environment values:
-//   "0" / "off" / "false" / "16:10" -> 0
-//   "1" / "on" / "true" / "16:9"    -> 14
-//   "21:9"                          -> 80
-//   numeric margin (e.g. "14", "80") -> clamped to [0, 120]
+// Parses YW2_WIDESCREEN environment values for the 320x240 bottom screen:
+//   "0" / "off" / "false"        -> 0   (320x240, 4:3)
+//   "16:10"                      -> 32  (384x240, 16:10)
+//   "1" / "on" / "true" / "16:9" -> 54  (428x240, 16:9)
+//   "21:9"                       -> 120 (560x240, 21:9)
+//   numeric margin (e.g. "54", "120") -> clamped to [0, 120]
 // Returns false if val is null or empty.
 inline bool parse_widescreen_env(const char *val, int *margin_out) {
     if (!val || !*val || !margin_out) return false;
@@ -136,16 +137,20 @@ inline bool parse_widescreen_env(const char *val, int *margin_out) {
         if (!std::isspace(*p)) s.push_back(char(std::tolower(*p)));
     }
     if (s.empty()) return false;
-    if (s == "0" || s == "off" || s == "false" || s == "no" || s == "16:10") {
+    if (s == "0" || s == "off" || s == "false" || s == "no") {
         *margin_out = 0;
         return true;
     }
+    if (s == "16:10") {
+        *margin_out = 32;
+        return true;
+    }
     if (s == "1" || s == "on" || s == "true" || s == "yes" || s == "16:9") {
-        *margin_out = 14;
+        *margin_out = 54;
         return true;
     }
     if (s == "21:9") {
-        *margin_out = 80;
+        *margin_out = 120;
         return true;
     }
     char *end = nullptr;
@@ -154,7 +159,7 @@ inline bool parse_widescreen_env(const char *val, int *margin_out) {
         *margin_out = int(std::clamp<long>(n, 0, 120));
         return true;
     }
-    *margin_out = 14;
+    *margin_out = 54;
     return true;
 }
 

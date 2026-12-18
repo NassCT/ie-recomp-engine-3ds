@@ -773,7 +773,7 @@ void rasterize_fast_span_impl(const State &st, const Triangle &t, int x0, int x1
 
 void rasterize_fast_span(const State &st, const Triangle &t, int x0, int x1, uint32_t row_tile_base, int64_t w0,
                          int64_t w1, int64_t w2) {
-    const bool linear = st.sample_tex[0] && st.tex[0].mag_linear;
+    const bool linear = st.sample_tex[0] && st.tex[0].mag_linear && smooth_textures();
     const bool fast_opaque = st.color && st.fast_opaque;
     if (linear) {
         if (fast_opaque) rasterize_fast_span_impl<true, true>(st, t, x0, x1, row_tile_base, w0, w1, w2);
@@ -1198,8 +1198,10 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
                 xlo = std::min(xlo, in[i].a[POS] / w), xhi = std::max(xhi, in[i].a[POS] / w);
             }
         }
-        if (draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
-            (!perspective && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f)) {
+        const bool stretch_2d =
+            draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
+            (!perspective && bottom_has_3d() && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f);
+        if (stretch_2d) {
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] *= cur.wide_k;
             ky = cur.wide_k;
         } else if (perspective) {

@@ -420,6 +420,10 @@ struct Control {
                 LOG("control: %s", line.c_str() + std::min<size_t>(line.size(), 4));
             } else if (w == "shot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 shoot((dir / (std::string(arg) + ".png")).string());
+            } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+                pica::set_resolution_scale(a);
+            } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+                pica::set_smooth_textures(a != 0);
             }
         }
         static int last_frame = -1000;
@@ -889,7 +893,8 @@ SDL_FRect pip_rect_from_settings(const Settings &s, float canvas_w, float canvas
 }
 
 struct Layout {
-    float top_width = TOP_WIDTH; // the top screen's current width (wider in widescreen)
+    float top_width = TOP_WIDTH;       // the top screen's current width (native 400)
+    float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (wider in widescreen)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -935,7 +940,7 @@ struct Layout {
 
     void update() {
         const Settings &s = settings();
-        const float W[2] = {top_width, float(BOTTOM_WIDTH)}, H = float(SCREEN_HEIGHT);
+        const float W[2] = {top_width, bottom_width}, H = float(SCREEN_HEIGHT);
         src[0] = {0, 0, W[0], H}, src[1] = {0, 0, W[1], H};
         alpha[0] = alpha[1] = 1;
         framed = false;
@@ -993,6 +998,7 @@ struct Layout {
         }
         in.widescreen_shape = s.widescreen_shape;
         in.top_width = top_width;
+        in.bottom_width = bottom_width;
         in.second_window = s.second_window;
         in.swap_screens = s.swap_screens;
         in.pip = s.picture_in_picture;
@@ -1581,6 +1587,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
+    pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -1753,7 +1760,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const char *env_sz = std::getenv("YW2_SECOND_WINDOW_SIZE");
         if (!env_sz || !*env_sz) env_sz = std::getenv("NTR_SECOND_WINDOW_SIZE");
         if (!env_sz || std::sscanf(env_sz, "%dx%d", &sw, &sh) != 2 || sw <= 0 || sh <= 0) {
-            second_win::initial_size(sec, layout.top_width, 2, u.w, u.h, sw, sh);
+            second_win::initial_size(sec, layout.top_width, 2, u.w, u.h, sw, sh, layout.bottom_width);
         }
         const std::string sub_t = title + " - " + ui::L(sec == 1 ? "Bottom screen" : "Top screen");
         sub.window = SDL_CreateWindow(sub_t.c_str(), sw, sh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -1790,7 +1797,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             return false;
         }
         SDL_SetRenderVSync(sub.renderer, 0);
-        sub.logical_w = second_win::native_screen_width(sec, layout.top_width);
+        sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                          SDL_LOGICAL_PRESENTATION_LETTERBOX);
         sub.id = SDL_GetWindowID(sub.window);
@@ -1820,7 +1827,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (sub.window && sub.renderer) {
             const int sec = second_win::secondary_screen(s.swap_screens);
-            const float want_w = second_win::native_screen_width(sec, layout.top_width);
+            const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
             if (want_w != sub.logical_w) {
                 sub.logical_w = want_w;
                 SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
@@ -1853,7 +1860,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto draw_second_window = [&](bool dim, SDL_Surface **capture_out = nullptr) {
         if (!sub.window || !sub.renderer) return;
         const int sec = second_win::secondary_screen(s.swap_screens);
-        const float want_w = second_win::native_screen_width(sec, layout.top_width);
+        const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         if (want_w != sub.logical_w) {
             sub.logical_w = want_w;
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
@@ -2138,6 +2145,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         if (!bench.running()) apply_resolution_setting(false);
+        pica::set_smooth_textures(s.smooth_textures);
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -2303,7 +2311,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         const int small_idx = layout.pip_screen();
         const SDL_FRect small = layout.rect[small_idx];
-        const float small_native_w = (small_idx == 0) ? layout.top_width : float(BOTTOM_WIDTH);
+        const float small_native_w = (small_idx == 0) ? layout.top_width : layout.bottom_width;
         float lx = 0.0f, ly = 0.0f;
         switch (ev.type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
@@ -2562,7 +2570,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         s.widescreen = !s.widescreen;
                         s.widescreen_mode = s.widescreen ? "16:9" : "off";
                         s.widescreen_shape = s.widescreen_mode;
-                        s.widescreen_margin = s.widescreen ? 14 : 0;
+                        s.widescreen_margin = s.widescreen ? 54 : 0;
                         pica::set_widescreen_margin(s.widescreen_margin);
                         s.save();
                     }
@@ -2582,7 +2590,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         sync_discord_place(false);
         achievements::manager().tick_rl_session();
         if (!paused && !ach_ws_unlocked && s.widescreen && s.widescreen_margin > 0) {
-            if (pica::scene_info().top_3d_draws > 0) {
+            const pica::SceneInfo si = pica::scene_info();
+            if (si.top_3d_draws > 0 || si.bottom_3d_draws > 0) {
                 achievements::manager().unlock("widescreen_match");
                 ach_ws_unlocked = true;
             }
@@ -2751,6 +2760,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
                     float logical = float(frame_width[i]) * SCREEN_HEIGHT / float(frame_height[i]);
                     if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
+                    if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
                     shown_gpu_raw[i] = gpu_frame[i];
                     shown_gpu[i] = gpu_texture(gpu_frame[i], frame_width[i], frame_height[i]);
                     if (!shown_gpu[i]) shown_gpu_raw[i] = nullptr;
@@ -2769,10 +2779,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // the layout is in native-resolution units. Checked on every frame: a GPU frame of
                 // another width may have changed it since this texture was made, and the picture
                 // would then be drawn stretched over that width
-                if (i == 0) {
-                    float logical = float(frame_width[0]) * SCREEN_HEIGHT / float(frame_height[0]);
-                    if (logical != layout.top_width) layout.top_width = logical, need_layout = true;
-                }
+                float logical = float(frame_width[i]) * SCREEN_HEIGHT / float(frame_height[i]);
+                if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
+                if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
                 SDL_UpdateTexture(textures[i], nullptr, frames[i].data(), frame_width[i] * 4);
                 frame_dirty[i] = false;
             }

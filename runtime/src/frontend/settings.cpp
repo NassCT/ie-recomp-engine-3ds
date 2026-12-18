@@ -342,11 +342,12 @@ void Settings::load() {
         else if (k == "smart_layout") smart_layout = b;
         else if (k == "widescreen") {
             widescreen = b;
-            widescreen_margin = b ? 14 : 0;
+            widescreen_margin = b ? 54 : 0;
         }
         else if (k == "fullscreen") fullscreen = b;
         else if (k == "vsync") vsync = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
+        else if (k == "smooth_textures") smooth_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
         else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
@@ -420,6 +421,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     resolution_auto = v.resolution_3d_auto;
     resolution = v.resolution_3d;
     filter_mode = v.filter;
+    smooth_textures = v.smooth_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
     gpu_renderer = v.gpu_renderer;
@@ -492,6 +494,7 @@ void Settings::save() const {
         v.resolution_3d_auto = resolution_auto;
         v.resolution_3d = resolution;
         v.filter = filter_mode;
+        v.smooth_textures = smooth_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
         v.gpu_renderer = gpu_renderer;
@@ -582,6 +585,7 @@ void Settings::save() const {
           << "fullscreen=" << fullscreen << "\n"
           << "vsync=" << vsync << "\n"
           << "filter=" << filter << "\n"
+          << "smooth_textures=" << smooth_textures << "\n"
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"

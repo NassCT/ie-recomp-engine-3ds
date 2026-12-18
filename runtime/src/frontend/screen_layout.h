@@ -81,9 +81,10 @@ inline Rect pip_rect_from_params(const std::string &pip_spot, float pip_x, float
 }
 
 struct ScreenLayoutInput {
-    std::string layout = "hybrid";         // hybrid, stacked, side-by-side, single
-    std::string widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
-    float top_width = float(TOP_WIDTH);    // 400 (native/16:10), 428 (16:9), 560 (21:9)
+    std::string layout = "hybrid";            // hybrid, stacked, side-by-side, single
+    std::string widescreen_shape = "16:9";    // off, 16:10, 16:9, 21:9
+    float top_width = float(TOP_WIDTH);       // 400 (native 5:3)
+    float bottom_width = float(BOTTOM_WIDTH); // 320 (4:3), 384 (16:10), 428 (16:9), 560 (21:9)
     bool second_window = false;
     bool swap_screens = false;
     bool pip = true;
@@ -107,7 +108,9 @@ struct ScreenLayoutResult {
 inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     ScreenLayoutResult out;
     const float top_w = (in.top_width >= 1.0f && std::isfinite(in.top_width)) ? in.top_width : float(TOP_WIDTH);
-    const float W[2] = {top_w, float(BOTTOM_WIDTH)};
+    const float bot_w =
+        (in.bottom_width >= 1.0f && std::isfinite(in.bottom_width)) ? in.bottom_width : float(BOTTOM_WIDTH);
+    const float W[2] = {top_w, bot_w};
     const float H = float(SCREEN_HEIGHT);
     out.src[0] = {0.0f, 0.0f, W[0], H};
     out.src[1] = {0.0f, 0.0f, W[1], H};
@@ -116,7 +119,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
 
     if (in.second_window || in.layout == "second_window" || in.layout == "second-window" ||
         in.layout == "separate") {
-        const int primary = in.swap_screens ? 1 : 0;
+        // Bottom touch screen carries the main 3D gameplay; top screen is the secondary monitor.
+        const int primary = in.swap_screens ? 0 : 1;
         const int secondary = 1 - primary;
         out.w = W[primary];
         out.h = H;
@@ -155,11 +159,11 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     }
 
     if (in.layout == "single") {
-        const int big = in.swap_screens ? 1 : 0;
+        const int big = in.swap_screens ? 0 : 1;
         const int small = 1 - big;
-        out.w = W[0];
+        out.w = W[big];
         out.h = H;
-        out.rect[big] = {(out.w - W[big]) * 0.5f, 0.0f, W[big], H};
+        out.rect[big] = {0.0f, 0.0f, W[big], H};
         out.rect[small] = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
         out.shown[big] = true;
         out.shown[small] = in.pip;
@@ -168,9 +172,9 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         return out;
     }
 
-    // Dedicated widescreen 3DS Hybrid layout: large primary screen on the left beside a smaller
-    // secondary screen on the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap and
-    // exact aspect ratio preservation for both screens.
+    // Dedicated widescreen 3DS Hybrid layout: large primary screen (bottom touch screen by default,
+    // matching IE3's 3D gameplay) on the left beside the smaller secondary screen (top screen) on
+    // the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap and exact aspect preservation.
     if (in.widescreen_shape == "21:9") {
         out.w = 840.0f;
         out.h = 360.0f;
@@ -190,7 +194,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
 
     const float avail_w = out.w - 2.0f * kPad;
     const float avail_h = out.h - 2.0f * kPad;
-    const int big = in.swap_screens ? 1 : 0;
+    const int big = in.swap_screens ? 0 : 1;
     const int small = 1 - big;
     const float a_big = W[big] / H;
     const float a_small = W[small] / H;
@@ -231,6 +235,8 @@ inline bool window_to_logical(float win_w, float win_h, float canvas_w, float ca
 }
 
 // Maps logical canvas coordinates to native bottom-screen touch coordinates [0, 320) x [0, 240).
+// When the bottom screen is widened (src[1].w > 320), the centered 4:3 touch area maps 1:1 and
+// touches in the widened left/right 3D margins clamp cleanly to 0 or 319.9999.
 // Returns false if the bottom screen is hidden, occluded by a top-screen PiP, or missed.
 inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, float &tx, float &ty) {
     if (!layout.shown[1]) return false;
@@ -240,7 +246,8 @@ inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, floa
     if (r.w <= 0.0f || r.h <= 0.0f || !point_in_rect(r, lx, ly)) return false;
     const float nx = (lx - r.x) / r.w;
     const float ny = (ly - r.y) / r.h;
-    tx = std::clamp(c.x + nx * c.w, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    const float margin = std::max(0.0f, (c.w - float(BOTTOM_WIDTH)) * 0.5f);
+    tx = std::clamp(c.x + nx * c.w - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
     ty = std::clamp(c.y + ny * c.h, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
     return true;
 }

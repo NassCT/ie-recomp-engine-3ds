@@ -32,7 +32,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.widescreen_mode == "auto");
     CHECK(v.effective_widescreen_shape == "16:9");
     CHECK(v.effective_widescreen == true);
-    CHECK(v.effective_widescreen_margin == 14);
+    CHECK(v.effective_widescreen_margin == 54);
     CHECK(v.layout == "hybrid");
     CHECK(v.second_window == false);
     CHECK(v.swap_screens == false);
@@ -44,6 +44,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.resolution_3d_auto == false);
     CHECK(v.resolution_3d == 2);
     CHECK(v.filter == "nearest");
+    CHECK(v.smooth_textures == false);
     CHECK(v.interpolate_3d == false);
     CHECK(v.api == "auto");
     CHECK(v.gpu_renderer == true);
@@ -89,12 +90,12 @@ static void test_auto_rules_and_widescreen_16_10() {
     CHECK(resolve_widescreen_mode("off", 21.0f / 9.0f) == "off");
 
     CHECK(widescreen_margin_for_mode("off", 16.0f / 9.0f) == 0);
-    CHECK(widescreen_margin_for_mode("16:10", 16.0f / 9.0f) == 0);
-    CHECK(widescreen_margin_for_mode("16:9", 4.0f / 3.0f) == 14);
-    CHECK(widescreen_margin_for_mode("21:9", 16.0f / 9.0f) == 80);
-    CHECK(widescreen_margin_for_mode("auto", 21.0f / 9.0f) == 80);
-    CHECK(widescreen_margin_for_mode("auto", 16.0f / 9.0f) == 14);
-    CHECK(widescreen_margin_for_mode("auto", 16.0f / 10.0f) == 0);
+    CHECK(widescreen_margin_for_mode("16:10", 16.0f / 9.0f) == 32);
+    CHECK(widescreen_margin_for_mode("16:9", 4.0f / 3.0f) == 54);
+    CHECK(widescreen_margin_for_mode("21:9", 16.0f / 9.0f) == 120);
+    CHECK(widescreen_margin_for_mode("auto", 21.0f / 9.0f) == 120);
+    CHECK(widescreen_margin_for_mode("auto", 16.0f / 9.0f) == 54);
+    CHECK(widescreen_margin_for_mode("auto", 16.0f / 10.0f) == 32);
     CHECK(widescreen_margin_for_mode("auto", 4.0f / 3.0f) == 0);
 
     CHECK(auto_vsync_for_refresh(60.0f) == true);
@@ -114,12 +115,12 @@ static void test_auto_rules_and_widescreen_16_10() {
     IeConfigValues deck = load_ie_values(ini, 16.0f / 10.0f, 60.0f);
     CHECK(deck.effective_widescreen_shape == "16:10");
     CHECK(deck.effective_widescreen == true);
-    CHECK(deck.effective_widescreen_margin == 0);
+    CHECK(deck.effective_widescreen_margin == 32);
 
     IeConfigValues ultrawide = load_ie_values(ini, 21.0f / 9.0f, 60.0f);
     CHECK(ultrawide.effective_widescreen_shape == "21:9");
     CHECK(ultrawide.effective_widescreen == true);
-    CHECK(ultrawide.effective_widescreen_margin == 80);
+    CHECK(ultrawide.effective_widescreen_margin == 120);
 
     // Explicit 16:10 round-trip
     deck.widescreen_mode = "16:10";
@@ -131,7 +132,7 @@ static void test_auto_rules_and_widescreen_16_10() {
     CHECK(v1610.widescreen_mode == "16:10");
     CHECK(v1610.effective_widescreen_shape == "16:10");
     CHECK(v1610.effective_widescreen == true);
-    CHECK(v1610.effective_widescreen_margin == 0);
+    CHECK(v1610.effective_widescreen_margin == 32);
 }
 
 static void test_fps_cap_filter_icons_and_pip() {
@@ -140,6 +141,7 @@ static void test_fps_cap_filter_icons_and_pip() {
         "[video]\n"
         "fps_cap = 30\n"
         "filter = lcd\n"
+        "smooth_textures = true\n"
         "api = opengl\n"
         "pip_spot = custom\n"
         "pip_x = 12.5\n"
@@ -153,6 +155,7 @@ static void test_fps_cap_filter_icons_and_pip() {
     IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
     CHECK(v.fps_cap == 30);
     CHECK(v.filter == "lcd");
+    CHECK(v.smooth_textures == true);
     CHECK(v.api == "opengl");
     CHECK(v.gpu_renderer == false);
     CHECK(v.pip_spot == "custom");
@@ -166,6 +169,7 @@ static void test_fps_cap_filter_icons_and_pip() {
     std::string serialized = ini.serialize();
     CHECK(serialized.find("fps_cap = 30\n") != std::string::npos);
     CHECK(serialized.find("filter = lcd\n") != std::string::npos);
+    CHECK(serialized.find("smooth_textures = true\n") != std::string::npos);
     CHECK(serialized.find("pip_spot = custom\n") != std::string::npos);
     CHECK(serialized.find("pip_size = 44\n") != std::string::npos);
     CHECK(serialized.find("button_icons = playstation\n") != std::string::npos);
@@ -294,7 +298,7 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v2.widescreen_mode == "21:9");
     CHECK(v2.effective_widescreen_shape == "21:9");
     CHECK(v2.effective_widescreen == true);
-    CHECK(v2.effective_widescreen_margin == 80);
+    CHECK(v2.effective_widescreen_margin == 120);
     CHECK(v2.fps_cap == 30);
     CHECK(v2.keys_by_position == false);
     CHECK(v2.keyboard["A"].size() == 2 && v2.keyboard["A"][0] == "Space" && v2.keyboard["A"][1] == "V");
