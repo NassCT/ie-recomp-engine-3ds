@@ -15,10 +15,13 @@
 
 namespace hle {
 
+void gsp_mark_lcd_dirty(uint32_t addr, uint32_t size);
+
 namespace y2r {
 
 enum InputFormat : uint8_t { YUV422_8 = 0, YUV420_8 = 1, YUV422_16 = 2, YUV420_16 = 3, YUYV422 = 4 };
 enum OutputFormat : uint8_t { RGBA8 = 0, RGB8 = 1, RGB5A1 = 2, RGB565 = 3 };
+enum Rotation : uint8_t { ROT_NONE = 0, ROT_90 = 1, ROT_180 = 2, ROT_270 = 3 };
 
 constexpr uint32_t MAX_DIM = 1024;
 
@@ -48,7 +51,7 @@ ClampedDims clamp_dimensions(uint32_t width, uint32_t height, uint8_t input_form
 std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::vector<uint8_t> &ub,
                                      const std::vector<uint8_t> &vb, uint32_t width, uint32_t height,
                                      uint8_t input_format, uint8_t output_format, uint8_t block_alignment,
-                                     uint16_t alpha, const int16_t c[8]) {
+                                     uint16_t alpha, const int16_t c[8], uint8_t rotation = 0) {
     ClampedDims d = clamp_dimensions(width, height, input_format, block_alignment);
     if (!d.valid) return {};
     const bool wide = (input_format == YUV422_16 || input_format == YUV420_16);
@@ -65,9 +68,14 @@ std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::
     auto at = [&](const std::vector<uint8_t> &b, size_t i) { return int(b[i * sample + (wide ? 1 : 0)]); };
 
     const uint8_t out_fmt = output_format & 3u;
+    const uint8_t rot = rotation & 3u;
+    const uint32_t rot_w = (rot == ROT_90 || rot == ROT_270) ? d.h : d.w;
+    const uint32_t rot_h = (rot == ROT_90 || rot == ROT_270) ? d.w : d.h;
+    const uint32_t dst_w = block_alignment ? ((rot_w + 7u) & ~7u) : rot_w;
+    const uint32_t dst_h = block_alignment ? ((rot_h + 7u) & ~7u) : rot_h;
     const uint32_t bpp = out_fmt == RGBA8 ? 4 : out_fmt == RGB8 ? 3 : 2;
     static constexpr uint32_t FB[4] = {pica::FB_RGBA8, pica::FB_RGB8, pica::FB_RGB5A1, pica::FB_RGB565};
-    std::vector<uint8_t> dst(size_t(d.dst_w) * d.dst_h * bpp, 0);
+    std::vector<uint8_t> dst(size_t(dst_w) * dst_h * bpp, 0);
 
     for (uint32_t row = 0; row < d.h; row++) {
         for (uint32_t x = 0; x < d.w; x++) {
@@ -85,7 +93,14 @@ std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::
             int b = ((cy + c[4] * U) >> 3) + c[7] + 0x18;
             pica::Rgba px = {uint8_t(std::clamp(r >> 5, 0, 255)), uint8_t(std::clamp(g >> 5, 0, 255)),
                              uint8_t(std::clamp(b >> 5, 0, 255)), uint8_t(alpha)};
-            uint32_t index = block_alignment ? pica::tiled_index(x, row, d.dst_w) : row * d.dst_w + x;
+            uint32_t dx = x, dy = row;
+            switch (rot) {
+            case ROT_90: dx = d.h - 1u - row; dy = x; break;
+            case ROT_180: dx = d.w - 1u - x; dy = d.h - 1u - row; break;
+            case ROT_270: dx = row; dy = d.w - 1u - x; break;
+            default: break;
+            }
+            uint32_t index = block_alignment ? pica::tiled_index(dx, dy, dst_w) : dy * dst_w + dx;
             pica::fb_encode(FB[out_fmt], px, &dst[size_t(index) * bpp]);
         }
     }
@@ -131,12 +146,23 @@ struct Buffer {
     }
     // The GPU renderer defers surface reloads under its dedicated lcd_lock (no race with GX),
     // so movies decoded into a texture or framebuffer never display stale GPU copies.
+    // Batch GPU/texture invalidation and GSP dirty tracking once over [min_guest, max_guest_end).
     void write(const std::vector<uint8_t> &v) const {
+        uint64_t min_guest = UINT64_MAX;
+        uint64_t max_guest_end = 0;
         each_run(uint32_t(v.size()), [&](uint8_t *p, uint32_t guest, uint32_t off, uint32_t n) {
             std::memcpy(p, v.data() + off, n);
-            pica::gpu::invalidate(guest, n);
-            pica::invalidate_texture_cache(guest, n);
+            if (n > 0) {
+                min_guest = std::min<uint64_t>(min_guest, guest);
+                max_guest_end = std::max<uint64_t>(max_guest_end, uint64_t(guest) + n);
+            }
         });
+        if (min_guest < max_guest_end) {
+            const uint32_t span = uint32_t(std::min<uint64_t>(max_guest_end - min_guest, 0xFFFFFFFFull));
+            pica::gpu::invalidate(uint32_t(min_guest), span);
+            pica::invalidate_texture_cache(uint32_t(min_guest), span);
+            gsp_mark_lcd_dirty(uint32_t(min_guest), span);
+        }
     }
 };
 
@@ -147,7 +173,6 @@ struct Y2r : Service {
     uint16_t line_width = 0, lines = 0, alpha = 0xFF;
     int16_t coefficients[8];
     Buffer y, u, v, yuyv, out;
-    bool warned_rotation = false;
 
     Y2r() : Service("y2r:u") { std::memcpy(coefficients, STANDARD_COEFFICIENTS[0], sizeof coefficients); }
 
@@ -156,12 +181,9 @@ struct Y2r : Service {
     void convert(Request &req) {
         const y2r::ClampedDims d = y2r::clamp_dimensions(line_width, lines, input_format, block_alignment);
         if (!d.valid) return;
-        if (rotation && !warned_rotation) {
-            LOG("y2r: rotation %u not implemented; output unrotated", rotation);
-            warned_rotation = true;
-        }
         const uint8_t in_fmt = input_format;
         const uint8_t out_fmt = output_format;
+        const uint8_t rot = rotation;
         const uint8_t align = block_alignment;
         const uint16_t alpha_val = alpha;
         int16_t coeffs[8];
@@ -194,9 +216,9 @@ struct Y2r : Service {
                     if (self) kernel::reacquire_cpu(*lk, self);
                 }
             } guard{req.lock, self};
-            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs);
+            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs, rot);
         } else {
-            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs);
+            dst = y2r::convert_buffers(yb, ub, vb, d.w, d.h, in_fmt, out_fmt, align, alpha_val, coeffs, rot);
         }
         if (!dst.empty()) out_buf.write(dst);
     }

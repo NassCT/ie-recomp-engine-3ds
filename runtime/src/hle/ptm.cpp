@@ -37,14 +37,35 @@ struct Ptm : Service {
         case 0x0009: reply_u32(req, 0); break; // GetPedometerState: not counting
         case 0x000C: reply_u32(req, 0); break; // GetTotalStepCount
         case 0x000E: reply_u32(req, 0); break; // GetPedometerRecordingMode
-        case 0x000B: { // GetStepHistory(hours, start time) -> u16 steps per hour, into a mapped buffer
-            uint32_t hours = req.arg(0), desc = req.arg(3), dest = req.arg(4);
-            std::memset(mem::ptr(dest), 0, hours * 2);
+        case 0x000A: // GetStepHistory(hours, start time) -> u16 steps per hour
+        case 0x000B: { // GetStepHistoryAll(days, start time) -> u16 steps per day, into mapped buffer
+            uint32_t count = req.arg(0), desc = req.arg(3), dest = req.arg(4);
+            uint64_t bytes = uint64_t(count) * 2ull;
+            if (bytes && !mem::range_committed(dest, bytes)) {
+                req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
+                break;
+            }
+            if (bytes) std::memset(mem::ptr(dest), 0, size_t(bytes));
             auto r = req.reply(1, 2);
             r.push(desc);
             r.push(dest);
             break;
         }
+        case 0x0807: { // ptm:play GetPlayHistory -> 0 entries (echo any mapped buffer descriptors)
+            uint32_t normals = req.normal_count(), translates = req.header() & 0x3Fu;
+            auto r = req.reply(2, translates);
+            r.push(0);
+            for (uint32_t i = 0; i < translates; i++) r.push(req.arg(int(normals + i)));
+            break;
+        }
+        case 0x0808: { // ptm:play GetPlayHistoryStart -> u64 0
+            auto r = req.reply(3, 0);
+            r.push64(0);
+            break;
+        }
+        case 0x0809: // ptm:play GetPlayHistoryLength -> 0
+            reply_u32(req, 0);
+            break;
         default:
             unimplemented(*this, req);
         }

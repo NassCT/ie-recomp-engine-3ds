@@ -75,13 +75,33 @@ void (*fatal_hook)(const char *) = nullptr;
 
 void print_trace() {}
 
+namespace {
+std::atomic<uint64_t> g_mock_cro_gen{1};
+std::atomic<uint64_t> g_mock_cro_lookup_calls{0};
+std::atomic<uint32_t> g_mock_cro_addr{0};
+std::atomic<RecompFn> g_mock_cro_fn{nullptr};
+std::atomic<uint64_t> g_gpu_invalidations{0};
+std::atomic<uint64_t> g_tex_cache_invalidations{0};
+} // namespace
+
 namespace cro {
-RecompFn lookup(uint32_t) { return nullptr; }
+RecompFn lookup(uint32_t addr) {
+    g_mock_cro_lookup_calls.fetch_add(1, std::memory_order_relaxed);
+    if (addr == g_mock_cro_addr.load(std::memory_order_acquire))
+        return g_mock_cro_fn.load(std::memory_order_acquire);
+    return nullptr;
+}
+uint64_t code_generation() { return g_mock_cro_gen.load(std::memory_order_acquire); }
 } // namespace cro
 
-namespace pica::gpu {
-void invalidate(uint32_t, uint32_t) {}
-} // namespace pica::gpu
+namespace pica {
+void invalidate_texture_cache(uint32_t, uint32_t) {
+    g_tex_cache_invalidations.fetch_add(1, std::memory_order_relaxed);
+}
+namespace gpu {
+void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memory_order_relaxed); }
+} // namespace gpu
+} // namespace pica
 
 namespace frontend {
 void flush_audio() {}
@@ -1014,6 +1034,314 @@ static void test_recomp_fpscr_and_exclusive_monitor() {
     CHECK(ctx.excl_valid == 0u);
 }
 
+static void mock_cro_fn_v1(Ctx *) {}
+static void mock_cro_fn_v2(Ctx *) {}
+
+static void test_cro_lookup_cache_and_invalidation() {
+    constexpr uint32_t CRO_ADDR = 0x09100040u;
+    constexpr uint32_t CRO_COLLIDE_ADDR = CRO_ADDR + (4096u * 4u); // same (addr >> 2) & 0xFFF slot
+
+    g_mock_cro_addr.store(CRO_ADDR, std::memory_order_release);
+    g_mock_cro_fn.store(mock_cro_fn_v1, std::memory_order_release);
+    g_mock_cro_gen.fetch_add(1, std::memory_order_acq_rel);
+    g_mock_cro_lookup_calls.store(0, std::memory_order_relaxed);
+
+    // First lookup misses cache -> calls cro::lookup once.
+    CHECK(kernel::lookup(CRO_ADDR) == mock_cro_fn_v1);
+    CHECK(g_mock_cro_lookup_calls.load() == 1u);
+
+    // 1000 repeated lookups (including Thumb LSB=1) hit thread_local cache with ZERO cro::lookup calls!
+    for (int i = 0; i < 1000; i++) {
+        CHECK(kernel::lookup(CRO_ADDR | uint32_t(i & 1)) == mock_cro_fn_v1);
+    }
+    CHECK(g_mock_cro_lookup_calls.load() == 1u);
+
+    // Static .code lookup also caches cleanly without calling cro::lookup.
+    CHECK(kernel::lookup(GUEST_WORKER_SVC_EXIT) == guest_worker_svc_exit);
+    CHECK(kernel::lookup(GUEST_WORKER_SVC_EXIT | 1u) == guest_worker_svc_exit);
+    CHECK(g_mock_cro_lookup_calls.load() == 1u);
+
+    // Colliding address with same slot index must NOT return the cached CRO_ADDR entry.
+    CHECK(kernel::lookup(CRO_COLLIDE_ADDR) == nullptr);
+    CHECK(g_mock_cro_lookup_calls.load() == 2u);
+
+    // Unload CRO (bump code_generation, clear fn) -> cached entry immediately invalidated!
+    g_mock_cro_fn.store(nullptr, std::memory_order_release);
+    g_mock_cro_gen.fetch_add(1, std::memory_order_acq_rel);
+    CHECK(kernel::lookup(CRO_ADDR) == nullptr);
+    CHECK(g_mock_cro_lookup_calls.load() == 3u);
+
+    // Reload CRO at same address with new fn -> resolves new pointer and caches it!
+    g_mock_cro_fn.store(mock_cro_fn_v2, std::memory_order_release);
+    g_mock_cro_gen.fetch_add(1, std::memory_order_acq_rel);
+    CHECK(kernel::lookup(CRO_ADDR) == mock_cro_fn_v2);
+    CHECK(g_mock_cro_lookup_calls.load() == 4u);
+    for (int i = 0; i < 200; i++) CHECK(kernel::lookup(CRO_ADDR) == mock_cro_fn_v2);
+    CHECK(g_mock_cro_lookup_calls.load() == 4u);
+
+    g_mock_cro_fn.store(nullptr, std::memory_order_release);
+    g_mock_cro_gen.fetch_add(1, std::memory_order_acq_rel);
+}
+
+static void test_shared_memory_reclaim_new_svcs_and_bounds() {
+    kernel::Thread *cur = kernel::current_thread();
+    CHECK(cur != nullptr);
+    Ctx &ctx = cur->ctx;
+
+    // 1. Shared memory virtual address arena strictly below LINEAR_BASE (0x14000000) with reclaim.
+    // Cycle 80 MiB (> 64 MiB arena capacity) via MapMemoryBlock(addr=0) + UnmapMemoryBlock.
+    constexpr uint32_t BLOCK_SZ = 0x00400000u; // 4 MiB
+    for (int i = 0; i < 20; i++) {
+        kernel::Handle h = 0;
+        std::shared_ptr<kernel::SharedMemory> sm;
+        {
+            std::unique_lock lk(kernel::k().lock);
+            sm = std::make_shared<kernel::SharedMemory>();
+            sm->size = BLOCK_SZ;
+            sm->name = "reclaim_test";
+            h = kernel::add_handle(sm);
+        }
+        ctx.r[0] = h;
+        ctx.r[1] = 0u; // let kernel pick inside [0x10000000, LINEAR_BASE)
+        ctx.r[2] = 3u;
+        ctx.r[3] = 3u;
+        recomp_svc(&ctx, 0x1F, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        CHECK(sm->mapped);
+        CHECK(sm->address >= 0x10000000u && uint64_t(sm->address) + BLOCK_SZ <= mem::LINEAR_BASE);
+        CHECK(mem::is_committed(sm->address));
+
+        ctx.r[0] = h;
+        ctx.r[1] = sm->address;
+        recomp_svc(&ctx, 0x20, 0x100000); // UnmapMemoryBlock
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        CHECK(!sm->mapped);
+
+        ctx.r[0] = h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+    }
+
+    // Fill the entire 64 MiB shared arena without unmapping -> next allocation must return OUT_OF_MEMORY
+    // instead of overflowing into mem::LINEAR_BASE (0x14000000).
+    std::vector<std::pair<kernel::Handle, std::shared_ptr<kernel::SharedMemory>>> live_shm;
+    for (int i = 0; i < 16; i++) {
+        std::unique_lock lk(kernel::k().lock);
+        auto sm = std::make_shared<kernel::SharedMemory>();
+        sm->size = BLOCK_SZ;
+        sm->name = "fill_test";
+        live_shm.push_back({kernel::add_handle(sm), sm});
+    }
+    for (auto &[h, sm] : live_shm) {
+        ctx.r[0] = h;
+        ctx.r[1] = 0u;
+        ctx.r[2] = 3u;
+        ctx.r[3] = 3u;
+        recomp_svc(&ctx, 0x1F, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        CHECK(sm->address >= 0x10000000u && uint64_t(sm->address) + BLOCK_SZ <= mem::LINEAR_BASE);
+    }
+    {
+        kernel::Handle extra_h = 0;
+        {
+            std::unique_lock lk(kernel::k().lock);
+            auto extra = std::make_shared<kernel::SharedMemory>();
+            extra->size = mem::PAGE;
+            extra->name = "overflow_test";
+            extra_h = kernel::add_handle(extra);
+        }
+        ctx.r[0] = extra_h;
+        ctx.r[1] = 0u;
+        ctx.r[2] = 3u;
+        ctx.r[3] = 3u;
+        recomp_svc(&ctx, 0x1F, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OUT_OF_MEMORY);
+        ctx.r[0] = extra_h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+    }
+    for (auto &[h, sm] : live_shm) {
+        ctx.r[0] = h;
+        ctx.r[1] = sm->address;
+        recomp_svc(&ctx, 0x20, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        ctx.r[0] = h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+    }
+    CHECK(kernel::k().shared_alloc.used() == 0u);
+
+    // 2. New SVCs: 0x0D GetThreadAffinityMask, 0x0E SetThreadAffinityMask, 0x0F GetThreadIdealProcessor,
+    //    0x10 SetThreadIdealProcessor, 0x11 GetProcessorID, and 0x2E/0x52/0x53/0x54 data cache ops.
+    constexpr uint32_t AFF_ADDR = GUEST_SCRATCH_BASE + 0x500u;
+    *mem::ptr(AFF_ADDR) = 0xAAu;
+    ctx.r[0] = AFF_ADDR;
+    ctx.r[1] = kernel::CURRENT_THREAD;
+    ctx.r[2] = 2u;
+    recomp_svc(&ctx, 0x0D, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(*mem::ptr(AFF_ADDR) == 0x01u);
+
+    *mem::ptr(AFF_ADDR) = 0x03u;
+    ctx.r[0] = kernel::CURRENT_THREAD;
+    ctx.r[1] = AFF_ADDR;
+    ctx.r[2] = 2u;
+    recomp_svc(&ctx, 0x0E, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    *mem::ptr(AFF_ADDR) = 0x00u;
+    ctx.r[0] = AFF_ADDR;
+    ctx.r[1] = kernel::CURRENT_THREAD;
+    ctx.r[2] = 2u;
+    recomp_svc(&ctx, 0x0D, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(*mem::ptr(AFF_ADDR) == 0x03u);
+
+    // Uncommitted affinity pointer rejected safely
+    ctx.r[0] = 0x09990000u;
+    ctx.r[1] = kernel::CURRENT_THREAD;
+    ctx.r[2] = 2u;
+    recomp_svc(&ctx, 0x0D, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[0] = kernel::CURRENT_THREAD;
+    ctx.r[1] = 0x09990000u;
+    ctx.r[2] = 2u;
+    recomp_svc(&ctx, 0x0E, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    ctx.r[1] = kernel::CURRENT_THREAD;
+    recomp_svc(&ctx, 0x0F, 0x100000); // GetThreadIdealProcessor -> r1 = 0
+    CHECK(ctx.r[0] == kernel::RESULT_OK && ctx.r[1] == 0u);
+
+    ctx.r[0] = kernel::CURRENT_THREAD;
+    ctx.r[1] = 0u;
+    recomp_svc(&ctx, 0x10, 0x100000); // SetThreadIdealProcessor
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+
+    ctx.r[0] = 0xDEADBEEFu;
+    recomp_svc(&ctx, 0x11, 0x100000); // GetProcessorID -> r0 = 0
+    CHECK(ctx.r[0] == 0u);
+
+    for (uint32_t cache_svc : {0x2Eu, 0x52u, 0x53u, 0x54u}) {
+        ctx.r[0] = kernel::CURRENT_PROCESS;
+        ctx.r[1] = GUEST_SCRATCH_BASE;
+        ctx.r[2] = mem::PAGE;
+        recomp_svc(&ctx, cache_svc, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+    }
+
+    // 3. ControlMemory(MEMOP_FREE) on linear heap invalidates BOTH GPU and software texture cache.
+    ctx.r[0] = 0x10003u; // MEMOP_COMMIT | MEMOP_LINEAR
+    ctx.r[1] = 0u;
+    ctx.r[3] = 2 * mem::PAGE;
+    ctx.r[4] = 3u;
+    recomp_svc(&ctx, 0x01, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    const uint32_t lin_addr = ctx.r[1];
+
+    const uint64_t gpu_inv_before = g_gpu_invalidations.load();
+    const uint64_t tex_inv_before = g_tex_cache_invalidations.load();
+    ctx.r[0] = 1u; // MEMOP_FREE
+    ctx.r[1] = lin_addr;
+    ctx.r[3] = 2 * mem::PAGE;
+    recomp_svc(&ctx, 0x01, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    CHECK(g_gpu_invalidations.load() == gpu_inv_before + 1u);
+    CHECK(g_tex_cache_invalidations.load() == tex_inv_before + 1u);
+
+    // 4. Bounds-checked guest pointers in svc.cpp (uncommitted addresses rejected with RESULT_INVALID_COMBINATION)
+    // MEMOP_MAP from uncommitted source
+    ctx.r[0] = 4u; // MEMOP_MAP
+    ctx.r[1] = 0x0F000000u;
+    ctx.r[2] = 0x09990000u; // uncommitted
+    ctx.r[3] = mem::PAGE;
+    ctx.r[4] = 3u;
+    recomp_svc(&ctx, 0x01, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    // WaitSynchronizationN with uncommitted handle array
+    ctx.r[0] = 0u;
+    ctx.r[1] = 0x09990000u;
+    ctx.r[2] = 1u;
+    ctx.r[3] = 0u;
+    ctx.r[4] = 0u;
+    recomp_svc(&ctx, 0x25, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    // ArbitrateAddress with uncommitted address
+    recomp_svc(&ctx, 0x21, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    kernel::Handle arb_h = ctx.r[1];
+    ctx.r[0] = arb_h;
+    ctx.r[1] = 0x09990000u;
+    ctx.r[2] = 3u;
+    ctx.r[3] = 1u;
+    ctx.r[4] = 0u;
+    ctx.r[5] = 0u;
+    recomp_svc(&ctx, 0x22, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+    ctx.r[0] = arb_h;
+    recomp_svc(&ctx, 0x23, 0x100000);
+
+    // GetResourceLimitValues with uncommitted names/out
+    ctx.r[0] = 0x09990000u;
+    ctx.r[2] = 0x09990100u;
+    ctx.r[3] = 1u;
+    recomp_svc(&ctx, 0x39, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    // ConnectToPort with uncommitted string pointer
+    ctx.r[1] = 0x09990000u;
+    recomp_svc(&ctx, 0x2D, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_INVALID_COMBINATION);
+
+    // 5. Bounds-checked guest pointers in fs.cpp File::Read/Write and Directory::Read
+    auto fs_svc = hle::get_service("fs:USER");
+    CHECK(fs_svc != nullptr);
+    auto run_fs = [&](hle::Service &s, const std::vector<uint32_t> &words, uint32_t *out = nullptr) {
+        uint32_t cmd[64]{};
+        for (size_t i = 0; i < words.size() && i < 64; i++) cmd[i] = words[i];
+        hle::Request req{};
+        req.cmd = cmd;
+        std::memcpy(req.in, cmd, sizeof cmd);
+        s.handle(req);
+        if (out) std::memcpy(out, cmd, sizeof cmd);
+        return cmd[1];
+    };
+    g_test_state_dir = std::filesystem::temp_directory_path() / "ie3_test_kernel_fs_bounds";
+    std::error_code ec;
+    std::filesystem::remove_all(g_test_state_dir, ec);
+    uint32_t fs_out[64]{};
+    // Open SDMC archive (9)
+    CHECK(run_fs(*fs_svc, {(0x080Cu << 16) | (3u << 6) | 2u, 9u, 1u, 0u, 0u, 0u}, fs_out) == kernel::RESULT_OK);
+    const uint32_t a_lo = fs_out[2], a_hi = fs_out[3];
+    // OpenFile /bounds.bin with create|write|read (flags = 7)
+    constexpr uint32_t PATH_ADDR = GUEST_SCRATCH_BASE + 0x600u;
+    std::memcpy(mem::ptr(PATH_ADDR), "/bounds.bin", 12);
+    CHECK(run_fs(*fs_svc,
+                 {(0x0802u << 16) | (7u << 6) | 2u, 0u, a_lo, a_hi, 3u, 12u, 7u, 0u, 0u, PATH_ADDR},
+                 fs_out) == kernel::RESULT_OK);
+    auto file_sess = kernel::get<kernel::Session>(fs_out[3]);
+    CHECK(file_sess != nullptr && file_sess->service != nullptr);
+    // File::Write with uncommitted src -> RESULT_INVALID_COMBINATION
+    CHECK(run_fs(*file_sess->service, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 64u, 0u, 0u, 0x09990000u}) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    // File::Read with uncommitted dest -> RESULT_INVALID_COMBINATION
+    CHECK(run_fs(*file_sess->service, {(0x0802u << 16) | (3u << 6) | 2u, 0u, 0u, 64u, 0u, 0x09990000u}) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_fs(*file_sess->service, {(0x0808u << 16)}) == kernel::RESULT_OK); // Close
+
+    // OpenDirectory "/" and Directory::Read with uncommitted dest -> RESULT_INVALID_COMBINATION
+    std::memcpy(mem::ptr(PATH_ADDR), "/", 2);
+    CHECK(run_fs(*fs_svc, {(0x080Bu << 16) | (4u << 6) | 2u, a_lo, a_hi, 3u, 2u, 0u, PATH_ADDR}, fs_out) ==
+          kernel::RESULT_OK);
+    auto dir_sess = kernel::get<kernel::Session>(fs_out[3]);
+    CHECK(dir_sess != nullptr && dir_sess->service != nullptr);
+    CHECK(run_fs(*dir_sess->service, {(0x0801u << 16) | (1u << 6) | 2u, 4u, 0u, 0x09990000u}) ==
+          kernel::RESULT_INVALID_COMBINATION);
+    CHECK(run_fs(*dir_sess->service, {(0x0802u << 16)}) == kernel::RESULT_OK); // Close
+    std::filesystem::remove_all(g_test_state_dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1024,6 +1352,8 @@ int main() {
     test_kernel_speed_scaling();
     test_datetime_computation();
     test_recomp_fpscr_and_exclusive_monitor();
+    test_cro_lookup_cache_and_invalidation();
+    test_shared_memory_reclaim_new_svcs_and_bounds();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

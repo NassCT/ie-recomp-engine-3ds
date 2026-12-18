@@ -8,6 +8,7 @@
 #include "log.h"
 #include "memory.h"
 #include "video/gpu/gpu.h"
+#include "video/pica.h"
 
 #include <algorithm>
 #include <cstring>
@@ -76,6 +77,7 @@ uint32_t control_memory(Ctx *c) {
         if (uint64_t(addr0) < kk.linear_alloc.end() && uint64_t(addr0) + size > kk.linear_alloc.base()) {
             kk.linear_alloc.free(addr0, size);
             pica::gpu::invalidate(addr0, size);
+            pica::invalidate_texture_cache(addr0, size);
         }
         c->r[1] = addr0;
         LOG_SVC("ControlMemory free %08x+%08x", addr0, size);
@@ -93,7 +95,7 @@ uint32_t control_memory(Ctx *c) {
         }
         uint32_t addr1 = c->r[2];
         if ((addr0 % mem::PAGE) != 0 || (addr1 % mem::PAGE) != 0 ||
-            uint64_t(addr0) + size > (uint64_t(1) << 32) || uint64_t(addr1) + size > (uint64_t(1) << 32))
+            uint64_t(addr0) + size > (uint64_t(1) << 32) || !mem::range_committed(addr1, size))
             return RESULT_INVALID_COMBINATION;
         mem::commit(addr0, size);
         std::memcpy(mem::ptr(addr0), mem::ptr(addr1), size);
@@ -112,7 +114,7 @@ uint32_t control_memory(Ctx *c) {
             return RESULT_INVALID_COMBINATION;
         auto it = kk.mirrors.find(addr0);
         if (it != kk.mirrors.end()) {
-            if (uint64_t(it->second) + size <= (uint64_t(1) << 32))
+            if (mem::range_committed(it->second, size) && mem::range_committed(addr0, size))
                 std::memcpy(mem::ptr(it->second), mem::ptr(addr0), size);
             kk.mirrors.erase(it);
         }
@@ -190,6 +192,7 @@ uint32_t wait_sync_n(Lock &lk, Ctx *c) {
     bool wait_all = c->r[3] != 0;
     int64_t timeout = s64(c->r[0], c->r[4]);
     if (uint32_t err = validate_wait_sync_n(list, count); err != RESULT_OK) return err;
+    if (count && !mem::range_committed(list, uint64_t(count) * 4ull)) return RESULT_INVALID_COMBINATION;
     std::vector<std::shared_ptr<WaitObject>> objs;
     objs.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
@@ -238,6 +241,7 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
         return RESULT_OK;
     }
     case 1: case 2: case 3: case 4: {
+        if (!mem::range_committed(addr, 4)) return RESULT_INVALID_COMBINATION;
         int32_t current = int32_t(mem::read32(addr));
         if (current >= value) return RESULT_OK;
         if (type == 2 || type == 4) mem::write32(addr, uint32_t(current) - 1u);
@@ -259,8 +263,8 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
 uint32_t resource_limit_values(Ctx *c, bool current) {
     uint32_t out = c->r[0], names = c->r[2], count = c->r[3];
     if (int32_t(count) < 0 || count > 64) return RESULT_INVALID_COMBINATION;
-    if (count && (uint64_t(names) + uint64_t(count) * 4ull > (uint64_t(1) << 32) ||
-                  uint64_t(out) + uint64_t(count) * 8ull > (uint64_t(1) << 32)))
+    if (count && (!mem::range_committed(names, uint64_t(count) * 4ull) ||
+                  !mem::range_committed(out, uint64_t(count) * 8ull)))
         return RESULT_INVALID_COMBINATION;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t name = mem::read32(names + i * 4);
@@ -286,7 +290,9 @@ uint32_t resource_limit_values(Ctx *c, bool current) {
 std::string read_cstring(uint32_t addr, size_t max) {
     std::string s;
     for (size_t i = 0; i < max; i++) {
-        char ch = char(mem::ptr(addr)[i]);
+        const uint64_t a = uint64_t(addr) + i;
+        if (a >= (uint64_t(1) << 32) || !mem::is_committed(uint32_t(a))) break;
+        char ch = char(*mem::ptr(uint32_t(a)));
         if (!ch) break;
         s.push_back(ch);
     }
@@ -340,6 +346,35 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         t->priority = int32_t(c->r[1]);
         return RESULT_OK;
     }
+    case 0x0D: { // GetThreadAffinityMask(u8 *out_mask, Handle thread, s32 processor_count)
+        auto t = get<Thread>(c->r[1]);
+        if (!t) return RESULT_INVALID_HANDLE;
+        int32_t count = int32_t(c->r[2]);
+        if (count <= 0 || count > 4 || !mem::range_committed(c->r[0], 1)) return RESULT_INVALID_COMBINATION;
+        *mem::ptr(c->r[0]) = t->affinity_mask;
+        return RESULT_OK;
+    }
+    case 0x0E: { // SetThreadAffinityMask(Handle thread, const u8 *in_mask, s32 processor_count)
+        auto t = get<Thread>(c->r[0]);
+        if (!t) return RESULT_INVALID_HANDLE;
+        int32_t count = int32_t(c->r[2]);
+        if (count <= 0 || count > 4 || !mem::range_committed(c->r[1], 1)) return RESULT_INVALID_COMBINATION;
+        t->affinity_mask = *mem::ptr(c->r[1]);
+        return RESULT_OK;
+    }
+    case 0x0F: { // GetThreadIdealProcessor(s32 *out_id, Handle thread) -> r1 = core 0
+        auto t = get<Thread>(c->r[1]);
+        if (!t) return RESULT_INVALID_HANDLE;
+        c->r[1] = 0u;
+        return RESULT_OK;
+    }
+    case 0x10: { // SetThreadIdealProcessor(Handle thread, s32 processor_id)
+        auto t = get<Thread>(c->r[0]);
+        if (!t) return RESULT_INVALID_HANDLE;
+        return RESULT_OK;
+    }
+    case 0x11: // GetProcessorID() -> r0 = 0 (application core 0)
+        return 0u;
     case 0x13: {
         auto m = std::make_shared<Mutex>();
         if (c->r[1]) m->acquire(current_thread());
@@ -444,24 +479,32 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
                 fatal("MapMemoryBlock of %s at %08x, but it is already at %08x (aliasing not supported)",
                       sm->name.c_str(), at, sm->address);
         } else {
-            // a service's block: place it where the game asks, or pick a spot in the shared region
+            // a service's block: place it where the game asks, or allocate inside [0x10000000, LINEAR_BASE)
             uint64_t bytes64 = mem::page_up(sm->size);
             if (bytes64 > 0xFFFFFFFFull) return RESULT_INVALID_COMBINATION;
             uint32_t bytes = uint32_t(bytes64);
+            auto &kk = k();
             if (!at) {
-                if (uint64_t(k().next_shared) + bytes > (uint64_t(1) << 32)) return RESULT_OUT_OF_MEMORY;
-                at = k().next_shared;
-                k().next_shared += bytes;
-            } else if ((at % mem::PAGE) != 0 || uint64_t(at) + bytes > (uint64_t(1) << 32)) {
-                return RESULT_INVALID_COMBINATION;
+                if (bytes) {
+                    auto got = kk.shared_alloc.alloc(bytes);
+                    if (!got) return RESULT_OUT_OF_MEMORY;
+                    at = *got;
+                }
+            } else {
+                if ((at % mem::PAGE) != 0 || uint64_t(at) + bytes > (uint64_t(1) << 32))
+                    return RESULT_INVALID_COMBINATION;
+                if (bytes && uint64_t(at) < kk.shared_alloc.end() && uint64_t(at) + bytes > kk.shared_alloc.base()) {
+                    if (!kk.shared_alloc.contains(at, bytes)) return RESULT_INVALID_COMBINATION;
+                    if (!kk.shared_alloc.alloc_at(at, bytes)) return RESULT_OUT_OF_MEMORY;
+                }
             }
             if (bytes) {
                 mem::commit(at, bytes);
-                k().regions[at] = {bytes, c->r[2], 6};
+                kk.regions[at] = {bytes, c->r[2], 6};
             }
             sm->address = at;
             sm->mapped = true;
-            sm->owns_memory = true;
+            sm->owns_memory = bytes != 0;
         }
         LOG_SVC("MapMemoryBlock %s at %08x+%08x", sm->name.c_str(), sm->address, sm->size);
         return RESULT_OK;
@@ -474,9 +517,14 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         if (sm->mapped && sm->owns_memory) {
             uint64_t bytes64 = mem::page_up(sm->size);
             uint32_t bytes = bytes64 <= 0xFFFFFFFFull ? uint32_t(bytes64) : 0;
+            auto &kk = k();
             if (bytes && uint64_t(sm->address) + bytes <= (uint64_t(1) << 32)) {
                 mem::decommit(sm->address, bytes);
-                erase_region_range(k().regions, sm->address, bytes);
+                erase_region_range(kk.regions, sm->address, bytes);
+                if (uint64_t(sm->address) < kk.shared_alloc.end() &&
+                    uint64_t(sm->address) + bytes > kk.shared_alloc.base()) {
+                    kk.shared_alloc.free(sm->address, bytes);
+                }
             }
             LOG_SVC("UnmapMemoryBlock %s at %08x+%08x", sm->name.c_str(), sm->address, sm->size);
             sm->address = 0;
@@ -523,6 +571,7 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         return RESULT_OK;
     }
     case 0x2D: {
+        if (!mem::range_committed(c->r[1], 1)) return RESULT_INVALID_COMBINATION;
         std::string name = read_cstring(c->r[1], 12);
         auto service = hle::find_port(name);
         if (!service) fatal("ConnectToPort(\"%s\"): unknown port", name.c_str());
@@ -530,6 +579,11 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         LOG_SVC("ConnectToPort(\"%s\")", name.c_str());
         return RESULT_OK;
     }
+    case 0x2E: // FlushDataCache (coherent host memory: safe no-op)
+    case 0x52: // InvalidateProcessDataCache
+    case 0x53: // StoreProcessDataCache
+    case 0x54: // FlushProcessDataCache
+        return RESULT_OK;
     case 0x32: {
         auto s = get<Session>(c->r[0]);
         if (!s) return RESULT_INVALID_HANDLE;

@@ -63,7 +63,7 @@ ClampedDims clamp_dimensions(uint32_t width, uint32_t height, uint8_t input_form
 std::vector<uint8_t> convert_buffers(const std::vector<uint8_t> &yb, const std::vector<uint8_t> &ub,
                                      const std::vector<uint8_t> &vb, uint32_t width, uint32_t height,
                                      uint8_t input_format, uint8_t output_format, uint8_t block_alignment,
-                                     uint16_t alpha, const int16_t c[8]);
+                                     uint16_t alpha, const int16_t c[8], uint8_t rotation = 0);
 } // namespace y2r
 } // namespace hle
 
@@ -82,16 +82,20 @@ struct PresentedFrame {
     std::vector<uint8_t> rgba;
 };
 PresentedFrame g_presented[2];
+int g_present_calls[2] = {0, 0};
 std::atomic<int> g_gpu_invalidations{0};
 
 std::atomic<int> g_task_runs{0};
 uint32_t g_task_current_addr = 0;
 uint32_t g_task_table_addr = 0;
+
+const RecompModule *g_test_cro_mods = nullptr;
+size_t g_test_cro_mod_count = 0;
 } // namespace
 
 namespace game_code {
-const RecompModule *cro_modules() { return nullptr; }
-size_t cro_module_count() { return 0; }
+const RecompModule *cro_modules() { return g_test_cro_mods; }
+size_t cro_module_count() { return g_test_cro_mod_count; }
 } // namespace game_code
 
 extern "C" void recomp_call_indirect(Ctx *ctx, uint32_t entry) {
@@ -150,6 +154,7 @@ namespace frontend {
 void game_frame() { g_game_frames++; }
 void present(int screen, const uint8_t *rgba, int width, int height) {
     if (screen < 0 || screen > 1) return;
+    g_present_calls[screen]++;
     g_presented[screen].width = width;
     g_presented[screen].height = height;
     g_presented[screen].rgba.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
@@ -158,6 +163,7 @@ void present_gpu(int, SDL_GPUTexture *, int, int) {}
 } // namespace frontend
 
 namespace pica {
+int resolution_scale() { return 1; }
 void requested_enhancement(int *margin, int *scale) {
     *margin = 0;
     *scale = 1;
@@ -1239,6 +1245,322 @@ static void test_shader_temp_register_homogeneous_default() {
     CHECK(out[1][0] == 0.0f && out[1][1] == 0.0f && out[1][2] == 0.0f && out[1][3] == 1.0f);
 }
 
+static void dummy_cro_export_fn(Ctx *) {}
+
+static void test_y2r_rotation_and_batched_invalidation() {
+    using namespace hle::y2r;
+    static constexpr int16_t BT601[8] = {0x100, 0x166, 0xB6, 0x58, 0x1C5, -0x166F, 0x10EE, -0x1C5B};
+
+    // 4x2 YUV422_8 input with distinct luma per pixel so every corner maps unambiguously:
+    // Row 0: [20, 80, 140, 200]
+    // Row 1: [50, 110, 170, 230]
+    const std::vector<uint8_t> y4x2 = {20, 80, 140, 200, 50, 110, 170, 230};
+    const std::vector<uint8_t> u4x2(4, 128), v4x2(4, 128);
+
+    auto luma_at = [](const std::vector<uint8_t> &buf, uint32_t w, uint32_t x, uint32_t y) -> uint8_t {
+        // RGBA8 is stored A, B, G, R; neutral chroma U=V=128 gives R ~= G ~= B ~= Y.
+        return buf[(size_t(y) * w + x) * 4u + 3u];
+    };
+
+    auto r0 = convert_buffers(y4x2, u4x2, v4x2, 4, 2, YUV422_8, RGBA8, 0, 0xFF, BT601, 0);
+    auto r90 = convert_buffers(y4x2, u4x2, v4x2, 4, 2, YUV422_8, RGBA8, 0, 0xFF, BT601, 1);
+    auto r180 = convert_buffers(y4x2, u4x2, v4x2, 4, 2, YUV422_8, RGBA8, 0, 0xFF, BT601, 2);
+    auto r270 = convert_buffers(y4x2, u4x2, v4x2, 4, 2, YUV422_8, RGBA8, 0, 0xFF, BT601, 3);
+    CHECK(r0.size() == 4 * 2 * 4);
+    CHECK(r90.size() == 2 * 4 * 4);
+    CHECK(r180.size() == 4 * 2 * 4);
+    CHECK(r270.size() == 2 * 4 * 4);
+
+    // 90 deg CW: output is 2x4; (x, y) -> (H-1-y, x)
+    for (uint32_t y = 0; y < 2; y++) {
+        for (uint32_t x = 0; x < 4; x++) {
+            const uint8_t orig = luma_at(r0, 4, x, y);
+            CHECK(luma_at(r90, 2, 1u - y, x) == orig);
+            CHECK(luma_at(r180, 4, 3u - x, 1u - y) == orig);
+            CHECK(luma_at(r270, 2, y, 3u - x) == orig);
+        }
+    }
+
+    // Tiled (block_alignment=1) with 90 deg CW on 4x2 -> 8x8 tiled buffer, verify exact tiled indices
+    auto r90_tiled = convert_buffers(y4x2, u4x2, v4x2, 4, 2, YUV422_8, RGBA8, 1, 0xFF, BT601, 1);
+    CHECK(r90_tiled.size() == 8 * 8 * 4);
+    for (uint32_t y = 0; y < 2; y++) {
+        for (uint32_t x = 0; x < 4; x++) {
+            const uint32_t dx = 1u - y, dy = x;
+            const uint32_t tidx = pica::tiled_index(dx, dy, 8);
+            CHECK(r90_tiled[tidx * 4u + 3u] == luma_at(r0, 4, x, y));
+        }
+    }
+
+    // End-to-end y2r:u IPC with SetRotation(180) and multi-run strided output (4 runs):
+    // must rotate pixels AND batch GPU invalidations into a SINGLE call (not 4)!
+    auto svc = hle::get_service("y2r:u");
+    CHECK(svc != nullptr);
+    constexpr uint32_t BASE = 0x08700000u;
+    mem::commit(BASE, 4 * mem::PAGE);
+    const uint32_t Y_ADDR = BASE, U_ADDR = BASE + mem::PAGE, V_ADDR = BASE + 2 * mem::PAGE, OUT_ADDR = BASE + 3 * mem::PAGE;
+    std::memcpy(mem::ptr(Y_ADDR), y4x2.data(), y4x2.size());
+    std::memcpy(mem::ptr(U_ADDR), u4x2.data(), u4x2.size());
+    std::memcpy(mem::ptr(V_ADDR), v4x2.data(), v4x2.size());
+    std::memset(mem::ptr(OUT_ADDR), 0, mem::PAGE);
+
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto send = [&](uint16_t id, std::initializer_list<uint32_t> args) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        svc->handle(req);
+        CHECK(cmd[1] == kernel::RESULT_OK);
+        CHECK(lk.owns_lock());
+    };
+    send(0x0001, {YUV422_8});
+    send(0x0003, {RGBA8});
+    send(0x0005, {2}); // 180 degrees
+    send(0x0007, {0});
+    send(0x001A, {4});
+    send(0x001C, {2});
+    send(0x0022, {0xFF});
+    send(0x0010, {Y_ADDR, 8, 0, 0});
+    send(0x0011, {U_ADDR, 4, 0, 0});
+    send(0x0012, {V_ADDR, 4, 0, 0});
+    // 32 total bytes written in 4 strided runs of 8 bytes with 8-byte gap between runs
+    send(0x0018, {OUT_ADDR, 32, 8, 8});
+
+    int inv_before = g_gpu_invalidations.load();
+    send(0x0026, {}); // StartConversion
+    CHECK(g_gpu_invalidations.load() == inv_before + 1); // strictly batched into 1 call!
+    // First pixel of 180-deg output is original (3, 1) -> Y=230; last pixel of run 0 is (2, 1) -> Y=170
+    CHECK(mem::ptr(OUT_ADDR)[3] == luma_at(r0, 4, 3, 1));
+    CHECK(mem::ptr(OUT_ADDR)[7] == luma_at(r0, 4, 2, 1));
+    // Run 1 starts at OUT_ADDR + 16 (8 unit + 8 gap) and holds original (1, 1) -> Y=110
+    CHECK(mem::ptr(OUT_ADDR + 16)[3] == luma_at(r0, 4, 1, 1));
+
+    // Reset rotation back to 0
+    send(0x0005, {0});
+    mem::decommit(BASE, 4 * mem::PAGE);
+}
+
+static void test_gsp_dirty_tracking_fast_fill_and_unlocked_gx() {
+    auto gsp = hle::get_service("gsp::Gpu");
+    auto y2r = hle::get_service("y2r:u");
+    CHECK(gsp != nullptr && y2r != nullptr);
+
+    constexpr uint32_t SHM_VA = 0x10020000u;
+    constexpr uint32_t TOP_LCD = 0x14200000u; // 400*240*3 = 288000 -> 0x47000 bytes
+    constexpr uint32_t SRC_BUF = 0x14280000u;
+    constexpr uint32_t FILL_BUF = 0x142D0000u;
+    constexpr uint32_t LCD_ALLOC = 0x50000u;
+
+    mem::commit(SHM_VA, mem::PAGE);
+    mem::commit(TOP_LCD, LCD_ALLOC);
+    mem::commit(SRC_BUF, LCD_ALLOC);
+    mem::commit(FILL_BUF, 0x10000u);
+    std::memset(mem::ptr(SHM_VA), 0, mem::PAGE);
+    std::memset(mem::ptr(TOP_LCD), 0, LCD_ALLOC);
+    std::memset(mem::ptr(SRC_BUF), 0x42, LCD_ALLOC);
+    std::memset(mem::ptr(FILL_BUF), 0xEE, 0x10000u);
+
+    std::mutex fake_klock;
+    std::unique_lock<std::mutex> lk(fake_klock);
+    auto call_gsp = [&](uint16_t id, std::initializer_list<uint32_t> args, uint32_t *out_cmd = nullptr) {
+        uint32_t cmd[64] = {};
+        hle::Request req{};
+        req.cmd = cmd;
+        req.lock = &lk;
+        req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+        int idx = 1;
+        for (uint32_t a : args) req.in[idx++] = a;
+        gsp->handle(req);
+        if (out_cmd) std::memcpy(out_cmd, cmd, sizeof cmd);
+        CHECK(lk.owns_lock());
+        return cmd[1];
+    };
+
+    // Re-register fresh GSP so shared memory is bound to SHM_VA cleanly.
+    hle::register_gsp();
+    gsp = hle::get_service("gsp::Gpu");
+    auto ev = std::make_shared<kernel::Event>(kernel::ResetType::OneShot, "gsp_c3");
+    uint32_t reply[64] = {};
+    call_gsp(0x0013, {0, 0, kernel::add_handle(ev)}, reply);
+    auto shm_obj = kernel::get<kernel::SharedMemory>(reply[4]);
+    CHECK(shm_obj != nullptr);
+    shm_obj->address = SHM_VA;
+    shm_obj->mapped = true;
+
+    // Helper to enqueue a single GX command on thread 0 and trigger queue processing.
+    auto push_gx = [&](const uint32_t c[8]) {
+        uint8_t *q = mem::ptr(SHM_VA + 0x800u);
+        uint8_t idx = (q[0] + q[1]) % 15;
+        std::memcpy(q + 0x20u + idx * 0x20u, c, 32);
+        q[1] = uint8_t(q[1] + 1);
+        CHECK(call_gsp(0x000C, {}) == kernel::RESULT_OK);
+    };
+
+    // 1. SetBufferSwap marks top LCD dirty -> first VBlank presents, second VBlank SKIPS unchanged frame!
+    g_present_calls[0] = 0;
+    CHECK(call_gsp(0x0005, {0, 0, TOP_LCD, TOP_LCD, 240 * 3, 1, 0, 0}) == kernel::RESULT_OK);
+    CHECK(g_vblank_cb != nullptr);
+    g_vblank_cb();
+    CHECK(g_present_calls[0] == 1);
+    g_vblank_cb(); // unchanged -> skipped!
+    CHECK(g_present_calls[0] == 1);
+    g_vblank_cb(); // still unchanged -> skipped!
+    CHECK(g_present_calls[0] == 1);
+
+    // 2. Heavy MemoryFill (zero + uniform byte fast-path and non-uniform) overlapping TOP_LCD marks dirty!
+    {
+        // Uniform zero 32-bit fill over 0x8000 bytes (>= 16 KiB heavy unlocked path)
+        uint32_t c[8] = {0x02, FILL_BUF, 0x00000000u, FILL_BUF + 0x8000u, 0, 0, 0, (2u << 8)};
+        push_gx(c);
+        for (uint32_t i = 0; i < 0x8000u; i++) CHECK(mem::ptr(FILL_BUF)[i] == 0x00u);
+
+        // Uniform 0x5A 24-bit fill (length 11 -> fills 9 bytes, leaves trailing 2 bytes untouched)
+        mem::ptr(FILL_BUF)[9] = 0xCC;
+        mem::ptr(FILL_BUF)[10] = 0xDD;
+        uint32_t c24[8] = {0x02, FILL_BUF, 0x005A5A5Au, FILL_BUF + 11u, 0, 0, 0, (1u << 8)};
+        push_gx(c24);
+        for (uint32_t i = 0; i < 9u; i++) CHECK(mem::ptr(FILL_BUF)[i] == 0x5Au);
+        CHECK(mem::ptr(FILL_BUF)[9] == 0xCC && mem::ptr(FILL_BUF)[10] == 0xDD);
+
+        // Non-uniform 16-bit fill
+        uint32_t c16[8] = {0x02, FILL_BUF, 0x00001234u, FILL_BUF + 8u, 0, 0, 0, 0u};
+        push_gx(c16);
+        CHECK(mem::ptr(FILL_BUF)[0] == 0x34 && mem::ptr(FILL_BUF)[1] == 0x12);
+
+        // Fill overlapping TOP_LCD marks top screen dirty -> next VBlank presents once, then skips!
+        uint32_t clcd[8] = {0x02, TOP_LCD, 0x77777777u, TOP_LCD + 0x4000u, 0, 0, 0, (2u << 8)};
+        push_gx(clcd);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 2);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 2);
+    }
+
+    // 3. Heavy RequestDma overlapping TOP_LCD runs unlocked and marks dirty!
+    {
+        uint32_t cdma[8] = {0x00, SRC_BUF, TOP_LCD, 0x5000u, 0, 0, 0, 0};
+        push_gx(cdma);
+        CHECK(mem::ptr(TOP_LCD)[0] == 0x42u && mem::ptr(TOP_LCD)[0x4FFFu] == 0x42u);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 3);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 3);
+    }
+
+    // 4. DisplayTransfer into TOP_LCD runs unlocked and marks dirty!
+    {
+        // 8x8 linear->linear RGB8 display transfer into TOP_LCD
+        uint32_t flags = (1u << 8) | (1u << 12) | 2u;
+        uint32_t cdt[8] = {0x03, SRC_BUF, TOP_LCD, (8u << 16) | 8u, (8u << 16) | 8u, flags, 0, 0};
+        push_gx(cdt);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 4);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 4);
+    }
+
+    // 5. TextureCopy into TOP_LCD runs unlocked and marks dirty!
+    {
+        uint32_t ctc[8] = {0x04, SRC_BUF, TOP_LCD, 0x100u, 0x00000010u, 0x00000010u, 0, 0};
+        push_gx(ctc);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 5);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 5);
+    }
+
+    // 6. Y2R output overlapping TOP_LCD marks GSP dirty via hle::gsp_mark_lcd_dirty!
+    {
+        auto send_y2r = [&](uint16_t id, std::initializer_list<uint32_t> args) {
+            uint32_t cmd[64] = {};
+            hle::Request req{};
+            req.cmd = cmd;
+            req.lock = &lk;
+            req.in[0] = (uint32_t(id) << 16) | (uint32_t(args.size()) << 6);
+            int idx = 1;
+            for (uint32_t a : args) req.in[idx++] = a;
+            y2r->handle(req);
+            CHECK(cmd[1] == kernel::RESULT_OK);
+        };
+        send_y2r(0x0001, {hle::y2r::YUV422_8});
+        send_y2r(0x0003, {hle::y2r::RGB8});
+        send_y2r(0x0005, {0});
+        send_y2r(0x0007, {0});
+        send_y2r(0x001A, {4});
+        send_y2r(0x001C, {2});
+        send_y2r(0x0010, {SRC_BUF, 8, 0, 0});
+        send_y2r(0x0011, {SRC_BUF, 4, 0, 0});
+        send_y2r(0x0012, {SRC_BUF, 4, 0, 0});
+        send_y2r(0x0018, {TOP_LCD, 24, 0, 0});
+        send_y2r(0x0026, {});
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 6);
+        g_vblank_cb();
+        CHECK(g_present_calls[0] == 6);
+    }
+
+    // 7. SetLcdForceBlack(1) presents black once and skips duplicates; SetLcdForceBlack(0) restores LCD!
+    CHECK(call_gsp(0x000B, {1}) == kernel::RESULT_OK);
+    g_vblank_cb();
+    CHECK(g_present_calls[0] == 7);
+    g_vblank_cb();
+    CHECK(g_present_calls[0] == 7);
+    CHECK(call_gsp(0x000B, {0}) == kernel::RESULT_OK);
+    g_vblank_cb();
+    CHECK(g_present_calls[0] == 8);
+
+    // 8. Real CRO code_generation() increments on place_code (load), remove_code (unload), and reset_for_test.
+    cro::reset_for_test();
+    static uint32_t test_mod_base = 0;
+    static const RecompEntry test_mod_fns[] = {{0x200u, dummy_cro_export_fn}};
+    static const RecompModule test_mod = {"gen_test_mod", &test_mod_base, test_mod_fns, 1, 0x200u, 0x300u};
+    g_test_cro_mods = &test_mod;
+    g_test_cro_mod_count = 1;
+
+    constexpr uint32_t MOD_BUF = 0x08750000u;
+    constexpr uint32_t MOD_RUN = 0x08760000u;
+    mem::commit(MOD_BUF, mem::PAGE);
+    std::memset(mem::ptr(MOD_BUF), 0, mem::PAGE);
+    std::memcpy(mem::ptr(MOD_BUF + 0x080), "CRO0", 4);
+    mem::write32(MOD_BUF + 0x0B0, 0x200);
+    mem::write32(MOD_BUF + 0x0B4, 0x100);
+    mem::write32(MOD_BUF + 0x0C0, 0x300);
+    std::memcpy(mem::ptr(MOD_BUF + 0x300), "gen_test_mod", 13);
+    mem::write32(MOD_BUF + 0x0C8, 0x320);
+    mem::write32(MOD_BUF + 0x0CC, 1);
+    mem::write32(MOD_BUF + 0x320, 0x200);
+    mem::write32(MOD_BUF + 0x324, 0x100);
+    mem::write32(MOD_BUF + 0x328, 0);
+
+    const uint64_t gen0 = cro::code_generation();
+    uint32_t fixed = 0;
+    CHECK(cro::load(MOD_BUF, MOD_RUN, mem::PAGE, 0, 0, 0, 0, true, 0, &fixed) == 0);
+    const uint64_t gen1 = cro::code_generation();
+    CHECK(gen1 > gen0);
+    CHECK(cro::lookup(MOD_RUN + 0x200u) == dummy_cro_export_fn);
+
+    CHECK(cro::unload(MOD_RUN) == 0);
+    const uint64_t gen2 = cro::code_generation();
+    CHECK(gen2 > gen1);
+    CHECK(cro::lookup(MOD_RUN + 0x200u) == nullptr);
+
+    cro::reset_for_test();
+    CHECK(cro::code_generation() > gen2);
+    g_test_cro_mods = nullptr;
+    g_test_cro_mod_count = 0;
+
+    mem::decommit(MOD_BUF, mem::PAGE);
+    mem::decommit(FILL_BUF, 0x10000u);
+    mem::decommit(SRC_BUF, LCD_ALLOC);
+    mem::decommit(TOP_LCD, LCD_ALLOC);
+    mem::decommit(SHM_VA, mem::PAGE);
+}
+
 int main() {
     mem::init();
     test_log_bounds_and_concurrency();
@@ -1250,6 +1572,8 @@ int main() {
     test_cro_rebase_failure_data_reloc_and_link_unlink();
     test_cro_ie3_manual_link_sequence();
     test_task_cancellation_and_thread_teardown();
+    test_y2r_rotation_and_batched_invalidation();
+    test_gsp_dirty_tracking_fast_fill_and_unlocked_gx();
     std::printf("test_video_cro: all checks passed\n");
     return 0;
 }

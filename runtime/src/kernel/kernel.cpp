@@ -25,14 +25,14 @@ struct Process : Object {
 
 const auto start_time = std::chrono::steady_clock::now();
 
-RecompFn lookup(uint32_t addr) {
-    addr &= ~1u;
-    const RecompEntry *begin = game_code::functions(), *end = begin + game_code::function_count();
-    auto it = std::lower_bound(begin, end, addr,
-                               [](const RecompEntry &e, uint32_t a) { return e.addr < a; });
-    if (it != end && it->addr == addr) return it->fn;
-    return cro::lookup(addr); // in a CRO module
-}
+struct LookupCacheEntry {
+    uint32_t addr = 0;
+    RecompFn fn = nullptr;
+    uint64_t gen = 0;
+};
+constexpr size_t LOOKUP_CACHE_SIZE = 4096;
+constexpr uint32_t LOOKUP_CACHE_MASK = uint32_t(LOOKUP_CACHE_SIZE - 1);
+thread_local LookupCacheEntry tls_lookup_cache[LOOKUP_CACHE_SIZE];
 
 Thread *pick_next() {
     Thread *best = nullptr;
@@ -199,6 +199,29 @@ void thread_main(std::shared_ptr<Thread> t) {
 Kernel &k() {
     static Kernel kernel;
     return kernel;
+}
+
+RecompFn lookup(uint32_t addr) {
+    addr &= ~1u;
+    const uint64_t gen = cro::code_generation();
+    LookupCacheEntry &slot = tls_lookup_cache[(addr >> 2) & LOOKUP_CACHE_MASK];
+    if (slot.fn && slot.addr == addr && slot.gen == gen) return slot.fn;
+
+    RecompFn fn = nullptr;
+    const RecompEntry *begin = game_code::functions(), *end = begin + game_code::function_count();
+    auto it = std::lower_bound(begin, end, addr,
+                               [](const RecompEntry &e, uint32_t a) { return e.addr < a; });
+    if (it != end && it->addr == addr) {
+        fn = it->fn;
+    } else {
+        fn = cro::lookup(addr); // in a CRO module
+    }
+    if (fn) {
+        slot.addr = addr;
+        slot.fn = fn;
+        slot.gen = gen;
+    }
+    return fn;
 }
 
 void set_paused(bool paused) {
