@@ -163,4 +163,69 @@ inline bool parse_widescreen_env(const char *val, int *margin_out) {
     return true;
 }
 
+// Maps the requested bottom-screen widescreen margin (0=off, 32=16:10, 54=16:9, 120=21:9)
+// to the corresponding margin for the 400x240 (5:3) top screen so both reach the same target
+// aspect ratio: off->0 (400), 16:10->0 (400, since 5:3 > 16:10), 16:9->14 (428), 21:9->80 (560).
+inline int top_widescreen_margin(int bottom_margin) {
+    return std::max(0, std::clamp(bottom_margin, 0, 120) - 40);
+}
+
+// Computes the effective widescreen margin (extra PICA Y rows per side) for a screen.
+// Pure-2D screens (has_3d == false) always return 0 so 2D title art, minimaps, save select,
+// and menus keep exact native 5:3 (400x240) / 4:3 (320x240) proportions without distortion.
+inline int screen_widescreen_margin(ScreenKind screen, int bottom_margin, bool has_3d) {
+    const int clamped = std::clamp(bottom_margin, 0, 120);
+    if (clamped <= 0 || !has_3d) return 0;
+    if (screen == ScreenKind::Bottom) return clamped;
+    if (screen == ScreenKind::Top) return top_widescreen_margin(clamped);
+    return 0;
+}
+
+// Per-screen latched 3D state for widescreen target allocation (updated only at frame boundaries
+// so a screen's render target margin never changes mid-frame). Enters widescreen on the next
+// frame after any 3D draw; reverts to native 2D after `off_frames` consecutive 2D-only frames
+// (or immediately when 3D moves to the opposite screen), preventing 1-frame flash/fadeout flicker.
+struct ScreenWidescreenLatch {
+    int off_frames = 2;
+    bool top_active = false;
+    bool bottom_active = false;
+    int top_no_3d_streak = 0;
+    int bottom_no_3d_streak = 0;
+
+    void reset() {
+        top_active = bottom_active = false;
+        top_no_3d_streak = bottom_no_3d_streak = 0;
+    }
+
+    bool active_for(ScreenKind screen) const {
+        if (screen == ScreenKind::Top) return top_active;
+        if (screen == ScreenKind::Bottom) return bottom_active;
+        return false;
+    }
+
+    void on_frame_done(ScreenKind screen, bool had_3d) {
+        if (screen == ScreenKind::Top) {
+            if (had_3d) {
+                top_active = true;
+                top_no_3d_streak = 0;
+            } else if (top_active) {
+                if (bottom_active || ++top_no_3d_streak >= std::max(1, off_frames)) {
+                    top_active = false;
+                    top_no_3d_streak = 0;
+                }
+            }
+        } else if (screen == ScreenKind::Bottom) {
+            if (had_3d) {
+                bottom_active = true;
+                bottom_no_3d_streak = 0;
+            } else if (bottom_active) {
+                if (top_active || ++bottom_no_3d_streak >= std::max(1, off_frames)) {
+                    bottom_active = false;
+                    bottom_no_3d_streak = 0;
+                }
+            }
+        }
+    }
+};
+
 } // namespace pica

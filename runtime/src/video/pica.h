@@ -22,6 +22,7 @@ struct SceneInfo {
     int top_draws = 0, top_3d_draws = 0, bottom_draws = 0, bottom_3d_draws = 0;
     std::vector<uint64_t> bottom_textures; // signatures
     uint64_t serial = 0;
+    uint64_t top_serial = 0, bottom_serial = 0;
 };
 SceneInfo scene_info();
 // Enables/disables per-draw bottom-screen texture signature hashing used only by standalone smart layout.

@@ -211,9 +211,9 @@ SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format
 }
 
 Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, bool depth, const TargetGeometry &tg) {
-    int margin, scale;
-    requested_enhancement(&margin, &scale);
-    if (tg.screen != ScreenKind::Bottom) margin = 0; // only bottom-screen targets widen
+    int req_margin = 0, scale = 1;
+    requested_enhancement(&req_margin, &scale);
+    const int margin = active_widescreen_margin(tg.screen);
     const uint32_t vis_h = tg.visible_h ? tg.visible_h : h;
     for (auto &s : surfaces)
         if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth &&
@@ -235,8 +235,8 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
 }
 
 Surface *find_color_surface(uint32_t addr) {
-    int cur_margin = 0, cur_scale = 1;
-    requested_enhancement(&cur_margin, &cur_scale);
+    int req_margin = 0, cur_scale = 1;
+    requested_enhancement(&req_margin, &cur_scale);
     Surface *best = nullptr;
     for (auto &s : surfaces) {
         if (s->depth || s->addr != addr) continue;
@@ -249,9 +249,10 @@ Surface *find_color_surface(uint32_t addr) {
         if (area > best_area) {
             best = s.get();
         } else if (area == best_area) {
-            const int target_margin = s->screen == ScreenKind::Bottom ? cur_margin : 0;
-            const bool s_cur = (s->scale == cur_scale && s->margin == target_margin && !s->reload);
-            const bool b_cur = (best->scale == cur_scale && best->margin == target_margin && !best->reload);
+            const int s_margin = active_widescreen_margin(s->screen);
+            const int b_margin = active_widescreen_margin(best->screen);
+            const bool s_cur = (s->scale == cur_scale && s->margin == s_margin && !s->reload);
+            const bool b_cur = (best->scale == cur_scale && best->margin == b_margin && !best->reload);
             if ((s_cur && !b_cur) || (s_cur == b_cur && s->last_used >= best->last_used)) best = s.get();
         }
     }
@@ -2047,8 +2048,10 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
             }
         }
         // Only stretch full-screen 2D layers when a 3D scene is active on the widened screen;
-        // pure-2D menus keep crisp 4:3 proportions and exact touch alignment.
-        const bool allow_2d_stretch = (cur.color->screen == ScreenKind::Top) || bottom_has_3d();
+        // pure-2D menus keep crisp native proportions and exact touch alignment.
+        const bool allow_2d_stretch =
+            (cur.color->screen == ScreenKind::Top) ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
+                                                   : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
         bool full_screen = draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
                            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f &&
                             xhi >= 0.99f);
@@ -2616,9 +2619,9 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         return false;
     }
     uint32_t p = to_physical(in);
-    int cur_margin = 0, cur_scale = 1;
-    requested_enhancement(&cur_margin, &cur_scale);
-    if (scr != ScreenKind::Bottom) cur_margin = 0;
+    int req_margin = 0, cur_scale = 1;
+    requested_enhancement(&req_margin, &cur_scale);
+    const int cur_margin = active_widescreen_margin(scr);
     Surface *src = nullptr;
     for (auto &s : surfaces) {
         if (s->depth || s->addr != p || s->width != in_w || s->height != in_h) continue;
@@ -2626,13 +2629,16 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
             src = s.get();
             continue;
         }
-        const bool s_cur = (s->scale == cur_scale && s->margin == cur_margin);
-        const bool src_cur = (src->scale == cur_scale && src->margin == cur_margin);
+        const bool s_cur = (s->scale == cur_scale && s->margin == cur_margin && !s->reload);
+        const bool src_cur = (src->scale == cur_scale && src->margin == cur_margin && !src->reload);
         if ((s_cur && !src_cur) || (s_cur == src_cur && s->last_used >= src->last_used)) src = s.get();
     }
     // the LCDs take linear RGB output; other transfers (into textures) go through guest memory
     bool to_lcd = is_lcd_transfer_flags(flags);
-    if (!src || !to_lcd) {
+    // If only a stale surface at a different widescreen margin exists and nothing was drawn into
+    // it (e.g. a MemoryFill-only black bottom screen during a top-screen Hissatsu), fall back to
+    // guest memory so the LCD adopts the exact native aspect ratio immediately.
+    if (!src || !to_lcd || (src->margin != cur_margin && !src->drawn)) {
         if (top) end_interp_frame();
         else if (right_eye) discard_interp_frame();
         return false;

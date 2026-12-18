@@ -170,6 +170,72 @@ void test_pure_classification() {
     CHECK(parse_widescreen_env("21:9", &m) && m == 120);
     CHECK(parse_widescreen_env("48", &m) && m == 48);
     CHECK(parse_widescreen_env("999", &m) && m == 120);
+
+    // Top-screen 5:3 (400x240) widescreen margin derivation & pure-2D protection
+    CHECK(top_widescreen_margin(0) == 0);
+    CHECK(top_widescreen_margin(32) == 0);   // 16:10 (384) < native 5:3 (400) -> no stretch
+    CHECK(top_widescreen_margin(54) == 14);  // 16:9 -> 400 + 2*14 = 428
+    CHECK(top_widescreen_margin(120) == 80); // 21:9 -> 400 + 2*80 = 560
+
+    // Pure-2D screens ALWAYS stay margin=0 regardless of requested widescreen shape.
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 54, false) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 120, false) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 54, false) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 120, false) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Unknown, 54, true) == 0);
+
+    // Active 3D screens widen to the exact matching aspect ratio.
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 0, true) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 32, true) == 32);
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 54, true) == 54);
+    CHECK(screen_widescreen_margin(ScreenKind::Bottom, 120, true) == 120);
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 0, true) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 32, true) == 0);
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 54, true) == 14);
+    CHECK(screen_widescreen_margin(ScreenKind::Top, 120, true) == 80);
+
+    // ScreenWidescreenLatch hysteresis: pure 2D stays 0, 3D activates immediately for next frame,
+    // 1-frame flash does not drop widescreen, 2D-only menus or opposite-screen 3D revert cleanly.
+    ScreenWidescreenLatch latch;
+    CHECK(!latch.active_for(ScreenKind::Top) && !latch.active_for(ScreenKind::Bottom));
+    latch.on_frame_done(ScreenKind::Top, false);
+    latch.on_frame_done(ScreenKind::Bottom, false);
+    CHECK(!latch.active_for(ScreenKind::Top) && !latch.active_for(ScreenKind::Bottom));
+
+    // Enter overworld (Bottom 3D, Top 2D minimap)
+    latch.on_frame_done(ScreenKind::Bottom, true);
+    latch.on_frame_done(ScreenKind::Top, false);
+    CHECK(!latch.active_for(ScreenKind::Top) && latch.active_for(ScreenKind::Bottom));
+
+    // 1-frame flash/fadeout during overworld does not drop Bottom widescreen
+    latch.on_frame_done(ScreenKind::Bottom, false);
+    CHECK(latch.active_for(ScreenKind::Bottom));
+    latch.on_frame_done(ScreenKind::Bottom, true);
+    CHECK(latch.active_for(ScreenKind::Bottom));
+
+    // 2 consecutive 2D-only frames (e.g. menu) cleanly drop Bottom widescreen
+    latch.on_frame_done(ScreenKind::Bottom, false);
+    CHECK(latch.active_for(ScreenKind::Bottom));
+    latch.on_frame_done(ScreenKind::Bottom, false);
+    CHECK(!latch.active_for(ScreenKind::Bottom));
+
+    // Overworld -> Hissatsu (Top 3D starts, Bottom goes 2D/black -> Bottom drops immediately)
+    latch.on_frame_done(ScreenKind::Bottom, true);
+    CHECK(latch.active_for(ScreenKind::Bottom));
+    latch.on_frame_done(ScreenKind::Top, true);
+    latch.on_frame_done(ScreenKind::Bottom, false);
+    CHECK(latch.active_for(ScreenKind::Top) && !latch.active_for(ScreenKind::Bottom));
+
+    // 1-frame white flash during Hissatsu does not drop Top widescreen
+    latch.on_frame_done(ScreenKind::Top, false);
+    CHECK(latch.active_for(ScreenKind::Top));
+    latch.on_frame_done(ScreenKind::Top, true);
+    CHECK(latch.active_for(ScreenKind::Top));
+
+    // Hissatsu -> Back to pitch (Bottom 3D resumes, Top goes 2D scoreboard -> Top drops immediately)
+    latch.on_frame_done(ScreenKind::Bottom, true);
+    latch.on_frame_done(ScreenKind::Top, false);
+    CHECK(!latch.active_for(ScreenKind::Top) && latch.active_for(ScreenKind::Bottom));
 }
 
 void test_padded_software_widescreen_and_scale() {
@@ -177,6 +243,7 @@ void test_padded_software_widescreen_and_scale() {
     mem::init();
     mem::commit(mem::VRAM_BASE, mem::VRAM_SIZE);
     std::memset(mem::ptr(mem::VRAM_BASE), 0, mem::VRAM_SIZE);
+    reset_scene_widescreen_state();
 
     constexpr uint32_t FB_PADDR = 0x180C4E00u;
     constexpr uint32_t FB_VADDR = mem::VRAM_BASE + 0x0C4E00u;
@@ -190,86 +257,125 @@ void test_padded_software_widescreen_and_scale() {
     CHECK(is_right_eye_lcd(LCD_TOP_R));
     CHECK(!is_right_eye_lcd(LCD_BOT));
 
-    // 1. Padded 256x512 top screen @ 16:9 (margin=54) & 2x scale stays native 5:3 -> 800x480 upright!
+    auto draw_quad_and_xfer = [&](uint32_t fb_h, float vp_h, uint32_t lcd_out, bool is_3d, float r, float g, float b) {
+        const ScreenKind scr = (vp_h > 350.0f) ? ScreenKind::Top : ScreenKind::Bottom;
+        setup_basic_pica_state(FB_PADDR, 256, fb_h, 0, 112, 240.0f, vp_h, 112, fb_h - 1u);
+        begin_draw();
+        const float w = is_3d ? 2.0f : 1.0f;
+        const float ext = is_3d ? 4.0f : 1.0f;
+        const Vertex a = make_vtx(-w, -ext, -0.5f, w, r, g, b);
+        const Vertex bv = make_vtx(w, -ext, -0.5f, w, r, g, b);
+        const Vertex c = make_vtx(w, ext, -0.5f, w, r, g, b);
+        const Vertex d = make_vtx(-w, ext, -0.5f, w, r, g, b);
+        draw_triangle(a, bv, c);
+        draw_triangle(a, c, d);
+        end_draw();
+        flush_draws();
+        note_scene_draw(scr, is_3d);
+        display_transfer(FB_VADDR, lcd_out, (fb_h << 16) | 256u, (uint32_t(vp_h) << 16) | 240u, 0x00001004u);
+    };
+
+    uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
+    std::vector<uint8_t> rgba;
+    auto px = [&](int x, int y) -> const uint8_t * { return &rgba[(size_t(y) * cols + size_t(x)) * 4u]; };
+
+    // 1. Pure 2D screens (Title / Save select / Menus) @ 16:9 (margin=54) & 2x scale:
+    //    Top stays exact native 5:3 (800x480, margin=0) and Bottom stays exact native 4:3 (640x480, margin=0).
     set_widescreen_margin(54);
     set_resolution_scale(2);
     set_camera_zoom(1.0f);
 
-    setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
-    begin_draw();
-    const Vertex a = make_vtx(-2.0f, -2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex b = make_vtx(2.0f, -2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex c = make_vtx(2.0f, 2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    const Vertex d = make_vtx(-2.0f, 2.0f, -0.5f, 2.0f, 1.0f, 0.0f, 0.0f);
-    draw_triangle(a, b, c);
-    draw_triangle(a, c, d);
-    end_draw();
-    flush_draws();
-
     const uint64_t serial_before = take_frame_timing().serial;
-    display_transfer(FB_VADDR, LCD_TOP_L, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, false, 1.0f, 0.0f, 0.0f);
 
     const FrameTiming ft_left = take_frame_timing();
     CHECK(ft_left.serial == serial_before + 1);
     CHECK(ft_left.scale == 2);
 
-    uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
     const uint8_t *wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
     CHECK(wide_top != nullptr);
     CHECK(cols == 800u && col_h == 480u && fmt == FB_RGB8);
-
-    std::vector<uint8_t> rgba(size_t(cols) * col_h * 4u, 0);
+    rgba.assign(size_t(cols) * col_h * 4u, 0);
     read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
-    auto px = [&](int x, int y) -> const uint8_t * { return &rgba[(size_t(y) * cols + size_t(x)) * 4u]; };
     CHECK(px(4, 240)[0] == 255 && px(4, 240)[1] == 0 && px(4, 240)[2] == 0);
     CHECK(px(400, 240)[0] == 255 && px(400, 240)[1] == 0 && px(400, 240)[2] == 0);
     CHECK(px(795, 240)[0] == 255 && px(795, 240)[1] == 0 && px(795, 240)[2] == 0);
+
+    // Pure-2D bottom screen stays exact native 4:3 (640x480 at 2x, margin=0).
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, false, 0.5f, 0.5f, 0.0f);
+    const uint8_t *wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_bot != nullptr);
+    CHECK(cols == 640u && col_h == 480u && fmt == FB_RGB8);
 
     // 2. Stereoscopic right-eye transfer MUST NOT advance AutoResolution frame timing!
     display_transfer(FB_VADDR, LCD_TOP_R, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
     CHECK(take_frame_timing().serial == ft_left.serial);
 
-    // 3. Padded 256x432 bottom screen reusing SAME FB_PADDR @ 16:9 (margin=54) & 2x -> 856x480 upright solid green!
-    setup_basic_pica_state(FB_PADDR, 256, 432, 0, 112, 240.0f, 320.0f, 112, 431);
-    begin_draw();
-    const Vertex ga = make_vtx(-2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gb = make_vtx(2.0f, -3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gc = make_vtx(2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    const Vertex gd = make_vtx(-2.0f, 3.5f, -0.5f, 2.0f, 0.0f, 1.0f, 0.0f);
-    draw_triangle(ga, gb, gc);
-    draw_triangle(ga, gc, gd);
-    end_draw();
-    flush_draws();
-    display_transfer(FB_VADDR, LCD_BOT, (432u << 16) | 256u, (320u << 16) | 240u, 0x00001004u);
+    // 3. Overworld (Bottom 3D, Top 2D minimap) @ 16:9 (margin=54) & 2x:
+    //    Frame 1 primes Bottom 3D; Frame 2 widens Bottom to 856x480 (428x240) while Top stays 800x480 (400x240).
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, true, 0.0f, 1.0f, 0.0f); // prime Bottom 3D
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, false, 1.0f, 0.0f, 0.0f);
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, true, 0.0f, 1.0f, 0.0f); // widened Bottom 3D
 
-    const uint8_t *wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
     CHECK(wide_bot != nullptr);
     CHECK(cols == 856u && col_h == 480u && fmt == FB_RGB8);
     rgba.assign(size_t(cols) * col_h * 4u, 0);
     read_lcd_host(wide_bot, stride, fmt, int(cols), int(col_h), rgba.data());
-    // Left widescreen margin, center, and right widescreen margin all solid green!
     CHECK(px(4, 240)[0] == 0 && px(4, 240)[1] == 255 && px(4, 240)[2] == 0);
     CHECK(px(428, 240)[0] == 0 && px(428, 240)[1] == 255 && px(428, 240)[2] == 0);
     CHECK(px(851, 240)[0] == 0 && px(851, 240)[1] == 255 && px(851, 240)[2] == 0);
 
-    // Top screen wide_lcd entry must still remain intact after bottom screen transfer!
+    // Top 2D minimap remains exact 5:3 (800x480).
     CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) != nullptr);
     CHECK(cols == 800u && col_h == 480u);
 
-    // 4. Verify Bottom 21:9 (margin=120) @ 1x -> 560x240 upright!
+    // 4. Top-3D Hissatsu transition (Top 3D, Bottom 2D/black) @ 16:9 & 2x:
+    //    Top widens to 856x480 (margin=14 -> 428x240), Bottom cleanly reverts to 640x480 (margin=0 -> 320x240)!
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, true, 1.0f, 0.0f, 1.0f); // prime Top 3D
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, false, 0.0f, 0.0f, 0.0f);  // Bottom drops 3D
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, true, 1.0f, 0.0f, 1.0f); // widened Top 3D 16:9!
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, false, 0.0f, 0.0f, 0.0f);  // native 4:3 Bottom
+
+    wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_top != nullptr);
+    CHECK(cols == 856u && col_h == 480u && fmt == FB_RGB8);
+    rgba.assign(size_t(cols) * col_h * 4u, 0);
+    read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
+    CHECK(px(4, 240)[0] == 255 && px(4, 240)[1] == 0 && px(4, 240)[2] == 255);
+    CHECK(px(428, 240)[0] == 255 && px(428, 240)[1] == 0 && px(428, 240)[2] == 255);
+    CHECK(px(851, 240)[0] == 255 && px(851, 240)[1] == 0 && px(851, 240)[2] == 255);
+
+    wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_bot != nullptr);
+    CHECK(cols == 640u && col_h == 480u);
+
+    // 5. Top-3D Hissatsu @ 16:10 (margin=32) & 2x stays native 5:3 (800x480, top_margin=0).
+    set_widescreen_margin(32);
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, true, 1.0f, 1.0f, 0.0f);
+    wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_top != nullptr && cols == 800u && col_h == 480u);
+
+    // 6. Top-3D Hissatsu @ 21:9 (margin=120) & 1x -> Top widens to 560x240 (top_margin=80),
+    //    while 2D Bottom @ 1x clears its wide_lcd entry cleanly (no stale shadow!).
     set_widescreen_margin(120);
     set_resolution_scale(1);
-    setup_basic_pica_state(FB_PADDR, 256, 432, 0, 112, 240.0f, 320.0f, 112, 431);
-    begin_draw();
-    const Vertex ba = make_vtx(-2.0f, -4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bb = make_vtx(2.0f, -4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bc = make_vtx(2.0f, 4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    const Vertex bd = make_vtx(-2.0f, 4.0f, -0.5f, 2.0f, 0.0f, 0.0f, 1.0f);
-    draw_triangle(ba, bb, bc);
-    draw_triangle(ba, bc, bd);
-    end_draw();
-    flush_draws();
-    display_transfer(FB_VADDR, LCD_BOT, (432u << 16) | 256u, (320u << 16) | 240u, 0x00001004u);
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, true, 0.0f, 1.0f, 1.0f);
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, false, 0.0f, 0.0f, 0.0f);
+
+    wide_top = wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt);
+    CHECK(wide_top != nullptr && cols == 560u && col_h == 240u);
+    rgba.assign(size_t(cols) * col_h * 4u, 0);
+    read_lcd_host(wide_top, stride, fmt, int(cols), int(col_h), rgba.data());
+    CHECK(px(4, 120)[0] == 0 && px(4, 120)[1] == 255 && px(4, 120)[2] == 255);
+    CHECK(px(555, 120)[0] == 0 && px(555, 120)[1] == 255 && px(555, 120)[2] == 255);
+    CHECK(wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt) == nullptr);
+
+    // 7. Return from Hissatsu to Bottom-3D 21:9 (margin=120) @ 1x -> Bottom 560x240 solid blue, Top native 1x!
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, true, 0.0f, 0.0f, 1.0f);   // prime Bottom 3D
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, false, 0.0f, 0.0f, 0.0f); // Top drops 3D
+    draw_quad_and_xfer(432, 320.0f, LCD_BOT, true, 0.0f, 0.0f, 1.0f);   // widened Bottom 21:9
+    draw_quad_and_xfer(512, 400.0f, LCD_TOP_L, false, 0.0f, 0.0f, 0.0f); // native 1x Top
 
     wide_bot = wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt);
     CHECK(wide_bot != nullptr);
@@ -278,8 +384,9 @@ void test_padded_software_widescreen_and_scale() {
     read_lcd_host(wide_bot, stride, fmt, int(cols), int(col_h), rgba.data());
     CHECK(px(4, 120)[0] == 0 && px(4, 120)[1] == 0 && px(4, 120)[2] == 255);
     CHECK(px(555, 120)[0] == 0 && px(555, 120)[1] == 0 && px(555, 120)[2] == 255);
+    CHECK(wide_lcd(LCD_TOP_L, &cols, &col_h, &stride, &fmt) == nullptr);
 
-    // 5. Reset enhancements -> native 1x disables wide_lcd cleanly
+    // 8. Reset enhancements -> native 1x disables wide_lcd cleanly
     set_widescreen_margin(0);
     set_resolution_scale(1);
     CHECK(wide_lcd(LCD_BOT, &cols, &col_h, &stride, &fmt) == nullptr);

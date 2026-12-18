@@ -117,6 +117,7 @@ struct State {
     int sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;
     float half_w = 0, half_h = 0, vx = 0, vy = 0, depth_scale = 0, depth_offset = 0;
     bool wide = false;  // drawing into the enhanced shadow of a top- or bottom-screen target
+    ScreenKind screen = ScreenKind::Unknown;
     float wide_k = 1.0f; // its width over the original visible width (for the wider 3D frustum)
     int scale = 1, margin = 0;
     uint32_t orig_height = 0, pad_y = 0;
@@ -1091,6 +1092,7 @@ void begin_draw() {
     }
     cur.color_addr = color_addr, cur.depth_addr = depth_addr;
     cur.orig_height = cur.height, cur.pad_y = 0;
+    cur.screen = current_target_geometry().screen;
     ShadowTarget shadow;
     cur.wide = cur.color && wide_target(color_addr, cur.depth ? depth_addr : 0, cur.width, cur.height, cur.color_format,
                                       cur.depth_format, &shadow);
@@ -1200,9 +1202,12 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
                 xlo = std::min(xlo, in[i].a[POS] / w), xhi = std::max(xhi, in[i].a[POS] / w);
             }
         }
+        const bool allow_2d_stretch =
+            (cur.screen == ScreenKind::Top) ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
+                                            : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
         const bool stretch_2d =
             draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
-            (!perspective && bottom_has_3d() && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f);
+            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f);
         if (stretch_2d) {
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] *= cur.wide_k;
             ky = cur.wide_k;

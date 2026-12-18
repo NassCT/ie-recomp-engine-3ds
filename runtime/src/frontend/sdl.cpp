@@ -900,8 +900,9 @@ SDL_FRect pip_rect_from_settings(const Settings &s, float canvas_w, float canvas
 }
 
 struct Layout {
-    float top_width = TOP_WIDTH;       // the top screen's current width (native 400)
-    float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (wider in widescreen)
+    float top_width = TOP_WIDTH;       // the top screen's current width (400 native, wider during Top-3D widescreen)
+    float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
+    bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -1008,6 +1009,7 @@ struct Layout {
         in.bottom_width = bottom_width;
         in.second_window = s.second_window;
         in.swap_screens = s.swap_screens;
+        in.top_3d_focus = top_3d_focus;
         in.pip = s.picture_in_picture;
         in.pip_spot = s.pip_spot;
         in.pip_x = s.pip_x;
@@ -2454,6 +2456,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     constexpr uint64_t kAchHoldMs = 3500;
     constexpr uint64_t kAchTotalMs = kAchFadeMs * 2 + kAchHoldMs;
 
+    ActiveScreenTracker active_screen_tracker;
+    uint64_t last_focus_top_serial = 0, last_focus_bot_serial = 0;
+    int top_frames_without_bot = 0, bot_frames_without_top = 0;
+
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
@@ -2851,6 +2857,31 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
                 SDL_UpdateTexture(textures[i], nullptr, frames[i].data(), fw * 4);
                 frame_dirty[i] = false;
+            }
+        }
+        if (!paused) {
+            const pica::SceneInfo si = pica::scene_info();
+            const bool top_adv = si.top_serial != last_focus_top_serial;
+            const bool bot_adv = si.bottom_serial != last_focus_bot_serial;
+            if (top_adv || bot_adv) {
+                if (top_adv && !bot_adv) ++top_frames_without_bot, bot_frames_without_top = 0;
+                else if (bot_adv && !top_adv) ++bot_frames_without_top, top_frames_without_bot = 0;
+                else top_frames_without_bot = bot_frames_without_top = 0;
+                last_focus_top_serial = si.top_serial;
+                last_focus_bot_serial = si.bottom_serial;
+                // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
+                constexpr int kStaleScreenFrames = 3;
+                const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
+                const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames;
+                // Avoid double-counting a single game frame when top and bottom transfers land on
+                // separate 60 Hz ticks: advance on top updates, or on bottom updates when top has no 3D.
+                if (top_adv || !top_3d) {
+                    if (active_screen_tracker.update(top_3d, bot_3d)) {
+                        layout.top_3d_focus = active_screen_tracker.top_3d_focus;
+                        need_layout = true;
+                        LOG("layout: active 3D focus -> %s screen", layout.top_3d_focus ? "top" : "bottom");
+                    }
+                }
             }
         }
         if (need_layout) apply_layout();
