@@ -137,12 +137,17 @@ float camera_zoom() { return float(zoom_percent.load(std::memory_order_relaxed))
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out) {
     wide_margin = requested_margin, scale = requested_scale;
-    if (!color_addr || (!wide_margin && scale == 1)) return false;
+    if (!color_addr) return false;
 
     const TargetGeometry tg = current_target_geometry();
     if (tg.screen != ScreenKind::Top && tg.screen != ScreenKind::Bottom) return false;
-    const int target_margin = tg.screen == ScreenKind::Bottom ? wide_margin : 0;
-    if (!target_margin && scale == 1) return false;
+    const int target_margin = active_widescreen_margin(tg.screen);
+    if (!target_margin && scale == 1) {
+        for (Shadow &sh : shadows) {
+            if (sh.color_addr == color_addr && sh.width == width && sh.height == height) sh.color.clear();
+        }
+        return false;
+    }
 
     Shadow &sh = acquire_shadow(color_addr, width, height);
     if (sh.color.empty() || sh.color_addr != color_addr || sh.width != width || sh.height != height ||
@@ -200,9 +205,11 @@ void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in
             break;
         }
     }
-    const int cur_margin = requested_margin.load(std::memory_order_relaxed);
+    const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
+    const int target_margin = active_widescreen_margin(scr);
     const int cur_scale = requested_scale.load(std::memory_order_relaxed);
-    if (!sh || !is_lcd_transfer_flags(flags) || (!cur_margin && cur_scale == 1) || (!sh->margin && sh->scale == 1)) {
+    if (!sh || !is_lcd_transfer_flags(flags) || (!target_margin && cur_scale == 1) || sh->margin != target_margin ||
+        sh->scale != cur_scale || (!sh->margin && sh->scale == 1)) {
         wide_frames.erase(out); // this framebuffer now holds an ordinary frame
         return;
     }

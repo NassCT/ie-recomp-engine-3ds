@@ -325,6 +325,12 @@ TargetGeometry current_target_geometry();
 // Publishes scene counters on display transfer (right_eye resets building state without publishing).
 void scene_frame_done(ScreenKind screen, bool right_eye);
 bool bottom_has_3d();
+// Frame-latched per-screen 3D widescreen state (constant across a frame; committed after transfer).
+bool screen_widescreen_3d(ScreenKind screen);
+int active_widescreen_margin(ScreenKind screen);
+void commit_widescreen_frame(ScreenKind screen, bool right_eye);
+void note_scene_draw(ScreenKind screen, bool is_3d);
+void reset_scene_widescreen_state();
 // redirects a top/bottom render target to its enhanced shadow; false if this target isn't enhanced
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out);

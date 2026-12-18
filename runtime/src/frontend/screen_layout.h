@@ -80,13 +80,46 @@ inline Rect pip_rect_from_params(const std::string &pip_spot, float pip_x, float
     return pip_rect_for_spot(spot_idx, canvas_w, canvas_h, small_w, small_h, pip_size);
 }
 
+// Tracks which 3DS screen currently carries the sole 3D scene (e.g. IE3 overworld/pitch on Bottom
+// vs 3D Hissatsu / 3D shots / 3D cutscenes on Top) with hysteresis so 1-frame fadeouts or flashes
+// never cause screen-swap flicker in Hybrid and Single layouts.
+struct ActiveScreenTracker {
+    int promote_frames = 2; // consecutive (top_3d && !bottom_3d) frames to promote Top
+    int revert_frames = 3;  // consecutive (!top_3d || bottom_3d) frames to revert to Bottom
+    bool top_3d_focus = false;
+    int streak = 0;
+
+    void reset() {
+        top_3d_focus = false;
+        streak = 0;
+    }
+
+    // Feeds one frame's 3D status; returns true iff `top_3d_focus` changed.
+    bool update(bool top_has_3d, bool bottom_has_3d) {
+        const bool want_top = top_has_3d && !bottom_has_3d;
+        if (want_top == top_3d_focus) {
+            streak = 0;
+            return false;
+        }
+        ++streak;
+        const int needed = want_top ? std::max(1, promote_frames) : std::max(1, revert_frames);
+        if (streak >= needed) {
+            top_3d_focus = want_top;
+            streak = 0;
+            return true;
+        }
+        return false;
+    }
+};
+
 struct ScreenLayoutInput {
     std::string layout = "hybrid";            // hybrid, stacked, side-by-side, single
     std::string widescreen_shape = "16:9";    // off, 16:10, 16:9, 21:9
-    float top_width = float(TOP_WIDTH);       // 400 (native 5:3)
+    float top_width = float(TOP_WIDTH);       // 400 (native 5:3), 428 (16:9 Top-3D), 560 (21:9 Top-3D)
     float bottom_width = float(BOTTOM_WIDTH); // 320 (4:3), 384 (16:10), 428 (16:9), 560 (21:9)
     bool second_window = false;
     bool swap_screens = false;
+    bool top_3d_focus = false; // dynamic Top promotion during Top-3D Hissatsu/cutscenes (Hybrid & Single only)
     bool pip = true;
     std::string pip_spot = "bottom-right";
     float pip_x = 70.0f;
@@ -159,7 +192,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     }
 
     if (in.layout == "single") {
-        const int big = in.swap_screens ? 0 : 1;
+        const bool top_primary = (in.swap_screens != in.top_3d_focus);
+        const int big = top_primary ? 0 : 1;
         const int small = 1 - big;
         out.w = W[big];
         out.h = H;
@@ -173,8 +207,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     }
 
     // Dedicated widescreen 3DS Hybrid layout: large primary screen (bottom touch screen by default,
-    // matching IE3's 3D gameplay) on the left beside the smaller secondary screen (top screen) on
-    // the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap and exact aspect preservation.
+    // or top screen when promoted for Top-3D Hissatsu / 3D shots) on the left beside the smaller
+    // secondary screen on the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap, exact aspect.
     if (in.widescreen_shape == "21:9") {
         out.w = 840.0f;
         out.h = 360.0f;
@@ -194,7 +228,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
 
     const float avail_w = out.w - 2.0f * kPad;
     const float avail_h = out.h - 2.0f * kPad;
-    const int big = in.swap_screens ? 0 : 1;
+    const bool top_primary = (in.swap_screens != in.top_3d_focus);
+    const int big = top_primary ? 0 : 1;
     const int small = 1 - big;
     const float a_big = W[big] / H;
     const float a_small = W[small] / H;

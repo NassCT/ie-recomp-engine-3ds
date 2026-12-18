@@ -108,6 +108,13 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
     const bool right_eye = scr == ScreenKind::Top && is_right_eye_lcd(out);
     scene_frame_done(scr, right_eye);
+    // Keep the active widescreen margin constant across gpu::display_transfer / wide_display_transfer
+    // for the frame being presented, then latch this frame's 3D status for the next frame on exit.
+    struct WideLatchCommit {
+        ScreenKind screen;
+        bool right_eye;
+        ~WideLatchCommit() { commit_widescreen_frame(screen, right_eye); }
+    } wide_commit{scr, right_eye};
     if (flags & 8) {
         LOG("pica: display transfer in raw-copy mode is not supported");
         return;

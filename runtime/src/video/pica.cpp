@@ -338,7 +338,8 @@ int side_of(const std::vector<Vertex> &tris) {
     }
     // On the widened bottom touch screen, keep 2D touch controls and menus centered at their
     // exact 4:3 touch coordinates (anchor = 0); full-width bars only stretch when 3D is active.
-    if (current_target_geometry().screen == ScreenKind::Bottom || !top_has_3d()) {
+    if (current_target_geometry().screen == ScreenKind::Bottom ||
+        (!top_has_3d() && !screen_widescreen_3d(ScreenKind::Top))) {
         stats.anchor = 0;
         draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, false, false};
         return 0;
@@ -371,22 +372,25 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
 }
 
 void start_deferring() {
-    int margin = 0, scale = 1;
-    requested_enhancement(&margin, &scale);
-    deferring = margin && current_target_geometry().screen == ScreenKind::Bottom;
+    const TargetGeometry tg = current_target_geometry();
+    deferring = active_widescreen_margin(tg.screen) > 0;
     draw_fills_screen = false;
 }
 
 void finish_deferring() {
     draw_geom.valid = false;
     if (!deferring) return;
-    // Only stretch full-screen 2D layers (fades, sky, overlays) when a 3D scene is active on
-    // the widened bottom screen; pure-2D menus keep crisp 4:3 proportions and exact touch alignment.
-    const bool allow_stretch = bottom_has_3d();
+    // Stretch full-screen 2D layers (fades, sky, speed lines) when 3D is active on the widened screen;
+    // keep Bottom 2D touch controls centered (anchor = 0), while Top-3D HUD elements may anchor cleanly.
+    const TargetGeometry tg = current_target_geometry();
+    const bool is_top = tg.screen == ScreenKind::Top;
+    const bool allow_stretch = is_top ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
+                                      : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
     draw_fills_screen = stats.fills = allow_stretch && fills_screen(deferred);
     draw_anchor = 0;
     if (allow_stretch && !draw_fills_screen) {
-        (void)side_of(deferred);
+        const int side = side_of(deferred);
+        if (is_top) draw_anchor = side;
     }
     for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(deferred[i], deferred[i + 1], deferred[i + 2]);
     deferred.clear();
@@ -799,6 +803,66 @@ bool is_right_eye_lcd(uint32_t addr) {
     return std::find(right_eye_addrs.begin(), right_eye_addrs.end(), addr) != right_eye_addrs.end();
 }
 
+namespace {
+ScreenWidescreenLatch wide_latch;
+std::atomic<bool> wide_latch_top{false};
+std::atomic<bool> wide_latch_bottom{false};
+bool pending_top_had_3d = false;
+bool pending_bottom_had_3d = false;
+} // namespace
+
+void note_scene_draw(ScreenKind screen, bool is_3d) {
+    if (screen == ScreenKind::Top) {
+        scene_building.top_draws++;
+        if (is_3d) {
+            scene_building.top_3d_draws++;
+            building_top_3d_draws.store(scene_building.top_3d_draws, std::memory_order_relaxed);
+        }
+    } else if (screen == ScreenKind::Bottom) {
+        scene_building.bottom_draws++;
+        if (is_3d) {
+            scene_building.bottom_3d_draws++;
+            building_bottom_3d_draws.store(scene_building.bottom_3d_draws, std::memory_order_relaxed);
+        }
+    }
+}
+
+void reset_scene_widescreen_state() {
+    std::lock_guard lk(scene_lock);
+    scene_published = SceneInfo{};
+    scene_building = SceneInfo{};
+    published_top_3d_draws.store(0, std::memory_order_release);
+    published_bottom_3d_draws.store(0, std::memory_order_release);
+    building_top_3d_draws.store(0, std::memory_order_relaxed);
+    building_bottom_3d_draws.store(0, std::memory_order_relaxed);
+    wide_latch.reset();
+    wide_latch_top.store(false, std::memory_order_release);
+    wide_latch_bottom.store(false, std::memory_order_release);
+    pending_top_had_3d = false;
+    pending_bottom_had_3d = false;
+}
+
+bool screen_widescreen_3d(ScreenKind screen) {
+    if (screen == ScreenKind::Top) return wide_latch_top.load(std::memory_order_acquire);
+    if (screen == ScreenKind::Bottom) return wide_latch_bottom.load(std::memory_order_acquire);
+    return false;
+}
+
+int active_widescreen_margin(ScreenKind screen) {
+    int req_margin = 0, req_scale = 1;
+    requested_enhancement(&req_margin, &req_scale);
+    return screen_widescreen_margin(screen, req_margin, screen_widescreen_3d(screen));
+}
+
+void commit_widescreen_frame(ScreenKind screen, bool right_eye) {
+    if (right_eye || (screen != ScreenKind::Top && screen != ScreenKind::Bottom)) return;
+    std::lock_guard lk(scene_lock);
+    const bool had_3d = (screen == ScreenKind::Top) ? pending_top_had_3d : pending_bottom_had_3d;
+    wide_latch.on_frame_done(screen, had_3d);
+    wide_latch_top.store(wide_latch.top_active, std::memory_order_release);
+    wide_latch_bottom.store(wide_latch.bottom_active, std::memory_order_release);
+}
+
 void scene_frame_done(ScreenKind screen, bool right_eye) {
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
@@ -836,17 +900,21 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     if (screen == ScreenKind::Top) {
         scene_published.top_draws = scene_building.top_draws;
         scene_published.top_3d_draws = scene_building.top_3d_draws;
+        pending_top_had_3d = scene_published.top_3d_draws > 0;
         published_top_3d_draws.store(scene_published.top_3d_draws, std::memory_order_release);
         scene_building.top_draws = scene_building.top_3d_draws = 0;
         building_top_3d_draws.store(0, std::memory_order_relaxed);
+        scene_published.top_serial++;
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
+        pending_bottom_had_3d = scene_published.bottom_3d_draws > 0;
         published_bottom_3d_draws.store(scene_published.bottom_3d_draws, std::memory_order_release);
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);
         scene_building.bottom_draws = scene_building.bottom_3d_draws = 0;
         building_bottom_3d_draws.store(0, std::memory_order_relaxed);
         scene_building.bottom_textures.clear();
+        scene_published.bottom_serial++;
     }
     scene_published.serial++;
 }
@@ -854,6 +922,7 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
 void scene_frame_done(uint32_t height) {
     ScreenKind scr = height == 400u ? ScreenKind::Top : height == 320u ? ScreenKind::Bottom : ScreenKind::Unknown;
     scene_frame_done(scr, false);
+    commit_widescreen_frame(scr, false);
 }
 
 bool top_has_3d() {

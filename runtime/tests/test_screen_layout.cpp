@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <tuple>
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -251,10 +252,176 @@ static void test_other_layouts_and_pip() {
     }
 }
 
+static void test_active_screen_tracker_hysteresis() {
+    ActiveScreenTracker tr;
+    CHECK(!tr.top_3d_focus);
+
+    // Overworld (bottom 3D only), pure 2D (title/menus), and both-3D all stay on Bottom focus.
+    CHECK(!tr.update(false, true) && !tr.top_3d_focus);
+    CHECK(!tr.update(false, false) && !tr.top_3d_focus);
+    CHECK(!tr.update(true, true) && !tr.top_3d_focus);
+
+    // Single-frame Top-3D glitch must NOT promote Top (prevents transition flicker).
+    CHECK(!tr.update(true, false) && !tr.top_3d_focus);
+    CHECK(!tr.update(false, true) && !tr.top_3d_focus);
+    CHECK(!tr.update(true, false) && !tr.top_3d_focus);
+    CHECK(!tr.update(false, false) && !tr.top_3d_focus);
+
+    // Sustained Top-3D Hissatsu (2 consecutive frames of top_3d && !bottom_3d) promotes Top.
+    CHECK(!tr.update(true, false) && !tr.top_3d_focus);
+    CHECK(tr.update(true, false) && tr.top_3d_focus);
+    CHECK(!tr.update(true, false) && tr.top_3d_focus);
+
+    // 1-frame and 2-frame fadeouts/flashes inside Hissatsu must NOT revert to Bottom.
+    CHECK(!tr.update(false, false) && tr.top_3d_focus);
+    CHECK(!tr.update(false, false) && tr.top_3d_focus);
+    CHECK(!tr.update(true, false) && tr.top_3d_focus);
+
+    // 1-frame bottom-3D glitch inside Hissatsu must NOT revert either.
+    CHECK(!tr.update(false, true) && tr.top_3d_focus);
+    CHECK(!tr.update(true, false) && tr.top_3d_focus);
+
+    // Returning to Overworld / 4v4 pitch (3 consecutive bottom-3D frames) reverts to Bottom cleanly.
+    CHECK(!tr.update(false, true) && tr.top_3d_focus);
+    CHECK(!tr.update(false, true) && tr.top_3d_focus);
+    CHECK(tr.update(false, true) && !tr.top_3d_focus);
+
+    // Re-enter Top-3D and verify pure-2D menu exit also reverts cleanly after 3 frames.
+    CHECK(!tr.update(true, false));
+    CHECK(tr.update(true, false) && tr.top_3d_focus);
+    CHECK(!tr.update(false, false) && tr.top_3d_focus);
+    CHECK(!tr.update(false, false) && tr.top_3d_focus);
+    CHECK(tr.update(false, false) && !tr.top_3d_focus);
+
+    // reset() returns cleanly to Bottom primary.
+    CHECK(!tr.update(true, false));
+    CHECK(tr.update(true, false) && tr.top_3d_focus);
+    tr.reset();
+    CHECK(!tr.top_3d_focus && tr.streak == 0);
+}
+
+static void test_dynamic_top_3d_focus_layouts() {
+    float tx = 0.0f, ty = 0.0f;
+
+    // 1. Overworld: Bottom 16:9 (428x240) big, Top 5:3 (400x240) small, touch maps 1:1 to Bottom.
+    {
+        ScreenLayoutInput in;
+        in.layout = "hybrid";
+        in.widescreen_shape = "16:9";
+        in.top_width = 400.0f;
+        in.bottom_width = 428.0f;
+        in.top_3d_focus = false;
+        const ScreenLayoutResult r = compute_screen_layout(in);
+        CHECK(r.first == 1 && !rects_overlap(r.rect[0], r.rect[1]));
+        CHECK(r.rect[1].h > r.rect[0].h && r.rect[1].x + r.rect[1].w < r.rect[0].x);
+        CHECK(approx(r.rect[1].w / r.rect[1].h, 428.0f / 240.0f));
+        CHECK(approx(r.rect[0].w / r.rect[0].h, 400.0f / 240.0f));
+        CHECK(map_touch(r, r.rect[1].x + r.rect[1].w * 0.5f, r.rect[1].y + r.rect[1].h * 0.5f, tx, ty));
+        CHECK(approx(tx, 160.0f, 0.1f) && approx(ty, 120.0f, 0.1f));
+        CHECK(!map_touch(r, r.rect[0].x + r.rect[0].w * 0.5f, r.rect[0].y + r.rect[0].h * 0.5f, tx, ty));
+    }
+
+    // 2. Hissatsu Hybrid 16:9 & 21:9: Top big (428x240 / 560x240), Bottom small 4:3 (320x240).
+    for (const auto &[shape, top_w, exp_w] :
+         std::initializer_list<std::tuple<const char *, float, float>>{{"16:9", 428.0f, 640.0f},
+                                                                       {"21:9", 560.0f, 840.0f}}) {
+        ScreenLayoutInput in;
+        in.layout = "hybrid";
+        in.widescreen_shape = shape;
+        in.top_width = top_w;
+        in.bottom_width = 320.0f;
+        in.top_3d_focus = true;
+        const ScreenLayoutResult r = compute_screen_layout(in);
+        CHECK(approx(r.w, exp_w) && approx(r.h, 360.0f));
+        CHECK(r.first == 0 && r.shown[0] && r.shown[1] && !r.framed);
+        check_rect_in_canvas(r.rect[0], r.w, r.h);
+        check_rect_in_canvas(r.rect[1], r.w, r.h);
+        CHECK(!rects_overlap(r.rect[0], r.rect[1]));
+        CHECK(r.rect[0].h > r.rect[1].h && r.rect[0].x + r.rect[0].w < r.rect[1].x);
+        CHECK(approx(r.rect[0].w / r.rect[0].h, top_w / 240.0f));
+        CHECK(approx(r.rect[1].w / r.rect[1].h, 320.0f / 240.0f));
+        // Touch strictly maps to small Bottom rect, never to big Top rect.
+        CHECK(!map_touch(r, r.rect[0].x + r.rect[0].w * 0.5f, r.rect[0].y + r.rect[0].h * 0.5f, tx, ty));
+        CHECK(map_touch(r, r.rect[1].x + r.rect[1].w * 0.25f, r.rect[1].y + r.rect[1].h * 0.75f, tx, ty));
+        CHECK(approx(tx, 80.0f, 0.2f) && approx(ty, 180.0f, 0.2f));
+    }
+
+    // 3. Hissatsu Single 16:9 & 21:9: Top fills canvas, Bottom is interactive PiP.
+    for (float top_w : {428.0f, 560.0f}) {
+        ScreenLayoutInput in;
+        in.layout = "single";
+        in.top_width = top_w;
+        in.bottom_width = 320.0f;
+        in.top_3d_focus = true;
+        in.pip = true;
+        in.pip_spot = "bottom-right";
+        in.pip_size = 30;
+        const ScreenLayoutResult r = compute_screen_layout(in);
+        CHECK(r.first == 0 && r.framed && r.shown[0] && r.shown[1]);
+        CHECK(approx(r.w, top_w) && approx(r.h, 240.0f));
+        CHECK(approx(r.rect[0].w, top_w) && approx(r.rect[0].h, 240.0f));
+        check_rect_in_canvas(r.rect[1], r.w, r.h);
+        CHECK(approx(r.rect[1].w / r.rect[1].h, 320.0f / 240.0f));
+        // Top-left of Top screen misses touch; center of Bottom PiP maps cleanly to (160, 120).
+        CHECK(!map_touch(r, 8.0f, 8.0f, tx, ty));
+        CHECK(map_touch(r, r.rect[1].x + r.rect[1].w * 0.5f, r.rect[1].y + r.rect[1].h * 0.5f, tx, ty));
+        CHECK(approx(tx, 160.0f, 0.2f) && approx(ty, 120.0f, 0.2f));
+    }
+
+    // 4. Pure 2D screens (Title, Save select, Menus): Bottom primary 4:3 (320x240), Top small 5:3 (400x240).
+    {
+        ScreenLayoutInput in;
+        in.layout = "hybrid";
+        in.widescreen_shape = "16:9";
+        in.top_width = 400.0f;
+        in.bottom_width = 320.0f;
+        in.top_3d_focus = false;
+        const ScreenLayoutResult r = compute_screen_layout(in);
+        CHECK(r.first == 1 && !rects_overlap(r.rect[0], r.rect[1]));
+        CHECK(approx(r.rect[1].w / r.rect[1].h, 320.0f / 240.0f));
+        CHECK(approx(r.rect[0].w / r.rect[0].h, 400.0f / 240.0f));
+        CHECK(map_touch(r, r.rect[1].x + r.rect[1].w * 0.5f, r.rect[1].y + r.rect[1].h * 0.5f, tx, ty));
+        CHECK(approx(tx, 160.0f, 0.1f) && approx(ty, 120.0f, 0.1f));
+    }
+
+    // 5. Manual swap_screens toggles cleanly even while top_3d_focus is active.
+    for (const char *lay : {"hybrid", "single"}) {
+        ScreenLayoutInput in;
+        in.layout = lay;
+        in.top_width = 428.0f;
+        in.bottom_width = 320.0f;
+        in.top_3d_focus = true;
+        in.swap_screens = true;
+        const ScreenLayoutResult r = compute_screen_layout(in);
+        CHECK(r.first == 1); // swap_screens inverts active focus back to Bottom big
+    }
+
+    // 6. Dedicated multi-space layouts (stacked, side-by-side, second_window) are NEVER overridden by top_3d_focus.
+    for (const char *lay : {"stacked", "side-by-side", "second_window"}) {
+        ScreenLayoutInput a;
+        a.layout = lay;
+        a.top_width = 428.0f;
+        a.bottom_width = 320.0f;
+        a.top_3d_focus = false;
+        ScreenLayoutInput b = a;
+        b.top_3d_focus = true;
+        const ScreenLayoutResult ra = compute_screen_layout(a);
+        const ScreenLayoutResult rb = compute_screen_layout(b);
+        CHECK(ra.first == rb.first && approx(ra.w, rb.w) && approx(ra.h, rb.h));
+        for (int i = 0; i < 2; ++i) {
+            CHECK(ra.shown[i] == rb.shown[i]);
+            CHECK(approx(ra.rect[i].x, rb.rect[i].x) && approx(ra.rect[i].y, rb.rect[i].y));
+            CHECK(approx(ra.rect[i].w, rb.rect[i].w) && approx(ra.rect[i].h, rb.rect[i].h));
+        }
+    }
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
     test_hybrid_touch_mapping_exactness();
     test_other_layouts_and_pip();
+    test_active_screen_tracker_hysteresis();
+    test_dynamic_top_3d_focus_layouts();
     std::printf("test_screen_layout: all checks passed\n");
     return 0;
 }
