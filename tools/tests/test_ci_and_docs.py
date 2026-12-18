@@ -654,6 +654,69 @@ class DocumentationAndHygieneTest(unittest.TestCase):
             self.assertIn(expected, text, f"docs/EDITIONS-IE3.md missing {expected!r}")
         self.assertNotIn("/home/", text, "docs/EDITIONS-IE3.md must not leak local workstation paths")
 
+    EXPECTED_MEDIA = (
+        "compare-ie3-future-3ds.webp",
+        "compare-ie3-future-recomp.webp",
+        "compare-ie3-ch1-3ds.webp",
+        "compare-ie3-ch1-recomp.webp",
+    )
+    MAX_MEDIA_BYTES = 250 * 1024
+
+    def test_readme_before_after_media_assets_exist_sized_and_referenced_in_all_six_readmes(self):
+        media_dir = DOCS_DIR / "media"
+        self.assertTrue(media_dir.is_dir(), "docs/media directory must exist")
+
+        webp_files = sorted(media_dir.glob("*.webp"))
+        self.assertTrue(webp_files, "docs/media must contain before/after .webp assets")
+        webp_names = {p.name for p in webp_files}
+        for expected in self.EXPECTED_MEDIA:
+            self.assertIn(expected, webp_names, f"Missing docs/media/{expected}")
+
+        for asset in webp_files:
+            with self.subTest(asset=asset.name):
+                size = asset.stat().st_size
+                self.assertGreater(size, 0, f"docs/media/{asset.name} must not be empty")
+                self.assertLess(
+                    size,
+                    self.MAX_MEDIA_BYTES,
+                    f"docs/media/{asset.name} is {size} bytes (must be < {self.MAX_MEDIA_BYTES} bytes)",
+                )
+                header = asset.read_bytes()[:12]
+                self.assertTrue(
+                    header[:4] == b"RIFF" and header[8:12] == b"WEBP",
+                    f"docs/media/{asset.name} is not a valid WebP file",
+                )
+
+        expected_resolved = {p.resolve() for p in webp_files}
+        for readme in self.readme_files:
+            rel = readme.relative_to(ROOT).as_posix()
+            text = FENCED_CODE_RE.sub("", readme.read_text(encoding="utf-8"))
+            img_targets = [m.group(1).strip() for m in HTML_SRC_RE.finditer(text)]
+            img_targets.extend(
+                m.group(1).strip()
+                for m in re.finditer(r"!\[[^\]]*\]\(([^)]+)\)", text)
+            )
+            referenced: set[Path] = set()
+            for raw_target in img_targets:
+                if raw_target.startswith(("http://", "https://")):
+                    continue
+                path_part = raw_target.split("#", 1)[0].split("?", 1)[0]
+                if not path_part:
+                    continue
+                resolved = (readme.parent / path_part).resolve()
+                self.assertTrue(
+                    resolved.is_file(),
+                    f"{rel}: image target does not exist -> {raw_target}",
+                )
+                referenced.add(resolved)
+            with self.subTest(readme=rel):
+                for asset_path in sorted(expected_resolved):
+                    self.assertIn(
+                        asset_path,
+                        referenced,
+                        f"{rel} must reference {asset_path.relative_to(ROOT).as_posix()}",
+                    )
+
     def test_version_file_intact_and_changelog_unreleased(self):
         raw = (ROOT / "VERSION").read_text(encoding="utf-8")
         lines = [ln for ln in raw.splitlines() if ln.strip()]

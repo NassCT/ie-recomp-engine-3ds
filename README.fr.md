@@ -7,6 +7,12 @@
 
 🌐 [English](README.md) · **Français** · [Italiano](docs/lang/README.it.md) · [日本語](docs/lang/README.ja.md) · [Español](docs/lang/README.es.md) · [Deutsch](docs/lang/README.de.md)
 
+<p align="center">
+  <img src="docs/media/compare-ie3-future-3ds.webp" width="240" alt="Rue du futur sur Nintendo 3DS : la carte 2D sur l'écran du haut 400×240, la rue en 3D sur l'écran du bas 320×240">
+  <img src="docs/media/compare-ie3-future-recomp.webp" width="513" alt="La même scène dans IE Recomp 3DS : rue en 3D ×2 nette en écran large 16:9 avec la carte en petit écran">
+  <br><sub><b>À gauche :</b> la Nintendo 3DS (×1, les deux écrans comme sur la console). <b>À droite :</b> la même scène dans le portage : 3D ×2, textures pixel nettes, écran large 16:9 avec petit écran.</sub>
+</p>
+
 Un portage natif pour PC d'**Inazuma Eleven 3** (Nintendo 3DS, Europe : *Les Ogres attaquent !*, *Feu Explosif* et *Foudre Céleste*) par **recompilation statique**. Le code ARM du jeu — exécutable principal et modules CRO — est traduit en C à l'avance puis compilé nativement pour le PC. Les services système de la 3DS, le GPU (PICA200) et le processeur sonore (DSP) sont réimplémentés autour. Aucun émulateur, aucun firmware 3DS.
 
 Ce dépôt héberge le moteur 3DS du projet IE Recomp. **Pour jouer, récupère le [launcher IE Recomp](https://github.com/NassCT/ie-recomp/releases/latest)** ([dépôt](https://github.com/NassCT/ie-recomp)). Les jeux Nintendo DS (*Inazuma Eleven* et *Inazuma Eleven 2*) disposent de leur propre moteur.
@@ -14,16 +20,20 @@ Ce dépôt héberge le moteur 3DS du projet IE Recomp. **Pour jouer, récupère 
 > [!IMPORTANT]
 > **Le jeu n'est pas inclus.** Ce dépôt ne contient aucune donnée ni aucun code du jeu. Utilise le dump décrypté d'une cartouche que tu possèdes : le jeu est extrait, recompilé et compilé localement sur ton PC. Projet de fans à but non lucratif, sans affiliation avec LEVEL-5 ni Nintendo.
 
+<p align="center">
+  <img src="docs/media/compare-ie3-ch1-3ds.webp" width="185" alt="Chapitre 1 (rue de Mark) sur Nintendo 3DS à la résolution d'origine ×1">
+  <img src="docs/media/compare-ie3-ch1-recomp.webp" width="575" alt="Chapitre 1 (rue de Mark) dans IE Recomp 3DS : 3D ×2 nette en écran large 16:9 à côté de la carte en disposition Hybride">
+  <br><sub>Chapitre 1 (rue de Mark) : Nintendo 3DS (×1) et portage en disposition <b>Hybride</b> (3D ×2, textures pixel nettes, écran du bas 16:9 à côté de la carte 5:3).</sub>
+</p>
+
 > [!NOTE]
 > **Aperçu (`0.1.0`, non publiée).** Les **6 cartouches européennes** (*Les Ogres attaquent !*, *Feu Explosif* et *Foudre Céleste* — éditions `EN / FR / DE` et `EN / ES / IT`) sont vérifiées en direct avec l'audio DSP à travers le logo Level-5, l'écran titre localisé, Nouvelle partie, la saisie du nom, la création de sauvegarde et les premières scènes du chapitre 1, sans aucun fichier `shared_font.bin` externe requis (police système de secours SIL OFL 1.1 synthétisée en mémoire).
 >
 > Principales fonctionnalités déjà en place :
-> - **Vidéo et PICA200 :** rastériseur logiciel PICA200 accéléré ×3,15 à ×3,47 au bit près, shaders GPU SPIR-V Vulkan/D3D12 et **Metal MSL 2.3** natifs avec repli logiciel durci, écran large (`Auto`, `16:10`, `16:9`, `21:9`, `Désactivé`), résolution 3D fixe (`×1` à `×4`) et automatique (`Auto`), **test de performance 3D** intégré (`--benchmark` ou menu pause), plafond `30`/`60` i/s, filtre `LCD`, petit écran déplaçable à la souris et **mode deuxième fenêtre** (`second_window`).
-> - **Audio et confort :** cadenceur adaptatif (`AudioPacer`) avec fondus anti-clic et journaux propres, **accélération** ×2 à ×10 (`R2` / `Tab` maintenu, `F2` bascule) avec indicateur en incrustation et **captures d'écran PNG `F12`** asynchrones.
-> - **Menu pause et commandes :** menu pause IE Recomp en **6 langues** (EN / FR / IT / JA / ES / DE) avec phrases d'aide par option, **schéma interactif de la console 3DS** et raccourcis clavier/manette multi-liaisons (gâchettes et sticks).
-> - **Succès et écosystème :** onglet **Succès** et notifications coulissantes avec persistance JSON atomique et prise en charge optionnelle du canal RecompLauncher `RL_SESSION`, présence Discord (RPC) toujours active par IPC local, intégration CLI/INI au launcher sur les 6 éditions (`ie3*.ini`) et empaquetage du kit (`tools/kit.py`).
->
-> Des captures d'écran arriveront avec la première version publiée.
+> - **Vidéo et PICA200 :** **Écran large** sur l'écran du bas (`Auto`, `16:10`, `16:9`, `21:9`, `Désactivé`) avec menus 2D centrés en 4:3 et tactile exact, textures pixel nettes par défaut (`smooth_textures = false`), shaders GPU opaques Early-Z Vulkan et **Metal MSL 2.3** à tampons persistants, décodeur ETC1 rapide et repli logiciel PICA200 ×3,15–×3,47 au bit près, **Résolution 3D** fixe (`×1`–`×4`) ou `Auto`, **test de performance 3D** (`--benchmark`), plafond `30`/`60` i/s, filtre `LCD`, petit écran déplaçable et **mode deuxième fenêtre**.
+> - **Audio, noyau et confort :** décodage PCM16 borné et rééchantillonnage DSP Catmull-Rom 4 points, cadenceur adaptatif `AudioPacer` anti-clic, cache d'appels CRO et transferts GSP/Y2R sans verrou, **accélération** ×2–×10 (`R2` / `Tab` maintenu, `F2` bascule) et **captures PNG `F12`** asynchrones.
+> - **Menu pause et commandes :** **Menu pause** à deux colonnes pilotable entièrement à la manette (comme sur DS : `LB`/`RB`, confirmation avant redémarrage/sortie) en **6 langues** (EN / FR / IT / JA / ES / DE), phrases d'aide par option, **schéma interactif 3DS** et raccourcis clavier/manette multi-liaisons.
+> - **Succès et écosystème :** onglet **Succès** et notifications coulissantes (JSON atomique + canal RecompLauncher `RL_SESSION` optionnel), présence Discord (RPC) toujours active par IPC local, intégration CLI/INI sur les 6 éditions (`ie3*.ini`) et empaquetage du kit (`tools/kit.py`).
 
 ## Dumps acceptés (6 cartouches européennes vérifiées)
 
@@ -111,6 +121,6 @@ Tout ce qui est dans `build/` et `dump/` reste uniquement sur ton PC. [`docs/dev
 
 ## Mentions légales
 
-Le code du moteur est distribué sous [licence MIT](LICENSE). La mention de copyright de Clockwork est conservée, ainsi que celles des composants portés ou intégrés ([`THIRD_PARTY.md`](THIRD_PARTY.md)).
+Le code du moteur est distribué sous [licence MIT](LICENSE). La mention de copyright de Clockwork est conservée, ainsi que celles des composants portés ou intégrés ([`THIRD_PARTY.md`](THIRD_PARTY.md)). Les captures d'écran dans `docs/media/` montrent le jeu de LEVEL-5.
 
 *Inazuma Eleven* et ses personnages appartiennent à LEVEL-5 Inc. Une copie légitime du jeu est requise pour jouer. Les artefacts du jeu recompilé (code C généré, modules et exécutables du jeu) contiennent le code du jeu : ils sont strictement réservés à un usage personnel et ne doivent pas être redistribués.

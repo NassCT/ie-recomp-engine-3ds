@@ -7,6 +7,12 @@
 
 🌐 [English](../../README.md) · [Français](../../README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · **Español** · [Deutsch](README.de.md)
 
+<p align="center">
+  <img src="../media/compare-ie3-future-3ds.webp" width="240" alt="Calle del futuro en Nintendo 3DS: mapa 2D en la pantalla superior 400×240 y calle 3D en la inferior 320×240">
+  <img src="../media/compare-ie3-future-recomp.webp" width="513" alt="La misma escena en IE Recomp 3DS: 3D ×2 nítido en pantalla panorámica 16:9 con el mapa en pantalla pequeña">
+  <br><sub><b>Izquierda:</b> Nintendo 3DS (×1, ambas pantallas como en la consola). <b>Derecha:</b> la misma escena en el port: 3D ×2, texturas píxel nítidas, pantalla panorámica 16:9 con pantalla pequeña.</sub>
+</p>
+
 Un port nativo para PC de **Inazuma Eleven 3** (Nintendo 3DS, Europa: *¡La amenaza del Ogro!*, *Fuego Explosivo* y *Rayo Celeste*) mediante **recompilación estática**. El código ARM del juego — tanto el ejecutable principal como sus módulos CRO — se traduce a C de antemano y se compila de forma nativa para tu ordenador. Los servicios del sistema de 3DS, la GPU (PICA200) y el procesador de sonido (DSP) se reimplementan a su alrededor. Sin emulador, sin firmware de 3DS.
 
 Este repositorio aloja el motor 3DS del proyecto IE Recomp. **Para jugar, descarga el [lanzador IE Recomp](https://github.com/NassCT/ie-recomp/releases/latest)** ([repositorio](https://github.com/NassCT/ie-recomp)). Los juegos de Nintendo DS (*Inazuma Eleven* e *Inazuma Eleven 2*) cuentan con su propio motor.
@@ -14,16 +20,20 @@ Este repositorio aloja el motor 3DS del proyecto IE Recomp. **Para jugar, descar
 > [!IMPORTANT]
 > **El juego no está incluido.** Este repositorio no contiene datos ni código del juego. Usa el volcado descifrado de un cartucho que poseas: el juego se extrae, se recompila y se compila localmente en tu ordenador. Proyecto de fans sin ánimo de lucro y sin afiliación con LEVEL-5 ni Nintendo.
 
+<p align="center">
+  <img src="../media/compare-ie3-ch1-3ds.webp" width="185" alt="Capítulo 1 (calle de Mark) en Nintendo 3DS a la resolución original ×1">
+  <img src="../media/compare-ie3-ch1-recomp.webp" width="575" alt="Capítulo 1 (calle de Mark) en IE Recomp 3DS: 3D ×2 nítido en 16:9 junto al mapa superior en disposición Híbrido">
+  <br><sub>Capítulo 1 (calle de Mark): Nintendo 3DS (×1) y el port en disposición <b>Híbrido</b> (3D ×2, texturas píxel nítidas, pantalla inferior 16:9 junto al mapa 5:3).</sub>
+</p>
+
 > [!NOTE]
 > **Vista previa (`0.1.0`, aún no publicada).** Los **6 cartuchos europeos** (*¡La amenaza del Ogro!*, *Fuego Explosivo* y *Rayo Celeste* — ediciones `EN / FR / DE` y `EN / ES / IT`) están verificados en directo con audio DSP desde el logotipo de Level-5 hasta la pantalla de título localizada, Nueva partida, introducción del nombre, creación de partida guardada y las primeras escenas del Capítulo 1, sin necesidad de ningún archivo `shared_font.bin` externo (fuente de sistema SIL OFL 1.1 sintetizada en memoria).
 >
 > Funciones ya disponibles:
-> - **Vídeo y PICA200:** rasterizador por software PICA200 acelerado ×3,15–×3,47 bit a bit, shaders GPU SPIR-V Vulkan/D3D12 y **Metal MSL 2.3** nativos con respaldo por software seguro, **Pantalla panorámica** (`Automático`, `16:10`, `16:9`, `21:9`, `Desactivado`), **Resolución 3D** fija (`×1`–`×4`) o `Automático`, prueba de rendimiento 3D integrada (`--benchmark` o menú de pausa), límite de `30`/`60` fps, filtro `LCD`, pantalla pequeña arrastrable con el ratón y **modo segunda ventana** (`second_window`).
-> - **Audio y comodidad:** `AudioPacer` adaptativo con fundidos anticlic y registros limpios, **Avance rápido** ×2–×10 (`R2` / `Tab` mantenido, `F2` alternar) con indicador en pantalla y capturas PNG asíncronas (`F12`).
-> - **Menú de pausa y controles:** menú de pausa IE Recomp en **6 idiomas** (EN / FR / IT / JA / ES / DE) con ayuda por opción, **esquema interactivo de Nintendo 3DS** y asignaciones múltiples de teclado y mando.
-> - **Logros y ecosistema:** pestaña **Logros** y avisos emergentes con guardado JSON atómico y puente opcional `RL_SESSION` para RecompLauncher, presencia de Discord siempre activa por IPC local, integración CLI/INI para las 6 ediciones (`ie3*.ini`) y empaquetado del kit (`tools/kit.py`).
->
-> Las capturas de pantalla llegarán con la primera versión publicada.
+> - **Vídeo y PICA200:** **Pantalla panorámica** en la pantalla inferior (`Automático`, `16:10`, `16:9`, `21:9`, `Desactivado`) manteniendo los menús 2D en 4:3 con táctil exacto, texturas píxel nítidas por defecto (`smooth_textures = false`), shaders GPU opacos Early-Z Vulkan y **Metal MSL 2.3** con búferes persistentes, decodificador ETC1 rápido y respaldo por software PICA200 ×3,15–×3,47 bit a bit, **Resolución 3D** fija (`×1`–`×4`) o `Automático`, prueba de rendimiento 3D (`--benchmark`), límite de `30`/`60` fps, filtro `LCD`, pantalla pequeña arrastrable y **modo segunda ventana**.
+> - **Audio, núcleo y comodidad:** decodificación PCM16 acotada con remuestreo DSP Catmull-Rom de 4 puntos, `AudioPacer` adaptativo anticlic, caché de llamadas CRO y transferencias GSP/Y2R sin bloqueo, **Avance rápido** ×2–×10 (`R2` / `Tab` mantenido, `F2` alternar) y capturas PNG asíncronas (`F12`).
+> - **Menú de pausa y controles:** **Menú de pausa** en dos columnas manejable al completo con mando (paridad DS: `LB`/`RB`, diálogo de confirmación) en **6 idiomas** (EN / FR / IT / JA / ES / DE) con ayuda por opción, **esquema interactivo de Nintendo 3DS** y asignaciones múltiples de teclado y mando.
+> - **Logros y ecosistema:** pestaña **Logros** y avisos emergentes (JSON atómico + puente opcional `RL_SESSION` para RecompLauncher), presencia de Discord siempre activa por IPC local, integración CLI/INI para las 6 ediciones (`ie3*.ini`) y empaquetado del kit (`tools/kit.py`).
 
 ## Volcados aceptados (6 cartuchos europeos verificados)
 
