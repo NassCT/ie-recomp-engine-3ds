@@ -46,5 +46,17 @@ class AddressTest(unittest.TestCase):
         self.assertIsNone(ie3lib._proc)
 
 
+def _st(mgr, vt2c="0x0", vt30="0x0"):
+    return {"mgr": mgr, "vt2c": vt2c, "vt30": vt30}
+
+
+class FourVFourTest(unittest.TestCase):
+    def test_adv_stops_on_4v4(self):
+        self.assertTrue(ie3lib.is_4v4(_st("Play", "MainPlayFormation", "SubPlayActionMini")))
+        self.assertTrue(ie3lib.is_4v4(_st("Play", "MainPlayAction", "SubPlayActionMini")))
+        self.assertFalse(ie3lib.is_4v4(_st("Play", "MainPlayAction", "SubPlayAction11v11")))
+        self.assertFalse(ie3lib.is_4v4(_st("Adventure")))
+
+
 if __name__ == "__main__":
     unittest.main()

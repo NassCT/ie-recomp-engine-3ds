@@ -232,6 +232,11 @@ def formation_swap(spec, tries=3):
     send(swap_commands(spec))
 
 
+def is_4v4(st):
+    """True on a 4v4 battle (story or random), from its pre-match screen on: adv.py must leave it to match.py."""
+    return st["mgr"] == "Play" and "SubPlayActionMini" in (st["vt2c"], st["vt30"])
+
+
 def should_force(game2, second_half, home, away):
     """Match rule, second game only: in the second half, Raimon level or behind gets one goal ahead."""
     return bool(game2 and second_half and home <= away)

@@ -28,7 +28,7 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `nav.py cmd… shot` | Sends a few commands, then a screenshot |
 | `walk.py dir:frames… shot` | Walks in 20-frame steps and flees random battles |
 | `goto.py [rgb\|abs:x,y] [steps] ["dx,dy;…"]` | Walks toward a minimap marker (purple exit arrow by default) or a fixed minimap point, through waypoints |
-| `adv.py` | Presses A through dialogue until the story step changes |
+| `adv.py` | Presses A through dialogue until the story step changes; stops on a 4v4 battle (leave it to `match.py`) |
 | `match.py [seconds] [--swap X,Y:MOVES] [--game2]` | Plays any match with the bot until it is over (back on the field, or on the title screen after a lost story match). `--swap`: the swap to make on the half-time formation screen when the game asks for given players. `--game2`: the second game of a story match (match rule below) |
 | `swap.py X,Y:MOVES` | Swaps two players on the formation screen shown now, then B (Finish) |
 | `flee.py` | Runs away from a random battle |
