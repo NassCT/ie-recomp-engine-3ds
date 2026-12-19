@@ -237,6 +237,20 @@ def is_4v4(st):
     return st["mgr"] == "Play" and "SubPlayActionMini" in (st["vt2c"], st["vt30"])
 
 
+def _blue_share(im, x0, x1, y0, y1):
+    px = [im.getpixel((x, y)) for x in range(x0, x1, 2) for y in range(y0, y1, 2)]
+    return sum(1 for r, g, b in px if b > 90 and b > r + 40) / len(px)
+
+
+def mini_start_touch(png):
+    """Where to touch Start on a 4v4 pre-match screen. A random battle shows Run away, Start, Menu (Start in the
+    middle, 160,220); a story battle only Start (90,220) and Menu. Looks for the blue button in the middle."""
+    from PIL import Image
+    im = Image.open(png).convert("RGB")
+    # bottom screen in a shot: x + 40, y + 240; the button row is about touch y 210-230
+    return (160, 220) if _blue_share(im, 40 + 135, 40 + 185, 240 + 210, 240 + 232) > 0.4 else (90, 220)
+
+
 def should_force(game2, second_half, home, away):
     """Match rule, second game only: in the second half, Raimon level or behind gets one goal ahead."""
     return bool(game2 and second_half and home <= away)

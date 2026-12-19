@@ -57,6 +57,28 @@ class FourVFourTest(unittest.TestCase):
         self.assertFalse(ie3lib.is_4v4(_st("Play", "MainPlayAction", "SubPlayAction11v11")))
         self.assertFalse(ie3lib.is_4v4(_st("Adventure")))
 
+    def test_start_button_of_random_and_story_battles(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Pillow missing")
+        import tempfile
+        floor, blue, red = (245, 200, 140), (73, 123, 148), (153, 84, 84)
+        with tempfile.TemporaryDirectory() as tmp:
+            def shot(buttons):
+                im = Image.new("RGB", (400, 480), floor)
+                d = ImageDraw.Draw(im)
+                for (x0, x1), col in buttons:  # touch x range, bottom screen at +40, +240
+                    d.rectangle((40 + x0, 240 + 208, 40 + x1, 240 + 234), fill=col)
+                path = Path(tmp) / f"s{len(buttons)}.png"
+                im.save(path)
+                return path
+            # random battle: Run away, Start (middle), Menu
+            self.assertEqual(ie3lib.mini_start_touch(shot([((10, 90), blue), ((120, 200), blue),
+                                                          ((230, 310), red)])), (160, 220))
+            # story battle: Start at 90,220 and Menu only
+            self.assertEqual(ie3lib.mini_start_touch(shot([((50, 130), blue), ((230, 310), red)])), (90, 220))
+
 
 if __name__ == "__main__":
     unittest.main()

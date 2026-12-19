@@ -77,8 +77,10 @@ def main():
                 second_half = True
                 m.log_state("HALFTIME", st)
             m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
-        elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4: Run away / Start / Menu
-            m.send(["tap 160 220 4g", "wait 12g"])
+        elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4 before kick-off
+            m.send(["wait 10g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
+            x, y = m.mini_start_touch(m.CTL / "match_mini.png")
+            m.send([f"tap {x} {y} 4g", "wait 12g"])
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
         elif vt2c == "PlayDialogue":

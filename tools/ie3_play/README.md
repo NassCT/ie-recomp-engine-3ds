@@ -48,7 +48,8 @@ player). `ie3lib.formation_swap()` reads the mode from a screenshot first.
 The live score of an 11v11 match is at `0x08B40AE8` (Raimon) and `0x08B40AE9` (opponent). The pair at
 `0x08B3D6DD`/`0x08B3D6DE` (`lt` in the logs) belongs to the match's logic object and lags: it misses goals.
 `ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle keeps its
-score elsewhere (both pairs stay 0-0). On the 4v4 screen before kick-off, `match.py` touches Start.
+score elsewhere (both pairs stay 0-0). On the 4v4 screen before kick-off, `match.py` touches Start: in the middle for a random battle (Run away, Start,
+Menu), at 90,220 for a story battle (Start and Menu only), found from a screenshot (`ie3lib.mini_start_touch()`).
 
 ## Match rule
 
