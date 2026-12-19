@@ -18,7 +18,8 @@ def picture(name):
 
 
 def same_state(a, b):
-    keys = ("mgr", "vt2c", "vt30", "ch", "step", "map", "home", "away", "lt_timer")
+    # read from memory a moment after the picture, while the game runs on: the match clock may have moved
+    keys = ("mgr", "vt2c", "vt30", "ch", "step", "map", "home", "away")
     return {k: (a[k], b[k]) for k in keys if a[k] != b[k]}
 
 
