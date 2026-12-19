@@ -10,6 +10,8 @@ while time.monotonic() - t0 < budget:
     sig = (st["f"] if "f" in st else None)
     if st["mgr"] != "Play":
         m.send(["hold a 2g", "wait 10g"])
+    elif vt2c == "0xf4066c":  # half-time / full-time results screen
+        m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
     elif vt2c == "MainPlayFormation":
         m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
     elif vt2c == "0xf4014c":
@@ -27,7 +29,7 @@ while time.monotonic() - t0 < budget:
         m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
     else:
         x = (95, 225)[lane % 2]; lane += 1
-        m.send(["tap 160 162 2g", f"tap {x} 88 2g", f"tap {(x + 160)//2} 36 2g", "tap 160 12 3g", "wait 10g",
+        m.send(["tap 160 160 4g", "wait 4g", f"tap {x} 112 2g", f"tap {(x + 160)//2} 36 2g", "tap 160 12 3g", "wait 10g",
                 "tap 160 12 3g", "hold a 2g", "wait 6g"])
     k += 1
     if k % 40 == 0: m.log_state("MATCH")
