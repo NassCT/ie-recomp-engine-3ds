@@ -15,6 +15,11 @@ echo $! > $IE3_PLAY_SESSION/pid
 python3 tools/ie3_play/boot.py          # title screen -> continue -> field
 ```
 
+A game started on a control folder whose `ctl/cmd` already has lines replays all of them: start every new
+process on a fresh `ctl/` folder. A quick save keeps the save-data folder of the session that made it: after
+loading another session's quick save, in-game saves are written into that other session's `data/` (copy them
+from there, or restart from the save file).
+
 Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
 `state load 2`, `rewind 30g`); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
 
@@ -35,6 +40,7 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `save_now.py [copy]` | Saves from the field and copies the save file |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
+| `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, read from the field camera's matrix (default camera only), fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
 
 ## Formation screen
 

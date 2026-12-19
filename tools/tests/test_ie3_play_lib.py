@@ -82,3 +82,12 @@ class FourVFourTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WalkXYTest(unittest.TestCase):
+    def test_step_command(self):
+        import walkxy
+        self.assertIsNone(walkxy.step_command(0.2, -0.3, 0.6))
+        self.assertEqual(walkxy.step_command(5.0, 0.1, 0.6), "hold right 20g")
+        self.assertEqual(walkxy.step_command(-1.0, -1.0, 0.6), "hold up+left 6g")
+        self.assertEqual(walkxy.step_command(0.0, 0.7, 0.6), "hold down 4g")
