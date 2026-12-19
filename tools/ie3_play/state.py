@@ -97,7 +97,7 @@ def inspect(sess_dir: str):
             f"wins={wins}/{mwins} team={team!r}"
         )
         print(f"task={task!r}")
-        print(f"score(mirror)={home}-{away} | CLogicThink timer=0x{lt_timer:04x} score={lt_home}-{lt_away}")
+        print(f"score={home}-{away} | CLogicThink timer=0x{lt_timer:04x} score={lt_home}-{lt_away} (lags)")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ CTL = SESS / "ctl"
 CMD_FILE = CTL / "cmd"
 SAVE_PATH = SESS / "data/saves/ie3ogre/save/ina3O_save.dat"
 
+# Match screens: the scene manager's vtable, then the match's two sub-scenes (play + 0x2C, + 0x30)
 VTS = {
     0x00F3E8A8: "Adventure",
     0x00F3CCA4: "Play",
@@ -28,7 +29,16 @@ VTS = {
     0x00F3D9C8: "SubPlayAction11v11",
     0x00F3E21C: "SubPlayEncount",
     0x00F3D24C: "SubPlayShootGK",
+    0x00F3F04C: "HalfTimeFormation",  # formation screen at half-time; the game may ask for given players
+    0x00F4066C: "HalfTimeResults",    # half-time / full-time results screen
+    0x00F4014C: "PlayDialogue",       # a dialogue during the match (touch to go on)
+    0x00F3EDD8: "TechniquePrompt",    # block / shoot: pick the technique offered
 }
+
+# The live score of the match or 4v4 battle being played (bytes). The pair the frontend once read,
+# 0x08B3D6DD/DE, belongs to the match's logic object and lags: it misses goals, so a 6-5 shows 6-4.
+VA_HOME = 0x08B40AE8
+VA_AWAY = 0x08B40AE9
 
 
 def wait_pid_and_base():
@@ -47,7 +57,23 @@ def wait_pid_and_base():
     raise RuntimeError("session6 did not start")
 
 
-PID, BASE = wait_pid_and_base()
+_proc = None
+
+
+def proc():
+    """(pid, base of guest memory in it), found on first use."""
+    global _proc
+    if _proc is None:
+        _proc = wait_pid_and_base()
+    return _proc
+
+
+def __getattr__(name):  # m.PID, m.BASE, as before: looked up when first read
+    if name == "PID":
+        return proc()[0]
+    if name == "BASE":
+        return proc()[1]
+    raise AttributeError(name)
 
 
 def read_status():
@@ -77,7 +103,7 @@ def send(cmds, timeout=240.0):
             last_move = time.monotonic()
         if done >= target and total >= target:
             return frame, gf
-        os.kill(PID, 0)
+        os.kill(proc()[0], 0)
         now = time.monotonic()
         if now - t0 > timeout:
             raise TimeoutError(f"timeout {cmds}")
@@ -87,9 +113,10 @@ def send(cmds, timeout=240.0):
 
 
 def get_state():
-    with open(f"/proc/{PID}/mem", "rb") as f:
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "rb") as f:
         def rd(va, n):
-            f.seek(BASE + va)
+            f.seek(base + va)
             return f.read(n)
         def u32(va):
             return struct.unpack("<I", rd(va, 4))[0]
@@ -117,8 +144,8 @@ def get_state():
             "step": u32(0x08B2E018),
             "map": cstr(0x08B37EC8, 24),
             "team": cstr(0x08B3D6E4, 24),
-            "home": u8(0x08B40AE8),
-            "away": u8(0x08B40AE9),
+            "home": u8(VA_HOME),
+            "away": u8(VA_AWAY),
             "lt_timer": u32(0x08B3D6C4),
             "lt_home": u8(0x08B3D6DD),
             "lt_away": u8(0x08B3D6DE),
@@ -142,17 +169,69 @@ def log_state(tag, st=None):
     return st
 
 
-def force_home_plus1():
-    """Puts the home side one goal ahead. Only for the second game of a story match, when the bot is still
-    level or behind in the second half (project match rule: at most 2 games per match)."""
-    with open(f"/proc/{PID}/mem", "r+b") as f:
-        f.seek(BASE + 0x08B3D6DE)
-        away = f.read(1)[0]
-        target = away + 1
-        for va in (0x08B3D6DD, 0x08B40AE8):
-            f.seek(BASE + va)
-            f.write(bytes([target]))
+def set_score(home, away):
+    """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "r+b") as f:
+        f.seek(base + VA_HOME)
+        f.write(bytes([home, away]))
         f.flush()
-    print(f"!!! SCORE CORRECTED: home={target}, away={away} (+1 margin) !!!", flush=True)
 
 
+def force_home_plus1():
+    """Puts the home side one goal ahead of the real score. Only for the second game of a story match, when the bot
+    is still level or behind in the second half (project match rule: at most 2 games per match)."""
+    st = get_state()
+    target = st["away"] + 1
+    set_score(target, st["away"])
+    print(f"!!! SCORE CORRECTED: home={target}, away={st['away']} (+1 margin) !!!", flush=True)
+    return target
+
+
+def parse_swap(spec):
+    """'X,Y:right,right' -> ((X, Y), ['right', 'right']): the field player to pick up by touch, then the d-pad moves
+    that carry him onto the player to swap with (a bench player, to bring him on)."""
+    where, _, moves = spec.partition(":")
+    x, y = (int(v) for v in where.split(","))
+    steps = [d.strip() for d in moves.split(",") if d.strip()]
+    for d in steps:
+        if d not in ("up", "down", "left", "right"):
+            raise ValueError(f"not a d-pad direction: {d}")
+    if not (0 <= x < 320 and 0 <= y < 240):
+        raise ValueError(f"not on the touch screen: {x},{y}")
+    return (x, y), steps
+
+
+def swap_commands(spec):
+    """Commands for one swap on a formation screen in its Choose mode (buttons A Choose, Y Commands, B Finish): the
+    touch puts the cursor on the player, A picks him up (buttons Confirm / Back, Y dimmed), the d-pad carries him,
+    A swaps him with the player under the cursor (Choose mode again)."""
+    (x, y), steps = parse_swap(spec)
+    cmds = [f"tap {x} {y} 3g", "wait 15g", "hold a 2g", "wait 15g"]
+    for d in steps:
+        cmds += [f"hold {d} 2g", "wait 12g"]
+    return cmds + ["hold a 2g", "wait 20g"]
+
+
+def y_label_dimmed(png):
+    """True when the formation screen's Y (Commands) label is dimmed: a player is picked up, or the screen has just
+    opened (A then gives the Choose mode; B there would leave the screen)."""
+    from PIL import Image  # only the formation screen needs pictures
+    im = Image.open(png).convert("RGB")
+    px = [im.getpixel((40 + x, 240 + y)) for x in range(190, 250, 2) for y in range(215, 235, 2)]
+    return sum(sum(p) for p in px) / (3 * len(px)) < 90  # about 76 dimmed, 148 lit
+
+
+def formation_swap(spec, tries=3):
+    """Does one swap on the formation screen shown now (see swap_commands), first leaving its opening mode."""
+    for _ in range(tries):
+        send(["wait 10g", "shot formation_probe"])
+        if not y_label_dimmed(CTL / "formation_probe.png"):
+            break
+        send(["hold a 2g", "wait 15g"])
+    send(swap_commands(spec))
+
+
+def should_force(game2, second_half, home, away):
+    """Match rule, second game only: in the second half, Raimon level or behind gets one goal ahead."""
+    return bool(game2 and second_half and home <= away)

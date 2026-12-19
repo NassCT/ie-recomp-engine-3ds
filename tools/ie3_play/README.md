@@ -22,17 +22,33 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 
 | Script | What it does |
 |---|---|
-| `ie3lib.py` | Shared helpers: `send()`, `get_state()` (chapter, story step, map, task, match score), `log_state()` |
+| `ie3lib.py` | Shared helpers: `send()`, `get_state()` (chapter, story step, map, task, match score), `log_state()`, `set_score()`, `force_home_plus1()`, `formation_swap()` |
 | `state.py` | Prints the live state (manager, chapter, step, map, task, score) |
 | `boot.py` | From the logo to the field |
 | `nav.py cmd… shot` | Sends a few commands, then a screenshot |
 | `walk.py dir:frames… shot` | Walks in 20-frame steps and flees random battles |
 | `goto.py [rgb\|abs:x,y] [steps] ["dx,dy;…"]` | Walks toward a minimap marker (purple exit arrow by default) or a fixed minimap point, through waypoints |
 | `adv.py` | Presses A through dialogue until the story step changes |
-| `match.py [seconds]` | Plays any match with the bot, without touching the score |
+| `match.py [seconds] [--swap X,Y:MOVES] [--game2]` | Plays any match with the bot until it is over (back on the field, or on the title screen after a lost story match). `--swap`: the swap to make on the half-time formation screen when the game asks for given players. `--game2`: the second game of a story match (match rule below) |
+| `swap.py X,Y:MOVES` | Swaps two players on the formation screen shown now, then B (Finish) |
 | `flee.py` | Runs away from a random battle |
 | `save_now.py [copy]` | Saves from the field and copies the save file |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
+
+## Formation screen
+
+The buttons tell its mode. Choose mode (A Choose, Y Commands, B Finish): a touch puts the cursor on a player, A picks
+him up. Carry mode (A Confirm, Y dimmed, B Back): the d-pad carries him, A swaps him with the player under the cursor.
+The screen opens with Y dimmed, where A gives the Choose mode and B would leave the screen. `X,Y:MOVES` names a swap:
+the field player at touch X,Y, then the d-pad moves (`right,right` from the top right forward reaches the first bench
+player). `ie3lib.formation_swap()` reads the mode from a screenshot first.
+
+## Score
+
+The live score of an 11v11 match is at `0x08B40AE8` (Raimon) and `0x08B40AE9` (opponent). The pair at
+`0x08B3D6DD`/`0x08B3D6DE` (`lt` in the logs) belongs to the match's logic object and lags: it misses goals.
+`ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle keeps its
+score elsewhere (both pairs stay 0-0). On the 4v4 screen before kick-off, `match.py` touches Start.
 
 ## Match rule
 
@@ -42,6 +58,9 @@ down in the project log.
 
 ## Story route notes
 
+- Chapter 2, kick-off against Australia: before the match, `swap.py 120,58:right,right` (Hobbes to the bench, Froste
+  on); at half-time the game may ask for Hobbes back: `match.py --swap 120,58:right,right`. A lost story match sends
+  the game back to its title screen (it restarts itself; the engine does it in place).
 - Chapter 2, "Search for Travis's records in the FF building": on the city map pick the Japan icon (right, then
   down), then Southern Tokyo, then Football Federation Building. In the lobby the archive door is only visible after
   turning the camera (L/R).

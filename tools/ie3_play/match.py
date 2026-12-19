@@ -1,36 +1,116 @@
-"""Plays any match legitimately with the bot logic of ie3lib (no score forcing) until back in Adventure.
-Usage: mini.py [budget_s]"""
-import sys, time, ie3lib as m
-budget = float(sys.argv[1]) if len(sys.argv) > 1 else 900
-t0 = time.monotonic(); lane = 0; k = 0; last = None; stall = 0
-while time.monotonic() - t0 < budget:
-    st = m.get_state()
-    if st["mgr"] == "Adventure": break
-    vt2c, vt30 = st["vt2c"], st["vt30"]
-    sig = (st["f"] if "f" in st else None)
-    if st["mgr"] != "Play":
-        m.send(["hold a 2g", "wait 10g"])
-    elif vt2c == "0xf4066c":  # half-time / full-time results screen
-        m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
-    elif vt2c == "MainPlayFormation":
-        m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
-    elif vt2c == "0xf4014c":
-        m.send(["tap 272 224 4g", "wait 12g", "hold a 2g", "wait 8g"])
-    elif vt2c == "MainPlayEventDummy":
-        m.send(["tap 272 224 4g", "wait 5g", "tap 160 120 4g", "wait 5g", "hold a 2g", "wait 6g"])
-    elif vt30 == "SubPlayEncount":
-        m.send(["tap 75 220 3g", "wait 6g", "tap 245 220 3g", "wait 6g"])
-    elif vt30 == "SubPlayShootGK":
-        m.send(["tap 160 220 3g", "wait 6g", "tap 160 145 3g", "wait 5g", "tap 160 180 3g", "wait 5g",
-                "tap 275 215 3g", "wait 5g", "tap 75 220 3g", "wait 10g"])
-    elif vt30 == "0xf3edd8":  # technique prompt (block / shoot): pick the offered technique
-        m.send(["tap 60 218 3g", "wait 10g"])
-    elif vt2c == "MainPlayEvent3D":
-        m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
-    else:
-        x = (95, 225)[lane % 2]; lane += 1
-        m.send(["tap 160 160 4g", "wait 4g", f"tap {x} 112 2g", f"tap {(x + 160)//2} 36 2g", "tap 160 12 3g", "wait 10g",
-                "tap 160 12 3g", "hold a 2g", "wait 6g"])
-    k += 1
-    if k % 40 == 0: m.log_state("MATCH")
-m.send(["wait 20g", "shot match_end"]); m.log_state("MATCH_END"); print("secs", int(time.monotonic() - t0))
+#!/usr/bin/env python3
+"""Plays the match being played with the bot until it is over (back in Adventure, or the title screen after a
+lost story match).
+
+Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
+
+  --swap X,Y:MOVES  at the half-time formation screen, where the game may ask for given players on the pitch:
+                    the field player at X,Y (touch, then A picks him up), carried with the d-pad MOVES onto the
+                    player to bring on, A swaps them (ie3lib.formation_swap). Once; then B and A until the match
+                    goes on. Chapter 2, Australia: 120,58:right,right (Hobbes back on for Froste).
+  --game2           second game of a story match (project match rule): in the second half, while Raimon is level
+                    or behind, the score is put one goal ahead (ie3lib.force_home_plus1). Never in game 1.
+  --second-half     the match is already in its second half (a session that resumes after half-time)
+"""
+import argparse
+import time
+
+import ie3lib as m
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("seconds", nargs="?", type=float, default=900)
+    ap.add_argument("--swap")
+    ap.add_argument("--game2", action="store_true")
+    ap.add_argument("--second-half", action="store_true")
+    args = ap.parse_args()
+    if args.swap:
+        m.parse_swap(args.swap)  # checked before the match
+
+    t0 = time.monotonic()
+    lane = k = forced = half_tries = stall = 0
+    second_half = args.second_half
+    last_score = last_timer = None
+    started = False
+    while time.monotonic() - t0 < args.seconds:
+        st = m.get_state()
+        if st["mgr"] == "Play":
+            started = True
+        elif started:
+            break  # Adventure after the match, or Title/Logo when a lost story match restarts the game
+        else:
+            m.send(["hold a 2g", "wait 10g"])  # dialogue before kick-off
+            continue
+        score = (st["home"], st["away"])
+        if score != last_score:
+            last_score = score
+            m.log_state("SCORE", st)
+        if st["lt_timer"] != last_timer:
+            last_timer, stall = st["lt_timer"], 0
+        else:
+            stall += 1
+        vt2c, vt30 = st["vt2c"], st["vt30"]
+        if (m.should_force(args.game2, second_half, *score) and vt2c == "MainPlayAction"
+                and vt30 == "SubPlayAction11v11"):
+            m.force_home_plus1()
+            forced += 1
+            m.log_state("FORCED")
+            m.send(["wait 10g", "shot match_forced"])
+        elif vt2c == "HalfTimeFormation":
+            if not second_half:
+                second_half = True
+                m.log_state("HALFTIME_FORMATION", st)
+            half_tries += 1
+            if half_tries == 1:
+                m.send(["wait 30g", "shot match_half0"])
+                if args.swap:
+                    m.formation_swap(args.swap)
+                m.send(["shot match_half1"])
+            elif half_tries > 6:
+                m.send(["shot match_half_stuck"])
+                m.log_state("HALFTIME_STUCK")
+                break
+            m.send(["hold b 3g", "wait 40g", "hold a 2g", "wait 20g", "hold a 2g", "wait 20g"])
+        elif vt2c == "HalfTimeResults":
+            if not second_half:
+                second_half = True
+                m.log_state("HALFTIME", st)
+            m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
+        elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4: Run away / Start / Menu
+            m.send(["tap 160 220 4g", "wait 12g"])
+        elif vt2c == "MainPlayFormation":
+            m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
+        elif vt2c == "PlayDialogue":
+            m.send(["tap 272 224 4g", "wait 12g", "hold a 2g", "wait 8g"])
+        elif vt2c == "MainPlayEventDummy":
+            m.send(["tap 272 224 4g", "wait 5g", "tap 160 120 4g", "wait 5g", "hold a 2g", "wait 6g"])
+        elif vt30 == "SubPlayEncount":
+            m.send(["tap 75 220 3g", "wait 6g", "tap 245 220 3g", "wait 6g"])
+        elif vt30 == "SubPlayShootGK":
+            m.send(["tap 160 220 3g", "wait 6g", "tap 160 145 3g", "wait 5g", "tap 160 180 3g", "wait 5g",
+                    "tap 275 215 3g", "wait 5g", "tap 75 220 3g", "wait 10g"])
+        elif vt30 == "TechniquePrompt":
+            m.send(["tap 60 218 3g", "wait 10g"])
+        elif vt2c == "MainPlayEvent3D":
+            m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
+        elif stall >= 12:  # the clock stands still in open play: a window the bot doesn't know
+            m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
+                    "wait 8g"])
+            m.log_state("UNSTALL", st)
+            stall = 0
+        else:  # open play: pass along one wing, then shoot
+            x = (95, 225)[lane % 2]
+            lane += 1
+            m.send(["tap 160 160 4g", "wait 4g", f"tap {x} 112 2g", f"tap {(x + 160) // 2} 36 2g", "tap 160 12 3g",
+                    "wait 10g", "tap 160 12 3g", "hold a 2g", "wait 6g"])
+        k += 1
+        if k % 40 == 0:
+            m.log_state("MATCH")
+    m.send(["wait 20g", "shot match_end"])
+    m.log_state("MATCH_END")
+    print("secs", int(time.monotonic() - t0), "forced", forced, "second_half", second_half, flush=True)
+
+
+if __name__ == "__main__":
+    main()
