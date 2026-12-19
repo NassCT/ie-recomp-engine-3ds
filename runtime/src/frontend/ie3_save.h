@@ -72,8 +72,10 @@ inline constexpr uint32_t kVaPendingSceneId = 0x08B1E466u;
 inline constexpr uint32_t kVaStoryStep = 0x08B2E018u;
 inline constexpr uint32_t kVaLocationName = 0x08B37F08u;
 inline constexpr size_t kVaLocationNameMaxLen = 64;
-inline constexpr uint32_t kVaHomeScore = 0x08B3D6DDu;
-inline constexpr uint32_t kVaAwayScore = 0x08B3D6DEu;
+// The live score of an 11v11 match. (0x08B3D6DD/DE, in the match's logic object, lag: they miss goals, so a
+// 6-5 read as 6-4.) A 4v4 battle keeps its score elsewhere: both pairs stay 0-0 there.
+inline constexpr uint32_t kVaHomeScore = 0x08B40AE8u;
+inline constexpr uint32_t kVaAwayScore = 0x08B40AE9u;
 inline constexpr uint32_t kVaOpponentName = 0x08B3D730u;
 inline constexpr size_t kVaOpponentNameMaxLen = 23;
 inline constexpr uint32_t kVaMatchFlags = 0x08B3D9B2u;

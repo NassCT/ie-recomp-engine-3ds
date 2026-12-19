@@ -268,14 +268,18 @@ As documented in [`EDITIONS-IE3.md`](EDITIONS-IE3.md), `ina_main3ogre.cro` is **
 | `0x08B1E466` | `+0x00466` | `u8` | `pending_scene_id` | Non-zero while transitioning between scenes |
 | `0x08B2E018` | `+0x10018` | `i32` | `story_step` | Live story step (`< 10100` = Prologue; `>= 10000` = active story) |
 | `0x08B37F08` | `+0x19F08` | `u8[64]` | `location_name` | Current map/area string (hybrid EU/Shift-JIS) |
-| `0x08B3D6DD` | `+0x1F6DD` | `u8` | `home_score` | Player's live score during a match or 4v4 battle |
-| `0x08B3D6DE` | `+0x1F6DE` | `u8` | `away_score` | Opponent's live score during a match or 4v4 battle |
 | `0x08B3D730` | `+0x1F730` | `u8[23]` | `opponent_team_name` | Current opponent team name (hybrid EU/Shift-JIS) |
 | `0x08B3D9B2` | `+0x1F9B2` | `u16` | `match_flags` | Bit `0x4000` (`kMatchFlag4v4Bit`): `1` = 4v4 battle, `0` = 11v11 match |
+| `0x08B40AE8` | `+0x22AE8` | `u8` | `home_score` | Player's live score during an 11v11 match |
+| `0x08B40AE9` | `+0x22AE9` | `u8` | `away_score` | Opponent's live score during an 11v11 match |
 | `0x08B40B10` | `+0x22B10` | `u8[0x112C]` | Body Block 1 base | Direct live copy of save `0x00C8–0x11F3` (delta `+0x08B40A48`) |
 | `0x08B40F66` | `+0x22F66` | `u8` | `live_chapter` | Active chapter (`1`–`10`; `> 10` = Post-game; save `0x051E`) |
 | `0x08B40FB0` | `+0x22FB0` | `u32` | `battles_4v4_won` | Live 4v4 battle victory count (save `0x0568`) |
 | `0x08B41050` | `+0x23050` | `u16` | `matches_11v11_won` | Live 11v11 match victory count (save `0x0608`) |
+
+`0x08B3D6DD`/`0x08B3D6DE` also hold a score, in the match's logic object, but it lags the real one: it misses
+goals (a 6-5 match read 6-4 there). The presence and the play tools read `0x08B40AE8`/`0x08B40AE9`. In a 4v4 battle
+both pairs stay at 0-0 (seen in a battle won by the first goal): its score is kept somewhere else, not found yet.
 
 ### Scene manager IDs (`0x08B1E465`)
 
