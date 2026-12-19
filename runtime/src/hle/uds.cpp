@@ -62,6 +62,14 @@ struct Uds : Service {
 
     Uds() : Service("nwm::UDS") {}
 
+    // savestates: only while local wireless is not in use
+    void state(state::Io &io) override {
+        kernel::ref(io, connection_event);
+        bool idle = binds.empty() && status == NOT_CONNECTED && network_info.empty();
+        io.flag(idle);
+        if (!idle) io.fail("local wireless is in use");
+    }
+
     bool in_static(const Request &req, int n, uint32_t &addr, uint32_t &size) {
         uint32_t translates = req.header() & 0x3F, at = 1 + req.normal_count(), end = at + translates;
         for (int found = 0; at < end && at + 1 < 64;) {

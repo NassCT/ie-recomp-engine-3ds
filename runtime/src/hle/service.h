@@ -3,6 +3,7 @@
 // command buffer in the calling thread's TLS (TLS + 0x80), with the kernel lock held.
 
 #include "kernel/kernel.h"
+#include "state_io.h"
 
 #include <algorithm>
 #include <memory>
@@ -67,7 +68,23 @@ struct Service : std::enable_shared_from_this<Service> {
     explicit Service(std::string n) : name(std::move(n)) {}
     virtual ~Service() = default;
     virtual void handle(Request &req) = 0;
+    // Savestates: the service's state, field by field, saved and loaded by the same function.
+    // Kernel objects it holds go through kernel::ref.
+    virtual void state(state::Io &) {}
+    // a service made for one session (an open file...): the kind it is made again by on load
+    // (register_dynamic), null for the services registered by name
+    virtual const char *dynamic_kind() const { return nullptr; }
 };
+
+// ---- savestates ----
+// makes services of a dynamic kind again when a savestate is loaded
+void register_dynamic(const char *kind, std::shared_ptr<Service> (*make)());
+// a reference to a service (a session's): by name, or for a dynamic one its kind and state
+void service_ref(state::Io &io, std::shared_ptr<Service> &s);
+// every registered service's state, in name order
+void services_state(state::Io &io);
+void services_begin(state::Io &io);
+void services_end(state::Io &io);
 
 // What the console says about itself, from the running game's region: a game checks the console's
 // region and reads its language (European releases offer several: the launcher's choice)

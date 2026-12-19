@@ -35,6 +35,15 @@ struct Cecd : Service {
 
     Cecd() : Service("cecd") {}
 
+    void state(state::Io &io) override {
+        kernel::ref(io, info);
+        kernel::ref(io, change);
+        std::u8string u = current_raw_path.u8string();
+        std::string text(u.begin(), u.end());
+        io.string(text);
+        if (io.loading()) current_raw_path = std::filesystem::path(std::u8string(text.begin(), text.end()));
+    }
+
     static void reply_echo_translates(Request &req, uint32_t result = kernel::RESULT_OK) {
         uint32_t normals = req.normal_count(), translates = req.header() & 0x3Fu;
         auto r = req.reply(1, translates, result);

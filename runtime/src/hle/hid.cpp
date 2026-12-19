@@ -75,6 +75,22 @@ struct Hid : Service {
         shared->name = "HID";
     }
 
+    void state(state::Io &io) override {
+        kernel::ref(io, shared);
+        for (auto *e : {&pad0, &pad1, &accel, &gyro, &debug}) kernel::ref(io, *e);
+        io.value(pad_index);
+        io.value(touch_index);
+        io.value(accel_index);
+        io.value(gyro_index);
+        io.value(previous_buttons);
+        bool was = started;
+        io.flag(started);
+        if (io.loading() && started && !was) {
+            started = false;
+            start_updates(); // its timer, which the kernel's part of the savestate schedules
+        }
+    }
+
     void write32(uint32_t off, uint32_t v) { mem::write32(shared->address + off, v); }
     void write64(uint32_t off, uint64_t v) { std::memcpy(mem::ptr(shared->address + off), &v, 8); }
 
@@ -137,7 +153,7 @@ struct Hid : Service {
     void start_updates() {
         if (started) return;
         started = true;
-        kernel::schedule_periodic(UPDATE_NS, [this] {
+        kernel::schedule_periodic("hid.update", UPDATE_NS, [this] {
             update();
         });
     }

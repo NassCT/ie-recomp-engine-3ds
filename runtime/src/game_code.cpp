@@ -1,5 +1,6 @@
 #include "game_code.h"
 
+#include "kernel/fiber.h"
 #include "log.h"
 #include "platform.h"
 #include "recomp_module.h"
@@ -67,6 +68,7 @@ bool load_module(const std::string &binary, std::string *why) {
         return false;
     }
     loaded_functions = game->functions, loaded_count = game->function_count;
+    if (loaded_count) fiber::game_code_probe = reinterpret_cast<void *>(loaded_functions[0].fn);
     loaded_cro_modules = game->cro_modules, loaded_cro_count = game->cro_module_count;
     LOG("game code: %s (%zu functions)", path.c_str(), loaded_count);
     return true; // stays loaded for the process's life

@@ -3,6 +3,7 @@
 // Copyright (c) 2026 NassCT. Ported from Zakuro (fearkov, MIT; zakuro-core/src/cro/mod.rs and
 // services/ldr_ro.rs), see THIRD_PARTY.md.
 #include "cro.h"
+#include "state_io.h"
 
 #include "game_code.h"
 #include "log.h"
@@ -850,6 +851,82 @@ void reset_for_test() {
         running_code_gen.fetch_add(1, std::memory_order_release);
     }
     publish_active_modules(l);
+}
+
+void state(state::Io &io) {
+    io.section("CRO ");
+    Loader &l = loader();
+    io.value(l.crs);
+    uint64_t n = l.modules.size();
+    io.value(n);
+    if (io.loading()) {
+        if (n > 4096) return io.fail("too many modules");
+        l.modules.assign(size_t(n), Module{});
+    }
+    for (Module &m : l.modules) {
+        io.string(m.name);
+        io.value(m.base);
+        io.value(m.size);
+        io.value(m.orig_data_offset);
+        uint64_t e = m.exports.size();
+        io.value(e);
+        if (io.saving()) {
+            for (auto &[name, addr] : m.exports) {
+                std::string nm = name;
+                uint32_t a = addr;
+                io.string(nm);
+                io.value(a);
+            }
+        } else {
+            m.exports.clear();
+            for (uint64_t i = 0; i < e && io.ok(); i++) {
+                std::string nm;
+                uint32_t a = 0;
+                io.string(nm);
+                io.value(a);
+                m.exports[nm] = a;
+            }
+        }
+        io.vector(m.indexed_exports);
+        io.vector(m.segments);
+        io.flag(m.auto_link);
+        io.flag(m.linked);
+        io.flag(m.exports_named);
+    }
+    io.map(l.copies);
+    // where the recompiled code of each module runs: by the module's name
+    std::unique_lock lk(running_lock);
+    n = running.size();
+    io.value(n);
+    if (io.loading()) {
+        if (n > 4096) return io.fail("too many modules");
+        running.clear();
+    }
+    const RecompModule *mods = game_code::cro_modules();
+    const size_t count = game_code::cro_module_count();
+    for (uint64_t i = 0; i < n && io.ok(); i++) {
+        Running r{};
+        std::string name;
+        if (io.saving()) {
+            r = running[size_t(i)];
+            name = r.code && r.code->name ? r.code->name : "";
+        }
+        io.value(r.start);
+        io.value(r.end);
+        io.value(r.base);
+        io.string(name);
+        if (!io.loading() || !io.ok()) continue;
+        for (size_t k = 0; k < count && !r.code; k++)
+            if (mods[k].name && name == mods[k].name) r.code = &mods[k];
+        if (!r.code) return io.fail("no recompiled code for module " + name);
+        *r.code->base = r.base;
+        running.push_back(r);
+    }
+    if (io.loading()) {
+        running_code_gen.fetch_add(1, std::memory_order_release);
+        lk.unlock();
+        publish_active_modules(l);
+    }
 }
 
 } // namespace cro

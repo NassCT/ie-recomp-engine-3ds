@@ -7,6 +7,7 @@
 #include "service.h"
 
 #include "frontend/frontend.h"
+#include "savestate.h"
 #include "log.h"
 #include "memory.h"
 #include "video/gpu/gpu.h"
@@ -62,6 +63,33 @@ struct Gsp : Service {
     Gsp() : Service("gsp::Gpu") {
         shared->size = SHARED_SIZE;
         shared->name = "GSP";
+    }
+
+    void state(state::Io &io) override {
+        kernel::ref(io, shared);
+        for (auto &e : events) kernel::ref(io, e);
+        io.value(threads);
+        io.map(regs);
+        io.flag(force_black);
+        io.value(command_lists);
+        for (auto &l : lcd) {
+            io.value(l.addr);
+            io.value(l.stride);
+            io.value(l.format);
+        }
+        bool was = vblank_started;
+        io.flag(vblank_started);
+        if (io.loading() && io.ok()) {
+            force_black_dirty = true;
+            for (int s = 0; s < 2; s++) {
+                lcd_dirty[s].store(true, std::memory_order_release);
+                last_was_gpu[s] = false;
+            }
+            if (vblank_started && !was) {
+                vblank_started = false;
+                start_vblank(); // its timer, which the kernel's part of the savestate schedules
+            }
+        }
     }
 
     bool range_committed(uint32_t addr, uint32_t size) const { return mem::range_committed(addr, size); }
@@ -294,7 +322,8 @@ struct Gsp : Service {
     void start_vblank() {
         if (vblank_started) return;
         vblank_started = true;
-        kernel::schedule_periodic(VBLANK_NS, [this] {
+        kernel::schedule_periodic("gsp.vblank", VBLANK_NS, [this] {
+            savestate::rewind_frame(frontend::rewind_held()); // the rewind's clock: 60 Hz
             pica::gpu::vblank();
             apply_swaps();
             present();

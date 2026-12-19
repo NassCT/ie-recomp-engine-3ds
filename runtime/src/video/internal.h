@@ -336,6 +336,9 @@ bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint3
                  uint32_t depth_format, ShadowTarget *out);
 // call before a draw samples a texture at `addr`, so render-to-texture sees current pixels
 void wide_before_texture(uint32_t addr);
+// savestates: every shadow written back to the game's buffers / every shadow dropped
+void wide_sync_all();
+void wide_drop_all();
 // display-transfer hook: makes the wide/upscaled frame and syncs the game's buffer (if `in` is shadowed)
 void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                            uint32_t flags);

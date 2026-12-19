@@ -46,6 +46,16 @@ struct Apt : Service {
 
     Apt() : Service("APT") {}
 
+    void state(state::Io &io) override {
+        kernel::ref(io, lock);
+        kernel::ref(io, notification);
+        kernel::ref(io, parameter_event);
+        io.flag(has_parameter);
+        io.value(parameter);
+        io.value(cpu_time_limit);
+        kernel::ref(io, shared_font);
+    }
+
     // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder
     // or beside the executable, or a clean-room in-memory fallback synthesized from the embedded
     // SIL OFL 1.1 font when no dump is present on disk. Its pointers are absolute, so they are

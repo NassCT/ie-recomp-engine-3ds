@@ -13,6 +13,8 @@ struct Srv : Service {
 
     Srv() : Service("srv:") {}
 
+    void state(state::Io &io) override { kernel::ref(io, notification); }
+
     void handle(Request &req) override {
         switch (req.id()) {
         case 0x0001: // RegisterClient

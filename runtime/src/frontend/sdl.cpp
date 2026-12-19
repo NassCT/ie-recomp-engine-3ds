@@ -12,6 +12,7 @@
 #include "discord.h"
 #include "dump.h"
 #include "frontend.h"
+#include "savestate.h"
 #include "games.h"
 #include "handoff.h"
 #include "hle/cro.h"
@@ -70,6 +71,26 @@ bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
 Input current_input;
+
+// the last place found (current_place), and a savestate picture the window has to take
+std::mutex place_lock;
+std::string last_place;
+std::mutex thumbnail_lock;
+std::string pending_thumbnail;
+
+void set_current_place(const std::string &place) {
+    std::lock_guard lk(place_lock);
+    last_place = place;
+}
+
+// writes RGBA pixels as a PNG on the side (encoding takes a few milliseconds)
+void write_png_async(std::vector<uint8_t> rgba, int w, int h, std::string path) {
+    std::thread([rgba = std::move(rgba), w, h, path = std::move(path)]() mutable {
+        SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, rgba.data(), w * 4);
+        if (!s || !SDL_SavePNG(s, path.c_str())) LOG("state: picture %s not written", path.c_str());
+        if (s) SDL_DestroySurface(s);
+    }).detach();
+}
 
 void (*game_start)(const char *dump);
 std::string gpu_description; // the GPU in use, for the log and the launcher
@@ -282,6 +303,7 @@ struct Control {
     std::filesystem::path dir;
     std::mutex lock;
     Input held;
+    bool rewinding = false; // "rewind <frames>": the rewind shortcut held
     std::vector<std::string> lines;
     size_t next = 0, read_bytes = 0;
     int until = -1;            // the frame the current hold or wait ends at
@@ -396,6 +418,7 @@ struct Control {
             if (until >= 0) {
                 std::lock_guard lk(lock);
                 held = {}, until = -1, changed = true;
+                rewinding = false;
             }
             if (next >= lines.size()) break;
             std::string line = lines[next++];
@@ -425,6 +448,13 @@ struct Control {
                 LOG("control: %s", line.c_str() + std::min<size_t>(line.size(), 4));
             } else if (w == "shot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 shoot((dir / (std::string(arg) + ".png")).string());
+            } else if (w == "state" && std::sscanf(line.c_str(), "%*s %63s %d", arg, &a) == 2) {
+                // "state save N" / "state load N": a savestate slot, as the shortcuts do
+                if (std::string(arg) == "save") savestate::request_save(a);
+                else if (std::string(arg) == "load") savestate::request_load(a);
+            } else if (w == "rewind" && set_until(line, 1, frame)) {
+                std::lock_guard lk(lock);
+                held = {}, rewinding = true;
             } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_resolution_scale(a);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
@@ -442,6 +472,7 @@ struct Control {
         }
     }
 } control;
+std::atomic<bool> rewind_key_held{false}; // the rewind shortcut (keyboard or controller)
 std::atomic<int> top_frames{0};
 std::atomic<bool> headless{false};
 std::atomic<bool> benchmark_cli_flag{false};
@@ -1353,6 +1384,27 @@ void audio_restart() {
 
 void flush_audio() { wav_dump.flush(); }
 
+void save_top_screen(const std::string &path) {
+    std::lock_guard lk(frame_lock);
+    if (!gpu_frame[0]) {
+        write_png_async(frames[0], frame_width[0], frame_height[0], path);
+        return;
+    }
+    std::lock_guard tl(thumbnail_lock); // drawn by the GPU: the window reads it at its next frame
+    pending_thumbnail = path;
+}
+
+bool rewind_held() {
+    if (rewind_key_held.load(std::memory_order_acquire)) return true;
+    std::lock_guard lk(control.lock);
+    return control.rewinding;
+}
+
+std::string current_place() {
+    std::lock_guard lk(place_lock);
+    return last_place;
+}
+
 void present(int screen, const uint8_t *rgba, int width, int height) {
     if (screen == 0) {
         // YW2_TRACE_FROM=<frame>: turns on GPU draw tracing at a frame (to inspect one scene)
@@ -1403,6 +1455,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
             const std::string place = discord::place_for_ie3_state(hl_mem, hl_mods, story_active);
             if (!place.empty() && place != hl_last_place) {
                 hl_last_place = place;
+                set_current_place(place);
                 LOG("discord: place = %s", place.c_str());
             }
             if (control) control.tick(top_frames, save_screens, frame_hash);
@@ -2219,6 +2272,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
+            set_current_place(place);
             if (!place.empty()) {
                 LOG("discord: place = %s", place.c_str());
             }
@@ -3067,6 +3121,38 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
             SDL_SetTextureScaleMode(t, present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit));
             SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
+            if (i == 0) {
+                // a savestate's picture of the top screen, drawn by the GPU: read through a target
+                std::string thumb;
+                {
+                    std::lock_guard tl(thumbnail_lock);
+                    thumb.swap(pending_thumbnail);
+                }
+                if (!thumb.empty()) {
+                    const int tw = int(t->w), th = int(t->h);
+                    if (SDL_Texture *rt = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th)) {
+                        SDL_Texture *was = SDL_GetRenderTarget(renderer);
+                        SDL_SetRenderTarget(renderer, rt);
+                        SDL_SetTextureAlphaModFloat(t, 1.0f);
+                        SDL_RenderTexture(renderer, t, nullptr, nullptr);
+                        if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+                            if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
+                                std::vector<uint8_t> px(size_t(rgba->w) * rgba->h * 4);
+                                for (int y = 0; y < rgba->h; y++)
+                                    std::memcpy(&px[size_t(y) * rgba->w * 4],
+                                                static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * rgba->pitch,
+                                                size_t(rgba->w) * 4);
+                                write_png_async(std::move(px), rgba->w, rgba->h, thumb);
+                                SDL_DestroySurface(rgba);
+                            }
+                            SDL_DestroySurface(got);
+                        }
+                        SDL_SetRenderTarget(renderer, was);
+                        SDL_DestroyTexture(rt);
+                        SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
+                    }
+                }
+            }
             if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);

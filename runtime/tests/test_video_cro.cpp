@@ -127,8 +127,16 @@ bool fixed_clock() { return true; }
 Thread *current_thread() { return nullptr; }
 void release_cpu() {}
 void reacquire_cpu(std::unique_lock<std::mutex> &, Thread *) {}
-void schedule_periodic(uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+void schedule_periodic(const char *, uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+GuestCpu *cpu_of(const Ctx *) { return nullptr; }
+int cpu_index(const GuestCpu *) { return -1; }
+GuestCpu *cpu_at(int) { return nullptr; }
+void object_ref(state::Io &, std::shared_ptr<Object> &) {}
 } // namespace kernel
+
+namespace savestate {
+bool rewind_frame(bool) { return true; }
+} // namespace savestate
 
 namespace hle {
 void register_service(std::initializer_list<const char *> names, std::shared_ptr<Service> service) {
@@ -160,6 +168,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     g_presented[screen].rgba.assign(rgba, rgba + size_t(width) * size_t(height) * 4);
 }
 void present_gpu(int, SDL_GPUTexture *, int, int, bool) {}
+bool rewind_held() { return false; }
 } // namespace frontend
 
 namespace pica {
@@ -171,6 +180,8 @@ void requested_enhancement(int *margin, int *scale) {
 float camera_zoom() { return 1.0f; }
 bool wide_target(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, ShadowTarget *) { return false; }
 void wide_before_texture(uint32_t) {}
+void wide_sync_all() {}
+void wide_drop_all() {}
 void wide_memory_filled(uint32_t, uint32_t) {}
 void wide_display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 const uint8_t *wide_lcd(uint32_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *) { return nullptr; }

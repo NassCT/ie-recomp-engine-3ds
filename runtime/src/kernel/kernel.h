@@ -9,6 +9,7 @@
 // Kernel state is protected by one mutex (`lock`), held only while handling an SVC or a
 // host-side event (timers, service interrupts), never while guest code runs.
 
+#include "fiber.h"
 #include "linear_alloc.h"
 #include "loader.h"
 #include "memory.h"
@@ -42,6 +43,9 @@ inline bool range_committed(uint32_t addr, uint64_t size) {
 
 namespace hle {
 struct Service;
+}
+namespace state {
+class Io;
 }
 
 namespace kernel {
@@ -115,6 +119,11 @@ public:
     }
 
     uint32_t active_count() const { return active_; }
+
+    // for savestates: written back as they were
+    std::vector<bool> &in_use() { return in_use_; }
+    std::vector<uint32_t> &page_refs() { return page_refs_; }
+    uint32_t &active() { return active_; }
 
 private:
     static constexpr uint32_t SLOTS_PER_PAGE = mem::PAGE / TLS_SLOT_SIZE;
@@ -261,8 +270,46 @@ struct Session : Object {
 
 enum class ThreadState { Ready, Running, Waiting, Dead };
 
-struct Thread : WaitObject {
+constexpr int MAX_GUEST_CPUS = 64;
+
+// Where a guest thread's recompiled code runs: its registers, its fibers (fiber.h) and the
+// request it hands to its host thread. Guest code runs on the fibers; a host thread only drives
+// them: an SVC switches back to the host thread's own stack (the "gate"), the kernel handles it
+// there, and the fiber resumes once the thread is scheduled again. So the fibers hold nothing
+// but guest frames, which a savestate can keep (savestate.cpp).
+struct GuestCpu {
     Ctx ctx{};
+    uint32_t entry = 0;
+    fiber::Fiber *main = nullptr;    // the thread's own fiber
+    fiber::Fiber *running = nullptr; // the fiber running its code now: main, or one of its tasks'
+    fiber::Fiber host;               // the host thread's own stack while the guest code runs
+    enum Request : uint32_t { None, Svc, Preempt, Return } request = None;
+    uint32_t svc = 0, svc_addr = 0;
+    bool on_fiber = false; // its host thread runs it on its fiber (tests call SVCs directly)
+    bool used = false;
+};
+GuestCpu *cpu_of(const Ctx *ctx);
+int cpu_index(const GuestCpu *cpu);
+GuestCpu *cpu_at(int index);
+
+// Where a thread's host side stands, for savestates: only Fresh, Gate and Wait (and dead
+// threads) can be saved and brought back (see savestate.cpp).
+enum class Phase : uint8_t {
+    Fresh, // its fiber has not run yet
+    Guest, // running guest code
+    Busy,  // inside the kernel or a service
+    Gate,  // an SVC or a preemption is done: the fiber resumes when the thread is scheduled
+    Wait,  // blocked in a wait (wait_kind) whose result is written when it ends (complete_wait)
+};
+enum class WaitKind : uint8_t { None, Sync1, SyncN, Arbiter, Sleep, SleepEmpty };
+
+struct Thread : WaitObject {
+    GuestCpu *cpu;
+    Ctx &ctx;
+    explicit Thread(GuestCpu *c) : cpu(c), ctx(c->ctx) {}
+    Phase phase = Phase::Fresh;
+    WaitKind wait_kind = WaitKind::None;
+    bool retired = false; // replaced by a loaded savestate: its host thread ends
     uint32_t id = 0;
     int32_t priority = 0;
     uint32_t entry = 0;
@@ -314,7 +361,22 @@ struct Kernel {
     std::map<uint32_t, uint32_t> mirrors; // ControlMemory MAP: mirror address -> its source
 
     // timer queue: deadline (ticks) -> action
-    std::multimap<uint64_t, std::function<void()>> timers;
+    struct TimerEntry {
+        enum Kind : uint8_t { Function, WaitTimeout, TimerObject, Periodic } kind = Function;
+        std::function<void()> fn;      // Function (can't be saved: a savestate waits until it ran)
+        std::weak_ptr<Thread> thread;  // WaitTimeout: wakes it unless its wait `id` ended
+        std::weak_ptr<Timer> timer;    // TimerObject: fires it unless set again (`id` = its generation)
+        uint64_t id = 0;
+        int periodic = -1;             // Periodic: index in `periodics`
+    };
+    std::multimap<uint64_t, TimerEntry> timers;
+    struct PeriodicTimer {
+        std::string name;
+        uint64_t period = 0; // ticks
+        std::function<void()> fn;
+        bool armed = false;
+    };
+    std::vector<PeriodicTimer> periodics; // by name, so a savestate brings back their schedule
     std::condition_variable timer_cv;
     std::thread timer_thread;
     TlsSlotAllocator tls_alloc;
@@ -327,6 +389,7 @@ struct Kernel {
     std::mutex pause_lock;
     std::condition_variable pause_cv;
     std::atomic<bool> paused{false}; // suspended while the in-game pause menu is open
+    std::atomic<int> host_work{0}; // host work outside guest threads that left the lock (the DSP's mixing)
     std::atomic<int> speed_scale{1}; // physical clock speed multiplier [1, 10] (ignored in fixed_clock mode)
     std::atomic<uint64_t> clock_seq{0};
     std::atomic<uint64_t> base_virtual_ns{0};
@@ -357,8 +420,15 @@ bool close_handle(Handle h);
 Thread *current_thread();
 // marks a waiting thread ready (e.g. its wait finished); higher priority ones run at the next SVC
 void make_ready(Thread *t);
-// blocks the current thread until something makes it ready again; releases and retakes the lock
-void block_current(std::unique_lock<std::mutex> &lk);
+// blocks the current thread until something makes it ready again; releases and retakes the lock.
+// `kind` says how its result is written when the wait ends (complete_wait), so that a savestate
+// taken meanwhile can finish it.
+void block_current(std::unique_lock<std::mutex> &lk, WaitKind kind);
+// writes the result of the current thread's finished wait into its registers; returns r0
+uint32_t complete_wait(Thread *t);
+// thrown on a host thread whose guest thread a loaded savestate replaced: it unwinds to the
+// host thread's loop, which ends
+struct Retired {};
 // if a higher-priority thread is ready, let it run (end of every SVC); returns true if switched
 bool maybe_preempt(std::unique_lock<std::mutex> &lk);
 // Lets other guest threads run while the current thread does long host-side work (like a
@@ -373,8 +443,11 @@ void arm_wait_timeout(Thread *t, int64_t ns);
 // runs `fn` under the kernel lock after `ns` nanoseconds
 void schedule_timer(uint64_t ns, std::function<void()> fn);
 // runs `fn` every `ns` on a fixed schedule (late runs catch up rather than drift; after a
-// stall of more than 8 periods the schedule restarts from now); kernel lock held
-void schedule_periodic(uint64_t ns, std::function<void()> fn);
+// stall of more than 8 periods the schedule restarts from now); kernel lock held. `name` is how a
+// savestate finds it again: one periodic timer per name.
+void schedule_periodic(const char *name, uint64_t ns, std::function<void()> fn);
+// arms a Timer object (SetTimer): fires after `initial_ns`, then every interval_ns if non-zero
+void arm_timer(const std::shared_ptr<Timer> &t, uint64_t initial_ns);
 
 // prints every guest thread and what it's waiting on (debugging hangs)
 void dump_threads(std::FILE *to = stderr);
@@ -382,9 +455,44 @@ void dump_threads(std::FILE *to = stderr);
 uint32_t active_thread_count();
 std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority,
                                       bool spawn_host = true);
+// starts the host thread that drives `t` (create_thread does it; savestate.cpp for loaded threads)
+void start_host_thread(std::shared_ptr<Thread> t);
 // Marks the current thread exited, releases held mutexes/TLS/live-table slot, and schedules the next
-// thread. Returns true if an exit jump target is active (caller must unlock `lk` then call finish).
+// thread. Returns true if the current thread runs on its host thread's fiber (the caller then ends
+// the host thread); false for direct calls (tests).
 bool exit_current_thread_prepare(std::unique_lock<std::mutex> &lk);
-[[noreturn]] void exit_current_thread_finish();
+// the SVC handler (svc.cpp); returns r0
+uint32_t dispatch(std::unique_lock<std::mutex> &lk, Ctx *c, uint32_t svc, uint32_t addr);
+
+// ---- savestates (savestate.cpp drives these, with the kernel lock held) ----
+// A reference to a kernel object in a savestate: the object's number, given the first time it is
+// saved; loading, an empty object of its type is made the first time its number is seen, and
+// every object's content comes at the end (objects_state).
+void object_ref(state::Io &io, std::shared_ptr<Object> &obj);
+template <typename T> void ref(state::Io &io, std::shared_ptr<T> &p) {
+    std::shared_ptr<Object> o = p;
+    object_ref(io, o);
+    p = std::dynamic_pointer_cast<T>(o);
+}
+void thread_ref(state::Io &io, Thread *&t);
+// begins and ends the object table of a savestate (savestate.cpp)
+void objects_begin(state::Io &io);
+void objects_state(state::Io &io);
+void objects_end(state::Io &io);
+// after a load: marks every guest thread retired (its host thread ends at its next wake-up) and
+// empties the kernel, before the loaded state goes in
+void retire_all();
+// after a load: starts the host threads of the loaded guest threads and gives the CPU back
+void resume_loaded();
+// a save or load is waiting for a safe point (set from any thread)
+extern std::atomic<bool> savestate_pending;
+// called by the current thread's host thread right before it resumes guest code
+extern void (*savestate_safe_point)(std::unique_lock<std::mutex> &lk, Thread *self);
+// the guest threads whose host side can't be saved right now (inside a service, GPU work...)
+int busy_threads();
+// nothing in the kernel stops a savestate now: no thread busy, no host work, no unnamed timer
+bool can_save();
+// the kernel's part of a savestate: threads, objects, handles, memory map, timers, clock
+void state(state::Io &io);
 
 } // namespace kernel

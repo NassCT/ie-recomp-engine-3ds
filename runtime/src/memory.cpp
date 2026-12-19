@@ -35,10 +35,27 @@ void check_range(uint32_t addr, uint32_t size) {
 void init() {
     std::lock_guard lk(mem_lock);
     if (recomp_mem && committed) return;
-#ifdef _WIN32
-    void *p = VirtualAlloc(nullptr, SPACE, MEM_RESERVE, PAGE_NOACCESS);
+    // At the same address in every run when the system lets us: savestates then find guest
+    // memory where they left it (they move the pointers to it otherwise).
+#if defined(__aarch64__)
+    void *const preferred = reinterpret_cast<void *>(uintptr_t(0x5000000000ull));
 #else
-    void *p = mmap(nullptr, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void *const preferred = reinterpret_cast<void *>(uintptr_t(0x180000000000ull));
+#endif
+#ifdef _WIN32
+    void *p = VirtualAlloc(preferred, SPACE, MEM_RESERVE, PAGE_NOACCESS);
+    if (!p) p = VirtualAlloc(nullptr, SPACE, MEM_RESERVE, PAGE_NOACCESS);
+#else
+#ifdef MAP_FIXED_NOREPLACE
+    void *p = mmap(preferred, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+#else
+    void *p = mmap(preferred, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+#endif
+    if (p != MAP_FAILED && p != preferred) {
+        munmap(p, SPACE);
+        p = MAP_FAILED;
+    }
+    if (p == MAP_FAILED) p = mmap(nullptr, SPACE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) p = nullptr;
 #endif
     if (!p) fatal("could not reserve 4 GiB of address space for guest memory");

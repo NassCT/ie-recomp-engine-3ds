@@ -154,37 +154,40 @@ uint32_t query_memory(Ctx *c) {
 
 // ---- waiting ----
 
+// Waits on `objs`. Returns r0; for WaitSynchronizationN (kind SyncN) r1 gets the index.
 uint32_t wait_on(Lock &lk, std::vector<std::shared_ptr<WaitObject>> objs, bool wait_all, int64_t timeout,
-                 int32_t *index) {
+                 WaitKind kind) {
     Thread *t = current_thread();
     auto ready = [t](auto &o) { return !o->should_wait(t); };
     if (wait_all ? std::all_of(objs.begin(), objs.end(), ready) : std::any_of(objs.begin(), objs.end(), ready)) {
+        int32_t index = 0;
         if (wait_all) {
             for (auto &o : objs) o->acquire(t);
-            *index = 0;
         } else {
             auto it = std::find_if(objs.begin(), objs.end(), ready);
             (*it)->acquire(t);
-            *index = int32_t(it - objs.begin());
+            index = int32_t(it - objs.begin());
         }
+        if (kind == WaitKind::SyncN) t->ctx.r[1] = uint32_t(index);
         return RESULT_OK;
     }
-    if (timeout == 0) return RESULT_TIMEOUT;
+    if (timeout == 0) {
+        if (kind == WaitKind::SyncN) t->ctx.r[1] = uint32_t(-1);
+        return RESULT_TIMEOUT;
+    }
     for (auto &o : objs) o->waiters.push_back(t);
     t->wait_objects = std::move(objs);
     t->wait_all = wait_all;
     t->wait_id = k().next_wait_id++;
     arm_wait_timeout(t, timeout);
-    block_current(lk);
-    *index = t->wait_index;
-    return t->wait_result;
+    block_current(lk, kind);
+    return complete_wait(t);
 }
 
 uint32_t wait_sync1(Lock &lk, Ctx *c) {
     auto obj = get<WaitObject>(c->r[0]);
     if (!obj) return RESULT_INVALID_HANDLE;
-    int32_t index;
-    return wait_on(lk, {obj}, false, s64(c->r[2], c->r[3]), &index);
+    return wait_on(lk, {obj}, false, s64(c->r[2], c->r[3]), WaitKind::Sync1);
 }
 
 uint32_t wait_sync_n(Lock &lk, Ctx *c) {
@@ -206,14 +209,12 @@ uint32_t wait_sync_n(Lock &lk, Ctx *c) {
             Thread *t = current_thread();
             t->wait_id = k().next_wait_id++;
             arm_wait_timeout(t, timeout);
-            block_current(lk);
+            block_current(lk, WaitKind::SleepEmpty);
+            return complete_wait(t);
         }
         return RESULT_TIMEOUT;
     }
-    int32_t index = -1;
-    uint32_t r = wait_on(lk, std::move(objs), wait_all, timeout, &index);
-    c->r[1] = uint32_t(index);
-    return r;
+    return wait_on(lk, std::move(objs), wait_all, timeout, WaitKind::SyncN);
 }
 
 // ---- address arbiter ----
@@ -250,8 +251,8 @@ uint32_t arbitrate(Lock &lk, Ctx *c) {
         t->arbiter_addr = addr;
         t->wait_id = k().next_wait_id++;
         if (type >= 3) arm_wait_timeout(t, timeout);
-        block_current(lk);
-        return t->wait_result;
+        block_current(lk, WaitKind::Arbiter);
+        return complete_wait(t);
     }
     default:
         return RESULT_INVALID_COMBINATION;
@@ -299,6 +300,8 @@ std::string read_cstring(uint32_t addr, size_t max) {
     return s;
 }
 
+} // namespace
+
 uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     switch (svc) {
     case 0x01: return control_memory(c);
@@ -330,7 +333,8 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
             Thread *t = current_thread();
             t->wait_id = k().next_wait_id++;
             arm_wait_timeout(t, ns);
-            block_current(lk);
+            block_current(lk, WaitKind::Sleep);
+            return complete_wait(t);
         }
         return RESULT_OK;
     }
@@ -432,20 +436,9 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         if (!t) return RESULT_INVALID_HANDLE;
         int64_t initial = s64(c->r[2], c->r[3]), interval = s64(c->r[1], c->r[4]);
         t->interval_ns = uint64_t(std::max<int64_t>(interval, 0));
-        uint64_t gen = ++t->generation;
-        std::weak_ptr<Timer> weak = t;
-        // fires, then re-arms itself every interval without holding a self-reference cycle
-        auto tick = std::make_shared<std::function<void()>>();
-        std::weak_ptr<std::function<void()>> self = tick;
-        *tick = [weak, gen, self] {
-            auto tm = weak.lock();
-            if (!tm || tm->generation != gen) return;
-            tm->fire();
-            if (tm->interval_ns) {
-                if (auto next = self.lock()) schedule_timer(tm->interval_ns, [next] { (*next)(); });
-            }
-        };
-        schedule_timer(uint64_t(std::max<int64_t>(initial, 0)), [tick] { (*tick)(); });
+        ++t->generation;
+        // fires, then re-arms itself every interval
+        arm_timer(t, uint64_t(std::max<int64_t>(initial, 0)));
         return RESULT_OK;
     }
     case 0x1C: {
@@ -626,30 +619,4 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     }
 }
 
-} // namespace
 } // namespace kernel
-
-extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
-    // ARM exception entry clears the local exclusive monitor.
-    if (ctx) ctx->excl_valid = 0;
-    bool exiting = false;
-    {
-        std::unique_lock lk(kernel::k().lock);
-        if (auto *t = kernel::current_thread()) {
-            t->last_svc = imm;
-            t->last_svc_addr = addr;
-            t->last_svc_lr = ctx->r[14];
-        }
-        if (kernel::fixed_clock()) kernel::k().virtual_ticks.fetch_add(kernel::SVC_COST, std::memory_order_acq_rel);
-        if (imm == 0x09) {
-            exiting = kernel::exit_current_thread_prepare(lk);
-        } else {
-            uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
-            ctx->r[0] = r;
-            LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
-            if (kernel::fixed_clock()) kernel::run_due_timers();
-            kernel::maybe_preempt(lk);
-        }
-    }
-    if (exiting) kernel::exit_current_thread_finish();
-}

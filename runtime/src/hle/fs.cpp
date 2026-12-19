@@ -142,6 +142,13 @@ void format_short_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_o
         ext_out[i] = uint8_t(std::toupper(static_cast<unsigned char>(ext[i])));
 }
 
+// paths in savestates, as UTF-8
+std::string path_text(const stdfs::path &p) {
+    const std::u8string u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+stdfs::path path_from(const std::string &s) { return stdfs::path(std::u8string(s.begin(), s.end())); }
+
 // ---- files ----
 
 struct File;
@@ -155,10 +162,33 @@ struct File : Service {
     bool is_save_archive = false;
     bool has_nonzero_write = false;
     uint64_t bytes_written = 0;
+    bool writable = false;
     std::fstream host;
     stdfs::path host_path;
 
     File() : Service("fs file") {}
+
+    const char *dynamic_kind() const override { return "fs.file"; }
+    // savestates: the file is opened again by its path (its contents are the disk's, as the
+    // game's own save is not part of a savestate)
+    void state(state::Io &io) override {
+        io.flag(romfs);
+        io.flag(update);
+        io.flag(is_save_archive);
+        io.flag(has_nonzero_write);
+        io.value(bytes_written);
+        io.flag(writable);
+        std::string path = path_text(host_path);
+        io.string(path);
+        if (!io.loading() || !io.ok() || romfs) return;
+        host_path = path_from(path);
+        std::lock_guard lk(host_files_lock);
+        if (host.is_open()) host.close();
+        std::error_code ec;
+        if (!stdfs::exists(host_path, ec)) std::ofstream(host_path, std::ios::binary);
+        host.open(host_path, std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
+        open_host_files.insert(this);
+    }
     ~File() override {
         std::lock_guard lk(host_files_lock);
         open_host_files.erase(this);
@@ -388,6 +418,24 @@ struct Directory : Service {
 
     Directory() : Service("fs directory") {}
 
+    const char *dynamic_kind() const override { return "fs.directory"; }
+    void state(state::Io &io) override {
+        uint64_t n = entries.size();
+        io.value(n);
+        if (io.loading()) {
+            if (n > 0x100000) return io.fail("too many directory entries");
+            entries.assign(size_t(n), {});
+        }
+        for (Entry &e : entries) {
+            io.string(e.name);
+            io.flag(e.dir);
+            io.value(e.size);
+        }
+        uint64_t at = next;
+        io.value(at);
+        next = size_t(at);
+    }
+
     void handle(Request &req) override {
         switch (req.id()) {
         case 0x0801: { // Read(count) -> entries read, into a mapped buffer of 0x228-byte entries
@@ -473,6 +521,33 @@ struct FsUser : Service {
     uint64_t next_archive = 1;
 
     FsUser() : Service("fs:USER") {}
+
+    void state(state::Io &io) override {
+        uint64_t n = archives.size();
+        io.value(n);
+        if (io.saving()) {
+            for (auto &[h, a] : archives) {
+                uint64_t hh = h;
+                io.value(hh);
+                io.value(a.id);
+                std::string root = path_text(a.root);
+                io.string(root);
+            }
+        } else {
+            archives.clear();
+            for (uint64_t i = 0; i < n && io.ok(); i++) {
+                uint64_t h = 0;
+                Archive a{};
+                std::string root;
+                io.value(h);
+                io.value(a.id);
+                io.string(root);
+                a.root = path_from(root);
+                archives[h] = a;
+            }
+        }
+        io.value(next_archive);
+    }
 
     stdfs::path save_root() const { return game_root() / "save"; }
     // SD-card extra data, by extdata id
@@ -573,6 +648,7 @@ struct FsUser : Service {
             std::ofstream(*p, std::ios::binary);
         }
         f->is_save_archive = (a.id == SAVE_DATA);
+        f->writable = write;
         f->host_path = *p;
         {
             std::lock_guard lk(host_files_lock);
@@ -882,6 +958,10 @@ void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t 
 }
 } // namespace fs
 
-void register_fs() { register_service({"fs:USER"}, std::make_shared<FsUser>()); }
+void register_fs() {
+    register_service({"fs:USER"}, std::make_shared<FsUser>());
+    register_dynamic("fs.file", [] { return std::shared_ptr<Service>(std::make_shared<File>()); });
+    register_dynamic("fs.directory", [] { return std::shared_ptr<Service>(std::make_shared<Directory>()); });
+}
 
 } // namespace hle

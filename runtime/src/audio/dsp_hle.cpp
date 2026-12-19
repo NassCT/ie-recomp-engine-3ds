@@ -6,6 +6,7 @@
 // Within a region, multi-word integers are "middle-endian" (two 16-bit halves, high first)
 // unless noted; floats and the dirty-flag words are plain little-endian.
 #include "dsp_hle.h"
+#include "state_io.h"
 
 #include "frontend/frontend.h"
 #include "log.h"
@@ -625,6 +626,56 @@ void reset() {
 }
 
 bool game_answered() { return current_counter() != consumed_counter; }
+
+void state(state::Io &io) {
+    io.section("DSPH");
+    for (Voice &v : voices) {
+        io.flag(v.enabled);
+        io.value(v.sync_count);
+        io.value(v.rate);
+        io.value(v.interp);
+        io.value(v.gain);
+        io.value(v.ramp_start);
+        io.value(v.ramp_active);
+        io.value(v.filters);
+        io.value(v.coeffs);
+        io.value(v.yn1);
+        io.value(v.yn2);
+        io.value(v.format);
+        io.flag(v.stereo);
+        uint64_t pos = v.pos;
+        io.value(pos);
+        v.pos = size_t(pos);
+        io.value(v.sample_number);
+        io.value(v.cur_addr);
+        io.value(v.cur_length);
+        io.value(v.cur_format);
+        io.flag(v.cur_stereo);
+        io.flag(v.cur_looping);
+        io.value(v.cur_id);
+        io.value(v.last_id);
+        io.flag(v.buffer_update);
+        io.value(v.fpos);
+        io.value(v.xn3);
+        io.value(v.xn2);
+        io.value(v.xn1);
+        io.value(v.frame);
+    }
+    io.value(mixer.volume);
+    io.value(mixer.aux_enabled);
+    io.value(mixer.output_format);
+    io.value(frame_aux_enabled);
+    io.flag(frame_region_one);
+    io.value(consumed_counter);
+}
+
+void state_buffers(state::Io &io) {
+    io.section("DSPB");
+    for (Voice &v : voices) {
+        io.vector(v.queue);
+        io.vector(v.samples);
+    }
+}
 
 VoiceDebugStats voice_debug_stats(int index) {
     if (index < 0 || index >= SOURCES) return {};

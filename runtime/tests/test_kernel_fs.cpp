@@ -146,6 +146,8 @@ void handle_request(std::unique_lock<std::mutex> &, Ctx *, Service &) {}
 }
 void Request::push_static_buffer(Response &, uint32_t, const void *, uint32_t) {}
 uint32_t Request::static_buffer_size(uint32_t) const { return 0; }
+void register_dynamic(const char *, std::shared_ptr<Service> (*)()) {}
+void service_ref(state::Io &, std::shared_ptr<Service> &) {}
 } // namespace hle
 
 // ---- synthetic guest code table for live svcCreateThread / svcExitThread tests ----
@@ -810,7 +812,7 @@ void test_kernel_svcs_threads_and_pause() {
     // ---- 3DS-01: Stale arm_wait_timeout after thread destruction must not UAF ----
     {
         std::unique_lock lk(kernel::k().lock);
-        auto temp_t = std::make_shared<kernel::Thread>();
+        auto temp_t = std::make_shared<kernel::Thread>(kernel::cpu_at(kernel::MAX_GUEST_CPUS - 1));
         temp_t->wait_id = 42;
         temp_t->state = kernel::ThreadState::Waiting;
         kernel::arm_wait_timeout(temp_t.get(), 0); // immediately due

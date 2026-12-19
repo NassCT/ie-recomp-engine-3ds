@@ -150,7 +150,8 @@ std::shared_ptr<Object> get_handle(Handle h) {
     auto it = g_handles.find(h);
     return it == g_handles.end() ? nullptr : it->second;
 }
-void schedule_periodic(uint64_t ns, std::function<void()> fn) { g_periodic.emplace_back(ns, std::move(fn)); }
+void schedule_periodic(const char *, uint64_t ns, std::function<void()> fn) { g_periodic.emplace_back(ns, std::move(fn)); }
+void object_ref(state::Io &, std::shared_ptr<Object> &) {}
 } // namespace kernel
 
 namespace hle {

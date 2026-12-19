@@ -5,7 +5,9 @@
 
 #include <cstring>
 #include <functional>
+#include <algorithm>
 #include <map>
+#include <vector>
 
 namespace hle {
 
@@ -131,6 +133,112 @@ void Request::push_static_buffer(Response &r, uint32_t id, const void *data, uin
     }
     r.push((n << 14) | (id << 10) | 2);
     r.push(dest);
+}
+
+// ---- savestates ----
+
+namespace {
+struct ServiceTable {
+    std::map<const Service *, int32_t> ids;
+    std::vector<std::shared_ptr<Service>> list;
+};
+
+std::map<std::string, std::shared_ptr<Service> (*)()> &dynamic_factories() {
+    static std::map<std::string, std::shared_ptr<Service> (*)()> f;
+    return f;
+}
+
+// the name a registered service goes by in savestates (its first in name order)
+std::string registered_name(const Service *s) {
+    if (s == find_port("err:f").get()) return "err:f";
+    for (auto &[n, inst] : instances())
+        if (inst.get() == s) return n;
+    return "";
+}
+} // namespace
+
+void register_dynamic(const char *kind, std::shared_ptr<Service> (*make)()) { dynamic_factories()[kind] = make; }
+
+void services_begin(state::Io &io) {
+    register_all();
+    io.services = new ServiceTable;
+}
+
+void services_end(state::Io &io) {
+    delete static_cast<ServiceTable *>(io.services);
+    io.services = nullptr;
+}
+
+void service_ref(state::Io &io, std::shared_ptr<Service> &s) {
+    auto *tab = static_cast<ServiceTable *>(io.services);
+    if (!tab) return io.fail("no service table");
+    // 0: none, 1: registered (name), 2: dynamic seen before (number), 3: dynamic, new (kind, state)
+    uint8_t how = 0;
+    std::string text;
+    int32_t id = -1;
+    if (io.saving() && s) {
+        if (const char *kind = s->dynamic_kind()) {
+            auto it = tab->ids.find(s.get());
+            if (it != tab->ids.end()) {
+                how = 2, id = it->second;
+            } else {
+                how = 3, text = kind, id = int32_t(tab->list.size());
+                tab->ids[s.get()] = id;
+                tab->list.push_back(s);
+            }
+        } else {
+            how = 1, text = registered_name(s.get());
+            if (text.empty()) return io.fail("service " + s->name + " has no name to be found by");
+        }
+    }
+    io.value(how);
+    if (how == 1 || how == 3) io.string(text);
+    if (how >= 2) io.value(id);
+    if (!io.ok()) return;
+    if (how == 3) {
+        if (io.loading()) {
+            auto f = dynamic_factories().find(text);
+            if (f == dynamic_factories().end()) return io.fail("unknown kind of service " + text);
+            if (id != int32_t(tab->list.size())) return io.fail("services out of step");
+            s = f->second();
+            tab->list.push_back(s);
+        }
+        s->state(io);
+        return;
+    }
+    if (!io.loading()) return;
+    if (how == 0) {
+        s = nullptr;
+    } else if (how == 1) {
+        s = text == "err:f" ? find_port("err:f") : get_service(text);
+    } else if (how == 2) {
+        if (id < 0 || size_t(id) >= tab->list.size()) return io.fail("services out of step");
+        s = tab->list[size_t(id)];
+    } else {
+        io.fail("bad service reference");
+    }
+}
+
+void services_state(state::Io &io) {
+    io.section("SERV");
+    register_all();
+    // each registered service once (several names may share one), in name order
+    std::vector<std::pair<std::string, std::shared_ptr<Service>>> unique;
+    for (auto &[n, inst] : instances()) {
+        if (!inst || std::any_of(unique.begin(), unique.end(), [&](auto &u) { return u.second == inst; })) continue;
+        unique.emplace_back(n, inst);
+    }
+    unique.emplace_back("err:f", find_port("err:f"));
+    uint32_t count = uint32_t(unique.size());
+    io.value(count);
+    if (io.loading() && count != unique.size()) return io.fail("another set of services");
+    for (auto &[n, inst] : unique) {
+        std::string name = n;
+        io.string(name);
+        if (io.loading() && name != n) return io.fail("service " + name + " is not in its place");
+        inst->state(io);
+        if (!io.ok()) return;
+    }
 }
 
 void handle_request(std::unique_lock<std::mutex> &lk, Ctx *ctx, Service &service) {

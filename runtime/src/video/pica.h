@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+namespace state {
+class Io;
+}
+
 namespace pica {
 
 // GPU physical address -> guest virtual address (VRAM, FCRAM linear heap); 0 if not visible
@@ -95,6 +99,13 @@ void read_lcd(uint32_t addr, uint32_t stride, uint32_t format, int width, uint8_
 void invalidate_texture_cache(uint32_t addr, uint32_t size);
 // Clears the software texture decode cache (mainly for deterministic unit testing).
 void clear_texture_cache();
+
+// Savestates: the GPU's registers, shader and tables. before_save writes the images drawn on the
+// host (GPU renderer, enhanced targets) back to guest memory; after_load drops every host copy of
+// guest memory, so it is read again.
+void before_save();
+void state(state::Io &io);
+void after_load();
 
 // Configures the software rasterizer worker thread count (0 = auto / YW2_3D_THREADS, 1..8 = fixed).
 void set_raster_threads(int threads);

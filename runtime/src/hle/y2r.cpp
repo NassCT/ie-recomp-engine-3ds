@@ -176,6 +176,24 @@ struct Y2r : Service {
 
     Y2r() : Service("y2r:u") { std::memcpy(coefficients, STANDARD_COEFFICIENTS[0], sizeof coefficients); }
 
+    void state(state::Io &io) override {
+        kernel::ref(io, transfer_end);
+        io.value(input_format);
+        io.value(output_format);
+        io.value(rotation);
+        io.value(block_alignment);
+        io.value(line_width);
+        io.value(lines);
+        io.value(alpha);
+        io.value(coefficients);
+        for (Buffer *b : {&y, &u, &v, &yuyv, &out}) {
+            io.value(b->addr);
+            io.value(b->size);
+            io.value(b->unit);
+            io.value(b->gap);
+        }
+    }
+
     Buffer buffer_args(Request &req) { return {req.arg(0), req.arg(1), req.arg(2) & 0xFFFF, req.arg(3) & 0xFFFF}; }
 
     void convert(Request &req) {

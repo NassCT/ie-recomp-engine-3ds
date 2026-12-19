@@ -3,14 +3,16 @@
 #include "frontend/frontend.h"
 #include "hle/cro.h"
 #include "hle/fs.h"
+#include "hle/service.h"
+#include "hle/task.h"
 
 #include "game_code.h"
 #include "log.h"
 #include "memory.h"
+#include "state_io.h"
 
 #include <algorithm>
 #include <chrono>
-#include <csetjmp>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -22,6 +24,11 @@ namespace {
 struct Process : Object {
     const char *type_name() const override { return "Process"; }
 };
+
+std::shared_ptr<Object> process_object() {
+    static auto process = std::make_shared<Process>();
+    return process;
+}
 
 const auto start_time = std::chrono::steady_clock::now();
 
@@ -66,23 +73,38 @@ inline void store_preempt(uint32_t v) {
 #endif
 }
 
-struct ThreadExitJump {
-    std::jmp_buf env{};
-    bool active = false;
-};
-thread_local ThreadExitJump tls_exit_jmp;
+GuestCpu cpus[MAX_GUEST_CPUS];
 
-// Runs guest entry `fn(ctx)` with a setjmp trap so svcExitThread can unwind pure C guest frames
-// cleanly and let the host OS thread return without leaking its stack or skipping C++ destructors.
-bool run_guest_with_exit_trap(RecompFn fn, Ctx *ctx) {
-    tls_exit_jmp.active = true;
-    if (setjmp(tls_exit_jmp.env) == 0) {
-        fn(ctx);
-        tls_exit_jmp.active = false;
-        return false;
+GuestCpu *alloc_cpu() {
+    for (GuestCpu &c : cpus) {
+        if (c.used) continue;
+        c = GuestCpu{};
+        c.used = true;
+        return &c;
     }
-    tls_exit_jmp.active = false;
-    return true;
+    return nullptr;
+}
+
+// frees a dead thread's CPU and fibers (from its host thread's own stack, never from a fiber)
+void free_cpu(GuestCpu *c) {
+    if (!c || !c->used) return;
+    hle::task::release(c); // Level-5's tasks it ran
+    fiber::destroy(c->main);
+    c->main = c->running = nullptr;
+    c->on_fiber = false;
+    c->used = false;
+}
+
+// The first code of a guest thread's fiber: the thread's entry point.
+void guest_main(void *arg) {
+    GuestCpu *cpu = static_cast<GuestCpu *>(arg);
+    RecompFn fn = lookup(cpu->entry);
+    if (!fn) fatal("thread entry %08x was not recompiled", cpu->entry);
+    fn(&cpu->ctx);
+    // returning from the entry function ends the thread
+    cpu->request = GuestCpu::Return;
+    fiber::switch_to(cpu->running, &cpu->host);
+    fatal("a guest thread ran on after it ended");
 }
 
 uint64_t raw_ns() {
@@ -123,7 +145,8 @@ void switch_to(Thread *next) {
 
 void wait_until_current(Thread *t, std::unique_lock<std::mutex> &lk) {
     for (;;) {
-        t->cv.wait(lk, [t] { return k().current == t; });
+        t->cv.wait(lk, [t] { return k().current == t || t->retired; });
+        if (t->retired) throw Retired{};
         if (!k().paused.load(std::memory_order_acquire)) return;
         wait_if_paused(lk);
     }
@@ -139,6 +162,56 @@ void rotate_to_back(Thread *t) {
 // the earliest timer, for recomp_preempt to check without the lock (fixed clock)
 void note_next_due() {
     k().next_due.store(k().timers.empty() ? UINT64_MAX : k().timers.begin()->first, std::memory_order_relaxed);
+}
+
+void schedule_entry(uint64_t due, Kernel::TimerEntry entry) {
+    k().timers.emplace(due, std::move(entry));
+    note_next_due();
+    k().timer_cv.notify_one();
+}
+
+// runs a timer that came due at `when` (kernel lock held)
+void fire_timer(uint64_t when, Kernel::TimerEntry &e) {
+    switch (e.kind) {
+    case Kernel::TimerEntry::Function:
+        e.fn();
+        break;
+    case Kernel::TimerEntry::WaitTimeout: {
+        auto th = e.thread.lock();
+        if (!th || th->state != ThreadState::Waiting || th->wait_id != e.id) return;
+        for (auto &o : th->wait_objects) std::erase(o->waiters, th.get());
+        th->wait_objects.clear();
+        th->wait_result = RESULT_TIMEOUT;
+        make_ready(th.get());
+        break;
+    }
+    case Kernel::TimerEntry::TimerObject: {
+        auto tm = e.timer.lock();
+        if (!tm || tm->generation != e.id) return;
+        tm->fire();
+        if (tm->interval_ns) {
+            Kernel::TimerEntry next;
+            next.kind = Kernel::TimerEntry::TimerObject;
+            next.timer = tm;
+            next.id = e.id;
+            schedule_entry(ticks() + ns_to_ticks(tm->interval_ns), std::move(next));
+        }
+        break;
+    }
+    case Kernel::TimerEntry::Periodic: {
+        auto &p = k().periodics[size_t(e.periodic)];
+        p.fn();
+        uint64_t due = when + p.period;
+        uint64_t now = ticks();
+        if (now > due + 8 * p.period) due = now + p.period;
+        Kernel::TimerEntry next;
+        next.kind = Kernel::TimerEntry::Periodic;
+        next.periodic = e.periodic;
+        k().timers.emplace(due, std::move(next));
+        note_next_due();
+        break;
+    }
+    }
 }
 
 void timer_loop() {
@@ -172,26 +245,80 @@ void timer_loop() {
             k().timer_cv.wait_for(lk, wait);
             continue;
         }
-        auto fn = std::move(timers.begin()->second);
+        auto entry = std::move(timers.begin()->second);
+        uint64_t when = timers.begin()->first;
         timers.erase(timers.begin());
-        fn();
+        fire_timer(when, entry);
     }
 }
 
-void thread_main(std::shared_ptr<Thread> t) {
-    RecompFn fn = nullptr;
-    Ctx *ctx = &t->ctx;
-    {
+// What a guest thread's host thread does: whenever the thread is scheduled, it runs the guest
+// code on the thread's fiber until the code makes an SVC (or must hand the CPU over in a loop),
+// then handles that here, on its own stack, and starts over.
+void host_main(std::shared_ptr<Thread> t) {
+    GuestCpu *cpu = t->cpu;
+    try {
         std::unique_lock lk(k().lock);
         wait_until_current(t.get(), lk);
-        fn = lookup(t->entry);
-        if (!fn) fatal("thread entry %08x was not recompiled", t->entry);
-    }
-    bool exited_via_svc = run_guest_with_exit_trap(fn, ctx);
-    if (!exited_via_svc) {
-        // returning from the entry function ends the thread
-        std::unique_lock lk(k().lock);
-        exit_current_thread_prepare(lk);
+        if (t->phase == Phase::Wait) {
+            // a loaded thread whose wait ended: finish its SVC as the wait would have
+            t->phase = Phase::Busy;
+            cpu->ctx.r[0] = complete_wait(t.get());
+            if (fixed_clock()) run_due_timers();
+            t->phase = Phase::Gate;
+            maybe_preempt(lk);
+        }
+        cpu->on_fiber = true;
+        for (;;) {
+            if (savestate_pending.load(std::memory_order_acquire) && savestate_safe_point)
+                savestate_safe_point(lk, t.get());
+            t->phase = Phase::Guest;
+            lk.unlock();
+            fiber::switch_to(&cpu->host, cpu->running);
+            lk.lock();
+            t->phase = Phase::Busy;
+            const GuestCpu::Request request = cpu->request;
+            cpu->request = GuestCpu::None;
+            if (request == GuestCpu::Preempt) {
+                if (fixed_clock()) run_due_timers();
+                t->phase = Phase::Gate;
+                if (maybe_preempt(lk)) cpu->ctx.excl_valid = 0;
+                continue;
+            }
+            if (request == GuestCpu::Return) {
+                const bool main_thread = t->id == 1;
+                exit_current_thread_prepare(lk);
+                if (main_thread) {
+                    LOG("main thread returned from its entry point");
+                    lk.unlock();
+                    hle::fs::flush_all();
+                    frontend::flush_audio();
+                    std::fflush(nullptr);
+                    std::_Exit(0);
+                }
+                free_cpu(cpu);
+                return;
+            }
+            // an SVC
+            const uint32_t imm = cpu->svc, addr = cpu->svc_addr;
+            t->last_svc = imm;
+            t->last_svc_addr = addr;
+            t->last_svc_lr = cpu->ctx.r[14];
+            if (fixed_clock()) k().virtual_ticks.fetch_add(SVC_COST, std::memory_order_acq_rel);
+            if (imm == 0x09) {
+                exit_current_thread_prepare(lk);
+                free_cpu(cpu);
+                return;
+            }
+            uint32_t r = dispatch(lk, &cpu->ctx, imm, addr);
+            cpu->ctx.r[0] = r;
+            LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
+            if (fixed_clock()) run_due_timers();
+            t->phase = Phase::Gate;
+            maybe_preempt(lk);
+        }
+    } catch (const Retired &) {
+        // a savestate was loaded: this host thread's guest thread no longer exists
     }
 }
 } // namespace
@@ -276,10 +403,11 @@ int speed() { return k().speed_scale.load(std::memory_order_acquire); }
 void run_due_timers() {
     auto &timers = k().timers;
     while (!timers.empty() && timers.begin()->first <= ticks()) {
-        auto fn = std::move(timers.begin()->second);
+        auto entry = std::move(timers.begin()->second);
+        uint64_t when = timers.begin()->first;
         timers.erase(timers.begin());
         note_next_due();
-        fn();
+        fire_timer(when, entry);
     }
     note_next_due();
 }
@@ -376,10 +504,7 @@ std::shared_ptr<Object> get_handle(Handle h) {
             if (t.get() == k().current) return t;
         return nullptr;
     }
-    if (h == CURRENT_PROCESS) {
-        static auto process = std::make_shared<Process>();
-        return process;
-    }
+    if (h == CURRENT_PROCESS) return process_object();
     auto it = k().handles.find(h);
     return it == k().handles.end() ? nullptr : it->second;
 }
@@ -398,11 +523,28 @@ void make_ready(Thread *t) {
     else if (t->priority < k().current->priority) store_preempt(1u);
 }
 
-void block_current(std::unique_lock<std::mutex> &lk) {
+void block_current(std::unique_lock<std::mutex> &lk, WaitKind kind) {
     Thread *cur = k().current;
     cur->state = ThreadState::Waiting;
+    cur->phase = Phase::Wait;
+    cur->wait_kind = kind;
     switch_to(pick_next());
     wait_until_current(cur, lk);
+    cur->phase = Phase::Busy;
+}
+
+uint32_t complete_wait(Thread *t) {
+    const WaitKind kind = t->wait_kind;
+    t->wait_kind = WaitKind::None;
+    switch (kind) {
+    case WaitKind::SyncN: t->ctx.r[1] = uint32_t(t->wait_index); return t->wait_result;
+    case WaitKind::Sync1:
+    case WaitKind::Arbiter: return t->wait_result;
+    case WaitKind::Sleep: return RESULT_OK;
+    case WaitKind::SleepEmpty: return RESULT_TIMEOUT;
+    case WaitKind::None: break;
+    }
+    return t->wait_result;
 }
 
 void release_cpu() {
@@ -452,45 +594,44 @@ void yield(std::unique_lock<std::mutex> &lk) {
 }
 
 void schedule_timer(uint64_t ns, std::function<void()> fn) {
-    uint64_t due = ticks() + ns_to_ticks(ns);
-    k().timers.emplace(due, std::move(fn));
-    note_next_due();
-    k().timer_cv.notify_one();
+    Kernel::TimerEntry e;
+    e.kind = Kernel::TimerEntry::Function;
+    e.fn = std::move(fn);
+    schedule_entry(ticks() + ns_to_ticks(ns), std::move(e));
 }
 
-void schedule_periodic(uint64_t ns, std::function<void()> fn) {
-    struct Periodic {
-        uint64_t period, due;
-        std::function<void()> fn;
-    };
-    uint64_t period = ns_to_ticks(ns);
-    auto p = std::make_shared<Periodic>(Periodic{period, ticks() + period, std::move(fn)});
-    auto tick = std::make_shared<std::function<void()>>();
-    *tick = [p, tick] {
-        p->fn();
-        p->due += p->period;
-        uint64_t now = ticks();
-        if (now > p->due + 8 * p->period) p->due = now + p->period;
-        k().timers.emplace(p->due, *tick);
-        note_next_due();
-    };
-    k().timers.emplace(p->due, *tick);
-    note_next_due();
-    k().timer_cv.notify_one();
+void schedule_periodic(const char *name, uint64_t ns, std::function<void()> fn) {
+    auto &ps = k().periodics;
+    auto it = std::find_if(ps.begin(), ps.end(), [name](const Kernel::PeriodicTimer &p) { return p.name == name; });
+    if (it == ps.end()) {
+        ps.push_back({name, 0, nullptr, false});
+        it = ps.end() - 1;
+    }
+    it->period = ns_to_ticks(ns);
+    it->fn = std::move(fn);
+    if (it->armed) return; // already running: its schedule goes on
+    it->armed = true;
+    Kernel::TimerEntry e;
+    e.kind = Kernel::TimerEntry::Periodic;
+    e.periodic = int(it - ps.begin());
+    schedule_entry(ticks() + it->period, std::move(e));
+}
+
+void arm_timer(const std::shared_ptr<Timer> &t, uint64_t initial_ns) {
+    Kernel::TimerEntry e;
+    e.kind = Kernel::TimerEntry::TimerObject;
+    e.timer = t;
+    e.id = t->generation;
+    schedule_entry(ticks() + ns_to_ticks(initial_ns), std::move(e));
 }
 
 void arm_wait_timeout(Thread *t, int64_t ns) {
     if (ns < 0) return; // wait forever
-    uint64_t id = t->wait_id;
-    std::weak_ptr<Thread> weak = std::static_pointer_cast<Thread>(t->shared_from_this());
-    schedule_timer(uint64_t(ns), [weak, id] {
-        auto th = weak.lock();
-        if (!th || th->state != ThreadState::Waiting || th->wait_id != id) return;
-        for (auto &o : th->wait_objects) std::erase(o->waiters, th.get());
-        th->wait_objects.clear();
-        th->wait_result = RESULT_TIMEOUT;
-        make_ready(th.get());
-    });
+    Kernel::TimerEntry e;
+    e.kind = Kernel::TimerEntry::WaitTimeout;
+    e.thread = std::static_pointer_cast<Thread>(t->shared_from_this());
+    e.id = t->wait_id;
+    schedule_entry(ticks() + ns_to_ticks(uint64_t(ns)), std::move(e));
 }
 
 void dump_threads(std::FILE *to) {
@@ -532,7 +673,13 @@ std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t sta
     if (!mem::is_committed(slot->address)) mem::commit(mem::page_down(slot->address), mem::PAGE);
     std::memset(mem::ptr(slot->address), 0, TLS_SLOT_SIZE);
 
-    auto t = std::make_shared<Thread>();
+    GuestCpu *cpu = alloc_cpu();
+    if (!cpu) {
+        k().tls_alloc.release(slot->slot);
+        LOG("kernel: all %d guest CPUs in use", MAX_GUEST_CPUS);
+        return nullptr;
+    }
+    auto t = std::make_shared<Thread>(cpu);
     t->id = k().next_thread_id++;
     t->priority = priority;
     t->entry = entry;
@@ -542,12 +689,41 @@ std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t sta
     t->ctx.r[15] = entry;
     t->ctx.tls = slot->address;
     t->state = ThreadState::Ready;
+    cpu->entry = entry;
     k().threads.push_back(t);
     if (spawn_host && entry) {
-        std::thread(thread_main, t).detach();
+        cpu->main = cpu->running = fiber::create(guest_main, cpu);
+        start_host_thread(t);
     }
     return t;
 }
+
+void start_host_thread(std::shared_ptr<Thread> t) { std::thread(host_main, std::move(t)).detach(); }
+
+GuestCpu *cpu_of(const Ctx *ctx) {
+    auto p = reinterpret_cast<uintptr_t>(ctx);
+    auto lo = reinterpret_cast<uintptr_t>(&cpus[0]), hi = reinterpret_cast<uintptr_t>(&cpus[MAX_GUEST_CPUS]);
+    if (p < lo || p >= hi) return nullptr;
+    size_t i = (p - lo) / sizeof(GuestCpu);
+    return &cpus[i].ctx == ctx ? &cpus[i] : nullptr;
+}
+
+int cpu_index(const GuestCpu *cpu) {
+    if (!cpu || cpu < cpus || cpu >= cpus + MAX_GUEST_CPUS) return -1;
+    return int(cpu - cpus);
+}
+
+GuestCpu *cpu_at(int index) { return index >= 0 && index < MAX_GUEST_CPUS ? &cpus[index] : nullptr; }
+
+int busy_threads() {
+    int n = 0;
+    for (auto &t : k().threads)
+        if (t->state != ThreadState::Dead && (t->phase == Phase::Busy || t->phase == Phase::Guest)) n++;
+    return n;
+}
+
+std::atomic<bool> savestate_pending{false};
+void (*savestate_safe_point)(std::unique_lock<std::mutex> &lk, Thread *self) = nullptr;
 
 bool exit_current_thread_prepare(std::unique_lock<std::mutex> &) {
     Thread *cur = k().current;
@@ -576,12 +752,7 @@ bool exit_current_thread_prepare(std::unique_lock<std::mutex> &) {
     std::erase_if(k().threads, [cur](const std::shared_ptr<Thread> &p) { return p.get() == cur; });
     if (k().threads.empty()) k().all_threads_cv.notify_all();
     switch_to(pick_next());
-    return tls_exit_jmp.active;
-}
-
-[[noreturn]] void exit_current_thread_finish() {
-    if (tls_exit_jmp.active) std::longjmp(tls_exit_jmp.env, 1);
-    std::abort();
+    return cur->cpu && cur->cpu->on_fiber;
 }
 
 // ---- process ----
@@ -640,24 +811,18 @@ void init(const GameImage &game) {
 
 void run(const GameImage &game) {
     std::shared_ptr<Thread> main;
-    RecompFn fn = nullptr;
     {
         std::unique_lock lk(k().lock);
-        main = create_thread(0, 0, mem::STACK_TOP, game.main_priority, false);
+        if (!lookup(game.entry)) fatal("entry point %08x was not recompiled", game.entry);
+        main = create_thread(game.entry, 0, mem::STACK_TOP, game.main_priority);
         if (!main) fatal("could not create main thread");
         add_handle(main);
         switch_to(main.get());
-        fn = lookup(game.entry);
-        if (!fn) fatal("entry point %08x was not recompiled", game.entry);
         LOG("starting main thread at %08x", game.entry);
-    }
-    bool exited_via_svc = run_guest_with_exit_trap(fn, &main->ctx);
-    if (exited_via_svc) {
-        std::unique_lock lk(k().lock);
+        main.reset();
+        // the guest threads run on their own host threads; this one waits for them all to end
         k().all_threads_cv.wait(lk, [] { return k().threads.empty(); });
         LOG("all guest threads exited");
-    } else {
-        LOG("main thread returned from its entry point");
     }
     hle::fs::flush_all();
     frontend::flush_audio();
@@ -665,6 +830,403 @@ void run(const GameImage &game) {
     std::_Exit(0);
 }
 
+
+// ---- savestates ----
+
+namespace {
+
+enum class ObjType : uint8_t { Null, Event, Mutex, Semaphore, Timer, Arbiter, ResourceLimit, SharedMemory, Session,
+                               Thread, Process };
+
+ObjType type_of(const Object *o) {
+    if (!o) return ObjType::Null;
+    if (dynamic_cast<const Event *>(o)) return ObjType::Event;
+    if (dynamic_cast<const Mutex *>(o)) return ObjType::Mutex;
+    if (dynamic_cast<const Semaphore *>(o)) return ObjType::Semaphore;
+    if (dynamic_cast<const Timer *>(o)) return ObjType::Timer;
+    if (dynamic_cast<const AddressArbiter *>(o)) return ObjType::Arbiter;
+    if (dynamic_cast<const ResourceLimit *>(o)) return ObjType::ResourceLimit;
+    if (dynamic_cast<const SharedMemory *>(o)) return ObjType::SharedMemory;
+    if (dynamic_cast<const Session *>(o)) return ObjType::Session;
+    if (dynamic_cast<const Thread *>(o)) return ObjType::Thread;
+    if (dynamic_cast<const Process *>(o)) return ObjType::Process;
+    return ObjType::Null;
+}
+
+// the objects of the savestate being saved or loaded, by number
+struct ObjectTable {
+    std::vector<std::shared_ptr<Object>> list;
+    std::map<const Object *, int32_t> ids;
+    size_t done = 0; // contents written or read so far
+};
+
+ObjectTable &table(state::Io &io) {
+    if (!io.kernel) {
+        io.fail("no object table");
+        static ObjectTable none;
+        return none;
+    }
+    return *static_cast<ObjectTable *>(io.kernel);
+}
+
+std::shared_ptr<Object> make_object(ObjType type, int32_t cpu, state::Io &io) {
+    switch (type) {
+    case ObjType::Event: return std::make_shared<Event>(ResetType::OneShot, "");
+    case ObjType::Mutex: return std::make_shared<Mutex>();
+    case ObjType::Semaphore: return std::make_shared<Semaphore>(0, 0);
+    case ObjType::Timer: return std::make_shared<Timer>(ResetType::OneShot);
+    case ObjType::Arbiter: return std::make_shared<AddressArbiter>();
+    case ObjType::ResourceLimit: return std::make_shared<ResourceLimit>();
+    case ObjType::SharedMemory: return std::make_shared<SharedMemory>();
+    case ObjType::Session: return std::make_shared<Session>(nullptr);
+    case ObjType::Process: return process_object();
+    case ObjType::Thread: {
+        GuestCpu *c = cpu_at(cpu);
+        if (!c) {
+            io.fail("a thread without its CPU");
+            return nullptr;
+        }
+        *c = GuestCpu{};
+        c->used = true;
+        return std::make_shared<Thread>(c);
+    }
+    case ObjType::Null: break;
+    }
+    io.fail("unknown kind of kernel object");
+    return nullptr;
+}
+
+template <typename T> void waiters_state(state::Io &io, std::vector<T *> &ws) {
+    uint32_t n = uint32_t(ws.size());
+    io.value(n);
+    if (io.loading()) ws.assign(n, nullptr);
+    for (auto &w : ws) thread_ref(io, w);
+}
+
+void timer_entry_state(state::Io &io, Kernel::TimerEntry &e) {
+    uint8_t kind = e.kind;
+    io.value(kind);
+    if (io.loading()) e.kind = Kernel::TimerEntry::Kind(kind);
+    io.value(e.id);
+    switch (e.kind) {
+    case Kernel::TimerEntry::WaitTimeout: {
+        std::shared_ptr<Object> o = e.thread.lock();
+        object_ref(io, o);
+        if (io.loading()) e.thread = std::dynamic_pointer_cast<Thread>(o);
+        break;
+    }
+    case Kernel::TimerEntry::TimerObject: {
+        std::shared_ptr<Object> o = e.timer.lock();
+        object_ref(io, o);
+        if (io.loading()) e.timer = std::dynamic_pointer_cast<Timer>(o);
+        break;
+    }
+    case Kernel::TimerEntry::Periodic: {
+        std::string name = io.saving() ? k().periodics[size_t(e.periodic)].name : std::string();
+        io.string(name);
+        if (io.loading()) {
+            auto &ps = k().periodics;
+            auto it = std::find_if(ps.begin(), ps.end(), [&](const Kernel::PeriodicTimer &p) { return p.name == name; });
+            if (it == ps.end() || !it->fn) return io.fail("periodic timer " + name + " is unknown to this run");
+            e.periodic = int(it - ps.begin());
+            it->armed = true;
+        }
+        break;
+    }
+    case Kernel::TimerEntry::Function: io.fail("a timer that can't be saved"); break;
+    }
+}
+
+void thread_content(state::Io &io, Thread &t) {
+    GuestCpu &c = *t.cpu;
+    uint8_t phase = uint8_t(t.phase), kind = uint8_t(t.wait_kind), st = uint8_t(t.state);
+    io.value(phase);
+    io.value(kind);
+    io.value(st);
+    if (io.loading()) {
+        t.phase = Phase(phase);
+        t.wait_kind = WaitKind(kind);
+        t.state = ThreadState(st);
+    }
+    io.value(t.id);
+    io.value(t.priority);
+    io.value(t.entry);
+    io.value(t.tls_slot);
+    io.value(t.affinity_mask);
+    uint32_t n = uint32_t(t.wait_objects.size());
+    io.value(n);
+    if (io.loading()) t.wait_objects.assign(n, nullptr);
+    for (auto &o : t.wait_objects) ref(io, o);
+    io.flag(t.wait_all);
+    io.value(t.wait_id);
+    io.value(t.wait_result);
+    io.value(t.wait_index);
+    io.value(t.arbiter_addr);
+    {
+        std::shared_ptr<Object> arb = t.arbiter ? t.arbiter->shared_from_this() : nullptr;
+        object_ref(io, arb);
+        if (io.loading()) t.arbiter = dynamic_cast<AddressArbiter *>(arb.get());
+    }
+    io.value(t.last_svc);
+    io.value(t.last_svc_addr);
+    io.value(t.last_svc_lr);
+    n = uint32_t(t.held.size());
+    io.value(n);
+    if (io.loading()) t.held.assign(n, {});
+    for (auto &w : t.held) {
+        std::shared_ptr<Mutex> m = w.lock();
+        ref(io, m);
+        if (io.loading()) w = m;
+    }
+    waiters_state(io, t.waiters);
+    // where its code runs
+    io.value(c.ctx);
+    io.value(c.entry);
+    int32_t main = fiber::index_of(c.main), running = fiber::index_of(c.running);
+    io.value(main);
+    io.value(running);
+    uint32_t request = c.request;
+    io.value(request);
+    io.value(c.svc);
+    io.value(c.svc_addr);
+    if (io.loading()) {
+        c.main = fiber::at(main);
+        c.running = fiber::at(running);
+        c.request = GuestCpu::Request(request);
+        if (t.state != ThreadState::Dead && (!c.main || !c.running)) io.fail("a thread's fiber is not in the savestate");
+        if (t.phase != Phase::Fresh && t.phase != Phase::Gate && t.phase != Phase::Wait && t.state != ThreadState::Dead)
+            io.fail("a thread in the middle of the kernel");
+    }
+}
+
+void object_content(state::Io &io, Object &o) {
+    ObjType type = type_of(&o);
+    if (auto *e = dynamic_cast<Event *>(&o)) {
+        uint32_t r = uint32_t(e->reset);
+        io.value(r);
+        if (io.loading()) e->reset = ResetType(r);
+        io.flag(e->signaled);
+        io.string(e->name);
+    } else if (auto *m = dynamic_cast<Mutex *>(&o)) {
+        thread_ref(io, m->owner);
+        io.value(m->lock_count);
+    } else if (auto *sem = dynamic_cast<Semaphore *>(&o)) {
+        io.value(sem->count);
+        io.value(sem->max);
+    } else if (auto *tm = dynamic_cast<Timer *>(&o)) {
+        uint32_t r = uint32_t(tm->reset);
+        io.value(r);
+        if (io.loading()) tm->reset = ResetType(r);
+        io.flag(tm->signaled);
+        io.value(tm->interval_ns);
+        io.value(tm->generation);
+    } else if (auto *sm = dynamic_cast<SharedMemory *>(&o)) {
+        io.value(sm->address);
+        io.value(sm->size);
+        io.flag(sm->mapped);
+        io.flag(sm->owns_memory);
+        io.string(sm->name);
+    } else if (auto *ss = dynamic_cast<Session *>(&o)) {
+        hle::service_ref(io, ss->service);
+    } else if (auto *t = dynamic_cast<Thread *>(&o)) {
+        thread_content(io, *t);
+        return; // its waiters are in thread_content
+    }
+    (void)type;
+    if (auto *w = dynamic_cast<WaitObject *>(&o)) waiters_state(io, w->waiters);
+}
+
+} // namespace
+
+void object_ref(state::Io &io, std::shared_ptr<Object> &obj) {
+    ObjectTable &tab = table(io);
+    int32_t id = -1;
+    uint8_t type = uint8_t(ObjType::Null);
+    int32_t cpu = -1;
+    if (io.saving() && obj) {
+        type = uint8_t(type_of(obj.get()));
+        if (type == uint8_t(ObjType::Null)) return io.fail(std::string("a kernel object of kind ") + obj->type_name());
+        auto it = tab.ids.find(obj.get());
+        if (it == tab.ids.end()) {
+            id = int32_t(tab.list.size());
+            tab.ids[obj.get()] = id;
+            tab.list.push_back(obj);
+        } else {
+            id = it->second;
+        }
+        if (auto *t = dynamic_cast<Thread *>(obj.get())) cpu = cpu_index(t->cpu);
+    }
+    io.value(id);
+    io.value(type);
+    io.value(cpu);
+    if (!io.loading() || !io.ok()) return;
+    if (id < 0) {
+        obj = nullptr;
+        return;
+    }
+    if (size_t(id) < tab.list.size()) {
+        obj = tab.list[size_t(id)];
+        if (uint8_t(type_of(obj.get())) != type) io.fail("a kernel object changed kind");
+        return;
+    }
+    if (size_t(id) != tab.list.size()) return io.fail("kernel objects out of order");
+    obj = make_object(ObjType(type), cpu, io);
+    tab.list.push_back(obj);
+}
+
+void thread_ref(state::Io &io, Thread *&t) {
+    std::shared_ptr<Object> o = t ? t->shared_from_this() : nullptr;
+    object_ref(io, o);
+    if (io.loading()) t = dynamic_cast<Thread *>(o.get());
+}
+
+void objects_begin(state::Io &io) { io.kernel = new ObjectTable; }
+
+void objects_state(state::Io &io) {
+    io.section("OBJS");
+    ObjectTable &tab = table(io);
+    // contents may name more objects: rounds go on until every object has its content
+    for (;;) {
+        uint32_t count = uint32_t(tab.list.size());
+        io.value(count);
+        if (!io.ok()) return;
+        if (io.loading() && count != tab.list.size()) return io.fail("kernel objects out of step");
+        if (count == tab.done) break;
+        while (tab.done < count && io.ok()) {
+            object_content(io, *tab.list[tab.done]);
+            tab.done++;
+        }
+        if (!io.ok()) return;
+    }
+}
+
+void objects_end(state::Io &io) {
+    delete static_cast<ObjectTable *>(io.kernel);
+    io.kernel = nullptr;
+}
+
+void state(state::Io &io) {
+    io.section("KERN");
+    auto &kk = k();
+    if (io.saving() && !can_save()) return io.fail("a guest thread is busy");
+    // the clock: ticks go on from the saved value
+    uint64_t now = ticks();
+    io.value(now);
+    if (io.loading() && io.ok()) {
+        if (fixed_clock()) {
+            kk.virtual_ticks.store(now, std::memory_order_release);
+        } else {
+            std::lock_guard plk(kk.pause_lock);
+            kk.clock_seq.fetch_add(1, std::memory_order_acq_rel);
+            kk.base_virtual_ns.store(ticks_to_ns(now), std::memory_order_relaxed);
+            kk.base_raw_ns.store(raw_ns(), std::memory_order_relaxed);
+            kk.clock_seq.fetch_add(1, std::memory_order_release);
+        }
+    }
+    // threads, in scheduling order
+    uint32_t n = uint32_t(kk.threads.size());
+    io.value(n);
+    if (io.loading()) kk.threads.assign(n, nullptr);
+    for (auto &t : kk.threads) ref(io, t);
+    thread_ref(io, kk.current);
+    // handles
+    n = uint32_t(kk.handles.size());
+    io.value(n);
+    if (io.saving()) {
+        for (auto &[h, o] : kk.handles) {
+            Handle hh = h;
+            io.value(hh);
+            std::shared_ptr<Object> oo = o;
+            object_ref(io, oo);
+        }
+    } else {
+        kk.handles.clear();
+        for (uint32_t i = 0; i < n && io.ok(); i++) {
+            Handle h = 0;
+            io.value(h);
+            std::shared_ptr<Object> o;
+            object_ref(io, o);
+            kk.handles[h] = o;
+        }
+    }
+    io.value(kk.next_handle);
+    io.value(kk.next_thread_id);
+    io.value(kk.next_wait_id);
+    // memory map
+    io.value(kk.heap_size);
+    io.map(kk.shared_alloc.free_blocks());
+    io.value(kk.shared_alloc.used_bytes());
+    io.map(kk.linear_alloc.free_blocks());
+    io.value(kk.linear_alloc.used_bytes());
+    io.map(kk.regions);
+    io.map(kk.mirrors);
+    {
+        std::vector<uint8_t> in_use(kk.tls_alloc.in_use().begin(), kk.tls_alloc.in_use().end());
+        io.vector(in_use);
+        io.vector(kk.tls_alloc.page_refs());
+        io.value(kk.tls_alloc.active());
+        if (io.loading()) kk.tls_alloc.in_use().assign(in_use.begin(), in_use.end());
+    }
+    // timers
+    if (io.loading()) {
+        for (auto &p : kk.periodics) p.armed = false;
+        kk.timers.clear();
+    }
+    n = uint32_t(kk.timers.size());
+    io.value(n);
+    if (io.saving()) {
+        for (auto &[due, e] : kk.timers) {
+            uint64_t d = due;
+            io.value(d);
+            timer_entry_state(io, const_cast<Kernel::TimerEntry &>(e));
+        }
+    } else {
+        for (uint32_t i = 0; i < n && io.ok(); i++) {
+            uint64_t due = 0;
+            io.value(due);
+            Kernel::TimerEntry e;
+            timer_entry_state(io, e);
+            kk.timers.emplace(due, std::move(e));
+        }
+        note_next_due();
+    }
+}
+
+bool can_save() {
+    auto &kk = k();
+    if (kk.released || busy_threads() || kk.host_work.load(std::memory_order_acquire)) return false;
+    for (auto &[due, e] : kk.timers)
+        if (e.kind == Kernel::TimerEntry::Function) return false;
+    return true;
+}
+
+void retire_all() {
+    auto &kk = k();
+    for (auto &t : kk.threads) {
+        t->retired = true;
+        t->cv.notify_all();
+    }
+    kk.threads.clear();
+    kk.handles.clear();
+    kk.timers.clear();
+    kk.current = nullptr;
+    kk.released = 0;
+    for (int i = 0; i < MAX_GUEST_CPUS; i++) cpus[i] = GuestCpu{};
+}
+
+void resume_loaded() {
+    auto &kk = k();
+    for (auto &t : kk.threads)
+        if (t->state != ThreadState::Dead) {
+            t->cpu->on_fiber = true;
+            start_host_thread(t);
+        }
+    Thread *cur = kk.current;
+    kk.current = nullptr;
+    if (cur && cur->state != ThreadState::Dead) cur->state = ThreadState::Ready;
+    switch_to(cur && cur->state != ThreadState::Dead ? cur : pick_next());
+    kk.timer_cv.notify_all();
+}
 } // namespace kernel
 
 extern "C" {
@@ -689,15 +1251,48 @@ void recomp_preempt(Ctx *ctx) {
         auto &k = kernel::k();
         uint64_t now = k.virtual_ticks.fetch_add(kernel::LOOP_COST, std::memory_order_relaxed) + kernel::LOOP_COST;
         if (now < k.next_due.load(std::memory_order_relaxed) && !kernel::load_preempt() &&
-            !k.paused.load(std::memory_order_relaxed))
+            !k.paused.load(std::memory_order_relaxed) && !kernel::savestate_pending.load(std::memory_order_relaxed))
             return;
-        std::unique_lock lk(k.lock);
-        kernel::run_due_timers();
-        if (kernel::maybe_preempt(lk) && ctx) ctx->excl_valid = 0;
+    }
+    if (kernel::GuestCpu *cpu = kernel::cpu_of(ctx); cpu && cpu->on_fiber) {
+        // through the gate: the host thread hands the CPU over (and fires the timers that are due)
+        cpu->request = kernel::GuestCpu::Preempt;
+        fiber::switch_to(cpu->running, &cpu->host);
         return;
     }
     std::unique_lock lk(kernel::k().lock);
+    if (kernel::fixed_clock()) kernel::run_due_timers();
     if (kernel::maybe_preempt(lk) && ctx) ctx->excl_valid = 0;
+}
+
+// An SVC: on a guest thread's fiber, through the gate to its host thread (host_main); called
+// directly (tests), handled right here.
+void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
+    // ARM exception entry clears the local exclusive monitor.
+    if (ctx) ctx->excl_valid = 0;
+    if (kernel::GuestCpu *cpu = kernel::cpu_of(ctx); cpu && cpu->on_fiber) {
+        cpu->request = kernel::GuestCpu::Svc;
+        cpu->svc = imm;
+        cpu->svc_addr = addr;
+        fiber::switch_to(cpu->running, &cpu->host);
+        return;
+    }
+    std::unique_lock lk(kernel::k().lock);
+    if (auto *t = kernel::current_thread()) {
+        t->last_svc = imm;
+        t->last_svc_addr = addr;
+        t->last_svc_lr = ctx->r[14];
+    }
+    if (kernel::fixed_clock()) kernel::k().virtual_ticks.fetch_add(kernel::SVC_COST, std::memory_order_acq_rel);
+    if (imm == 0x09) {
+        kernel::exit_current_thread_prepare(lk);
+        return;
+    }
+    uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
+    ctx->r[0] = r;
+    LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
+    if (kernel::fixed_clock()) kernel::run_due_timers();
+    kernel::maybe_preempt(lk);
 }
 
 void recomp_unhandled(Ctx *ctx, uint32_t addr, const char *what) {

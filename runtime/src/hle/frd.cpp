@@ -60,6 +60,8 @@ struct Frd : Service {
 
     Frd() : Service("frd:u") {}
 
+    void state(state::Io &io) override { io.flag(auth_done); }
+
     void log_call(const Request &req, const char *what) {
         std::string args;
         for (uint32_t i = 0; i < std::min<uint32_t>(req.normal_count(), 6); i++) {

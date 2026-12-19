@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+namespace state {
+class Io;
+}
+
 namespace cro {
 
 // the recompiled function at guest address `addr` in a loaded module, or null
@@ -39,5 +43,8 @@ uint32_t load(uint32_t buffer, uint32_t address, uint32_t size, uint32_t data, u
 uint32_t link(uint32_t address);
 uint32_t unlink(uint32_t address);
 uint32_t unload(uint32_t address);
+
+// savestates: the loaded modules and where their recompiled code runs
+void state(state::Io &io);
 
 } // namespace cro

@@ -1,6 +1,7 @@
 #pragma once
 // Host side: the SDL3 window showing both screens, and keyboard/controller/mouse input.
 #include <cstdint>
+#include <string>
 
 struct SDL_GPUTexture;
 
@@ -44,6 +45,14 @@ void present(int screen, const uint8_t *rgba, int width, int height);
 
 // the same, for a frame the GPU renderer produced (upright RGBA8 texture on the shared device)
 void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height, bool solid_black = false);
+
+// writes the top screen as shown now to a PNG (a savestate's picture): from the game thread at
+// once, or by the window at its next frame when the GPU drew it; any thread
+void save_top_screen(const std::string &path);
+// the rewind shortcut is held (keyboard, controller, or a YW2_CONTROL "rewind")
+bool rewind_held();
+// where the player is ("Chapter 2 · Football Federation Lobby"), in the interface's language; "" when unknown
+std::string current_place();
 
 // queues `frames` stereo s16 samples at the DSP rate (32728 Hz) for playback; any thread
 void play_audio(const int16_t *samples, int frames);

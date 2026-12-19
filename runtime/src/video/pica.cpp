@@ -2,6 +2,7 @@
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
 #include "internal.h"
 #include "pica.h"
+#include "state_io.h"
 #include "gpu/gpu.h"
 
 #include "log.h"
@@ -29,6 +30,21 @@ ShaderSetup vs;
 uint32_t lighting_lut[24][256];
 uint32_t lighting_lut_version = 0;
 uint32_t fog_lut[128];
+
+void before_save() {
+    wide_sync_all();
+    gpu::before_cpu_read(mem::VRAM_BASE, mem::VRAM_SIZE);
+    gpu::before_cpu_read(mem::LINEAR_BASE, mem::LINEAR_SIZE);
+}
+
+void after_load() {
+    wide_drop_all();
+    clear_texture_cache();
+    gpu::invalidate(mem::VRAM_BASE, mem::VRAM_SIZE);
+    gpu::invalidate(mem::LINEAR_BASE, mem::LINEAR_SIZE);
+    vs.code_version++;
+    lighting_lut_version++;
+}
 
 uint32_t to_virtual(uint32_t paddr) {
     if (paddr >= 0x18000000 && paddr < 0x18000000 + mem::VRAM_SIZE) return paddr - 0x18000000 + mem::VRAM_BASE;
@@ -1011,6 +1027,25 @@ void run_command_list(uint32_t addr, uint32_t size) {
             (commands + raster) / 1e6, commands / 1e6, raster / 1e6, c.pipelines, c.pipeline_ns / 1e6, c.textures,
             c.texture_ns / 1e6, c.downloads, c.download_ns / 1e6);
     c = {};
+}
+
+void state(state::Io &io) {
+    io.section("PICA");
+    io.value(regs);
+    io.value(vs.code);
+    io.value(vs.swizzle);
+    io.value(vs.f);
+    io.value(vs.i);
+    io.value(vs.b);
+    io.value(lighting_lut);
+    io.value(fog_lut);
+    io.value(float_buffer);
+    io.value(float_words);
+    io.value(fixed_buffer);
+    io.value(fixed_words);
+    io.value(fixed_attr);
+    io.value(immediate);
+    io.value(immediate_count);
 }
 
 } // namespace pica

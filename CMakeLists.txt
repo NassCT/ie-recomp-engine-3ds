@@ -11,6 +11,14 @@ endif()
 
 option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 required)" OFF)
 
+# The fibers guest threads and Level-5's tasks run on (runtime/src/kernel/fiber.cpp); MSVC has no
+# inline assembly for x64, so its context switch is a MASM file.
+set(FIBER_SOURCES runtime/src/kernel/fiber.cpp)
+if(MSVC)
+    enable_language(ASM_MASM)
+    list(APPEND FIBER_SOURCES runtime/src/kernel/fiber_win64.asm)
+endif()
+
 if(NOT CLOCKWORK_TESTS_ONLY)
 
 # Each game is its own executable: the shared runtime plus that game's recompiled code (the
@@ -81,6 +89,7 @@ add_library(runtime OBJECT
     runtime/src/hle/task.cpp
     runtime/src/hle/uds.cpp
     runtime/src/hle/y2r.cpp
+    ${FIBER_SOURCES}
     runtime/src/kernel/kernel.cpp
     runtime/src/kernel/svc.cpp
     runtime/src/loader.cpp
@@ -89,6 +98,7 @@ add_library(runtime OBJECT
     runtime/src/memory.cpp
     runtime/src/mods.cpp
     runtime/src/platform.cpp
+    runtime/src/savestate.cpp
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
@@ -261,9 +271,11 @@ find_package(Threads REQUIRED)
 add_executable(test_kernel_fs
     runtime/tests/test_kernel_fs.cpp
     runtime/src/memory.cpp
+    ${FIBER_SOURCES}
     runtime/src/kernel/kernel.cpp
     runtime/src/kernel/svc.cpp
     runtime/src/hle/fs.cpp
+    runtime/src/hle/task.cpp
 )
 target_include_directories(test_kernel_fs PRIVATE runtime/src runtime/include)
 target_link_libraries(test_kernel_fs PRIVATE Threads::Threads)
@@ -284,6 +296,7 @@ add_executable(test_video_cro
     runtime/src/hle/cro.cpp
     runtime/src/hle/ldr_ro.cpp
     runtime/src/hle/task.cpp
+    ${FIBER_SOURCES}
     runtime/src/hle/y2r.cpp
     runtime/src/hle/gsp.cpp
     runtime/src/video/lighting.cpp
@@ -400,6 +413,7 @@ add_test(NAME test_ui_lang COMMAND test_ui_lang)
 add_executable(test_task_fiber
     runtime/tests/test_task_fiber.cpp
     runtime/src/hle/task.cpp
+    ${FIBER_SOURCES}
     runtime/src/memory.cpp
     runtime/src/log.cpp
 )

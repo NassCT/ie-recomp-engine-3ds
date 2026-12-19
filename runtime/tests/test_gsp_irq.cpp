@@ -64,7 +64,8 @@ bool fixed_clock() { return true; }
 Thread *current_thread() { return nullptr; }
 void release_cpu() {}
 void reacquire_cpu(std::unique_lock<std::mutex> &, Thread *) {}
-void schedule_periodic(uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+void schedule_periodic(const char *, uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+void object_ref(state::Io &, std::shared_ptr<Object> &) {}
 } // namespace kernel
 
 namespace hle {
@@ -90,7 +91,12 @@ namespace frontend {
 void game_frame() {}
 void present(int, const uint8_t *, int, int) {}
 void present_gpu(int, SDL_GPUTexture *, int, int, bool) {}
+bool rewind_held() { return false; }
 } // namespace frontend
+
+namespace savestate {
+bool rewind_frame(bool) { return true; }
+} // namespace savestate
 
 namespace pica {
 std::atomic<int64_t> time_commands{0}, time_raster{0}, time_transfer{0}, time_setup{0}, time_vertices{0},

@@ -204,6 +204,16 @@ void wide_before_texture(uint32_t addr) {
     }
 }
 
+void wide_sync_all() {
+    for (const Shadow &sh : shadows)
+        if (!sh.color.empty()) sync_to_guest(sh);
+}
+
+void wide_drop_all() {
+    shadows.clear();
+    wide_frames.clear();
+}
+
 void wide_memory_filled(uint32_t start, uint32_t end) {
     if (shadows.empty()) return;
     start = to_physical(start), end = to_physical(end);

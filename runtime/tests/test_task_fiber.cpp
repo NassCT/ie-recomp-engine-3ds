@@ -9,6 +9,7 @@
 //   switch, explicit hle::task::reset(), and OS thread teardown (~Tasks()).
 
 #include "hle/task.h"
+#include "kernel/kernel.h"
 #include "memory.h"
 #include "recomp.h"
 
@@ -318,6 +319,13 @@ extern "C" void recomp_call_indirect(Ctx *ctx, uint32_t entry) {
     }
 }
 
+// no guest threads here: every task belongs to the calling host thread
+namespace kernel {
+GuestCpu *cpu_of(const Ctx *) { return nullptr; }
+int cpu_index(const GuestCpu *) { return -1; }
+GuestCpu *cpu_at(int) { return nullptr; }
+} // namespace kernel
+
 extern "C" void recomp_unhandled(Ctx *, uint32_t, const char *what) {
     std::fprintf(stderr, "unexpected recomp_unhandled: %s\n", what ? what : "(null)");
     std::abort();
@@ -332,11 +340,11 @@ static void test_backend_and_guard_page_size() {
     CHECK(sys_page > 0 && page == size_t(sys_page));
 #endif
 #ifdef _WIN32
-    CHECK(std::strcmp(hle::task::fiber_backend_name(), "win32") == 0);
+    CHECK(std::strcmp(hle::task::fiber_backend_name(), "win64") == 0);
 #elif defined(__aarch64__)
     CHECK(std::strcmp(hle::task::fiber_backend_name(), "aapcs64") == 0);
 #else
-    CHECK(std::strcmp(hle::task::fiber_backend_name(), "ucontext") == 0);
+    CHECK(std::strcmp(hle::task::fiber_backend_name(), "x86-64") == 0);
 #endif
     CHECK(hle::task::live_fiber_count() == 0);
 }

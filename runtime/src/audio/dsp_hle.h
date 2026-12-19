@@ -6,6 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace state {
+class Io;
+}
+
 namespace audio {
 
 constexpr int SAMPLES_PER_FRAME = 160;
@@ -24,6 +28,10 @@ void begin_frame();
 void mix_frame(int16_t *out_stereo);
 // phase 3 (kernel lock held): writes voice/mixer status and final samples back to DSP shared RAM
 void end_frame(const int16_t *out_stereo);
+// savestates: every voice, the mixer and the frame bookkeeping; then the voices' buffers, which
+// change size (savestate.cpp puts them last)
+void state(state::Io &io);
+void state_buffers(state::Io &io);
 // produces one audio frame synchronously (convenience wrapper)
 void tick();
 // whether the game has written a new frame (a larger frame counter) since the last frame: it

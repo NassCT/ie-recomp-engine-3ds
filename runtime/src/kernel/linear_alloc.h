@@ -120,6 +120,10 @@ public:
         return freed;
     }
 
+    // for savestates: the free blocks and the bytes in use, read and written back as they are
+    std::map<uint32_t, uint32_t> &free_blocks() { return free_blocks_; }
+    uint32_t &used_bytes() { return used_; }
+
 private:
     uint64_t align_up(uint64_t v) const {
         return (v + page_size_ - 1) & ~uint64_t(page_size_ - 1);

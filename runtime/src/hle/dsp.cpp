@@ -43,6 +43,67 @@ struct Dsp : Service {
 
     Dsp() : Service("dsp::DSP") {}
 
+    void state(state::Io &io) override {
+        kernel::ref(io, semaphore_event);
+        uint32_t n = uint32_t(interrupts.size());
+        io.value(n);
+        if (io.saving()) {
+            for (auto &[key, ev] : interrupts) {
+                uint32_t type = key.first, channel = key.second;
+                io.value(type);
+                io.value(channel);
+                auto e = ev;
+                kernel::ref(io, e);
+            }
+        } else {
+            interrupts.clear();
+            for (uint32_t i = 0; i < n && io.ok(); i++) {
+                uint32_t type = 0, channel = 0;
+                io.value(type);
+                io.value(channel);
+                std::shared_ptr<kernel::Event> e;
+                kernel::ref(io, e);
+                interrupts[{type, channel}] = e;
+            }
+        }
+        n = uint32_t(pipes.size());
+        io.value(n);
+        if (io.saving()) {
+            for (auto &[id, pipe] : pipes) {
+                uint32_t i = id;
+                io.value(i);
+                io.deque(pipe);
+            }
+        } else {
+            pipes.clear();
+            for (uint32_t i = 0; i < n && io.ok(); i++) {
+                uint32_t id = 0;
+                io.value(id);
+                io.deque(pipes[id]);
+            }
+        }
+        io.flag(running);
+        bool was = clock_started;
+        io.flag(clock_started);
+        io.value(semaphore);
+        io.value(semaphore_mask);
+        io.value(headphone_status);
+        io.value(last_pump);
+        io.value(wait_start);
+        io.value(stats_start);
+        io.value(owed_ns);
+        io.flag(waiting);
+        io.flag(free_running);
+        if (io.saving() && pumping) io.fail("the DSP is mixing");
+        audio::state(io);
+        if (io.loading() && io.ok() && clock_started && !was) {
+            clock_started = false;
+            uint64_t keep_last = last_pump, keep_stats = stats_start;
+            start_clock(); // its timer, which the kernel's part of the savestate schedules
+            last_pump = keep_last, stats_start = keep_stats;
+        }
+    }
+
     void signal(uint32_t type, uint32_t channel) {
         auto it = interrupts.find({type, channel});
         if (it != interrupts.end() && it->second) it->second->signal();
@@ -121,10 +182,12 @@ struct Dsp : Service {
 
             audio::begin_frame();
             pumping = true;
+            kernel::k().host_work.fetch_add(1, std::memory_order_acq_rel); // no savestate meanwhile
             kernel::k().lock.unlock();
             audio::mix_frame(mix_out.data());
             frontend::play_audio(mix_out.data(), audio::SAMPLES_PER_FRAME);
             kernel::k().lock.lock();
+            kernel::k().host_work.fetch_sub(1, std::memory_order_acq_rel);
             pumping = false;
             pump_cv.notify_all();
 
@@ -159,7 +222,7 @@ struct Dsp : Service {
         if (clock_started) return;
         clock_started = true;
         last_pump = stats_start = clock_ns();
-        kernel::schedule_periodic(CLOCK_POLL_NS, [this] { pump(); });
+        kernel::schedule_periodic("dsp.clock", CLOCK_POLL_NS, [this] { pump(); });
     }
 
     void write_audio_pipe(Request &req, uint32_t src, uint32_t size) {

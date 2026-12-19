@@ -8,6 +8,7 @@
 #include "loader.h"
 #include "log.h"
 #include "memory.h"
+#include "savestate.h"
 
 #include <csignal>
 #include <cstring>
@@ -44,6 +45,8 @@ void game_main(const char *dump_path) {
         if (!game_code::load_module(frontend::code_binary(*known, dump().has_update()), &why)) fatal("%s", why.c_str());
     }
     game = load_game();
+    const char *stem = frontend::ie_stem(dump().program_id());
+    savestate::init(stem ? stem : "ie3");
     kernel::init(game);
     kernel::run(game);
 }
