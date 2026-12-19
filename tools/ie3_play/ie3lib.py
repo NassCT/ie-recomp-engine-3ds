@@ -178,6 +178,36 @@ def set_score(home, away):
         f.flush()
 
 
+# Team points (u32), shown in the pause menu: Prestige, then Friendship (spent to recruit players on the Connection
+# Map). In the save file they are at 0x4E8 and 0x4EC.
+VA_PRESTIGE = 0x08B40F30
+VA_FRIENDSHIP = 0x08B40F34
+
+
+def read_u32(va):
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "rb") as f:
+        f.seek(base + va)
+        return struct.unpack("<I", f.read(4))[0]
+
+
+def write_u32(va, value):
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "r+b") as f:
+        f.seek(base + va)
+        f.write(struct.pack("<I", value))
+        f.flush()
+
+
+def set_friendship(value):
+    """Sets the Friendship Points (owner decision: a recruit's cost the bot cannot earn, like a score correction).
+    Prints the value before, for the project log."""
+    before = read_u32(VA_FRIENDSHIP)
+    write_u32(VA_FRIENDSHIP, value)
+    print(f"!!! FRIENDSHIP SET: {before} -> {value} !!!", flush=True)
+    return before
+
+
 def force_home_plus1():
     """Puts the home side one goal ahead of the real score. Only for the second game of a story match, when the bot
     is still level or behind in the second half (project match rule: at most 2 games per match)."""

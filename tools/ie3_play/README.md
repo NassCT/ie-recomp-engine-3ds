@@ -22,7 +22,7 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 
 | Script | What it does |
 |---|---|
-| `ie3lib.py` | Shared helpers: `send()`, `get_state()` (chapter, story step, map, task, match score), `log_state()`, `set_score()`, `force_home_plus1()`, `formation_swap()` |
+| `ie3lib.py` | Shared helpers: `send()`, `get_state()` (chapter, story step, map, task, match score), `log_state()`, `set_score()`, `force_home_plus1()`, `formation_swap()`, `read_u32()`/`write_u32()`, `set_friendship()` |
 | `state.py` | Prints the live state (manager, chapter, step, map, task, score) |
 | `boot.py` | From the logo to the field |
 | `nav.py cmd… shot` | Sends a few commands, then a screenshot |
@@ -50,6 +50,13 @@ The live score of an 11v11 match is at `0x08B40AE8` (Raimon) and `0x08B40AE9` (o
 `ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle keeps its
 score elsewhere (both pairs stay 0-0). On the 4v4 screen before kick-off, `match.py` touches Start: in the middle for a random battle (Run away, Start,
 Menu), at 90,220 for a story battle (Start and Menu only), found from a screenshot (`ie3lib.mini_start_touch()`).
+
+## Friendship Points
+
+Prestige and Friendship Points are u32 at `0x08B40F30` and `0x08B40F34` (save file: `0x4E8`, `0x4EC`), the values the
+pause menu shows. Friendship Points pay for recruits on the Connection Map (Direm costs 65), and running away from a
+random battle loses some. `ie3lib.set_friendship()` sets them when the bot cannot earn a cost the story needs (owner
+decision, like a score correction): set exactly the cost, and write it down in the project log.
 
 ## Match rule
 
