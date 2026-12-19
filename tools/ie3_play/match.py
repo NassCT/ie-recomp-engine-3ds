@@ -9,7 +9,8 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
                     player to bring on, A swaps them (ie3lib.formation_swap). Once; then B and A until the match
                     goes on. Chapter 2, Australia: 120,58:right,right (Hobbes back on for Froste).
   --game2           second game of a story match (project match rule): in the second half, while Raimon is level
-                    or behind, the score is put one goal ahead (ie3lib.force_home_plus1). Never in game 1.
+                    or behind, the score is put one goal ahead (ie3lib.force_home_plus1), only once the match clock
+                    runs again after half-time. Never in game 1.
   --second-half     the match is already in its second half (a session that resumes after half-time)
 """
 import argparse
@@ -31,6 +32,10 @@ def main():
     t0 = time.monotonic()
     lane = k = forced = half_tries = stall = 0
     second_half = args.second_half
+    # The score is only corrected once the second half has kicked off: the match clock must move in open play
+    # after half-time (the screens between the halves already report MainPlayAction).
+    kicked_off = args.second_half
+    resume_timer = None
     last_score = last_timer = None
     started = False
     while time.monotonic() - t0 < args.seconds:
@@ -51,7 +56,13 @@ def main():
         else:
             stall += 1
         vt2c, vt30 = st["vt2c"], st["vt30"]
-        if (m.should_force(args.game2, second_half, *score) and vt2c == "MainPlayAction"
+        if second_half and not kicked_off and vt2c == "MainPlayAction":
+            if resume_timer is None:
+                resume_timer = st["lt_timer"]
+            elif st["lt_timer"] != resume_timer:
+                kicked_off = True
+                m.log_state("SECOND_HALF_KICKOFF", st)
+        if (m.should_force(args.game2, kicked_off, *score) and vt2c == "MainPlayAction"
                 and vt30 == "SubPlayAction11v11"):
             m.force_home_plus1()
             forced += 1
@@ -61,6 +72,7 @@ def main():
             if not second_half:
                 second_half = True
                 m.log_state("HALFTIME_FORMATION", st)
+            resume_timer = None
             half_tries += 1
             if half_tries == 1:
                 m.send(["wait 30g", "shot match_half0"])
@@ -76,6 +88,7 @@ def main():
             if not second_half:
                 second_half = True
                 m.log_state("HALFTIME", st)
+            resume_timer = None
             m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
         elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4 before kick-off
             m.send(["wait 10g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
