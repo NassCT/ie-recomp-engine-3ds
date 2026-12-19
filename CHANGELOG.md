@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Corrigé
+- **Sprites 2D et texte nets en 3D ×2 à ×4** (retour du porteur du 2026-12-17, « sprite 2D flou ») : quand l'image ×N était un peu plus grande que la zone de l'écran (×4 = 1712 × 960 dans un grand écran hybride de 1088 pixels, ×3 = 1284 dans 1280 pixels en plein écran 1080p), l'affichage passait tout l'écran en lissage linéaire et floutait personnages, portraits et texte. Le lissage n'est plus utilisé que si l'écran est affiché plus petit que sa taille native (le petit écran incrusté) ; sinon le filtre choisi (« Pixel » par défaut) reste, et chaque pixel natif garde au moins un pixel de la fenêtre (`present_needs_linear`, test `test_screen_layout`). Vérifié en jeu (hall de la Fédération, captures avant/après en ×4).
 - **Texte et lignes fines lisibles quand un écran est affiché plus petit que son image** (audit visuel IE3) : le petit écran incrusté (400 × 240 dans environ 340 × 200 pixels) ou une image 3D ×4 plus grande que la zone de l'écran sautaient des colonnes de pixels avec le filtre « pixel » (« Raimon Gate » lu « Ralmcn Gate », lignes du terrain coupées). L'affichage passe en lissage linéaire seulement dans ce cas (`present_minifies`, `present_scale_mode`, fenêtre principale et deuxième fenêtre), et garde le filtre choisi quand l'écran est agrandi. Test `test_screen_layout` ; à vérifier en jeu sur une cartouche.
 
 ### Ajouté

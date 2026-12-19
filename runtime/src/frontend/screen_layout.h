@@ -51,6 +51,16 @@ inline bool present_minifies(float src_w, float src_h, float dst_px_w, float dst
     return src_w > dst_px_w + 0.5f || src_h > dst_px_h + 0.5f;
 }
 
+// Whether the presenter must switch to linear filtering for a screen whose native size is
+// native_w x native_h (400 x 240 top, 320/384/428/560 x 240 bottom), drawn in dst_px_w x dst_px_h
+// window pixels. Only when the area is smaller than the native screen: then whole native pixels
+// (1-pixel text strokes, thin lines) would be skipped. A x2-x4 frame that is merely larger than its
+// area (x4 = 1712 x 960 in a 1088 x 612 hybrid screen, x3 = 1284 in 1280 pixels) keeps every
+// native pixel with the chosen filter; linear there blurs 2D sprites and text (owner, 2026-12-17).
+inline bool present_needs_linear(float native_w, float native_h, float dst_px_w, float dst_px_h) {
+    return present_minifies(native_w, native_h, dst_px_w, dst_px_h);
+}
+
 inline Rect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h,
                               int size_pct) {
     constexpr float kMargin = 4.0f;

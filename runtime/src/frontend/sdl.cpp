@@ -1152,11 +1152,12 @@ float output_pixels_per_unit(SDL_Renderer *r) {
     return rect.w / float(lw);
 }
 
-// The chosen filter while a screen is magnified; linear while it is drawn smaller than its frame
-// (see frontend::present_minifies), so no texel column or row is skipped.
-SDL_ScaleMode present_scale_mode(float src_w, float src_h, const SDL_FRect &dst, float px_per_unit) {
-    return present_minifies(src_w, src_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
-                                                                                     : scale_mode();
+// The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
+// then linear, so no native texel column or row is skipped (see frontend::present_needs_linear).
+// A x2-x4 frame larger than its area keeps the chosen filter, so 2D sprites and text stay crisp.
+SDL_ScaleMode present_scale_mode(float native_w, float native_h, const SDL_FRect &dst, float px_per_unit) {
+    return present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
+                                                                                           : scale_mode();
 }
 
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
@@ -2012,7 +2013,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const SDL_FRect dst{0.0f, 0.0f, sub.logical_w, float(SCREEN_HEIGHT)};
         if (draw_tex) {
             SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
-            SDL_SetTextureScaleMode(draw_tex, present_scale_mode(float(draw_tex->w), float(draw_tex->h), dst,
+            SDL_SetTextureScaleMode(draw_tex, present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst,
                                                                  output_pixels_per_unit(sub.renderer)));
             SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             if (s.filter == FILTER_LCD) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
@@ -3064,7 +3065,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
             SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
-            SDL_SetTextureScaleMode(t, present_scale_mode(src.w, src.h, layout.rect[i], px_per_unit));
+            SDL_SetTextureScaleMode(t, present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit));
             SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset

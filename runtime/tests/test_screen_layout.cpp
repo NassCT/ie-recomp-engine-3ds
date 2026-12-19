@@ -578,6 +578,25 @@ static void test_present_minifies() {
     CHECK(!present_minifies(400.0f, 240.0f, -5.0f, 10.0f));
 }
 
+static void test_present_needs_linear() {
+    // Only a screen drawn smaller than its native size goes linear: the 400x240 top screen in the
+    // inset (about 340x200 pixels), whatever the 3D resolution it was rendered at.
+    CHECK(present_needs_linear(400.0f, 240.0f, 340.0f, 200.0f));
+    CHECK(present_needs_linear(320.0f, 240.0f, 300.0f, 225.0f));
+    // A x4 frame (1712x960) of the 16:9 bottom screen in a 1088x610 hybrid area, or in a 1632x915
+    // window, is larger than its area but every native pixel still gets a window pixel: the
+    // chosen filter stays, so sprites are not blurred.
+    CHECK(present_minifies(1712.0f, 960.0f, 1088.0f, 610.0f));
+    CHECK(!present_needs_linear(428.0f, 240.0f, 1088.0f, 610.0f));
+    CHECK(!present_needs_linear(428.0f, 240.0f, 1632.0f, 915.0f));
+    // x3 (1284 wide) in a 1280-pixel fullscreen hybrid screen: no longer a whole-frame blur.
+    CHECK(present_minifies(1284.0f, 720.0f, 1280.0f, 718.0f));
+    CHECK(!present_needs_linear(428.0f, 240.0f, 1280.0f, 718.0f));
+    // native size exactly, or rounding: chosen filter
+    CHECK(!present_needs_linear(400.0f, 240.0f, 399.6f, 239.6f));
+    CHECK(!present_needs_linear(0.0f, 240.0f, 100.0f, 100.0f));
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
     test_hybrid_touch_mapping_exactness();
@@ -588,6 +607,7 @@ int main() {
     test_blank_pip_tracker_hysteresis();
     test_hide_blank_pip_layout_and_touch();
     test_present_minifies();
+    test_present_needs_linear();
     std::printf("test_screen_layout: all checks passed\n");
     return 0;
 }
