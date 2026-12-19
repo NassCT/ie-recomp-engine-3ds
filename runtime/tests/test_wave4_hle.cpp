@@ -151,6 +151,7 @@ std::shared_ptr<Object> get_handle(Handle h) {
     return it == g_handles.end() ? nullptr : it->second;
 }
 void schedule_periodic(const char *, uint64_t ns, std::function<void()> fn) { g_periodic.emplace_back(ns, std::move(fn)); }
+std::atomic<bool> restart_on_exit{false};
 void object_ref(state::Io &, std::shared_ptr<Object> &) {}
 } // namespace kernel
 
@@ -1077,6 +1078,44 @@ void test_c6_apt_offline_ndm_ptm_cecd_and_bounds() {
     stdfs::remove_all(g_test_data_dir, ec);
 }
 
+// ---- APT application jump: a jump to the game itself restarts it at svcExitProcess ----
+void test_apt_application_jump() {
+    uint32_t out[64]{};
+    auto apt = hle::get_service("APT:U");
+    CHECK(apt != nullptr);
+    const uint64_t self = dump().program_id();
+    kernel::restart_on_exit = false;
+
+    // before any jump: the current title, as the target too
+    CHECK(run_ipc(*apt, {(0x0033u << 16)}, out) == kernel::RESULT_OK);
+    CHECK(out[0] == ((0x0033u << 16) | (7u << 6)));
+    CHECK(out[2] == uint32_t(self) && out[3] == uint32_t(self >> 32) && out[4] == 2u);
+    CHECK(out[5] == uint32_t(self) && out[6] == uint32_t(self >> 32) && out[7] == 2u);
+
+    // DoApplicationJump with nothing prepared: no restart
+    CHECK(run_ipc(*apt, {(0x0032u << 16) | (2u << 6) | 4u, 0u, 0x20u, 0u, 0u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(!kernel::restart_on_exit);
+
+    // what IE3 sends after a lost story match: flags 2 (the current application), title -1
+    CHECK(run_ipc(*apt, {0x00310100u, 2u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u}, out) == kernel::RESULT_OK);
+    CHECK(out[0] == ((0x0031u << 16) | (1u << 6)));
+    CHECK(!kernel::restart_on_exit); // only once the jump is done
+    CHECK(run_ipc(*apt, {(0x0033u << 16)}, out) == kernel::RESULT_OK);
+    CHECK(out[5] == uint32_t(self) && out[6] == uint32_t(self >> 32));
+    CHECK(run_ipc(*apt, {(0x0032u << 16) | (2u << 6) | 4u, 0u, 0x20u, 0u, 0u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(out[0] == ((0x0032u << 16) | (1u << 6)));
+    CHECK(kernel::restart_on_exit);
+    kernel::restart_on_exit = false;
+
+    // a jump to another title: the game ends as before when it exits
+    const uint64_t other = self ^ 0x0000000000123400ull;
+    CHECK(run_ipc(*apt, {0x00310100u, 0u, uint32_t(other), uint32_t(other >> 32), 1u}, out) == kernel::RESULT_OK);
+    CHECK(run_ipc(*apt, {(0x0033u << 16)}, out) == kernel::RESULT_OK);
+    CHECK(out[5] == uint32_t(other) && out[6] == uint32_t(other >> 32) && out[7] == 1u);
+    CHECK(run_ipc(*apt, {(0x0032u << 16) | (2u << 6) | 4u, 0u, 0x20u, 0u, 0u, 0u, 0u}, out) == kernel::RESULT_OK);
+    CHECK(!kernel::restart_on_exit);
+}
+
 } // namespace
 
 int main() {
@@ -1087,6 +1126,7 @@ int main() {
     test_dump_and_level5_hardening();
     test_cfg_frd_and_service_stubs();
     test_c6_apt_offline_ndm_ptm_cecd_and_bounds();
+    test_apt_application_jump();
     std::printf("test_wave4_hle: ok\n");
     return 0;
 }

@@ -2,6 +2,7 @@
 // parameter) and system queries. APT:A, APT:U and APT:S share one instance.
 #include "service.h"
 
+#include "dump.h"
 #include "log.h"
 #include "memory.h"
 #include "platform.h"
@@ -26,6 +27,12 @@ constexpr uint32_t APPID_APPLICATION = 0x300;
 constexpr uint32_t SIGNAL_WAKEUP = 1;
 constexpr uint32_t SIGNAL_WAKEUP_BY_CANCEL = 12;
 
+// PrepareToDoApplicationJump flags: which title the jump starts. 0: the title id and media type
+// given; 1: the ones the system stored (the HOME Menu's, none here); 2: the running application
+// itself, a restart.
+constexpr uint32_t JUMP_USE_INPUT = 0;
+constexpr uint32_t MEDIA_GAME_CARD = 2;
+
 struct Parameter {
     uint32_t sender = 0;
     uint32_t signal = 0;
@@ -41,6 +48,10 @@ struct Apt : Service {
     bool has_parameter = false;
     Parameter parameter;
     uint32_t cpu_time_limit = 0;
+    // the application jump being prepared (PrepareToDoApplicationJump)
+    bool jump_prepared = false;
+    uint64_t jump_title = 0;
+    uint32_t jump_media = 0;
 
     std::shared_ptr<kernel::SharedMemory> shared_font;
 
@@ -54,6 +65,9 @@ struct Apt : Service {
         io.value(parameter);
         io.value(cpu_time_limit);
         kernel::ref(io, shared_font);
+        io.flag(jump_prepared);
+        io.value(jump_title);
+        io.value(jump_media);
     }
 
     // The console's shared font block (GetSharedFont): sysdata/shared_font.bin in the data folder
@@ -212,6 +226,51 @@ struct Apt : Service {
             LOG_IPC("APT StartLibraryApplet %#x (cancelled immediately)", app_id);
             req.reply(1, 0);
             send_parameter({app_id, SIGNAL_WAKEUP_BY_CANCEL, 0});
+            break;
+        }
+        case 0x0031: { // PrepareToDoApplicationJump(flags, title id low, high, media type)
+            const uint32_t flags = req.arg(0) & 0xFF;
+            const uint64_t self = dump().program_id();
+            if (flags == JUMP_USE_INPUT) {
+                jump_title = uint64_t(req.arg(1)) | (uint64_t(req.arg(2)) << 32);
+                jump_media = req.arg(3) & 0xFF;
+            } else { // the current application (no HOME Menu here to have stored another one)
+                jump_title = self;
+                jump_media = MEDIA_GAME_CARD;
+            }
+            jump_prepared = true;
+            LOG("apt: application jump prepared (flags %u) to %016llx%s", flags, (unsigned long long)jump_title,
+                jump_title == self ? ", the game itself" : "");
+            req.reply(1, 0);
+            break;
+        }
+        case 0x0032: { // DoApplicationJump(parameter size, HMAC size, parameter, HMAC)
+            const uint64_t self = dump().program_id();
+            if (!jump_prepared) {
+                LOG("apt: application jump without PrepareToDoApplicationJump: ignored");
+            } else if (jump_title == self) {
+                // the console ends this process and starts it again: svcExitProcess restarts it here
+                kernel::restart_on_exit.store(true, std::memory_order_release);
+                LOG("apt: the game asks to start again (parameter %u bytes): it restarts when its process ends",
+                    req.arg(0));
+            } else {
+                LOG("apt: jump to another title (%016llx) cannot be done here: the game ends when it exits",
+                    (unsigned long long)jump_title);
+            }
+            jump_prepared = false;
+            req.reply(1, 0);
+            break;
+        }
+        case 0x0033: { // GetProgramIdOnApplicationJump -> current title, media, target title, media
+            const uint64_t self = dump().program_id();
+            const uint64_t target = jump_title ? jump_title : self;
+            auto r = req.reply(7, 0);
+            r.push(uint32_t(self));
+            r.push(uint32_t(self >> 32));
+            r.push(MEDIA_GAME_CARD);
+            r.push(uint32_t(target));
+            r.push(uint32_t(target >> 32));
+            r.push(jump_title ? jump_media : MEDIA_GAME_CARD);
             break;
         }
         case 0x003B: // CancelLibraryApplet(exiting): none running

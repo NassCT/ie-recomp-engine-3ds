@@ -495,4 +495,15 @@ bool can_save();
 // the kernel's part of a savestate: threads, objects, handles, memory map, timers, clock
 void state(state::Io &io);
 
+// ---- the application jumping to itself (APT DoApplicationJump) ----
+// Set by APT when the application asks to be started again (a jump to its own title): the next
+// svcExitProcess then restarts it in this process instead of ending the process.
+extern std::atomic<bool> restart_on_exit;
+// Called by the thread that ended the process (kernel lock held, the thread parked): loads the
+// application's boot state and throws Retired when nothing stops it now; returns otherwise, and
+// the next safe point of any guest thread does it (savestate.cpp sets it).
+extern void (*restart_application)(std::unique_lock<std::mutex> &lk, Thread *self);
+// writes the console's date and time (DATETIME_0/1 of the shared page) for the clock now
+void write_datetime();
+
 } // namespace kernel

@@ -724,6 +724,8 @@ int busy_threads() {
 
 std::atomic<bool> savestate_pending{false};
 void (*savestate_safe_point)(std::unique_lock<std::mutex> &lk, Thread *self) = nullptr;
+std::atomic<bool> restart_on_exit{false};
+void (*restart_application)(std::unique_lock<std::mutex> &lk, Thread *self) = nullptr;
 
 bool exit_current_thread_prepare(std::unique_lock<std::mutex> &) {
     Thread *cur = k().current;
@@ -757,6 +759,35 @@ bool exit_current_thread_prepare(std::unique_lock<std::mutex> &) {
 
 // ---- process ----
 
+// DATETIME_0 / DATETIME_1: the console clock, local time in ms since 1900, and the tick it was read
+// at; games add the ticks since (without it, the date reads as 1 Jan 1900).
+void write_datetime() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t t = std::chrono::system_clock::to_time_t(now);
+    int64_t offset = 0;
+    std::tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &t) == 0) {
+        std::time_t as_utc = _mkgmtime(&local);
+        if (as_utc != std::time_t(-1)) offset = int64_t(as_utc) - int64_t(t);
+    }
+#else
+    if (localtime_r(&t, &local) != nullptr) {
+        offset = int64_t(local.tm_gmtoff);
+    }
+#endif
+    int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    uint64_t date_time = compute_datetime_ms(ms, offset);
+    uint64_t tick = ticks();
+    uint32_t words[8] = {uint32_t(date_time), uint32_t(date_time >> 32), uint32_t(tick), uint32_t(tick >> 32),
+                         uint32_t(TICKS_PER_SECOND), uint32_t(TICKS_PER_SECOND >> 32), 0, 0};
+    mem::write32(mem::SHARED_PAGE + 0x00, 0); // date_time_counter (even -> DATETIME_0)
+    for (int i = 0; i < 8; i++) {
+        mem::write32(mem::SHARED_PAGE + 0x20 + 4 * i, words[i]); // DATETIME_0
+        mem::write32(mem::SHARED_PAGE + 0x40 + 4 * i, words[i]); // DATETIME_1
+    }
+}
+
 void init(const GameImage &game) {
     uint32_t stack = uint32_t(mem::page_up(game.stack_size));
     mem::commit(mem::STACK_TOP - stack, stack);
@@ -777,34 +808,7 @@ void init(const GameImage &game) {
         for (int i = 0; i < 6; i++) mac[i] = uint8_t(rd());
         mac[0] = uint8_t((mac[0] & 0xFC) | 0x02); // unicast, locally administered
     }
-    // DATETIME_0 / DATETIME_1: the console clock, local time in ms since 1900, and the tick it was
-    // read at; games add the ticks since (without it, the date reads as 1 Jan 1900).
-    {
-        auto now = std::chrono::system_clock::now();
-        std::time_t t = std::chrono::system_clock::to_time_t(now);
-        int64_t offset = 0;
-        std::tm local{};
-#ifdef _WIN32
-        if (localtime_s(&local, &t) == 0) {
-            std::time_t as_utc = _mkgmtime(&local);
-            if (as_utc != std::time_t(-1)) offset = int64_t(as_utc) - int64_t(t);
-        }
-#else
-        if (localtime_r(&t, &local) != nullptr) {
-            offset = int64_t(local.tm_gmtoff);
-        }
-#endif
-        int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        uint64_t date_time = compute_datetime_ms(ms, offset);
-        uint64_t tick = ticks();
-        uint32_t words[8] = {uint32_t(date_time), uint32_t(date_time >> 32), uint32_t(tick), uint32_t(tick >> 32),
-                             uint32_t(TICKS_PER_SECOND), uint32_t(TICKS_PER_SECOND >> 32), 0, 0};
-        mem::write32(mem::SHARED_PAGE + 0x00, 0); // date_time_counter (even -> DATETIME_0)
-        for (int i = 0; i < 8; i++) {
-            mem::write32(mem::SHARED_PAGE + 0x20 + 4 * i, words[i]); // DATETIME_0
-            mem::write32(mem::SHARED_PAGE + 0x40 + 4 * i, words[i]); // DATETIME_1
-        }
-    }
+    write_datetime();
     k().timer_thread = std::thread(timer_loop);
     k().timer_thread.detach();
 }

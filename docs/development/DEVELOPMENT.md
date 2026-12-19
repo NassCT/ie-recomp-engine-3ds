@@ -106,6 +106,18 @@ cartridges.
     by page, and for the older states the changed pages as XOR runs (`savestate_codec.h`), within 256 MiB.
   - `state save N`, `state load N` and `rewind <n>g` drive them in a `YW2_CONTROL` session;
     `tools/ie3_play/state_check.py` checks that a loaded state goes on exactly as the saved one.
+- **The game restarting itself** (APT `DoApplicationJump` to its own title, `hle/apt.cpp`): Inazuma Eleven 3 does it
+  after a lost story match, to go back to its title screen. A console ends the process and starts the title again;
+  here the process goes on (the launcher watches it):
+  - at the very first safe point, before the game's first instruction and with every service registered, a
+    *boot state* is kept in memory (about 10 MiB);
+  - `PrepareToDoApplicationJump` (0x31) notes the target (flags 2: the game itself), `DoApplicationJump` (0x32) to
+    the game itself sets `kernel::restart_on_exit`, and `GetProgramIdOnApplicationJump` (0x33) answers both titles;
+  - the game then calls `svcExitProcess`: its thread is parked and the boot state is loaded at once, or at the next
+    safe point of any thread, like a quick save. Memory, threads, services, CRO modules, GPU and sound go back to
+    boot; files on disk (the player's game saves) stay as they are, as they are not part of a state. The console's
+    clock goes on (`kernel::write_datetime`) and rewind starts over.
+  - A jump to another title cannot be done: the game ends as before when it exits.
 - **PICA200** (`video/`):
   - `pica.cpp` reads the command lists;
   - `shader.cpp` runs the vertex shaders;

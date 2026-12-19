@@ -307,6 +307,24 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
     case 0x01: return control_memory(c);
     case 0x02: return query_memory(c);
     case 0x03:
+        if (restart_on_exit.exchange(false) && restart_application) {
+            // The application jumped to itself (APT DoApplicationJump): the console would start it
+            // again. Its threads stop here and it restarts in this process, from its boot state;
+            // the launcher watching this process sees no exit. This thread stays parked until then.
+            LOG("process exited to start again (application jump): restarting the game in place");
+            hle::fs::flush_all();
+            Thread *self = current_thread();
+            for (;;) {
+                self->phase = Phase::Gate;
+                restart_application(lk, self); // throws Retired once the game restarted
+                // something is still busy (a service, GPU work): try again a moment later, unless
+                // another thread's safe point restarts the game first
+                self->wait_id = k().next_wait_id++;
+                arm_wait_timeout(self, 1000000);
+                block_current(lk, WaitKind::Sleep);
+                complete_wait(self);
+            }
+        }
         LOG("process exited (svcExitProcess)");
         hle::fs::flush_all();
         frontend::flush_audio();

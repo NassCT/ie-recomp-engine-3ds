@@ -286,7 +286,7 @@ std::vector<uint8_t> capture(size_t reserve, std::string &error) {
 // partway, the state from before is loaded back. Returns false (with `error`) when it failed.
 // `memory` loads the guest memory first when the payload has none (rewind states).
 bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *before, std::string &error,
-           void (*memory)() = nullptr) {
+           void (*memory)() = nullptr, const char *what = "a rewind state") {
     kernel::retire_all();
     if (memory) memory();
     std::vector<uint8_t> copy = payload; // Io reads from a vector it may not own
@@ -302,7 +302,7 @@ bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *befo
             if (!undo.ok()) fatal("a savestate could not be loaded, nor the game brought back as it was (%s)",
                                   undo.error().c_str());
         } else {
-            fatal("a rewind state could not be loaded (%s)", error.c_str());
+            fatal("%s could not be loaded (%s)", what, error.c_str());
         }
     }
     kernel::resume_loaded();
@@ -461,10 +461,66 @@ bool load_slot(int slot) {
     return true;
 }
 
+// ---- the application's restart ----
+//
+// A game can ask the console to start it again (APT DoApplicationJump to its own title, then
+// svcExitProcess): Inazuma Eleven 3 does it after a lost story match, to go back to its title
+// screen. The console ends the process and starts the title anew. Here the process goes on (the
+// launcher watches it) and the game goes back to its boot state instead: the state taken at the
+// very first safe point, before any guest code ran. Everything the game had goes (memory, threads,
+// services, modules, GPU, sound); the files on disk stay, the player's game saves among them, as
+// they are not part of a state.
+
+std::vector<uint8_t> g_boot;      // the boot state (kernel lock)
+bool g_boot_wanted = false;       // taken at the next safe point (kernel lock)
+std::atomic<bool> g_restart{false}; // the game restarts at the next safe point
+
+// kernel lock held, at a safe point (nothing runs guest code)
+void take_boot_state() {
+    g_boot_wanted = false;
+    hle::get_service("srv:"); // every service now, so the state holds the memory they map (the DSP's)
+    std::string error;
+    g_boot = capture(size_t(32) << 20, error);
+    if (g_boot.empty())
+        LOG("state: no boot state (%s): the game cannot restart in place", error.c_str());
+    else
+        LOG("state: boot state kept (%zu KiB), for the game's restarts", g_boot.size() >> 10);
+}
+
+// kernel lock held, kernel::can_save(): the game starts again from its boot state
+void restart_now() {
+    g_restart.store(false, std::memory_order_release);
+    {
+        std::lock_guard lk(g_request_lock);
+        g_request = Request::None; // a quick save or load asked for meanwhile no longer applies
+        kernel::savestate_pending.store(g_boot_wanted, std::memory_order_release);
+    }
+    if (g_boot.empty()) fatal("The game asked to start again, and it cannot restart in place (see the log).");
+    std::string error;
+    apply(g_boot, nullptr, error, nullptr, "the boot state");
+    kernel::write_datetime(); // the console's clock goes on
+    rewind_clear();            // going back across the restart would bring the old run back
+    LOG("state: the game restarted from its boot state");
+}
+
+// the thread that ended the process (svc.cpp), parked
+void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
+    g_restart.store(true, std::memory_order_release);
+    kernel::savestate_pending.store(true, std::memory_order_release); // or at another thread's safe point
+    if (!kernel::can_save()) return;
+    restart_now();
+    throw kernel::Retired{};
+}
+
 // At the safe point (kernel.cpp): carries out the pending request. After a load, this host thread's
 // guest thread is gone: it unwinds (kernel::Retired) and ends.
 void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
     if (!kernel::can_save()) return; // a thread is busy: the next safe point
+    if (g_boot_wanted) take_boot_state();
+    if (g_restart.load(std::memory_order_acquire)) {
+        restart_now();
+        throw kernel::Retired{};
+    }
     Request request;
     int slot;
     {
@@ -733,6 +789,9 @@ bool rewind_back() {
 void init(const std::string &stem) {
     if (!stem.empty()) g_stem = stem;
     kernel::savestate_safe_point = safe_point;
+    kernel::restart_application = restart_application;
+    g_boot_wanted = true; // before the game's first instruction
+    kernel::savestate_pending.store(true, std::memory_order_release);
     rewind_configure(true, 30, REWIND_EVERY); // until the settings are read
 }
 
