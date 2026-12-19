@@ -15,8 +15,8 @@ echo $! > $IE3_PLAY_SESSION/pid
 python3 tools/ie3_play/boot.py          # title screen -> continue -> field
 ```
 
-Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`); screenshots
-land in `ctl/<name>.png`.
+Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
+`state load 2`, `rewind 30g`); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
 
 ## Scripts
 
@@ -32,6 +32,7 @@ land in `ctl/<name>.png`.
 | `match.py [seconds]` | Plays any match with the bot, without touching the score |
 | `flee.py` | Runs away from a random battle |
 | `save_now.py [copy]` | Saves from the field and copies the save file |
+| `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 
 ## Match rule
 

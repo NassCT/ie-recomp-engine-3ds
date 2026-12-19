@@ -37,11 +37,13 @@ void before_save() {
     gpu::before_cpu_read(mem::LINEAR_BASE, mem::LINEAR_SIZE);
 }
 
-void after_load() {
-    wide_drop_all();
+void after_load(bool drop_host_images) {
     clear_texture_cache();
-    gpu::invalidate(mem::VRAM_BASE, mem::VRAM_SIZE);
-    gpu::invalidate(mem::LINEAR_BASE, mem::LINEAR_SIZE);
+    if (drop_host_images) {
+        wide_drop_all();
+        gpu::invalidate(mem::VRAM_BASE, mem::VRAM_SIZE);
+        gpu::invalidate(mem::LINEAR_BASE, mem::LINEAR_SIZE);
+    }
     vs.code_version++;
     lighting_lut_version++;
 }

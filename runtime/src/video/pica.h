@@ -105,7 +105,8 @@ void clear_texture_cache();
 // guest memory, so it is read again.
 void before_save();
 void state(state::Io &io);
-void after_load();
+// `drop_host_images`: false for a rewind step, which keeps them (the game draws over them)
+void after_load(bool drop_host_images = true);
 
 // Configures the software rasterizer worker thread count (0 = auto / YW2_3D_THREADS, 1..8 = fixed).
 void set_raster_threads(int threads);

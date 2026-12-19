@@ -2,6 +2,7 @@
 
 #include "achievements.h"
 #include "controls_diagram.h"
+#include "savestate.h"
 #include "settings.h"
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -61,13 +63,13 @@ enum class PadFamily { Xbox, PlayStation, Nintendo };
 enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
 enum class ConfirmModal { None, Restart, Quit, Restore };
 
-// The pages, in the side menu's order: GAME (Achievements), then SETTINGS.
-enum Page : int { kPageAchievements, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount };
+// The pages, in the side menu's order: GAME (Quick saves, Achievements), then SETTINGS.
+enum Page : int { kPageStates, kPageAchievements, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount };
 
 struct State {
     bool initialized = false;
     bool open = false;
-    int page = kPageAchievements;
+    int page = kPageStates;
     int controls_tab = 0; // 0 Keyboard, 1 Gamepad
     bool controls_tab_chosen = false;
     int diagram_selected = C_A;
@@ -95,6 +97,14 @@ struct State {
 
     bool show_bench_modal = false;
     Action pending_action = Action::None;
+
+    // Quick saves
+    SDL_Renderer *renderer = nullptr;
+    int state_slot = 1;        // the one the shortcuts use
+    int chosen_slot = 1;       // the one of the last SaveState / LoadState / DeleteState
+    bool slots_stale = true;   // read the slots again before drawing them
+    std::vector<savestate::SlotInfo> slots;
+    std::map<std::string, std::pair<std::filesystem::file_time_type, SDL_Texture *>> pictures;
 };
 
 State g_st;
@@ -2428,6 +2438,11 @@ void draw_controls_page() {
         "Swap screens",
         "Fast-forward (hold)",
         "Fast-forward (toggle)",
+        "Rewind (hold)",
+        "Quick save",
+        "Quick load",
+        "Previous slot",
+        "Next slot",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
         "Opens or closes the pause menu.",
@@ -2436,10 +2451,21 @@ void draw_controls_page() {
         "The top and bottom screens trade places.",
         "Runs the game several times faster while held (the speed is on the General page).",
         "Switches fast-forward on or off.",
+        "Goes back in time while held, a few seconds at most.",
+        "Keeps the game exactly as it is in the chosen slot; the game's own save is not touched.",
+        "Brings back the game kept in the chosen slot.",
+        nullptr,
+        nullptr,
     };
-    for (int i = 0; i < SHORTCUT_COUNT; ++i) {
+    // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
+    static constexpr int kShortcutOrder[SHORTCUT_COUNT] = {
+        SC_MENU,          SC_FAST_FORWARD,    SC_FAST_FORWARD_TOGGLE, SC_REWIND,      SC_SAVE_STATE, SC_LOAD_STATE,
+        SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT, SC_SCREENSHOT,         SC_FULLSCREEN, SC_SWAP_SCREENS,
+    };
+    for (int i : kShortcutOrder) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
-        draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad, ui::L(kShortcutHints[i]));
+        draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad,
+                         kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr);
     }
     note_box(ui::L("Click an input to change it, + to add one. Right click, Delete or the controller's X removes the chosen one."));
 }
@@ -2583,6 +2609,24 @@ void draw_general_page() {
         s.fast_forward_speed = kFfSpeeds[ff_idx];
         changed = true;
     }
+    if (toggle_row("gen_rewind", ui::L("Rewind"), s.rewind,
+                   ui::L("Hold the rewind key to go back a few seconds in time; uses a little processor and memory."))) {
+        savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
+        changed = true;
+    }
+    if (s.rewind) {
+        static constexpr int kRewindLengths[] = {10, 30, 60, 120};
+        int len_idx = 1;
+        for (int i = 0; i < int(std::size(kRewindLengths)); ++i)
+            if (std::abs(s.rewind_seconds - kRewindLengths[i]) < std::abs(s.rewind_seconds - kRewindLengths[len_idx]))
+                len_idx = i;
+        if (choice_row("gen_rewind_len", ui::L("Rewind length"), len_idx, {"10 s", "30 s", "60 s", "120 s"},
+                       ui::L("How many seconds you can go back."))) {
+            s.rewind_seconds = kRewindLengths[len_idx];
+            savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
+            changed = true;
+        }
+    }
 
     section_header(ui::L("INTERFACE"));
 
@@ -2629,6 +2673,232 @@ void draw_general_page() {
 
 // The Mods page. Mods are applied when the game starts (mods.h); this engine has no mod options
 // (the DS engine's settings.json), so the page says so, as the DS menu does without any.
+// --- Quick saves (the DS engine's Savestates page) -------------------------------------------
+
+// A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed.
+bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(U(460), vp->WorkSize.x * 0.9f), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(26), U(22)));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0, 0, 0, 0));
+    const bool open = ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+                                                              ImGuiWindowFlags_AlwaysAutoResize |
+                                                              ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    if (!open) return false;
+    bool confirmed = false;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float wrap = std::max(U(40), ImGui::GetContentRegionAvail().x);
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 22, title);
+    text_at(dl, g_st.fonts.heavy, 22, at, kInk, title);
+    const ImVec2 qs = text_size(g_st.fonts.text, 14, question, wrap);
+    text_at(dl, g_st.fonts.text, 14, ImVec2(at.x, at.y + ts.y + U(6)), kSkInk, question, wrap);
+    const float row_y = at.y + ts.y + U(6) + qs.y + U(22);
+    const char *cancel = ui::L("Cancel");
+    const float w_cancel = sk_width(cancel, nullptr, SkSize::Md), w_yes = sk_width(yes, nullptr, SkSize::Md);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(10) - w_cancel - U(6), row_y));
+    if (sk(cancel, nullptr, Tone::Glass, SkSize::Md, 0, false, "##ask_cancel")) ImGui::CloseCurrentPopup();
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(6), row_y));
+    if (sk(yes, nullptr, danger ? Tone::Red : Tone::On, SkSize::Md, 0, false, "##ask_yes")) {
+        confirmed = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    dl->ChannelsSetCurrent(0);
+    const ImVec2 wlo = ImGui::GetWindowPos(), whi(wlo.x + ImGui::GetWindowWidth(), wlo.y + ImGui::GetWindowHeight());
+    glow(dl, wlo, whi, 0, rgba(0, 0, 0, 0.5f), U(24), U(8));
+    panel_back(dl, wlo, whi);
+    dl->ChannelsMerge();
+    ImGui::EndPopup();
+    return confirmed;
+}
+
+ImTextureRef as_texture_ref(SDL_Texture *texture) { return ImTextureRef(ImTextureID(intptr_t(texture))); }
+
+// A picture that may be written again while the game runs: loaded again when its file changes.
+SDL_Texture *fresh_texture(const std::string &path) {
+    if (!g_st.renderer) return nullptr;
+    std::error_code ec;
+    const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+    const auto when = std::filesystem::last_write_time(file, ec);
+    if (ec) return nullptr;
+    auto &entry = g_st.pictures[path];
+    if (entry.second && entry.first == when) return entry.second;
+    if (entry.second) SDL_DestroyTexture(entry.second);
+    entry = {when, nullptr};
+    if (SDL_Surface *surface = SDL_LoadPNG(path.c_str())) {
+        entry.second = SDL_CreateTextureFromSurface(g_st.renderer, surface);
+        SDL_DestroySurface(surface);
+        if (entry.second) SDL_SetTextureScaleMode(entry.second, SDL_SCALEMODE_LINEAR);
+    }
+    return entry.second;
+}
+
+// The names of the keys bound to a shortcut, joined by " / " ("" when none).
+std::string bound_keys(int shortcut) {
+    std::string out;
+    for (int sc : settings().shortcut_keys[shortcut]) {
+        const std::string name = format_key_list({sc});
+        if (!name.empty()) out += (out.empty() ? "" : " / ") + name;
+    }
+    return out;
+}
+
+// For tests (NTR_UI_PAGE=states-load / states-delete): the confirmation of loading or erasing the
+// first slot with a state is open.
+int g_test_ask = 0; // 1 load, 2 erase
+
+// A card per slot (its picture, where and when, Save and Load, and a bin to erase it). Saving
+// over a slot, loading one (the game since then is lost) and erasing one ask first.
+void draw_states_page() {
+    if (g_st.slots_stale) {
+        g_st.slots.clear();
+        for (int i = 1; i <= savestate::SLOTS; i++) g_st.slots.push_back(savestate::describe(i));
+        g_st.slots_stale = false;
+    }
+    const std::vector<savestate::SlotInfo> &slots = g_st.slots;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int columns = width < U(520) ? 2 : 3;
+    const float gap = U(14), card_w = (width - gap * float(columns - 1)) / float(columns);
+    const float thumb_h = std::floor(card_w * 0.5f), card_h = thumb_h + U(52) + U(44);
+    static int asked = 0; // the slot whose replacement, loading or erasing is being confirmed
+    enum Ask { kNone, kReplace, kLoad, kDelete };
+    Ask ask_now = kNone;
+    if (g_test_ask) {
+        for (size_t i = 0; i < slots.size() && !ask_now; i++) {
+            if (!slots[i].text.empty()) {
+                asked = int(i) + 1;
+                ask_now = g_test_ask == 1 ? kLoad : kDelete;
+            }
+        }
+        g_test_ask = 0;
+    }
+    auto choose = [](Action a, int slot) {
+        g_st.pending_action = a;
+        g_st.chosen_slot = slot;
+    };
+    for (size_t i = 0; i < slots.size(); i++) {
+        const savestate::SlotInfo &st = slots[i];
+        const int number = int(i) + 1;
+        const bool chosen = number == g_st.state_slot;
+        const int col = int(i) % columns, row = int(i) / columns;
+        const ImVec2 lo(origin.x + float(col) * (card_w + gap), origin.y + float(row) * (card_h + gap));
+        const ImVec2 hi(lo.x + card_w, lo.y + card_h);
+        // slightly rounded corners (owner, 2026-12-11), the frame of the chosen card included
+        const float round = U(3.5f);
+        dl->AddRectFilled(lo, hi, rgba(6, 16, 44, 0.72f), round);
+        // the picture, cropped to the card ("cover")
+        const ImVec2 t_lo(lo.x, lo.y), t_hi(hi.x, lo.y + thumb_h);
+        SDL_Texture *picture = st.thumbnail.empty() ? nullptr : fresh_texture(st.thumbnail);
+        if (picture) {
+            float tw = 0, th = 0;
+            SDL_GetTextureSize(picture, &tw, &th);
+            const float shown = ((t_hi.x - t_lo.x) / (t_hi.y - t_lo.y)) / (tw / th); // fraction of the height
+            const float v0 = (1 - std::min(1.0f, shown)) / 2;
+            dl->AddImageRounded(as_texture_ref(picture), t_lo, t_hi, ImVec2(0, v0), ImVec2(1, 1 - v0), IM_COL32_WHITE,
+                                round, ImDrawFlags_RoundCornersTop);
+        } else {
+            const int first = dl->VtxBuffer.Size;
+            dl->AddRectFilled(t_lo, t_hi, rgba(27, 47, 94), round, ImDrawFlags_RoundCornersTop);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size, t_lo, ImVec2(t_hi.x, t_lo.y),
+                                                          rgba(27, 47, 94), rgba(13, 24, 56));
+            draw_icon(dl, "save", ImVec2((t_lo.x + t_hi.x) / 2, (t_lo.y + t_hi.y) / 2), U(28), rgba(90, 111, 154, 0.6f),
+                      rgba(20, 34, 72));
+        }
+        dl->AddRectFilledMultiColor(ImVec2(t_lo.x, t_hi.y - U(26)), t_hi, rgba(6, 16, 44, 0), rgba(6, 16, 44, 0),
+                                    rgba(6, 16, 44, 0.8f), rgba(6, 16, 44, 0.8f));
+        // its number, in a slanted tag (yellow for the slot the shortcuts use)
+        const std::string num = std::to_string(number);
+        const ImVec2 ns = text_size(g_st.fonts.heavy, 13, num.c_str());
+        const ImVec2 n_lo(lo.x + U(10), lo.y + U(8)), n_hi(n_lo.x + ns.x + U(16), n_lo.y + U(22));
+        fill_slanted(dl, n_lo, n_hi, kSkew, chosen ? kYellow : rgba(6, 16, 44, 0.85f),
+                     chosen ? kYellow : rgba(6, 16, 44, 0.85f), -1, U(3));
+        text_at(dl, g_st.fonts.heavy, 13, ImVec2(n_lo.x + U(8), (n_lo.y + n_hi.y - ns.y) / 2),
+                chosen ? rgba(10, 20, 50) : IM_COL32_WHITE, num.c_str());
+        // where, then when
+        char numbered[64];
+        std::snprintf(numbered, sizeof numbered, ui::L("Quick save %d"), number);
+        const std::string title = !st.place.empty() ? st.place : st.text.empty() ? std::string(ui::L("Empty")) : std::string(numbered);
+        const std::string sub = st.text.empty() ? ui::L("Nothing saved here yet") : st.text;
+        dl->PushClipRect(lo, ImVec2(hi.x - U(10), hi.y), true);
+        text_at(dl, g_st.fonts.label, 14, ImVec2(lo.x + U(12), lo.y + thumb_h + U(8)), st.text.empty() ? kMute : kInk,
+                title.c_str());
+        text_at(dl, g_st.fonts.text, 12, ImVec2(lo.x + U(12), lo.y + thumb_h + U(28)), kMute, sub.c_str());
+        dl->PopClipRect();
+        // the buttons, sharing the width by the length of their labels (between 40 and 60 %)
+        ImGui::PushID(number);
+        const float pair = card_w - U(24) - U(8), by = hi.y - U(12) - U(30);
+        const float ws = sk_width(ui::L("Save"), "save", SkSize::Sm), wl = sk_width(ui::L("Load"), "refresh", SkSize::Sm);
+        const float bw = pair * std::clamp(ws / (ws + wl), 0.4f, 0.6f), lw = pair - bw;
+        ImGui::SetCursorScreenPos(ImVec2(lo.x + U(14), by));
+        if (sk(ui::L("Save"), "save", chosen ? Tone::On : Tone::Glass, SkSize::Sm, bw, false, "##save")) {
+            if (st.text.empty()) {
+                choose(Action::SaveState, number);
+            } else {
+                asked = number;
+                ask_now = kReplace;
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(lo.x + U(14) + bw + U(8), by));
+        ImGui::BeginDisabled(!st.loadable);
+        if (sk(ui::L("Load"), "refresh", Tone::Glass, SkSize::Sm, lw, false, "##load")) {
+            asked = number;
+            ask_now = kLoad;
+        }
+        ImGui::EndDisabled();
+        // the bin, in the picture's top-right corner, on a slot that holds something
+        if (!st.text.empty()) {
+            const float side = U(26);
+            const ImVec2 b_lo(hi.x - U(8) - side, lo.y + U(8)), b_hi(hi.x - U(8), lo.y + U(8) + side);
+            ImGui::SetCursorScreenPos(b_lo);
+            if (ImGui::InvisibleButton("##delete", ImVec2(side, side), kNavButton)) {
+                asked = number;
+                ask_now = kDelete;
+            }
+            const bool hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            dl->AddRectFilled(b_lo, b_hi, hovered ? rgba(200, 50, 60, 0.9f) : rgba(6, 16, 44, 0.85f), U(3));
+            dl->AddRect(b_lo, b_hi, hovered ? rgba(255, 140, 150, 0.8f) : rgba(120, 190, 255, 0.3f), U(3), 0, U(1));
+            draw_icon(dl, "trash", ImVec2((b_lo.x + b_hi.x) / 2, (b_lo.y + b_hi.y) / 2), U(15), IM_COL32_WHITE,
+                      hovered ? rgba(200, 50, 60) : rgba(6, 16, 44));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ui::L("Erase this quick save"));
+        }
+        ImGui::PopID();
+        dl->AddRect(lo, hi, chosen ? rgba(255, 211, 77, 0.6f) : rgba(120, 190, 255, 0.22f), round, 0, U(1));
+    }
+    const int rows = (int(slots.size()) + columns - 1) / columns;
+    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + float(rows) * (card_h + gap) - gap));
+    ImGui::Dummy(ImVec2(width, 0));
+    std::string remark = ui::L("A quick save keeps the game exactly as it is. It does not replace the game's own save.");
+    const std::string save_keys = bound_keys(SC_SAVE_STATE), load_keys = bound_keys(SC_LOAD_STATE);
+    if (!save_keys.empty() && !load_keys.empty()) {
+        remark += std::string(" ") + ui::L("During the game: ") + save_keys + " " + ui::L("saves") + ", " + load_keys + " " +
+                  ui::L("loads (the yellow slot).");
+    }
+    note_box(remark.c_str());
+
+    if (ask_now == kReplace) ImGui::OpenPopup("##replace");
+    if (ask_now == kLoad) ImGui::OpenPopup("##load");
+    if (ask_now == kDelete) ImGui::OpenPopup("##delete");
+    char question[240];
+    std::snprintf(question, sizeof question, ui::L("Replace the quick save in slot %d?"), asked);
+    if (ask_dialog("##replace", ui::L("Replace"), question, ui::L("Replace"), false)) choose(Action::SaveState, asked);
+    std::snprintf(question, sizeof question,
+                  ui::L("Load the quick save in slot %d? Where you are now in the game is lost unless you saved it."), asked);
+    if (ask_dialog("##load", ui::L("Load"), question, ui::L("Load"), true)) choose(Action::LoadState, asked);
+    std::snprintf(question, sizeof question,
+                  ui::L("Erase the quick save in slot %d? This cannot be undone. The game's own save is not touched."), asked);
+    if (ask_dialog("##delete", ui::L("Erase"), question, ui::L("Erase"), true)) choose(Action::DeleteState, asked);
+}
+
 void draw_mods_page() {
     section_header(ui::L("MODS IN USE"), true);
     note_box(ui::L("No mod in use has options. Mods are added and turned on in the launcher."));
@@ -2642,11 +2912,12 @@ struct NavEntry {
     const char *icon;
 };
 constexpr NavEntry kNavEntries[kPageCount] = {
-    {kPageAchievements, "Achievements", "trophy"}, {kPageDisplay, "Display", "monitor"},
-    {kPageSound, "Sound", "speaker"},              {kPageControls, "Controls", "pad"},
-    {kPageGeneral, "General", "sliders"},          {kPageMods, "Mods", "mods"},
+    {kPageStates, "Quick saves", "save"},          {kPageAchievements, "Achievements", "trophy"},
+    {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
+    {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
+    {kPageMods, "Mods", "mods"},
 };
-constexpr int kSettingsStart = 1; // the first entry under SETTINGS
+constexpr int kSettingsStart = 2; // the first entry under SETTINGS
 
 // The page's title, its subtitle, and whether "Restore this page" applies to it.
 struct PageHead {
@@ -2657,6 +2928,7 @@ struct PageHead {
 
 PageHead page_head() {
     switch (g_st.page) {
+    case kPageStates: return {ui::L("Quick saves"), ui::L("Come back to this exact moment later"), false};
     case kPageAchievements: return {ui::L("Achievements"), "", false};
     case kPageDisplay: return {ui::L("Display"), ui::L("Everything applies right away"), true};
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
@@ -2716,7 +2988,10 @@ void restore_page() {
         break;
     case kPageGeneral:
         s.fast_forward_speed = d.fast_forward_speed;
+        s.rewind = d.rewind;
+        s.rewind_seconds = d.rewind_seconds;
         s.achievement_popups = d.achievement_popups;
+        savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
         s.save();
         break;
     default: break;
@@ -2907,6 +3182,7 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
+    g_st.renderer = renderer;
     g_st.initialized = true;
 }
 
@@ -2952,6 +3228,10 @@ void set_connected_gamepad_type(SDL_GamepadType type) {
     if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
 }
 
+void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
+int chosen_state_slot() { return g_st.chosen_slot; }
+void refresh_state_slots() { g_st.slots_stale = true; }
+
 bool is_open() { return g_st.open; }
 
 void set_open(bool open) {
@@ -2962,8 +3242,13 @@ void set_open(bool open) {
         g_st.just_opened = true;
         g_st.focus_page = false;
         g_st.reset_page_scroll = false;
+        g_st.slots_stale = true; // a save may have happened since
         if (const char *env_page = std::getenv("NTR_UI_PAGE"); env_page && *env_page) {
-            if (std::strcmp(env_page, "display") == 0) g_st.page = kPageDisplay;
+            if (std::strcmp(env_page, "states") == 0) g_st.page = kPageStates;
+            else if (std::strcmp(env_page, "states-load") == 0 || std::strcmp(env_page, "states-delete") == 0) {
+                g_st.page = kPageStates;
+                g_test_ask = env_page[7] == 'l' ? 1 : 2;
+            } else if (std::strcmp(env_page, "display") == 0) g_st.page = kPageDisplay;
             else if (std::strcmp(env_page, "sound") == 0) g_st.page = kPageSound;
             else if (std::strcmp(env_page, "controls") == 0) {
                 g_st.page = kPageControls;
@@ -3386,6 +3671,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
     switch (g_st.page) {
+    case kPageStates: draw_states_page(); break;
     case kPageAchievements: draw_achievements_page(); break;
     case kPageDisplay: draw_display_page(); break;
     case kPageSound: draw_sound_page(); break;

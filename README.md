@@ -66,7 +66,7 @@ To prepare your dump from your own cartridge:
 | Start / Select | `Enter` / `Shift` or `Backspace` | Start / Back |
 | Touch screen | Mouse on the bottom screen | — |
 
-Pause menu: `Esc`. Fast-forward: `Tab` (hold), `R2` (hold), or `F2` (toggle). Swap screens: `F4`. Fullscreen: `F11`. Screenshot: `F12`. Everything can be remapped from `Pause menu › Controls` (including the interactive 3DS diagram), the launcher, or `ie3*.ini`.
+Pause menu: `Esc`. Fast-forward: `Tab` (hold), `R2` (hold), or `F2` (toggle). Rewind: `R` or `L2` (hold). Quick save / quick load: `F5` / `F9` in the chosen slot (`F6` / `F7` pick it, six slots with their pictures in `Pause menu › Quick saves`). Swap screens: `F4`. Fullscreen: `F11`. Screenshot: `F12`. Everything can be remapped from `Pause menu › Controls` (including the interactive 3DS diagram), the launcher, or `ie3*.ini`.
 
 </details>
 

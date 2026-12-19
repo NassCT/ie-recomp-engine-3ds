@@ -77,6 +77,8 @@ std::mutex place_lock;
 std::string last_place;
 std::mutex thumbnail_lock;
 std::string pending_thumbnail;
+int pending_thumbnail_screen = 0;
+std::atomic<int> big_screen{-1}; // the window's large screen (0 top, 1 bottom), -1 with no window
 
 void set_current_place(const std::string &place) {
     std::lock_guard lk(place_lock);
@@ -1139,7 +1141,9 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
     for (int i = 0; i < CONTROL_COUNT; i++) {
         bool down = false;
         for (int code : s.pad_list[i]) {
-            if ((i == C_ZL || i == C_ZR) && matches_shortcut_pad(s, SC_FAST_FORWARD, code)) continue;
+            if ((i == C_ZL || i == C_ZR) &&
+                (matches_shortcut_pad(s, SC_FAST_FORWARD, code) || (s.rewind && matches_shortcut_pad(s, SC_REWIND, code))))
+                continue;
             if (pad_pressed(g, code)) {
                 down = true;
                 break;
@@ -1384,14 +1388,22 @@ void audio_restart() {
 
 void flush_audio() { wav_dump.flush(); }
 
-void save_top_screen(const std::string &path) {
+void save_screen_picture(const std::string &path) {
+    // the screen the game plays on: the window's large one; with no window, the bottom one (IE3's
+    // field and matches) unless only the top one shows a 3D scene
+    int screen = big_screen.load(std::memory_order_acquire);
+    if (screen < 0) {
+        const pica::SceneInfo si = pica::scene_info();
+        screen = si.top_3d_draws > 0 && si.bottom_3d_draws == 0 ? 0 : 1;
+    }
     std::lock_guard lk(frame_lock);
-    if (!gpu_frame[0]) {
-        write_png_async(frames[0], frame_width[0], frame_height[0], path);
+    if (!gpu_frame[screen]) {
+        write_png_async(frames[screen], frame_width[screen], frame_height[screen], path);
         return;
     }
     std::lock_guard tl(thumbnail_lock); // drawn by the GPU: the window reads it at its next frame
     pending_thumbnail = path;
+    pending_thumbnail_screen = screen;
 }
 
 bool rewind_held() {
@@ -1845,6 +1857,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool paused = false;
     FastForwardState ff_state;
     ff_state.set_speed(s.fast_forward_speed);
+    // Quick saves: the slot the shortcuts use (1 to savestate::SLOTS), and rewind's settings
+    int state_slot = 1;
+    savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
+    pause_menu::set_state_slot(state_slot);
     bool ff_active = false;
     uint64_t ff_present_counter = 0;
     uint64_t ff_last_present_ns = 0;
@@ -2528,6 +2544,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
     const bool clockwork_debug_keys = !ie_mode && !s.ie_ini_active && !(known && std::strcmp(known->game, "ie3") == 0);
+    // the slot the quick save shortcuts use, one up or down, with what it holds (as the DS engine)
+    auto step_state_slot = [&](int delta) {
+        state_slot = (state_slot - 1 + delta + savestate::SLOTS) % savestate::SLOTS + 1;
+        pause_menu::set_state_slot(state_slot);
+        std::string text = "Slot " + std::to_string(state_slot);
+        const std::string what = savestate::describe(state_slot).text;
+        if (what.empty()) text += ui::L(" (empty)");
+        else if (std::isdigit(uint8_t(what[0]))) text += ": " + what;
+        show_message(text);
+    };
     auto handle_unpaused_pad_shortcut = [&](int code) {
         if (matches_shortcut_pad(s, SC_SWAP_SCREENS, code))
             s.swap_screens = !s.swap_screens, relayout();
@@ -2538,6 +2564,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
         if (matches_shortcut_pad(s, SC_FAST_FORWARD_TOGGLE, code)) ff_state.toggle();
+        if (matches_shortcut_pad(s, SC_SAVE_STATE, code)) savestate::request_save(state_slot);
+        if (matches_shortcut_pad(s, SC_LOAD_STATE, code)) savestate::request_load(state_slot);
+        if (matches_shortcut_pad(s, SC_STATE_SLOT_PREV, code)) step_state_slot(-1);
+        if (matches_shortcut_pad(s, SC_STATE_SLOT_NEXT, code)) step_state_slot(1);
     };
 
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
@@ -2781,6 +2811,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (matches_shortcut_key(s, SC_SWAP_SCREENS, int(e.key.scancode)) ||
                     (clockwork_debug_keys && e.key.scancode == SDL_SCANCODE_TAB))
                     s.swap_screens = !s.swap_screens, relayout();
+                if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                    if (matches_shortcut_key(s, SC_SAVE_STATE, int(e.key.scancode))) savestate::request_save(state_slot);
+                    if (matches_shortcut_key(s, SC_LOAD_STATE, int(e.key.scancode))) savestate::request_load(state_slot);
+                    if (matches_shortcut_key(s, SC_STATE_SLOT_PREV, int(e.key.scancode))) step_state_slot(-1);
+                    if (matches_shortcut_key(s, SC_STATE_SLOT_NEXT, int(e.key.scancode))) step_state_slot(1);
+                }
                 if (matches_shortcut_key(s, SC_SCREENSHOT, int(e.key.scancode))) {
                     if (clockwork_debug_keys && (e.key.mod & SDL_KMOD_SHIFT)) { // a burst: animations
                         burst_dir = platform::data_dir() / "captures" / ("burst" + std::to_string(SDL_GetTicks()));
@@ -2792,7 +2828,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         capture_requested = true;
                     }
                 }
-                if (clockwork_debug_keys) {
+                if (clockwork_debug_keys && !matches_shortcut_key(s, SC_SAVE_STATE, int(e.key.scancode)) &&
+                    !matches_shortcut_key(s, SC_LOAD_STATE, int(e.key.scancode)) &&
+                    !matches_shortcut_key(s, SC_STATE_SLOT_PREV, int(e.key.scancode)) &&
+                    !matches_shortcut_key(s, SC_STATE_SLOT_NEXT, int(e.key.scancode))) {
                     if (e.key.scancode == SDL_SCANCODE_F9) s.single_screen = !s.single_screen, relayout();
                     if (e.key.scancode == SDL_SCANCODE_F10)
                         show_message(pica::toggle_texture_dump() ? "Saving textures to dump/textures (F10 to stop)"
@@ -2929,6 +2968,24 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         ff_state.set_paused(paused);
         ff_state.set_benchmark_running(bench.running());
         ff_state.set_held(is_ff_held());
+        // Rewind (hold R / L2): the game's VBlank steps back while it is held (savestate.cpp)
+        {
+            bool held = false;
+            if (s.rewind && !paused && focus.any()) {
+                const bool *ks = SDL_GetKeyboardState(nullptr);
+                if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                    for (int sc : s.shortcut_keys[SC_REWIND])
+                        held = held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
+                for (SDL_Gamepad *g : pads)
+                    for (int code : s.shortcut_pad[SC_REWIND]) held = held || pad_pressed(g, code);
+            }
+            rewind_key_held.store(held, std::memory_order_release);
+        }
+        if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
+        if (savestate::take_loaded()) {
+            std::lock_guard lk(audio_lock);
+            restart_audio_locked(); // what was queued belongs to the game before the load
+        }
         const bool want_ff = ff_state.active();
         if (want_ff != ff_active) {
             ff_active = want_ff;
@@ -3110,6 +3167,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
+        {
+            const float a0 = layout.shown[0] ? layout.rect[0].w * layout.rect[0].h : 0.0f;
+            const float a1 = layout.shown[1] ? layout.rect[1].w * layout.rect[1].h : 0.0f;
+            big_screen.store(a1 > a0 ? 1 : 0, std::memory_order_release);
+        }
         const float px_per_unit = output_pixels_per_unit(renderer);
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i]) continue;
@@ -3121,42 +3183,47 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
             SDL_SetTextureScaleMode(t, present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit));
             SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
-            if (i == 0) {
-                // a savestate's picture of the top screen, drawn by the GPU: read through a target
-                std::string thumb;
-                {
-                    std::lock_guard tl(thumbnail_lock);
-                    thumb.swap(pending_thumbnail);
-                }
-                if (!thumb.empty()) {
-                    const int tw = int(t->w), th = int(t->h);
-                    if (SDL_Texture *rt = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th)) {
-                        SDL_Texture *was = SDL_GetRenderTarget(renderer);
-                        SDL_SetRenderTarget(renderer, rt);
-                        SDL_SetTextureAlphaModFloat(t, 1.0f);
-                        SDL_RenderTexture(renderer, t, nullptr, nullptr);
-                        if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
-                            if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
-                                std::vector<uint8_t> px(size_t(rgba->w) * rgba->h * 4);
-                                for (int y = 0; y < rgba->h; y++)
-                                    std::memcpy(&px[size_t(y) * rgba->w * 4],
-                                                static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * rgba->pitch,
-                                                size_t(rgba->w) * 4);
-                                write_png_async(std::move(px), rgba->w, rgba->h, thumb);
-                                SDL_DestroySurface(rgba);
-                            }
-                            SDL_DestroySurface(got);
-                        }
-                        SDL_SetRenderTarget(renderer, was);
-                        SDL_DestroyTexture(rt);
-                        SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
-                    }
-                }
-            }
             if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
+            }
+        }
+        {
+            // a quick save's picture of a screen drawn by the GPU: read through a target
+            std::string thumb;
+            int ts = 0;
+            {
+                std::lock_guard tl(thumbnail_lock);
+                thumb.swap(pending_thumbnail);
+                ts = pending_thumbnail_screen;
+            }
+            SDL_Texture *t = shown_gpu[ts] ? shown_gpu[ts] : textures[ts];
+            if (!thumb.empty() && t) {
+                const int tw = int(t->w), th = int(t->h);
+                if (SDL_Texture *rt = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th)) {
+                    SDL_Texture *was = SDL_GetRenderTarget(renderer);
+                    float alpha = 1.0f;
+                    SDL_GetTextureAlphaModFloat(t, &alpha);
+                    SDL_SetRenderTarget(renderer, rt);
+                    SDL_SetTextureAlphaModFloat(t, 1.0f);
+                    SDL_RenderTexture(renderer, t, nullptr, nullptr);
+                    if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+                        if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
+                            std::vector<uint8_t> px(size_t(rgba->w) * rgba->h * 4);
+                            for (int y = 0; y < rgba->h; y++)
+                                std::memcpy(&px[size_t(y) * rgba->w * 4],
+                                            static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * rgba->pitch,
+                                            size_t(rgba->w) * 4);
+                            write_png_async(std::move(px), rgba->w, rgba->h, thumb);
+                            SDL_DestroySurface(rgba);
+                        }
+                        SDL_DestroySurface(got);
+                    }
+                    SDL_SetRenderTarget(renderer, was);
+                    SDL_SetTextureAlphaModFloat(t, alpha);
+                    SDL_DestroyTexture(rt);
+                }
             }
         }
         SDL_Surface *captured_sub_surf = nullptr;
@@ -3316,6 +3383,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const int pct = int(std::lround(bench.progress() * 100.0));
                 std::snprintf(bbuf, sizeof bbuf, "\xC3\x97%d  %d%%", bench.current_scale(), pct);
                 hud_badge = std::string(ui::L("Performance benchmark")) + " " + bbuf;
+            } else if (rewind_key_held.load(std::memory_order_acquire)) {
+                hud_badge = "<<"; // rewinding
             } else {
                 hud_badge = ff_state.hud_badge();
             }
@@ -3346,6 +3415,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
+            } else if (act == pause_menu::Action::SaveState || act == pause_menu::Action::LoadState) {
+                // as on the DS: the menu closes, and the game saves or loads at its next safe point
+                state_slot = pause_menu::chosen_state_slot();
+                pause_menu::set_state_slot(state_slot);
+                if (act == pause_menu::Action::SaveState) savestate::request_save(state_slot);
+                else savestate::request_load(state_slot);
+                set_game_paused(false);
+            } else if (act == pause_menu::Action::DeleteState) {
+                const int slot = pause_menu::chosen_state_slot();
+                if (!savestate::delete_slot(slot)) show_message(ui::L("Could not erase slot ") + std::to_string(slot));
+                pause_menu::refresh_state_slots();
             } else if (act == pause_menu::Action::Restart) {
                 main_loop_active.store(false, std::memory_order_release);
                 kernel::set_speed(1);

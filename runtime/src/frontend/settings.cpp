@@ -50,6 +50,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
     "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
+    "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next",
 };
 
 void Settings::sync_primary_bindings() {
@@ -89,12 +90,22 @@ void Settings::reset_controls() {
     shortcut_keys[SC_SWAP_SCREENS] = {SDL_SCANCODE_F4};
     shortcut_keys[SC_FAST_FORWARD] = {SDL_SCANCODE_TAB};
     shortcut_keys[SC_FAST_FORWARD_TOGGLE] = {SDL_SCANCODE_F2};
+    shortcut_keys[SC_REWIND] = {SDL_SCANCODE_R};
+    shortcut_keys[SC_SAVE_STATE] = {SDL_SCANCODE_F5};
+    shortcut_keys[SC_LOAD_STATE] = {SDL_SCANCODE_F9};
+    shortcut_keys[SC_STATE_SLOT_PREV] = {SDL_SCANCODE_F6};
+    shortcut_keys[SC_STATE_SLOT_NEXT] = {SDL_SCANCODE_F7};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
     shortcut_pad[SC_SWAP_SCREENS] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
     shortcut_pad[SC_FAST_FORWARD] = {PAD_RIGHT_TRIGGER};
     shortcut_pad[SC_FAST_FORWARD_TOGGLE] = {};
+    shortcut_pad[SC_REWIND] = {PAD_LEFT_TRIGGER};
+    shortcut_pad[SC_SAVE_STATE] = {};
+    shortcut_pad[SC_LOAD_STATE] = {};
+    shortcut_pad[SC_STATE_SLOT_PREV] = {};
+    shortcut_pad[SC_STATE_SLOT_NEXT] = {};
 }
 
 void Settings::reset_ie_controls() {
@@ -364,6 +375,9 @@ void Settings::load() {
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
+        else if (k == "rewind") rewind = b;
+        else if (k == "rewind_seconds")
+            rewind_seconds = std::clamp(std::atoi(v.c_str()), kRewindSecondsMin, kRewindSecondsMax);
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
         else
             for (int i = 0; i < CONTROL_COUNT; i++) {
@@ -438,6 +452,8 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     game_language = v.game_language;
     language = v.ctr_language;
     fast_forward_speed = v.fast_forward_speed;
+    rewind = v.rewind;
+    rewind_seconds = v.rewind_seconds;
     button_icons = v.button_icons;
     achievement_popups = v.achievement_popups;
     keys_by_position = v.keys_by_position;
@@ -510,6 +526,8 @@ void Settings::save() const {
         v.game_language = game_language;
         v.ctr_language = language;
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
+        v.rewind = rewind;
+        v.rewind_seconds = rewind_seconds;
         v.ui_language = ui_language;
         v.button_icons = button_icons;
         v.achievement_popups = achievement_popups;
@@ -602,6 +620,8 @@ void Settings::save() const {
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
+          << "rewind=" << rewind << "\n"
+          << "rewind_seconds=" << rewind_seconds << "\n"
           << "player_name=" << player_name << "\n";
         for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
         for (int i = 0; i < CONTROL_COUNT; i++) {

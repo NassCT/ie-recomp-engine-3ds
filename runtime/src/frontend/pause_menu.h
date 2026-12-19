@@ -8,7 +8,7 @@
 
 namespace frontend::pause_menu {
 
-enum class Action { None, Resume, Restart, Quit };
+enum class Action { None, Resume, Restart, Quit, SaveState, LoadState, DeleteState };
 
 struct BenchmarkUiScale {
     int scale = 1;
@@ -62,6 +62,12 @@ void dismiss_modal();
 void track_input_device(const SDL_Event &e);
 // Records the connected controller type so button_icons = auto picks Xbox/PlayStation/Nintendo labels.
 void set_connected_gamepad_type(SDL_GamepadType type);
+
+// Quick saves page: the slot the shortcuts use (yellow), the slot a SaveState / LoadState /
+// DeleteState action is for, and a fresh read of the slots (after a save or an erase)
+void set_state_slot(int slot);
+int chosen_state_slot();
+void refresh_state_slots();
 
 bool is_open();
 void set_open(bool open);

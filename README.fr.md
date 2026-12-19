@@ -66,7 +66,7 @@ Pour préparer ton dump depuis ta propre cartouche :
 | Start / Select | `Entrée` / `Maj` ou `Retour arrière` | Start / Back |
 | Écran tactile | Souris sur l'écran du bas | — |
 
-Menu pause : `Échap`. Accélération : `Tab` (maintenu), `R2` (maintenu) ou `F2` (bascule). Inverser les écrans : `F4`. Plein écran : `F11`. Capture d'écran : `F12`. Tout est reconfigurable dans `Menu pause › Commandes` (avec le schéma interactif 3DS), le launcher ou `ie3*.ini`.
+Menu pause : `Échap`. Accélération : `Tab` (maintenu), `R2` (maintenu) ou `F2` (bascule). Retour en arrière : `R` ou `L2` (maintenu). Sauvegarde rapide / chargement rapide : `F5` / `F9` dans l'emplacement choisi (`F6` / `F7` le changent ; six emplacements avec leur image dans `Menu pause › Sauvegardes rapides`). Inverser les écrans : `F4`. Plein écran : `F11`. Capture d'écran : `F12`. Tout est reconfigurable dans `Menu pause › Commandes` (avec le schéma interactif 3DS), le launcher ou `ie3*.ini`.
 
 </details>
 

@@ -32,6 +32,11 @@ enum Shortcut : int {
     SC_SWAP_SCREENS,
     SC_FAST_FORWARD,
     SC_FAST_FORWARD_TOGGLE,
+    SC_REWIND,          // hold: back in time
+    SC_SAVE_STATE,      // quick save in the chosen slot
+    SC_LOAD_STATE,      // quick load from it
+    SC_STATE_SLOT_PREV, // pick the slot (1 to 6)
+    SC_STATE_SLOT_NEXT,
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
@@ -94,6 +99,8 @@ struct Settings {
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     int fast_forward_speed = kFastForwardDefault; // 2..10
+    bool rewind = true;                   // holding the rewind shortcut goes back in time
+    int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
     bool keys_by_position = true;

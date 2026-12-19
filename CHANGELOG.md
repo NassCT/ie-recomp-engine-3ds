@@ -11,6 +11,12 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Texte et lignes fines lisibles quand un écran est affiché plus petit que son image** (audit visuel IE3) : le petit écran incrusté (400 × 240 dans environ 340 × 200 pixels) ou une image 3D ×4 plus grande que la zone de l'écran sautaient des colonnes de pixels avec le filtre « pixel » (« Raimon Gate » lu « Ralmcn Gate », lignes du terrain coupées). L'affichage passe en lissage linéaire seulement dans ce cas (`present_minifies`, `present_scale_mode`, fenêtre principale et deuxième fenêtre), et garde le filtre choisi quand l'écran est agrandi. Test `test_screen_layout` ; à vérifier en jeu sur une cartouche.
 
 ### Ajouté
+- **Sauvegardes rapides et retour en arrière**, comme sur le moteur DS (règle du porteur du 2026-12-18 : IE3 se fait comme IE1 et IE2) :
+  - six emplacements, avec leur image et le lieu où ils ont été faits, dans une nouvelle page **Sauvegardes rapides** du menu pause (en premier, comme sur DS) : Sauvegarder, Charger (avec confirmation) et la corbeille ;
+  - raccourcis : `F5` sauvegarde, `F9` charge, `F6` / `F7` changent d'emplacement ; retour en arrière en maintenant `R` ou `L2` ; tout se reconfigure dans Commandes et dans `ie3*.ini` (`[game] rewind`, `rewind_seconds`) ;
+  - page Général : « Retour en arrière » et « Durée du retour en arrière » (10, 30, 60 ou 120 s, 30 s par défaut) ;
+  - l'état est exact : les threads du jeu tournent maintenant sur des fibres (aussi pour les tâches de Level-5), et l'état est pris à un point sûr où aucun thread n'est dans un service. Il contient la mémoire, les piles des fibres, le noyau, chaque service, les modules CRO, le GPU et le DSP ;
+  - vérifié en jeu (hall de la Fédération, match) : après un chargement, le jeu repart exactement comme après la sauvegarde (mêmes images à l'octet près, `tools/ie3_play/state_check.py`), aussi après avoir relancé le jeu ; un état d'une autre version du moteur est refusé.
 - **Inazuma Eleven 3 (Europe)** : nouvel exécutable `ie3_eur` pour les cartouches anglais, français et allemand de *Bomb Blast*, *Lightning Bolt* et *Team Ogre Attacks!*. Il les reconnaît par leur title ID (`games.h`, `config/ie3_eur/dumps.json`). *Team Ogre Attacks!* va jusqu'à la première scène :
   - logo Level-5 ;
   - écran titre ;

@@ -57,6 +57,11 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"swap_screens", "F4", "rightstick"},
     {"fast_forward", "Tab", "righttrigger"},
     {"fast_forward_toggle", "F2", ""},
+    {"rewind", "R", "lefttrigger"},
+    {"save_state", "F5", ""},
+    {"load_state", "F9", ""},
+    {"state_slot_prev", "F6", ""},
+    {"state_slot_next", "F7", ""},
 };
 
 } // namespace
@@ -375,6 +380,10 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "language = auto\n"
       << "; Fast-forward speed multiplier (2..10).\n"
       << "fast_forward_speed = 4\n"
+      << "; Rewind: holding the \"rewind\" shortcut goes back in time. Keeps up to rewind_seconds seconds\n"
+      << "; (5 to 120) in memory; costs a little processor and memory.\n"
+      << "rewind = true\n"
+      << "rewind_seconds = 30\n"
       << "\n"
       << "[ui]\n"
       << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
@@ -508,6 +517,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
+    v.rewind = ini.get_bool("game", "rewind", true);
+    v.rewind_seconds = ini.get_int("game", "rewind_seconds", kRewindSecondsMin, kRewindSecondsMax, kRewindSecondsDefault);
 
     std::string icons = to_lower_ascii(ini.get("ui", "button_icons", "auto"));
     if (icons == "auto" || icons == "xbox" || icons == "playstation" || icons == "nintendo" || icons == "keyboard")
@@ -560,6 +571,9 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("game", "language", v.game_language);
     ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));
+    ini.set("game", "rewind", v.rewind ? "true" : "false");
+    ini.set("game", "rewind_seconds",
+            std::to_string(std::clamp(v.rewind_seconds, kRewindSecondsMin, kRewindSecondsMax)));
 
     ini.set("ui", "language", v.ui_language);
     ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");

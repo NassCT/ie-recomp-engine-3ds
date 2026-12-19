@@ -46,9 +46,9 @@ void present(int screen, const uint8_t *rgba, int width, int height);
 // the same, for a frame the GPU renderer produced (upright RGBA8 texture on the shared device)
 void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height, bool solid_black = false);
 
-// writes the top screen as shown now to a PNG (a savestate's picture): from the game thread at
-// once, or by the window at its next frame when the GPU drew it; any thread
-void save_top_screen(const std::string &path);
+// writes the screen the game plays on, as shown now, to a PNG (a quick save's picture): from the
+// game thread at once, or by the window at its next frame when the GPU drew it; any thread
+void save_screen_picture(const std::string &path);
 // the rewind shortcut is held (keyboard, controller, or a YW2_CONTROL "rewind")
 bool rewind_held();
 // where the player is ("Chapter 2 · Football Federation Lobby"), in the interface's language; "" when unknown

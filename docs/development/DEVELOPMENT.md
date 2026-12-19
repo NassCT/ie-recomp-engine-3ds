@@ -72,7 +72,10 @@ cartridges.
 - **Memory** (`memory.cpp`): the 4 GiB guest space is one host reservation, committed lazily; a guest address is
   an offset in it.
 - **Kernel** (`kernel/`):
-  - threads are host threads, with one running at a time in priority order;
+  - each guest thread has a host thread, with one running at a time in priority order; its recompiled code runs
+    on a fiber of one pool reserved at a fixed address (`kernel/fiber.cpp`, x86-64, Win64 through
+    `fiber_win64.asm` for MSVC, AArch64). An SVC switches back to the host thread's own stack (the "gate",
+    `host_main` in `kernel.cpp`), which handles it there: the fibers hold nothing but guest frames;
   - mutexes, events, semaphores, timers and address arbiters;
   - `ControlMemory`, including MAP and UNMAP, which copy because guest memory has no aliases;
   - `preempt_pending` is set when a thread that outranks the running one becomes ready; `RECOMP_PREEMPT` reads it.
@@ -84,8 +87,25 @@ cartridges.
   2. it binds `__aeabi_atexit` to the static module's `nnroAeabiAtexit_`;
   3. it hands the module's base to the recompiled code (`recomp_cro_base_<module>`);
   4. UnloadCRO undoes all of this.
-- **Tasks** (`hle/task.cpp`): each Level-5 task runs on a host fiber (`ucontext`, or Win32 fibers), with the
-  guest stack pointer and registers saved and restored as the game expects.
+- **Tasks** (`hle/task.cpp`): each Level-5 task runs on a fiber of the same pool, with the guest stack pointer
+  and registers saved and restored as the game expects; the tasks live with their guest thread.
+- **Quick saves and rewind** (`savestate.cpp`, the DS engine's behaviour): six slots in
+  `<data>/savestates/<stem>-slot<N>.state` (with a `.png` picture and a `.txt` place), LZ-compressed.
+  - A state is taken or loaded at the *safe point*: the running guest thread about to resume its guest code
+    (kernel lock held), every other thread new, done with its last SVC, or blocked in a wait whose result the
+    kernel writes when it ends (`complete_wait`). A thread inside a service, the GPU or the DSP mixer makes the
+    request wait for the next safe point (`kernel::can_save`).
+  - It holds guest memory, the fiber stacks, the tasks, every service (`Service::state`; per-session ones such as
+    open files by `dynamic_kind`), the CRO modules, the PICA registers and shader, the DSP voices and the kernel
+    (threads, objects by number, handles, memory map, named periodic timers, clock).
+  - Loading retires every guest thread (its host thread throws `kernel::Retired` at its next wake-up and ends)
+    and starts new host threads that resume the loaded fibers. Pointers into the executable, the game module,
+    guest memory and the stack region are moved when those sit elsewhere in this run. A state carries a build
+    fingerprint: another build refuses it.
+  - Rewind keeps a state every 4 VBlanks (`savestate::REWIND_EVERY`) for 10 to 120 s: the newest guest memory page
+    by page, and for the older states the changed pages as XOR runs (`savestate_codec.h`), within 256 MiB.
+  - `state save N`, `state load N` and `rewind <n>g` drive them in a `YW2_CONTROL` session;
+    `tools/ie3_play/state_check.py` checks that a loaded state goes on exactly as the saved one.
 - **PICA200** (`video/`):
   - `pica.cpp` reads the command lists;
   - `shader.cpp` runs the vertex shaders;

@@ -52,6 +52,11 @@ inline constexpr int kFastForwardMax = 10;
 inline constexpr int kFastForwardDefault = 4;
 int clamp_fast_forward_speed(int speed);
 
+// Rewind length in seconds (the DS engine's: 10, 30, 60 or 120; 5 to 120 read from the file)
+inline constexpr int kRewindSecondsMin = 5;
+inline constexpr int kRewindSecondsMax = 120;
+inline constexpr int kRewindSecondsDefault = 30;
+
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
@@ -105,6 +110,8 @@ struct IeConfigValues {
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
     int fast_forward_speed = kFastForwardDefault; // 2..10
+    bool rewind = true;
+    int rewind_seconds = kRewindSecondsDefault; // 5..120
 
     // [ui]
     std::string ui_language = "en";       // en, fr, it, ja, es, de

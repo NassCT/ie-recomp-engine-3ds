@@ -14,7 +14,7 @@ option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 requi
 # The fibers guest threads and Level-5's tasks run on (runtime/src/kernel/fiber.cpp); MSVC has no
 # inline assembly for x64, so its context switch is a MASM file.
 set(FIBER_SOURCES runtime/src/kernel/fiber.cpp)
-if(MSVC)
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     enable_language(ASM_MASM)
     list(APPEND FIBER_SOURCES runtime/src/kernel/fiber_win64.asm)
 endif()
@@ -409,6 +409,17 @@ else()
     target_compile_options(test_ui_lang PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_ui_lang COMMAND test_ui_lang)
+
+add_executable(test_savestate_codec
+    runtime/tests/test_savestate_codec.cpp
+)
+target_include_directories(test_savestate_codec PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_savestate_codec PRIVATE /W4)
+else()
+    target_compile_options(test_savestate_codec PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_savestate_codec COMMAND test_savestate_codec)
 
 add_executable(test_task_fiber
     runtime/tests/test_task_fiber.cpp
