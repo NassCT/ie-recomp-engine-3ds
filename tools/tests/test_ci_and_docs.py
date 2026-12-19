@@ -213,6 +213,9 @@ def _parse_workflow_stdlib(text: str) -> dict:
                             elif pk == "runs-on":
                                 job["runs-on"] = _unquote(pv)
                                 i += 1
+                            elif pk == "uses":
+                                job["uses"] = _unquote(pv)
+                                i += 1
                             elif pk == "timeout-minutes":
                                 job["timeout-minutes"] = int(pv)
                                 i += 1
@@ -404,7 +407,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         cls.raw_texts = {p.name: p.read_text(encoding="utf-8") for p in cls.workflow_paths}
 
     def test_expected_workflows_exist_and_parse(self):
-        self.assertEqual(set(self.workflows.keys()), {"build.yml", "tests.yml"})
+        self.assertEqual(set(self.workflows.keys()), {"build.yml", "release.yml", "tests.yml"})
         for name, wf in self.workflows.items():
             with self.subTest(workflow=name):
                 self.assertTrue(wf["name"], f"{name} must have a workflow name")
@@ -422,6 +425,12 @@ class WorkflowPolicyTest(unittest.TestCase):
                         {"contents": "read"},
                         f"{name}:{job_id} must declare minimal contents: read permission",
                     )
+                    if job.get("uses"):
+                        # A job that calls a reusable workflow has no steps nor timeout of its
+                        # own: the called workflow's jobs have them (checked as that workflow).
+                        self.assertTrue(job["uses"].startswith("./.github/workflows/"), f"{name}:{job_id} {job['uses']}")
+                        self.assertEqual(job["steps"], [])
+                        continue
                     timeout = job.get("timeout-minutes")
                     self.assertIsInstance(timeout, int, f"{name}:{job_id} missing timeout-minutes")
                     self.assertGreater(timeout, 0)
@@ -478,6 +487,33 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertIn("vars.MACOS_KIT == 'true'", macos_if)
         build_os = wf["jobs"]["build"]["matrix"].get("os", [])
         self.assertNotIn("macos-latest", build_os)
+
+    def test_release_yml_tags_only_own_series_and_checksums(self):
+        """The 3DS kit release: tag push or manual run only, its own tag series, the DS secret."""
+        wf = self.workflows["release.yml"]
+        raw = self.raw_texts["release.yml"]
+        self.assertEqual(set(wf["on"].keys()), {"push", "workflow_dispatch"})
+        if yaml is not None:
+            on = yaml.safe_load(raw)[True]  # PyYAML reads the bare key `on` as True
+            self.assertEqual(on["push"], {"tags": ["v*"]}, "release.yml must run on tags only, never on branch pushes")
+        self.assertNotIn("branches:", raw)
+        self.assertNotIn("pull_request", raw)
+        self.assertIn("SERIES: game3ds-v", raw)
+        self.assertNotIn('"game-v', raw)
+        self.assertIn("RELEASES: NassCT/ie-recomp", raw)
+        self.assertIn("secrets.IE_RECOMP_PUBLISH_TOKEN", raw)
+        self.assertEqual(raw.count("secrets."), 1, "one secret, in the publish step only")
+        self.assertIn("sha256sum ie-recomp-kit-3ds-* > sha256sums.txt", raw)
+        self.assertIn("--latest=false", raw)
+        self.assertNotIn("--prerelease", raw)
+        self.assertIn("tools/release_notes.py", raw)
+        self.assertIn("tools/check_package.py", raw)
+        # The kits come from build.yml (macOS there stays behind MACOS_KIT).
+        self.assertEqual(wf["jobs"]["build"].get("uses"), "./.github/workflows/build.yml")
+        self.assertIn("workflow_call", self.workflows["build.yml"]["on"])
+        # Only a pushed tag publishes; a manual run never does.
+        self.assertIn('[ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]', raw)
+        self.assertIn("needs.check.outputs.publish == 'true'", raw)
 
     def test_tests_yml_runs_required_suites_without_macos(self):
         wf = self.workflows["tests.yml"]

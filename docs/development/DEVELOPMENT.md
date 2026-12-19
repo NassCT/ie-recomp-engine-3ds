@@ -223,4 +223,25 @@ What the checks found on *Team Ogre Attacks!* (December 2026, headless, on a bus
 
 - `build.yml` builds the tools (with clippy), the runtime (`clockwork`), the standalone C++ tests, and the 3DS kit on Linux (building SDL3 from a SHA-256 verified official release tarball, cached) and Windows. macOS runs only when the repository variable `MACOS_KIT` is `true`.
 - `tests.yml` runs `cargo test --workspace`, standalone C++ unit tests (`CLOCKWORK_TESTS_ONLY=ON`), Python tests (including `test_ci_and_docs.py`, `test_i18n_glossary.py`, `test_log_hygiene.py`, and `test_shaders_msl.py`), and `check_package.py --git` on Linux and Windows.
-- Neither workflow reads game data. There is no release workflow yet.
+- `release.yml` publishes the 3DS kit (see [Release](#release)).
+- No workflow reads game data.
+
+## Release
+
+The 3DS kit is published in the releases of the public launcher repository, `NassCT/ie-recomp`, under its own tag
+series `game3ds-vX.Y.Z` (the DS kits use `game-vX.Y.Z`, the launcher `launcher-vX.Y.Z`). The launcher downloads it from
+there, checks it against `sha256sums.txt`, and installs it into `<local>/kit-3ds/`.
+
+1. Write the notes of the new version in `release-notes/<lang>.md`, in the six languages (`en`, `fr`, `it`, `ja`,
+   `es`, `de`), with the same entries; `python3 tools/release_notes.py --check` must answer `OK`.
+2. Set `VERSION` and move the CHANGELOG's « Non publié » section under the version.
+3. Optional dry run: start *Release* by hand (workflow_dispatch). It builds the kits and uploads them, with
+   `sha256sums.txt` and the notes, as the `ie-recomp-kits-3ds` artifact; nothing is published.
+4. Push the tag `vX.Y.Z` (equal to `VERSION`). `release.yml` runs `build.yml` (tools, runtime, tests, `tools/kit.py`,
+   `tools/check_package.py`; Linux and Windows, macOS only with the repository variable `MACOS_KIT`), names the kits
+   `ie-recomp-kit-3ds-<version>-<system>-<arch>.zip` (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), writes
+   `sha256sums.txt`, and creates the release `game3ds-vX.Y.Z` with `--latest=false` (the launcher stays "latest").
+   A version already public is left as it is.
+
+Publishing needs the repository secret `IE_RECOMP_PUBLISH_TOKEN` (the same name as in the DS engine: a token with
+"Contents: write" on `NassCT/ie-recomp` only). A release is published only with the owner's go-ahead.
