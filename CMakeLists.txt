@@ -66,6 +66,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
+    runtime/src/frontend/session.cpp
     runtime/src/frontend/settings.cpp
     runtime/src/frontend/ui/ui_lang.cpp
     runtime/src/hle/apt.cpp
@@ -410,6 +411,23 @@ else()
 endif()
 add_test(NAME test_perf_warning COMMAND test_perf_warning)
 
+add_executable(test_session
+    runtime/tests/test_session.cpp
+    runtime/src/frontend/session.cpp
+    runtime/src/log.cpp
+)
+target_include_directories(test_session PRIVATE runtime/src runtime/include)
+target_link_libraries(test_session PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_session PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_session PRIVATE /W4)
+else()
+    target_compile_options(test_session PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_session COMMAND test_session)
+
 add_executable(test_controls_diagram
     runtime/tests/test_controls_diagram.cpp
 )
@@ -656,6 +674,7 @@ add_test(NAME test_gsp_irq COMMAND test_gsp_irq)
 add_executable(test_mods
     runtime/tests/test_mods.cpp
     runtime/src/mods.cpp
+    runtime/src/frontend/session.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/dump.cpp
     runtime/src/level5.cpp

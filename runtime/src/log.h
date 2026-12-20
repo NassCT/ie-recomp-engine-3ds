@@ -1,10 +1,37 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <filesystem>
 
-// printf-style logging to stderr. Use LOG_TRACE for anything per-call that can be noisy.
-#define LOG(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
+// printf-style logging: one line to stderr (what the launcher keeps in logs/game/) and, once the
+// session has opened it, to the session log (logs/sessions/<session>.log, frontend/session.h), each
+// line there prefixed with the game frame and the time ("    123 14:03:22| ..."). Lines logged
+// before the file opens are kept in memory and written first. Use LOG_TRACE for anything per-call
+// that can be noisy.
+#define LOG(...) log_cfg::line(__VA_ARGS__)
 
 namespace log_cfg {
+int line(const char *fmt, ...)
+#if defined(__GNUC__)
+    __attribute__((format(printf, 1, 2)))
+#endif
+    ;
+// the game frame written at the start of the file's lines
+void set_frame(uint64_t frame);
+uint64_t frame();
+// starts copying lines to `path` (truncated); false if it cannot be written. max_bytes: a ceiling,
+// after which one note is written and the rest goes to stderr only (0: none)
+bool open_file(const std::filesystem::path &path, uint64_t max_bytes);
+// stops the copy for good (lines kept in memory are dropped)
+void close_file();
+// with no file to come (NTR_LOG_FILE empty): drop the lines kept in memory
+void discard_file();
+// tests: close the file and accept a new one
+void reset_file_for_test();
+// async-signal-safe: raw bytes to the file, if open (fault reports)
+void write_raw(const char *data, size_t len);
+
 // set from RECOMP_TRACE (comma-separated: svc, ipc, gpu, dsp)
 extern bool svc;
 extern bool ipc;

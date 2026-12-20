@@ -296,6 +296,7 @@ void host_main(std::shared_ptr<Thread> t) {
                     lk.unlock();
                     hle::fs::flush_all();
                     frontend::flush_audio();
+                    frontend::end_session("the game ended");
                     std::fflush(nullptr);
                     std::_Exit(0);
                 }
@@ -845,6 +846,7 @@ void run(const GameImage &game) {
     }
     hle::fs::flush_all();
     frontend::flush_audio();
+    frontend::end_session("the game ended");
     std::fflush(nullptr);
     std::_Exit(0);
 }

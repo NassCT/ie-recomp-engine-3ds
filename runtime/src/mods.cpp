@@ -2,6 +2,7 @@
 
 #include "dump.h"
 #include "frontend/ie_config.h"
+#include "frontend/session.h"
 #include "level5.h"
 #include "log.h"
 #include "platform.h"
@@ -101,6 +102,11 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
                                                                 platform::data_dir(), platform::ie_recomp_mode());
     Discovery disc = discover(platform::data_dir(), game, ini_path, effective_override);
     std::vector<fs::path> enabled = std::move(disc.enabled_mods);
+    {
+        std::string names; // the session's start line ("mods: none" until now)
+        for (const fs::path &m : enabled) names += (names.empty() ? "" : ", ") + m.filename().string();
+        session::info("mods", names.empty() ? "none" : names);
+    }
     current_game = game;
     textures = std::move(disc.texture_folders);
 

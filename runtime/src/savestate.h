@@ -18,6 +18,9 @@ void init(const std::string &stem);
 // Requests from the frontend (any thread), carried out at the next safe point of the game.
 void request_save(int slot);
 void request_load(int slot);
+// what the session log hears of (frontend/session.h): a slot saved or loaded, the rewind held or let go
+enum class Event { Saved, Loaded, RewindHeld, RewindReleased };
+void set_event_hook(void (*hook)(Event what, int slot));
 bool delete_slot(int slot);
 
 // What the pause menu's Savestates page shows for a slot.

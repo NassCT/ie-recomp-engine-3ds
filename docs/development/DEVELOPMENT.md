@@ -156,6 +156,43 @@ python3 tools/check_package.py --git                     # no game data tracked
 | `YW2_DUMP_AUDIO=file.wav` | writes everything the DSP plays to a WAV file (stereo, 16-bit, 32728 Hz) |
 | `XDG_DATA_HOME` | the data folder (`<dir>/yw2-recomp`: saves, `sysdata`) |
 
+### Session logs, history and input recordings
+
+As on the DS engine (its `runtime/src/diag.cpp`), each run of the game is a session named after its start time
+(`YYYY-MM-DD_HH-MM-SS`, local time), with its files under `logs/` in the data folder (the launcher's data folder,
+shared with the DS games); the 20 newest sessions are kept (`runtime/src/frontend/session.h`):
+
+| File | Contents |
+|---|---|
+| `logs/sessions/<session>.log` | every line the engine logged, prefixed with the game frame and the time (`    123 14:03:22\| ...`); lines logged before the game starts are written first |
+| `logs/history.txt` | never pruned: `[session] start` and `end` lines of the player's sessions (not of headless or scripted runs) |
+| `logs/replays/<session>.txt` | the player's input, one range per change, keyed on the HID update (60 a second): `<from>-<to>:A+UP+CIRCLE@x,y+TOUCH@x,y` |
+| `logs/replays/<session>.sav` | the save the session began with (`ina3*_save.dat`) |
+
+What the log holds besides the engine's own lines: `[session]` lines (start with version, game, mods and save;
+the game's saves, savestates, pause menu, rewind, `screen: <place>`; the end line with the duration, frames, reason,
+game saves, seconds with FPS drops, hangs and last place), `[perf]` (each second with frames over their time),
+`[audio]` (each second the sound ran out; the totals at the end) and `[watchdog]` (no frame for 5 s, with the guest
+threads as `[dump]` lines, then "frames are coming again"). Normal lines never use the words RecompLauncher's
+troubleshooting page takes for a failure (`tools/tests/test_log_hygiene.py`), and the log names no account or
+player.
+
+| Variable | Effect |
+|---|---|
+| `NTR_LOG_FILE=path` | the session log goes there instead (empty: no log file) |
+| `NTR_LOG_MAX_BYTES=n` | the log's size ceiling (16 MiB by default) |
+| `NTR_RECORD=1` | also records the input of a headless or scripted run |
+| `NTR_REPLAY=file` | plays a recording back in place of the player's input |
+
+To replay a session: copy `<session>.sav` as the save of a spare data folder
+(`saves/<stem>/save/ina3O_save.dat` for *Team Ogre Attacks!*), then run
+`NTR_REPLAY=logs/replays/<session>.txt clockwork --play --data-dir <spare folder> <dump>`. With `YW2_FIXED_CLOCK=1`
+for both the recorded run and the replay, the replay is exact: checked on 2026-12-20 with a headless run recorded
+from the title screen to the field (boot, then walking), its replay gave the same top and bottom screen hashes at the
+same frame. A player's session runs on the real clock, so its replay follows the same input on the same HID updates,
+but the game's timing can differ: it shows what was pressed, not always the same frames. A savestate load or a rewind
+ends the recording (what follows cannot be replayed from the start).
+
 ### Frame-hash checkpoints
 
 The game's threads run against the clock, so the frame at which a screen appears changes a little from one run to

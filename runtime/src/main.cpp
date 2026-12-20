@@ -71,6 +71,13 @@ void describe_host_address(const void *addr, char *buf, size_t size) {
         std::snprintf(buf, size, "%s+%#lx", name, (unsigned long)(uintptr_t(addr) - uintptr_t(d.dli_fbase)));
 }
 
+// a fault report line: to stderr and to the session log
+void fault_write(const char *buf, int n) {
+    if (n <= 0) return;
+    (void)!write(2, buf, size_t(n));
+    log_cfg::write_raw(buf, size_t(n));
+}
+
 // report faults inside guest memory with the guest address, where the host was (its module, or
 // the recompiled guest function) and which guest thread it ran
 void on_fault(int sig, siginfo_t *info, void *uc) {
@@ -85,7 +92,7 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
         n = std::snprintf(buf, sizeof buf, "fatal: guest memory fault at %08x (unmapped)\n", guest);
     else
         n = std::snprintf(buf, sizeof buf, "fatal: host fault (signal %d) at %p\n", sig, info->si_addr);
-    (void)!write(2, buf, size_t(n));
+    fault_write(buf, n);
     char where[200];
     void *pc = nullptr;
 #if defined(__linux__) && defined(__x86_64__)
@@ -98,10 +105,10 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
     if (pc) {
         describe_host_address(pc, where, sizeof where);
         n = std::snprintf(buf, sizeof buf, "  host pc: %s\n", where);
-        (void)!write(2, buf, size_t(n));
+        fault_write(buf, n);
     }
     n = kernel::describe_fault_thread(buf, sizeof buf);
-    if (n > 0) (void)!write(2, buf, std::min(size_t(n), sizeof buf - 1));
+    if (n > 0) fault_write(buf, int(std::min(size_t(n), sizeof buf - 1)));
     // not async-signal-safe, but the process is ending and this is what makes faults debuggable
     print_trace();
 #if defined(__linux__)
@@ -110,7 +117,8 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
     int count = backtrace(frames, 32);
     for (int i = 1; i < count; i++) {
         describe_host_address(frames[i], where, sizeof where);
-        std::fprintf(stderr, "  host frame %d: %s\n", i, where);
+        n = std::snprintf(buf, sizeof buf, "  host frame %d: %s\n", i, where);
+        fault_write(buf, n);
     }
 #endif
     if (fatal_hook) fatal_hook("The game stopped because of an internal error (see the log).");

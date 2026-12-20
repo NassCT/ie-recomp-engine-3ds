@@ -25,7 +25,9 @@
 #include "ui/ui_lang.h"
 #include "kernel/kernel.h"
 #include "log.h"
+#include "saves.h"
 #include "screen_layout.h"
+#include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
 #include "video/gpu/gpu.h"
@@ -43,6 +45,7 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -288,6 +291,89 @@ struct InputScript {
 } input_script;
 
 std::atomic<int> game_frames{0}; // top-screen frames the game drew (buffer swaps)
+uint64_t input_samples = 0;       // HID updates read (input_lock)
+
+// SIGINT / SIGTERM: the session ends cleanly ("terminated by signal")
+volatile std::sig_atomic_t termination_requested = 0;
+void on_termination(int) { termination_requested = 1; }
+
+// the guest threads, as "[dump]" lines (the watchdog's report)
+void log_guest_threads() {
+    std::FILE *tmp = std::tmpfile();
+    if (!tmp) return;
+    kernel::dump_threads(tmp);
+    std::rewind(tmp);
+    char line[512];
+    while (std::fgets(line, sizeof line, tmp)) {
+        size_t n = std::strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
+        LOG("[dump] %s", line);
+    }
+    std::fclose(tmp);
+}
+
+// the save the game reads: its save folder's ina3*_save.dat (empty for a new game)
+std::filesystem::path game_save_file(uint64_t program_id) {
+    std::error_code ec;
+    const std::filesystem::path dir = save_folder(program_id);
+    for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string name = e.path().filename().string();
+        if (e.is_regular_file(ec) && achievements::is_ie3_save_filename(name)) return e.path();
+    }
+    return {};
+}
+
+// starts the session's log and records (session.h), once the game is about to run here
+void start_session(uint64_t program_id, bool is_headless) {
+    const char *bench_env = std::getenv("YW2_BENCHMARK");
+    const bool scripted = is_scripted_input() || std::getenv("NTR_REPLAY") || is_benchmark_cli() ||
+                          (bench_env && *bench_env && std::strcmp(bench_env, "0") != 0);
+    const bool player = !is_headless && !scripted;
+    const char *record_env = std::getenv("NTR_RECORD");
+    session::Options o;
+    o.logs = session::logs_dir(platform::data_dir());
+    o.tracked = player;
+    o.record = player || (record_env && *record_env && std::strcmp(record_env, "0") != 0);
+    o.watchdog = !is_headless;
+    std::filesystem::path exe_dir;
+    if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
+    o.version = session::build_version(exe_dir);
+    if (o.tracked) {
+        const char *stem = ie_stem(program_id);
+        session::info("game", stem ? stem : "ie3");
+    }
+    session::begin(o);
+    session::set_dump(log_guest_threads);
+    const std::filesystem::path save = game_save_file(program_id);
+    if (o.tracked) {
+        std::error_code ec;
+        std::filesystem::path rel = save.empty() ? save : std::filesystem::relative(save, platform::data_dir(), ec);
+        const bool inside = !save.empty() && !ec && !rel.empty() && rel.begin()->string() != "..";
+        session::info("save", save.empty() ? std::string("new game")
+                                           : (inside ? rel.generic_string() : save.filename().string()));
+    }
+    session::replay_initial_save(save);
+    if (const char *replay = std::getenv("NTR_REPLAY"); replay && *replay) {
+        if (session::load_recording(replay)) LOG("[session] replaying %s", replay);
+        else LOG("[session] NTR_REPLAY: cannot read %s", replay);
+    }
+    savestate::set_event_hook([](savestate::Event what, int slot) {
+        switch (what) {
+        case savestate::Event::Saved: session::savestate(true, slot); break;
+        case savestate::Event::Loaded: session::savestate(false, slot); break;
+        case savestate::Event::RewindHeld:
+            session::event("rewind (the input recording ends here)");
+            session::replay_finish("the player rewound");
+            break;
+        case savestate::Event::RewindReleased: session::event("rewind released"); break;
+        }
+    });
+    if (!std::getenv("YW2_PROFILE")) {
+        std::signal(SIGINT, on_termination);
+        std::signal(SIGTERM, on_termination);
+    }
+    LOG("[session] log %s", session::id().c_str());
+}
 
 // YW2_CONTROL=<dir>: input driven step by step from outside, for unattended play. Lines appended to
 // <dir>/cmd run in order: "hold <buttons> <frames>" (buttons joined by +: a b x y l r start select
@@ -552,6 +638,7 @@ struct HeadlessBenchmark {
                     LOG("[bench] skipped report output for path '%s'", out_path.c_str());
                 }
             }
+            end_session("benchmark complete");
             achievements::manager().shutdown();
             hle::fs::flush_all();
             flush_audio();
@@ -706,6 +793,7 @@ bool audio_fast_forward = false;       // protected by audio_lock
 bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
+uint32_t audio_device_events = 0;      // the output device changed format (audio_lock)
 std::atomic<uint32_t> audio_starves{0}; // times the sound ran out, for the slowdown warning
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
@@ -1333,7 +1421,7 @@ void handle_pending_fatal() {
 
 } // namespace
 
-void game_frame() { game_frames++; }
+void game_frame() { session::frame(uint64_t(++game_frames)); }
 int game_frame_count() { return game_frames.load(); }
 
 bool is_headless() { return headless.load(std::memory_order_acquire); }
@@ -1348,6 +1436,20 @@ Input input() {
     input_script.apply(top_frames, in);
     control.apply(in);
     title_capture.press(top_frames, in);
+    // the HID module reads the input once per update (60 a second): that count keys the recording
+    const uint64_t sample = input_samples++;
+    if (session::playing()) {
+        const session::Pad p = session::played(sample);
+        in = {};
+        in.buttons = p.buttons, in.circle_x = p.circle_x, in.circle_y = p.circle_y;
+        in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y;
+    } else if (session::recording()) {
+        session::Pad p;
+        p.buttons = in.buttons & 0xCFFFu, p.circle_x = in.circle_x, p.circle_y = in.circle_y;
+        p.touching = in.touching;
+        if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
+        session::replay_record(sample, p);
+    }
     return in;
 }
 
@@ -1418,9 +1520,9 @@ void play_audio(const int16_t *samples, int frames) {
     }();
     const uint64_t now_ms = SDL_GetTicks();
     if (now_ms - audio_last_log_ms >= 5000) {
-        if (audio_log || audio_period_underruns > 0) {
+        if (audio_log) {
             const audio::AudioPacer::Stats &st = audio_pacer.stats();
-            LOG("audio: %u underruns (%.0f ms of silence), %u refills, %u dropped; queue min %.1f ms, target %.0f ms",
+            LOG("[pacing] audio: %u underruns (%.0f ms of silence), %u refills, %u dropped; queue min %.1f ms, target %.0f ms",
                 st.underruns, double(st.silence_samples) * 1e3 / double(AUDIO_RATE), st.refills, st.dropped,
                 audio_period_min_queued == (1 << 30) ? 0.0
                                                      : double(audio_period_min_queued) * 1e3 / double(AUDIO_RATE),
@@ -1443,6 +1545,21 @@ void audio_restart() {
 }
 
 void flush_audio() { wav_dump.flush(); }
+
+void end_session(const char *reason) {
+    static std::atomic<bool> ended{false};
+    if (ended.exchange(true)) return;
+    {
+        std::lock_guard lk(audio_lock);
+        if (audio_stream) {
+            const audio::AudioPacer::Stats &st = audio_pacer.stats();
+            LOG("[audio] %u underruns (%.0f ms of silence), %u frames dropped, %u device events; queue target %.0f ms",
+                st.underruns, double(st.silence_samples) * 1e3 / double(AUDIO_RATE), st.dropped,
+                audio_device_events, double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+        }
+    }
+    session::end(reason);
+}
 
 void save_screen_picture(const std::string &path) {
     // the screen the game plays on: the window's large one; with no window, the bottom one (IE3's
@@ -1521,6 +1638,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 story_active = achievements::manager().on_scene_3d_state(si.bottom_3d_draws > 0, si.serial);
             }
             const std::string place = discord::place_for_ie3_state(hl_mem, hl_mods, story_active);
+            session::place(discord::english_place_for_ie3_state(hl_mem, hl_mods, story_active));
             if (!place.empty() && place != hl_last_place) {
                 hl_last_place = place;
                 set_current_place(place);
@@ -1584,8 +1702,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         ach.set_rl_info(rl_game, rl_ver);
         ach.init_rl_session();
         cro::set_module_loaded_callback([](const std::string &name) { achievements::manager().on_cro_loaded(name); });
-        hle::fs::set_save_write_callback(
-            [](const std::filesystem::path &path, uint64_t bytes) { achievements::manager().on_save_written(path, bytes); });
+        hle::fs::set_save_write_callback([](const std::filesystem::path &path, uint64_t bytes) {
+            if (bytes && achievements::is_ie3_save_filename(path.filename().string())) session::game_saved();
+            achievements::manager().on_save_written(path, bytes);
+        });
         if (loaded) {
             LOG("achievements: loaded %d definitions (%d unlocked)", ach.total_count(), ach.unlocked_count());
         }
@@ -1608,6 +1728,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             program_id = *id;
             known = find_dump(program_id);
         }
+        start_session(program_id, true);
+        // no window to stop it: a signal ends the session here
+        std::thread([] {
+            while (!termination_requested) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            end_session("terminated by signal");
+            hle::fs::flush_all();
+            flush_audio();
+            std::fflush(nullptr);
+            std::_Exit(0);
+        }).detach();
         const std::filesystem::path ie_cfg_path =
             resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
         if (!ie_cfg_path.empty()) {
@@ -1626,6 +1756,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (const char *scale = std::getenv("YW2_SCALE")) pica::set_resolution_scale(std::atoi(scale));
         headless_bench.start_if_requested();
         start(cli_dump);
+        end_session("the game ended");
         shutdown_achievements_runtime();
         hle::fs::flush_all();
         flush_audio();
@@ -1642,6 +1773,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         load_headless_ie_config(cli_dump);
         headless_bench.start_if_requested();
         start(cli_dump);
+        end_session("the game ended");
         shutdown_achievements_runtime();
         hle::fs::flush_all();
         flush_audio();
@@ -1810,6 +1942,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         s.load_ie_config(ie_cfg_path, title, disp_aspect, disp_hz);
     }
     ui::set_language_code(s.ui_language);
+    start_session(program_id, false);
     init_achievements_runtime(program_id, known);
 
     if (!renderer) {
@@ -2230,7 +2363,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
 
-    auto clean_shutdown = [&](int exit_code) {
+    auto clean_shutdown = [&](int exit_code, const char *reason) {
+        end_session(reason);
         main_loop_active.store(false, std::memory_order_release);
         kernel::set_speed(1);
         close_second_window();
@@ -2430,6 +2564,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         const std::string en_place = discord::english_place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        session::place(en_place);
         if (!en_place.empty() && (force || en_place != last_rl_presence)) {
             last_rl_presence = en_place;
             achievements::manager().set_rl_presence(en_place);
@@ -2440,6 +2575,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!p) freeze_view = back_to_freeze = false;
         if (paused == p) return;
         paused = p;
+        session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
         pip_dragging = false;
         pip_edit_hold_until = 0;
         touch_router.reset();
@@ -2541,7 +2677,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::open_benchmark_results();
             set_game_paused(true);
         } else if (bench_cli_mode) {
-            clean_shutdown(0);
+            clean_shutdown(0, "benchmark complete");
         }
     };
 
@@ -2854,15 +2990,31 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t last_focus_top_serial = 0, last_focus_bot_serial = 0;
     int top_frames_without_bot = 0, bot_frames_without_top = 0;
 
+    // [perf]: frames that took longer than their time, reported each second (as on the DS)
+    int perf_late = 0;
+    double perf_worst_ms = 0.0;
+    int perf_worst_frame = 0;
+    uint64_t perf_last_serial = 0;
+    auto perf_frame = [&](uint64_t work_ns, uint64_t present_elapsed_ns, uint64_t budget_ns) {
+        const uint64_t took = std::max(work_ns, present_elapsed_ns);
+        if (took <= budget_ns + budget_ns / 4) return;
+        perf_late++;
+        if (double(took) / 1e6 > perf_worst_ms) {
+            perf_worst_ms = double(took) / 1e6;
+            perf_worst_frame = game_frames.load(std::memory_order_relaxed);
+        }
+    };
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
+        if (termination_requested) clean_shutdown(0, "terminated by signal");
+        if (paused) session::idle(); // no frame is expected while the game is paused
         const uint64_t frame_start_ns = SDL_GetTicksNS();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             pause_menu::track_input_device(e);
             if (e.type == SDL_EVENT_QUIT) {
-                clean_shutdown(0);
+                clean_shutdown(0, termination_requested ? "terminated by signal" : "closed the window");
             }
             if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (sub.window && e.window.windowID == sub.id) {
@@ -2870,7 +3022,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     continue;
                 }
                 if (e.window.windowID == main_win_id) {
-                    clean_shutdown(0);
+                    clean_shutdown(0, "closed the window");
                 }
                 continue;
             }
@@ -2925,8 +3077,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (e.type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED && !e.adevice.recording) {
                 std::lock_guard lk(audio_lock);
-                if (audio_stream && e.adevice.which == SDL_GetAudioStreamDevice(audio_stream))
+                if (audio_stream && e.adevice.which == SDL_GetAudioStreamDevice(audio_stream)) {
+                    audio_device_events++;
                     fit_audio_device_locked();
+                }
                 continue;
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
@@ -3520,7 +3674,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (surface) SDL_DestroySurface(surface);
                 if (++shots_taken >= count) {
                     if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
-                    clean_shutdown(0);
+                    clean_shutdown(0, "window shots taken");
                 }
             }
         }
@@ -3698,7 +3852,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 if (surface) SDL_DestroySurface(surface);
                 if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
-                clean_shutdown(0);
+                clean_shutdown(0, "menu shot taken");
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
             if (act == pause_menu::Action::Resume && back_to_freeze) {
@@ -3717,6 +3871,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!savestate::delete_slot(slot)) show_message(ui::L("Could not erase slot ") + std::to_string(slot));
                 pause_menu::refresh_state_slots();
             } else if (act == pause_menu::Action::Restart) {
+                end_session("restarted from the menu");
                 main_loop_active.store(false, std::memory_order_release);
                 kernel::set_speed(1);
                 close_second_window();
@@ -3737,7 +3892,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::fflush(nullptr);
                 std::_Exit(0);
             } else if (act == pause_menu::Action::Quit) {
-                clean_shutdown(0);
+                clean_shutdown(0, "quit from the menu");
             }
         }
         const uint64_t pre_present_ns = SDL_GetTicksNS() - render_start_ns;
@@ -3799,6 +3954,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                              present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
                 slow.frame(work_ns, scaled_ns);
                 if (std::max(work_ns, present_elapsed_ns) > budget_ns + budget_ns / 4) slow_late++;
+                perf_frame(work_ns, present_elapsed_ns, budget_ns);
             }
         }
         if (ff_active || rewind_held()) slow_skip = true;
@@ -3819,6 +3975,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 slow_prev_starves = starves_now;
                 const int late = slow_late;
                 slow_late = 0;
+                if (perf_late) {
+                    const double limit_ms = ((s.fps_cap == 30) ? kCap30Ns : kCap60Ns) * 1.25 / 1e6;
+                    LOG("[perf] %d frames took longer than %.1f ms in the last second (worst %.1f ms, frame %d)",
+                        perf_late, limit_ms, perf_worst_ms, perf_worst_frame);
+                    session::slow_second();
+                    perf_late = 0;
+                    perf_worst_ms = 0.0;
+                }
+                if (starves > 0 && !paused) {
+                    double target_ms = 0.0;
+                    {
+                        std::lock_guard alk(audio_lock);
+                        target_ms = double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE);
+                    }
+                    LOG("[audio] the sound ran out %d times in the last second (queue target %.0f ms)", starves,
+                        target_ms);
+                }
                 const int configured = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
                 if (slow_from) {
                     if (configured != slow_from) {
@@ -3874,6 +4047,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const int cur_top = top_frames.load(std::memory_order_relaxed);
             const uint64_t budget_ns = (s.fps_cap == 30) ? kCap30Ns : kCap60Ns;
             const int prev_scale = auto_res.scale();
+            if (ft.serial != perf_last_serial) {
+                perf_last_serial = ft.serial;
+                uint64_t work_ns = 0, scaled_ns = 0;
+                pica::effective_auto_work_ns(ft.work_ns, ft.scaled_ns, ft.cmd_ns, pre_present_ns, sdl_total_present_ns,
+                                             present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
+                perf_frame(work_ns, present_elapsed_ns, budget_ns);
+            }
             if (auto_res_feeder.observe(auto_res, last_present_ns, ft, cur_top, pica::resolution_scale(),
                                         pre_present_ns, sdl_total_present_ns, present_elapsed_ns, budget_ns,
                                         hw_vsync)) {

@@ -62,6 +62,9 @@ void audio_fade_out();
 void audio_restart();
 // updates header and flushes any active WAV dump file (call before std::_Exit); any thread
 void flush_audio();
+// ends the session (session.h): the audio summary and the [session] end line, once; reason as on the
+// DS ("closed the window", "quit from the menu", "the game ended", "terminated by signal"...)
+void end_session(const char *reason);
 
 // Shows the launcher (unless turned off, or `play` is set), then runs `start(dump path)` on its own
 // thread while this (main) thread runs the window; never returns. `cli_dump` (may be null)

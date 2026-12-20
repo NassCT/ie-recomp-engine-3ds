@@ -58,6 +58,14 @@ bool diagnostic = false;
 bool recent = false;
 void init() {}
 void remember(const char *, ...) {}
+int line(const char *fmt, ...) {
+    std::va_list ap;
+    va_start(ap, fmt);
+    const int n = std::vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', stderr);
+    return n;
+}
 void save_recent(const char *) {}
 } // namespace log_cfg
 
@@ -105,6 +113,7 @@ void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memo
 
 namespace frontend {
 void flush_audio() {}
+void end_session(const char *) {}
 } // namespace frontend
 
 struct Dump::Update {};

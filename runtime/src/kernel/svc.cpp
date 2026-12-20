@@ -328,6 +328,7 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
         LOG("process exited (svcExitProcess)");
         hle::fs::flush_all();
         frontend::flush_audio();
+        frontend::end_session("the game ended");
         std::fflush(nullptr);
         std::_Exit(0);
     case 0x08: {

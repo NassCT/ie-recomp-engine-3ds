@@ -66,6 +66,10 @@
 
 namespace savestate {
 namespace {
+std::atomic<void (*)(Event, int)> g_event_hook{nullptr};
+void notify(Event what, int slot) {
+    if (auto hook = g_event_hook.load(std::memory_order_acquire)) hook(what, slot);
+}
 
 using namespace codec;
 
@@ -353,6 +357,7 @@ void write_file(const stdfs::path &path, std::vector<uint8_t> payload, int slot)
         return;
     }
     LOG("state: slot %d saved (%zu KiB, %zu KiB in the file)", slot, payload.size() >> 10, packed.size() >> 10);
+    notify(Event::Saved, slot);
 }
 
 enum class SlotStatus { Ok, Empty, Damaged, OtherBuild };
@@ -455,6 +460,7 @@ bool load_slot(int slot) {
         return true; // the game was brought back as it was: its threads are new all the same
     }
     LOG("state: slot %d loaded", slot);
+    notify(Event::Loaded, slot);
     say(label + L(" loaded"));
     frontend::achievements::manager().notify_rl_casual("save_state");
     rewind_clear();
@@ -799,6 +805,8 @@ void request_save(int slot) {
     if (slot >= 1 && slot <= SLOTS) post(Request::Save, slot);
 }
 
+void set_event_hook(void (*hook)(Event what, int slot)) { g_event_hook.store(hook, std::memory_order_release); }
+
 void request_load(int slot) {
     if (slot >= 1 && slot <= SLOTS) post(Request::Load, slot);
 }
@@ -883,7 +891,10 @@ bool rewind_frame(bool held) {
         if (!g_rw.enabled) return true;
         g_rw.frame++;
         if (!held) {
-            if (g_rw.held) LOG("rewind: released");
+            if (g_rw.held) {
+                LOG("rewind: released");
+                notify(Event::RewindReleased, 0);
+            }
             g_rw.held = false;
             g_rw.at_end = false;
             if (g_rw.frame % uint64_t(g_rw.every) == 0) post(Request::RewindCapture);
@@ -891,6 +902,7 @@ bool rewind_frame(bool held) {
         }
         if (!g_rw.held) {
             g_rw.held = true;
+            notify(Event::RewindHeld, 0);
             LOG("rewind: held (%zu states back, %zu KiB of deltas, the newest %zu KiB, %.2f ms a capture)",
                 g_rw.older.size() + (g_rw.newest.empty() ? 0 : 1), g_rw.older_bytes >> 10,
                 (g_rw.newest.size() + g_rw.store.data.size()) >> 10,
