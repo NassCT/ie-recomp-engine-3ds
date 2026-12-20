@@ -41,6 +41,7 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
 | `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
+| `watch_score.py [seconds]` | Prints each change of the live score pair and of the match scene, read every 3 ms, beside `match.py` (only reads) |
 | `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, read from the field camera's matrix (default camera only), fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
 
 ## Formation screen
@@ -57,7 +58,14 @@ The live score of an 11v11 match is at `0x08B40AE8` (Raimon) and `0x08B40AE9` (o
 `0x08B3D6DD`/`0x08B3D6DE` (`lt` in the logs) belongs to the match's logic object and lags: it misses goals.
 `ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle uses the same live
 pair: in a random battle (chapter 3, Raimon Gate) Raimon's goal made it 1-0 there (2026-12-20), but two other random
-battles won by the bot ("Score the first goal!") left it at 0-0: where those keep their score is not found yet. `find_score.py --watch`, started beside
+battles won by the bot ("Score the first goal!") left it at 0-0. On 2026-12-20 the same first-goal battle (chapter 3,
+Raimon Gate, The Onion Bags, played from one quick save) was won three times; the pair stayed 0-0 each time, read every
+3 ms from kick-off to the results screen in one of them (`watch_score.py`), at each scene change and on the results
+screen in the other two. Between kick-off and the results
+screen, no byte of `ina_main3ogre`'s data counts the goal except `0x08B3D6DF` (0 to 1: the result, it seems) and the
+battle records at `0x08B40ADD`, `0x08B40AED` (0 to 1) and `0x08B40AE0` (+1): a first-goal battle ends on the goal
+without counting it, so 0-0 is what it shows until it ends. Which battles write the pair (the Tough Tacklers one did)
+is not known yet. `find_score.py --watch`, started beside
 `match.py`, lists the bytes of the heap that count up during a battle, to look for such counters. On the 4v4 screen before kick-off, `match.py` touches Start: in the middle for a random battle (Run away, Start,
 Menu), at 90,220 for a story battle (Start and Menu only), found from a screenshot (`ie3lib.mini_start_touch()`).
 
