@@ -37,6 +37,8 @@ LICENSE_FILES = (
     ("runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt", "OFL-BarlowSemiCondensed.txt"),
     ("runtime/src/frontend/ui/fonts/OFL-Kanit.txt", "OFL-Kanit.txt"),
     ("runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt", "OFL-NotoSansJP.txt"),
+    ("runtime/src/video/post/shaders/LICENSE-fidelityfx-fsr.txt", "LICENSE-fidelityfx-fsr.txt"),
+    ("runtime/src/video/post/shaders/LICENSE-smaa.txt", "LICENSE-smaa.txt"),
 )
 
 _LIB_EXT_RE = re.compile(r"(\.so(\.[0-9]+)*|\.dylib|\.dll)$", re.IGNORECASE)

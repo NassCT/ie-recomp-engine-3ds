@@ -98,6 +98,10 @@ struct IeConfigValues {
     bool gpu_renderer = true;
     int hud_size = 80;                         // 50..120
     int camera_zoom = 90;                      // 60..120
+    std::string post_aa = "off";               // off, fxaa, smaa (GPU renderer)
+    std::string upscaler = "off";              // off, fsr1 (GPU renderer)
+    bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
+    int window_scale = 2;                      // 1..4: window size in stacked and side-by-side
 
     // [audio]
     int volume = 35;                      // 0..100

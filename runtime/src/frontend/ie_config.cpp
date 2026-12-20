@@ -370,6 +370,14 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "\n"
       << "[audio]\n"
       << "volume = 35\n"
+      << "; Anti-aliasing of the finished picture: off, fxaa or smaa (GPU renderer only).\n"
+      << "post_aa = off\n"
+      << "; Upscaling by the graphics card up to the window size: off or fsr1 (AMD FSR 1, GPU renderer only).\n"
+      << "upscaler = off\n"
+      << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
+      << "integer_scale = false\n"
+      << "; Window size in multiples of the 3DS screens (1..4), with layout = stacked or side-by-side.\n"
+      << "window_scale = 2\n"
       << "mute = false\n"
       << "mute_unfocused = false\n"
       << "mono = false\n"
@@ -511,6 +519,12 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
     if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es" || ul == "de") v.ui_language = ul;
     else v.ui_language = "en";
+    const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
+    v.post_aa = (aa == "fxaa" || aa == "smaa") ? aa : "off";
+    const std::string up = to_lower_ascii(trim_ascii(ini.get("video", "upscaler", "off")));
+    v.upscaler = up == "fsr1" ? up : "off";
+    v.integer_scale = ini.get_bool("video", "integer_scale", false);
+    v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
@@ -581,6 +595,10 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
     for (const DefaultBinding &b : kDefaultBindings) {
+    ini.set("video", "post_aa", v.post_aa);
+    ini.set("video", "upscaler", v.upscaler);
+    ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
+    ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
         if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())
             ini.set("keyboard", b.name, join_binding_list(it->second));
         if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())

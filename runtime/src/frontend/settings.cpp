@@ -441,6 +441,10 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     gpu_renderer = v.gpu_renderer;
     hud_size = v.hud_size;
     camera_zoom = v.camera_zoom;
+    post_aa = v.post_aa;
+    upscaler = v.upscaler;
+    integer_scale = v.integer_scale;
+    window_scale = v.window_scale;
 
     volume = v.volume;
     mute = v.mute;
@@ -516,6 +520,10 @@ void Settings::save() const {
         v.gpu_renderer = gpu_renderer;
         v.hud_size = hud_size;
         v.camera_zoom = camera_zoom;
+        v.post_aa = post_aa;
+        v.upscaler = upscaler;
+        v.integer_scale = integer_scale;
+        v.window_scale = window_scale;
 
         v.volume = volume;
         v.mute = mute;

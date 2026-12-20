@@ -27,6 +27,7 @@
 #include "screen_layout.h"
 #include "settings.h"
 #include "video/gpu/gpu.h"
+#include "video/post/post.h"
 #include "video/pica.h"
 #include "video/res_auto.h"
 #include "video/target_classify.h"
@@ -1602,15 +1603,33 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     Layout layout;
     layout.update();
+    // Stacked and side by side keep the 3DS screens' shape: the window is sized in whole multiples
+    // of them ([video] window_scale) and, with [video] integer_scale, the picture is enlarged by
+    // whole multiples only (also in the second window), as on the DS games.
+    auto scaled_layout = [&] {
+        return !s.second_window && (s.screen_layout == "stacked" || s.screen_layout == "side-by-side");
+    };
+    int applied_window_scale = 0; // the window_scale the window was last sized to (0: none)
+    auto main_presentation = [&] {
+        return s.integer_scale && scaled_layout() ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                                                  : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    };
+    auto sub_presentation = [&] {
+        return s.integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    };
     // start at about 85% of the desktop (the image scales with the window)
     float scale = 2.0f;
     SDL_Rect usable;
-    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
-        scale = std::clamp(std::min(float(usable.w) / layout.w, float(usable.h) / layout.h) * 0.85f, 1.0f, 6.0f);
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) {
+        const float fit = std::min(float(usable.w) / layout.w, float(usable.h) / layout.h);
+        scale = std::clamp(fit * 0.85f, 1.0f, 6.0f);
+        if (scaled_layout()) scale = std::clamp(float(std::clamp(s.window_scale, 1, 4)), 1.0f, std::max(1.0f, fit));
+    }
     SDL_Window *window = SDL_CreateWindow("Inazuma Eleven 3",
                                           int(layout.w * scale), int(layout.h * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
+    if (scaled_layout()) applied_window_scale = std::clamp(s.window_scale, 1, 4);
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
     SDL_Renderer *renderer = nullptr;
@@ -1757,6 +1776,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
+    // anti-aliasing and FSR 1 on the finished screens ([video] post_aa, upscaler)
+    post::Passes post_passes;
+    post_passes.set_renderer(renderer);
+    post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
     bool ai = s.ai_upscale;
     if (const char *e = std::getenv("YW2_AI_UPSCALE")) ai = std::atoi(e) != 0; // test override
     upscale::configure(ai && pica::gpu::active(), s.ai_upscale_factor);
@@ -1777,7 +1800,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     update_audio_focus_gain();
     layout.game = game_id;
     layout.update();
-    SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     const char *rname = SDL_GetRendererName(renderer);
     LOG("window: %s renderer, %.2fx scale, fps_cap=%d", rname ? rname : "default", double(scale), s.fps_cap);
     // Localized HUD toast shown briefly over the bottom edge (screenshots, etc.)
@@ -1974,7 +1997,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderVSync(sub.renderer, 0);
         sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
-                                         SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                                         sub_presentation());
         sub.id = SDL_GetWindowID(sub.window);
         focus.set_secondary_open(true);
         if (paused) SDL_RaiseWindow(window);
@@ -1994,20 +2017,27 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             close_second_window();
         }
         layout.update();
-        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        if ((old_w != layout.w || old_h != layout.h) && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) {
+        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+        const bool windowed = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+        const int want_scale = scaled_layout() ? std::clamp(s.window_scale, 1, 4) : 0;
+        if (want_scale && windowed && (want_scale != applied_window_scale || old_w != layout.w || old_h != layout.h)) {
+            // the window in whole multiples of the screens, within the display's usable area
+            float k = float(want_scale);
+            SDL_Rect area;
+            if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area))
+                k = std::clamp(k, 1.0f, std::max(1.0f, std::min(float(area.w) / layout.w, float(area.h) / layout.h)));
+            SDL_SetWindowSize(window, int(layout.w * k), int(layout.h * k));
+        } else if ((old_w != layout.w || old_h != layout.h) && windowed) {
             int ww, wh;
             SDL_GetWindowSize(window, &ww, &wh);
             SDL_SetWindowSize(window, ww, std::max(SCREEN_HEIGHT, int(float(ww) * layout.h / layout.w)));
         }
+        if (windowed || !want_scale) applied_window_scale = want_scale;
         if (sub.window && sub.renderer) {
             const int sec = second_win::secondary_screen(s.swap_screens);
-            const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
-            if (want_w != sub.logical_w) {
-                sub.logical_w = want_w;
-                SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
-                                                 SDL_LOGICAL_PRESENTATION_LETTERBOX);
-            }
+            sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
+            SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
+                                             sub_presentation());
             update_window_titles();
         }
     };
@@ -2044,7 +2074,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (want_w != sub.logical_w) {
             sub.logical_w = want_w;
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
-                                             SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                                             sub_presentation());
         }
         SDL_Texture *draw_tex = nullptr;
         if (shown_gpu_raw[sec] && sub.gpu_shared && second_win::valid_frame_dims(shown_gpu_w[sec], shown_gpu_h[sec])) {
@@ -2382,6 +2412,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
+        post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
@@ -2931,9 +2962,26 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             int mw = 0, mh = 0, sw = 0, sh = 0;
             SDL_GetWindowSize(window, &mw, &mh);
             if (sub.window) SDL_GetWindowSize(sub.window, &sw, &sh);
+            float fmw = float(mw), fmh = float(mh), fsw = float(sw), fsh = float(sh);
+            // Integer scaling leaves wider bands than the letterboxing the touch mapping assumes:
+            // map the point inside the picture's own rectangle instead.
+            auto integer_frame = [&](SDL_Window *w, SDL_Renderer *r, float &ww, float &wh) {
+                SDL_FRect pr{};
+                int ow = 0, oh = 0, iw = 0, ih = 0;
+                SDL_GetWindowSize(w, &iw, &ih);
+                if (!SDL_GetRenderLogicalPresentationRect(r, &pr) || !(pr.w > 0.0f) || !(pr.h > 0.0f) ||
+                    !SDL_GetCurrentRenderOutputSize(r, &ow, &oh) || iw <= 0 || ow <= 0)
+                    return;
+                const float d = float(ow) / float(iw); // output pixels per window point
+                if (SDL_GetWindowID(w) == ptr_wid) px -= pr.x / d, py -= pr.y / d;
+                ww = pr.w / d, wh = pr.h / d;
+            };
+            if (main_presentation() == SDL_LOGICAL_PRESENTATION_INTEGER_SCALE) integer_frame(window, renderer, fmw, fmh);
+            if (sub.window && sub.renderer && sub_presentation() == SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)
+                integer_frame(sub.window, sub.renderer, fsw, fsh);
             float tx = 0.0f, ty = 0.0f;
-            if (touch_router.map_window_point(ptr_wid, main_win_id, sub.id, layout.as_result(), float(mw), float(mh),
-                                              float(sw), float(sh), px, py, s.swap_screens, ldown, tx, ty)) {
+            if (touch_router.map_window_point(ptr_wid, main_win_id, sub.id, layout.as_result(), fmw, fmh, fsw, fsh, px,
+                                              py, s.swap_screens, ldown, tx, ty)) {
                 in.touching = true;
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
@@ -3180,10 +3228,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
-            SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
-            SDL_SetTextureScaleMode(t, present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit));
-            SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
-            if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit);
+            if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i)) {
+                SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
+                SDL_SetTextureScaleMode(t, mode);
+                SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
+            }
+            if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
@@ -3391,8 +3442,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
-                SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h),
-                                                 SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
             }
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
@@ -3412,7 +3462,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
                 clean_shutdown(0);
             }
-            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);
+            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
             if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
             } else if (act == pause_menu::Action::SaveState || act == pause_menu::Action::LoadState) {

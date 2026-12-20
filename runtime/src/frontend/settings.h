@@ -95,6 +95,10 @@ struct Settings {
     std::string screen_layout = "hybrid"; // hybrid, stacked, side-by-side, single
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
     std::string video_api = "auto";       // auto, vulkan, metal, d3d12, d3d11, opengl
+    std::string post_aa = "off";          // off, fxaa, smaa (GPU renderer)
+    std::string upscaler = "off";         // off, fsr1 (GPU renderer)
+    bool integer_scale = false;           // whole multiples only (stacked, side-by-side, second window)
+    int window_scale = 2;                 // 1..4: the window's size in stacked and side-by-side
     bool mute = false;
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string game_language = "auto";   // auto, en, fr, de, it, es

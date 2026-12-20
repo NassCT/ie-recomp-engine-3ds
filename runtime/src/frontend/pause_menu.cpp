@@ -1091,6 +1091,21 @@ void draw_display_page() {
 
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
+    // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
+    // multiples of them, and the picture enlarged by whole multiples only (as on the DS games).
+    const bool scaled_layout = !s.second_window && (s.screen_layout == "stacked" || s.screen_layout == "side-by-side");
+    if (scaled_layout) {
+        int win_idx = std::clamp(s.window_scale, 1, 4) - 1;
+        if (choice_row("disp_winsize", ui::L("Window size"), win_idx, {times(1), times(2), times(3), times(4)},
+                       ui::L("The window's size in multiples of the 3DS screens: ×2 is twice their size."))) {
+            s.window_scale = win_idx + 1;
+            changed = true;
+        }
+    }
+    if (scaled_layout || s.second_window) {
+        changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
+                              ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
+    }
     if (!s.second_window && s.screen_layout == "single") {
         changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
                               ui::L("Shows the second screen as a movable inset in Single screen layout."));
@@ -1188,8 +1203,13 @@ void draw_display_page() {
                   : (s.filter_mode == "sharp") ? 2
                   : (s.filter_mode == "lcd") ? 3
                                              : 0;
+    // FSR 1 enlarges the screens itself: the filter is not used while it is on.
+    const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
+    const bool fsr = on_gpu && s.upscaler == "fsr1";
     if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Smooth"), ui::L("Sharp"), "LCD"},
-                   ui::L("How the picture is enlarged: Pixel keeps sharp squares, Smooth blurs slightly, Sharp stays crisp at any size, LCD adds a subtle pixel grid."))) {
+                   fsr ? ui::L("Not used while Upscaling (FSR 1) is on.")
+                       : ui::L("How the picture is enlarged: Pixel keeps sharp squares, Smooth blurs slightly, Sharp stays crisp at any size, LCD adds a subtle pixel grid."),
+                   fsr)) {
         static const char *const kFilters[] = {"nearest", "linear", "sharp", "lcd"};
         s.filter_mode = kFilters[flt_idx];
         changed = true;
@@ -1239,6 +1259,22 @@ void draw_display_page() {
     if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
         s.video_api = apis[size_t(api_idx)].value;
         s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
+        changed = true;
+    }
+    // Shader passes on the finished picture, as on the DS games: they run on the GPU renderer.
+    const char *needs = ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.");
+    int aa_idx = s.post_aa == "fxaa" ? 1 : s.post_aa == "smaa" ? 2 : 0;
+    if (choice_row("disp_aa", ui::L("Edge smoothing (anti-aliasing)"), aa_idx, {ui::L("Off"), "FXAA", "SMAA"},
+                   on_gpu ? ui::L("Removes jagged edges. SMAA is sharper, FXAA is lighter on the GPU.") : needs, !on_gpu)) {
+        static const char *const kAa[] = {"off", "fxaa", "smaa"};
+        s.post_aa = kAa[aa_idx];
+        changed = true;
+    }
+    int up_idx = s.upscaler == "fsr1" ? 1 : 0;
+    if (choice_row("disp_fsr", ui::L("Upscaling (FSR 1)"), up_idx, {ui::L("Off"), "FSR 1"},
+                   on_gpu ? ui::L("AMD FSR 1: upscales a lower resolution to your window; faster, slightly softer.") : needs,
+                   !on_gpu)) {
+        s.upscaler = up_idx == 1 ? "fsr1" : "off";
         changed = true;
     }
 
@@ -2458,7 +2494,7 @@ void draw_controls_page() {
         nullptr,
     };
     // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
-    static constexpr int kShortcutOrder[SHORTCUT_COUNT] = {
+    static constexpr int kShortcutOrder[] = {
         SC_MENU,          SC_FAST_FORWARD,    SC_FAST_FORWARD_TOGGLE, SC_REWIND,      SC_SAVE_STATE, SC_LOAD_STATE,
         SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT, SC_SCREENSHOT,         SC_FULLSCREEN, SC_SWAP_SCREENS,
     };
@@ -2966,6 +3002,10 @@ void restore_page() {
         s.gpu_renderer = d.gpu_renderer;
         s.hud_size = d.hud_size;
         s.camera_zoom = d.camera_zoom;
+        s.post_aa = d.post_aa;
+        s.upscaler = d.upscaler;
+        s.integer_scale = d.integer_scale;
+        s.window_scale = d.window_scale;
         if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
         else s.save();
         break;

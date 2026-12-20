@@ -108,6 +108,7 @@ add_library(runtime OBJECT
     runtime/src/video/transfer.cpp
     runtime/src/video/upscale.cpp
     runtime/src/video/widescreen.cpp
+    runtime/src/video/post/post.cpp
 )
 target_include_directories(runtime PUBLIC runtime/src runtime/include)
 
