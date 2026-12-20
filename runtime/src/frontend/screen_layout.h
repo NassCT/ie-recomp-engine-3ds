@@ -211,6 +211,7 @@ struct ScreenLayoutInput {
     bool swap_screens = false;
     bool top_3d_focus = false; // dynamic Top promotion during Top-3D Hissatsu/cutscenes (Hybrid & Single only)
     bool pip = true;
+    bool small_left = true;      // hybrid: the small screen on the window's left (video.wide_side), as on DS
     bool hide_blank_pip = false; // auto-hide solid-black secondary PiP in Single layout only
     std::string pip_spot = "bottom-right";
     float pip_x = 70.0f;
@@ -298,8 +299,9 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     }
 
     // Dedicated widescreen 3DS Hybrid layout: large primary screen (bottom touch screen by default,
-    // or top screen when promoted for Top-3D Hissatsu / 3D shots) on the left beside the smaller
-    // secondary screen on the right inside a 16:10, 16:9, or 21:9 canvas — zero overlap, exact aspect.
+    // or top screen when promoted for Top-3D Hissatsu / 3D shots) beside the smaller secondary
+    // screen (on its left by default, video.wide_side, as on DS) inside a 16:10, 16:9, or 21:9
+    // canvas — zero overlap, exact aspect.
     if (in.widescreen_shape == "21:9") {
         out.w = 840.0f;
         out.h = 360.0f;
@@ -336,8 +338,13 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     const float y_big = (out.h - h_big) * 0.5f;
     const float y_small = y_big + h_big - h_small;
 
-    out.rect[big] = {x0, y_big, w_big, h_big};
-    out.rect[small] = {x0 + w_big + kGap, y_small, w_small, h_small};
+    if (in.small_left) {
+        out.rect[small] = {x0, y_small, w_small, h_small};
+        out.rect[big] = {x0 + w_small + kGap, y_big, w_big, h_big};
+    } else {
+        out.rect[big] = {x0, y_big, w_big, h_big};
+        out.rect[small] = {x0 + w_big + kGap, y_small, w_small, h_small};
+    }
     out.shown[0] = out.shown[1] = true;
     out.first = big;
     out.framed = false;

@@ -1094,6 +1094,14 @@ void draw_display_page() {
             s.screen_layout = kLayouts[lay_idx];
             changed = true;
         }
+        if (s.screen_layout == "hybrid") {
+            int side_idx = s.wide_side == "right" ? 1 : 0;
+            if (choice_row("disp_wide_side", ui::L("Side of the small screen"), side_idx, {ui::L("Left"), ui::L("Right")},
+                           ui::L("In Hybrid, the side of the window where the small screen goes."))) {
+                s.wide_side = side_idx == 1 ? "right" : "left";
+                changed = true;
+            }
+        }
     }
 
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
@@ -1117,6 +1125,19 @@ void draw_display_page() {
         changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
                               ui::L("Shows the second screen as a movable inset in Single screen layout."));
         if (s.picture_in_picture) {
+            // the eight snap spots, as arrows (as on DS); a spot dragged with the mouse selects none
+            static const char *const kSpots[] = {"top-left",    "top-center",    "top-right",
+                                                 "middle-left", "middle-right",  "bottom-left",
+                                                 "bottom-center", "bottom-right"};
+            int spot_idx = -1;
+            for (int i = 0; i < 8; i++)
+                if (s.pip_spot == kSpots[i]) spot_idx = i;
+            if (choice_row("disp_pip_spot", ui::L("Small screen position"), spot_idx,
+                           {"↖", "↑", "↗", "←", "→", "↙", "↓", "↘"},
+                           ui::L("Where the small screen sits over the large one."))) {
+                s.pip_spot = kSpots[spot_idx];
+                changed = true;
+            }
             changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
                                   ui::L("Its height, as a share of the window's height."));
             tip_box(ui::L("With the mouse: drag the small screen with the right button to place it, turn the wheel over it to resize it, and double-click it with the right button to put it back at its default place and size."));
@@ -3033,6 +3054,7 @@ void restore_page() {
         s.second_window = d.second_window;
         s.swap_screens = d.swap_screens;
         s.picture_in_picture = d.pip;
+        s.wide_side = d.wide_side;
         s.pip_spot = d.pip_spot;
         s.pip_x = d.pip_x;
         s.pip_y = d.pip_y;

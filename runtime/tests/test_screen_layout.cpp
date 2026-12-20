@@ -73,8 +73,15 @@ static void test_hybrid_geometry_across_widescreen_shapes() {
         const int big = c.swap ? 0 : 1;
         const int small = 1 - big;
         CHECK(r.first == big);
-        // Primary on left, secondary on right with clean positive horizontal gap.
-        CHECK(r.rect[big].x + r.rect[big].w < r.rect[small].x);
+        // Secondary on the left by default (video.wide_side, as on DS), with a clean positive gap.
+        CHECK(r.rect[small].x + r.rect[small].w < r.rect[big].x);
+        // wide_side = right: primary on the left, secondary on the right, the same sizes.
+        ScreenLayoutInput right_in = in;
+        right_in.small_left = false;
+        const ScreenLayoutResult rr = compute_screen_layout(right_in);
+        CHECK(rr.rect[big].x + rr.rect[big].w < rr.rect[small].x);
+        CHECK(approx(rr.rect[big].w, r.rect[big].w) && approx(rr.rect[small].w, r.rect[small].w));
+        CHECK(approx(rr.rect[big].x, r.rect[small].x));
         CHECK(r.rect[big].h > r.rect[small].h);
         // Bottom edges aligned.
         CHECK(approx(r.rect[big].y + r.rect[big].h, r.rect[small].y + r.rect[small].h));
@@ -104,7 +111,7 @@ static void test_hybrid_touch_mapping_exactness() {
         {"21:9",  400.0f, 560.0f, 3440.0f, 1440.0f, false},
         // Letterboxed 5:4 window presenting 16:9 Hybrid canvas
         {"16:9",  400.0f, 428.0f, 1280.0f, 1024.0f, false},
-        // Swapped: large top screen on the left, small bottom screen on the right
+        // Swapped: large top screen on the right, small bottom screen on the left
         {"16:9",  400.0f, 428.0f, 1920.0f, 1080.0f, true},
     };
 
@@ -152,8 +159,9 @@ static void test_hybrid_touch_mapping_exactness() {
 
         // Top screen center, gap between screens, and outside canvas must never register as touch.
         CHECK(!map_touch(layout, top_r.x + top_r.w * 0.5f, top_r.y + top_r.h * 0.5f, tx, ty));
-        const Rect &left_r = c.swap ? top_r : bot_r;
-        const Rect &right_r = c.swap ? bot_r : top_r;
+        // the small screen is on the left (wide_side = left, the default)
+        const Rect &left_r = c.swap ? bot_r : top_r;
+        const Rect &right_r = c.swap ? top_r : bot_r;
         CHECK(!map_touch(layout, (left_r.x + left_r.w + right_r.x) * 0.5f, layout.h * 0.5f, tx, ty));
         CHECK(!map_touch(layout, -1.0f, -1.0f, tx, ty));
         CHECK(!map_touch(layout, layout.w, layout.h, tx, ty));
@@ -308,6 +316,7 @@ static void test_dynamic_top_3d_focus_layouts() {
     {
         ScreenLayoutInput in;
         in.layout = "hybrid";
+        in.small_left = false; // the primary screen on the left (wide_side = right)
         in.widescreen_shape = "16:9";
         in.top_width = 400.0f;
         in.bottom_width = 428.0f;
@@ -328,6 +337,7 @@ static void test_dynamic_top_3d_focus_layouts() {
                                                                        {"21:9", 560.0f, 840.0f}}) {
         ScreenLayoutInput in;
         in.layout = "hybrid";
+        in.small_left = false; // the primary screen on the left (wide_side = right)
         in.widescreen_shape = shape;
         in.top_width = top_w;
         in.bottom_width = 320.0f;
@@ -373,6 +383,7 @@ static void test_dynamic_top_3d_focus_layouts() {
     {
         ScreenLayoutInput in;
         in.layout = "hybrid";
+        in.small_left = false; // the primary screen on the left (wide_side = right)
         in.widescreen_shape = "16:9";
         in.top_width = 400.0f;
         in.bottom_width = 320.0f;

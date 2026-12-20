@@ -74,6 +74,7 @@ struct Settings {
     int fps_cap = 60; // 60 (default) or 30
     int widescreen_margin = 0; // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string widescreen_shape = "16:9"; // resolved shape: off, 16:10, 16:9, 21:9
+    std::string wide_side = "left";        // hybrid: the small screen's side of the window (left, right)
     std::string pip_spot = "bottom-right"; // 8 snap spots or "custom"
     float pip_x = 70.0f, pip_y = 65.0f;    // percent (0..100) when pip_spot == "custom"
     int pip_size = 30;                     // percent of canvas height (10..60)

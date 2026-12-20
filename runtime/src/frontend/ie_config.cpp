@@ -345,6 +345,8 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "layout = hybrid\n"
       << "second_window = false\n"
       << "swap_screens = false\n"
+      << "; Hybrid: the side of the window where the small screen goes (left or right).\n"
+      << "wide_side = left\n"
       << "pip = true\n"
       << "; Small screen position (8 snap spots or custom) and height percent (10..60).\n"
       << "pip_spot = bottom-right\n"
@@ -464,6 +466,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.second_window = ini.get_bool("video", "second_window", layout_requests_second) || layout_requests_second;
 
     v.swap_screens = ini.get_bool("video", "swap_screens", false);
+    v.wide_side = to_lower_ascii(ini.get("video", "wide_side", "left")) == "right" ? "right" : "left";
     v.pip = ini.get_bool("video", "pip", true);
     {
         static constexpr const char *kPipSpots[] = {
@@ -579,6 +582,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "layout", v.layout);
     ini.set("video", "second_window", v.second_window ? "true" : "false");
     ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
+    ini.set("video", "wide_side", v.wide_side == "right" ? "right" : "left");
     ini.set("video", "pip", v.pip ? "true" : "false");
     ini.set("video", "pip_spot", v.pip_spot.empty() ? "bottom-right" : v.pip_spot);
     char pip_buf[32];

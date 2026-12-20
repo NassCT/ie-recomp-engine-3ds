@@ -431,6 +431,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     second_window = v.second_window;
     swap_screens = v.swap_screens;
     picture_in_picture = v.pip;
+    wide_side = v.wide_side;
     pip_spot = v.pip_spot;
     pip_x = v.pip_x;
     pip_y = v.pip_y;
@@ -513,6 +514,7 @@ void Settings::save() const {
         v.second_window = second_window;
         v.swap_screens = swap_screens;
         v.pip = picture_in_picture;
+        v.wide_side = wide_side;
         v.pip_spot = pip_spot;
         v.pip_x = pip_x;
         v.pip_y = pip_y;

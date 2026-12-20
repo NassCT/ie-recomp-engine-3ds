@@ -1058,6 +1058,7 @@ struct Layout {
         in.swap_screens = s.swap_screens;
         in.top_3d_focus = top_3d_focus;
         in.pip = s.picture_in_picture;
+        in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
         in.pip_spot = s.pip_spot;
         in.pip_x = s.pip_x;

@@ -83,6 +83,7 @@ struct IeConfigValues {
     std::string layout = "hybrid";             // hybrid, stacked, side-by-side, single
     bool second_window = false;
     bool swap_screens = false;
+    std::string wide_side = "left";            // hybrid: the small screen's side of the window (left, right)
     bool pip = true;
     std::string pip_spot = "bottom-right";     // 8 snap spots or "custom"
     float pip_x = 70.0f;                       // percent (0..100) when pip_spot == "custom"

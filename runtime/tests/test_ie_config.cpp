@@ -38,6 +38,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.swap_screens == false);
     CHECK(v.pip == true);
     CHECK(v.pip_spot == "bottom-right");
+    CHECK(v.wide_side == "left");
     CHECK(std::fabs(v.pip_x - 70.0f) < 0.01f);
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
     CHECK(v.pip_size == 30);
