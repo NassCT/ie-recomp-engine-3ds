@@ -337,7 +337,11 @@ void start_session(uint64_t program_id, bool is_headless) {
     o.watchdog = !is_headless;
     std::filesystem::path exe_dir;
     if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
+#ifdef CLOCKWORK_VERSION
+    o.version = session::build_version(exe_dir, CLOCKWORK_VERSION);
+#else
     o.version = session::build_version(exe_dir);
+#endif
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
         session::info("game", stem ? stem : "ie3");

@@ -169,9 +169,8 @@ void put_locked(FileSink &s, const std::string &text) {
     std::fflush(s.file);
 }
 
-void to_file(const char *text, size_t len) {
-    FileSink &s = sink();
-    std::lock_guard lk(s.lock);
+// (s.lock held)
+void to_file_locked(FileSink &s, const char *text, size_t len) {
     if (s.closed) return;
     std::string out;
     // one prefix per line (a message may hold several)
@@ -191,6 +190,12 @@ void to_file(const char *text, size_t len) {
         else s.early += out;
     }
 }
+
+void to_file(const char *text, size_t len) {
+    FileSink &s = sink();
+    std::lock_guard lk(s.lock);
+    to_file_locked(s, text, len);
+}
 } // namespace
 
 int line(const char *fmt, ...) {
@@ -206,6 +211,25 @@ int line(const char *fmt, ...) {
     std::fwrite(buf, 1, len, stderr);
     to_file(buf, len - 1);
     return int(len);
+}
+
+void line_nowait(const char *text) {
+    const size_t len = std::strlen(text);
+#ifdef _WIN32
+    (void)!_write(2, text, unsigned(len));
+    (void)!_write(2, "\n", 1);
+#else
+    (void)!::write(2, text, len);
+    (void)!::write(2, "\n", 1);
+#endif
+    FileSink &s = sink();
+    std::unique_lock lk(s.lock, std::try_to_lock);
+    if (lk.owns_lock()) {
+        to_file_locked(s, text, len);
+    } else {
+        write_raw(text, len);
+        write_raw("\n", 1);
+    }
 }
 
 void set_frame(uint64_t frame) { g_frame.store(frame, std::memory_order_relaxed); }

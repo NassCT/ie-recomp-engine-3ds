@@ -29,6 +29,9 @@ void close_file();
 void discard_file();
 // tests: close the file and accept a new one
 void reset_file_for_test();
+// a fault report's last line (no newline in `text`): to stderr and to the file, prefixed like the
+// others unless another thread holds the file (then raw, rather than wait for it)
+void line_nowait(const char *text);
 // async-signal-safe: raw bytes to the file, if open (fault reports)
 void write_raw(const char *data, size_t len);
 

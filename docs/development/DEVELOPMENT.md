@@ -177,6 +177,14 @@ threads as `[dump]` lines, then "frames are coming again"). Normal lines never u
 troubleshooting page takes for a failure (`tools/tests/test_log_hygiene.py`), and the log names no account or
 player.
 
+A crash (a signal on Linux, an unhandled exception on Windows, `runtime/src/main.cpp`) writes its report to stderr
+and to the session log: the fault (guest address, or host exception), `host pc` (module+offset, with the nearest
+symbol or export, or the recompiled guest function), the guest thread, then `host frame N` lines from the faulting
+frame (`addr2line -f -C -e <module> <offset>` on Linux; the `.pdb` on Windows), and last the line
+`[session] end … reason: crashed`. The start line's version comes from `version.txt` beside the executable or one
+folder up (the kit's `bin/`), else from the `VERSION` the executable was built from (the launcher runs a copy of
+`clockwork` from its `game/` folder).
+
 | Variable | Effect |
 |---|---|
 | `NTR_LOG_FILE=path` | the session log goes there instead (empty: no log file) |

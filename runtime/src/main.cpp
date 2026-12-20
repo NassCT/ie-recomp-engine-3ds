@@ -10,11 +10,20 @@
 #include "memory.h"
 #include "savestate.h"
 
+#include "frontend/session.h"
+
+#include <algorithm>
+#include <atomic>
 #include <csignal>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#else
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <sys/time.h>
@@ -23,8 +32,6 @@
 #include <ucontext.h> // the profiler (Linux only)
 #endif
 
-#include <algorithm>
-#include <atomic>
 #include <map>
 #endif
 
@@ -51,6 +58,17 @@ void game_main(const char *dump_path) {
     kernel::run(game);
 }
 
+// a fault report line: to stderr and to the session log
+void fault_write(const char *buf, int n) {
+    if (n <= 0) return;
+#ifdef _WIN32
+    (void)!_write(2, buf, unsigned(n));
+#else
+    (void)!write(2, buf, size_t(n));
+#endif
+    log_cfg::write_raw(buf, size_t(n));
+}
+
 #ifndef _WIN32
 // "libSDL3.so.0+0x1234 (SDL_DrawGPUPrimitives)", "ie3_eur+0x1234", or the guest function it runs
 void describe_host_address(const void *addr, char *buf, size_t size) {
@@ -69,13 +87,6 @@ void describe_host_address(const void *addr, char *buf, size_t size) {
         std::snprintf(buf, size, "%s+%#lx (%s)", name, (unsigned long)(uintptr_t(addr) - uintptr_t(d.dli_fbase)), d.dli_sname);
     else
         std::snprintf(buf, size, "%s+%#lx", name, (unsigned long)(uintptr_t(addr) - uintptr_t(d.dli_fbase)));
-}
-
-// a fault report line: to stderr and to the session log
-void fault_write(const char *buf, int n) {
-    if (n <= 0) return;
-    (void)!write(2, buf, size_t(n));
-    log_cfg::write_raw(buf, size_t(n));
 }
 
 // report faults inside guest memory with the guest address, where the host was (its module, or
@@ -121,6 +132,7 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
         fault_write(buf, n);
     }
 #endif
+    session::crashed();
     if (fatal_hook) fatal_hook("The game stopped because of an internal error (see the log).");
     _exit(1);
 }
@@ -193,7 +205,128 @@ void install_fault_handler() {
     sigaction(SIGBUS, &sa, nullptr);
 }
 #else
-void install_fault_handler() {}
+// the nearest export of `mod` at or below `addr` (the module's own symbols need its .pdb)
+const char *nearest_export(HMODULE mod, uintptr_t addr, uintptr_t *offset) {
+    const auto *base = reinterpret_cast<const uint8_t *>(mod);
+    const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
+    const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return nullptr;
+    const IMAGE_DATA_DIRECTORY &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dir.VirtualAddress || !dir.Size) return nullptr;
+    const auto *exp = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY *>(base + dir.VirtualAddress);
+    const auto *funcs = reinterpret_cast<const DWORD *>(base + exp->AddressOfFunctions);
+    const auto *names = reinterpret_cast<const DWORD *>(base + exp->AddressOfNames);
+    const auto *ordinals = reinterpret_cast<const WORD *>(base + exp->AddressOfNameOrdinals);
+    const uintptr_t rva = addr - uintptr_t(base);
+    DWORD best = 0;
+    const char *best_name = nullptr;
+    for (DWORD i = 0; i < exp->NumberOfNames; i++) {
+        if (ordinals[i] >= exp->NumberOfFunctions) continue;
+        const DWORD f = funcs[ordinals[i]];
+        if (f >= dir.VirtualAddress && f < dir.VirtualAddress + dir.Size) continue; // a forwarder
+        if (f <= rva && f >= best) best = f, best_name = reinterpret_cast<const char *>(base + names[i]);
+    }
+    if (best_name) *offset = rva - best;
+    return best_name;
+}
+
+// "SDL3.dll+0x1234 (SDL_DrawGPUPrimitives+0x56)", "clockwork+0x1234", or the guest function it runs
+void describe_host_address(const void *addr, char *buf, size_t size) {
+    if (game_code::describe_host_pc(uintptr_t(addr), buf, size)) return;
+    HMODULE mod = nullptr;
+    constexpr DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!GetModuleHandleExW(flags, static_cast<LPCWSTR>(addr), &mod) || !mod) {
+        std::snprintf(buf, size, "%p (no module)", addr);
+        return;
+    }
+    char path[MAX_PATH];
+    const DWORD len = GetModuleFileNameA(mod, path, MAX_PATH);
+    const char *name = "?";
+    if (len > 0 && len < MAX_PATH) {
+        name = path;
+        for (const char *p = path; *p; p++)
+            if (*p == '\\' || *p == '/') name = p + 1;
+    }
+    HMODULE self = nullptr;
+    if (GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(&describe_host_address), &self) && self == mod)
+        name = clockwork_binary;
+    const unsigned long long offset = (unsigned long long)(uintptr_t(addr) - uintptr_t(mod));
+    uintptr_t from_export = 0;
+    if (const char *sym = nearest_export(mod, uintptr_t(addr), &from_export))
+        std::snprintf(buf, size, "%s+%#llx (%s+%#llx)", name, offset, sym, (unsigned long long)from_export);
+    else
+        std::snprintf(buf, size, "%s+%#llx", name, offset);
+}
+
+// an unhandled exception (an access violation...): the same report as the Linux fault handler.
+// The process then ends with the exception's code
+LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS *info) {
+    static std::atomic<DWORD> reporter{0};
+    const DWORD me = GetCurrentThreadId();
+    DWORD expected = 0;
+    if (!reporter.compare_exchange_strong(expected, me)) {
+        if (expected == me) return EXCEPTION_EXECUTE_HANDLER; // this report itself faulted: end now
+        for (;;) Sleep(INFINITE);                             // another thread's report is being written
+    }
+    const EXCEPTION_RECORD *rec = info->ExceptionRecord;
+    char buf[320];
+    int n;
+    uint32_t guest;
+    const bool access = rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2;
+    const void *fault_addr = access ? reinterpret_cast<const void *>(rec->ExceptionInformation[1]) : nullptr;
+    if (access && mem::guest_address(fault_addr, &guest))
+        n = std::snprintf(buf, sizeof buf, "fatal: guest memory fault at %08x (unmapped)\n", guest);
+    else if (access)
+        n = std::snprintf(buf, sizeof buf, "fatal: host fault (exception %08lx, %s) at %p\n", (unsigned long)rec->ExceptionCode,
+                          rec->ExceptionInformation[0] == 0 ? "read" : rec->ExceptionInformation[0] == 1 ? "write" : "execute",
+                          fault_addr);
+    else
+        n = std::snprintf(buf, sizeof buf, "fatal: host fault (exception %08lx)\n", (unsigned long)rec->ExceptionCode);
+    fault_write(buf, n);
+    char where[200];
+    describe_host_address(rec->ExceptionAddress, where, sizeof where);
+    n = std::snprintf(buf, sizeof buf, "  host pc: %s\n", where);
+    fault_write(buf, n);
+    n = kernel::describe_fault_thread(buf, sizeof buf);
+    if (n > 0) fault_write(buf, int(std::min(size_t(n), sizeof buf - 1)));
+    print_trace();
+    // the host call stack from the faulting frame: "module+offset" lines (the .pdb gives the names)
+#if defined(_M_X64)
+    CONTEXT ctx = *info->ContextRecord;
+    ULONG_PTR low = 0, high = 0;
+    GetCurrentThreadStackLimits(&low, &high); // the fiber's stack, when a guest thread faulted
+    for (int i = 0; i < 32 && ctx.Rip; i++) {
+        describe_host_address(reinterpret_cast<const void *>(ctx.Rip), where, sizeof where);
+        n = std::snprintf(buf, sizeof buf, "  host frame %d: %s\n", i, where);
+        fault_write(buf, n);
+        DWORD64 image = 0;
+        if (PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &image, nullptr)) {
+            void *handler_data = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data, &establisher, nullptr);
+        } else { // a leaf function: the return address is on top of the stack
+            if (ctx.Rsp < low || ctx.Rsp + 8 > high) break;
+            ctx.Rip = *reinterpret_cast<const DWORD64 *>(ctx.Rsp);
+            ctx.Rsp += 8;
+        }
+        if (ctx.Rsp < low || ctx.Rsp >= high) break;
+    }
+#else
+    void *frames[32];
+    const USHORT count = CaptureStackBackTrace(0, 32, frames, nullptr);
+    for (USHORT i = 0; i < count; i++) {
+        describe_host_address(frames[i], where, sizeof where);
+        n = std::snprintf(buf, sizeof buf, "  host frame %d: %s\n", int(i), where);
+        fault_write(buf, n);
+    }
+#endif
+    session::crashed();
+    if (fatal_hook) fatal_hook("The game stopped because of an internal error (see the log).");
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void install_fault_handler() { SetUnhandledExceptionFilter(on_unhandled_exception); }
 #endif
 } // namespace
 

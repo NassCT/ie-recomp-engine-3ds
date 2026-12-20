@@ -190,12 +190,40 @@ void test_untracked_and_log_file_env() {
     fs::remove_all(data);
 }
 
+// a fault handler's end line: once, with the frame prefix, in the history too
+void test_crashed() {
+    session::reset_for_test();
+    const fs::path data = fresh_dir("crashed");
+    session::Options o;
+    o.logs = session::logs_dir(data);
+    o.tracked = true;
+    o.version = "v9.9.9";
+    session::info("game", "ie3ogre");
+    session::begin(o);
+    session::frame(3);
+    session::crashed();
+    session::crashed();
+    session::end("closed the window");
+    const std::string id = session::id();
+    const std::string log = read_all(o.logs / "sessions" / (id + ".log"));
+    check(contains(log, "| [session] start  v9.9.9  game: ie3ogre"), "crash: start line");
+    check(contains(log, "| [session] end  0h00m00s  3 frames  reason: crashed  game saves: 0  last screen: none"),
+          "crash: end line");
+    check(log.find("reason:") == log.rfind("reason:"), "crash: one end line");
+    const std::string history = read_all(o.logs / "history.txt");
+    check(contains(history, "  " + id + "  end  0h00m00s  3 frames  reason: crashed"), "crash: history end");
+    session::reset_for_test();
+    fs::remove_all(data);
+}
+
 void test_build_version() {
     const fs::path d = fresh_dir("version");
     fs::create_directories(d / "bin");
     check(session::build_version(d / "bin") == "dev", "no version.txt: dev");
+    check(session::build_version(d / "bin", "0.2.0") == "v0.2.0", "no version.txt: the built version");
     std::ofstream(d / "version.txt") << "0.1.0\n";
     check(session::build_version(d / "bin") == "v0.1.0", "the kit's version.txt");
+    check(session::build_version(d / "bin", "0.2.0") == "v0.1.0", "version.txt before the built version");
     fs::remove_all(d);
 }
 } // namespace
@@ -204,6 +232,7 @@ int main() {
     test_parse_and_format();
     test_session_files();
     test_untracked_and_log_file_env();
+    test_crashed();
     test_build_version();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

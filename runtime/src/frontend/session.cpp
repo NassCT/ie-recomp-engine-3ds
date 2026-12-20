@@ -205,7 +205,7 @@ bool env_set(const char *name, std::string &out) {
 
 fs::path logs_dir(const fs::path &data) { return (data.empty() ? fs::path(".") : data) / "logs"; }
 
-std::string build_version(const fs::path &exe_dir) {
+std::string build_version(const fs::path &exe_dir, const char *built) {
     for (const fs::path &p : {exe_dir / "version.txt", exe_dir.parent_path() / "version.txt"}) {
         std::ifstream in(p);
         std::string line;
@@ -213,6 +213,7 @@ std::string build_version(const fs::path &exe_dir) {
         while (!line.empty() && std::isspace(uint8_t(line.back()))) line.pop_back();
         if (!line.empty()) return "v" + line;
     }
+    if (built && *built) return std::string("v") + built;
     return "dev";
 }
 
@@ -329,17 +330,9 @@ void place(const std::string &where) {
     event("screen: %s", where.c_str());
 }
 
-void end(const char *reason) {
-    {
-        std::lock_guard lk(g_lock);
-        if (!g.begun || g.finished) return;
-        g.finished = true;
-    }
-    watchdog().shutdown();
-    std::lock_guard lk(g_lock);
-    replay_finish(nullptr);
-    if (!g.opt.tracked) return;
-    if (!g.started) write_start_line();
+namespace {
+// the end line's text, after "[session] " (g_lock held)
+std::string end_text(const char *reason) {
     const uint64_t secs = (steady_ms() - g.begin_ms) / 1000;
     char text[1024];
     int n = std::snprintf(text, sizeof text, "end  %lluh%02llum%02llus  %llu frames  reason: %s  game saves: %d",
@@ -352,7 +345,42 @@ void end(const char *reason) {
     if (g.slow_seconds) add("  seconds with FPS drops: %d", g.slow_seconds);
     if (g.hangs) add("  hangs: %d", g.hangs);
     add("  last screen: %s", g.logged_place.empty() ? "none" : g.logged_place.c_str());
-    LOG("[session] %s", text);
+    return text;
+}
+} // namespace
+
+void end(const char *reason) {
+    {
+        std::lock_guard lk(g_lock);
+        if (!g.begun || g.finished) return;
+        g.finished = true;
+    }
+    watchdog().shutdown();
+    std::lock_guard lk(g_lock);
+    replay_finish(nullptr);
+    if (!g.opt.tracked) return;
+    if (!g.started) write_start_line();
+    const std::string text = end_text(reason);
+    LOG("[session] %s", text.c_str());
+    append_history(text);
+}
+
+void crashed() {
+    // the faulting thread may hold the lock (it is recursive: then this goes on) or another thread
+    // may (wait a little, then give up rather than hang the report)
+    std::unique_lock lk(g_lock, std::defer_lock);
+    for (int i = 0; i < 50 && !lk.try_lock(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (!lk.owns_lock() || !g.begun || g.finished || !g.opt.tracked) return;
+    g.finished = true;
+    if (!g.started) {
+        g.started = true;
+        std::string line = "[session] start  " + g.opt.version;
+        for (const auto &f : g.facts) line += "  " + f.first + ": " + f.second;
+        log_cfg::line_nowait(line.c_str());
+        append_history(line.substr(10));
+    }
+    const std::string text = end_text("crashed");
+    log_cfg::line_nowait(("[session] " + text).c_str());
     append_history(text);
 }
 

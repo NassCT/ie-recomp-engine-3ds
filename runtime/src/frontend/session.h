@@ -67,14 +67,19 @@ void slow_second();
 void place(const std::string &where);
 // the end line (once); reason as on the DS: "closed the window", "quit from the menu"...
 void end(const char *reason);
+// the end line with the reason "crashed", from a fault handler: waits at most half a second for
+// another thread to let go of the session, writes nothing then, and stops no thread
+void crashed();
 // what the watchdog logs after its note (the guest threads)
 void set_dump(std::function<void()> dump);
 // stops the watchdog (end() does it too)
 void stop_watchdog();
 // the folder logs/ under a data folder
 std::filesystem::path logs_dir(const std::filesystem::path &data);
-// "v<version>" from version.txt beside the executable or one folder up (the kit), else "dev"
-std::string build_version(const std::filesystem::path &exe_dir);
+// "v<version>" from version.txt beside the executable or one folder up (bin/ in the kit), else
+// from `built` (the VERSION the executable was built from: the launcher runs a copy of clockwork
+// in its game folder, with no version.txt), else "dev"
+std::string build_version(const std::filesystem::path &exe_dir, const char *built = nullptr);
 
 // ---- input recording and playback ----
 struct Pad {
