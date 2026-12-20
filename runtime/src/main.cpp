@@ -52,29 +52,65 @@ void game_main(const char *dump_path) {
 }
 
 #ifndef _WIN32
-// report faults inside guest memory with the guest address
-void on_fault(int sig, siginfo_t *info, void *) {
+// "libSDL3.so.0+0x1234 (SDL_DrawGPUPrimitives)", "ie3_eur+0x1234", or the guest function it runs
+void describe_host_address(const void *addr, char *buf, size_t size) {
+    Dl_info d{};
+    if (game_code::describe_host_pc(uintptr_t(addr), buf, size)) return;
+    if (!dladdr(addr, &d) || !d.dli_fbase) {
+        std::snprintf(buf, size, "%p (no module)", addr);
+        return;
+    }
+    const char *name = d.dli_fname ? std::strrchr(d.dli_fname, '/') : nullptr;
+    name = name ? name + 1 : (d.dli_fname ? d.dli_fname : "?");
+    Dl_info self{};
+    dladdr(reinterpret_cast<void *>(&describe_host_address), &self);
+    if (self.dli_fbase == d.dli_fbase) name = clockwork_binary;
+    if (d.dli_sname)
+        std::snprintf(buf, size, "%s+%#lx (%s)", name, (unsigned long)(uintptr_t(addr) - uintptr_t(d.dli_fbase)), d.dli_sname);
+    else
+        std::snprintf(buf, size, "%s+%#lx", name, (unsigned long)(uintptr_t(addr) - uintptr_t(d.dli_fbase)));
+}
+
+// report faults inside guest memory with the guest address, where the host was (its module, or
+// the recompiled guest function) and which guest thread it ran
+void on_fault(int sig, siginfo_t *info, void *uc) {
+    static std::atomic<int> entered{0};
+    if (entered.fetch_add(1) > 0) { // a second fault (another thread, or this report itself)
+        for (;;) pause();
+    }
     uint32_t guest;
-    char buf[160];
+    char buf[320];
     int n;
     if (mem::guest_address(info->si_addr, &guest))
         n = std::snprintf(buf, sizeof buf, "fatal: guest memory fault at %08x (unmapped)\n", guest);
     else
         n = std::snprintf(buf, sizeof buf, "fatal: host fault (signal %d) at %p\n", sig, info->si_addr);
     (void)!write(2, buf, size_t(n));
+    char where[200];
+    void *pc = nullptr;
+#if defined(__linux__) && defined(__x86_64__)
+    pc = reinterpret_cast<void *>(static_cast<ucontext_t *>(uc)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__linux__) && defined(__aarch64__)
+    pc = reinterpret_cast<void *>(static_cast<ucontext_t *>(uc)->uc_mcontext.pc);
+#else
+    (void)uc;
+#endif
+    if (pc) {
+        describe_host_address(pc, where, sizeof where);
+        n = std::snprintf(buf, sizeof buf, "  host pc: %s\n", where);
+        (void)!write(2, buf, size_t(n));
+    }
+    n = kernel::describe_fault_thread(buf, sizeof buf);
+    if (n > 0) (void)!write(2, buf, std::min(size_t(n), sizeof buf - 1));
     // not async-signal-safe, but the process is ending and this is what makes faults debuggable
     print_trace();
 #if defined(__linux__)
-    // where in the runtime it happened: "module(+offset)" lines for addr2line
+    // the host call stack: "module+offset" lines (addr2line -f -C -e <module> <offset>)
     void *frames[32];
     int count = backtrace(frames, 32);
-    Dl_info self{};
-    dladdr(reinterpret_cast<void *>(&on_fault), &self);
-    for (int i = 0; i < count; i++) {
-        Dl_info d{};
-        if (dladdr(frames[i], &d) && d.dli_fbase == self.dli_fbase)
-            std::fprintf(stderr, "  host frame %d: %s+%#lx\n", i, clockwork_binary,
-                         (unsigned long)(uintptr_t(frames[i]) - uintptr_t(self.dli_fbase)));
+    for (int i = 1; i < count; i++) {
+        describe_host_address(frames[i], where, sizeof where);
+        std::fprintf(stderr, "  host frame %d: %s\n", i, where);
     }
 #endif
     if (fatal_hook) fatal_hook("The game stopped because of an internal error (see the log).");

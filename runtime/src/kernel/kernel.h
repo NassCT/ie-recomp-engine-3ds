@@ -451,6 +451,9 @@ void arm_timer(const std::shared_ptr<Timer> &t, uint64_t initial_ns);
 
 // prints every guest thread and what it's waiting on (debugging hangs)
 void dump_threads(std::FILE *to = stderr);
+// for the fault handler: the guest thread the calling host thread runs (its id, entry, phase,
+// registers, last SVC), or that it runs none; writes one line, returns its length (snprintf)
+int describe_fault_thread(char *buf, size_t size);
 
 uint32_t active_thread_count();
 std::shared_ptr<Thread> create_thread(uint32_t entry, uint32_t arg, uint32_t stack_top, int32_t priority,

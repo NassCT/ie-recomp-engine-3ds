@@ -4,6 +4,7 @@
 // no game code; see recomp_module.h).
 #include "recomp.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -27,6 +28,11 @@ size_t cro_module_count();
 
 // whether this executable has a game's code in it
 bool linked();
+
+// the recompiled guest function whose host code starts nearest below `host_pc` (within 1 MiB):
+// "guest function 0012abcd" or "ina_main3ogre+0x1234 (guest 00c7c234)"; false if none. Allocates
+// nothing (for the fault handler)
+bool describe_host_pc(uintptr_t host_pc, char *buf, size_t size);
 
 // where executable `binary`'s module is built (in the data folder): modules/<binary>.<so|dll|dylib>
 std::filesystem::path module_path(const std::string &binary);

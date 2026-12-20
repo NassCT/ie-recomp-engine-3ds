@@ -7,6 +7,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
+#include <cstdio>
+
 extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr);
 extern "C" void recomp_trace_enter(const Ctx *ctx, uint32_t addr);
 
@@ -19,6 +22,35 @@ size_t loaded_cro_count = 0;
 } // namespace
 
 bool linked() { return clockwork_linked_functions != nullptr; }
+
+bool describe_host_pc(uintptr_t host_pc, char *buf, size_t size) {
+    constexpr uintptr_t RANGE = 1u << 20;
+    constexpr uintptr_t LAST_RANGE = 1u << 16; // past the last function: the runtime's own code may follow
+    uintptr_t best = 0, above = UINTPTR_MAX;
+    const RecompEntry *best_entry = nullptr;
+    const RecompModule *best_module = nullptr;
+    auto scan = [&](const RecompEntry *list, size_t count, const RecompModule *module) {
+        for (size_t i = 0; list && i < count; i++) {
+            const uintptr_t start = reinterpret_cast<uintptr_t>(list[i].fn);
+            if (start > host_pc) {
+                if (start < above) above = start;
+            } else if (host_pc - start < RANGE && start >= best) {
+                best = start, best_entry = &list[i], best_module = module;
+            }
+        }
+    };
+    scan(functions(), function_count(), nullptr);
+    const RecompModule *mods = cro_modules();
+    for (size_t m = 0; mods && m < cro_module_count(); m++) scan(mods[m].functions, mods[m].function_count, &mods[m]);
+    if (!best_entry || (above == UINTPTR_MAX && host_pc - best >= LAST_RANGE)) return false;
+    if (!best_module)
+        std::snprintf(buf, size, "guest function %08x (+%#lx)", best_entry->addr, (unsigned long)(host_pc - best));
+    else
+        std::snprintf(buf, size, "%s+%#x (guest %08x, +%#lx)", best_module->name, best_entry->addr,
+                      best_module->base ? *best_module->base + best_entry->addr : 0u,
+                      (unsigned long)(host_pc - best));
+    return true;
+}
 
 const RecompEntry *functions() { return linked() ? clockwork_linked_functions : loaded_functions; }
 size_t function_count() { return linked() ? *clockwork_linked_function_count : loaded_count; }

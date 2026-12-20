@@ -21,6 +21,8 @@
 namespace kernel {
 
 namespace {
+// the guest thread this host thread runs (null on other host threads), for fault reports
+thread_local Thread *tls_host_thread = nullptr;
 struct Process : Object {
     const char *type_name() const override { return "Process"; }
 };
@@ -257,6 +259,7 @@ void timer_loop() {
 // then handles that here, on its own stack, and starts over.
 void host_main(std::shared_ptr<Thread> t) {
     GuestCpu *cpu = t->cpu;
+    tls_host_thread = t.get();
     try {
         std::unique_lock lk(k().lock);
         wait_until_current(t.get(), lk);
@@ -632,6 +635,18 @@ void arm_wait_timeout(Thread *t, int64_t ns) {
     e.thread = std::static_pointer_cast<Thread>(t->shared_from_this());
     e.id = t->wait_id;
     schedule_entry(ticks() + ns_to_ticks(uint64_t(ns)), std::move(e));
+}
+
+int describe_fault_thread(char *buf, size_t size) {
+    const Thread *t = tls_host_thread;
+    if (!t) return std::snprintf(buf, size, "  on a host thread (no guest thread)\n");
+    static const char *phases[] = {"fresh", "guest code", "kernel or service", "gate", "wait"};
+    const Ctx &c = t->ctx;
+    return std::snprintf(buf, size,
+                         "  guest thread %u (entry %08x) in %s: lr %08x sp %08x r0 %08x r1 %08x r2 %08x r3 %08x; "
+                         "last svc %#x at %08x (lr %08x)\n",
+                         t->id, t->entry, phases[std::min<int>(int(t->phase), 4)], c.r[14], c.r[13], c.r[0], c.r[1],
+                         c.r[2], c.r[3], t->last_svc, t->last_svc_addr, t->last_svc_lr);
 }
 
 void dump_threads(std::FILE *to) {
