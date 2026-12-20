@@ -2370,6 +2370,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool has_polled_ie3 = false;
     std::vector<std::string> cached_mods;
     ie3_save::Ie3MemoryState last_ie3_mem{};
+    bool play_was_4v4 = false; // the Play scene began as a 4v4 battle
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
         const bool cro_changed = (gen != last_cro_gen);
@@ -2388,6 +2389,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             last_ie3_poll_ms = now_ms;
             has_polled_ie3 = true;
             last_ie3_mem = discord::read_live_ie3_memory_state(cached_mods);
+            // A 4v4 battle clears its flag while its end screens still show: it stays a 4v4 battle
+            // until the scene changes (the presence showed "Match (1-0)" for a moment).
+            if (last_ie3_mem.valid && last_ie3_mem.scene_id == ie3_save::kScenePlay) {
+                if (last_ie3_mem.is_4v4) play_was_4v4 = true;
+                else if (play_was_4v4) last_ie3_mem.is_4v4 = true;
+            } else if (last_ie3_mem.valid) {
+                play_was_4v4 = false;
+            }
             if (last_ie3_mem.valid) {
                 achievements::manager().on_ie3_memory_state(last_ie3_mem);
             }
