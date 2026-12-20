@@ -1977,6 +1977,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     post::Passes post_passes;
     post_passes.set_renderer(renderer);
     post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+    // the same passes in the second window (its own renderer, so its own shaders and targets)
+    post::Passes sub_post;
+    sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
     bool ai = s.ai_upscale;
     if (const char *e = std::getenv("YW2_AI_UPSCALE")) ai = std::atoi(e) != 0; // test override
     upscale::configure(ai && pica::gpu::active(), s.ai_upscale_factor);
@@ -2138,6 +2141,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (wr.tex) SDL_DestroyTexture(wr.tex);
         }
         sub.wrapped.clear();
+        sub_post.set_renderer(nullptr); // its targets belong to the renderer going away
         if (sub.renderer) SDL_DestroyRenderer(sub.renderer);
         if (sub.window) SDL_DestroyWindow(sub.window);
         sub = SecondWindow{};
@@ -2199,6 +2203,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             return false;
         }
         SDL_SetRenderVSync(sub.renderer, 0);
+        sub_post.set_renderer(sub.renderer);
         sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                          sub_presentation());
@@ -2315,11 +2320,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_RenderClear(sub.renderer);
         const SDL_FRect dst{0.0f, 0.0f, sub.logical_w, float(SCREEN_HEIGHT)};
         if (draw_tex) {
-            SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
-            SDL_SetTextureScaleMode(draw_tex, present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst,
-                                                                 output_pixels_per_unit(sub.renderer)));
-            SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
-            if (s.filter == FILTER_LCD) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
+            // anti-aliasing and FSR 1 as in the main window ([video] post_aa, upscaler)
+            const float sub_px = output_pixels_per_unit(sub.renderer);
+            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst, sub_px);
+            float tw = 0.0f, th = 0.0f;
+            SDL_GetTextureSize(draw_tex, &tw, &th);
+            const SDL_FRect src{0.0f, 0.0f, tw, th};
+            if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec)) {
+                SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
+                SDL_SetTextureScaleMode(draw_tex, mode);
+                SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
+            }
+            if (s.filter == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
             if (sec == 1) draw_stylus_cursor(sub.renderer, stylus, mouse_touching, dst, 0.0f, sub.logical_w);
         }
         if (dim) {
@@ -2697,6 +2709,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
         post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+        sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
