@@ -44,7 +44,7 @@ The engine recognizes both the **IE Recomp launcher layout** and the **legacy pe
             fedcba9876543210_64x64_f12.png
       textures/                          # Alternate texture folder (also supported)
       romfs/                             # Optional: whole RomFS file replacements
-      include/                           # Optional: files patched inside Level-5 .fa (ARC0) archives
+      include/                           # Optional: files patched inside Level-5 .fa archives (ARC0, B123)
       loose/                             # Optional: archive files matched by unique trailing path
     ie3/
       legacy-pack/                       # Legacy standalone layout (scanned when no enabled filter is set)
@@ -62,11 +62,57 @@ The engine recognizes both the **IE Recomp launcher layout** and the **legacy pe
 | `hd/textures/` | HD replacement PNGs in the IE Recomp launcher standard layout (recursive). |
 | `textures/` | HD replacement PNGs in the classic 3DS layout (recursive). If a single mod contains both `textures/` and `hd/textures/`, `hd/textures/` is scanned second and wins on duplicate hashes. |
 | `romfs/` | Full RomFS files (LayeredFS style). Any file inside `romfs/` whose relative path is not a top-level RomFS entry is also checked against Level-5 `.fa` archive paths. |
-| `include/` | Files inside the game's Level-5 `.fa` (`ARC0`) archives, addressed by their exact archive-relative path. |
+| `include/` | Files inside the game's Level-5 `.fa` archives (`ARC0`, and `B123` like IE3's `archive_op.fa`), addressed by their exact archive-relative path (case-sensitive), e.g. `include/en/inazuma3_ogre/data_iz/logic/unitbase.dat`. |
 | `loose/` | Files inside `.fa` archives matched by unique trailing path (ambiguous or absent paths are skipped and logged). |
 
 > [!NOTE]
 > Executable code files (`code.bin`, `code.ips`, `exefs`) cannot be patched by mods because ARM code is statically recompiled ahead of time. Any such file placed under `<data>/mods/<program_id>/` is ignored and logged.
+
+## Level-5 archives (`ARC0`, `B123`)
+
+IE3's RomFS holds one archive, `archive_op.fa` (about 1 GB, 19,504 files), in Level-5's `B123` format. The
+game's tables live there, per language and per game tree: `<lang>/<tree>/data_iz/logic/<table>`, with
+`<lang>` = `en`, `fr`, `de` (`es`, `it` on the `…Z` cartridges) and `<tree>` = `inazuma3_ogre` (Team Ogre
+Attacks!) or `inazuma3` (Bomb Blast, Lightning Bolt). Players are `unitbase.dat` (104-byte records, the full
+name in the first 28 bytes), with `unitno.dat`, `command.dat`/`command.STR` (special techniques), `item.dat`,
+`lvup_exp.dat` (experience curves). A mod replaces one of them with `include/<that path>`; a `romfs/` file
+whose path is not a RomFS file is looked up the same way.
+
+Both formats share a 0x48-byte header (little-endian):
+
+| Offset | `ARC0` and `B123` |
+|---|---|
+| 0x00 | magic `ARC0` or `B123` |
+| 0x04 | directory table offset |
+| 0x08 | directory name hash table offset (CRC-32 of each directory name, sorted) |
+| 0x0C | file table offset |
+| 0x10 | name table offset |
+| 0x14 | data offset |
+| 0x18 | directory count (u16); `B123` 0x1A: entries of the hash table (u16, 627 for 628 directories on IE3) |
+| 0x1C | file count (u32) |
+| 0x20 | `B123`: data offset − 0x48; 0x28–0x47: other values, left untouched |
+
+- **`ARC0`**: each table is stored compressed (Level-5 header `size << 3 | method`). A directory is 20 bytes:
+  name hash, first child, child count, first file (u16), file count (u16), where its files' names start,
+  where its own name is.
+- **`B123`**: the tables are stored as they are. A directory is 24 bytes: name hash (CRC-32 of its name)
+  at 0x00, file count (u16) at 0x04, child count (u16) at 0x06, where its files' names start at 0x08, first
+  file at 0x0C, first child at 0x10, where its own name is at 0x14 (`""` for the root, else ending with `/`).
+- **Both**: a file is 16 bytes: CRC-32 of its name, its name (relative to its directory's names), its data
+  offset (relative to the data start), its size. Its path is the directory name followed by the file name.
+  In `archive_op.fa`, files are either `SSZL`-compressed (LZSS, ring of 4,096 bytes from 0xFEE) or stored raw
+  (the `logic/` tables are raw).
+
+**How a modded archive is served** (`runtime/src/level5.cpp`, nothing is written to disk): the RomFS overlay
+serves the archive as pieces. `ARC0` (`arc0_patch`): the file table is rewritten uncompressed (method 0),
+so the name table and the data move down; the new files go after the original data. `B123` (`b123_patch`):
+nothing moves; only the replaced files' entries (offset, size) in the file table change, and the new files
+go after the original archive, 16-byte aligned. Hashes and names stay as they are, since paths do not change.
+
+**Compression**: a replacement can be stored raw, even where the original file is `SSZL`: the game tells
+them apart by the `SSZL` magic. Checked in game (2026-12-20): `a_menu/status_t.arc` (an `SSZL` file) swapped
+for its decompressed bytes shows the Friends screen as before, while 1,000 zero bytes in its place crash the
+game when that screen opens.
 
 ## `mod.ini` manifest
 

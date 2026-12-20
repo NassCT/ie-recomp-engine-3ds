@@ -156,7 +156,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
             auto read = [&](uint64_t off, void *out, uint64_t n) {
                 return off + n <= file->size && dump.read_romfs(file->offset + off, out, n) == n;
             };
-            if (auto arc = level5::read_arc0(read, file->size)) archives.push_back({path, *file, std::move(*arc)});
+            if (auto arc = level5::read_archive(read, file->size)) archives.push_back({path, *file, std::move(*arc)});
             else LOG("mods: %s isn't an archive IE Recomp can read", path.c_str());
         }
         std::map<std::string, std::vector<std::string>> by_name; // file name -> paths with it (each once)
@@ -204,7 +204,13 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
             for (auto &[p, src] : inner)
                 if (a.arc.files.count(p)) mine[p] = src, found[p] = true;
             if (mine.empty()) continue;
-            dump.replace_romfs_file(a.path, level5::arc0_patch(a.arc, mine));
+            std::vector<level5::Piece> pieces = level5::patch(a.arc, mine);
+            if (pieces.empty()) {
+                LOG("mods: %s can't take the %zu file%s meant for it; left as it is", a.path.c_str(), mine.size(),
+                    mine.size() == 1 ? "" : "s");
+                continue;
+            }
+            dump.replace_romfs_file(a.path, std::move(pieces));
             LOG("mods: %zu file%s replaced in %s", mine.size(), mine.size() == 1 ? "" : "s", a.path.c_str());
         }
         for (auto &[p, src] : inner)

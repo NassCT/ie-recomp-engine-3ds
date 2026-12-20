@@ -676,6 +676,18 @@ else()
 endif()
 add_test(NAME test_gsp_irq COMMAND test_gsp_irq)
 
+add_executable(test_level5
+    runtime/tests/test_level5.cpp
+    runtime/src/level5.cpp
+)
+target_include_directories(test_level5 PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_level5 PRIVATE /W4)
+else()
+    target_compile_options(test_level5 PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_level5 COMMAND test_level5)
+
 add_executable(test_mods
     runtime/tests/test_mods.cpp
     runtime/src/mods.cpp
