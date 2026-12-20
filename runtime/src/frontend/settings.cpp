@@ -51,6 +51,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
     "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
     "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next", "touch", "touch_tap",
+    "turbo", "turbo_toggle", "pause",
 };
 
 void Settings::sync_primary_bindings() {
@@ -97,6 +98,9 @@ void Settings::reset_controls() {
     shortcut_keys[SC_STATE_SLOT_NEXT] = {SDL_SCANCODE_F7};
     shortcut_keys[SC_TOUCH] = {};
     shortcut_keys[SC_TOUCH_TAP] = {};
+    shortcut_keys[SC_TURBO] = {SDL_SCANCODE_F};
+    shortcut_keys[SC_TURBO_TOGGLE] = {SDL_SCANCODE_F3};
+    shortcut_keys[SC_PAUSE] = {SDL_SCANCODE_P};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
@@ -110,6 +114,9 @@ void Settings::reset_controls() {
     shortcut_pad[SC_STATE_SLOT_NEXT] = {};
     shortcut_pad[SC_TOUCH] = {SDL_GAMEPAD_BUTTON_LEFT_STICK};
     shortcut_pad[SC_TOUCH_TAP] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    shortcut_pad[SC_TURBO] = {};
+    shortcut_pad[SC_TURBO_TOGGLE] = {};
+    shortcut_pad[SC_PAUSE] = {};
 }
 
 void Settings::reset_ie_controls() {

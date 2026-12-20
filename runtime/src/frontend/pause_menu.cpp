@@ -2537,6 +2537,9 @@ void draw_controls_page() {
         "Next slot",
         "Touch (hold)",
         "Tap",
+        "Auto-A (hold)",
+        "Auto-A (toggle)",
+        "Pause",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
         "Opens or closes the pause menu.",
@@ -2552,11 +2555,15 @@ void draw_controls_page() {
         nullptr,
         nullptr,
         nullptr,
+        "Presses A over and over while held, to go through dialogue quickly.",
+        "Switches Auto-A on or off.",
+        "Freezes the game without opening the menu.",
     };
     // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
     static constexpr int kShortcutOrder[] = {
-        SC_MENU,          SC_FAST_FORWARD,    SC_FAST_FORWARD_TOGGLE, SC_REWIND,      SC_SAVE_STATE, SC_LOAD_STATE,
-        SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT, SC_SCREENSHOT,         SC_FULLSCREEN, SC_SWAP_SCREENS,
+        SC_MENU,         SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO,           SC_TURBO_TOGGLE,
+        SC_REWIND,       SC_SAVE_STATE,   SC_LOAD_STATE,          SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT,
+        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_SWAP_SCREENS,
     };
     for (int i : kShortcutOrder) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
@@ -4111,6 +4118,41 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         text_at(dl, g_st.fonts.bold, 13.5f, ImVec2(lo.x + px, lo.y + py), IM_COL32_WHITE, toast.c_str(), max_w);
     }
 
+    ImGui::End();
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+}
+
+void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string &resume_input) {
+    if (!g_st.initialized || g_st.open) return;
+    int win_w = 1280, win_h = 720;
+    SDL_GetWindowSize(window, &win_w, &win_h);
+    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f);
+
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    const ImVec2 screen{float(win_w), float(win_h)};
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(screen);
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoFocusOnAppearing;
+    ImGui::Begin("##ie_paused", nullptr, kFlags);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 140));
+    const char *title = ui::L("Paused");
+    const float title_css = std::max(32.0f, screen.y / 12.0f) / g_u;
+    const ImVec2 ts = text_size(g_st.fonts.heavy, title_css, title);
+    const ImVec2 at((screen.x - ts.x) * 0.5f, (screen.y - ts.y) * 0.5f);
+    text_at(dl, g_st.fonts.heavy, title_css, ImVec2(at.x + 3, at.y + 3), IM_COL32(0, 0, 0, 160), title);
+    text_at(dl, g_st.fonts.heavy, title_css, at, IM_COL32_WHITE, title);
+    const std::string hint = std::string(ui::L("Press ")) + resume_input + ui::L(" to resume");
+    const float hint_css = std::clamp(screen.y / 36.0f, 14.0f, 40.0f) / g_u;
+    const ImVec2 hs = text_size(g_st.fonts.text, hint_css, hint.c_str());
+    text_at(dl, g_st.fonts.text, hint_css, ImVec2((screen.x - hs.x) * 0.5f, at.y + ts.y + 8.0f),
+            IM_COL32(220, 220, 230, 220), hint.c_str());
     ImGui::End();
     ImGui::Render();
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);

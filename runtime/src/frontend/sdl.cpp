@@ -1942,6 +1942,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     } sub;
 
     bool paused = false;
+    // The pause shortcut (as on DS): the game stops without the menu, the picture dimmed with
+    // "Paused" over it; a double press freezes the picture untouched until another double press.
+    // The menu shortcut opens the menu on top; closing it comes back to this pause.
+    constexpr uint64_t kDoubleTapNs = 350'000'000;
+    bool freeze_view = false, freeze_still = false, back_to_freeze = false;
+    uint64_t freeze_began = 0, freeze_first_tap = 0;
+    bool turbo_latched = false; // Auto-A switched on (the shortcut's toggle)
     FastForwardState ff_state;
     ff_state.set_speed(s.fast_forward_speed);
     // Quick saves: the slot the shortcuts use (1 to savestate::SLOTS), and rewind's settings
@@ -2429,7 +2436,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
-    auto set_game_paused = [&](bool p) {
+    auto set_game_paused = [&](bool p, bool menu = true) {
+        if (!p) freeze_view = back_to_freeze = false;
         if (paused == p) return;
         paused = p;
         pip_dragging = false;
@@ -2456,7 +2464,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         kernel::set_paused(p);
-        pause_menu::set_open(p);
+        pause_menu::set_open(p && menu);
         discord::set_paused(p);
         {
             std::lock_guard lk(audio_lock);
@@ -2474,6 +2482,40 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             std::lock_guard lk(input_lock);
             current_input = {};
         }
+    };
+
+    // the pause shortcut: pauses, freezes on a double press, resumes (as on DS, run_pause)
+    auto on_pause_shortcut = [&] {
+        const uint64_t now = SDL_GetTicksNS();
+        if (!paused) {
+            set_game_paused(true, false);
+            freeze_view = true, freeze_still = false, freeze_began = now, freeze_first_tap = 0;
+        } else if (freeze_view) {
+            if (!freeze_still && now - freeze_began < kDoubleTapNs) {
+                freeze_still = true;
+            } else if (!freeze_still || (freeze_first_tap && now - freeze_first_tap < kDoubleTapNs)) {
+                set_game_paused(false);
+            } else {
+                freeze_first_tap = now;
+            }
+        }
+    };
+    // the menu opened over that pause closes: back to the pause, dimmed at once
+    auto return_to_freeze = [&] {
+        pause_menu::set_open(false);
+        back_to_freeze = false;
+        freeze_view = true, freeze_still = false, freeze_first_tap = 0;
+        freeze_began = SDL_GetTicksNS() - kDoubleTapNs;
+    };
+    // what resumes from that pause, for its hint: the first key bound to it, else its first button
+    auto pause_input_name = [&]() -> std::string {
+        for (int sc : s.shortcut_keys[SC_PAUSE])
+            if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT)
+                return SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false));
+        for (int code : s.shortcut_pad[SC_PAUSE])
+            if (code >= 0 && code < SDL_GAMEPAD_BUTTON_COUNT)
+                if (const char *name = SDL_GetGamepadStringForButton(SDL_GamepadButton(code))) return name;
+        return "pause";
     };
 
     auto finish_benchmark = [&](const BenchmarkStep &step) {
@@ -2701,6 +2743,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
         if (matches_shortcut_pad(s, SC_FAST_FORWARD_TOGGLE, code)) ff_state.toggle();
+        if (matches_shortcut_pad(s, SC_TURBO_TOGGLE, code)) turbo_latched = !turbo_latched;
         if (matches_shortcut_pad(s, SC_SAVE_STATE, code)) savestate::request_save(state_slot);
         if (matches_shortcut_pad(s, SC_LOAD_STATE, code)) savestate::request_load(state_slot);
         if (matches_shortcut_pad(s, SC_STATE_SLOT_PREV, code)) step_state_slot(-1);
@@ -2853,7 +2896,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         pads.push_back(g);
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                     }
-                if (paused) pause_menu::handle_event(e);
+                if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
             }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
@@ -2864,7 +2907,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     return true;
                 });
                 if (!pads.empty()) pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(pads.front()));
-                if (paused) pause_menu::handle_event(e);
+                if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -2877,7 +2920,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     restart_auto_res();
                 }
                 update_audio_focus_gain();
-                if (paused && !is_second_window_event(e)) pause_menu::handle_event(e);
+                if (paused && !freeze_view && !is_second_window_event(e)) pause_menu::handle_event(e);
                 continue;
             }
             if (e.type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED && !e.adevice.recording) {
@@ -2895,7 +2938,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     restart_auto_res();
                 }
                 update_audio_focus_gain();
-                if (paused && !is_second_window_event(e)) pause_menu::handle_event(e);
+                if (paused && !freeze_view && !is_second_window_event(e)) pause_menu::handle_event(e);
                 continue;
             }
 
@@ -2907,10 +2950,27 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 auto trigger_menu = [&] {
                     if (paused && pause_menu::is_modal_open()) {
                         pause_menu::dismiss_modal();
+                    } else if (freeze_view) { // the menu over the pause shortcut's pause
+                        freeze_view = false, back_to_freeze = true;
+                        pause_menu::set_open(true);
+                    } else if (paused && back_to_freeze) {
+                        return_to_freeze();
                     } else {
                         set_game_paused(!paused);
                     }
                 };
+                if (!paused || freeze_view) {
+                    bool pause_pressed = false;
+                    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                        pause_pressed = matches_shortcut_key(s, SC_PAUSE, int(e.key.scancode));
+                    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                        pause_pressed = matches_shortcut_pad(s, SC_PAUSE, int(e.gbutton.button));
+                    if (axis_shortcut != PAD_NONE) pause_pressed = matches_shortcut_pad(s, SC_PAUSE, axis_shortcut);
+                    if (pause_pressed) {
+                        on_pause_shortcut();
+                        continue;
+                    }
+                }
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                     matches_shortcut_key(s, SC_MENU, int(e.key.scancode))) {
                     trigger_menu();
@@ -2928,7 +2988,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
 
             if (paused) {
-                if (!is_second_window_event(e)) pause_menu::handle_event(e);
+                if (!freeze_view && !is_second_window_event(e)) pause_menu::handle_event(e);
                 continue;
             }
 
@@ -2945,6 +3005,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
                     matches_shortcut_key(s, SC_FAST_FORWARD_TOGGLE, int(e.key.scancode)))
                     ff_state.toggle();
+                if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                    matches_shortcut_key(s, SC_TURBO_TOGGLE, int(e.key.scancode)))
+                    turbo_latched = !turbo_latched;
                 if (matches_shortcut_key(s, SC_SWAP_SCREENS, int(e.key.scancode)) ||
                     (clockwork_debug_keys && e.key.scancode == SDL_SCANCODE_TAB))
                     s.swap_screens = !s.swap_screens, relayout();
@@ -3044,6 +3107,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             Input in;
             in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
             for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
+            // Auto-A (as on DS): A down for 3 of the game's frames, up for 3, while the shortcut is
+            // held or switched on
+            {
+                bool turbo_held = false;
+                if (focus.any()) {
+                    const bool *ks = SDL_GetKeyboardState(nullptr);
+                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                        for (int sc : s.shortcut_keys[SC_TURBO])
+                            turbo_held = turbo_held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
+                    for (SDL_Gamepad *g : pads)
+                        for (int code : s.shortcut_pad[SC_TURBO]) turbo_held = turbo_held || pad_pressed(g, code);
+                }
+                if ((turbo_held || turbo_latched) && (game_frames.load(std::memory_order_relaxed) / 3) % 2 == 0)
+                    in.buttons |= BTN_A;
+            }
             float mx = 0.0f, my = 0.0f;
             const uint32_t mouse_buttons = SDL_GetMouseState(&mx, &my);
             const bool ldown = !pip_dragging && ((mouse_buttons & SDL_BUTTON_LMASK) != 0);
@@ -3603,7 +3681,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             menu_shot_opened = true;
             set_game_paused(true);
         }
-        if (paused) {
+        if (freeze_view) {
+            if (!freeze_still && SDL_GetTicksNS() - freeze_began >= kDoubleTapNs) { // dimmed, "Paused"
+                SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+                pause_menu::render_paused(window, renderer, pause_input_name());
+                SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            }
+        } else if (paused) {
             SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
             pause_menu::Action act = pause_menu::render(window, renderer);
             if (menu_shot_opened && ++menu_shot_frames >= menu_shot_after) {
@@ -3617,7 +3701,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 clean_shutdown(0);
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
-            if (act == pause_menu::Action::Resume) {
+            if (act == pause_menu::Action::Resume && back_to_freeze) {
+                return_to_freeze();
+            } else if (act == pause_menu::Action::Resume) {
                 set_game_paused(false);
             } else if (act == pause_menu::Action::SaveState || act == pause_menu::Action::LoadState) {
                 // as on the DS: the menu closes, and the game saves or loads at its next safe point

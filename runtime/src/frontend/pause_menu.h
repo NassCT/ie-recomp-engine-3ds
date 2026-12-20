@@ -96,6 +96,9 @@ struct AchievementToast {
 // Draws non-interactive localized HUD toast (bottom-center), status badge (top-right),
 // and/or sliding achievement unlock banner during unpaused gameplay using the embedded
 // 6-language fonts. No-op when nothing is visible.
+// The pause shortcut's pause (as on DS): the picture dimmed, "Paused" in the middle and how to
+// resume (`resume_input`, the key or button bound to the shortcut) under it.
+void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string &resume_input);
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement = nullptr);
 

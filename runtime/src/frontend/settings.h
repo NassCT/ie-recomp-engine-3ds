@@ -39,6 +39,9 @@ enum Shortcut : int {
     SC_STATE_SLOT_NEXT,
     SC_TOUCH,           // hold: the stylus down at the controller's cursor
     SC_TOUCH_TAP,       // a short touch at the cursor
+    SC_TURBO,           // hold: A pressed over and over (Auto-A, as on DS)
+    SC_TURBO_TOGGLE,    // Auto-A on or off
+    SC_PAUSE,           // the game stops without the menu (as on DS)
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];

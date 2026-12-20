@@ -65,6 +65,10 @@ constexpr DefaultBinding kDefaultBindings[] = {
     // the stylus at the controller's cursor: held down, or a short tap (as on the DS games)
     {"touch", "", "leftstick"},
     {"touch_tap", "", "rightstick"},
+    // Auto-A (A pressed over and over) held or switched, and the pause without the menu (as on DS)
+    {"turbo", "F", ""},
+    {"turbo_toggle", "F3", ""},
+    {"pause", "P", ""},
 };
 
 } // namespace

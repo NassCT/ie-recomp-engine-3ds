@@ -64,6 +64,11 @@ static void test_defaults_and_mapping() {
     CHECK(v.keyboard["CIRCLE_UP"].size() == 1 && v.keyboard["CIRCLE_UP"][0] == "W");
     CHECK(v.keyboard["menu"].size() == 1 && v.keyboard["menu"][0] == "Escape");
     CHECK(v.keyboard["fast_forward"].size() == 1 && v.keyboard["fast_forward"][0] == "Tab");
+    // Auto-A and the pause without the menu, as on DS
+    CHECK(v.keyboard["turbo"].size() == 1 && v.keyboard["turbo"][0] == "F");
+    CHECK(v.keyboard["turbo_toggle"].size() == 1 && v.keyboard["turbo_toggle"][0] == "F3");
+    CHECK(v.keyboard["pause"].size() == 1 && v.keyboard["pause"][0] == "P");
+    CHECK(v.gamepad["turbo"].empty() && v.gamepad["pause"].empty());
     CHECK(v.keyboard["fast_forward_toggle"].size() == 1 && v.keyboard["fast_forward_toggle"][0] == "F2");
     CHECK(v.gamepad["A"].size() == 1 && v.gamepad["A"][0] == "east");
     CHECK(v.gamepad["menu"].size() == 1 && v.gamepad["menu"][0] == "guide");
