@@ -40,6 +40,7 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `save_now.py [copy]` | Saves from the field and copies the save file |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
+| `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
 | `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, read from the field camera's matrix (default camera only), fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
 
 ## Formation screen
@@ -54,8 +55,10 @@ player). `ie3lib.formation_swap()` reads the mode from a screenshot first.
 
 The live score of an 11v11 match is at `0x08B40AE8` (Raimon) and `0x08B40AE9` (opponent). The pair at
 `0x08B3D6DD`/`0x08B3D6DE` (`lt` in the logs) belongs to the match's logic object and lags: it misses goals.
-`ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle keeps its
-score elsewhere (both pairs stay 0-0). On the 4v4 screen before kick-off, `match.py` touches Start: in the middle for a random battle (Run away, Start,
+`ie3lib.set_score()` writes the real one (for tests of the port: a quick defeat, for example). A 4v4 battle uses the same live
+pair: in a random battle (chapter 3, Raimon Gate) Raimon's goal made it 1-0 there (2026-12-20), but two other random
+battles won by the bot ("Score the first goal!") left it at 0-0: where those keep their score is not found yet. `find_score.py --watch`, started beside
+`match.py`, lists the bytes of the heap that count up during a battle, to look for such counters. On the 4v4 screen before kick-off, `match.py` touches Start: in the middle for a random battle (Run away, Start,
 Menu), at 90,220 for a story battle (Start and Menu only), found from a screenshot (`ie3lib.mini_start_touch()`).
 
 ## Friendship Points
