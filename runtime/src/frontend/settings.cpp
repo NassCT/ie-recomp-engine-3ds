@@ -50,7 +50,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
     "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
-    "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next",
+    "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next", "touch", "touch_tap",
 };
 
 void Settings::sync_primary_bindings() {
@@ -95,10 +95,12 @@ void Settings::reset_controls() {
     shortcut_keys[SC_LOAD_STATE] = {SDL_SCANCODE_F9};
     shortcut_keys[SC_STATE_SLOT_PREV] = {SDL_SCANCODE_F6};
     shortcut_keys[SC_STATE_SLOT_NEXT] = {SDL_SCANCODE_F7};
+    shortcut_keys[SC_TOUCH] = {};
+    shortcut_keys[SC_TOUCH_TAP] = {};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
-    shortcut_pad[SC_SWAP_SCREENS] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    shortcut_pad[SC_SWAP_SCREENS] = {};
     shortcut_pad[SC_FAST_FORWARD] = {PAD_RIGHT_TRIGGER};
     shortcut_pad[SC_FAST_FORWARD_TOGGLE] = {};
     shortcut_pad[SC_REWIND] = {PAD_LEFT_TRIGGER};
@@ -106,6 +108,8 @@ void Settings::reset_controls() {
     shortcut_pad[SC_LOAD_STATE] = {};
     shortcut_pad[SC_STATE_SLOT_PREV] = {};
     shortcut_pad[SC_STATE_SLOT_NEXT] = {};
+    shortcut_pad[SC_TOUCH] = {SDL_GAMEPAD_BUTTON_LEFT_STICK};
+    shortcut_pad[SC_TOUCH_TAP] = {SDL_GAMEPAD_BUTTON_RIGHT_STICK};
 }
 
 void Settings::reset_ie_controls() {
@@ -445,6 +449,9 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     upscaler = v.upscaler;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
+    cursor_stick = v.cursor_stick;
+    cursor_speed = v.cursor_speed;
+    cursor_acceleration = v.cursor_acceleration;
 
     volume = v.volume;
     mute = v.mute;
@@ -524,6 +531,9 @@ void Settings::save() const {
         v.upscaler = upscaler;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
+        v.cursor_stick = cursor_stick;
+        v.cursor_speed = cursor_speed;
+        v.cursor_acceleration = cursor_acceleration;
 
         v.volume = volume;
         v.mute = mute;

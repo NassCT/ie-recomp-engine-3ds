@@ -2466,6 +2466,34 @@ void draw_controls_page() {
         draw_binding_row(bid.c_str(), ui::L(CONTROLS[i].label), false, i, is_pad);
     }
 
+    // The touch screen without a mouse, as on the DS games: a stick moves a cursor over it,
+    // Touch (held) and Tap put the stylus down there.
+    section_header(ui::L("TOUCH SCREEN"));
+    if (is_pad) {
+        int stick_idx = s.cursor_stick == "left" ? 1 : s.cursor_stick == "off" ? 2 : 0;
+        if (choice_row("ctrl_cursor_stick", ui::L("Stylus cursor"), stick_idx,
+                       {ui::L("Right stick"), ui::L("Left stick"), ui::L("Off")},
+                       ui::L("The stick that moves a cursor over the bottom screen, to play without a mouse."))) {
+            static const char *const kSticks[] = {"right", "left", "off"};
+            s.cursor_stick = kSticks[stick_idx];
+            s.save();
+        }
+        const bool cursor_off = s.cursor_stick == "off";
+        if (slider_row("ctrl_cursor_speed", ui::L("Cursor speed"), s.cursor_speed, 1, 10, 1, "",
+                       ui::L("How fast the cursor crosses the screen."), cursor_off))
+            s.save();
+        if (toggle_row("ctrl_cursor_accel", ui::L("Cursor acceleration"), s.cursor_acceleration,
+                       ui::L("Slower near the middle of the stick for aiming, faster when it stays pushed all the way."),
+                       cursor_off))
+            s.save();
+    }
+    for (int i : {int(SC_TOUCH), int(SC_TOUCH_TAP)}) {
+        std::string bid = std::string("bind_s_") + std::to_string(i);
+        draw_binding_row(bid.c_str(), ui::L(i == SC_TOUCH ? "Touch (hold)" : "Tap"), true, i, is_pad, nullptr);
+    }
+    note_box(is_pad ? ui::L("Touch: the stylus stays down at the cursor while held; moving the cursor meanwhile draws a line (passes, runs, shots in a match). Tap: a short touch at the cursor.")
+                    : ui::L("Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too."));
+
     section_header(ui::L("SHORTCUTS"));
     static const char *const kShortcutLabels[SHORTCUT_COUNT] = {
         "Pause menu",
@@ -2479,6 +2507,8 @@ void draw_controls_page() {
         "Quick load",
         "Previous slot",
         "Next slot",
+        "Touch (hold)",
+        "Tap",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
         "Opens or closes the pause menu.",
@@ -2490,6 +2520,8 @@ void draw_controls_page() {
         "Goes back in time while held, a few seconds at most.",
         "Keeps the game exactly as it is in the chosen slot; the game's own save is not touched.",
         "Brings back the game kept in the chosen slot.",
+        nullptr,
+        nullptr,
         nullptr,
         nullptr,
     };
@@ -3022,6 +3054,9 @@ void restore_page() {
         g_st.capturing = false;
         s.button_icons = d.button_icons;
         s.keys_by_position = d.keys_by_position;
+        s.cursor_stick = d.cursor_stick;
+        s.cursor_speed = d.cursor_speed;
+        s.cursor_acceleration = d.cursor_acceleration;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();

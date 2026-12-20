@@ -37,6 +37,8 @@ enum Shortcut : int {
     SC_LOAD_STATE,      // quick load from it
     SC_STATE_SLOT_PREV, // pick the slot (1 to 6)
     SC_STATE_SLOT_NEXT,
+    SC_TOUCH,           // hold: the stylus down at the controller's cursor
+    SC_TOUCH_TAP,       // a short touch at the cursor
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
@@ -99,6 +101,9 @@ struct Settings {
     std::string upscaler = "off";         // off, fsr1 (GPU renderer)
     bool integer_scale = false;           // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                 // 1..4: the window's size in stacked and side-by-side
+    std::string cursor_stick = "right";   // the stick moving the stylus cursor: right, left, off
+    int cursor_speed = 4;                 // 1..10
+    bool cursor_acceleration = true;
     bool mute = false;
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string game_language = "auto";   // auto, en, fr, de, it, es

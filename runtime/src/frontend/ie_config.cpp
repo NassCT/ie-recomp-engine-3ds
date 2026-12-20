@@ -54,7 +54,7 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"menu", "Escape", "guide"},
     {"fullscreen", "F11", ""},
     {"screenshot", "F12", ""},
-    {"swap_screens", "F4", "rightstick"},
+    {"swap_screens", "F4", ""},
     {"fast_forward", "Tab", "righttrigger"},
     {"fast_forward_toggle", "F2", ""},
     {"rewind", "R", "lefttrigger"},
@@ -62,6 +62,9 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"load_state", "F9", ""},
     {"state_slot_prev", "F6", ""},
     {"state_slot_next", "F7", ""},
+    // the stylus at the controller's cursor: held down, or a short tap (as on the DS games)
+    {"touch", "", "leftstick"},
+    {"touch_tap", "", "rightstick"},
 };
 
 } // namespace
@@ -367,9 +370,6 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "; 2D HUD size and widescreen camera zoom (percent).\n"
       << "hud_size = 80\n"
       << "camera_zoom = 90\n"
-      << "\n"
-      << "[audio]\n"
-      << "volume = 35\n"
       << "; Anti-aliasing of the finished picture: off, fxaa or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
       << "; Upscaling by the graphics card up to the window size: off or fsr1 (AMD FSR 1, GPU renderer only).\n"
@@ -378,6 +378,9 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "integer_scale = false\n"
       << "; Window size in multiples of the 3DS screens (1..4), with layout = stacked or side-by-side.\n"
       << "window_scale = 2\n"
+      << "\n"
+      << "[audio]\n"
+      << "volume = 35\n"
       << "mute = false\n"
       << "mute_unfocused = false\n"
       << "mono = false\n"
@@ -405,10 +408,17 @@ std::string default_ie3_ini(const std::string &game_title) {
     for (const DefaultBinding &b : kDefaultBindings) {
         s << b.name << (b.keyboard[0] ? std::string(" = ") + b.keyboard : " =") << "\n";
     }
-    s << "\n[gamepad]\n";
+    s << "\n; Stylus: cursor_stick (right, left or off) moves a cursor over the touch screen; touch (hold)\n"
+      << "; puts the stylus down at the cursor (moving it meanwhile drags), touch_tap taps there.\n"
+      << "; cursor_speed: 1 to 10; cursor_acceleration: slower near the middle of the stick, faster when\n"
+      << "; it stays pushed all the way.\n"
+      << "[gamepad]\n";
     for (const DefaultBinding &b : kDefaultBindings) {
         s << b.name << (b.gamepad[0] ? std::string(" = ") + b.gamepad : " =") << "\n";
     }
+    s << "cursor_stick = right\n"
+      << "cursor_speed = 4\n"
+      << "cursor_acceleration = true\n";
     return s.str();
 }
 
@@ -509,6 +519,12 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     v.hud_size = ini.get_int("video", "hud_size", 50, 120, 80);
     v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 90);
+    const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
+    v.post_aa = (aa == "fxaa" || aa == "smaa") ? aa : "off";
+    const std::string up = to_lower_ascii(trim_ascii(ini.get("video", "upscaler", "off")));
+    v.upscaler = up == "fsr1" ? up : "off";
+    v.integer_scale = ini.get_bool("video", "integer_scale", false);
+    v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
     v.volume = ini.get_int("audio", "volume", 0, 100, 35);
     v.mute = ini.get_bool("audio", "mute", false);
@@ -519,12 +535,6 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
     if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es" || ul == "de") v.ui_language = ul;
     else v.ui_language = "en";
-    const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
-    v.post_aa = (aa == "fxaa" || aa == "smaa") ? aa : "off";
-    const std::string up = to_lower_ascii(trim_ascii(ini.get("video", "upscaler", "off")));
-    v.upscaler = up == "fsr1" ? up : "off";
-    v.integer_scale = ini.get_bool("video", "integer_scale", false);
-    v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
@@ -542,10 +552,19 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
     v.keys_by_position = ini.get_bool("keyboard", "by_position", true);
+    const std::string stick = to_lower_ascii(trim_ascii(ini.get("gamepad", "cursor_stick", "right")));
+    v.cursor_stick = (stick == "left" || stick == "off") ? stick : "right";
+    v.cursor_speed = ini.get_int("gamepad", "cursor_speed", 1, 10, 4);
+    v.cursor_acceleration = ini.get_bool("gamepad", "cursor_acceleration", true);
 
+    // Files written before the stylus cursor had the right stick's click on swap_screens: it is
+    // touch_tap's now (as on the DS games), so that old default goes when touch_tap is not set yet.
+    const bool stylus_keys_new = !ini.has("gamepad", "touch_tap");
     for (const DefaultBinding &b : kDefaultBindings) {
         std::string kb = ini.has("keyboard", b.name) ? ini.get("keyboard", b.name) : std::string(b.keyboard);
         std::string gp = ini.has("gamepad", b.name) ? ini.get("gamepad", b.name) : std::string(b.gamepad);
+        if (stylus_keys_new && std::string(b.name) == "swap_screens" && to_lower_ascii(trim_ascii(gp)) == "rightstick")
+            gp.clear();
         v.keyboard[b.name] = parse_binding_list(kb);
         v.gamepad[b.name] = parse_binding_list(gp);
     }
@@ -576,6 +595,10 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "api", v.api);
     ini.set("video", "hud_size", std::to_string(std::clamp(v.hud_size, 50, 120)));
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
+    ini.set("video", "post_aa", v.post_aa);
+    ini.set("video", "upscaler", v.upscaler);
+    ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
+    ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
 
     ini.set("audio", "volume", std::to_string(std::clamp(v.volume, 0, 100)));
     ini.set("audio", "mute", v.mute ? "true" : "false");
@@ -595,15 +618,14 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
     for (const DefaultBinding &b : kDefaultBindings) {
-    ini.set("video", "post_aa", v.post_aa);
-    ini.set("video", "upscaler", v.upscaler);
-    ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
-    ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
         if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())
             ini.set("keyboard", b.name, join_binding_list(it->second));
         if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
             ini.set("gamepad", b.name, join_binding_list(it->second));
     }
+    ini.set("gamepad", "cursor_stick", v.cursor_stick);
+    ini.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
+    ini.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");
 }
 
 void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v) {
@@ -633,6 +655,9 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
             if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
                 other.set("gamepad", b.name, join_binding_list(it->second));
         }
+        other.set("gamepad", "cursor_stick", v.cursor_stick);
+        other.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
+        other.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");
         other.save(sibling);
     }
 }

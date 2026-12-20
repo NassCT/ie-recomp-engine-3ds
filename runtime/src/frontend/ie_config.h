@@ -124,6 +124,10 @@ struct IeConfigValues {
 
     // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
     bool keys_by_position = true;
+    // [gamepad] stylus cursor: the stick that moves it over the touch screen, its speed, its acceleration
+    std::string cursor_stick = "right";   // right, left, off
+    int cursor_speed = 4;                 // 1..10
+    bool cursor_acceleration = true;
     std::map<std::string, std::vector<std::string>> keyboard;
     std::map<std::string, std::vector<std::string>> gamepad;
 };

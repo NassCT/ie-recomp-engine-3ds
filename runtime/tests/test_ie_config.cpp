@@ -581,8 +581,74 @@ static void test_discord_payload_hygiene() {
     CHECK(hs == std::string("{\"v\":1,\"client_id\":\"") + discord::kDefaultAppId + "\"}");
 }
 
+// DS parity (roadmap 7.6): anti-aliasing, FSR 1, window size, pixel-perfect scaling and the
+// controller's stylus cursor, with the DS games' defaults and the right stick's old default moved.
+static void test_display_extras_and_stylus() {
+    IniFile ini;
+    ini.parse(default_ie3_ini("Inazuma Eleven 3"));
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.post_aa == "off");
+    CHECK(v.upscaler == "off");
+    CHECK(v.integer_scale == false);
+    CHECK(v.window_scale == 2);
+    CHECK(v.cursor_stick == "right");
+    CHECK(v.cursor_speed == 4);
+    CHECK(v.cursor_acceleration == true);
+    CHECK((v.gamepad["touch"] == std::vector<std::string>{"leftstick"}));
+    CHECK((v.gamepad["touch_tap"] == std::vector<std::string>{"rightstick"}));
+    CHECK(v.gamepad["swap_screens"].empty());
+    CHECK((v.keyboard["swap_screens"] == std::vector<std::string>{"F4"}));
+
+    IniFile odd;
+    odd.parse("[video]\npost_aa = SMAA\nupscaler = fsr1\ninteger_scale = true\nwindow_scale = 9\n"
+              "[gamepad]\ncursor_stick = left\ncursor_speed = 0\ncursor_acceleration = false\n");
+    v = load_ie_values(odd, 16.0f / 9.0f, 60.0f);
+    CHECK(v.post_aa == "smaa");
+    CHECK(v.upscaler == "fsr1");
+    CHECK(v.integer_scale == true);
+    CHECK(v.window_scale == 4); // out of range: clamped
+    CHECK(v.cursor_stick == "left");
+    CHECK(v.cursor_speed == 1);
+    CHECK(v.cursor_acceleration == false);
+    odd.parse("[video]\npost_aa = msaa\nupscaler = dlss\n[gamepad]\ncursor_stick = middle\n");
+    v = load_ie_values(odd, 16.0f / 9.0f, 60.0f);
+    CHECK(v.post_aa == "off");
+    CHECK(v.upscaler == "off");
+    CHECK(v.cursor_stick == "right");
+
+    // a file from before the stylus: the right stick's click leaves swap_screens for touch_tap
+    IniFile old_file;
+    old_file.parse("[gamepad]\nswap_screens = rightstick\n");
+    v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
+    CHECK(v.gamepad["swap_screens"].empty());
+    CHECK((v.gamepad["touch_tap"] == std::vector<std::string>{"rightstick"}));
+    // once touch_tap is in the file, the player's own choice stays
+    old_file.parse("[gamepad]\nswap_screens = rightstick\ntouch_tap =\n");
+    v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
+    CHECK((v.gamepad["swap_screens"] == std::vector<std::string>{"rightstick"}));
+    CHECK(v.gamepad["touch_tap"].empty());
+
+    IniFile out;
+    v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    v.post_aa = "fxaa";
+    v.upscaler = "fsr1";
+    v.integer_scale = true;
+    v.window_scale = 3;
+    v.cursor_stick = "off";
+    v.cursor_speed = 7;
+    store_ie_values(out, v);
+    IeConfigValues back = load_ie_values(out, 16.0f / 9.0f, 60.0f);
+    CHECK(back.post_aa == "fxaa");
+    CHECK(back.upscaler == "fsr1");
+    CHECK(back.integer_scale == true);
+    CHECK(back.window_scale == 3);
+    CHECK(back.cursor_stick == "off");
+    CHECK(back.cursor_speed == 7);
+}
+
 int main() {
     test_defaults_and_mapping();
+    test_display_extras_and_stylus();
     test_auto_rules_and_widescreen_16_10();
     test_fps_cap_filter_icons_and_pip();
     test_language_mapping();

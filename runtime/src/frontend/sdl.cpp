@@ -26,6 +26,7 @@
 #include "log.h"
 #include "screen_layout.h"
 #include "settings.h"
+#include "stylus_cursor.h"
 #include "video/gpu/gpu.h"
 #include "video/post/post.h"
 #include "video/pica.h"
@@ -1217,6 +1218,54 @@ void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRec
     }
 }
 
+// A ring (or a disc, with inner = 0) in the renderer's units, filled with one colour.
+void fill_ring(SDL_Renderer *r, float cx, float cy, float outer, float inner, SDL_FColor color) {
+    constexpr int kSides = 24;
+    SDL_Vertex v[kSides * 2];
+    int index[kSides * 6];
+    for (int i = 0; i < kSides; i++) {
+        const float a = float(i) * 6.2831853f / kSides;
+        const float c = std::cos(a), sn = std::sin(a);
+        v[i * 2] = {{cx + c * outer, cy + sn * outer}, color, {0, 0}};
+        v[i * 2 + 1] = {{cx + c * inner, cy + sn * inner}, color, {0, 0}};
+        const int j = (i + 1) % kSides;
+        const int quad[6] = {i * 2, i * 2 + 1, j * 2, j * 2, i * 2 + 1, j * 2 + 1};
+        std::copy(quad, quad + 6, index + i * 6);
+    }
+    SDL_RenderGeometry(r, nullptr, v, kSides * 2, index, kSides * 6);
+}
+
+// The controller's stylus cursor over the bottom screen drawn at `dst` (showing the part
+// src_x..src_x + src_w of its picture), as on the DS games: a white ring with a dark edge,
+// filled in yellow while the stylus is down, clipped to the screen. Fades out a few seconds
+// after its last use; not drawn while the mouse touches.
+void draw_stylus_cursor(SDL_Renderer *r, const StylusCursor &st, bool mouse_touching, const SDL_FRect &dst, float src_x,
+                        float src_w) {
+    if (!r || mouse_touching) return;
+    const float alpha = st.alpha(SDL_GetTicksNS());
+    if (alpha <= 0.0f) return;
+    float x = 0, y = 0;
+    if (!stylus_draw_point(st.x, st.y, dst.x, dst.y, dst.w, dst.h, src_x, src_w, x, y)) return;
+    const float k = dst.h / StylusCursor::kHeight; // drawing units per touch-screen pixel
+    SDL_BlendMode prev_blend = SDL_BLENDMODE_NONE;
+    SDL_GetRenderDrawBlendMode(r, &prev_blend);
+    const bool had_clip = SDL_RenderClipEnabled(r);
+    SDL_Rect prev_clip = {};
+    if (had_clip) SDL_GetRenderClipRect(r, &prev_clip);
+    const int cx0 = int(std::floor(dst.x)), cy0 = int(std::floor(dst.y));
+    const SDL_Rect clip = {cx0, cy0, std::max(0, int(std::ceil(dst.x + dst.w)) - cx0),
+                           std::max(0, int(std::ceil(dst.y + dst.h)) - cy0)};
+    SDL_SetRenderClipRect(r, &clip);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    const float size = std::max(6.0f * k, 7.0f);
+    fill_ring(r, x, y, size + k, size * 0.45f - k * 0.5f, {0.04f, 0.08f, 0.2f, 0.85f * alpha});
+    fill_ring(r, x, y, size, size * 0.45f, {1, 1, 1, alpha});
+    if (st.pen) fill_ring(r, x, y, size * 0.45f, 0, {1, 0.83f, 0.3f, alpha});
+    else fill_ring(r, x, y, std::max(k * 0.8f, 1.0f), 0, {1, 1, 1, alpha});
+    SDL_SetRenderClipRect(r, had_clip ? &prev_clip : nullptr);
+    SDL_SetRenderDrawBlendMode(r, prev_blend);
+}
+
 const char *sdl_renderer_driver_for_api(const std::string &api) {
     if (api == "d3d11") return "direct3d11";
     if (api == "d3d12") return "direct3d12";
@@ -1603,6 +1652,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     Layout layout;
     layout.update();
+    // the controller's stylus cursor ([gamepad] cursor_stick, cursor_speed, cursor_acceleration)
+    StylusCursor stylus;
+    bool mouse_touching = false; // the mouse is the stylus this frame: the cursor hides
+    auto configure_stylus = [&] {
+        stylus.stick = StylusCursor::stick_from_name(s.cursor_stick.c_str());
+        stylus.speed = float(std::clamp(s.cursor_speed, 1, 10));
+        stylus.accelerate = s.cursor_acceleration;
+    };
+    configure_stylus();
     // Stacked and side by side keep the 3DS screens' shape: the window is sized in whole multiples
     // of them ([video] window_scale) and, with [video] integer_scale, the picture is enlarged by
     // whole multiples only (also in the second window), as on the DS games.
@@ -2116,6 +2174,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                                                  output_pixels_per_unit(sub.renderer)));
             SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             if (s.filter == FILTER_LCD) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
+            if (sec == 1) draw_stylus_cursor(sub.renderer, stylus, mouse_touching, dst, 0.0f, sub.logical_w);
         }
         if (dim) {
             SDL_SetRenderDrawBlendMode(sub.renderer, SDL_BLENDMODE_BLEND);
@@ -2986,6 +3045,38 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
             }
+            mouse_touching = in.touching;
+            {
+                // the controller's stylus: the chosen stick of the pad pushed the furthest
+                configure_stylus();
+                float ax = 0.0f, ay = 0.0f;
+                bool touch_held = false, tap_held = false;
+                if (focus.any()) {
+                    const SDL_GamepadAxis gx = stylus.stick == 2 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX;
+                    const SDL_GamepadAxis gy = stylus.stick == 2 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY;
+                    for (SDL_Gamepad *g : pads) {
+                        const float pxa = std::clamp(SDL_GetGamepadAxis(g, gx) / 32767.0f, -1.0f, 1.0f);
+                        const float pya = std::clamp(SDL_GetGamepadAxis(g, gy) / 32767.0f, -1.0f, 1.0f);
+                        if (pxa * pxa + pya * pya > ax * ax + ay * ay) ax = pxa, ay = pya;
+                        for (int code : s.shortcut_pad[SC_TOUCH]) touch_held = touch_held || pad_pressed(g, code);
+                        for (int code : s.shortcut_pad[SC_TOUCH_TAP]) tap_held = tap_held || pad_pressed(g, code);
+                    }
+                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                        const bool *ks = SDL_GetKeyboardState(nullptr);
+                        auto key_held = [&](int sc) { return sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]; };
+                        for (int sc : s.shortcut_keys[SC_TOUCH]) touch_held = touch_held || key_held(sc);
+                        for (int sc : s.shortcut_keys[SC_TOUCH_TAP]) tap_held = tap_held || key_held(sc);
+                    }
+                }
+                const bool was_down = stylus.pen;
+                if (stylus.tick(ax, ay, touch_held, tap_held, SDL_GetTicksNS()) && !in.touching) {
+                    in.touching = true;
+                    in.touch_x = stylus.touch_x();
+                    in.touch_y = stylus.touch_y();
+                    if (!was_down && log_cfg::diagnostic)
+                        LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
+                }
+            }
             {
                 std::lock_guard lk(input_lock);
                 current_input = in;
@@ -3235,6 +3326,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            if (i == 1) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
