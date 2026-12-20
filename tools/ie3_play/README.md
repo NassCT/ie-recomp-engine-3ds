@@ -16,9 +16,9 @@ python3 tools/ie3_play/boot.py          # title screen -> continue -> field
 ```
 
 A game started on a control folder whose `ctl/cmd` already has lines replays all of them: start every new
-process on a fresh `ctl/` folder. A quick save keeps the save-data folder of the session that made it: after
-loading another session's quick save, in-game saves are written into that other session's `data/` (copy them
-from there, or restart from the save file).
+process on a fresh `ctl/` folder. A quick save stores its paths relative to the data folder, so loading
+another session's quick save keeps writing in-game saves into the current session's `data/` (quick saves made
+before this fix still point at the folder of the session that made them).
 
 Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
 `state load 2`, `rewind 30g`); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.

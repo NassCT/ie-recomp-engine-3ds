@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace stdfs = std::filesystem;
@@ -142,12 +143,37 @@ void format_short_83(const std::string &name, uint8_t stem_out[8], uint8_t ext_o
         ext_out[i] = uint8_t(std::toupper(static_cast<unsigned char>(ext[i])));
 }
 
-// paths in savestates, as UTF-8
-std::string path_text(const stdfs::path &p) {
+// paths in savestates, as UTF-8. A path inside the data folder is stored relative to it ("@state/..."),
+// so a savestate loaded from another folder (moved install, other computer) keeps writing the game's
+// save into the current data folder, not into the folder of the session that made the savestate.
+// Older savestates hold absolute paths and still load as before.
+constexpr std::string_view STATE_PREFIX = "@state/";
+
+std::string utf8_of(const stdfs::path &p) {
     const std::u8string u = p.u8string();
     return std::string(u.begin(), u.end());
 }
-stdfs::path path_from(const std::string &s) { return stdfs::path(std::u8string(s.begin(), s.end())); }
+
+std::string path_text(const stdfs::path &p) {
+    if (!p.empty() && p.is_absolute()) {
+        const stdfs::path rel = p.lexically_normal().lexically_relative(platform::state_dir().lexically_normal());
+        if (!rel.empty() && *rel.begin() != "..") {
+            if (rel == ".") return std::string(STATE_PREFIX);
+            const std::u8string g = rel.generic_u8string();
+            return std::string(STATE_PREFIX) + std::string(g.begin(), g.end());
+        }
+    }
+    return utf8_of(p);
+}
+
+stdfs::path path_from(const std::string &s) {
+    if (s.rfind(STATE_PREFIX, 0) == 0) {
+        const std::string rest = s.substr(STATE_PREFIX.size());
+        const stdfs::path rel(std::u8string(rest.begin(), rest.end()));
+        return rel.empty() ? platform::state_dir() : platform::state_dir() / rel;
+    }
+    return stdfs::path(std::u8string(s.begin(), s.end()));
+}
 
 // ---- files ----
 
