@@ -20,6 +20,7 @@
 #include "ie_config.h"
 #include "launcher.h"
 #include "pause_menu.h"
+#include "perf_warning.h"
 #include "second_window.h"
 #include "ui/ui_lang.h"
 #include "kernel/kernel.h"
@@ -705,6 +706,7 @@ bool audio_fast_forward = false;       // protected by audio_lock
 bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
+std::atomic<uint32_t> audio_starves{0}; // times the sound ran out, for the slowdown warning
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
 std::vector<int16_t> audio_work_buf;   // protected by audio_lock (persistent chunk scratch)
@@ -1374,7 +1376,10 @@ void play_audio(const int16_t *samples, int frames) {
     const uint32_t prev_underruns = audio_pacer.stats().underruns;
     const audio::AudioPacer::Decision d =
         audio_pacer.next(queued, frames, effective_underrun, false, 0, silent_frame);
-    if (audio_pacer.stats().underruns > prev_underruns) audio_period_underruns++;
+    if (audio_pacer.stats().underruns > prev_underruns) {
+        audio_period_underruns++;
+        audio_starves.fetch_add(1, std::memory_order_relaxed);
+    }
     SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
     if (d.push) {
         if (d.silence > 0) {
@@ -2235,7 +2240,32 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
     uint64_t auto_prev_present_ns = 0;
+    // The PC does not keep up with the 3D resolution chosen by hand (perf_warning.h, as on the DS
+    // games): the player is told once (a notice over the game, then a question in the pause menu)
+    // and offered a lower one. Nothing changes without their answer.
+    SlowWarning slow;
+    bool slow_started = false;
+    bool slow_skip = false;          // fast forward or rewinding during this second: not judged
+    int slow_from = 0, slow_to = 0;  // the offer, while it can be answered (0: none)
+    bool slow_notice = false;        // the notice is waiting to be shown, or shown
+    uint64_t slow_notice_since = 0;  // when it appeared (0: not yet)
+    uint64_t slow_offer_until = 0;   // the menu asks until then (0: until the notice appears)
+    uint64_t slow_next_second = 0;
+    uint64_t slow_last_serial = 0;
+    int slow_late = 0;               // frames over a frame's time in this second
+    uint32_t slow_prev_starves = 0;
+    uint64_t slow_test_frame = 0;    // NTR_SLOW_NOTICE=<frame>: the notice at that game frame (tests)
+    if (const char *e = std::getenv("NTR_SLOW_NOTICE"); e && *e) slow_test_frame = std::strtoull(e, nullptr, 10);
+    auto end_slow_offer = [&] {
+        slow.stop();
+        slow_from = slow_to = 0;
+        slow_notice = false;
+        slow_offer_until = 0;
+        pause_menu::set_lower_3d_offer(0, 0, nullptr);
+        pause_menu::set_slow_notice(0, 0, 0.0f);
+    };
     auto restart_auto_res = [&] {
+        if (slow_started) slow.restart(SDL_GetTicksNS());
         if (!auto_res_configured) return;
         auto_res.restart(SDL_GetTicksNS());
         auto_res_feeder.reset(pica::take_frame_timing().serial, top_frames.load(std::memory_order_relaxed));
@@ -2400,6 +2430,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         auto_prev_present_ns = 0;
         restart_auto_res();
         ff_state.set_paused(p);
+        if (p && slow_notice) { // the menu asks now: the notice has done its job
+            slow_notice = false;
+            if (!slow_notice_since) {
+                slow_notice_since = SDL_GetTicksNS();
+                slow_offer_until = slow_notice_since + 72'000'000'000ull;
+            }
+        }
         if (p) {
             kernel::set_speed(1);
             if (ff_active) {
@@ -3519,6 +3556,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
 
+            // the slowdown notice: kNoticeS over the game, then the menu still asks for kOfferS
+            float notice_shown = 0.0f;
+            if (slow_notice) {
+                constexpr double kNoticeS = 12, kOfferS = 60, kSlideS = 0.35;
+                const uint64_t tnow = SDL_GetTicksNS();
+                if (!slow_notice_since) {
+                    slow_notice_since = tnow;
+                    slow_offer_until = tnow + uint64_t((kNoticeS + kOfferS) * 1e9);
+                }
+                const double t = double(tnow - slow_notice_since) / 1e9;
+                if (t > kNoticeS) slow_notice = false;
+                const float linear = float(std::clamp(std::min(t, kNoticeS - t) / kSlideS, 0.0, 1.0));
+                notice_shown = 1.0f - (1.0f - linear) * (1.0f - linear);
+            }
+            pause_menu::set_slow_notice(slow_from, slow_to, notice_shown);
             const std::string active_toast = (!message.empty() && now_ms < message_until) ? message : std::string();
             std::string hud_badge;
             if (bench.running()) {
@@ -3531,7 +3583,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else {
                 hud_badge = ff_state.hud_badge();
             }
-            if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr) {
+            if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -3639,8 +3691,89 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                 }
             }
-        } else if (s.resolution_auto && auto_res_configured && !env_scale_override && !kernel::fixed_clock() && !paused &&
-                   !ff_active && focus.any()) {
+        } else if (!s.resolution_auto && !env_scale_override && !kernel::fixed_clock() && !paused && !ff_active &&
+                   focus.any()) {
+            // the slowdown warning's measure: each new frame's work and its part at the 3D resolution
+            const pica::FrameTiming ft = pica::take_frame_timing();
+            const uint64_t budget_ns = (s.fps_cap == 30) ? kCap30Ns : kCap60Ns;
+            if (ft.serial != slow_last_serial) {
+                slow_last_serial = ft.serial;
+                uint64_t work_ns = 0, scaled_ns = 0;
+                pica::effective_auto_work_ns(ft.work_ns, ft.scaled_ns, ft.cmd_ns, pre_present_ns, sdl_total_present_ns,
+                                             present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
+                slow.frame(work_ns, scaled_ns);
+                if (std::max(work_ns, present_elapsed_ns) > budget_ns + budget_ns / 4) slow_late++;
+            }
+        }
+        if (ff_active || rewind_held()) slow_skip = true;
+        {
+            // once a second: judge the second, end an offer that can no longer be answered, and
+            // tell the player when the PC does not keep up (perf_warning.h)
+            const uint64_t now = SDL_GetTicksNS();
+            if (!slow_started) {
+                slow.configure(now);
+                slow_started = true;
+                slow_next_second = now + SlowWarning::kSecond;
+                slow_prev_starves = audio_starves.load(std::memory_order_relaxed);
+            }
+            if (now >= slow_next_second) {
+                slow_next_second = now + SlowWarning::kSecond;
+                const uint32_t starves_now = audio_starves.load(std::memory_order_relaxed);
+                const int starves = int(starves_now - slow_prev_starves);
+                slow_prev_starves = starves_now;
+                const int late = slow_late;
+                slow_late = 0;
+                const int configured = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
+                if (slow_from) {
+                    if (configured != slow_from) {
+                        LOG("[perf] the 3D resolution was changed by hand (now %s): the offer of x%d is withdrawn",
+                            configured ? ("x" + std::to_string(configured)).c_str() : "auto", slow_to);
+                        end_slow_offer();
+                    } else if (slow_offer_until && now > slow_offer_until && !paused) {
+                        LOG("[perf] no answer to the offer of x%d: x%d kept; not asked again this session", slow_to,
+                            slow_from);
+                        end_slow_offer();
+                    }
+                }
+                const bool judged = !slow_skip && !s.resolution_auto && !env_scale_override && !bench.running() &&
+                                    !kernel::fixed_clock() && !paused && focus.any();
+                slow_skip = false;
+                int from = 0, to = 0;
+                if (slow_test_frame && uint64_t(top_frames.load(std::memory_order_relaxed)) >= slow_test_frame &&
+                    !slow.done()) {
+                    slow_test_frame = 0;
+                    from = configured;
+                    for (int n : SlowWarning::kSteps)
+                        if (n >= SlowWarning::kLowestOffer && n < from) to = n;
+                    slow.stop();
+                    if (to) LOG("[perf] NTR_SLOW_NOTICE: the notice is shown for the tests");
+                } else if (slow.second(now, judged ? configured : 0, late, starves,
+                                       (s.fps_cap == 30) ? 33'333'333ull : 16'666'667ull)) {
+                    from = slow.from();
+                    to = slow.to();
+                    LOG("[perf] the PC is not keeping up with the 3D resolution x%d (%d of the last %d seconds with "
+                        "late frames or sound gaps; a frame's work %.1f ms, %.1f ms of it at the 3D resolution): "
+                        "the player is offered x%d",
+                        from, slow.slow_seconds(), SlowWarning::kWindow, slow.work_ns() / 1e6, slow.scaled_ns() / 1e6,
+                        to);
+                }
+                if (to) {
+                    slow_from = from;
+                    slow_to = to;
+                    slow_notice = true;
+                    slow_notice_since = 0;
+                    slow_offer_until = 0;
+                    pause_menu::set_lower_3d_offer(from, to, [&](bool lowered) {
+                        if (!slow_from) return;
+                        if (lowered) LOG("[perf] the player switched the 3D resolution from x%d to x%d", slow_from, slow_to);
+                        else LOG("[perf] the player kept the 3D resolution at x%d; not asked again this session", slow_from);
+                        end_slow_offer();
+                    });
+                }
+            }
+        }
+        if (!bench.running() && s.resolution_auto && auto_res_configured && !env_scale_override &&
+            !kernel::fixed_clock() && !paused && !ff_active && focus.any()) {
             const pica::FrameTiming ft = pica::take_frame_timing();
             const int cur_top = top_frames.load(std::memory_order_relaxed);
             const uint64_t budget_ns = (s.fps_cap == 30) ? kCap30Ns : kCap60Ns;

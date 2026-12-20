@@ -399,6 +399,17 @@ else()
 endif()
 add_test(NAME test_stylus_cursor COMMAND test_stylus_cursor)
 
+add_executable(test_perf_warning
+    runtime/tests/test_perf_warning.cpp
+)
+target_include_directories(test_perf_warning PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_perf_warning PRIVATE /W4)
+else()
+    target_compile_options(test_perf_warning PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_perf_warning COMMAND test_perf_warning)
+
 add_executable(test_controls_diagram
     runtime/tests/test_controls_diagram.cpp
 )

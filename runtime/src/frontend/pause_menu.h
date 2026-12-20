@@ -54,6 +54,12 @@ void shutdown();
 void set_active_renderer(const std::string &name);
 // Updates the currently active scale chosen by resolution_3d = auto (0 when fixed).
 void set_auto_resolution_scale(int scale);
+// The PC did not keep up with the 3D resolution (perf_warning.h): the menu asks once, when it
+// opens, whether to switch from ×from to ×to; `answer(true)` once switched (the setting saved and
+// applied), `answer(false)` when kept. to = 0 withdraws the offer.
+void set_lower_3d_offer(int from, int to, std::function<void(bool)> answer);
+// The slowdown notice over the game (render_hud_overlay): shown 0 (hidden) to 1.
+void set_slow_notice(int from, int to, float shown);
 // Switches to Display and opens the Performance Benchmark result modal.
 void open_benchmark_results();
 bool is_modal_open();
