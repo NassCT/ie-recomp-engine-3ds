@@ -581,6 +581,7 @@ struct RewindBuffer {
     std::vector<uint8_t> spare;   // reused capture buffer
     uint64_t capture_count = 0, capture_ns = 0;
     uint64_t frame = 0;           // VBlanks counted by rewind_frame
+    int since_capture = 0;        // VBlanks since the last capture was asked for
     int last_step_game_frame = -1;
     bool held = false, at_end = false;
 };
@@ -897,7 +898,13 @@ bool rewind_frame(bool held) {
             }
             g_rw.held = false;
             g_rw.at_end = false;
-            if (g_rw.frame % uint64_t(g_rw.every) == 0) post(Request::RewindCapture);
+            // A capture stops the game for ~10-15 ms (it compares all of guest memory), so it goes
+            // by real time: with fast forward (the clock at xN) only every N-th one is taken, or
+            // the captures alone would fill the time and the game would hardly go faster.
+            if (++g_rw.since_capture >= g_rw.every * std::max(1, kernel::speed())) {
+                g_rw.since_capture = 0;
+                post(Request::RewindCapture);
+            }
             return true;
         }
         if (!g_rw.held) {

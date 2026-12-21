@@ -393,12 +393,16 @@ void start_session(uint64_t program_id, bool is_headless) {
 //   "until" that times out ("timeout:<hash> ...");
 // - "until?" is the same wait, but a time-out is no failure: the lines that follow and start with
 //   "? " run only when the last "until?" timed out (to tap again when a tap came too early).
+// "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
+// game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
+std::atomic<bool> headless{false};
 struct Control {
     std::filesystem::path dir;
     std::mutex lock;
     Input held;
     bool rewinding = false; // "rewind <frames>": the rewind shortcut held
+    std::atomic<int> fast_forward{0}; // "ff <frames> [speed]": the fast-forward shortcut held (its speed, 0: off)
     std::vector<std::string> lines;
     size_t next = 0, read_bytes = 0;
     int until = -1;            // the frame the current hold or wait ends at
@@ -514,6 +518,8 @@ struct Control {
                 std::lock_guard lk(lock);
                 held = {}, until = -1, changed = true;
                 rewinding = false;
+                if (fast_forward.load() && headless.load(std::memory_order_acquire)) kernel::set_speed(1);
+                fast_forward = 0;
             }
             if (next >= lines.size()) break;
             std::string line = lines[next++];
@@ -550,6 +556,14 @@ struct Control {
             } else if (w == "rewind" && set_until(line, 1, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, rewinding = true;
+            } else if (w == "ff" && set_until(line, 1, frame)) {
+                // with a window the main loop fast-forwards as the shortcut does (at this speed);
+                // with none, only the game's clock runs faster (there are no presents to skip)
+                int sp = 0;
+                if (std::sscanf(line.c_str(), "%*s %*s %d", &sp) != 1) sp = kFastForwardDefault;
+                std::lock_guard lk(lock);
+                held = {}, fast_forward.store(clamp_fast_forward_speed(sp));
+                if (headless.load(std::memory_order_acquire)) kernel::set_speed(fast_forward.load());
             } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_resolution_scale(a);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
@@ -569,7 +583,6 @@ struct Control {
 } control;
 std::atomic<bool> rewind_key_held{false}; // the rewind shortcut (keyboard or controller)
 std::atomic<int> top_frames{0};
-std::atomic<bool> headless{false};
 std::atomic<bool> benchmark_cli_flag{false};
 
 bool benchmark_requested_from_cli_or_env() {
@@ -794,6 +807,7 @@ bool audio_gap = true;                 // protected by audio_lock
 bool audio_mono = false;               // protected by audio_lock
 bool audio_paused = false;             // protected by audio_lock
 bool audio_fast_forward = false;       // protected by audio_lock
+bool audio_rewinding = false;          // protected by audio_lock: silent while rewind is held (as on DS)
 bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_period_underruns = 0;   // protected by audio_lock
@@ -916,6 +930,7 @@ void open_audio() {
     audio_mono = s.mono;
     audio_paused = false;
     audio_fast_forward = false;
+    audio_rewinding = false;
     audio_device_resumed = false;
     audio_period_underruns = 0;
     audio_period_min_queued = 1 << 30;
@@ -1462,7 +1477,7 @@ void play_audio(const int16_t *samples, int frames) {
     wav_dump.write(samples, frames);
     std::lock_guard lk(audio_lock);
     if (!audio_stream || audio_paused) return;
-    if (audio_fast_forward) {
+    if (audio_fast_forward || audio_rewinding) {
         audio_pacer.next(audio_pacer.target(), frames, 0, true);
         audio_underrun_samples.store(0, std::memory_order_relaxed);
         return;
@@ -2092,6 +2107,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t freeze_began = 0, freeze_first_tap = 0;
     bool turbo_latched = false; // Auto-A switched on (the shortcut's toggle)
     FastForwardState ff_state;
+    bool rewind_muted = false; // the sound is cut for a held rewind (audio_rewinding)
     ff_state.set_speed(s.fast_forward_speed);
     // Quick saves: the slot the shortcuts use (1 to savestate::SLOTS), and rewind's settings
     int state_slot = 1;
@@ -3383,8 +3399,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
         // Fast-forward (hold R2 / Tab or toggle F2): smoothly accelerate presentation pacing
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
-        const int ff_speed = clamp_fast_forward_speed(s.fast_forward_speed);
+        const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
+        const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
+            if (control_ff) return true;
             if (!focus.any()) return false;
             const SDL_Keymod mods = SDL_GetModState();
             if (!(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
@@ -3401,7 +3419,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             return false;
         };
         ff_state.set_speed(ff_speed);
-        ff_state.set_focused(focus.any());
+        ff_state.set_focused(focus.any() || control_ff);
         ff_state.set_paused(paused);
         ff_state.set_benchmark_running(bench.running());
         ff_state.set_held(is_ff_held());
@@ -3423,6 +3441,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             std::lock_guard lk(audio_lock);
             restart_audio_locked(); // what was queued belongs to the game before the load
         }
+        // Rewind: silent while held, as in the DS games (each step back would replay a scrap of old
+        // sound); the sound starts again from the game's next frames once it is let go.
+        if (const bool rw = rewind_held(); rw != rewind_muted) {
+            rewind_muted = rw;
+            std::lock_guard lk(audio_lock);
+            audio_rewinding = rw;
+            if (rw) {
+                fade_out_audio_locked();
+            } else if (!audio_paused && !audio_fast_forward) {
+                restart_audio_locked();
+            }
+        }
         const bool want_ff = ff_state.active();
         if (want_ff != ff_active) {
             ff_active = want_ff;
@@ -3434,6 +3464,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             auto_prev_present_ns = 0;
             restart_auto_res();
             kernel::set_speed(ff_state.effective_kernel_speed());
+            // the in-between frames of "3D at 60 fps" draw the scene a second time, for pictures that
+            // fast forward does not show
+            pica::set_frame_interpolation(!ff_active && s.frame_interpolation && s.fps_cap != 30);
             update_window_titles();
             {
                 std::lock_guard lk(audio_lock);
