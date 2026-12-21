@@ -47,6 +47,37 @@ struct AchievementView {
     std::string unlocked_at;
 };
 
+// IE3 story matches that end a chapter (FFI: Asian qualifiers, then Liocott). The chapter that
+// follows can only be reached by winning the match (Argentina, which ends chapter 6, is a scripted loss).
+struct StoryMatchMilestone {
+    const char *id;
+    uint8_t chapter_after_win;
+};
+inline constexpr StoryMatchMilestone kStoryMatchMilestones[] = {
+    {"win_australia", 3},  // Asian qualifiers, first match (end of chapter 2)
+    {"asia_champions", 5}, // Asian final against Korea (end of chapter 4)
+    {"win_england", 6},    // first world tournament match (end of chapter 5)
+    {"win_usa", 8},        // world tournament (end of chapter 7)
+    {"win_italy", 9},      // world tournament (end of chapter 8)
+    {"win_brazil", 10},    // semi-final (end of chapter 9)
+};
+
+// Save-file milestones (team level = mean level of the story squad; roster = recruited players, max 100).
+struct SaveMilestone {
+    const char *id;
+    uint8_t threshold;
+};
+inline constexpr SaveMilestone kTeamLevelMilestones[] = {
+    {"level_25", 25},
+    {"level_50", 50},
+    {"level_99", 99},
+};
+inline constexpr SaveMilestone kRosterMilestones[] = {
+    {"members_30", 30},
+    {"members_50", 50},
+    {"members_100", 100},
+};
+
 struct PopupEvent {
     std::string id;
     std::string name;
@@ -223,6 +254,7 @@ public:
 
 private:
     void unlock_story_progress(uint8_t chapter, uint32_t battles_4v4_won, uint16_t matches_11v11_won);
+    void unlock_save_progress(uint8_t team_level, uint8_t roster_count);
     bool save_state_locked() const;
     const AchievementStatus *find_status_locked(const std::string &id) const;
 

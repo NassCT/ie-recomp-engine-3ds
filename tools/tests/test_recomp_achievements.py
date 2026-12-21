@@ -72,9 +72,9 @@ class RecompAchievementsListsTest(unittest.TestCase):
             (ROOT / "config" / "ie3_eur" / "achievements" / "achievements.json").read_text(encoding="utf-8")
         )
         raw_items = raw_catalog["achievements"]
-        # Internal catalog stays unchanged: 20 achievements, 335 points.
-        self.assertEqual(len(raw_items), 20)
-        self.assertEqual(sum(a["points"] for a in raw_items), 335)
+        # Internal catalog: 32 achievements, 585 points (its own scale, not the SPEC v1 points).
+        self.assertEqual(len(raw_items), 32)
+        self.assertEqual(sum(a["points"] for a in raw_items), 585)
         raw_ids = [a["id"] for a in raw_items]
 
         for tile in ra_lists.TILES:
@@ -90,9 +90,9 @@ class RecompAchievementsListsTest(unittest.TestCase):
                 self.assertEqual(doc["versions"], ">=0.1.0")
 
                 items = doc["achievements"]
-                self.assertEqual(len(items), 20)
+                self.assertEqual(len(items), 32)
                 self.assertEqual([a["event"] for a in items], raw_ids)
-                self.assertEqual([a["id"] for a in items], list(range(1, 21)))
+                self.assertEqual([a["id"] for a in items], list(range(1, 33)))
 
                 wins = [a for a in items if a.get("type") == "win"]
                 self.assertGreaterEqual(len(wins), 1)
@@ -117,7 +117,8 @@ class RecompAchievementsListsTest(unittest.TestCase):
         bad = ra_lists.build_list(tile)
         bad["achievements"][0]["points"] = 15  # invalid in SPEC v1
         bad["achievements"][1]["icon"] = "invalid_icon:neon"
-        bad["achievements"][14].pop("type", None)  # removes win
+        win_index = next(i for i, a in enumerate(bad["achievements"]) if a.get("type") == "win")
+        bad["achievements"][win_index].pop("type", None)  # removes win
         bad["achievements"][19]["event"] = "unknown_event"
         problems = ra_lists.validate_list(bad, tile)
         self.assertTrue(any("invalid points" in p for p in problems), problems)

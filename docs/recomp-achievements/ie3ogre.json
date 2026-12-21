@@ -132,6 +132,60 @@
     },
     {
       "id": 15,
+      "title": "Asian Qualifiers",
+      "description": "Beat Australia in the first match of the Asian qualifiers.",
+      "points": 5,
+      "type": "progression",
+      "icon": "medal:purple",
+      "event": "win_australia"
+    },
+    {
+      "id": 16,
+      "title": "Champions of Asia",
+      "description": "Beat Korea in the Asian final and earn your ticket to the world stage.",
+      "points": 10,
+      "type": "progression",
+      "icon": "award:gold",
+      "event": "asia_champions"
+    },
+    {
+      "id": 17,
+      "title": "World Debut",
+      "description": "Beat England in your first match on Liocott Island.",
+      "points": 5,
+      "type": "progression",
+      "icon": "medal:purple",
+      "event": "win_england"
+    },
+    {
+      "id": 18,
+      "title": "Stars and Stripes",
+      "description": "Beat the United States in the world tournament.",
+      "points": 10,
+      "type": "progression",
+      "icon": "medal:purple",
+      "event": "win_usa"
+    },
+    {
+      "id": 19,
+      "title": "Into the Semi-finals",
+      "description": "Beat Italy and reach the semi-finals of the world tournament.",
+      "points": 10,
+      "type": "progression",
+      "icon": "medal:purple",
+      "event": "win_italy"
+    },
+    {
+      "id": 20,
+      "title": "Into the Final",
+      "description": "Beat Brazil in the semi-final of the world tournament.",
+      "points": 10,
+      "type": "progression",
+      "icon": "medal:purple",
+      "event": "win_brazil"
+    },
+    {
+      "id": 21,
       "title": "Story Complete",
       "description": "Complete the Inazuma Eleven 3 main story.",
       "points": 50,
@@ -140,7 +194,55 @@
       "event": "story_finished"
     },
     {
-      "id": 16,
+      "id": 22,
+      "title": "Team Level 25",
+      "description": "Raise the team's level to 25 (shown in the save).",
+      "points": 5,
+      "icon": "mountain:purple",
+      "event": "level_25"
+    },
+    {
+      "id": 23,
+      "title": "Team Level 50",
+      "description": "Raise the team's level to 50 (shown in the save).",
+      "points": 10,
+      "icon": "mountain:purple",
+      "event": "level_50"
+    },
+    {
+      "id": 24,
+      "title": "Team Level 99",
+      "description": "Raise the team's level to 99 (shown in the save).",
+      "points": 25,
+      "icon": "mountain:purple",
+      "event": "level_99"
+    },
+    {
+      "id": 25,
+      "title": "30 Players",
+      "description": "Have 30 players on your roster.",
+      "points": 5,
+      "icon": "together:purple",
+      "event": "members_30"
+    },
+    {
+      "id": 26,
+      "title": "50 Players",
+      "description": "Have 50 players on your roster.",
+      "points": 10,
+      "icon": "together:purple",
+      "event": "members_50"
+    },
+    {
+      "id": 27,
+      "title": "Full Squad",
+      "description": "Have 100 players on your roster, the most it can hold.",
+      "points": 25,
+      "icon": "together:purple",
+      "event": "members_100"
+    },
+    {
+      "id": 28,
       "title": "Wide Pitch",
       "description": "Play a 3D scene in Widescreen.",
       "points": 5,
@@ -148,7 +250,7 @@
       "event": "widescreen_match"
     },
     {
-      "id": 17,
+      "id": 29,
       "title": "Dual-Screen Pro",
       "description": "Open the bottom screen in Second window mode.",
       "points": 5,
@@ -156,7 +258,7 @@
       "event": "second_window_pro"
     },
     {
-      "id": 18,
+      "id": 30,
       "title": "Full Speed",
       "description": "Use fast-forward during gameplay.",
       "points": 5,
@@ -164,7 +266,7 @@
       "event": "speed_runner"
     },
     {
-      "id": 19,
+      "id": 31,
       "title": "Match Photographer",
       "description": "Capture an in-game PNG screenshot with F12.",
       "points": 5,
@@ -172,7 +274,7 @@
       "event": "photographer"
     },
     {
-      "id": 20,
+      "id": 32,
       "title": "3D Benchmarker",
       "description": "Complete the built-in 3D performance benchmark.",
       "points": 5,

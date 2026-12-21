@@ -82,19 +82,19 @@ void test_real_ie3_catalogue_and_six_languages() {
     AchievementsManager mgr;
     CHECK(mgr.load_definitions(catalogue));
     CHECK(mgr.has_definitions());
-    CHECK(mgr.total_count() == 20);
+    CHECK(mgr.total_count() == 32);
     CHECK(mgr.unlocked_count() == 0);
-    CHECK(mgr.total_points() == 335);
+    CHECK(mgr.total_points() == 585);
     CHECK(mgr.unlocked_points() == 0);
 
     const std::vector<AchievementDef> defs = mgr.definitions();
-    CHECK(defs.size() == 20);
+    CHECK(defs.size() == 32);
     struct ExpectAch {
         const char *id;
         int points;
         const char *type;
     };
-    const ExpectAch kExpected[20] = {
+    const ExpectAch kExpected[32] = {
         {"first_launch", 10, ""},
         {"kickoff_story", 15, ""},
         {"first_save", 15, ""},
@@ -109,14 +109,26 @@ void test_real_ie3_catalogue_and_six_languages() {
         {"chapter_08", 20, ""},
         {"chapter_09", 25, ""},
         {"chapter_10", 25, ""},
+        {"win_australia", 20, ""},
+        {"asia_champions", 25, ""},
+        {"win_england", 20, ""},
+        {"win_usa", 20, ""},
+        {"win_italy", 20, ""},
+        {"win_brazil", 25, ""},
         {"story_finished", 25, "win"},
+        {"level_25", 15, ""},
+        {"level_50", 20, ""},
+        {"level_99", 25, ""},
+        {"members_30", 15, ""},
+        {"members_50", 20, ""},
+        {"members_100", 25, ""},
         {"widescreen_match", 15, ""},
         {"second_window_pro", 15, ""},
         {"speed_runner", 10, ""},
         {"photographer", 10, ""},
         {"benchmarker", 10, ""},
     };
-    for (size_t i = 0; i < 20; ++i) {
+    for (size_t i = 0; i < 32; ++i) {
         CHECK(defs[i].id == kExpected[i].id);
         CHECK(defs[i].points == kExpected[i].points);
         CHECK(defs[i].type == kExpected[i].type);
@@ -141,9 +153,10 @@ void test_real_ie3_catalogue_and_six_languages() {
     CHECK(defs[0].name("ja") == "初起動");
     CHECK(defs[0].name("es") == "Primer saque inicial");
     CHECK(defs[0].name("de") == "Erster Anstoß");
-    CHECK(defs[14].id == "story_finished" && defs[14].type == "win");
-    CHECK(defs[14].name("fr") == "Histoire terminée");
-    CHECK(defs[14].name("ja") == "ストーリークリア");
+    CHECK(defs[20].id == "story_finished" && defs[20].type == "win");
+    CHECK(defs[20].name("fr") == "Histoire terminée");
+    CHECK(defs[20].name("ja") == "ストーリークリア");
+    CHECK(defs[15].id == "asia_champions" && defs[15].name("fr") == "Champions d'Asie");
 }
 
 void test_persistence_roundtrip_idempotency_and_popups() {
@@ -370,7 +383,7 @@ void test_ie3_runtime_hooks() {
 
     // Helper to build a valid 4-CRC32 ina3{O,B,S}_save.dat image.
     auto make_valid_ie3_save = [](uint8_t slot_active, uint8_t chapter, uint32_t wins4, uint16_t wins11,
-                                  int32_t story_step) {
+                                  int32_t story_step, uint8_t team_level = 10, uint8_t roster = 16) {
         using namespace frontend::ie3_save;
         std::vector<uint8_t> buf(kMinSaveSize, 0);
         auto put16 = [&](size_t off, uint16_t v) {
@@ -396,9 +409,9 @@ void test_ie3_runtime_hooks() {
         put32(kBodyCrcOffset, crc32(buf.data() + kBodyCrcRangeStart, kBodyCrcRangeSize));
         put32(kPlayFramesOffset, 36000);
         buf[kChapterOffset] = chapter;
-        buf[kTeamLevelOffset] = 10;
+        buf[kTeamLevelOffset] = team_level;
         buf[kActivePartyCountOffset] = 11;
-        buf[kRosterCountOffset] = 16;
+        buf[kRosterCountOffset] = roster;
         put32(kPrestigePointsOffset, 500);
         put32(kExtraCrcOffset, crc32(buf.data() + kExtraCrcRangeStart, kExtraCrcRangeSize));
         put32(kSummaryCrcOffset, crc32(buf.data() + kSummaryCrcRangeStart, kSummaryCrcRangeSize));
@@ -420,17 +433,54 @@ void test_ie3_runtime_hooks() {
     CHECK(!mgr.is_unlocked("chapter_05"));
 
     // Valid 4-CRC32 active save DOES unlock first_save + earned battle/chapter achievements.
+    // Chapter 2 save with 11v11 counter 0 (story wins do not count there): no 11v11 win yet.
     const fs::path real_save = tmp / "ina3O_save.dat";
-    const std::string real_data = make_valid_ie3_save(1, 3, 1, 0, 11500);
-    write_text(real_save, real_data);
+    const std::string ch2_data = make_valid_ie3_save(1, 2, 1, 0, 22000, 9, 16);
+    write_text(real_save, ch2_data);
     CHECK(file_has_nonzero_bytes(real_save));
-    mgr.on_save_written(real_save, real_data.size());
+    mgr.on_save_written(real_save, ch2_data.size());
     CHECK(mgr.is_unlocked("first_save"));
     CHECK(mgr.is_unlocked("first_4v4_win"));
     CHECK(!mgr.is_unlocked("first_11v11_win"));
+    CHECK(!mgr.is_unlocked("win_australia"));
     CHECK(mgr.is_unlocked("chapter_02"));
+    CHECK(!mgr.is_unlocked("chapter_03"));
+
+    // Chapter 3 save (after beating Australia, counter still 0 as on a real save): the story
+    // win unlocks first_11v11_win and win_australia, not later matches.
+    const std::string real_data = make_valid_ie3_save(1, 3, 1, 0, 30200);
+    write_text(real_save, real_data);
+    mgr.on_save_written(real_save, real_data.size());
+    CHECK(mgr.is_unlocked("first_11v11_win"));
+    CHECK(mgr.is_unlocked("win_australia"));
+    CHECK(!mgr.is_unlocked("asia_champions"));
     CHECK(mgr.is_unlocked("chapter_03"));
     CHECK(!mgr.is_unlocked("chapter_04"));
+    CHECK(!mgr.is_unlocked("level_25"));
+    CHECK(!mgr.is_unlocked("members_30"));
+
+    // Team level and roster milestones come from the save only, at their exact thresholds.
+    const std::string level_data = make_valid_ie3_save(1, 5, 1, 0, 50100, 24, 29);
+    write_text(real_save, level_data);
+    mgr.on_save_written(real_save, level_data.size());
+    CHECK(mgr.is_unlocked("asia_champions"));
+    CHECK(!mgr.is_unlocked("win_england"));
+    CHECK(!mgr.is_unlocked("level_25"));
+    CHECK(!mgr.is_unlocked("members_30"));
+    const std::string level_data2 = make_valid_ie3_save(1, 5, 1, 0, 50200, 50, 50);
+    write_text(real_save, level_data2);
+    mgr.on_save_written(real_save, level_data2.size());
+    CHECK(mgr.is_unlocked("level_25"));
+    CHECK(mgr.is_unlocked("level_50"));
+    CHECK(!mgr.is_unlocked("level_99"));
+    CHECK(mgr.is_unlocked("members_30"));
+    CHECK(mgr.is_unlocked("members_50"));
+    CHECK(!mgr.is_unlocked("members_100"));
+    const std::string level_data3 = make_valid_ie3_save(1, 5, 1, 0, 50200, 99, 100);
+    write_text(real_save, level_data3);
+    mgr.on_save_written(real_save, level_data3.size());
+    CHECK(mgr.is_unlocked("level_99"));
+    CHECK(mgr.is_unlocked("members_100"));
 
     // Writing a valid 4-CRC32 save under ina_main3bomb also confirms active story gameplay
     // and unlocks story_finished when chapter > 10.
@@ -451,6 +501,10 @@ void test_ie3_runtime_hooks() {
         CHECK(mgr2.is_unlocked("first_4v4_win"));
         CHECK(mgr2.is_unlocked("first_11v11_win"));
         CHECK(mgr2.is_unlocked("chapter_10"));
+        for (const char *mid : {"win_australia", "asia_champions", "win_england", "win_usa", "win_italy",
+                                "win_brazil"}) {
+            CHECK(mgr2.is_unlocked(mid));
+        }
         CHECK(mgr2.is_unlocked("story_finished"));
         CHECK(mgr2.story_gameplay_active());
     }
@@ -532,6 +586,30 @@ void test_live_ram_gating_and_chapter_progression() {
     CHECK(mgr.is_unlocked("first_11v11_win"));
     CHECK(mgr.is_unlocked("chapter_02"));
     CHECK(!mgr.is_unlocked("chapter_03"));
+
+    // Live chapter changes, one at a time, fire each key story match with its chapter.
+    struct ChapterStep {
+        uint8_t chapter;
+        const char *chapter_id;
+        const char *match_id; // newly won key match, or nullptr
+    };
+    const ChapterStep kSteps[] = {
+        {3, "chapter_03", "win_australia"}, {4, "chapter_04", nullptr},       {5, "chapter_05", "asia_champions"},
+        {6, "chapter_06", "win_england"},   {7, "chapter_07", nullptr},       {8, "chapter_08", "win_usa"},
+        {9, "chapter_09", "win_italy"},     {10, "chapter_10", "win_brazil"},
+    };
+    for (const ChapterStep &st : kSteps) {
+        CHECK(!mgr.is_unlocked(st.chapter_id));
+        if (st.match_id) CHECK(!mgr.is_unlocked(st.match_id));
+        const int before = mgr.unlocked_count();
+        adv.live_chapter = st.chapter;
+        adv.story_step = static_cast<int32_t>(st.chapter) * 10000 + 100;
+        mgr.on_ie3_memory_state(adv);
+        CHECK(mgr.is_unlocked(st.chapter_id));
+        if (st.match_id) CHECK(mgr.is_unlocked(st.match_id));
+        CHECK(mgr.unlocked_count() == before + (st.match_id ? 2 : 1));
+    }
+    CHECK(!mgr.is_unlocked("level_25")); // save-only milestones never come from live RAM
 
     adv.live_chapter = 10;
     mgr.on_ie3_memory_state(adv);
@@ -827,11 +905,11 @@ void test_rl_ach_test_mode() {
         const std::string log = read_text(log_path);
         CHECK(log.find("Test Mode: no launcher") != std::string::npos);
         CHECK(log.find("console \"3ds\"") != std::string::npos);
-        CHECK(log.find("List: 20 achievements, memory rules running: 0, leaderboards: 0") != std::string::npos);
+        CHECK(log.find("List: 32 achievements, memory rules running: 0, leaderboards: 0") != std::string::npos);
         CHECK(log.find("Save loaded: unlocks in the next few seconds count as Casual") != std::string::npos);
         CHECK(log.find("Unlocked #1 \"First Kickoff\" from event \"first_launch\" (already had it: kept, never Ranked)") !=
               std::string::npos);
-        CHECK(log.find("Unlocked #15 \"Story Complete\" from event \"story_finished\"\n") != std::string::npos);
+        CHECK(log.find("Unlocked #21 \"Story Complete\" from event \"story_finished\"\n") != std::string::npos);
         CHECK(log.find("PROBLEM: event \"unknown_event_id\" isn't on your list") != std::string::npos);
         const size_t first_casual = log.find("From now on unlocks count as Casual (save_state)");
         CHECK(first_casual != std::string::npos);

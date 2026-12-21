@@ -9,7 +9,7 @@ Usage:
 
 Each IE3 3DS edition tile (ie3ogre, ie3bomb, ie3spark) gets its own Recomp Achievements list
 (source: "events", console: "3ds"), derived directly from config/ie3_eur/achievements/achievements.json
-so event names stay in lockstep with the runtime while keeping the internal 335-point catalog intact.
+so event names stay in lockstep with the runtime (the internal catalog keeps its own point scale).
 """
 
 from __future__ import annotations
@@ -52,6 +52,12 @@ PROGRESSION_IDS = frozenset({
     "chapter_08",
     "chapter_09",
     "chapter_10",
+    "win_australia",
+    "asia_champions",
+    "win_england",
+    "win_usa",
+    "win_italy",
+    "win_brazil",
 })
 
 # Per-tile definitions shared across both EU cartridge releases (EN/FR/DE and EN/ES/IT).
@@ -69,6 +75,10 @@ TILES = (
             "first_4v4_win": "swords:orange",
             "first_11v11_win": "trophy:orange",
             "chapter": "book:purple",
+            "match": "medal:purple",
+            "asia_champions": "award:gold",
+            "level": "mountain:purple",
+            "members": "together:purple",
             "win": "crown:gold",
             "widescreen_match": "map:purple",
             "second_window_pro": "sparkles:purple",
@@ -91,6 +101,10 @@ TILES = (
             "first_4v4_win": "swords:red",
             "first_11v11_win": "trophy:orange",
             "chapter": "book:red",
+            "match": "medal:red",
+            "asia_champions": "award:gold",
+            "level": "mountain:red",
+            "members": "together:red",
             "win": "bomb:red",
             "widescreen_match": "map:orange",
             "second_window_pro": "sparkles:red",
@@ -113,6 +127,10 @@ TILES = (
             "first_4v4_win": "swords:cyan",
             "first_11v11_win": "trophy:blue",
             "chapter": "book:cyan",
+            "match": "medal:cyan",
+            "asia_champions": "award:gold",
+            "level": "mountain:cyan",
+            "members": "together:cyan",
             "win": "bolt:gold",
             "widescreen_match": "map:cyan",
             "second_window_pro": "sparkles:blue",
@@ -140,7 +158,19 @@ POINTS_BY_ID = {
     "chapter_08": 10,
     "chapter_09": 10,
     "chapter_10": 25,
+    "win_australia": 5,
+    "asia_champions": 10,
+    "win_england": 5,
+    "win_usa": 10,
+    "win_italy": 10,
+    "win_brazil": 10,
     "story_finished": 50,
+    "level_25": 5,
+    "level_50": 10,
+    "level_99": 25,
+    "members_30": 5,
+    "members_50": 10,
+    "members_100": 25,
     "widescreen_match": 5,
     "second_window_pro": 5,
     "speed_runner": 5,
@@ -163,6 +193,12 @@ def _icon_for(ach_id: str, tile: dict) -> str:
         return icons[ach_id]
     if ach_id.startswith("chapter_"):
         return icons["chapter"]
+    if ach_id.startswith("win_"):
+        return icons["match"]
+    if ach_id.startswith("level_"):
+        return icons["level"]
+    if ach_id.startswith("members_"):
+        return icons["members"]
     return "star:gold"
 
 
