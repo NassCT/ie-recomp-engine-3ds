@@ -384,7 +384,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "fullscreen = true\n"
       << "; Image scaling: nearest, linear, sharp or lcd.\n"
       << "filter = nearest\n"
-      << "; Bilinear texture filtering (false keeps crisp 2D sprites and 3D textures at higher resolutions).\n"
+      << "; Bilinear filtering of the 3D world's textures (menus, HUD and 2D sprites always stay crisp).\n"
       << "smooth_textures = false\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"

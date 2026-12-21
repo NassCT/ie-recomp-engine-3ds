@@ -1256,9 +1256,9 @@ void draw_display_page() {
                                  : ui::L("Draws in-between frames on the GPU renderer so 30 fps 3D scenes move at 60 fps."),
                           cap_30);
     changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
-                          ui::L("Softens 2D sprites and 3D textures with linear filtering. Off keeps every pixel crisp at higher resolutions."));
+                          ui::L("Softens the textures of the 3D world with linear filtering. Menus, the HUD and 2D sprites always stay crisp."));
     changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%",
-                          ui::L("Size of 2D dialogue boxes and overlays in widescreen."));
+                          ui::L("Size of 2D dialogue boxes and overlays in widescreen, with the graphics card renderer."));
     changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
                           ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
 
