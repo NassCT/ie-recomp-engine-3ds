@@ -297,6 +297,132 @@
       }
     },
     {
+      "id": "win_australia",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Asian Qualifiers",
+        "fr": "Qualifications asiatiques",
+        "it": "Qualificazioni asiatiche",
+        "ja": "アジアの初試合",
+        "es": "Clasificación asiática",
+        "de": "Asien-Qualifikation"
+      },
+      "description": {
+        "en": "Beat Australia in the first match of the Asian qualifiers.",
+        "fr": "Bats l'Australie au premier match des qualifications asiatiques.",
+        "it": "Batti l'Australia nella prima partita delle qualificazioni asiatiche.",
+        "ja": "アジアよせんの最初の試合でオーストラリアを倒す。",
+        "es": "Vence a Australia en el primer partido de la clasificación asiática.",
+        "de": "Besiege Australien im ersten Spiel der Asien-Qualifikation."
+      }
+    },
+    {
+      "id": "asia_champions",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Champions of Asia",
+        "fr": "Champions d'Asie",
+        "it": "Campioni d'Asia",
+        "ja": "アジアNo.1",
+        "es": "Campeones de Asia",
+        "de": "Asienmeister"
+      },
+      "description": {
+        "en": "Beat Korea in the Asian final and earn your ticket to the world stage.",
+        "fr": "Bats la Corée en finale asiatique et décroche ton billet pour le mondial.",
+        "it": "Batti la Corea nella finale asiatica e conquista il pass per il mondiale.",
+        "ja": "アジアよせんの最後の試合でかんこくを倒し、せかい大会に進む。",
+        "es": "Vence a Corea en la final asiática y consigue tu billete para el mundial.",
+        "de": "Besiege Korea im Asien-Finale und hol dir das Ticket zur Weltbühne."
+      }
+    },
+    {
+      "id": "win_england",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "World Debut",
+        "fr": "Débuts mondiaux",
+        "it": "Debutto mondiale",
+        "ja": "せかいデビュー",
+        "es": "Debut mundial",
+        "de": "WM-Debüt"
+      },
+      "description": {
+        "en": "Beat England in your first match on Liocott Island.",
+        "fr": "Bats l'Angleterre lors de ton premier match sur l'île de Liocott.",
+        "it": "Batti l'Inghilterra nella tua prima partita sull'isola di Liocott.",
+        "ja": "ライオコットとうの最初の試合でイギリスを倒す。",
+        "es": "Vence a Inglaterra en tu primer partido en la isla de Liocott.",
+        "de": "Besiege England in deinem ersten Spiel auf der Insel Liocott."
+      }
+    },
+    {
+      "id": "win_usa",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Stars and Stripes",
+        "fr": "La bannière étoilée",
+        "it": "Stelle e strisce",
+        "ja": "アメリカを倒せ",
+        "es": "Barras y estrellas",
+        "de": "Sternenbanner"
+      },
+      "description": {
+        "en": "Beat the United States in the world tournament.",
+        "fr": "Bats les États-Unis au tournoi mondial.",
+        "it": "Batti gli Stati Uniti nel torneo mondiale.",
+        "ja": "せかい大会でアメリカを倒す。",
+        "es": "Vence a Estados Unidos en el torneo mundial.",
+        "de": "Besiege die USA im Weltturnier."
+      }
+    },
+    {
+      "id": "win_italy",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Into the Semi-finals",
+        "fr": "En demi-finale",
+        "it": "In semifinale",
+        "ja": "準けっしょう進出",
+        "es": "A semifinales",
+        "de": "Ab ins Halbfinale"
+      },
+      "description": {
+        "en": "Beat Italy and reach the semi-finals of the world tournament.",
+        "fr": "Bats l'Italie et atteins les demi-finales du tournoi mondial.",
+        "it": "Batti l'Italia e raggiungi le semifinali del torneo mondiale.",
+        "ja": "イタリアを倒し、せかい大会の準けっしょうに進む。",
+        "es": "Vence a Italia y llega a las semifinales del torneo mundial.",
+        "de": "Besiege Italien und erreiche das Halbfinale des Weltturniers."
+      }
+    },
+    {
+      "id": "win_brazil",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Into the Final",
+        "fr": "En finale",
+        "it": "In finale",
+        "ja": "けっしょう進出",
+        "es": "A la final",
+        "de": "Ab ins Finale"
+      },
+      "description": {
+        "en": "Beat Brazil in the semi-final of the world tournament.",
+        "fr": "Bats le Brésil en demi-finale du tournoi mondial.",
+        "it": "Batti il Brasile in semifinale del torneo mondiale.",
+        "ja": "せかい大会の準けっしょうでブラジルを倒す。",
+        "es": "Vence a Brasil en la semifinal del torneo mundial.",
+        "de": "Besiege Brasilien im Halbfinale des Weltturniers."
+      }
+    },
+    {
       "id": "story_finished",
       "type": "win",
       "points": 25,
@@ -316,6 +442,132 @@
         "ja": "イナズマイレブン3のメインストーリーをクリアする。",
         "es": "Completa la historia principal de Inazuma Eleven 3.",
         "de": "Schließe die Hauptstory von Inazuma Eleven 3 ab."
+      }
+    },
+    {
+      "id": "level_25",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "Team Level 25",
+        "fr": "Équipe niveau 25",
+        "it": "Squadra livello 25",
+        "ja": "チームレベル25",
+        "es": "Equipo nivel 25",
+        "de": "Teamstufe 25"
+      },
+      "description": {
+        "en": "Raise the team's level to 25 (shown in the save).",
+        "fr": "Monte le niveau de l'équipe à 25 (indiqué dans la sauvegarde).",
+        "it": "Porta il livello della squadra a 25 (indicato nel salvataggio).",
+        "ja": "チームのレベルを25にする（セーブデータに表示）。",
+        "es": "Sube el nivel del equipo a 25 (indicado en la partida guardada).",
+        "de": "Bring die Teamstufe auf 25 (im Spielstand angezeigt)."
+      }
+    },
+    {
+      "id": "level_50",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "Team Level 50",
+        "fr": "Équipe niveau 50",
+        "it": "Squadra livello 50",
+        "ja": "チームレベル50",
+        "es": "Equipo nivel 50",
+        "de": "Teamstufe 50"
+      },
+      "description": {
+        "en": "Raise the team's level to 50 (shown in the save).",
+        "fr": "Monte le niveau de l'équipe à 50 (indiqué dans la sauvegarde).",
+        "it": "Porta il livello della squadra a 50 (indicato nel salvataggio).",
+        "ja": "チームのレベルを50にする（セーブデータに表示）。",
+        "es": "Sube el nivel del equipo a 50 (indicado en la partida guardada).",
+        "de": "Bring die Teamstufe auf 50 (im Spielstand angezeigt)."
+      }
+    },
+    {
+      "id": "level_99",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Team Level 99",
+        "fr": "Équipe niveau 99",
+        "it": "Squadra livello 99",
+        "ja": "チームレベル99",
+        "es": "Equipo nivel 99",
+        "de": "Teamstufe 99"
+      },
+      "description": {
+        "en": "Raise the team's level to 99 (shown in the save).",
+        "fr": "Monte le niveau de l'équipe à 99 (indiqué dans la sauvegarde).",
+        "it": "Porta il livello della squadra a 99 (indicato nel salvataggio).",
+        "ja": "チームのレベルを99にする（セーブデータに表示）。",
+        "es": "Sube el nivel del equipo a 99 (indicado en la partida guardada).",
+        "de": "Bring die Teamstufe auf 99 (im Spielstand angezeigt)."
+      }
+    },
+    {
+      "id": "members_30",
+      "points": 15,
+      "secret": false,
+      "name": {
+        "en": "30 Players",
+        "fr": "30 joueurs",
+        "it": "30 giocatori",
+        "ja": "選手30人",
+        "es": "30 jugadores",
+        "de": "30 Spieler"
+      },
+      "description": {
+        "en": "Have 30 players on your roster.",
+        "fr": "Réunis 30 joueurs dans ton effectif.",
+        "it": "Riunisci 30 giocatori nella tua rosa.",
+        "ja": "チームに選手を30人そろえる。",
+        "es": "Reúne 30 jugadores en tu plantilla.",
+        "de": "Versammle 30 Spieler in deinem Kader."
+      }
+    },
+    {
+      "id": "members_50",
+      "points": 20,
+      "secret": false,
+      "name": {
+        "en": "50 Players",
+        "fr": "50 joueurs",
+        "it": "50 giocatori",
+        "ja": "選手50人",
+        "es": "50 jugadores",
+        "de": "50 Spieler"
+      },
+      "description": {
+        "en": "Have 50 players on your roster.",
+        "fr": "Réunis 50 joueurs dans ton effectif.",
+        "it": "Riunisci 50 giocatori nella tua rosa.",
+        "ja": "チームに選手を50人そろえる。",
+        "es": "Reúne 50 jugadores en tu plantilla.",
+        "de": "Versammle 50 Spieler in deinem Kader."
+      }
+    },
+    {
+      "id": "members_100",
+      "points": 25,
+      "secret": false,
+      "name": {
+        "en": "Full Squad",
+        "fr": "Effectif complet",
+        "it": "Rosa completa",
+        "ja": "選手100人",
+        "es": "Plantilla completa",
+        "de": "Voller Kader"
+      },
+      "description": {
+        "en": "Have 100 players on your roster, the most it can hold.",
+        "fr": "Réunis 100 joueurs dans ton effectif, le maximum possible.",
+        "it": "Riunisci 100 giocatori nella tua rosa, il massimo possibile.",
+        "ja": "チームに選手を100人（最大）そろえる。",
+        "es": "Reúne 100 jugadores en tu plantilla, el máximo posible.",
+        "de": "Versammle 100 Spieler in deinem Kader, das Maximum."
       }
     },
     {

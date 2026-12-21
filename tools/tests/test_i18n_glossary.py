@@ -279,8 +279,8 @@ class I18nGlossaryTest(unittest.TestCase):
         ach_path = ROOT / "config" / "ie3_eur" / "achievements" / "achievements.json"
         doc = json.loads(ach_path.read_text(encoding="utf-8"))
         items = doc.get("achievements", [])
-        self.assertEqual(len(items), 20)
-        self.assertEqual(sum(item.get("points", 0) for item in items), 335)
+        self.assertEqual(len(items), 32)
+        self.assertEqual(sum(item.get("points", 0) for item in items), 585)
         win_items = [item for item in items if item.get("id") == "story_finished"]
         self.assertEqual(len(win_items), 1)
         self.assertEqual(win_items[0].get("type"), "win")

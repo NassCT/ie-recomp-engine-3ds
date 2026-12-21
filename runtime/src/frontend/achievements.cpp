@@ -1291,7 +1291,9 @@ bool AchievementsManager::on_scene_3d_state(bool bottom_has_3d, uint64_t scene_s
 
 void AchievementsManager::unlock_story_progress(uint8_t chapter, uint32_t battles_4v4_won, uint16_t matches_11v11_won) {
     if (battles_4v4_won >= 1) unlock("first_4v4_win");
-    if (matches_11v11_won >= 1) unlock("first_11v11_win");
+    // The 11v11 win counter (save 0x1050) only counts matches outside the story: it stays 0 after
+    // the story wins over Australia, Qatar and Korea. Chapter 3 is reached only by beating Australia.
+    if (matches_11v11_won >= 1 || chapter >= 3) unlock("first_11v11_win");
     static constexpr const char *kChapterIds[9] = {
         "chapter_02", "chapter_03", "chapter_04", "chapter_05", "chapter_06",
         "chapter_07", "chapter_08", "chapter_09", "chapter_10",
@@ -1299,7 +1301,20 @@ void AchievementsManager::unlock_story_progress(uint8_t chapter, uint32_t battle
     for (uint8_t ch = 2; ch <= 10; ++ch) {
         if (chapter >= ch) unlock(kChapterIds[ch - 2]);
     }
+    // Key story matches: each one closes a chapter, so reaching the next chapter proves the win.
+    for (const StoryMatchMilestone &m : kStoryMatchMilestones) {
+        if (chapter >= m.chapter_after_win) unlock(m.id);
+    }
     if (chapter > 10) unlock("story_finished");
+}
+
+void AchievementsManager::unlock_save_progress(uint8_t team_level, uint8_t roster_count) {
+    for (const SaveMilestone &m : kTeamLevelMilestones) {
+        if (team_level >= m.threshold) unlock(m.id);
+    }
+    for (const SaveMilestone &m : kRosterMilestones) {
+        if (roster_count >= m.threshold) unlock(m.id);
+    }
 }
 
 void AchievementsManager::on_ie3_memory_state(const ie3_save::Ie3MemoryState &st) {
@@ -1347,6 +1362,7 @@ void AchievementsManager::on_save_written(const std::filesystem::path &path, uin
     }
     unlock("kickoff_story");
     unlock_story_progress(save.chapter, save.battles_4v4_won, save.matches_11v11_won);
+    unlock_save_progress(save.team_level, save.roster_count);
 }
 
 bool AchievementsManager::has_definitions() const {

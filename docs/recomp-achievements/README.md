@@ -2,9 +2,9 @@
 
 These files define IE Recomp's Nintendo 3DS achievement sets in the [Recomp Achievements](https://github.com/elripalda/RecompAchievements) format (`source: "events"`, `console: "3ds"`, format 1) for RecompLauncher:
 
-- [`ie3ogre.json`](ie3ogre.json) — *Inazuma Eleven 3: Team Ogre Attacks!* (EN/FR/DE `CTR-P-AXGP`, EN/ES/IT `CTR-P-AXGZ`, 20 achievements)
-- [`ie3bomb.json`](ie3bomb.json) — *Inazuma Eleven 3: Bomb Blast* (EN/FR/DE `CTR-P-AXBP`, EN/ES/IT `CTR-P-AXBZ`, 20 achievements)
-- [`ie3spark.json`](ie3spark.json) — *Inazuma Eleven 3: Lightning Bolt* (EN/FR/DE `CTR-P-AXSP`, EN/ES/IT `CTR-P-AXSZ`, 20 achievements)
+- [`ie3ogre.json`](ie3ogre.json) — *Inazuma Eleven 3: Team Ogre Attacks!* (EN/FR/DE `CTR-P-AXGP`, EN/ES/IT `CTR-P-AXGZ`, 32 achievements)
+- [`ie3bomb.json`](ie3bomb.json) — *Inazuma Eleven 3: Bomb Blast* (EN/FR/DE `CTR-P-AXBP`, EN/ES/IT `CTR-P-AXBZ`, 32 achievements)
+- [`ie3spark.json`](ie3spark.json) — *Inazuma Eleven 3: Lightning Bolt* (EN/FR/DE `CTR-P-AXSP`, EN/ES/IT `CTR-P-AXSZ`, 32 achievements)
 
 They are generated from [`config/ie3_eur/achievements/achievements.json`](../../config/ie3_eur/achievements/achievements.json) (localized in all 6 project languages `en`/`fr`/`it`/`ja`/`es`/`de`) by [`tools/recomp_achievements.py`](../../tools/recomp_achievements.py) so every event name matches the engine's built-in achievement IDs.
 
