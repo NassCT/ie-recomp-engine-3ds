@@ -222,6 +222,32 @@ std::optional<uint64_t> peek_program_id(const std::filesystem::path &path) {
     return id;
 }
 
+std::vector<uint8_t> peek_smdh(const std::filesystem::path &path) {
+    std::ifstream f(path, std::ios::binary);
+    auto ncch = find_ncch(f, nullptr);
+    if (!ncch) return {};
+    auto read_at = [&](uint64_t offset, void *out, size_t size) {
+        f.clear();
+        return bool(f.seekg(std::streamoff(offset))) && bool(f.read(static_cast<char *>(out), std::streamsize(size)));
+    };
+    uint8_t h[0x200];
+    if (!read_at(*ncch, h, sizeof h) || std::memcmp(h + 0x100, "NCCH", 4) != 0 || !(h[0x18F] & 0x4)) return {};
+    const uint64_t exefs = *ncch + uint64_t(u32(h + 0x1A0)) * MEDIA_UNIT;
+    const uint64_t exefs_size = uint64_t(u32(h + 0x1A4)) * MEDIA_UNIT;
+    uint8_t exefs_header[0x200];
+    if (exefs_size < 0x200 || !read_at(exefs, exefs_header, sizeof exefs_header)) return {};
+    for (int i = 0; i < 10; i++) {
+        const uint8_t *e = exefs_header + i * 16;
+        if (std::strncmp(reinterpret_cast<const char *>(e), "icon", 8) != 0) continue;
+        const uint64_t off = uint64_t(u32(e + 8)), size = uint64_t(u32(e + 12));
+        if (size < 0x36C0 || 0x200 + off > exefs_size || size > exefs_size - (0x200 + off)) return {};
+        std::vector<uint8_t> smdh(0x36C0);
+        if (!read_at(exefs + 0x200 + off, smdh.data(), smdh.size()) || std::memcmp(smdh.data(), "SMDH", 4) != 0) return {};
+        return smdh;
+    }
+    return {};
+}
+
 Dump::Dump(const std::filesystem::path &path, const std::filesystem::path &update) : file_(path, std::ios::binary) {
     if (!file_) fatal("could not open the game dump %s", path.string().c_str());
     Ncch game = read_ncch(file_, path);

@@ -87,6 +87,8 @@ bool parse_ivfc_level3(const uint8_t ivfc[0x60], uint64_t romfs_total, uint64_t 
 // the program id of a dump, read from its header without loading it; nullopt if it isn't a
 // readable, decrypted, executable .3ds/.cci, .cxi/.ncch or .cia. An update's is its own (0004000E...: see update_of)
 std::optional<uint64_t> peek_program_id(const std::filesystem::path &path);
+// a dump's SMDH (its name and icons), read without loading it; empty if it has none or can't be read
+std::vector<uint8_t> peek_smdh(const std::filesystem::path &path);
 
 // updates: the game an update's program id updates (0004000E... -> 00040000...); nullopt if it isn't one
 inline std::optional<uint64_t> update_of(uint64_t id) {

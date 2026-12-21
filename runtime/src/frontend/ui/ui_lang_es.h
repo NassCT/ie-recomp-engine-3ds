@@ -94,7 +94,7 @@ inline constexpr UiText kUiSpanish[] = {
     {"3D resolution too high",
      "Resolución 3D demasiado alta"},
     {"3DS BUTTONS",
-     "BOTONES 3DS"},
+     "BOTONES DE LA 3DS"},
     {"4v4 Battle (%u-%u)",
      "Duelo 4v4 (%u-%u)"},
     {"4v4 Battle vs %s (%u-%u)",

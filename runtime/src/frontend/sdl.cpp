@@ -64,15 +64,24 @@ namespace frontend {
 namespace {
 
 // The window's icon is the cartridge's own (its SMDH), like the DS engine does with the cartridge
-// banner; without it the system shows a generic program icon.
+// banner; without it the system shows a generic program icon. The windows are made before the game
+// thread opens the dump, so the icon is read from the dump file itself (load_cartridge_icon) once
+// the game is known, and set on the windows then and on any window made later.
+std::vector<uint8_t> cartridge_icon_rgba; // 48 x 48 RGBA; empty until load_cartridge_icon
+
 void set_cartridge_icon(SDL_Window *window) {
-    if (!window || !has_dump()) return;
-    std::vector<uint8_t> rgba = smdh_large_icon_rgba(dump().icon());
-    if (rgba.empty()) return;
-    SDL_Surface *icon = SDL_CreateSurfaceFrom(48, 48, SDL_PIXELFORMAT_RGBA32, rgba.data(), 48 * 4);
+    if (!window || cartridge_icon_rgba.empty()) return;
+    SDL_Surface *icon = SDL_CreateSurfaceFrom(48, 48, SDL_PIXELFORMAT_RGBA32, cartridge_icon_rgba.data(), 48 * 4);
     if (!icon) return;
-    SDL_SetWindowIcon(window, icon); // SDL copies the pixels
+    const bool set = SDL_SetWindowIcon(window, icon); // SDL copies the pixels
     SDL_DestroySurface(icon);
+    LOG("window: cartridge icon %s (48 x 48, window %u)", set ? "set" : "refused by the system",
+        unsigned(SDL_GetWindowID(window)));
+}
+
+void load_cartridge_icon(const std::string &path) {
+    cartridge_icon_rgba = path.empty() ? std::vector<uint8_t>{} : smdh_large_icon_rgba(peek_smdh(path));
+    if (cartridge_icon_rgba.empty()) LOG("window: this dump has no cartridge icon; the program icon stays");
 }
 
 constexpr int WIDTHS[2] = {TOP_WIDTH, BOTTOM_WIDTH};
@@ -1857,7 +1866,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                           int(layout.w * scale), int(layout.h * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
-    set_cartridge_icon(window);
     if (scaled_layout()) applied_window_scale = std::clamp(s.window_scale, 1, 4);
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
@@ -1966,6 +1974,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     const std::string title = window_title(known);
     fatal_title = title + " stopped";
     SDL_SetWindowTitle(window, title.c_str());
+    load_cartridge_icon(game_path);
+    set_cartridge_icon(window);
 
     float disp_aspect = 16.0f / 9.0f, disp_hz = 60.0f;
     display_metrics(window, disp_aspect, disp_hz);
@@ -2137,10 +2147,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t bench_last_pica_serial = 0;
     int bench_last_top_frames = 0;
 
+    // The main window's title shows the frame rate, refreshed once a second, and what the shortcuts
+    // are doing, as on the DS games: "<title> - 30.0 fps [>> fast forward]". The rate counts the
+    // pictures the game drew on the top screen.
+    double title_fps = -1.0; // < 0: not measured yet
+    int fps_frames_mark = 0;
+    uint64_t fps_mark_ns = 0;
     auto update_window_titles = [&] {
         std::string main_t = title;
+        if (title_fps >= 0.0) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, " - %.1f fps", title_fps);
+            main_t += buf;
+        }
+        if (rewind_held()) main_t += ui::L(" [<< rewinding]");
+        if (ff_active) main_t += ui::L(" [>> fast forward]");
+        if (turbo_latched) main_t += ui::L(" [A turbo]");
         if (bench.running()) main_t += ui::L(" [benchmark]");
-        else if (ff_active) main_t += ui::L(" [>> fast forward]");
         SDL_SetWindowTitle(window, main_t.c_str());
         if (sub.window) {
             const int sec = second_win::secondary_screen(s.swap_screens);
@@ -4026,6 +4049,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         if (ff_active || rewind_held()) slow_skip = true;
+        {
+            const uint64_t now = SDL_GetTicksNS();
+            const int frames = top_frames.load(std::memory_order_relaxed);
+            if (!fps_mark_ns) {
+                fps_mark_ns = now;
+                fps_frames_mark = frames;
+            } else if (now - fps_mark_ns >= 1'000'000'000ull) {
+                title_fps = double(frames - fps_frames_mark) * 1e9 / double(now - fps_mark_ns);
+                fps_mark_ns = now;
+                fps_frames_mark = frames;
+                update_window_titles();
+            }
+        }
         {
             // once a second: judge the second, end an offer that can no longer be answered, and
             // tell the player when the PC does not keep up (perf_warning.h)

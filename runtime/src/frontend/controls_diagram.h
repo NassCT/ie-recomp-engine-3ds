@@ -12,7 +12,7 @@ namespace frontend::pause_menu {
 constexpr float kDiagramMinWidthCss = 500.0f;
 constexpr float kDiagramMaxWidthCss = 640.0f;
 constexpr float kDiagramCanvasW = 1000.0f;
-constexpr float kDiagramCanvasH = 680.0f;
+constexpr float kDiagramCanvasH = 640.0f;
 
 struct DiagramPoint {
     float x = 0.0f;
@@ -106,7 +106,7 @@ inline DiagramLayout calc_3ds_diagram_layout(float origin_x, float origin_y, flo
         return out;
     }
 
-    // At most 640 px wide (about 435 px tall) so the console never towers over the binding rows.
+    // At most 640 px wide (about 410 px tall) so the console never towers over the binding rows.
     const float stage_w = std::min(avail_w, kDiagramMaxWidthCss * u);
     const float s = stage_w / kDiagramCanvasW;
     const float stage_h = kDiagramCanvasH * s;
@@ -130,8 +130,9 @@ inline DiagramLayout calc_3ds_diagram_layout(float origin_x, float origin_y, flo
     // Hinge bar centered between inner shoulders ZL and ZR so all four shoulders stay unobstructed
     out.hinge = rc(382.0f, 254.0f, 236.0f, 32.0f);
 
-    // Lower half (4:3 bottom touchscreen: 240 x 180)
-    out.base = rc(262.0f, 282.0f, 476.0f, 382.0f);
+    // Lower half (4:3 bottom touchscreen: 240 x 180), about as deep as the lid like the console
+    // itself (the DS games' diagram has two equal halves too)
+    out.base = rc(262.0f, 282.0f, 476.0f, 328.0f);
     out.bottom_bezel = rc(366.0f, 316.0f, 268.0f, 238.0f);
     out.bottom_screen = rc(380.0f, 345.0f, 240.0f, 180.0f);
 
@@ -176,31 +177,31 @@ inline DiagramLayout calc_3ds_diagram_layout(float origin_x, float origin_y, flo
 
         // Left Circle Pad directions
         {C_CIRCLE_UP, DiagramSide::Left, HotspotKind::CircleDir, 0,
-         298.0f, 330.0f, 32.0f, 22.0f, 7.0f, 277.0f,
-         3, {{218.0f, 298.0f}, {314.0f, 298.0f}, {314.0f, 330.0f}}},
+         298.0f, 330.0f, 32.0f, 22.0f, 7.0f, 261.0f,
+         3, {{218.0f, 282.0f}, {314.0f, 282.0f}, {314.0f, 330.0f}}},
         {C_CIRCLE_LEFT, DiagramSide::Left, HotspotKind::CircleDir, 2,
-         276.0f, 354.0f, 22.0f, 24.0f, 7.0f, 327.0f,
-         4, {{218.0f, 348.0f}, {248.0f, 348.0f}, {248.0f, 366.0f}, {276.0f, 366.0f}}},
+         276.0f, 354.0f, 22.0f, 24.0f, 7.0f, 307.0f,
+         4, {{218.0f, 328.0f}, {248.0f, 328.0f}, {248.0f, 366.0f}, {276.0f, 366.0f}}},
         {C_CIRCLE_DOWN, DiagramSide::Left, HotspotKind::CircleDir, 1,
-         298.0f, 380.0f, 32.0f, 22.0f, 7.0f, 377.0f,
-         5, {{218.0f, 398.0f}, {248.0f, 398.0f}, {248.0f, 412.0f}, {314.0f, 412.0f}, {314.0f, 402.0f}}},
+         298.0f, 380.0f, 32.0f, 22.0f, 7.0f, 353.0f,
+         5, {{218.0f, 374.0f}, {248.0f, 374.0f}, {248.0f, 412.0f}, {314.0f, 412.0f}, {314.0f, 402.0f}}},
         {C_CIRCLE_RIGHT, DiagramSide::Left, HotspotKind::CircleDir, 3,
-         330.0f, 354.0f, 22.0f, 24.0f, 7.0f, 427.0f,
-         3, {{218.0f, 448.0f}, {341.0f, 448.0f}, {341.0f, 378.0f}}},
+         330.0f, 354.0f, 22.0f, 24.0f, 7.0f, 399.0f,
+         3, {{218.0f, 420.0f}, {341.0f, 420.0f}, {341.0f, 378.0f}}},
 
         // Left D-Pad directions
         {C_UP, DiagramSide::Left, HotspotKind::DpadDir, 0,
-         302.0f, 486.0f, 24.0f, 24.0f, 4.0f, 479.0f,
-         2, {{218.0f, 500.0f}, {302.0f, 500.0f}}},
+         302.0f, 486.0f, 24.0f, 24.0f, 4.0f, 445.0f,
+         4, {{218.0f, 466.0f}, {290.0f, 466.0f}, {290.0f, 498.0f}, {302.0f, 498.0f}}},
         {C_LEFT, DiagramSide::Left, HotspotKind::DpadDir, 2,
-         276.0f, 512.0f, 24.0f, 24.0f, 4.0f, 529.0f,
-         4, {{218.0f, 550.0f}, {250.0f, 550.0f}, {250.0f, 524.0f}, {276.0f, 524.0f}}},
+         276.0f, 512.0f, 24.0f, 24.0f, 4.0f, 491.0f,
+         4, {{218.0f, 512.0f}, {250.0f, 512.0f}, {250.0f, 524.0f}, {276.0f, 524.0f}}},
         {C_DOWN, DiagramSide::Left, HotspotKind::DpadDir, 1,
-         302.0f, 538.0f, 24.0f, 24.0f, 4.0f, 579.0f,
-         3, {{218.0f, 600.0f}, {314.0f, 600.0f}, {314.0f, 562.0f}}},
+         302.0f, 538.0f, 24.0f, 24.0f, 4.0f, 537.0f,
+         2, {{218.0f, 558.0f}, {302.0f, 558.0f}}},
         {C_RIGHT, DiagramSide::Left, HotspotKind::DpadDir, 3,
-         328.0f, 512.0f, 24.0f, 24.0f, 4.0f, 629.0f,
-         3, {{218.0f, 650.0f}, {340.0f, 650.0f}, {340.0f, 536.0f}}},
+         328.0f, 512.0f, 24.0f, 24.0f, 4.0f, 583.0f,
+         3, {{218.0f, 604.0f}, {340.0f, 604.0f}, {340.0f, 536.0f}}},
 
         // Right shoulders (peeking above lower half, clear of centered hinge)
         {C_ZR, DiagramSide::Right, HotspotKind::Shoulder, -1,
