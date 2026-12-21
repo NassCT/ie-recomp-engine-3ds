@@ -68,6 +68,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.keyboard["turbo"].size() == 1 && v.keyboard["turbo"][0] == "F");
     CHECK(v.keyboard["turbo_toggle"].size() == 1 && v.keyboard["turbo_toggle"][0] == "F3");
     CHECK(v.keyboard["pause"].size() == 1 && v.keyboard["pause"][0] == "P");
+    CHECK(v.keyboard["debug_dump"].size() == 1 && v.keyboard["debug_dump"][0] == "F8" && v.gamepad["debug_dump"].empty());
     CHECK(v.gamepad["turbo"].empty() && v.gamepad["pause"].empty());
     CHECK(v.keyboard["fast_forward_toggle"].size() == 1 && v.keyboard["fast_forward_toggle"][0] == "F2");
     CHECK(v.gamepad["A"].size() == 1 && v.gamepad["A"][0] == "east");

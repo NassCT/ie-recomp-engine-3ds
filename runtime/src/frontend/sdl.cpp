@@ -108,8 +108,11 @@ int pending_thumbnail_screen = 0;
 std::atomic<int> big_screen{-1}; // the window's large screen (0 top, 1 bottom), -1 with no window
 
 void set_current_place(const std::string &place) {
-    std::lock_guard lk(place_lock);
-    last_place = place;
+    {
+        std::lock_guard lk(place_lock);
+        last_place = place;
+    }
+    pause_menu::set_place(place);
 }
 
 // writes RGBA pixels as a PNG on the side (encoding takes a few milliseconds)
@@ -2941,6 +2944,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         else if (std::isdigit(uint8_t(what[0]))) text += ": " + what;
         show_message(text);
     };
+    // F8 "Report a problem", as on the DS games (their debug_dump): the game's state as [dump] lines
+    // in the session log (frame, place, loaded modules, guest threads) and a screenshot beside it
+    auto report_problem = [&]() {
+        const std::string place = current_place();
+        std::string mods;
+        for (const std::string &m : cro::loaded_modules()) mods += (mods.empty() ? "" : " ") + m;
+        LOG("[dump] F8, frame %d, place: %s", top_frames.load(), place.empty() ? "-" : place.c_str());
+        LOG("[dump] loaded modules: %s", mods.empty() ? "-" : mods.c_str());
+        log_guest_threads();
+        session::event("report written (F8)");
+        capture_requested = true;
+    };
     auto handle_unpaused_pad_shortcut = [&](int code) {
         if (matches_shortcut_pad(s, SC_SWAP_SCREENS, code))
             s.swap_screens = !s.swap_screens, relayout();
@@ -2950,6 +2965,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.save();
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
+        if (matches_shortcut_pad(s, SC_DEBUG_DUMP, code)) report_problem();
         if (matches_shortcut_pad(s, SC_FAST_FORWARD_TOGGLE, code)) ff_state.toggle();
         if (matches_shortcut_pad(s, SC_TURBO_TOGGLE, code)) turbo_latched = !turbo_latched;
         if (matches_shortcut_pad(s, SC_SAVE_STATE, code)) savestate::request_save(state_slot);
@@ -3243,6 +3259,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (matches_shortcut_key(s, SC_STATE_SLOT_PREV, int(e.key.scancode))) step_state_slot(-1);
                     if (matches_shortcut_key(s, SC_STATE_SLOT_NEXT, int(e.key.scancode))) step_state_slot(1);
                 }
+                if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                    matches_shortcut_key(s, SC_DEBUG_DUMP, int(e.key.scancode)))
+                    report_problem();
                 if (matches_shortcut_key(s, SC_SCREENSHOT, int(e.key.scancode))) {
                     if (clockwork_debug_keys && (e.key.mod & SDL_KMOD_SHIFT)) { // a burst: animations
                         burst_dir = platform::data_dir() / "captures" / ("burst" + std::to_string(SDL_GetTicks()));

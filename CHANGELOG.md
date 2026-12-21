@@ -7,6 +7,13 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Ajouté
+- **Menu pause aligné sur IE1 et IE2 (audit de parité, `docs/IE3-PARITY.md`)** : comparaison page par page avec le menu des jeux DS ; écarts corrigés :
+  - raccourci **« Signaler un problème » (F8)**, comme sur DS : l'état du jeu (image, lieu, modules chargés, threads du jeu) part dans le journal de la session en lignes `[dump]`, avec une capture d'écran ;
+  - sous « Pause », le titre du jeu est suivi du lieu (« Team Ogre Attacks! · Écran titre »), comme sur DS ;
+  - Affichage : dispositions dans l'ordre des jeux DS (Superposés (3DS), Côte à côte, Un seul écran, Hybride), filtre « Doux » au lieu de « Lissé », phrases d'aide de la disposition, de la résolution 3D, du filtre et du moteur de rendu reprises des jeux DS (adaptées à la 3DS) ;
+  - texte jaune du petit écran remplacé par le texte de référence du porteur (« En mode écran large, maintiens le clic droit… »), dans les 6 langues ;
+  - Général : « Langue de la console 3DS » devient **« Langue du jeu »**, avec les noms des langues dans le même ordre que « Langue », et une aide qui dit la règle Auto ; l'aide de « Langue » ne dit plus que le texte du jeu reste dans la langue de la cartouche ;
+  - Commandes : seuls les raccourcis qui ont une aide sur DS en ont une (menu pause, plein écran, capture et inversion des écrans n'en ont plus).
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé

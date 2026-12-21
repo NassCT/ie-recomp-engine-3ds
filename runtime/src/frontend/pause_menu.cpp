@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -407,6 +408,12 @@ enum class Tone { Glass, On, Red };
 // A label may carry a small note after kSubLabel ("800 × 480" kSubLabel "×2"): the note is drawn
 // smaller and fainter beside the label (the 3D resolution's multiple).
 constexpr char kSubLabel = '\x1f';
+
+// The small screen's mouse help: the owner's reference text (2026-12-21), the same in the DS
+// games, IE3, the launcher, the site and the guides, in the six languages.
+constexpr const char *kSmallScreenHint =
+    "In widescreen mode, hold the right click to place the small screen where you want, use the wheel over it to change "
+    "its size, and double right-click to put it back at its default place and size.";
 
 float label_width(const char *label, float font) {
     const char *sub = std::strchr(label, kSubLabel);
@@ -1083,14 +1090,15 @@ void draw_display_page() {
                           ui::L("Opens the secondary screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
     if (!s.second_window) {
-        int lay_idx = (s.screen_layout == "stacked") ? 1
-                      : (s.screen_layout == "side-by-side") ? 2
-                      : (s.screen_layout == "single") ? 3
+        // in the DS games' order: Stacked (as on the console), Side by side, Single screen, Hybrid
+        int lay_idx = (s.screen_layout == "side-by-side") ? 1
+                      : (s.screen_layout == "single") ? 2
+                      : (s.screen_layout == "hybrid") ? 3
                                                       : 0;
         if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
-                       {ui::L("Hybrid"), ui::L("Stacked"), ui::L("Side by side"), ui::L("Single screen")},
-                       ui::L("How the two 3DS screens share the window: Hybrid places the large primary screen beside the smaller secondary screen, or choose Stacked, Side by side or Single screen."))) {
-            static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side", "single"};
+                       {ui::L("Stacked (3DS)"), ui::L("Side by side"), ui::L("Single screen"), ui::L("Hybrid")},
+                       ui::L("How the two 3DS screens share the window: Stacked as on the 3DS, Hybrid with one screen large beside the other small one."))) {
+            static const char *const kLayouts[] = {"stacked", "side-by-side", "single", "hybrid"};
             s.screen_layout = kLayouts[lay_idx];
             changed = true;
         }
@@ -1140,7 +1148,8 @@ void draw_display_page() {
             }
             changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
                                   ui::L("Its height, as a share of the window's height."));
-            tip_box(ui::L("With the mouse: drag the small screen with the right button to place it, turn the wheel over it to resize it, and double-click it with the right button to put it back at its default place and size."));
+            // the owner's reference text, the same in every game, the launcher and the guides
+            tip_box(ui::L(kSmallScreenHint));
         }
     }
 
@@ -1149,7 +1158,7 @@ void draw_display_page() {
     int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
     const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
     if (choice_row("disp_res", ui::L("3D resolution"), res_idx, resolution_names(auto_scale),
-                   ui::L("Internal 3D resolution: Original 3DS is 400 × 240, higher choices multiply it for a sharper image."))) {
+                   ui::L("How detailed the 3D is. Original 3DS draws it at the 3DS's own size, 400 × 240 on the top screen; every other choice is that size times the small number. Auto picks, while you play, the highest one your processor keeps at full speed (up to ×4)."))) {
         if (res_idx == 0) {
             s.resolution_auto = true;
         } else {
@@ -1234,9 +1243,9 @@ void draw_display_page() {
     // FSR 1 enlarges the screens itself: the filter is not used while it is on.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
     const bool fsr = on_gpu && s.upscaler == "fsr1";
-    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Smooth"), ui::L("Sharp"), "LCD"},
+    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Soft"), ui::L("Sharp"), "LCD"},
                    fsr ? ui::L("Not used while Upscaling (FSR 1) is on.")
-                       : ui::L("How the picture is enlarged: Pixel keeps sharp squares, Smooth blurs slightly, Sharp stays crisp at any size, LCD adds a subtle pixel grid."),
+                       : ui::L("How the picture is enlarged: Pixel keeps hard square pixels, Soft blurs them slightly, Sharp keeps them crisp and even at any size, LCD adds the 3DS screen's grid."),
                    fsr)) {
         static const char *const kFilters[] = {"nearest", "linear", "sharp", "lcd"};
         s.filter_mode = kFilters[flt_idx];
@@ -1282,7 +1291,7 @@ void draw_display_page() {
         api_labels.push_back(apis[i].label);
         if (s.video_api == apis[i].value) api_idx = int(i);
     }
-    std::string api_hint = ui::L("Graphics API used when the game starts; Auto picks Vulkan or Metal when available. Takes effect on restart.");
+    std::string api_hint = ui::L("How the game shows its picture through your graphics card; Auto picks Vulkan or Metal when it can. Used when the game starts.");
     if (!g_st.active_renderer.empty()) api_hint += std::string(" ") + ui::L("In use: ") + g_st.active_renderer;
     if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
         s.video_api = apis[size_t(api_idx)].value;
@@ -2540,12 +2549,13 @@ void draw_controls_page() {
         "Auto-A (hold)",
         "Auto-A (toggle)",
         "Pause",
+        "Report a problem",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
-        "Opens or closes the pause menu.",
-        "Switches between windowed mode and fullscreen.",
-        "Saves a PNG screenshot of the game window.",
-        "The top and bottom screens trade places.",
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
         "Runs the game several times faster while held (the speed is on the General page).",
         "Switches fast-forward on or off.",
         "Goes back in time while held, a few seconds at most.",
@@ -2558,12 +2568,13 @@ void draw_controls_page() {
         "Presses A over and over while held, to go through dialogue quickly.",
         "Switches Auto-A on or off.",
         "Freezes the game without opening the menu.",
+        "Writes a report of the game's state, to join to a bug report.",
     };
     // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
     static constexpr int kShortcutOrder[] = {
         SC_MENU,         SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO,           SC_TURBO_TOGGLE,
         SC_REWIND,       SC_SAVE_STATE,   SC_LOAD_STATE,          SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT,
-        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_SWAP_SCREENS,
+        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_SWAP_SCREENS,     SC_DEBUG_DUMP,
     };
     for (int i : kShortcutOrder) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
@@ -2741,7 +2752,7 @@ void draw_general_page() {
                                            : 0;
     if (choice_row("gen_ui_lang", ui::L("Language"), ui_idx,
                    {"English", "Français", "Italiano", "日本語", "Español", "Deutsch"},
-                   ui::L("The pause menu's language; the game's own text stays in the cartridge's language."))) {
+                   ui::L("The pause menu's language. The game's own text follows Game language."))) {
         static const char *const kLangs[] = {"en", "fr", "it", "ja", "es", "de"};
         s.ui_language = kLangs[ui_idx];
         ui::set_language_code(s.ui_language);
@@ -2749,16 +2760,17 @@ void draw_general_page() {
         changed = true;
     }
 
+    // in the Language row's order
     int ctr_idx = (s.game_language == "en") ? 1
                   : (s.game_language == "fr") ? 2
-                  : (s.game_language == "de") ? 3
-                  : (s.game_language == "it") ? 4
-                  : (s.game_language == "es") ? 5
+                  : (s.game_language == "it") ? 3
+                  : (s.game_language == "es") ? 4
+                  : (s.game_language == "de") ? 5
                                               : 0;
-    if (choice_row("gen_ctr_lang", ui::L("Console language"), ctr_idx,
-                   {ui::L("Auto"), "EN", "FR", "DE", "IT", "ES"},
-                   ui::L("Language reported to European 3DS cartridges. Takes effect on restart."))) {
-        static const char *const kCtr[] = {"auto", "en", "fr", "de", "it", "es"};
+    if (choice_row("gen_ctr_lang", ui::L("Game language"), ctr_idx,
+                   {ui::L("Auto"), "English", "Français", "Italiano", "Español", "Deutsch"},
+                   ui::L("The language of the game's text. Auto takes the menu's language when the cartridge has it, otherwise English. Used when the game starts."))) {
+        static const char *const kCtr[] = {"auto", "en", "fr", "it", "es", "de"};
         s.game_language = kCtr[ctr_idx];
         s.language = ie_language_to_ctr(s.game_language, s.ui_language);
         changed = true;
@@ -3312,6 +3324,16 @@ void shutdown() {
 }
 
 void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
+
+namespace {
+std::mutex g_place_lock;
+std::string g_place;
+} // namespace
+
+void set_place(const std::string &place) {
+    std::lock_guard lk(g_place_lock);
+    g_place = place;
+}
 void set_lower_3d_offer(int from, int to, std::function<void(bool)> answer) {
     if (to != g_st.lower_to || from != g_st.lower_from) g_st.lower_asked = false;
     g_st.lower_from = to > 0 ? from : 0;
@@ -3659,10 +3681,15 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             const float group_h = U(12) + text_size(g_st.fonts.heavy, 11, "X").y + U(4);
             const float rest = U(18) + U(60) + 2 * group_h + float(kPageCount) * U(44) + U(12) + U(36);
             const float sub_w = std::max(U(40), left_w);
-            const ImVec2 ss = g_st.game_title.empty() ? ImVec2(0, 0)
-                                                      : text_size(g_st.fonts.text, 13, g_st.game_title.c_str(), sub_w);
+            // "<title> · <place>", as on the DS games
+            std::string subtitle = g_st.game_title;
+            {
+                std::lock_guard lk(g_place_lock);
+                if (!g_place.empty()) subtitle += (subtitle.empty() ? "" : " \xC2\xB7 ") + g_place;
+            }
+            const ImVec2 ss = subtitle.empty() ? ImVec2(0, 0) : text_size(g_st.fonts.text, 13, subtitle.c_str(), sub_w);
             if (ss.y > 0 && at.y + ss.y + rest <= area_hi.y) {
-                text_at(nl, g_st.fonts.text, 13, at, kMute, g_st.game_title.c_str(), sub_w);
+                text_at(nl, g_st.fonts.text, 13, at, kMute, subtitle.c_str(), sub_w);
                 at.y += ss.y;
             }
             at.y += U(18);

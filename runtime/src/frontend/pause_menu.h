@@ -52,6 +52,9 @@ void shutdown();
 
 // Updates the active graphics backend description shown in Display › Renderer.
 void set_active_renderer(const std::string &name);
+// Where the player is (the Discord place, in the menu's language): shown after the game's title
+// under "Pause", as on the DS games ("Team Ogre Attacks! · Chapter 2"). Any thread.
+void set_place(const std::string &place);
 // Updates the currently active scale chosen by resolution_3d = auto (0 when fixed).
 void set_auto_resolution_scale(int scale);
 // The PC did not keep up with the 3D resolution (perf_warning.h): the menu asks once, when it

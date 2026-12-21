@@ -70,6 +70,8 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"turbo", "F", ""},
     {"turbo_toggle", "F3", ""},
     {"pause", "P", ""},
+    // a report of the game's state for a bug report (as on the DS games)
+    {"debug_dump", "F8", ""},
 };
 
 } // namespace

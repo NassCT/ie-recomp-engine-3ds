@@ -51,7 +51,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
     "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
     "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next", "touch", "touch_tap",
-    "turbo", "turbo_toggle", "pause",
+    "turbo", "turbo_toggle", "pause", "debug_dump",
 };
 
 void Settings::sync_primary_bindings() {
@@ -101,6 +101,7 @@ void Settings::reset_controls() {
     shortcut_keys[SC_TURBO] = {SDL_SCANCODE_F};
     shortcut_keys[SC_TURBO_TOGGLE] = {SDL_SCANCODE_F3};
     shortcut_keys[SC_PAUSE] = {SDL_SCANCODE_P};
+    shortcut_keys[SC_DEBUG_DUMP] = {SDL_SCANCODE_F8};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
@@ -117,6 +118,7 @@ void Settings::reset_controls() {
     shortcut_pad[SC_TURBO] = {};
     shortcut_pad[SC_TURBO_TOGGLE] = {};
     shortcut_pad[SC_PAUSE] = {};
+    shortcut_pad[SC_DEBUG_DUMP] = {};
 }
 
 void Settings::reset_ie_controls() {

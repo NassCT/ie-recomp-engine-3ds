@@ -42,6 +42,7 @@ enum Shortcut : int {
     SC_TURBO,           // hold: A pressed over and over (Auto-A, as on DS)
     SC_TURBO_TOGGLE,    // Auto-A on or off
     SC_PAUSE,           // the game stops without the menu (as on DS)
+    SC_DEBUG_DUMP,      // a report of the game's state in the session log, with a screenshot (as on DS)
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
