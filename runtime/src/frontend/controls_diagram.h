@@ -10,6 +10,7 @@
 namespace frontend::pause_menu {
 
 constexpr float kDiagramMinWidthCss = 500.0f;
+constexpr float kDiagramMaxWidthCss = 640.0f;
 constexpr float kDiagramCanvasW = 1000.0f;
 constexpr float kDiagramCanvasH = 680.0f;
 
@@ -105,7 +106,8 @@ inline DiagramLayout calc_3ds_diagram_layout(float origin_x, float origin_y, flo
         return out;
     }
 
-    const float stage_w = std::min(avail_w, 880.0f * u);
+    // At most 640 px wide (about 435 px tall) so the console never towers over the binding rows.
+    const float stage_w = std::min(avail_w, kDiagramMaxWidthCss * u);
     const float s = stage_w / kDiagramCanvasW;
     const float stage_h = kDiagramCanvasH * s;
     const float ox = origin_x + (avail_w - stage_w) * 0.5f;

@@ -63,6 +63,18 @@
 namespace frontend {
 namespace {
 
+// The window's icon is the cartridge's own (its SMDH), like the DS engine does with the cartridge
+// banner; without it the system shows a generic program icon.
+void set_cartridge_icon(SDL_Window *window) {
+    if (!window || !has_dump()) return;
+    std::vector<uint8_t> rgba = smdh_large_icon_rgba(dump().icon());
+    if (rgba.empty()) return;
+    SDL_Surface *icon = SDL_CreateSurfaceFrom(48, 48, SDL_PIXELFORMAT_RGBA32, rgba.data(), 48 * 4);
+    if (!icon) return;
+    SDL_SetWindowIcon(window, icon); // SDL copies the pixels
+    SDL_DestroySurface(icon);
+}
+
 constexpr int WIDTHS[2] = {TOP_WIDTH, BOTTOM_WIDTH};
 constexpr int CIRCLE_MAX = 156;
 
@@ -1845,6 +1857,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                           int(layout.w * scale), int(layout.h * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
+    set_cartridge_icon(window);
     if (scaled_layout()) applied_window_scale = std::clamp(s.window_scale, 1, 4);
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
@@ -2190,6 +2203,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         const std::string sub_t = title + " - " + ui::L(sec == 1 ? "Bottom screen" : "Top screen");
         sub.window = SDL_CreateWindow(sub_t.c_str(), sw, sh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (sub.window) set_cartridge_icon(sub.window);
         if (!sub.window) {
             if (log_cfg::diagnostic) LOG("window: second window unavailable (%s)", SDL_GetError());
             else LOG("window: second window unavailable");

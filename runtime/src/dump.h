@@ -25,6 +25,8 @@ public:
 
     const std::vector<uint8_t> &exheader() const { return exheader_; }
     const std::vector<uint8_t> &code() const { return code_; }
+    // the cartridge's SMDH (0x36C0 bytes), empty when it has none
+    const std::vector<uint8_t> &icon() const { return icon_; }
     uint64_t program_id() const { return program_id_; } // the game's, also with an update
 
     // the update's RomFS (NCCH content type 5): empty without one
@@ -59,7 +61,7 @@ private:
     std::unique_ptr<Update> update_;
     std::ifstream file_;
     std::mutex read_lock_;
-    std::vector<uint8_t> exheader_, code_;
+    std::vector<uint8_t> exheader_, code_, icon_;
     uint64_t program_id_ = 0;
     uint64_t file_size_ = 0;
     uint64_t romfs_offset_ = 0, romfs_size_ = 0;
@@ -93,4 +95,7 @@ inline std::optional<uint64_t> update_of(uint64_t id) {
 }
 
 Dump &dump();
+bool has_dump();
+// The SMDH's large icon (48 x 48) as RGBA bytes, row by row; empty when the SMDH is too short.
+std::vector<uint8_t> smdh_large_icon_rgba(const std::vector<uint8_t> &smdh);
 void open_dump(const std::filesystem::path &path, const std::filesystem::path &update = {});
