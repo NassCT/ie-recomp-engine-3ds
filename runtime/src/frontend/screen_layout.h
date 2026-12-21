@@ -210,6 +210,16 @@ struct BlankPipTracker {
     }
 };
 
+// The layout in use, as on the DS games: with Widescreen on (a shape other than "off"), one screen
+// large with the other small over it (Single screen and its small screen), whatever the chosen
+// layout; the chosen layout (Stacked, Side by side, Single screen, Hybrid) only applies with
+// Widescreen off. The second window keeps the chosen layout for when it is closed.
+inline std::string effective_screen_layout(const std::string &layout, const std::string &widescreen_shape,
+                                           bool second_window) {
+    if (!second_window && !widescreen_shape.empty() && widescreen_shape != "off") return "single";
+    return layout;
+}
+
 struct ScreenLayoutInput {
     std::string layout = "hybrid";            // hybrid, stacked, side-by-side, single
     std::string widescreen_shape = "16:9";    // off, 16:10, 16:9, 21:9

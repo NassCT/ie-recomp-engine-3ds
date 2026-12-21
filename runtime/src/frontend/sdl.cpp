@@ -1178,9 +1178,9 @@ struct Layout {
 
         ScreenLayoutInput in;
         if (s.ie_ini_active || platform::ie_recomp_mode()) {
-            in.layout = s.screen_layout;
+            in.layout = s.layout_in_use();
         } else {
-            in.layout = s.single_screen ? "single" : s.screen_layout;
+            in.layout = s.single_screen ? "single" : s.layout_in_use();
         }
         in.widescreen_shape = s.widescreen_shape;
         in.top_width = top_width;
@@ -1847,7 +1847,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // of them ([video] window_scale) and, with [video] integer_scale, the picture is enlarged by
     // whole multiples only (also in the second window), as on the DS games.
     auto scaled_layout = [&] {
-        return !s.second_window && (s.screen_layout == "stacked" || s.screen_layout == "side-by-side");
+        const std::string layout = s.layout_in_use();
+        return !s.second_window && (layout == "stacked" || layout == "side-by-side");
     };
     int applied_window_scale = 0; // the window_scale the window was last sized to (0: none)
     auto main_presentation = [&] {

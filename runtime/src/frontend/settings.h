@@ -2,6 +2,7 @@
 // User settings (settings.ini in the user data folder, or IE Recomp's <stem>.ini when launched
 // through the IE Recomp launcher / --config / NTR_CONFIG).
 #include "ie_config.h"
+#include "screen_layout.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -150,10 +151,17 @@ struct Settings {
     void reset_ie_controls();
     void sync_primary_bindings();
     void sync_effective_display(float display_aspect, float display_refresh_hz);
+    // the layout in use: Single screen with its small screen while Widescreen is on (as on DS)
+    std::string layout_in_use() const {
+        return effective_screen_layout(screen_layout, widescreen_shape, second_window);
+    }
     void load();
     void load_ie_config(const std::filesystem::path &path, const std::string &game_title,
                         float display_aspect, float display_refresh_hz);
     void save() const;
+    // the last save() could not write its file (read-only folder, full disk): the pause menu's
+    // footer says so in red instead of "Saved automatically", as on the DS games
+    mutable bool write_failed = false;
 };
 Settings &settings();
 

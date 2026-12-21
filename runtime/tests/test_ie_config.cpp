@@ -75,6 +75,12 @@ static void test_defaults_and_mapping() {
     CHECK(v.gamepad["menu"].size() == 1 && v.gamepad["menu"][0] == "guide");
     CHECK(v.gamepad["fast_forward"].size() == 1 && v.gamepad["fast_forward"][0] == "righttrigger");
     CHECK(v.gamepad["fast_forward_toggle"].empty());
+    // the triggers are rewind (L2) and fast-forward (R2) only, as on the DS games: ZL / ZR (never
+    // read by IE3) have no controller default, so nothing else fires with them
+    CHECK(v.gamepad["rewind"].size() == 1 && v.gamepad["rewind"][0] == "lefttrigger");
+    CHECK(v.gamepad["ZL"].empty() && v.gamepad["ZR"].empty());
+    CHECK(v.keyboard["ZL"].size() == 1 && v.keyboard["ZL"][0] == "1");
+    CHECK(v.keyboard["ZR"].size() == 1 && v.keyboard["ZR"][0] == "3");
 }
 
 static void test_auto_rules_and_widescreen_16_10() {

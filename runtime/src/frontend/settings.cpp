@@ -68,11 +68,12 @@ void Settings::reset_controls() {
         SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_UP,     SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
         SDL_SCANCODE_W,      SDL_SCANCODE_S,         SDL_SCANCODE_A,    SDL_SCANCODE_D,
     };
-    // by position, Nintendo layout: east is A, south is B; the left stick is always the circle pad
+    // by position, Nintendo layout: east is A, south is B; the left stick is always the circle pad;
+    // ZL / ZR unbound: the triggers are rewind and fast-forward (ie_config.cpp, kDefaultBindings)
     static constexpr int PAD[CONTROL_COUNT] = {
         SDL_GAMEPAD_BUTTON_EAST,      SDL_GAMEPAD_BUTTON_SOUTH,     SDL_GAMEPAD_BUTTON_NORTH,
         SDL_GAMEPAD_BUTTON_WEST,      SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
-        PAD_LEFT_TRIGGER,             PAD_RIGHT_TRIGGER,            SDL_GAMEPAD_BUTTON_START,
+        PAD_NONE,                     PAD_NONE,                     SDL_GAMEPAD_BUTTON_START,
         SDL_GAMEPAD_BUTTON_BACK,      SDL_GAMEPAD_BUTTON_DPAD_UP,   SDL_GAMEPAD_BUTTON_DPAD_DOWN,
         SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_NONE,
         PAD_NONE,                     PAD_NONE,                     PAD_NONE,
@@ -171,7 +172,7 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
     if (second_window) {
         single_screen = false;
         smart_layout = false;
-    } else if (screen_layout == "single") {
+    } else if (layout_in_use() == "single") {
         single_screen = true;
         smart_layout = false;
     } else {
@@ -594,7 +595,7 @@ void Settings::save() const {
         }
 
         store_ie_values(ie_ini, v);
-        ie_ini.save(ie_ini_path);
+        write_failed = !ie_ini.save(ie_ini_path);
         propagate_ie3_controls(ie_ini_path, v);
         return;
     }
@@ -606,7 +607,10 @@ void Settings::save() const {
     tmp += ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
+        if (!f) {
+            write_failed = true;
+            return;
+        }
         f << "game_path=" << game_path << "\n"
           << "dump_folder=" << dump_folder << "\n";
         for (auto &[id, path] : dumps) {
@@ -671,15 +675,16 @@ void Settings::save() const {
         if (!f.good()) {
             f.close();
             std::filesystem::remove(tmp, ec);
+            write_failed = true;
             return;
         }
     }
 #ifdef _WIN32
-    if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::filesystem::remove(tmp, ec);
-    }
+    write_failed = !MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (write_failed) std::filesystem::remove(tmp, ec);
 #else
     std::filesystem::rename(tmp, target, ec);
+    write_failed = bool(ec);
     if (ec) std::filesystem::remove(tmp, ec);
 #endif
 }

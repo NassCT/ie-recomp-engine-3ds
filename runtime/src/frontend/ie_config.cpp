@@ -40,8 +40,11 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"Y", "Z", "west"},
     {"L", "Q", "leftshoulder"},
     {"R", "E", "rightshoulder"},
-    {"ZL", "1", "lefttrigger"},
-    {"ZR", "3", "righttrigger"},
+    // ZL and ZR have no controller default: the triggers hold fast-forward (R2) and rewind (L2) as on
+    // the DS games, and IE3 never reads ZL / ZR (they come from ir:rst, the Circle Pad Pro and New 3DS
+    // service, which the game does not open; an Old 3DS's HID never reports them)
+    {"ZL", "1", ""},
+    {"ZR", "3", ""},
     {"START", "Return", "start"},
     {"SELECT", "Left Shift, Right Shift, Backspace", "back"},
     {"UP", "Up", "dpup"},

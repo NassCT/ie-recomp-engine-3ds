@@ -30,7 +30,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Rail (narrow window: icons only) | yes | yes | same | |
 | Page title, subtitle, « Restore this page » | yes | yes | same | same subtitles (« The 3DS buttons… » for Controls) |
 | Footer keys, « Saved automatically » | yes | yes | same | |
-| Footer « Could not write the settings file » | yes | no | left | IE3's `Settings::save()` does not report a failed write to the menu |
+| Footer « Could not write the settings file » | yes | yes | fixed | `Settings::save()` records a failed write (`write_failed`); the footer says it in red |
 | Online menu (players, friends, chat) | IE1 only | none | 3DS | multiplayer is IE1 first (owner, 2026-12-11) |
 
 ## Display
@@ -39,15 +39,15 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Display mode | Window / Full screen, F11 | same | same | |
 | VSync | Auto / On / Off, same help | same | same | |
-| Widescreen | Auto, 16:10, 16:9, 21:9, Off; « In use » | same choices, « In use » | same | help differs on purpose: on the DS it puts one screen small over the other; on IE3 it widens the 3D and the Hybrid / Single canvas |
+| Widescreen | Auto, 16:10, 16:9, 21:9, Off; « In use » | same choices, « In use » | fixed | as on the DS: one screen large (widened) with the other small over it, whatever the layout (`effective_screen_layout`); the DS help without « menus stay 4:3 » |
 | Second window | yes | yes | same | « secondary screen » instead of « bottom screen » (IE3 can show either) |
 | Screen layout: choices and order | Stacked (DS), Side by side, Single screen, Hybrid | Hybrid, Stacked, Side by side, Single screen | fixed | now Stacked (3DS), Side by side, Single screen, Hybrid |
 | Screen layout: help | « …Stacked as on the DS, Hybrid… » | own text | fixed | same sentence for the 3DS, 6 languages |
-| Screen layout: when shown | only with Widescreen off | always (but second window) | left | IE3's layouts and widescreen combine (Hybrid is drawn on the widescreen canvas): hiding it would remove choices |
+| Screen layout: when shown | only with Widescreen off | same | fixed | with Widescreen on the layout in use is Single screen and its small screen (`Settings::layout_in_use`); Hybrid, Stacked and Side by side stay with Widescreen off, as on the DS |
 | Side of the small screen(s) | Hybrid only | Hybrid only | same | one small screen on IE3 (singular) |
 | Swap screens (F4) | yes | yes | same | |
 | Window size, Pixel-perfect scaling | stacked / side by side, second window | same | same | |
-| Small screen spot, size | 8 arrows, 10–60 % | same | same | IE3 also has a « Small screen » switch: its small screen exists only in Single screen |
+| Small screen spot, size | 8 arrows, 10–60 % | same | same | shown with Widescreen on, as on the DS (and in Single screen with it off); IE3 also has a « Small screen » switch to hide it; mouse: right-drag, wheel, right double-click (left click too when the small screen is the top one) |
 | Small screen yellow hint | DS mouse text (« vous » in FR) | DS text | fixed | the owner's reference text, 6 languages: « En mode écran large, maintiens le clic droit… » |
 | 3D resolution | Auto, DS original, 512 × 384…; help | Auto, Original 3DS, 800 × 480…; own help | fixed | DS help adapted: 400 × 240 on the top screen, up to ×4 |
 | Performance benchmark | yes | yes | same | same texts and buttons |
@@ -80,7 +80,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | also menu, fullscreen, screenshot, swap | fixed | the four extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
 | Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | |
-| ZL / ZR on the triggers | none | on L2 / R2, with rewind / fast-forward | left | R2 also presses ZR; harmless if IE3 never reads ZL / ZR (no Circle Pad Pro), to be checked |
+| ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR: they come from `ir:rst` (Circle Pad Pro, New 3DS), which the game does not open (its `code.bin` names only `hid:USER` and `hid:SPVR`); the triggers are rewind and fast-forward only |
 
 ## General
 
@@ -114,23 +114,16 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Count
 
-- Gaps found on the IE3 side: 21 (13 fixed in this pass, 8 left).
-- Left: the footer's write error, layout shown with widescreen on, the « 3D at 60 fps » and
-  « Texture smoothing » help texts, no Direct3D 12 choice, Mods page without options, ZL / ZR on
-  the triggers, and the small screen in Single screen only (the reference text speaks of
-  widescreen mode; on IE3 the small screen is the Single screen layout's).
+- Gaps found on the IE3 side: 21 (17 fixed, 4 left).
+- Left: the « 3D at 60 fps » and « Texture smoothing » help texts (IE3's say what its switches do),
+  no Direct3D 12 choice, Mods page without options.
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 
 ## DS side: departures from the glossary
 
-The DS catalogue (`runtime/ui/lang/*.tsv` of the DS engine) still has words the glossary replaced;
-IE3 already uses the glossary's. To fix in the DS engine, not here:
-
-- FR « vous » in several lines (the glossary: « tu » in the pause menu): « Placez le jeu… »,
-  « Appuyez sur une touche », the mouse text of the small screen, the quick save questions;
-- « Savestate » instead of « Sauvegarde rapide » (FR « Savestates », IT, JA « セーブステート »);
-- IT « avanti veloce » (glossary « avanzamento rapido »), « menu di pausa », « il mod »,
-  « Sincronia verticale », « Attivato / Disattivato »;
-- FR « Accélérer (maintenir) » (glossary « Accélération »), « anticrénelage » (« anti-crénelage »);
-- the small screen's mouse text is not yet the owner's reference text.
+Fixed in the DS engine on its branch `ds-glossary` (2026-12-21): « tu » everywhere in French,
+« Quick save » (and its glossary words) instead of « Savestate » in the six languages, the Italian
+and Japanese glossary words, and the owner's reference text for the small screen. The DS
+catalogue now takes IE3's wording for the texts both engines share, and its test
+`tools/tests/test_ui_glossary.py` checks the glossary's words.

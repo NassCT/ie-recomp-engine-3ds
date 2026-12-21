@@ -629,8 +629,31 @@ static void test_present_needs_linear() {
     CHECK(!present_needs_linear(0.0f, 240.0f, 100.0f, 100.0f));
 }
 
+// As on the DS games: Widescreen on means one screen large with the other small over it (Single
+// screen and its small screen); the chosen layout applies with Widescreen off or a second window.
+static void test_effective_layout_follows_widescreen() {
+    for (const char *layout : {"stacked", "side-by-side", "single", "hybrid"}) {
+        for (const char *shape : {"16:10", "16:9", "21:9"}) CHECK(effective_screen_layout(layout, shape, false) == "single");
+        CHECK(effective_screen_layout(layout, "off", false) == layout);
+        CHECK(effective_screen_layout(layout, "16:9", true) == layout);
+    }
+    // the widescreen canvas keeps the widened large screen and a small screen over it, movable
+    ScreenLayoutInput in;
+    in.layout = effective_screen_layout("hybrid", "16:9", false);
+    in.widescreen_shape = "16:9";
+    in.bottom_width = 428.0f;
+    in.pip_spot = "custom";
+    in.pip_x = 10.0f;
+    in.pip_y = 10.0f;
+    ScreenLayoutResult r = compute_screen_layout(in);
+    CHECK(r.framed && r.first == 1 && r.shown[0] && r.shown[1]);
+    CHECK(approx(r.w, 428.0f) && approx(r.h, 240.0f));
+    CHECK(approx(r.rect[0].x, 42.8f) && approx(r.rect[0].y, 24.0f));
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
+    test_effective_layout_follows_widescreen();
     test_hybrid_touch_mapping_exactness();
     test_other_layouts_and_pip();
     test_active_screen_tracker_hysteresis();

@@ -1074,7 +1074,7 @@ void draw_display_page() {
                  : (s.widescreen_mode == "21:9") ? 3
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
-    std::string ws_hint = ui::L("Widens the 3D view; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
+    std::string ws_hint = ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
     if (s.widescreen_mode == "auto") {
         const std::string active_shape = (s.widescreen_shape == "off") ? std::string(ui::L("Off")) : s.widescreen_shape;
         ws_hint += std::string(" ") + ui::L("In use: ") + active_shape;
@@ -1089,7 +1089,11 @@ void draw_display_page() {
     changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
                           ui::L("Opens the secondary screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
-    if (!s.second_window) {
+    // as on the DS games: with Widescreen on, one screen large with the other small over it, so the
+    // layout choice only appears with Widescreen off (Settings::layout_in_use)
+    const std::string layout_in_use = s.layout_in_use();
+    const bool wide_pip = !s.second_window && s.widescreen_shape != "off";
+    if (!s.second_window && !wide_pip) {
         // in the DS games' order: Stacked (as on the console), Side by side, Single screen, Hybrid
         int lay_idx = (s.screen_layout == "side-by-side") ? 1
                       : (s.screen_layout == "single") ? 2
@@ -1102,7 +1106,7 @@ void draw_display_page() {
             s.screen_layout = kLayouts[lay_idx];
             changed = true;
         }
-        if (s.screen_layout == "hybrid") {
+        if (layout_in_use == "hybrid") {
             int side_idx = s.wide_side == "right" ? 1 : 0;
             if (choice_row("disp_wide_side", ui::L("Side of the small screen"), side_idx, {ui::L("Left"), ui::L("Right")},
                            ui::L("In Hybrid, the side of the window where the small screen goes."))) {
@@ -1116,7 +1120,7 @@ void draw_display_page() {
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
     // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
     // multiples of them, and the picture enlarged by whole multiples only (as on the DS games).
-    const bool scaled_layout = !s.second_window && (s.screen_layout == "stacked" || s.screen_layout == "side-by-side");
+    const bool scaled_layout = !s.second_window && (layout_in_use == "stacked" || layout_in_use == "side-by-side");
     if (scaled_layout) {
         int win_idx = std::clamp(s.window_scale, 1, 4) - 1;
         if (choice_row("disp_winsize", ui::L("Window size"), win_idx, {times(1), times(2), times(3), times(4)},
@@ -1129,9 +1133,9 @@ void draw_display_page() {
         changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
                               ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
     }
-    if (!s.second_window && s.screen_layout == "single") {
+    if (!s.second_window && layout_in_use == "single") {
         changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
-                              ui::L("Shows the second screen as a movable inset in Single screen layout."));
+                              ui::L("Shows the second screen as a movable inset over the large one (Widescreen, or Single screen layout)."));
         if (s.picture_in_picture) {
             // the eight snap spots, as arrows (as on DS); a spot dragged with the mouse selects none
             static const char *const kSpots[] = {"top-left",    "top-center",    "top-right",
@@ -3207,9 +3211,13 @@ void footer(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float side) {
         x += draw_key(dl, x, cy, menu_keys.c_str()) + U(7);
         label(ui::L("Resume"));
     }
-    const char *status = ui::L("Saved automatically");
+    // as on the DS games: a failed write of the settings file is said in red instead
+    const bool write_failed = settings().write_failed;
+    const char *status = write_failed ? ui::L("Could not write the settings file") : ui::L("Saved automatically");
     const ImVec2 ss = text_size(g_st.fonts.text, 12, status);
-    if (x + ss.x < hi.x - side) text_at(dl, g_st.fonts.text, 12, ImVec2(hi.x - side - ss.x, cy - ss.y / 2), kMute, status);
+    if (x + ss.x < hi.x - side)
+        text_at(dl, g_st.fonts.text, 12, ImVec2(hi.x - side - ss.x, cy - ss.y / 2),
+                write_failed ? rgba(255, 120, 120) : kMute, status);
 }
 
 // A confirmation (Restart, Quit, Restore this page): the launcher's panel, its title, the
