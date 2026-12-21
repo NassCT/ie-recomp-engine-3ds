@@ -116,7 +116,7 @@ void read_lcd_host(const uint8_t *, uint32_t, uint32_t, int, int, uint8_t *) {}
 
 namespace gpu {
 bool active() { return false; }
-int take_readback_count() { return 0; }
+int take_readback_count(int64_t *) { return 0; }
 void take_pass_counts(int *passes, int *flushes) {
     *passes = 0;
     *flushes = 0;

@@ -189,7 +189,7 @@ const uint8_t *wide_lcd(uint32_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *
 namespace gpu {
 Costs costs{};
 bool active() { return false; }
-int take_readback_count() { return 0; }
+int take_readback_count(int64_t *) { return 0; }
 void take_pass_counts(int *passes, int *flushes) {
     *passes = 0;
     *flushes = 0;

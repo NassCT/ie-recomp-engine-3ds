@@ -29,7 +29,7 @@ namespace pica::gpu {
 Costs costs{};
 void shutdown() {}
 bool active() { return false; }
-int take_readback_count() { return 0; }
+int take_readback_count(int64_t *) { return 0; }
 void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
 void begin_list() {}
 void begin_draw() {}
@@ -604,8 +604,31 @@ void test_offset_transfer_out_of_a_scaled_shadow() {
     set_resolution_scale(1);
 }
 
+// Where a display transfer starts inside a target: the GPU renderer cuts those rows out of the
+// target's texture instead of reading the whole target back into guest memory every frame.
+void test_transfer_row_offset() {
+    using pica::transfer_row_offset;
+    constexpr uint32_t A = 0x180C4E00u, ROW = 256u * 4u;
+    // IE3's logo and movies: 112 rows into its 256x512 RGBA8 top target, 240x400 out
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW, 256, 4, 240, 400) == 112);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW, 256, 4, 256, 400) == 112);
+    // the target's own start is an ordinary transfer, not an offset one
+    CHECK(transfer_row_offset(A, 256, 512, 4, A, 256, 4, 240, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A - 8u * ROW, 256, 4, 240, 400) == -1);
+    // not on a row of tiles (8 rows), another width or pixel size
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 4u * ROW, 256, 4, 240, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW + 16u, 256, 4, 240, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW, 240, 4, 240, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW, 256, 3, 240, 400) == -1);
+    // rows shown past the target's end, or wider than it
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 120u * ROW, 256, 4, 240, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 112u * ROW, 256, 4, 264, 400) == -1);
+    CHECK(transfer_row_offset(A, 256, 512, 4, A + 104u * ROW, 256, 4, 240, 400) == 104);
+}
+
 int main() {
     test_pure_classification();
+    test_transfer_row_offset();
     test_padded_software_widescreen_and_scale();
     test_smooth_textures_nearest_vs_linear();
     test_hud_and_camera_zoom_120_range();

@@ -82,6 +82,7 @@ struct BlitUniforms {
 
 SDL_GPUDevice *dev = nullptr;
 std::atomic<int> readbacks{0}; // GPU -> guest memory copies, for YW2_FPS
+std::atomic<int64_t> readback_ns{0}; // ...and the time they took
 std::atomic<bool> ok{false};
 // fs_pica_opaque: no discard + early_fragment_tests; fs_pica_wdepth: writes w-buffer depth
 SDL_GPUShader *vs_pica = nullptr, *fs_pica = nullptr, *fs_pica_opaque = nullptr, *fs_pica_wdepth = nullptr,
@@ -680,7 +681,9 @@ void download_surface(Surface *s) {
     s->drawn = false;
     s->guest_hash = guest_hash(*s);
     s->verified_gen = list_gen;
-    costs.downloads++, costs.download_ns += now_ns() - t0;
+    const int64_t spent = now_ns() - t0;
+    readback_ns += spent;
+    costs.downloads++, costs.download_ns += spent;
 }
 
 // ---- HD textures ----
@@ -1752,7 +1755,10 @@ void shutdown() {
 }
 
 bool active() { return ok.load(std::memory_order_acquire); }
-int take_readback_count() { return readbacks.exchange(0); }
+int take_readback_count(int64_t *ns) {
+    if (ns) *ns = readback_ns.exchange(0);
+    return readbacks.exchange(0);
+}
 void take_pass_counts(int *passes, int *flushes) { *passes = pass_count.exchange(0), *flushes = flush_count.exchange(0); }
 
 bool fit_viewport(DrawRec &d);
@@ -2645,6 +2651,25 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     }
     // the LCDs take linear RGB output; other transfers (into textures) go through guest memory
     bool to_lcd = is_lcd_transfer_flags(flags);
+    // A transfer starting inside a target (IE3's logos and movies are shown from 112 rows into its
+    // 256x512 top target) is cut out of the target's texture on the GPU. Through guest memory it
+    // cost a GPU -> CPU readback of the whole (upscaled) target every frame of a movie.
+    int row_off = 0;
+    if (!src && to_lcd) {
+        const uint32_t in_bpp = fb_bpp((flags >> 8) & 7u);
+        for (auto &s : surfaces) {
+            if (s->depth || s->reload) continue;
+            const int off = transfer_row_offset(s->addr, s->width, s->height, s->bpp(), p, in_w, in_bpp, out_w, out_h);
+            if (off <= 0) continue;
+            const bool s_cur = s->scale == cur_scale && s->margin == cur_margin;
+            const bool src_cur = src && src->scale == cur_scale && src->margin == cur_margin;
+            if (!src || (s_cur && !src_cur) || (s_cur == src_cur && s->last_used >= src->last_used)) {
+                src = s.get();
+                row_off = off;
+            }
+        }
+        if (src && src->margin != cur_margin && !src->drawn) src = nullptr, row_off = 0;
+    }
     // If only a stale surface at a different widescreen margin exists and nothing was drawn into
     // it (e.g. a MemoryFill-only black bottom screen during a top-screen Hissatsu), fall back to
     // guest memory so the LCD adopts the exact native aspect ratio immediately.
@@ -2657,7 +2682,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     const bool is_black = (!src->drawn && !src->reload && src->solid_black);
     // Batch is now empty: mark superseded surfaces at other scales/margins for clean cache trimming.
     for (auto &s : surfaces) {
-        if (s.get() != src && !s->depth && s->addr == p && s->width == in_w && s->height == in_h &&
+        if (s.get() != src && !s->depth && s->addr == src->addr && s->width == src->width && s->height == src->height &&
             (s->scale != src->scale || s->margin != src->margin)) {
             s->drawn = false;
             s->solid_black = false;
@@ -2666,13 +2691,26 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         }
     }
     uint32_t hs = ((flags >> 24) & 3) ? 1 : 0, vs = ((flags >> 24) & 3) == 2 ? 1 : 0;
+    // from inside a target: its own rows only, at the game's aspect (no widescreen margin)
     const LcdBlitDims dims =
-        calc_lcd_blit_dims(src->width, src->height, src->vis_height, src->scale, src->margin, out_w, out_h, flags);
+        row_off ? calc_lcd_blit_dims(src->width, src->height - uint32_t(row_off), 0, src->scale, 0, out_w, out_h, flags)
+                : calc_lcd_blit_dims(src->width, src->height, src->vis_height, src->scale, src->margin, out_w, out_h, flags);
     int w = dims.width, h = dims.height; // upright: visible rows of the output become columns
     if (w <= 0 || h <= 0) {
         if (top) end_interp_frame();
         else if (right_eye) discard_interp_frame();
         return false;
+    }
+    SDL_GPUTexture *rows_tex = nullptr;
+    uint32_t src_th = src->th;
+    if (row_off) {
+        src_th = out_h * uint32_t(src->scale);
+        rows_tex = acquire_staging_tex(src->tw, src_th);
+        if (!rows_tex) {
+            if (top) end_interp_frame();
+            else if (right_eye) discard_interp_frame();
+            return false;
+        }
     }
 
     SDL_LockMutex(lcd_lock);
@@ -2691,7 +2729,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     // while interpolating, the top screen's frames also go to its queue: an in-between frame, unless
     // the camera cut (most of the 3D jumped)
     bool queue = top && interp_on;
-    bool mid = queue && interp_this && twin_live(src) && !(jumped_3d * 2 > moved_3d);
+    bool mid = queue && !row_off && interp_this && twin_live(src) && !(jumped_3d * 2 > moved_3d);
     TopQueue &q = top_queue;
     int qslot = -1, qmid = -1;
     SDL_GPUTexture *q_mid_tex = nullptr, *q_slot_tex = nullptr;
@@ -2713,6 +2751,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     }
     if (!lcd_target) {
         SDL_UnlockMutex(lcd_lock);
+        release_staging_busy(rows_tex);
         if (top) end_interp_frame();
         else if (right_eye) discard_interp_frame();
         return false;
@@ -2725,10 +2764,22 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         SDL_LockMutex(lcd_lock);
         --lcd_blits_in_flight;
         SDL_UnlockMutex(lcd_lock);
+        release_staging_busy(rows_tex);
         if (top) end_interp_frame();
         else if (right_eye) discard_interp_frame();
         return false;
     }
+    // the rows shown, copied into a texture of their own (GPU to GPU), which the blit reads whole
+    if (rows_tex) {
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation from{};
+        from.texture = src->tex, from.y = (uint32_t(row_off) + uint32_t(src->margin)) * uint32_t(src->scale);
+        SDL_GPUTextureLocation to{};
+        to.texture = rows_tex;
+        SDL_CopyGPUTextureToTexture(copy, &from, &to, src->tw, src_th, 1, true);
+        SDL_EndGPUCopyPass(copy);
+    }
+    SDL_GPUTexture *const shown = rows_tex ? rows_tex : src->tex;
     auto blit = [&](SDL_GPUTexture *from, SDL_GPUTexture *target) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = target;
@@ -2737,15 +2788,16 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         SDL_BindGPUGraphicsPipeline(pass, blit_pipeline);
         SDL_GPUTextureSamplerBinding b{from, (hs || vs) ? linear_clamp : nearest_clamp};
         SDL_BindGPUFragmentSamplers(pass, 0, &b, 1);
-        BlitUniforms u{{float(w), float(h), float(src->tw), float(src->th)}, {int32_t(flags & 1), int32_t(hs), int32_t(vs), 0}};
+        BlitUniforms u{{float(w), float(h), float(src->tw), float(src_th)}, {int32_t(flags & 1), int32_t(hs), int32_t(vs), 0}};
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     };
-    blit(src->tex, lcd_target);
+    blit(shown, lcd_target);
     if (mid && q_mid_tex) blit(src->twin, q_mid_tex);
-    if (queue && q_slot_tex) blit(src->tex, q_slot_tex);
+    if (queue && q_slot_tex) blit(shown, q_slot_tex);
     SDL_SubmitGPUCommandBuffer(cmd);
+    release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
     --lcd_blits_in_flight;

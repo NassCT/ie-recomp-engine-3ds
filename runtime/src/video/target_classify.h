@@ -123,6 +123,23 @@ inline LcdBlitDims calc_lcd_blit_dims(uint32_t src_w, uint32_t src_h, uint32_t s
     return d;
 }
 
+// A DisplayTransfer can start inside a render target rather than at its first row: IE3 shows its
+// Level-5 logo and its movies from 112 rows into its 256x512 top target. Returns the row of the
+// target the transfer starts at, or -1 when it does not start on a row of tiles inside it (same
+// width and pixel size, every output row inside the target). Rows are counted in memory order;
+// the PICA's tiled layout keeps 8 rows per row of tiles.
+inline int transfer_row_offset(uint32_t target_addr, uint32_t target_w, uint32_t target_h, uint32_t target_bpp,
+                               uint32_t in_addr, uint32_t in_w, uint32_t in_bpp, uint32_t xfer_out_w,
+                               uint32_t xfer_out_h) {
+    if (in_addr <= target_addr || in_w != target_w || in_bpp != target_bpp || !target_w || !target_bpp) return -1;
+    const uint64_t delta = uint64_t(in_addr) - target_addr;
+    const uint64_t row_bytes = uint64_t(target_w) * target_bpp;
+    if (delta % (8u * row_bytes)) return -1;
+    const uint64_t row = delta / row_bytes;
+    if (!xfer_out_w || xfer_out_w > target_w || !xfer_out_h || row + xfer_out_h > target_h) return -1;
+    return int(row);
+}
+
 // Parses YW2_WIDESCREEN environment values for the 320x240 bottom screen:
 //   "0" / "off" / "false"        -> 0   (320x240, 4:3)
 //   "16:10"                      -> 32  (384x240, 16:10)

@@ -257,8 +257,10 @@ struct Gsp : Service {
         static int vblanks = 0;
         if (fps && ++vblanks % 300 == 0) { // every ~5 s
             pica::SceneInfo si = pica::scene_info();
-            LOG("scene: top %d draws (%d 3D), bottom %d draws, %zu bottom textures; %d GPU readbacks in 5 s", si.top_draws,
-                si.top_3d_draws, si.bottom_draws, si.bottom_textures.size(), pica::gpu::take_readback_count());
+            int64_t readback_ns = 0;
+            const int readbacks = pica::gpu::take_readback_count(&readback_ns);
+            LOG("scene: top %d draws (%d 3D), bottom %d draws, %zu bottom textures; %d GPU readbacks in 5 s (%.1f ms)",
+                si.top_draws, si.top_3d_draws, si.bottom_draws, si.bottom_textures.size(), readbacks, readback_ns / 1e6);
             int passes, flushes;
             pica::gpu::take_pass_counts(&passes, &flushes);
             LOG("gpu: %.0f render passes and %.0f batches a frame", passes / std::max(1.0, double(frames_rendered)),

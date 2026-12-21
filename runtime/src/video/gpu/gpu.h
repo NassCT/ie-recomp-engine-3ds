@@ -17,7 +17,7 @@ bool init(SDL_GPUDevice *device);
 // releases all persistent GPU buffers, staging textures, cached pipelines/textures/surfaces
 void shutdown();
 bool active();
-int take_readback_count(); // readbacks since the last call
+int take_readback_count(int64_t *ns = nullptr); // readbacks since the last call (and the time they took)
 void take_pass_counts(int *passes, int *flushes); // render passes and batches since the last call
 
 // the draw pipeline, mirroring the software rasterizer's entry points
