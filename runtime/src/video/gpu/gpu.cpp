@@ -1917,7 +1917,9 @@ void begin_draw() {
         int rtt_margin = 0;
         uint32_t rtt_height = 0;
         d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height);
-        const bool allow_linear = smooth_textures() || is_hd;
+        // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp.
+        const bool world = d.depth != nullptr && (regs[DEPTH_COLOR_MASK] & 1);
+        const bool allow_linear = (smooth_textures() && world) || is_hd;
         d.samp[unit] = sampler(allow_linear && t.mag_linear, allow_linear && t.min_linear, t.wrap_s, t.wrap_t);
         int wrap_t_mode = 0;
         switch (t.wrap_t & 7) {
