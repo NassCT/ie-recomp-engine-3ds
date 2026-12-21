@@ -51,6 +51,26 @@ struct Gsp : Service {
         uint32_t addr = 0, stride = 0, format = 0;
     } lcd[2];
     std::atomic<bool> lcd_dirty[2] = {false, false};
+    // diagnostic mode: what each screen shows and how, logged once per change (why a screen is black)
+    struct ShownInfo {
+        uint32_t addr = 0, format = 0, stride = 0;
+        int w = 0, h = 0;
+        const char *path = "";
+        bool black = false, forced_black = false;
+        bool operator==(const ShownInfo &o) const { // the address alone changes every frame (double buffering)
+            return format == o.format && stride == o.stride && w == o.w && h == o.h &&
+                   path == o.path && black == o.black && forced_black == o.forced_black;
+        }
+    };
+    ShownInfo shown_info[2];
+    void note_shown(int screen, const ShownInfo &now) {
+        if (!log_cfg::diagnostic || shown_info[screen] == now) return;
+        shown_info[screen] = now;
+        static const char *const FMT[8] = {"RGBA8", "RGB8", "RGB565", "RGB5A1", "RGBA4", "fmt5", "fmt6", "fmt7"};
+        LOG("display: %s screen %s, buffer %08x %s stride %u, %dx%d%s", screen ? "bottom" : "top",
+            now.forced_black ? "forced black by the game" : now.path, now.addr, FMT[now.format & 7u], now.stride,
+            now.w, now.h, now.black ? ", all black" : "");
+    }
     bool last_was_gpu[2] = {false, false};
     int last_scale[2] = {1, 1};
     int pixel_w[2] = {0, 0};
@@ -263,6 +283,8 @@ struct Gsp : Service {
                     lcd_dirty[screen].store(false, std::memory_order_release);
                     last_was_gpu[screen] = false;
                     frontend::present(screen, pixels[screen].data(), widths[screen], frontend::SCREEN_HEIGHT);
+                    note_shown(screen, {lcd[screen].addr, lcd[screen].format & 7u, lcd[screen].stride, widths[screen],
+                                        frontend::SCREEN_HEIGHT, "", true, true});
                 }
                 force_black_dirty = false;
             }
@@ -274,8 +296,12 @@ struct Gsp : Service {
             int gw, gh;
             bool gpu_black = false;
             SDL_GPUTexture *frame = screen == 0 ? pica::gpu::top_frame(&gw, &gh, &gpu_black) : nullptr;
+            const bool from_queue = frame != nullptr;
             if (!frame) frame = pica::gpu::lcd_frame(lcd[screen].addr, &gw, &gh, &gpu_black);
             if (frame) {
+                note_shown(screen, {lcd[screen].addr, lcd[screen].format & 7u, lcd[screen].stride, gw, gh,
+                                    from_queue ? "GPU (3D at 60 fps queue)" : "GPU",
+                                    gpu_black, false});
                 frontend::present_gpu(screen, frame, gw, gh, gpu_black);
                 lcd_dirty[screen].store(false, std::memory_order_release);
                 last_was_gpu[screen] = true;
@@ -315,6 +341,16 @@ struct Gsp : Service {
             lcd_dirty[screen].store(false, std::memory_order_release);
             last_was_gpu[screen] = false;
             last_scale[screen] = cur_scale;
+            if (log_cfg::diagnostic) {
+                const bool upscaled = pixel_w[screen] != widths[screen] || pixel_h[screen] != frontend::SCREEN_HEIGHT;
+                const uint8_t *px = pixels[screen].data();
+                bool black = true;
+                for (size_t i = 0, n = size_t(pixel_w[screen]) * size_t(pixel_h[screen]); i < n && black; i++)
+                    black = (px[i * 4] | px[i * 4 + 1] | px[i * 4 + 2]) == 0;
+                note_shown(screen, {lcd[screen].addr, lcd[screen].format & 7u, lcd[screen].stride, pixel_w[screen],
+                                    pixel_h[screen], upscaled ? "CPU (upscaled frame)" : "CPU (game buffer)", black,
+                                    false});
+            }
             frontend::present(screen, pixels[screen].data(), pixel_w[screen], pixel_h[screen]);
         }
     }

@@ -549,6 +549,61 @@ void test_mid_batch_scale_margin_and_lru_eviction() {
 
 } // namespace
 
+// IE3 shows its Level-5 logo and its movies with a full-screen quad drawn at the far end of its
+// 256x512 top target (viewport y 0..400, rows 112..511 in memory), then a display transfer starting
+// 112 rows into the buffer. No shadow starts there, so the transfer reads the game's buffer, which at
+// 2x had never received the shadow's pixels: the logo and the movies were black.
+void test_offset_transfer_out_of_a_scaled_shadow() {
+    using namespace pica;
+    mem::init();
+    mem::commit(mem::VRAM_BASE, mem::VRAM_SIZE);
+    std::memset(mem::ptr(mem::VRAM_BASE), 0, mem::VRAM_SIZE);
+    reset_scene_widescreen_state();
+
+    constexpr uint32_t FB_PADDR = 0x180C4E00u;
+    constexpr uint32_t FB_VADDR = mem::VRAM_BASE + 0x0C4E00u;
+    constexpr uint32_t LCD_TOP = mem::VRAM_BASE + 0x300000u;
+    register_lcd_buffers(0, LCD_TOP, 0u);
+
+    for (int margin : {0, 54}) {
+        set_widescreen_margin(margin);
+        set_resolution_scale(2);
+        // an ordinary frame first (viewport at 112: rows 0..399), so the 256x512 target is known as the top screen
+        setup_basic_pica_state(FB_PADDR, 256, 512, 0, 112, 240.0f, 400.0f, 112, 511);
+        begin_draw();
+        draw_triangle(make_vtx(-1, -1, -0.5f, 1, 0, 0, 1), make_vtx(1, -1, -0.5f, 1, 0, 0, 1), make_vtx(1, 1, -0.5f, 1, 0, 0, 1));
+        draw_triangle(make_vtx(-1, -1, -0.5f, 1, 0, 0, 1), make_vtx(1, 1, -0.5f, 1, 0, 0, 1), make_vtx(-1, 1, -0.5f, 1, 0, 0, 1));
+        end_draw();
+        flush_draws();
+        note_scene_draw(ScreenKind::Top, false);
+        display_transfer(FB_VADDR, LCD_TOP, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+
+        // the logo: the game clears its buffer, draws at the far end and shows it from 112 rows in
+        std::memset(phys(FB_PADDR, 256u * 512u * 4u), 0, 256u * 512u * 4u);
+        wide_memory_filled(FB_PADDR, FB_PADDR + 256u * 512u * 4u);
+        setup_basic_pica_state(FB_PADDR, 256, 512, 0, 0, 240.0f, 400.0f, 0, 399);
+        begin_draw();
+        draw_triangle(make_vtx(-1, -1, 0, 1, 1, 1, 0), make_vtx(1, -1, 0, 1, 1, 1, 0), make_vtx(1, 1, 0, 1, 1, 1, 0));
+        draw_triangle(make_vtx(-1, -1, 0, 1, 1, 1, 0), make_vtx(1, 1, 0, 1, 1, 1, 0), make_vtx(-1, 1, 0, 1, 1, 1, 0));
+        end_draw();
+        flush_draws();
+        note_scene_draw(ScreenKind::Top, false);
+        display_transfer(FB_VADDR + 112u * 256u * 4u, LCD_TOP, (512u << 16) | 256u, (400u << 16) | 240u, 0x00001004u);
+
+        uint32_t cols = 0, col_h = 0, stride = 0, fmt = 0;
+        CHECK(wide_lcd(LCD_TOP, &cols, &col_h, &stride, &fmt) == nullptr); // an ordinary (native) frame
+        std::vector<uint8_t> rgba(400u * 240u * 4u, 0);
+        read_lcd(LCD_TOP, 240u * 3u, FB_RGB8, 400, rgba.data());
+        for (int x : {2, 200, 397})
+            for (int y : {2, 120, 237}) {
+                const uint8_t *p = &rgba[(size_t(y) * 400u + size_t(x)) * 4u];
+                CHECK(p[0] == 255 && p[1] == 255 && p[2] == 0); // the yellow picture, not black
+            }
+    }
+    set_widescreen_margin(0);
+    set_resolution_scale(1);
+}
+
 int main() {
     test_pure_classification();
     test_padded_software_widescreen_and_scale();
@@ -556,6 +611,7 @@ int main() {
     test_hud_and_camera_zoom_120_range();
     test_pica_frag_safe_normalize();
     test_mid_batch_scale_margin_and_lru_eviction();
+    test_offset_transfer_out_of_a_scaled_shadow();
     std::printf("test_pica_padded_targets: all checks passed\n");
     return 0;
 }

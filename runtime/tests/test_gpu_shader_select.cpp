@@ -1,6 +1,7 @@
 // Standalone Release-active unit tests for SDL_GPU SPIR-V / Metal MSL shader selection
 // and embedded shader payload integrity (Decision 0013 / Q3=A).
 
+#include "video/gpu/blend_const.h"
 #include "video/gpu/shader_select.h"
 
 #include <cstdint>
@@ -191,11 +192,36 @@ static void test_pipeline_key_pod_and_hash() {
     CHECK(map[d] == 30);
 }
 
+// CONSTANT_ALPHA blend factors are drawn with SDL_GPU's CONSTANT_COLOR: the constant's alpha must be
+// in its RGB, or IE3's fades (BLEND_COLOR = 0x??000000, src * CONSTANT_ALPHA + dst) draw nothing.
+static void test_blend_constant_alpha() {
+    using namespace pica::gpu;
+    // IE3's logo and movie quads: src color * CONSTANT_ALPHA (12) + dst * ONE (1), alpha the same
+    const uint32_t ie3 = 0x1C1C0000u;
+    BlendConstant c = blend_constant(ie3, 0xFF000000u);
+    CHECK(c.r == 1.0f && c.g == 1.0f && c.b == 1.0f && c.a == 1.0f);
+    c = blend_constant(ie3, 0x80000000u); // half-way through a fade
+    CHECK(c.r == c.a && c.g == c.a && c.b == c.a && c.a > 0.5f && c.a < 0.51f);
+    // ONE_MINUS_CONSTANT_ALPHA (13) as the destination factor too
+    c = blend_constant(0x0D0D0000u | (1u << 16) | (1u << 24), 0x40102030u);
+    CHECK(c.r == c.a && c.g == c.a && c.b == c.a);
+    // CONSTANT_COLOR (10) keeps the constant's own RGB
+    c = blend_constant(0x1A1A0000u, 0xFF336699u);
+    CHECK(c.r == float(0x99) / 255.0f && c.g == float(0x66) / 255.0f && c.b == float(0x33) / 255.0f && c.a == 1.0f);
+    // both kinds on the color channels cannot be drawn exactly: the RGB is kept
+    c = blend_constant(0x00000000u | (12u << 16) | (11u << 20), 0x80336699u);
+    CHECK(c.r == float(0x99) / 255.0f);
+    // ordinary alpha blending (SRC_ALPHA, ONE_MINUS_SRC_ALPHA) leaves the constant alone
+    c = blend_constant(0x76760000u, 0x11223344u);
+    CHECK(c.r == float(0x44) / 255.0f && c.a == float(0x11) / 255.0f);
+}
+
 int main() {
     test_shader_backend_selection();
     test_embedded_shader_blobs();
     test_early_z_variant_selection();
     test_pipeline_key_pod_and_hash();
+    test_blend_constant_alpha();
     std::printf("test_gpu_shader_select: all checks passed\n");
     return 0;
 }

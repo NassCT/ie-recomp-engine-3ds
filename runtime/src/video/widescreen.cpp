@@ -37,6 +37,7 @@ struct Shadow {
     std::vector<uint8_t> color, depth;                     // columns() x rows(), tiled like the originals
     int margin = 0, scale = 1;
     uint64_t last_used = 0;
+    bool drawn = false; // drawn into since the game's buffer last got its pixels (sync_to_guest)
 
     uint32_t rows() const { return (height + 2u * uint32_t(margin)) * uint32_t(scale); }
     uint32_t columns() const { return width * uint32_t(scale); }
@@ -61,11 +62,13 @@ uint32_t to_physical(uint32_t addr) {
 uint32_t depth_bpp(uint32_t format) { return format == 0 ? 2 : format == 3 ? 4 : 3; }
 
 // copies the visible rows of a shadow color buffer into the game's buffer, averaging each
-// scale x scale block
-void sync_to_guest(const Shadow &sh) {
+// scale x scale block; `all_rows` also copies the padding rows below them (a padded target such as
+// IE3's 256x512 can be shown from an offset inside it, e.g. its logos and movies)
+void sync_to_guest(Shadow &sh, bool all_rows = false) {
     if (sh.color.empty()) return;
+    sh.drawn = false;
     const uint32_t fmt = sh.color_format, bpp = fb_bpp(fmt);
-    const uint32_t w = sh.width, vh = sh.vis_height ? sh.vis_height : sh.height;
+    const uint32_t w = sh.width, vh = all_rows ? sh.height : sh.vis_height ? sh.vis_height : sh.height;
     const uint32_t m = uint32_t(sh.margin), s = uint32_t(sh.scale), sw = sh.columns(), n = s * s;
     uint8_t *guest = phys(sh.color_addr, w * vh * bpp);
     if (!guest) return;
@@ -190,6 +193,7 @@ bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint3
         sh.depth.assign(pixels * depth_bpp(depth_format), 0);
     }
     if (depth_addr) sh.depth_addr = depth_addr; // remembered across draws without depth, for clears
+    sh.drawn = true;
     out->color = sh.color.data();
     out->depth = depth_addr ? sh.depth.data() : nullptr;
     out->width = sh.columns(), out->height = sh.rows();
@@ -199,13 +203,13 @@ bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint3
 }
 
 void wide_before_texture(uint32_t addr) {
-    for (const Shadow &sh : shadows) {
+    for (Shadow &sh : shadows) {
         if (!sh.color.empty() && addr == sh.color_addr) sync_to_guest(sh);
     }
 }
 
 void wide_sync_all() {
-    for (const Shadow &sh : shadows)
+    for (Shadow &sh : shadows)
         if (!sh.color.empty()) sync_to_guest(sh);
 }
 
@@ -232,6 +236,18 @@ void wide_memory_filled(uint32_t start, uint32_t end) {
     }
 }
 
+namespace {
+// writes back every shadow drawn into since its last sync whose buffer overlaps [start, start + bytes)
+void sync_shadows_overlapping(uint32_t start, uint64_t bytes) {
+    const uint64_t end = uint64_t(start) + bytes;
+    for (Shadow &sh : shadows) {
+        if (sh.color.empty() || !sh.drawn) continue;
+        const uint64_t sh_end = uint64_t(sh.color_addr) + uint64_t(sh.width) * sh.height * fb_bpp(sh.color_format);
+        if (uint64_t(start) < sh_end && uint64_t(sh.color_addr) < end) sync_to_guest(sh, true);
+    }
+}
+} // namespace
+
 void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                            uint32_t flags) {
     const uint32_t phys_in = to_physical(in);
@@ -248,12 +264,17 @@ void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in
     if (!sh || !is_lcd_transfer_flags(flags) || (!target_margin && cur_scale == 1) || sh->margin != target_margin ||
         sh->scale != cur_scale || (!sh->margin && sh->scale == 1)) {
         wide_frames.erase(out); // this framebuffer now holds an ordinary frame
+        // ...read from the game's buffer: draws still only in a shadow overlapping it must land there
+        // first. IE3 shows its logos and movies from 112 rows into its 256x512 top target (the quad is
+        // drawn in the padded end), which no shadow starts at: read unsynced, they were black at 2x.
+        sync_shadows_overlapping(phys_in, uint64_t(in_w) * in_h * fb_bpp((flags >> 8) & 7u));
         return;
     }
     const LcdBlitDims dims =
         calc_lcd_blit_dims(sh->width, sh->height, sh->vis_height, sh->scale, sh->margin, out_w, out_h, flags);
     if (dims.width <= 0 || dims.height <= 0) {
         wide_frames.erase(out);
+        sync_shadows_overlapping(phys_in, uint64_t(in_w) * in_h * fb_bpp((flags >> 8) & 7u));
         return;
     }
     const uint32_t out_fmt = (flags >> 12) & 7u;

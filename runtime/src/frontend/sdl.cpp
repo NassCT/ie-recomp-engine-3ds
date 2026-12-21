@@ -3604,7 +3604,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Avoid double-counting a single game frame when top and bottom transfers land on
                 // separate 60 Hz ticks: advance on top updates, or on bottom updates when top has no 3D.
                 if (top_adv || !top_3d) {
-                    if (active_screen_tracker.update(top_3d, bot_3d)) {
+                    const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
+                    const bool bot_black = !screen_has_frame[1] || screen_solid_black[1];
+                    if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;
                         LOG("layout: active 3D focus -> %s screen", layout.top_3d_focus ? "top" : "bottom");

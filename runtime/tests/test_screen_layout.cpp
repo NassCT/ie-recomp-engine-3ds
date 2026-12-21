@@ -309,6 +309,27 @@ static void test_active_screen_tracker_hysteresis() {
     CHECK(!tr.top_3d_focus && tr.streak == 0);
 }
 
+// No 3D anywhere: the screen with a picture goes big when the other is solid black (IE3's Level-5
+// logo and "Now Loading" on the top screen); both black keeps the layout as it is.
+static void test_active_screen_tracker_follows_the_picture() {
+    ActiveScreenTracker tr;
+    // logo on top, bottom black: top after 2 frames
+    CHECK(!tr.update(false, false, false, true) && !tr.top_3d_focus);
+    CHECK(tr.update(false, false, false, true) && tr.top_3d_focus);
+    // the fade to black between logos: both black, nothing moves
+    for (int i = 0; i < 6; i++) CHECK(!tr.update(false, false, true, true) && tr.top_3d_focus);
+    // the opening movie on the bottom screen, top black: bottom after 3 frames
+    CHECK(!tr.update(false, false, true, false) && tr.top_3d_focus);
+    CHECK(!tr.update(false, false, true, false) && tr.top_3d_focus);
+    CHECK(tr.update(false, false, true, false) && !tr.top_3d_focus);
+    // title screen, a picture on both: bottom stays
+    for (int i = 0; i < 6; i++) CHECK(!tr.update(false, false, false, false) && !tr.top_3d_focus);
+    // 3D still decides when there is some: bottom 3D with a black top keeps the bottom
+    for (int i = 0; i < 6; i++) CHECK(!tr.update(false, true, true, false) && !tr.top_3d_focus);
+    // and a black bottom does not pull the focus away from bottom 3D (3D wins over the picture rule)
+    for (int i = 0; i < 6; i++) CHECK(!tr.update(false, true, false, true) && !tr.top_3d_focus);
+}
+
 static void test_dynamic_top_3d_focus_layouts() {
     float tx = 0.0f, ty = 0.0f;
 
@@ -613,6 +634,7 @@ int main() {
     test_hybrid_touch_mapping_exactness();
     test_other_layouts_and_pip();
     test_active_screen_tracker_hysteresis();
+    test_active_screen_tracker_follows_the_picture();
     test_dynamic_top_3d_focus_layouts();
     test_is_rgba_solid_black();
     test_blank_pip_tracker_hysteresis();

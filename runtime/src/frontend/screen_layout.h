@@ -118,8 +118,16 @@ struct ActiveScreenTracker {
     }
 
     // Feeds one frame's 3D status; returns true iff `top_3d_focus` changed.
-    bool update(bool top_has_3d, bool bottom_has_3d) {
-        const bool want_top = top_has_3d && !bottom_has_3d;
+    // With no 3D on either screen, the picture decides: the screen showing something goes big when
+    // the other one is solid black (IE3's Level-5 logo and "Now Loading" on the top screen over a
+    // black bottom one were shown small next to a big black screen); both black keeps the layout.
+    bool update(bool top_has_3d, bool bottom_has_3d, bool top_black = false, bool bottom_black = false) {
+        if (!top_has_3d && !bottom_has_3d && top_black && bottom_black) {
+            streak = 0;
+            return false;
+        }
+        const bool only_top_shows = !top_has_3d && !bottom_has_3d && bottom_black && !top_black;
+        const bool want_top = (top_has_3d && !bottom_has_3d) || only_top_shows;
         if (want_top == top_3d_focus) {
             streak = 0;
             return false;

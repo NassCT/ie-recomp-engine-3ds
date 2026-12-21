@@ -16,6 +16,7 @@
 // second time, halfway between its place in the last frame and this one, into twin surfaces, which
 // make an in-between frame shown one VBlank before the game's own (through a short queue).
 #include "gpu.h"
+#include "blend_const.h"
 #include "shader_select.h"
 
 #include "log.h"
@@ -1975,9 +1976,8 @@ void begin_draw() {
     }
     d.pipeline = pipeline(k);
     if (k.blend) {
-        uint32_t bc = regs[BLEND_COLOR];
-        d.blend_const = {float(bc & 0xFF) / 255.0f, float((bc >> 8) & 0xFF) / 255.0f,
-                         float((bc >> 16) & 0xFF) / 255.0f, float((bc >> 24) & 0xFF) / 255.0f};
+        const BlendConstant bc = blend_constant(k.blend_cfg, regs[BLEND_COLOR]);
+        d.blend_const = {bc.r, bc.g, bc.b, bc.a};
     }
 
     // viewport and scissor, in the surface's pixels (top-left origin; rows in memory order)
