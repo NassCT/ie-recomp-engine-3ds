@@ -93,7 +93,7 @@ std::optional<uint64_t> find_ncch(std::istream &f, std::string *why, uint64_t *p
 struct Ncch {
     uint64_t program_id = 0;
     uint64_t file_size = 0;
-    std::vector<uint8_t> exheader, code;
+    std::vector<uint8_t> exheader, code, icon;
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
 
@@ -141,6 +141,16 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
     read_at(exefs, exefs_header, sizeof exefs_header);
     for (int i = 0; i < 10; i++) {
         const uint8_t *e = exefs_header + i * 16;
+        // the SMDH ("icon"): the game's name and icons, used for the window icon
+        if (std::strncmp(reinterpret_cast<const char *>(e), "icon", 8) == 0) {
+            const uint64_t off = uint64_t(u32(e + 8)), size = uint64_t(u32(e + 12));
+            if (size >= 0x36C0 && 0x200 + off <= exefs_size && size <= exefs_size - (0x200 + off)) {
+                n.icon.resize(0x36C0);
+                read_at(exefs + 0x200 + off, n.icon.data(), n.icon.size());
+                if (std::memcmp(n.icon.data(), "SMDH", 4) != 0) n.icon.clear();
+            }
+            continue;
+        }
         if (std::strncmp(reinterpret_cast<const char *>(e), ".code", 8) != 0) continue;
         uint64_t code_off = uint64_t(u32(e + 8));
         uint64_t code_size = uint64_t(u32(e + 12));
@@ -219,6 +229,7 @@ Dump::Dump(const std::filesystem::path &path, const std::filesystem::path &updat
     program_id_ = game.program_id;
     file_size_ = game.file_size;
     exheader_ = std::move(game.exheader), code_ = std::move(game.code);
+    icon_ = std::move(game.icon);
     romfs_offset_ = game.romfs_offset, romfs_size_ = game.romfs_size;
     LOG("dump: program %016llx, .code %#zx bytes, RomFS %.1f MiB", (unsigned long long)program_id_, code_.size(),
         double(romfs_size_) / (1 << 20));
@@ -437,7 +448,33 @@ int Dump::apply_romfs_mod(const std::filesystem::path &dir) {
 }
 
 Dump &dump() { return *instance; }
+bool has_dump() { return instance != nullptr; }
 
 void open_dump(const std::filesystem::path &path, const std::filesystem::path &update) {
     instance = std::make_unique<Dump>(path, update);
+}
+
+std::vector<uint8_t> smdh_large_icon_rgba(const std::vector<uint8_t> &smdh) {
+    // 48 x 48 RGB565 at 0x24C0, in 8 x 8 tiles whose pixels follow the Morton (Z) order
+    constexpr size_t kOff = 0x24C0, kSide = 48;
+    if (smdh.size() < kOff + kSide * kSide * 2) return {};
+    std::vector<uint8_t> rgba(kSide * kSide * 4);
+    size_t i = 0;
+    for (size_t ty = 0; ty < kSide; ty += 8)
+        for (size_t tx = 0; tx < kSide; tx += 8)
+            for (unsigned k = 0; k < 64; k++, i++) {
+                unsigned x = 0, y = 0;
+                for (unsigned b = 0; b < 3; b++) {
+                    x |= ((k >> (2 * b)) & 1u) << b;
+                    y |= ((k >> (2 * b + 1)) & 1u) << b;
+                }
+                const unsigned c = unsigned(smdh[kOff + i * 2]) | (unsigned(smdh[kOff + i * 2 + 1]) << 8);
+                uint8_t *o = &rgba[((ty + y) * kSide + tx + x) * 4];
+                const unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, bl = c & 31;
+                o[0] = uint8_t((r << 3) | (r >> 2));
+                o[1] = uint8_t((g << 2) | (g >> 4));
+                o[2] = uint8_t((bl << 3) | (bl >> 2));
+                o[3] = 255;
+            }
+    return rgba;
 }

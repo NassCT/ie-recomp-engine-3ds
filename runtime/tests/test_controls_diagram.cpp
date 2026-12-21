@@ -57,6 +57,10 @@ static void test_visibility_threshold() {
         CHECK(!calc_3ds_diagram_layout(10.0f, 20.0f, (kDiagramMinWidthCss - 1.0f) * u, u).visible);
         CHECK(calc_3ds_diagram_layout(10.0f, 20.0f, kDiagramMinWidthCss * u, u).visible);
         CHECK(calc_3ds_diagram_layout(10.0f, 20.0f, 700.0f * u, u).visible);
+        // a wide panel keeps the console to a modest size
+        const DiagramLayout wide = calc_3ds_diagram_layout(0.0f, 0.0f, 1600.0f * u, u);
+        CHECK(wide.stage.w <= kDiagramMaxWidthCss * u + 0.01f);
+        CHECK(wide.stage.h <= 440.0f * u);
     }
 }
 

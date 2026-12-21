@@ -7,6 +7,8 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Corrigé
+- **La fenêtre du jeu prend l'icône de la cartouche** (retour du porteur : un logo Windows à la place) : l'icône 48 × 48 du SMDH de l'ExeFS est lue au chargement et donnée à la fenêtre principale et à la deuxième fenêtre, comme le moteur DS avec la bannière de la cartouche.
+- **Le schéma de la console du menu pause n'est plus trop grand** : il fait au plus 640 px de large (environ 435 px de haut) au lieu de remplir tout le panneau, pour laisser voir les commandes dessous.
 - **Langue du jeu « Auto » selon la cartouche** (règle du porteur du 2026-12-21) : Auto prend la langue du launcher si la cartouche l'a, sinon l'anglais. Une cartouche EN/FR/DE ne reçoit plus l'italien ou l'espagnol (ni une cartouche EN/ES/IT le français ou l'allemand), et une langue choisie que la cartouche n'a pas passe aussi à l'anglais.
 - **Le lissage des textures ne floute plus les sprites 2D ni les menus** (retour du porteur) : il ne s'applique plus qu'aux dessins de la 3D (ceux qui testent la profondeur), en rendu logiciel comme sur la carte graphique ; l'interface, le HUD et les sprites restent nets.
 - **La présence Discord ne dit plus « Match (1-0) » à la fin d'un défi à 4 contre 4** : le jeu efface le drapeau du 4 contre 4 pendant les écrans de fin, et la présence passait un instant sur « Match ». Elle reste « Défi 4v4 » jusqu'au changement de scène. Vu dans un défi au hasard (chapitre 3, Raimon Gate).
