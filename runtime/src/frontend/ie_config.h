@@ -60,6 +60,8 @@ inline constexpr int kRewindSecondsDefault = 30;
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
+// Tells ie_language_to_ctr which languages the running cartridge holds.
+void ie_set_cartridge(uint64_t program_id);
 
 // Resolves which IE Recomp INI file to use for a program ID; empty path if Clockwork's own
 // settings.ini should be used instead.

@@ -229,6 +229,17 @@ static void test_language_mapping() {
     CHECK(ie_language_to_ctr("es", "en") == 5);
     CHECK(ie_language_to_ctr("fr", "en") == 2);
 
+    // The cartridge's three languages: EN/FR/DE (AXGP) or EN/ES/IT (AXGZ); else English.
+    ie_set_cartridge(0x00040000000F7F00ull);
+    CHECK(ie_language_to_ctr("auto", "fr") == 2);
+    CHECK(ie_language_to_ctr("auto", "it") == 1);
+    CHECK(ie_language_to_ctr("es", "en") == 1);
+    ie_set_cartridge(0x00040000000F8000ull);
+    CHECK(ie_language_to_ctr("auto", "it") == 4);
+    CHECK(ie_language_to_ctr("auto", "fr") == 1);
+    CHECK(ie_language_to_ctr("auto", "de") == 1);
+    ie_set_cartridge(0);
+
     IniFile es_ini;
     es_ini.parse("[ui]\nlanguage = es\n");
     IeConfigValues es_v = load_ie_values(es_ini, 16.0f / 9.0f, 60.0f);

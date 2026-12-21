@@ -3,6 +3,7 @@
 #include "games.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -311,22 +312,40 @@ int clamp_fast_forward_speed(int speed) {
     return std::clamp(speed, kFastForwardMin, kFastForwardMax);
 }
 
+// European cartridges hold three languages: EN/FR/DE, or EN/ES/IT for the "-esit" editions
+// (docs/EDITIONS-IE3.md). Unknown until the game starts: then every language is allowed.
+static std::atomic<int> g_cart_langs{0}; // 0 = unknown, 1 = EN/FR/DE, 2 = EN/ES/IT
+
+void ie_set_cartridge(uint64_t program_id) {
+    const char *stem = ie_stem(program_id);
+    if (!stem) g_cart_langs = 0;
+    else g_cart_langs = std::string(stem).find("-esit") != std::string::npos ? 2 : 1;
+}
+
+static bool cart_has(int ctr) {
+    switch (g_cart_langs.load()) {
+    case 1: return ctr == 1 || ctr == 2 || ctr == 3;
+    case 2: return ctr == 1 || ctr == 4 || ctr == 5;
+    default: return true;
+    }
+}
+
+// Auto: the launcher's (interface) language when the cartridge has it, else English
+// (owner, 2026-12-21). A chosen language the cartridge lacks also falls back to English.
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang) {
     std::string g = to_lower_ascii(trim_ascii(game_lang));
+    int want = 1;
     if (g.empty() || g == "auto") {
         std::string u = to_lower_ascii(trim_ascii(ui_lang));
-        if (u.rfind("fr", 0) == 0) return 2;
-        if (u.rfind("de", 0) == 0) return 3;
-        if (u.rfind("it", 0) == 0) return 4;
-        if (u.rfind("es", 0) == 0) return 5;
-        return 1;
-    }
-    if (g == "en" || g == "english") return 1;
-    if (g == "fr" || g == "french") return 2;
-    if (g == "de" || g == "german") return 3;
-    if (g == "it" || g == "italian") return 4;
-    if (g == "es" || g == "spanish") return 5;
-    return 1;
+        if (u.rfind("fr", 0) == 0) want = 2;
+        else if (u.rfind("de", 0) == 0) want = 3;
+        else if (u.rfind("it", 0) == 0) want = 4;
+        else if (u.rfind("es", 0) == 0) want = 5;
+    } else if (g == "fr" || g == "french") want = 2;
+    else if (g == "de" || g == "german") want = 3;
+    else if (g == "it" || g == "italian") want = 4;
+    else if (g == "es" || g == "spanish") want = 5;
+    return cart_has(want) ? want : 1;
 }
 
 std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::filesystem::path &explicit_config,

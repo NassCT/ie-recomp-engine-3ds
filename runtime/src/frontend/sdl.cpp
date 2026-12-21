@@ -1742,6 +1742,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             std::fflush(nullptr);
             std::_Exit(0);
         }).detach();
+        ie_set_cartridge(program_id);
         const std::filesystem::path ie_cfg_path =
             resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
         if (!ie_cfg_path.empty()) {
@@ -1940,6 +1941,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     float disp_aspect = 16.0f / 9.0f, disp_hz = 60.0f;
     display_metrics(window, disp_aspect, disp_hz);
+    ie_set_cartridge(program_id);
     const std::filesystem::path ie_cfg_path =
         resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
     if (!ie_cfg_path.empty()) {
