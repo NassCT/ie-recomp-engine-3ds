@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -92,6 +93,12 @@ void describe_host_address(const void *addr, char *buf, size_t size) {
 // report faults inside guest memory with the guest address, where the host was (its module, or
 // the recompiled guest function) and which guest thread it ran
 void on_fault(int sig, siginfo_t *info, void *uc) {
+    {
+        const int saved_errno = errno;
+        const bool handled = mem::on_write_fault(info->si_addr); // rewind's write tracking: the write goes on
+        errno = saved_errno;
+        if (handled) return;
+    }
     static std::atomic<int> entered{0};
     if (entered.fetch_add(1) > 0) { // a second fault (another thread, or this report itself)
         for (;;) pause();
@@ -203,6 +210,7 @@ void install_fault_handler() {
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, nullptr);
     sigaction(SIGBUS, &sa, nullptr);
+    mem::write_faults_handled();
 }
 #else
 // the nearest export of `mod` at or below `addr` (the module's own symbols need its .pdb)
@@ -326,7 +334,20 @@ LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS *info) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-void install_fault_handler() { SetUnhandledExceptionFilter(on_unhandled_exception); }
+// rewind's write tracking (memory.h): a write to a page it made read-only goes on, before any
+// other handler sees it
+LONG CALLBACK on_write_fault(EXCEPTION_POINTERS *info) {
+    const EXCEPTION_RECORD *r = info->ExceptionRecord;
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2 && r->ExceptionInformation[0] == 1 &&
+        mem::on_write_fault(reinterpret_cast<const void *>(r->ExceptionInformation[1])))
+        return EXCEPTION_CONTINUE_EXECUTION;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void install_fault_handler() {
+    SetUnhandledExceptionFilter(on_unhandled_exception);
+    if (AddVectoredExceptionHandler(1, on_write_fault)) mem::write_faults_handled();
+}
 #endif
 } // namespace
 

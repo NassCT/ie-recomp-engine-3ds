@@ -551,8 +551,9 @@ void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
 //
 // Guest memory is most of a state (80 MB in the field) and little of it changes from one state to
 // the next, so rewind keeps it apart: the newest state's memory, page by page (PageStore), and for
-// each older state the pages that differ. Capturing compares every page with the store and keeps
-// only the ones that changed. The rest of a state (fibers, services, kernel: a few hundred KiB) is
+// each older state the pages that differ. Capturing compares with the store the pages the game
+// wrote since the last capture (write tracking, see store_capture) and keeps only the ones that
+// changed. The rest of a state (fibers, services, kernel: a few hundred KiB) is
 // kept whole for the newest and as XOR deltas for the older ones.
 
 constexpr size_t REWIND_BUDGET = size_t(256) << 20; // bytes, all deltas together (as the DS engine)
@@ -591,18 +592,85 @@ RewindBuffer g_rw;
 // the committed pages of guest memory now
 std::vector<uint32_t> committed_pages() {
     std::vector<uint32_t> pages;
-    constexpr uint64_t PAGES = (uint64_t(1) << 32) / mem::PAGE;
-    for (uint64_t page = 0; page < PAGES; page++)
-        if (mem::is_committed(uint32_t(page * mem::PAGE))) pages.push_back(uint32_t(page));
+    mem::committed_pages(pages);
     return pages;
 }
 
+// what the last capture cost, for IE3_REWIND_TIMING
+struct CaptureStats {
+    bool tracked = false;
+    size_t looked = 0; // pages compared
+    size_t missed = 0; // pages found changed by the check sweep without having been written
+    long long take_us = 0;
+};
+CaptureStats g_capture_stats;
+size_t g_verify_at = 0;          // where the check sweep goes on
+uint64_t g_missed_total = 0;
+constexpr size_t VERIFY_SHARE = 64; // the sweep compares 1/64 of the pages a capture
+
+// The store is guest memory now: the written pages are tracked from here (tracking is started
+// when it isn't on; after it failed a few times, every capture compares all the pages).
+void track_from_here() {
+    static int failures = 0;
+    static std::vector<uint32_t> discard;
+    if (mem::tracking()) mem::take_written(discard);
+    else if (failures < 3 && !mem::start_tracking()) failures++;
+}
+
 // Brings `store` up to guest memory now; `delta` gets what turns the new store back into the old.
+//
+// With write tracking (mem::start_tracking), only the pages written since the last capture can
+// differ from the store, so only they are compared. A sweep also compares a share of the other
+// pages each capture (all of them every VERIFY_SHARE captures): a write tracking didn't see (a
+// debugger or a tool writing into the process) is caught there and kept like any change.
+// Without it (no fault handler, host pages of another size), every page is compared.
 void store_capture(PageStore &store, PageDelta *delta) {
     const std::vector<uint32_t> now = committed_pages();
+    CaptureStats &stats = g_capture_stats;
+    stats = {};
+    if (now == store.pages && mem::tracking()) {
+        static std::vector<uint32_t> written;
+        auto t0 = std::chrono::steady_clock::now();
+        mem::take_written(written);
+        stats.take_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (mem::tracking()) { // (still: take_written stops it if the pages can't be protected again)
+            stats.tracked = true;
+            // store indexes to compare: the written pages, then the sweep's share of the others
+            static std::vector<uint32_t> look;
+            look.clear();
+            for (uint32_t page : written) {
+                auto it = std::lower_bound(store.pages.begin(), store.pages.end(), page);
+                if (it != store.pages.end() && *it == page) look.push_back(uint32_t(it - store.pages.begin()));
+            }
+            const size_t from_written = look.size();
+            // IE3_REWIND_VERIFY: every page, each capture (a test that tracking misses nothing)
+            static const bool verify_all = std::getenv("IE3_REWIND_VERIFY") != nullptr;
+            const size_t share = verify_all ? store.pages.size()
+                                            : std::min(store.pages.size(), (store.pages.size() + VERIFY_SHARE - 1) / VERIFY_SHARE);
+            for (size_t k = 0; k < share; k++) {
+                if (g_verify_at >= store.pages.size()) g_verify_at = 0;
+                const uint32_t i = uint32_t(g_verify_at++);
+                if (!std::binary_search(look.begin(), look.begin() + std::ptrdiff_t(from_written), i)) look.push_back(i);
+            }
+            stats.looked = look.size();
+            std::sort(look.begin(), look.end()); // the delta lists its pages in order
+            for (uint32_t i : look) {
+                uint8_t *old = store.data.data() + size_t(i) * mem::PAGE;
+                const uint8_t *cur = mem::ptr(now[i] * mem::PAGE);
+                if (std::memcmp(old, cur, mem::PAGE) == 0) continue;
+                if (!std::binary_search(written.begin(), written.end(), now[i])) {
+                    stats.missed++;
+                    if (g_missed_total++ < 8 || verify_all) LOG("rewind: page %08x changed without a write seen; kept", now[i] * mem::PAGE);
+                }
+                if (delta) delta->changed(now[i], old, cur);
+                std::memcpy(old, cur, mem::PAGE);
+            }
+            return;
+        }
+    }
+    stats.looked = now.size();
     if (now == store.pages) {
-        // the usual case: the same pages, compared one by one (on every core: reading all of guest
-        // memory is what a capture costs)
+        // every page compared (on every core: reading all of guest memory is what it costs)
         static Pool pool(4);
         std::vector<std::vector<uint32_t>> changed(8);
         pool.run_lanes([&](int lane, int lanes) {
@@ -620,6 +688,7 @@ void store_capture(PageStore &store, PageDelta *delta) {
                 std::memcpy(old, cur, mem::PAGE);
             }
         }
+        track_from_here();
         return;
     }
     // pages came and went: the store is built again
@@ -646,6 +715,7 @@ void store_capture(PageStore &store, PageDelta *delta) {
     }
     for (; j < store.pages.size() && delta; j++) delta->removed(store.pages[j], store.data.data() + j * mem::PAGE);
     store = std::move(next);
+    track_from_here();
 }
 
 // turns `store` into the memory of the state before, with `delta`
@@ -715,6 +785,7 @@ void rewind_shrink() {
 }
 
 void rewind_drop() {
+    mem::stop_tracking(); // nothing to compare with: writes go on without faults
     g_rw.store = {};
     g_rw.newest = {};
     g_rw.newest_applied = false;
@@ -753,10 +824,11 @@ void rewind_take() {
         const double t_mem = ms();
         back.rest = xor_delta(g_rw.newest, current);
         if (timing && g_rw.capture_count % 30 == 0)
-            LOG("rewind timing: rest %.2f ms (%zu KiB, delta %zu KiB), memory %.2f ms (%zu pages changed, delta %zu KiB), "
-                "xor %.2f ms",
+            LOG("rewind timing: rest %.2f ms (%zu KiB, delta %zu KiB), memory %.2f ms (%zu pages changed, delta %zu KiB, "
+                "%zu pages compared, %s, take %lld us), xor %.2f ms",
                 t_rest, current.size() >> 10, back.rest.size() >> 10, t_mem - t_rest, back.memory.pages.size(),
-                back.memory.bytes() >> 10, ms() - t_mem);
+                back.memory.bytes() >> 10, g_capture_stats.looked, g_capture_stats.tracked ? "tracked" : "all",
+                g_capture_stats.take_us, ms() - t_mem);
         g_rw.older_bytes += back.bytes();
         g_rw.older.push_back(std::move(back));
         rewind_shrink();
@@ -784,6 +856,7 @@ bool rewind_back() {
     }
     std::string error;
     apply(g_rw.newest, nullptr, error, store_load);
+    track_from_here(); // guest memory is the store again
     g_rw.newest_applied = true;
     frontend::achievements::manager().notify_rl_casual("save_state");
     return true;
@@ -898,8 +971,8 @@ bool rewind_frame(bool held) {
             }
             g_rw.held = false;
             g_rw.at_end = false;
-            // A capture stops the game for ~10-15 ms (it compares all of guest memory), so it goes
-            // by real time: with fast forward (the clock at xN) only every N-th one is taken, or
+            // A capture stops the game a few ms (more without write tracking: then it compares all
+            // of guest memory), so it goes by real time: with fast forward (the clock at xN) only every N-th one is taken, or
             // the captures alone would fill the time and the game would hardly go faster.
             if (++g_rw.since_capture >= g_rw.every * std::max(1, kernel::speed())) {
                 g_rw.since_capture = 0;

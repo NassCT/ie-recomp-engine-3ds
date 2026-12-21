@@ -248,6 +248,7 @@ struct File : Service {
             }
             uint64_t got = 0;
             if (len) {
+                mem::before_host_write(dest, len); // the OS may read straight into it
                 if (romfs) {
                     const bool is_update = update;
                     if (req.lock && req.lock->owns_lock()) {

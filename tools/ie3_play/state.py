@@ -28,7 +28,7 @@ def get_base(pid: int) -> int:
         rng2, p2 = maps[i + 1].split()[:2]
         a1, b1 = [int(x, 16) for x in rng1.split("-")]
         a2, b2 = [int(x, 16) for x in rng2.split("-")]
-        if p1 == "---p" and b1 - a1 == 0x100000 and a2 == b1 and p2 == "rw-p":
+        if p1 == "---p" and b1 - a1 == 0x100000 and a2 == b1 and p2 in ("rw-p", "r--p"):  # r--p: rewind tracks writes
             return a1
     raise RuntimeError("recomp_mem base not found")
 
