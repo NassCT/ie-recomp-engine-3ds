@@ -23,6 +23,16 @@ struct JVal {
     std::vector<JVal> arr;
     std::vector<std::pair<std::string, JVal>> obj;
 
+    // Declared here, defaulted after the struct: implicit ones make Clang (libstdc++ and libc++)
+    // instantiate std::pair<std::string, JVal> while JVal is still incomplete, and the files that
+    // use JVal::find then fail to compile.
+    JVal() = default;
+    JVal(const JVal &);
+    JVal(JVal &&) noexcept;
+    JVal &operator=(const JVal &);
+    JVal &operator=(JVal &&) noexcept;
+    ~JVal();
+
     bool is_object() const { return kind == Kind::Object; }
     bool is_array() const { return kind == Kind::Array; }
     bool is_string() const { return kind == Kind::String; }
@@ -46,6 +56,12 @@ struct JVal {
         return static_cast<int>(std::llround(n));
     }
 };
+
+inline JVal::JVal(const JVal &) = default;
+inline JVal::JVal(JVal &&) noexcept = default;
+inline JVal &JVal::operator=(const JVal &) = default;
+inline JVal &JVal::operator=(JVal &&) noexcept = default;
+inline JVal::~JVal() = default;
 
 inline std::string json_escape(const std::string &text) {
     std::string out;
