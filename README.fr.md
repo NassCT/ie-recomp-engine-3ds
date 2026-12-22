@@ -102,6 +102,7 @@ Tout ce qui est dans `build/` et `dump/` reste uniquement sur ton PC. [`docs/dev
 | [Intégration launcher](docs/development/LAUNCHER.md) | contrat CLI/INI, police système SIL OFL de secours, création du kit et intégration au launcher IE Recomp |
 | [Parité des 6 éditions IE3](docs/EDITIONS-IE3.md) | analyse structurelle vérifiée des 6 cartouches européennes (`code.bin`, modules CRO, `iz::PACKAGE`, sauvegardes) |
 | [Format de sauvegarde et RAM IE3](docs/IE3-SAVE.md) | format 65 536 octets 4-CRC32 `ina3{O,B,S}_save.dat`, encodage texte EU/Shift-JIS et adresses RAM fixes d'`ina_main3ogre.cro` |
+| [Données du jeu IE3](docs/IE3-DATA.md) | statistiques et supertechniques des joueurs (`unitstat.dat` caché, décodé), `command.dat`, `team.pkb` ; `tools/ie3_data.py` : export, mod et randomiseur à graine |
 | [Mods et packs de textures HD](docs/MODS.md) | export des textures (`YW2_DUMP_HD=1`), dossiers `hd/textures/` et `textures/`, `mod.ini`, intégration launcher `.zip` et `[mods] enabled`, cache/filtrage GPU |
 | [Notes d'architecture Clockwork](docs/clockwork/ARCHITECTURE.md) | architecture et feuille de route du projet d'origine (référence) |
 | [Journal des modifications](CHANGELOG.md) | historique détaillé des changements (en français) |

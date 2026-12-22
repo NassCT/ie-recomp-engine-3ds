@@ -46,7 +46,7 @@
 | Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **プレビュー**（第1章冒頭まで確認済み） |
 | Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **プレビュー**（第1章冒頭まで確認済み） |
 
-各カートリッジは選択した言語のオリジナルタイトルを使用します。確認済み SHA-1 ハッシュは [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json)、6 エディションの構造比較は [`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)、セーブデータ仕様と固定 RAM アドレスは [`docs/IE3-SAVE.md`](../IE3-SAVE.md)、HD テクスチャパックと MOD ガイドは [`docs/MODS.md`](../MODS.md) にまとめています。
+各カートリッジは選択した言語のオリジナルタイトルを使用します。確認済み SHA-1 ハッシュは [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json)、6 エディションの構造比較は [`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)、セーブデータ仕様と固定 RAM アドレスは [`docs/IE3-SAVE.md`](../IE3-SAVE.md)、HD テクスチャパックと MOD ガイドは [`docs/MODS.md`](../MODS.md)、ゲームデータ（選手の能力値、必殺技、チーム、ランダマイザー付き `tools/ie3_data.py`）は [`docs/IE3-DATA.md`](../IE3-DATA.md) にまとめています。
 
 所有カートリッジからのダンプ手順：
 1. GodMode9 でカートリッジをダンプします（*Dump cart (trimmed)*）。

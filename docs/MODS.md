@@ -116,6 +116,14 @@ them apart by the `SSZL` magic. Checked in game (2026-12-20): `a_menu/status_t.a
 for its decompressed bytes shows the Friends screen as before, while 1,000 zero bytes in its place crash the
 game when that screen opens.
 
+## Game data: players, techniques, teams (`tools/ie3_data.py`)
+
+`tools/ie3_data.py` exports the players (names, position, element, FP, TP, the seven stats, the four
+special techniques and their learning levels), the special techniques (kind, TP, power, element) and
+the teams of the player's own cartridge to JSON, and writes a JSON of changes back as a mod of
+`include/<lang>/<tree>/data_iz/logic/` tables; `randomize --seed N` makes a seeded randomizer mod.
+The formats, including the hidden `unitstat.dat`, are in [`IE3-DATA.md`](IE3-DATA.md).
+
 ## `mod.ini` manifest
 
 For the IE Recomp launcher to recognize, filter, and install a mod, include a `mod.ini` file at the root of the mod folder (or inside the single top-level folder of a `.zip` archive):

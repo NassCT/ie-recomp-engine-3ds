@@ -46,7 +46,7 @@ Questo repository ospita il motore 3DS del progetto IE Recomp. **Per giocare, sc
 | Inazuma Eleven 3: Lightning Bolt *(Foudre Céleste / Kettenblitz)* | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Anteprima** (verificato fino al prologo cap. 1) |
 | Inazuma Eleven 3: Lampo Folgorante | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Anteprima** (verificato fino al prologo cap. 1) |
 
-Ogni cartuccia mostra il titolo originale nella lingua attiva. Gli hash SHA-1 verificati sono in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); la documentazione tecnica copre il confronto tra le 6 edizioni ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), il formato dei salvataggi e la RAM live ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) e le mod con pacchetti di texture HD ([`docs/MODS.md`](../MODS.md)).
+Ogni cartuccia mostra il titolo originale nella lingua attiva. Gli hash SHA-1 verificati sono in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); la documentazione tecnica copre il confronto tra le 6 edizioni ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), il formato dei salvataggi e la RAM live ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) e le mod con pacchetti di texture HD ([`docs/MODS.md`](../MODS.md)); i dati di gioco (statistiche dei giocatori, supertecniche, squadre, `tools/ie3_data.py` con randomizzatore) sono in [`docs/IE3-DATA.md`](../IE3-DATA.md).
 
 Per preparare il dump dalla tua cartuccia:
 1. Estrai la cartuccia con GodMode9 (*Dump cart (trimmed)*).

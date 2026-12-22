@@ -46,7 +46,7 @@ Dieses Repository enthält die 3DS-Engine des IE-Recomp-Projekts. **Zum Spielen 
 | Inazuma Eleven 3: Kettenblitz | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
 | Inazuma Eleven 3: Lightning Bolt *(Rayo Celeste / Lampo Folgorante)* | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
 
-Jedes Spielmodul nutzt seinen Originaltitel in der gewählten Modulsprache. Die geprüften SHA-1-Prüfsummen stehen in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); die technische Dokumentation umfasst den Vergleich aller 6 Ausgaben ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), das Spielstandformat und die RAM-Adressen ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) sowie die Anleitung für Mods und HD-Texturpakete ([`docs/MODS.md`](../MODS.md)).
+Jedes Spielmodul nutzt seinen Originaltitel in der gewählten Modulsprache. Die geprüften SHA-1-Prüfsummen stehen in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); die technische Dokumentation umfasst den Vergleich aller 6 Ausgaben ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), das Spielstandformat und die RAM-Adressen ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) sowie die Anleitung für Mods und HD-Texturpakete ([`docs/MODS.md`](../MODS.md)); die Spieldaten (Werte der Spieler, Spezialtechniken, Teams, `tools/ie3_data.py` mit Randomizer) stehen in [`docs/IE3-DATA.md`](../IE3-DATA.md).
 
 So bereitest du den Dump deines eigenen Spielmoduls vor:
 1. Modul mit GodMode9 auslesen (*Dump cart (trimmed)*).
