@@ -43,7 +43,9 @@ void committed_pages(std::vector<uint32_t> &out);
 //   memory that they do with write_faults_handled(); tracking never starts before.
 // - start_tracking: false where it can't (no fault handler, host pages other than PAGE).
 // - take_written: the pages written since the last call (or since start), ascending; they are
-//   made read-only again.
+//   made read-only again, except hot pages (faulted in two takes in a row), which stay writable
+//   and are listed at every take until the hot set is dropped (every 32 takes).
+// - write_fault_count: the faults handled so far (a statistic).
 // - before_host_write: before the host OS writes into guest memory itself (a file read straight
 //   into a guest buffer), which can't fault the way a store does.
 void write_faults_handled();
@@ -52,6 +54,7 @@ bool start_tracking();
 void stop_tracking();
 bool tracking();
 void take_written(std::vector<uint32_t> &out);
+uint64_t write_fault_count();
 void before_host_write(uint32_t addr, uint32_t size);
 
 inline uint32_t page_down(uint32_t a) { return a & ~(PAGE - 1); }

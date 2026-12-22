@@ -823,12 +823,16 @@ void rewind_take() {
         store_capture(g_rw.store, &back.memory);
         const double t_mem = ms();
         back.rest = xor_delta(g_rw.newest, current);
-        if (timing && g_rw.capture_count % 30 == 0)
+        static uint64_t faults_before = 0;
+        if (timing && g_rw.capture_count % 30 == 0) {
+            const uint64_t faults = mem::write_fault_count();
             LOG("rewind timing: rest %.2f ms (%zu KiB, delta %zu KiB), memory %.2f ms (%zu pages changed, delta %zu KiB, "
-                "%zu pages compared, %s, take %lld us), xor %.2f ms",
+                "%zu pages compared, %s, take %lld us), xor %.2f ms, %llu write faults in 30 captures",
                 t_rest, current.size() >> 10, back.rest.size() >> 10, t_mem - t_rest, back.memory.pages.size(),
                 back.memory.bytes() >> 10, g_capture_stats.looked, g_capture_stats.tracked ? "tracked" : "all",
-                g_capture_stats.take_us, ms() - t_mem);
+                g_capture_stats.take_us, ms() - t_mem, (unsigned long long)(faults - faults_before));
+            faults_before = faults;
+        }
         g_rw.older_bytes += back.bytes();
         g_rw.older.push_back(std::move(back));
         rewind_shrink();

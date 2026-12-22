@@ -512,6 +512,29 @@ void test_vertex_shader_cache_equiv() {
     run_shader(vs, 0u, in, out_cached2);
     CHECK(std::memcmp(out_ref2, out_cached2, sizeof out_ref2) == 0);
     CHECK(out_cached2[2][0] == 1.5f && out_cached2[2][3] == 3.0f);
+
+    // Only an operand descriptor changes (no code word): every instruction using it must follow.
+    vs.swizzle[1] = make_swiz(0x8, true, 0x1Bu, false, 0x1Bu, false, 0x1Bu); // DP4 r0.x, -c0, v0
+    vs.code_version++;
+    ShaderSetup uncached_copy3 = vs;
+    Vec4 out_ref3[16]{}, out_cached3[16]{};
+    run_shader(uncached_copy3, 0u, in, out_ref3);
+    prepare_shader(vs);
+    run_shader(vs, 0u, in, out_cached3);
+    CHECK(std::memcmp(out_ref3, out_cached3, sizeof out_ref3) == 0);
+    CHECK(std::memcmp(out_ref2, out_cached3, sizeof out_ref2) != 0);
+
+    // A program uploaded over one word, then the old word back: both decoded again.
+    const uint32_t old_word = vs.code[1];
+    vs.code[1] = fmt1(0x13u, 0x10u, 0u, 0x21u, 0x00u, 0u); // MOV r0, c1
+    vs.code_version++;
+    prepare_shader(vs);
+    vs.code[1] = old_word;
+    vs.code_version++;
+    prepare_shader(vs);
+    Vec4 out_cached4[16]{};
+    run_shader(vs, 0u, in, out_cached4);
+    CHECK(std::memcmp(out_ref3, out_cached4, sizeof out_ref3) == 0);
 }
 
 // 5. Independent pixel-by-pixel reference ETC1/ETC1A4 decoder vs fast 4x4 block decoder

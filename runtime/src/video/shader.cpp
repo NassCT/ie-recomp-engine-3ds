@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace pica {
 namespace {
@@ -137,15 +138,26 @@ inline DecodedInsn decode_insn(uint32_t ins, const uint32_t swizzle_table[128]) 
 
 DecodedInsn g_decoded[4096];
 uint32_t g_decoded_version = 0;
+// what g_decoded was made from: only the instructions whose word changed are decoded again (a game
+// uploads a new program over part of the code memory, often a few dozen words, before many draws)
+uint32_t g_decoded_code[4096];
+uint32_t g_decoded_swizzle[128];
+bool g_decoded_any = false;
 
 } // namespace
 
 void prepare_shader(const ShaderSetup &s) {
     if (&s != &vs) return;
     if (g_decoded_version == s.code_version) return;
+    // a changed operand descriptor can change any instruction: then everything is decoded again
+    const bool all = !g_decoded_any || std::memcmp(g_decoded_swizzle, s.swizzle, sizeof g_decoded_swizzle) != 0;
     for (uint32_t pc = 0; pc < 4096; ++pc) {
+        if (!all && g_decoded_code[pc] == s.code[pc]) continue;
         g_decoded[pc] = decode_insn(s.code[pc], s.swizzle);
+        g_decoded_code[pc] = s.code[pc];
     }
+    if (all) std::memcpy(g_decoded_swizzle, s.swizzle, sizeof g_decoded_swizzle);
+    g_decoded_any = true;
     g_decoded_version = s.code_version;
 }
 

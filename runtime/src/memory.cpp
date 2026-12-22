@@ -32,6 +32,15 @@ std::unique_ptr<std::atomic<uint64_t>[]> committed;
 std::unique_ptr<std::atomic<uint64_t>[]> written;
 std::atomic<bool> faults_handled{false};
 std::atomic<bool> tracking_on{false};
+std::atomic<uint64_t> write_faults{0};
+// Hot pages: written (faulted) in two takes in a row, they are left writable and reported as
+// written at every take, instead of faulting again after each capture (a page the game writes all
+// the time: its stacks, its heap, the 3D's buffers). A fault costs a few microseconds (more under
+// Windows); comparing a page that was not written after all costs less. Every HOT_RESET takes the
+// hot set is dropped and protected again, so a page the game stopped writing leaves it.
+constexpr unsigned HOT_RESET = 32;
+std::unique_ptr<uint64_t[]> hot, faulted_last;
+unsigned takes_since_reset = 0;
 
 void mark_written(size_t page) { written[page / 64].fetch_or(uint64_t(1) << (page % 64), std::memory_order_acq_rel); }
 
@@ -229,6 +238,7 @@ bool on_write_fault(const void *host) {
     // a write to a page tracking made read-only
     if (!is_committed(addr)) return false;
     mark_written(addr / PAGE);
+    write_faults.fetch_add(1, std::memory_order_relaxed);
     return protect(page_down(addr), PAGE, true);
 }
 
@@ -238,6 +248,9 @@ bool start_tracking() {
     if (!recomp_mem || !committed || !faults_handled.load(std::memory_order_acquire) || host_page_size() != PAGE)
         return false;
     for (size_t w = 0; w < PAGE_WORDS; w++) written[w].store(0, std::memory_order_relaxed);
+    if (!hot) hot = std::make_unique<uint64_t[]>(PAGE_WORDS), faulted_last = std::make_unique<uint64_t[]>(PAGE_WORDS);
+    std::fill_n(hot.get(), PAGE_WORDS, 0), std::fill_n(faulted_last.get(), PAGE_WORDS, 0);
+    takes_since_reset = 0;
     tracking_on.store(true, std::memory_order_release);
     if (!protect_committed(false)) {
         protect_committed(true);
@@ -258,17 +271,27 @@ void stop_tracking() {
 
 bool tracking() { return tracking_on.load(std::memory_order_acquire); }
 
+uint64_t write_fault_count() { return write_faults.load(std::memory_order_relaxed); }
+
 void take_written(std::vector<uint32_t> &out) {
     out.clear();
     std::lock_guard lk(mem_lock);
     if (!tracking_on.load(std::memory_order_acquire)) return;
     static std::vector<uint64_t> taken(PAGE_WORDS);
     bool any = false;
+    const bool reset = ++takes_since_reset >= HOT_RESET;
+    if (reset) takes_since_reset = 0;
     for (size_t w = 0; w < PAGE_WORDS; w++) {
-        uint64_t bits = written[w].exchange(0, std::memory_order_acq_rel);
-        bits &= committed[w].load(std::memory_order_acquire);
-        taken[w] = bits;
-        any |= bits != 0;
+        const uint64_t live = committed[w].load(std::memory_order_acquire);
+        const uint64_t faulted = written[w].exchange(0, std::memory_order_acq_rel) & live;
+        // a hot page is writable: it may have been written without a fault
+        uint64_t bits = faulted | (hot[w] & live);
+        // pages that stay writable: hot ones, and those faulted in this take and the last one
+        const uint64_t keep = reset ? 0 : (hot[w] | (faulted & faulted_last[w])) & live;
+        faulted_last[w] = faulted;
+        hot[w] = keep;
+        taken[w] = bits & ~keep; // made read-only again
+        any |= taken[w] != 0;
         while (bits) {
             out.push_back(uint32_t(w * 64 + size_t(std::countr_zero(bits))));
             bits &= bits - 1;
