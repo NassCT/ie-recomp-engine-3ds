@@ -120,6 +120,14 @@ struct Settings {
     bool achievement_popups = true;
     bool keys_by_position = true;
 
+    // [accessibility] (the DS games' section, same keys, all off by default)
+    std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia
+    int color_strength = 100;             // percent, 0..100 (the menu offers 25, 50, 75, 100)
+    int ui_scale = 100;                   // percent, 75..200: the pause menu and the notices
+    bool high_contrast = false;           // the pause menu on a plain black frame
+    bool reduce_flashes = false;          // full-screen white flashes rise a little at a time
+    bool hold_toggles = false;            // fast-forward and Auto-A switch on a press
+
     // audio
     int volume = 100;            // percent
     std::string audio_device;    // a playback device by name; empty: the system's default

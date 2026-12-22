@@ -584,6 +584,16 @@ else()
 endif()
 add_test(NAME test_comfort COMMAND test_comfort)
 
+# accessibility filters (colour-vision correction, flash limiter), header-only
+add_executable(test_accessibility runtime/tests/test_accessibility.cpp)
+target_include_directories(test_accessibility PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_accessibility PRIVATE /W4)
+else()
+    target_compile_options(test_accessibility PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_accessibility COMMAND test_accessibility)
+
 add_executable(test_pica_perf_equiv
     runtime/tests/test_pica_perf_equiv.cpp
     runtime/src/log.cpp

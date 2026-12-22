@@ -12,7 +12,7 @@ class SecondWindowPost(unittest.TestCase):
         self.assertEqual(SDL.count("sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));"), 2)
 
     def test_drawn_through_the_passes(self):
-        self.assertIn("if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec)) {", SDL)
+        self.assertIn("if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {", SDL)
         self.assertIn("if (s.filter == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer", SDL)
 
     def test_released_before_its_renderer(self):

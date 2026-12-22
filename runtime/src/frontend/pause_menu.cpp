@@ -34,9 +34,10 @@ namespace {
 constexpr ImU32 rgba(int r, int g, int b, float a = 1.0f) { return IM_COL32(r, g, b, int(a * 255.0f + 0.5f)); }
 
 // IE Recomp palette (matching the launcher and DS pause menu)
-constexpr ImU32 kInk = rgba(234, 241, 255);
-constexpr ImU32 kMute = rgba(159, 180, 220);
-constexpr ImU32 kSkInk = rgba(207, 224, 255);
+// kInk, kMute, kSkInk and kLine change with the high-contrast theme ([accessibility], as on DS)
+ImU32 kInk = rgba(234, 241, 255);
+ImU32 kMute = rgba(159, 180, 220);
+ImU32 kSkInk = rgba(207, 224, 255);
 constexpr ImU32 kCyan = rgba(58, 208, 255);
 constexpr ImU32 kBlue = rgba(42, 107, 255);
 constexpr ImU32 kYellow = rgba(255, 211, 77);
@@ -45,7 +46,7 @@ constexpr ImU32 kOnLeft = rgba(31, 95, 232);
 constexpr ImU32 kOnRight = rgba(42, 139, 255);
 constexpr ImU32 kOnEdge = rgba(159, 211, 255);
 constexpr ImU32 kIconBlue = rgba(127, 183, 255);
-constexpr ImU32 kLine = rgba(120, 190, 255, 0.1f);
+ImU32 kLine = rgba(120, 190, 255, 0.1f);
 
 constexpr float kSkew = 0.3249f;
 constexpr float kIconSkew = 0.2126f;
@@ -53,6 +54,29 @@ constexpr float kFontPixels = 18.0f;
 
 float g_u = 1.0f;
 float U(float css) { return css * g_u; }
+
+// [accessibility] of the settings (as on the DS games): size of the pause menu and of the
+// notices (0.75 to 2), and the high-contrast theme (opaque frame, brighter secondary text,
+// thicker focus outline).
+float g_ui_scale = 1.0f;
+bool g_high_contrast = false;
+
+void sync_accessibility() {
+    const Settings &s = settings();
+    g_ui_scale = std::clamp(float(s.ui_scale) / 100.0f, 0.75f, 2.0f);
+    if (s.high_contrast == g_high_contrast) return;
+    g_high_contrast = s.high_contrast;
+    kInk = g_high_contrast ? rgba(255, 255, 255) : rgba(234, 241, 255);
+    kMute = g_high_contrast ? rgba(226, 233, 246) : rgba(159, 180, 220);
+    kSkInk = g_high_contrast ? rgba(255, 255, 255) : rgba(207, 224, 255);
+    kLine = g_high_contrast ? rgba(255, 255, 255, 0.4f) : rgba(120, 190, 255, 0.1f);
+    if (ImGui::GetCurrentContext()) {
+        ImGuiStyle &style = ImGui::GetStyle();
+        style.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(kInk);
+        style.Colors[ImGuiCol_TextDisabled] = ImGui::ColorConvertU32ToFloat4(kMute);
+        style.Colors[ImGuiCol_PopupBg] = g_high_contrast ? ImVec4(0, 0, 0, 1) : ImVec4(0.024f, 0.063f, 0.173f, 0.96f);
+    }
+}
 
 struct FontSet {
     ImFont *text = nullptr;
@@ -323,7 +347,7 @@ bool nav_focused() { return ImGui::IsItemFocused() && GImGui->NavCursorVisible; 
 void focus_ring(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float t) {
     if (!nav_focused()) return;
     const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
-    const float width = std::max(2.0f, std::round(U(2.0f) * px)) / px;
+    const float width = std::max(g_high_contrast ? 3.0f : 2.0f, std::round(U(g_high_contrast ? 3.5f : 2.0f) * px)) / px;
     const float reach = U(3.0f) + ((hi.y - lo.y) * 0.5f + U(3.0f)) * std::fabs(t) + width + 1.0f;
     const ImVec4 clip = dl->_ClipRectStack.back();
     dl->PushClipRect(ImVec2(clip.x - reach, clip.y), ImVec2(clip.z + reach, clip.w), false);
@@ -2712,6 +2736,51 @@ void draw_achievements_page() {
     }
 }
 
+// [accessibility] (as on the DS games, same rows and texts): colour-vision filters, menu size and
+// contrast, flashes, and presses instead of held keys. True when a value changed.
+bool accessibility_section() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("ACCESSIBILITY"));
+    static const char *const kFilters[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
+    int filter_idx = 0;
+    for (int i = 0; i < 4; i++)
+        if (s.color_filter == kFilters[i]) filter_idx = i;
+    if (choice_row("a11y_filter", ui::L("Colour filter"), filter_idx,
+                   {ui::L("Off"), ui::L("Protanopia"), ui::L("Deuteranopia"), ui::L("Tritanopia")},
+                   ui::L("Recolours the picture so that the colours this colour vision mixes up are easier to tell apart."))) {
+        s.color_filter = kFilters[filter_idx];
+        changed = true;
+    }
+    if (s.color_filter != "off") {
+        static constexpr int kStrengths[] = {25, 50, 75, 100};
+        int str_idx = 3;
+        for (int i = 0; i < 4; i++)
+            if (std::abs(s.color_strength - kStrengths[i]) < std::abs(s.color_strength - kStrengths[str_idx])) str_idx = i;
+        if (choice_row("a11y_strength", ui::L("Filter strength"), str_idx, {"25 %", "50 %", "75 %", "100 %"},
+                       ui::L("How much the colours are moved."))) {
+            s.color_strength = kStrengths[str_idx];
+            changed = true;
+        }
+    }
+    static constexpr int kScales[] = {75, 100, 125, 150, 175, 200};
+    int scale_idx = 1;
+    for (int i = 0; i < 6; i++)
+        if (std::abs(s.ui_scale - kScales[i]) < std::abs(s.ui_scale - kScales[scale_idx])) scale_idx = i;
+    if (choice_row("a11y_scale", ui::L("Menu size"), scale_idx, {"75 %", "100 %", "125 %", "150 %", "175 %", "200 %"},
+                   ui::L("Size of this menu and of the notices; larger than normal, the menu takes the whole window."))) {
+        s.ui_scale = kScales[scale_idx];
+        changed = true;
+    }
+    changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
+                          ui::L("This menu on a plain black frame, with brighter text and a thicker outline."));
+    changed |= toggle_row("a11y_flashes", ui::L("Reduce flashes"), s.reduce_flashes,
+                          ui::L("Softens the white flashes of the whole screen (super techniques): the brightness rises a little at a time."));
+    changed |= toggle_row("a11y_hold", ui::L("Press instead of hold"), s.hold_toggles,
+                          ui::L("The fast-forward and Auto-A keys switch on and off with a press: no key to keep held."));
+    return changed;
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
@@ -2791,6 +2860,7 @@ void draw_general_page() {
                           ui::L("A notice in the corner of the screen when you unlock an achievement."));
 
     // Discord Rich Presence is always on with no option to disable it.
+    changed |= accessibility_section();
     if (changed) {
         s.save();
         if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
@@ -3211,6 +3281,12 @@ void restore_page() {
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
         s.achievement_popups = d.achievement_popups;
+        s.color_filter = d.color_filter;
+        s.color_strength = d.color_strength;
+        s.ui_scale = d.ui_scale;
+        s.high_contrast = d.high_contrast;
+        s.reduce_flashes = d.reduce_flashes;
+        s.hold_toggles = d.hold_toggles;
         savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
         s.save();
         break;
@@ -3223,6 +3299,12 @@ void restore_page() {
 void backdrop(ImDrawList *dl, ImVec2 origin, ImVec2 size) {
     const ImVec2 end(origin.x + size.x, origin.y + size.y);
     glow(dl, origin, end, 0, rgba(0, 0, 0, 0.6f), U(30), U(8));
+    if (g_high_contrast) { // plain and opaque: nothing of the game behind, no speed lines
+        dl->AddRectFilled(origin, end, rgba(0, 0, 0), U(4));
+        dl->AddRect(origin, end, rgba(255, 255, 255, 0.85f), U(4), 0, std::max(1.0f, U(1.5f)));
+        dl->AddRectFilled(origin, ImVec2(origin.x + size.x * 0.4f, origin.y + U(3)), kYellow);
+        return;
+    }
     const ImU32 dark = rgba(5, 11, 30, 0.97f), clear = rgba(5, 11, 30, 0.93f);
     const int first = dl->VtxBuffer.Size;
     dl->AddRectFilled(origin, end, dark, U(4));
@@ -3628,14 +3710,23 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     // dimmed game, which stays visible around it.
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
     const ImVec2 full = viewport->Size;
+    sync_accessibility();
     const bool narrow = full.x / 1240 < 0.8f * full.y / 700;
-    const ImVec2 size(std::floor(full.x * (narrow ? 0.96f : 0.9f)), std::floor(full.y * (narrow ? 0.94f : 0.88f)));
+    // [accessibility] ui_scale: below 1 the frame shrinks (more of the game around it); above
+    // 1 it takes the whole window and its contents grow, as far as the side menu still fits
+    // (then with icons only, the narrow window's side menu). As on the DS games.
+    const float shrink = std::min(1.0f, g_ui_scale), grow = std::max(1.0f, g_ui_scale);
+    const float frac_x = grow > 1 ? 0.98f : (narrow ? 0.96f : 0.9f) * shrink;
+    const float frac_y = grow > 1 ? 0.97f : (narrow ? 0.94f : 0.88f) * shrink;
+    const ImVec2 size(std::floor(full.x * frac_x), std::floor(full.y * frac_y));
     const ImVec2 origin(viewport->Pos.x + std::floor((full.x - size.x) / 2),
                         viewport->Pos.y + std::floor((full.y - size.y) / 2));
-    g_u = std::clamp(std::min(size.x / 1240, size.y / 700), 0.5f, 3.0f);
-    // A narrow window (stacked screens) gets the side menu as icons only, and so less room.
-    const bool rail = narrow;
-    if (rail) g_u = std::clamp(std::min(size.x / 760, size.y / 700), 0.5f, 3.0f);
+    g_u = std::clamp(std::min(size.x / 1240, size.y / 700), 0.5f, 3.0f) * grow;
+    // A narrow window (stacked screens), or a menu made too large for its width, gets the side
+    // menu as icons only, and so less room.
+    const bool rail = narrow || size.x / g_u < 1240;
+    if (rail)
+        g_u = std::min(std::clamp(std::min(size.x / 760, size.y / 700), 0.5f, 3.0f) * grow, std::max(0.5f, size.x / 760));
     {
         // The left column must fit above Restart and Quit: a fixed part (title, Resume, group
         // names, bottom row, footer) plus 44 per page.
@@ -4136,7 +4227,8 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
 
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
-    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f);
+    sync_accessibility();
+    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f) * g_ui_scale;
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -4261,7 +4353,8 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
     if (!g_st.initialized || g_st.open) return;
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
-    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f);
+    sync_accessibility();
+    g_u = std::clamp(std::min(float(win_w) / 1180.0f, float(win_h) / 680.0f), 0.72f, 1.45f) * g_ui_scale;
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();

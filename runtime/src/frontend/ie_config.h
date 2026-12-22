@@ -59,6 +59,9 @@ inline constexpr int kRewindSecondsDefault = 30;
 
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
+// "protanopia", "deuteranopia", "tritanopia" (any case), else "off"
+std::string normalize_color_filter(const std::string &value);
+
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
 // Tells ie_language_to_ctr which languages the running cartridge holds.
 void ie_set_cartridge(uint64_t program_id);
@@ -125,6 +128,14 @@ struct IeConfigValues {
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
 
+    // [accessibility] (as on the DS games)
+    std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia
+    int color_strength = 100;             // 0..100
+    int ui_scale = 100;                   // 75..200
+    bool high_contrast = false;
+    bool reduce_flashes = false;
+    bool hold_toggles = false;
+
     // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
     bool keys_by_position = true;
     // [gamepad] stylus cursor: the stick that moves it over the touch screen, its speed, its acceleration
@@ -137,7 +148,8 @@ struct IeConfigValues {
 
 IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz);
 void store_ie_values(IniFile &ini, const IeConfigValues &v);
-// Copies [keyboard] and [gamepad] sections into existing sibling IE3 INI files in the same folder.
+// Copies [keyboard], [gamepad] and [accessibility] (preferences shared by every game) into existing
+// sibling IE3 INI files in the same folder.
 void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v);
 
 } // namespace frontend

@@ -433,6 +433,22 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
       << "button_icons = auto\n"
       << "\n"
+      << "; Accessibility (the pause menu's General page). color_filter: off, protanopia, deuteranopia or\n"
+      << "; tritanopia: recolours the finished picture so that the colours that colour vision mixes up\n"
+      << "; are easier to tell apart (daltonization; greys, black and white do not change);\n"
+      << "; color_strength: how much, 0 to 100 %. ui_scale: size of the pause menu and of the notices,\n"
+      << "; 75 to 200 %. high_contrast: pause menu on a plain black frame, brighter text, thicker\n"
+      << "; outline. reduce_flashes: softens the sudden white flashes of the whole screen (super\n"
+      << "; techniques): the brightness rises a little at a time instead. hold_toggles: the keys held for\n"
+      << "; fast forward and auto A switch them on and off with a press instead.\n"
+      << "[accessibility]\n"
+      << "color_filter = off\n"
+      << "color_strength = 100\n"
+      << "ui_scale = 100\n"
+      << "high_contrast = false\n"
+      << "reduce_flashes = false\n"
+      << "hold_toggles = false\n"
+      << "\n"
       << "[keyboard]\n"
       << "by_position = true\n";
     for (const DefaultBinding &b : kDefaultBindings) {
@@ -582,6 +598,12 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.button_icons = "auto";
 
     v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
+    v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
+    v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
+    v.ui_scale = ini.get_int("accessibility", "ui_scale", 75, 200, 100);
+    v.high_contrast = ini.get_bool("accessibility", "high_contrast", false);
+    v.reduce_flashes = ini.get_bool("accessibility", "reduce_flashes", false);
+    v.hold_toggles = ini.get_bool("accessibility", "hold_toggles", false);
     v.keys_by_position = ini.get_bool("keyboard", "by_position", true);
     const std::string stick = to_lower_ascii(trim_ascii(ini.get("gamepad", "cursor_stick", "right")));
     v.cursor_stick = (stick == "left" || stick == "off") ? stick : "right";
@@ -601,6 +623,22 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     return v;
 }
+
+std::string normalize_color_filter(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    return (v == "protanopia" || v == "deuteranopia" || v == "tritanopia") ? v : "off";
+}
+
+namespace {
+void store_accessibility(IniFile &ini, const IeConfigValues &v) {
+    ini.set("accessibility", "color_filter", normalize_color_filter(v.color_filter));
+    ini.set("accessibility", "color_strength", std::to_string(std::clamp(v.color_strength, 0, 100)));
+    ini.set("accessibility", "ui_scale", std::to_string(std::clamp(v.ui_scale, 75, 200)));
+    ini.set("accessibility", "high_contrast", v.high_contrast ? "true" : "false");
+    ini.set("accessibility", "reduce_flashes", v.reduce_flashes ? "true" : "false");
+    ini.set("accessibility", "hold_toggles", v.hold_toggles ? "true" : "false");
+}
+} // namespace
 
 void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
@@ -647,6 +685,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("ui", "language", v.ui_language);
     ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");
     ini.set("ui", "button_icons", v.button_icons);
+    store_accessibility(ini, v);
 
     ini.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
     for (const DefaultBinding &b : kDefaultBindings) {
@@ -680,6 +719,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         IniFile other;
         if (!other.load(sibling)) continue;
         other.set("ui", "button_icons", v.button_icons);
+        store_accessibility(other, v);
         other.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
         for (const DefaultBinding &b : kDefaultBindings) {
             if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())

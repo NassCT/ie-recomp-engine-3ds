@@ -4,6 +4,7 @@
 // Rendering is done by the software PICA200 rasterizer into guest memory; this side only
 // uploads the two finished 400x240/320x240 images each frame, so SDL_Renderer on whichever
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
+#include "accessibility.h"
 #include "achievements.h"
 #include "audio/audio_pacer.h"
 #include "auto_res_feeder.h"
@@ -2028,6 +2029,27 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // the same passes in the second window (its own renderer, so its own shaders and targets)
     post::Passes sub_post;
     sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+    // [accessibility] colour filter and flash limiter on the finished screens (as on the DS
+    // games): a shader pass of post_passes / sub_post on the GPU renderer; without it, the
+    // software renderer's frames are filtered on the CPU before they are uploaded
+    a11y::ScreenFilters cpu_a11y, sub_cpu_a11y;
+    std::string a11y_applied;
+    auto sync_accessibility = [&]() {
+        const a11y::ColorFilter filter = a11y::color_filter_from(s.color_filter);
+        const int strength = std::clamp(s.color_strength, 0, 100);
+        const std::string key = s.color_filter + "/" + std::to_string(strength) + (s.reduce_flashes ? "/f" : "/-");
+        if (key == a11y_applied) return;
+        a11y_applied = key;
+        const a11y::Mat3 m = a11y::correction(filter, float(strength) / 100.0f);
+        post_passes.configure_accessibility(m.data(), s.reduce_flashes);
+        sub_post.configure_accessibility(m.data(), s.reduce_flashes);
+        cpu_a11y.configure(filter, float(strength) / 100.0f, s.reduce_flashes, true);
+        sub_cpu_a11y.configure(filter, float(strength) / 100.0f, s.reduce_flashes, true);
+        static const char *const kNames[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
+        LOG("accessibility: colour filter %s (%d %%), flash limiter %s, on the %s", kNames[int(filter)], strength,
+            s.reduce_flashes ? "on" : "off", post_passes.gpu_ready() ? "graphics card" : "processor");
+    };
+    sync_accessibility();
     bool ai = s.ai_upscale;
     if (const char *e = std::getenv("YW2_AI_UPSCALE")) ai = std::atoi(e) != 0; // test override
     upscale::configure(ai && pica::gpu::active(), s.ai_upscale_factor);
@@ -2371,7 +2393,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         sub.tex_h = fh;
                     }
                     if (sub.tex) {
-                        SDL_UpdateTexture(sub.tex, nullptr, frames[sec].data(), fw * 4);
+                        const void *px = frames[sec].data();
+                        if (sub_post.accessibility_active() && !sub_post.gpu_ready())
+                            px = sub_cpu_a11y.process(sec, reinterpret_cast<const uint32_t *>(frames[sec].data()), fw, fh);
+                        SDL_UpdateTexture(sub.tex, nullptr, px, fw * 4);
                         sub.tex_screen = sec;
                         sub.uploaded_serial = screen_serial[sec];
                     }
@@ -2389,7 +2414,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             float tw = 0.0f, th = 0.0f;
             SDL_GetTextureSize(draw_tex, &tw, &th);
             const SDL_FRect src{0.0f, 0.0f, tw, th};
-            if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec)) {
+            if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {
                 SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
                 SDL_SetTextureScaleMode(draw_tex, mode);
                 SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
@@ -2969,6 +2994,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (matches_shortcut_pad(s, SC_DEBUG_DUMP, code)) report_problem();
         if (matches_shortcut_pad(s, SC_FAST_FORWARD_TOGGLE, code)) ff_state.toggle();
         if (matches_shortcut_pad(s, SC_TURBO_TOGGLE, code)) turbo_latched = !turbo_latched;
+        if (s.hold_toggles) { // [accessibility]: no key to keep held, a press switches (as on DS)
+            if (matches_shortcut_pad(s, SC_FAST_FORWARD, code)) ff_state.toggle();
+            if (matches_shortcut_pad(s, SC_TURBO, code)) turbo_latched = !turbo_latched;
+        }
         if (matches_shortcut_pad(s, SC_SAVE_STATE, code)) savestate::request_save(state_slot);
         if (matches_shortcut_pad(s, SC_LOAD_STATE, code)) savestate::request_load(state_slot);
         if (matches_shortcut_pad(s, SC_STATE_SLOT_PREV, code)) step_state_slot(-1);
@@ -3251,6 +3280,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
                     matches_shortcut_key(s, SC_TURBO_TOGGLE, int(e.key.scancode)))
                     turbo_latched = !turbo_latched;
+                if (s.hold_toggles && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) { // [accessibility]
+                    if (matches_shortcut_key(s, SC_FAST_FORWARD, int(e.key.scancode))) ff_state.toggle();
+                    if (matches_shortcut_key(s, SC_TURBO, int(e.key.scancode))) turbo_latched = !turbo_latched;
+                }
                 if (matches_shortcut_key(s, SC_SWAP_SCREENS, int(e.key.scancode)) ||
                     (clockwork_debug_keys && e.key.scancode == SDL_SCANCODE_TAB))
                     s.swap_screens = !s.swap_screens, relayout();
@@ -3357,7 +3390,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // held or switched on
             {
                 bool turbo_held = false;
-                if (focus.any()) {
+                if (focus.any() && !s.hold_toggles) {
                     const bool *ks = SDL_GetKeyboardState(nullptr);
                     if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                         for (int sc : s.shortcut_keys[SC_TURBO])
@@ -3460,7 +3493,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
             if (control_ff) return true;
-            if (!focus.any()) return false;
+            if (!focus.any() || s.hold_toggles) return false; // [accessibility] hold_toggles: presses switch it
             const SDL_Keymod mods = SDL_GetModState();
             if (!(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                 const bool *ks = SDL_GetKeyboardState(nullptr);
@@ -3579,6 +3612,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
 
         const uint64_t render_start_ns = SDL_GetTicksNS();
+        sync_accessibility(); // the pause menu's General page may have changed it
         bool need_layout = false;
         {
             std::lock_guard lk(frame_lock);
@@ -3625,7 +3659,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 float logical = float(fw) * SCREEN_HEIGHT / float(fh);
                 if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
                 if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
-                SDL_UpdateTexture(textures[i], nullptr, frames[i].data(), fw * 4);
+                const void *px = frames[i].data();
+                if (post_passes.accessibility_active() && !post_passes.gpu_ready())
+                    px = cpu_a11y.process(i, reinterpret_cast<const uint32_t *>(frames[i].data()), fw, fh);
+                SDL_UpdateTexture(textures[i], nullptr, px, fw * 4);
                 frame_dirty[i] = false;
             }
         }
@@ -3710,7 +3747,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
             const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit);
-            if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i)) {
+            if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i, screen_serial[i])) {
                 SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
                 SDL_SetTextureScaleMode(t, mode);
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);

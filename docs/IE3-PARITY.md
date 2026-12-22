@@ -92,6 +92,10 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
 | Discord | always on, no option | same | same | |
+| ACCESSIBILITY: colour filter (protanopia, deuteranopia, tritanopia), strength 25–100 % | yes (2026-12-22) | yes | fixed | same daltonization (Fidaner shift on the Machado 2009 matrices, `frontend/accessibility.h`), on the finished screens: a shader pass on the GPU renderer (`video/post/shaders/a11y_color.frag`), the CPU on the software renderer's frames when the window has no shader passes (OpenGL, Direct3D 11); checked in game against the CPU maths (at most 1 level apart, both paths) |
+| ACCESSIBILITY: menu size 75–200 %, high contrast | yes | yes | fixed | same rules: below 100 % the frame shrinks, above it fills the window (side menu as icons when it no longer fits); the notices follow; plain black frame, brighter text, thicker outline |
+| ACCESSIBILITY: reduce flashes | yes | yes | fixed | a rise of the mean brightness of more than 0.06 per frame is held to 0.06 per new frame of the screen; GPU: `a11y_luma.frag` keeps the state in a 1×1 target (no read-back); checked on the opening: largest rise per frame 0.212 → 0.064 |
+| ACCESSIBILITY: press instead of hold | yes | yes | fixed | fast-forward and Auto-A keys and buttons switch on a press |
 
 ## Mods, quick saves, achievements
 
@@ -103,6 +107,40 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Seeded randomizer | yes | yes | fixed | `ie3_data.py randomize --seed N`: techniques of the same kind, elements, stats, powers; checked in game |
 | Quick saves: 6 slots, Save / Load / Erase, questions, notes | yes | yes | same | |
 | Achievements page | yes | yes | same | |
+
+## Photo mode and goal replay (DS: 2026-12-22, `docs/features/PHOTO-REPLAY.md` of the DS engine)
+
+| Item | DS | IE3 | Status | Note |
+|---|---|---|---|---|
+| Photo mode (frozen frame, free camera, filters, PNG up to ×4) | yes | no | left | see below: the 3DS path has no per-frame polygon list to draw again |
+| Goal replay (rewind, the match's goal counter) | yes | no | left | the goal counter is known (`0x08B40AE8` / `0x08B40AE9`, `ie3_save.h`); the replay itself needs what is listed below |
+
+What the DS engine does and why it does not carry over as is:
+
+- **Photo mode, free camera.** The DS engine keeps, while armed, each 3D polygon of the frame before
+  culling (clip-space vertices, texture, palette, projection matrix), and draws them again with a moved
+  camera (`gpu3d_photo_render`). The DS 3D engine receives the projection matrix as such
+  (`gx.proj`), so eye space can be rebuilt from it. On the 3DS the game's own vertex shaders turn the
+  model into clip space (PICA200 shader units, run on the CPU in `video/shader.cpp`): `pica::gpu::triangle`
+  only sees clip-space vertices, the projection is one of 96 float uniforms the game chooses, and a frame is
+  many render passes (shadow maps, off-screen targets, display transfers) whose textures the game may
+  rewrite at the next frame. What is needed: (1) record, while armed, the frame's command lists
+  (`GSPGPU` `ProcessCommandList` addresses and sizes) with the PICA register file at the start of the
+  frame, and keep the guest memory they read (vertex buffers, textures; copy-on-write pages like the
+  rewind's page store); (2) re-run those lists into spare render targets with a camera hook in
+  `gpu::triangle` for perspective draws (`w` not 1), re-projecting clip space with the focal scales read
+  from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) leave the
+  game's targets untouched (the DS keeps and restores its render planes). The frozen frame, the looks
+  (tone, contrast, vignette) and the PNG export at the current 3D resolution need none of this and can
+  come first.
+- **Goal replay.** The DS engine reloads rewind states and plays back the logged input, checking the
+  replay against the kept states every 60 frames. IE3's rewind keeps states every 4 frames as backward
+  deltas (`savestate.cpp`), with no game-frame tag and no input log; and a replay on the real clock is not
+  exact (threads, DSP: only `YW2_FIXED_CLOCK=1` replays are, `docs/development/DEVELOPMENT.md`). What is
+  needed: tag each rewind state with the game frame, log the HID input per frame (the session recorder
+  already writes it, `logs/replays/`), rebuild forward copies of the states from 10 s before the goal,
+  then run 4 frames from each state with the logged input and load the next kept state (a drift can only
+  last 4 frames), and load back the state from before the replay at the end.
 
 ## Notices and window
 
@@ -117,8 +155,9 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Count
 
-- Gaps found on the IE3 side: 23 (22 fixed, 1 left; the data tools and the randomizer added on 2026-12-22).
-- Left: no Direct3D 12 choice.
+- Gaps found on the IE3 side: 29 (26 fixed, 3 left; the data tools and the randomizer, then the four
+  accessibility settings, added on 2026-12-22).
+- Left: no Direct3D 12 choice; photo mode and goal replay (what they need: section above).
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

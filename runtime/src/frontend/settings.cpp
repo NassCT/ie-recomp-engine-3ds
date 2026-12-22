@@ -392,6 +392,12 @@ void Settings::load() {
         else if (k == "rewind") rewind = b;
         else if (k == "rewind_seconds")
             rewind_seconds = std::clamp(std::atoi(v.c_str()), kRewindSecondsMin, kRewindSecondsMax);
+        else if (k == "color_filter") color_filter = normalize_color_filter(v);
+        else if (k == "color_strength") color_strength = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "ui_scale") ui_scale = std::clamp(std::atoi(v.c_str()), 75, 200);
+        else if (k == "high_contrast") high_contrast = b;
+        else if (k == "reduce_flashes") reduce_flashes = b;
+        else if (k == "hold_toggles") hold_toggles = b;
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
         else
             for (int i = 0; i < CONTROL_COUNT; i++) {
@@ -479,6 +485,12 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     button_icons = v.button_icons;
     achievement_popups = v.achievement_popups;
     keys_by_position = v.keys_by_position;
+    color_filter = v.color_filter;
+    color_strength = v.color_strength;
+    ui_scale = v.ui_scale;
+    high_contrast = v.high_contrast;
+    reduce_flashes = v.reduce_flashes;
+    hold_toggles = v.hold_toggles;
 
     sync_effective_display(display_aspect, display_refresh_hz);
 
@@ -562,6 +574,12 @@ void Settings::save() const {
         v.button_icons = button_icons;
         v.achievement_popups = achievement_popups;
         v.keys_by_position = keys_by_position;
+        v.color_filter = color_filter;
+        v.color_strength = color_strength;
+        v.ui_scale = ui_scale;
+        v.high_contrast = high_contrast;
+        v.reduce_flashes = reduce_flashes;
+        v.hold_toggles = hold_toggles;
 
         for (int i = 0; i < CONTROL_COUNT; i++) {
             std::vector<std::string> kb;
@@ -655,6 +673,12 @@ void Settings::save() const {
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
           << "rewind=" << rewind << "\n"
           << "rewind_seconds=" << rewind_seconds << "\n"
+          << "color_filter=" << normalize_color_filter(color_filter) << "\n"
+          << "color_strength=" << std::clamp(color_strength, 0, 100) << "\n"
+          << "ui_scale=" << std::clamp(ui_scale, 75, 200) << "\n"
+          << "high_contrast=" << high_contrast << "\n"
+          << "reduce_flashes=" << reduce_flashes << "\n"
+          << "hold_toggles=" << hold_toggles << "\n"
           << "player_name=" << player_name << "\n";
         for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
         for (int i = 0; i < CONTROL_COUNT; i++) {
