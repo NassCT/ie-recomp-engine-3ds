@@ -90,7 +90,7 @@ enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
 enum class ConfirmModal { None, Restart, Quit, Restore };
 
 // The pages, in the side menu's order: GAME (Quick saves, Achievements), then SETTINGS.
-enum Page : int { kPageStates, kPageAchievements, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount };
+enum Page : int { kPageStates, kPagePhoto, kPageAchievements, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount };
 
 struct State {
     bool initialized = false;
@@ -129,6 +129,9 @@ struct State {
     // the slowdown notice over the game (render_hud_overlay)
     int notice_from = 0, notice_to = 0;
     float notice_shown = 0;
+    // the goal replay's notice at the top centre (GOAL! / REPLAY)
+    std::string replay_title, replay_body;
+    float replay_shown = 0;
     Action pending_action = Action::None;
 
     // Quick saves
@@ -2585,6 +2588,8 @@ void draw_controls_page() {
         "Auto-A (toggle)",
         "Pause",
         "Report a problem",
+        "Photo mode",
+        "Watch the last goal again",
     };
     static const char *const kShortcutHints[SHORTCUT_COUNT] = {
         nullptr,
@@ -2604,12 +2609,15 @@ void draw_controls_page() {
         "Switches Auto-A on or off.",
         "Freezes the game without opening the menu.",
         "Writes a report of the game's state, to join to a bug report.",
+        "Stops the game on the picture on screen: change its look and save it.",
+        "In a match, plays the last goal again in slow motion, then goes back to the match.",
     };
     // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
     static constexpr int kShortcutOrder[] = {
         SC_MENU,         SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO,           SC_TURBO_TOGGLE,
         SC_REWIND,       SC_SAVE_STATE,   SC_LOAD_STATE,          SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT,
-        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_SWAP_SCREENS,     SC_DEBUG_DUMP,
+        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_PHOTO_MODE,       SC_GOAL_REPLAY,
+        SC_SWAP_SCREENS, SC_DEBUG_DUMP,
     };
     for (int i : kShortcutOrder) {
         std::string bid = std::string("bind_s_") + std::to_string(i);
@@ -2865,6 +2873,52 @@ void draw_general_page() {
         s.save();
         if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
     }
+}
+
+// --- Photo & replays (the DS engine's Photo page): photo mode and the last goal's replay, with
+// their settings ([photo] of the .ini file); sdl.cpp runs them once the menu is closed.
+std::string g_replay_unavailable; // why the replay cannot start now ("" when it can)
+
+void draw_photo_page() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("PHOTO MODE"), true);
+    tip_box(ui::L("The game stops on the picture on screen: change its look, then save it."));
+    if (act(ui::L("Open photo mode"), std::min(U(360), ImGui::GetContentRegionAvail().x - U(8)), 44))
+        g_st.pending_action = Action::PhotoMode;
+    int size_idx = std::clamp(s.photo_size, 1, 4) - 1;
+    if (choice_row("photo_size", ui::L("Photo size"), size_idx, {"×1", "×2", "×3", "×4"},
+                   ui::L("Times the 3D resolution of the Display page."))) {
+        s.photo_size = size_idx + 1;
+        changed = true;
+    }
+    note_box(ui::L("Photos go to the screenshots folder, shown in the launcher's gallery."));
+
+    section_header(ui::L("GOAL REPLAY"));
+    tip_box(ui::L("After a goal in a match, watch the last seconds again in slow motion; then the match goes on exactly where it was."));
+    const bool can = g_replay_unavailable.empty();
+    ImGui::BeginDisabled(!can);
+    if (act(ui::L("Watch the last goal again"), std::min(U(360), ImGui::GetContentRegionAvail().x - U(8)), 44) && can)
+        g_st.pending_action = Action::GoalReplay;
+    ImGui::EndDisabled();
+    if (!can) note_box(g_replay_unavailable.c_str());
+    changed |= toggle_row("photo_offer", ui::L("Offer the replay after each goal"), s.replay_offer,
+                          ui::L("A notice for 5 seconds: press the replay shortcut to watch it."));
+    int speed_idx = s.replay_speed >= 100 ? 0 : s.replay_speed >= 50 ? 1 : 2;
+    if (choice_row("photo_speed", ui::L("Replay speed"), speed_idx, {"100 %", "50 %", "25 %"},
+                   ui::L("Replays are silent."))) {
+        static constexpr int kSpeeds[] = {100, 50, 25};
+        s.replay_speed = kSpeeds[speed_idx];
+        changed = true;
+    }
+    int sec_idx = s.replay_seconds <= 6 ? 0 : s.replay_seconds <= 10 ? 1 : 2;
+    if (choice_row("photo_seconds", ui::L("Start before the goal"), sec_idx, {"6 s", "10 s", "15 s"},
+                   ui::L("Seconds; the replay needs rewind (General page)."))) {
+        static constexpr int kSeconds[] = {6, 10, 15};
+        s.replay_seconds = kSeconds[sec_idx];
+        changed = true;
+    }
+    if (changed) s.save();
 }
 
 // --- Quick saves (the DS engine's Savestates page) -------------------------------------------
@@ -3188,12 +3242,13 @@ struct NavEntry {
     const char *icon;
 };
 constexpr NavEntry kNavEntries[kPageCount] = {
-    {kPageStates, "Quick saves", "save"},          {kPageAchievements, "Achievements", "trophy"},
+    {kPageStates, "Quick saves", "save"},          {kPagePhoto, "Photo", "play"},
+    {kPageAchievements, "Achievements", "trophy"},
     {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
     {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
     {kPageMods, "Mods", "mods"},
 };
-constexpr int kSettingsStart = 2; // the first entry under SETTINGS
+constexpr int kSettingsStart = 3; // the first entry under SETTINGS
 
 // The page's title, its subtitle, and whether "Restore this page" applies to it.
 struct PageHead {
@@ -3205,6 +3260,7 @@ struct PageHead {
 PageHead page_head() {
     switch (g_st.page) {
     case kPageStates: return {ui::L("Quick saves"), ui::L("Come back to this exact moment later"), false};
+    case kPagePhoto: return {ui::L("Photo & replays"), ui::L("The picture on screen and the last goal"), true};
     case kPageAchievements: return {ui::L("Achievements"), "", false};
     case kPageDisplay: return {ui::L("Display"), ui::L("Everything applies right away"), true};
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
@@ -3274,6 +3330,13 @@ void restore_page() {
         s.cursor_acceleration = d.cursor_acceleration;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
+        s.save();
+        break;
+    case kPagePhoto:
+        s.photo_size = d.photo_size;
+        s.replay_offer = d.replay_offer;
+        s.replay_seconds = d.replay_seconds;
+        s.replay_speed = d.replay_speed;
         s.save();
         break;
     case kPageGeneral:
@@ -3557,6 +3620,14 @@ void set_connected_gamepad_type(SDL_GamepadType type) {
     if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
 }
 
+void set_replay_unavailable(const std::string &why) { g_replay_unavailable = why; }
+void set_replay_notice(const std::string &title, const std::string &body, float shown) {
+    g_st.replay_title = title;
+    g_st.replay_body = body;
+    g_st.replay_shown = shown;
+}
+void open_photo_page() { g_st.page = kPagePhoto; }
+
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
 int chosen_state_slot() { return g_st.chosen_slot; }
 void refresh_state_slots() { g_st.slots_stale = true; }
@@ -3589,6 +3660,7 @@ void set_open(bool open) {
                 g_st.controls_tab_chosen = true;
             } else if (std::strcmp(env_page, "achievements") == 0) g_st.page = kPageAchievements;
             else if (std::strcmp(env_page, "general") == 0) g_st.page = kPageGeneral;
+            else if (std::strcmp(env_page, "photo") == 0) g_st.page = kPagePhoto;
             else if (std::strcmp(env_page, "mods") == 0) {
                 g_st.page = kPageMods;
                 if (const char *env_mod = std::getenv("NTR_UI_MOD")) g_st.mod = env_mod; // that mod's options, as on DS
@@ -4027,6 +4099,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
     switch (g_st.page) {
     case kPageStates: draw_states_page(); break;
+    case kPagePhoto: draw_photo_page(); break;
     case kPageAchievements: draw_achievements_page(); break;
     case kPageDisplay: draw_display_page(); break;
     case kPageSound: draw_sound_page(); break;
@@ -4223,7 +4296,9 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
     const bool show_notice = g_st.notice_to > 0 && g_st.notice_shown > 0.001f;
-    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty() && !show_ach && !show_notice)) return;
+    const bool show_replay = !g_st.replay_title.empty() && g_st.replay_shown > 0.001f;
+    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay))
+        return;
 
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
@@ -4331,6 +4406,34 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         dl->PopClipRect();
     }
 
+    // The goal replay's notice (as on DS): top centre, clear of the corner notices.
+    if (show_replay) {
+        const float shown = std::clamp(g_st.replay_shown, 0.0f, 1.0f);
+        const float pad = U(12.0f), icon_sz = U(28.0f);
+        const char *title = g_st.replay_title.c_str(), *body = g_st.replay_body.c_str();
+        const float wrap = std::min(U(320.0f), screen.x - icon_sz - pad * 5.0f);
+        const ImVec2 t1 = text_size(g_st.fonts.label, 15.0f, title, wrap), t2 = text_size(g_st.fonts.text, 13.0f, body, wrap);
+        const float width = std::min(icon_sz + std::max(t1.x, t2.x) + pad * 3.0f, screen.x - pad * 2.0f);
+        const float height = std::max(icon_sz, t1.y + U(2.0f) + t2.y) + pad * 2.0f;
+        const float top = pad + U(18.0f);
+        const ImVec2 lo((screen.x - width) * 0.5f, top - (1.0f - shown) * (top + height));
+        const ImVec2 hi(lo.x + width, lo.y + height);
+        dl->AddRectFilledMultiColor(lo, hi, faded(rgba(12, 30, 66), 0.95f * shown), faded(rgba(12, 30, 66), 0.95f * shown),
+                                    faded(rgba(6, 16, 40), 0.97f * shown), faded(rgba(6, 16, 40), 0.97f * shown));
+        dl->AddRect(lo, hi, faded(rgba(255, 210, 90, 0.4f), shown));
+        const ImVec2 strip[4] = {lo, ImVec2(lo.x + width * 0.62f, lo.y),
+                                 ImVec2(lo.x + width * 0.62f - U(6.0f), lo.y + U(3.0f)), ImVec2(lo.x, lo.y + U(3.0f))};
+        dl->AddConvexPolyFilled(strip, 4, faded(kYellow, shown));
+        draw_icon(dl, "play", ImVec2(lo.x + pad + icon_sz * 0.5f, lo.y + height * 0.5f), icon_sz, faded(kYellow, shown),
+                  faded(rgba(6, 16, 40), shown));
+        const float text_x = lo.x + pad * 2.0f + icon_sz;
+        const float text_y = lo.y + (height - t1.y - U(2.0f) - t2.y) * 0.5f;
+        dl->PushClipRect(lo, ImVec2(hi.x - pad * 0.5f, hi.y), true);
+        text_at(dl, g_st.fonts.label, 15.0f, ImVec2(text_x, text_y), faded(IM_COL32_WHITE, shown), title, wrap);
+        text_at(dl, g_st.fonts.text, 13.0f, ImVec2(text_x, text_y + t1.y + U(2.0f)), faded(kSkInk, shown), body, wrap);
+        dl->PopClipRect();
+    }
+
     if (!toast.empty()) {
         const float max_w = std::max(U(180.0f), screen.x - U(80.0f));
         const ImVec2 ts = text_size(g_st.fonts.bold, 13.5f, toast.c_str(), max_w);
@@ -4383,6 +4486,114 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
     ImGui::End();
     ImGui::Render();
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+}
+
+// --- Photo mode's panel (the DS engine's photo_panel): on the right, over the frozen picture ----
+
+bool handle_photo_event(const SDL_Event &e) {
+    if (!g_st.initialized) return false;
+    ImGui_ImplSDL3_ProcessEvent(&e);
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool mouse = e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                       e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL;
+    return mouse && io.WantCaptureMouse;
+}
+
+PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, PhotoPanel &d, const std::string &toast) {
+    if (!g_st.initialized) return PhotoAction::None;
+    PhotoAction action = PhotoAction::None;
+    int win_w = 1280, win_h = 720;
+    SDL_GetWindowSize(window, &win_w, &win_h);
+    sync_accessibility();
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    const ImVec2 screen{float(win_w), float(win_h)};
+    g_u = std::clamp(std::min(screen.x / 1240, screen.y / 700), 0.5f, 3.0f) * g_ui_scale;
+    if (d.visible) {
+        const float w = std::min(U(380), screen.x * 0.42f);
+        const ImVec2 pos(screen.x - w - U(14), U(14));
+        const ImVec2 size(w, screen.y - U(28));
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize(size);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(18), U(14)));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+        ImGui::Begin("##ie_photo", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->PushClipRectFullScreen();
+        panel_back(dl, pos, ImVec2(pos.x + size.x, pos.y + size.y));
+        dl->PopClipRect();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const char *title = ui::L("PHOTO MODE");
+        const ImVec2 ts = text_size(g_st.fonts.heavy, 24, title);
+        text_at(dl, g_st.fonts.heavy, 24, at, kInk, title);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ts.y + U(8)));
+        // the actions first, always in sight; the settings under them
+        if (sk(ui::L("Save the photo"), nullptr, Tone::On, SkSize::Md, -1)) action = PhotoAction::Save;
+        ImGui::Dummy(ImVec2(1, U(2)));
+        const float half = (ImGui::GetContentRegionAvail().x - U(8)) / 2;
+        if (sk(ui::L("Reset the look"), nullptr, Tone::Glass, SkSize::Md, half)) action = PhotoAction::Reset;
+        ImGui::SameLine(0, U(8));
+        if (sk(ui::L("Back to the game"), nullptr, Tone::Red, SkSize::Md, half)) action = PhotoAction::Close;
+
+        section_header(ui::L("LOOK"));
+        auto row = [](const char *name, const char *id, int &value, int lo, int hi, int step, const char *suffix) {
+            opt(name, nullptr, U(kSliderW), U(20), [&] { slider(id, value, lo, hi, step, suffix); });
+        };
+        row(ui::L("Contrast"), "##ph_contrast", d.contrast, 50, 200, 5, " %");
+        row(ui::L("Saturation"), "##ph_saturation", d.saturation, 0, 200, 5, " %");
+        row(ui::L("Brightness"), "##ph_brightness", d.brightness, -50, 50, 2, " %");
+        row(ui::L("Vignette"), "##ph_vignette", d.vignette, 0, 100, 5, " %");
+        {
+            const std::vector<std::string> tones = {ui::L("None"), ui::L("Black & white"), ui::L("Sepia"), ui::L("Warm"),
+                                                    ui::L("Cold")};
+            const ImVec2 box = seg_box(tones);
+            opt(ui::L("Tone"), nullptr, box.x, box.y, [&] {
+                const int pressed = seg("##ph_tone", tones, d.tone);
+                if (pressed >= 0) d.tone = pressed;
+            });
+        }
+        section_header(ui::L("PHOTO"));
+        opt(ui::L("Touch screen"), ui::L("The bottom screen under the photo."), U(kToggleW), U(kToggleH),
+            [&] { toggle("##ph_bottom", d.show_bottom); });
+        {
+            const std::vector<std::string> sizes = {"×1", "×2", "×3", "×4"};
+            char desc[96];
+            std::snprintf(desc, sizeof desc, ui::L("%d × %d pixels"), d.out_w, d.out_h);
+            const ImVec2 box = seg_box(sizes);
+            opt(ui::L("Size"), desc, box.x, box.y, [&] {
+                const int pressed = seg("##ph_size", sizes, d.size - 1);
+                if (pressed >= 0) d.size = pressed + 1;
+            });
+        }
+        note_box(d.keys.c_str());
+        ImGui::End();
+    }
+    if (!toast.empty()) {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(screen);
+        ImGui::Begin("##ie_photo_toast", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing);
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float max_w = std::max(U(180.0f), screen.x - U(80.0f));
+        const ImVec2 ts = text_size(g_st.fonts.bold, 13.5f, toast.c_str(), max_w);
+        const float px = U(18.0f), py = U(8.0f);
+        const float bw = std::min(max_w + px * 2.0f, ts.x + px * 2.0f), bh = ts.y + py * 2.0f;
+        const ImVec2 lo((screen.x - bw) * 0.5f, screen.y - bh - U(20.0f)), hi(lo.x + bw, lo.y + bh);
+        fill_slanted(dl, lo, hi, kSkew, rgba(8, 20, 52, 0.88f), rgba(14, 38, 92, 0.92f), -1, U(6));
+        outline_slanted(dl, lo, hi, kSkew, rgba(58, 208, 255, 0.60f), U(1.2f), -1, U(6));
+        text_at(dl, g_st.fonts.bold, 13.5f, ImVec2(lo.x + px, lo.y + py), IM_COL32_WHITE, toast.c_str(), max_w);
+        ImGui::End();
+    }
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    return action;
 }
 
 } // namespace frontend::pause_menu

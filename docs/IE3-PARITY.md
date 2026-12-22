@@ -24,7 +24,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Title « Pause », then the game | title · place (Discord place) | title only | fixed | « Team Ogre Attacks! · Écran titre »: the place in the menu's language, from the same source as Discord (`pause_menu::set_place`) |
 | Resume, GAME / SETTINGS groups | yes | yes | same | |
-| GAME pages | Savestates, Achievements | Quick saves, Achievements | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both) |
+| GAME pages | Savestates, Photo, Achievements | Quick saves, Photo, Achievements | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both); Photo added on 2026-12-22 |
 | SETTINGS pages | Display, Sound, Controls, General, Mods | same order | same | |
 | Restart, Quit, their questions | yes | yes | same | same texts |
 | Rail (narrow window: icons only) | yes | yes | same | |
@@ -75,11 +75,11 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | DEVICE: Button icons, Device to set up, Keys by their place | yes | yes | same | |
 | Console diagram and buttons | DS BUTTONS | 3DS BUTTONS | same | 3DS buttons (ZL, ZR, Circle Pad) |
 | TOUCH SCREEN: stylus cursor, speed, acceleration, Touch, Tap, notes | yes | yes | same | |
-| SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, swap, report | same without report | fixed | |
+| SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, photo mode, goal replay, swap, report | same | fixed | photo mode and goal replay added on 2026-12-22 |
 | « Report a problem » (F8) | yes | no | fixed | `[dump]` lines in the session log (frame, place, loaded modules, guest threads) and a screenshot, as the DS's `debug_dump` |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | also menu, fullscreen, screenshot, swap | fixed | the four extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
-| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | |
+| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F10, G, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 photo mode and G goal replay added on 2026-12-22 |
 | ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR: they come from `ir:rst` (Circle Pad Pro, New 3DS), which the game does not open (its `code.bin` names only `hid:USER` and `hid:SPVR`); the triggers are rewind and fast-forward only |
 
 ## General
@@ -112,35 +112,41 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 | Item | DS | IE3 | Status | Note |
 |---|---|---|---|---|
-| Photo mode (frozen frame, free camera, filters, PNG up to ×4) | yes | no | left | see below: the 3DS path has no per-frame polygon list to draw again |
-| Goal replay (rewind, the match's goal counter) | yes | no | left | the goal counter is known (`0x08B40AE8` / `0x08B40AE9`, `ie3_save.h`); the replay itself needs what is listed below |
+| Pause › Photo page (« Photo & replays »): open photo mode, photo size, the replay's entry and settings | yes | yes | fixed | same place (GAME, after Quick saves), same texts in the 6 languages; `[photo]` keys as on DS (`size`, `replay_offer`, `replay_seconds`, `replay_speed`) |
+| Shortcuts `photo_mode` (F10) and `goal_replay` (G), rebindable in Controls | yes | yes | fixed | |
+| Photo mode: frozen picture, our overlays hidden, panel (look, touch screen, size), PNG in the screenshots folder | yes | yes | fixed | `<stem>-photo-<date>-<time>.png`; looks with the DS's maths (`frontend/photo_look.h`) |
+| Photo size ×1–×4 | 3D drawn again at ×N (up to ×16) | the frame drawn again at ×N | fixed | the 3DS renderer goes up to ×4 (1600 × 960): ×N of the Display page's resolution, at most that. The frame is drawn again from the kept rewind state just before it, with the input of then (below); without rewind, the photo stays at the resolution on screen |
+| Photo mode: free camera | yes | no | left | needs the frame's command lists played again with a moved camera (below) |
+| Goal replay: offer after a goal (5 s, G), menu entry, 6 / 10 / 15 s before, 100 / 50 / 25 %, Space pause, Up / Down speed, Esc / B back, the match then goes on as it was | yes | yes | fixed | goal = the live score `0x08B40AE8` / `0x08B40AE9` adding up to one more in the Play scene (11v11 matches, and the 4v4 battles that count their goals there); replays are silent on IE3 (a state comes back every 4 frames) |
 
-What the DS engine does and why it does not carry over as is:
+How IE3 does it (`frontend/goal_replay.{h,cpp}`, `savestate.cpp`, `sdl.cpp`):
 
-- **Photo mode, free camera.** The DS engine keeps, while armed, each 3D polygon of the frame before
+- Each rewind state is tagged with the **game frame** it was taken at (the window's count of the
+  game's frames, without replayed ones; a rewind step puts the count back to the state's tag), and
+  the input of each game frame is logged (two minutes).
+- A replay (`savestate::replay_request_begin`, at the game's safe point) copies the rewind memory's
+  newest state and walks the backward deltas down to the first state at or after the start, keeping
+  each step's delta forward (changed pages are XOR runs, the same both ways; pages that appear keep
+  their bytes). The rewind memory itself is not touched. The state now is kept whole, then the first
+  copy is loaded. Each time the replay reaches the next kept state's frame (every 4 frames), that state
+  is loaded: on the real clock a replay can drift (threads, DSP), but at most for 4 frames. At the
+  end the state from before is loaded back. Rewind captures pause meanwhile.
+- Slow motion: the kernel's clock at 1/2 or 1/4 of real time (`kernel::set_slow`).
+- The larger photo uses the same path: the replay from the newest state before the frozen frame,
+  at the asked 3D resolution, stopped on that frame (`Held`), read back, then the state from before.
+
+Still left — the free camera. The DS engine keeps, while armed, each 3D polygon of the frame before
   culling (clip-space vertices, texture, palette, projection matrix), and draws them again with a moved
   camera (`gpu3d_photo_render`). The DS 3D engine receives the projection matrix as such
   (`gx.proj`), so eye space can be rebuilt from it. On the 3DS the game's own vertex shaders turn the
   model into clip space (PICA200 shader units, run on the CPU in `video/shader.cpp`): `pica::gpu::triangle`
   only sees clip-space vertices, the projection is one of 96 float uniforms the game chooses, and a frame is
   many render passes (shadow maps, off-screen targets, display transfers) whose textures the game may
-  rewrite at the next frame. What is needed: (1) record, while armed, the frame's command lists
-  (`GSPGPU` `ProcessCommandList` addresses and sizes) with the PICA register file at the start of the
-  frame, and keep the guest memory they read (vertex buffers, textures; copy-on-write pages like the
-  rewind's page store); (2) re-run those lists into spare render targets with a camera hook in
+  rewrite at the next frame. What is needed: (1) the frame drawn again on demand — now possible with the
+  replay path above (the kept state before the frame, the input of then); (2) a camera hook in
   `gpu::triangle` for perspective draws (`w` not 1), re-projecting clip space with the focal scales read
-  from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) leave the
-  game's targets untouched (the DS keeps and restores its render planes). The frozen frame, the looks
-  (tone, contrast, vignette) and the PNG export at the current 3D resolution need none of this and can
-  come first.
-- **Goal replay.** The DS engine reloads rewind states and plays back the logged input, checking the
-  replay against the kept states every 60 frames. IE3's rewind keeps states every 4 frames as backward
-  deltas (`savestate.cpp`), with no game-frame tag and no input log; and a replay on the real clock is not
-  exact (threads, DSP: only `YW2_FIXED_CLOCK=1` replays are, `docs/development/DEVELOPMENT.md`). What is
-  needed: tag each rewind state with the game frame, log the HID input per frame (the session recorder
-  already writes it, `logs/replays/`), rebuild forward copies of the states from 10 s before the goal,
-  then run 4 frames from each state with the logged input and load the next kept state (a drift can only
-  last 4 frames), and load back the state from before the replay at the end.
+  from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) the
+  game's targets left as they were (the state from before is loaded back, as for the larger photo).
 
 ## Notices and window
 
@@ -155,9 +161,9 @@ What the DS engine does and why it does not carry over as is:
 
 ## Count
 
-- Gaps found on the IE3 side: 29 (26 fixed, 3 left; the data tools and the randomizer, then the four
-  accessibility settings, added on 2026-12-22).
-- Left: no Direct3D 12 choice; photo mode and goal replay (what they need: section above).
+- Gaps found on the IE3 side: 31 (29 fixed, 2 left; the data tools and the randomizer, then the four
+  accessibility settings, then photo mode and goal replays, added on 2026-12-22).
+- Left: no Direct3D 12 choice; photo mode's free camera (what it needs: section above).
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

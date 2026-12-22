@@ -67,6 +67,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
+    runtime/src/frontend/goal_replay.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/settings.cpp
     runtime/src/frontend/ui/ui_lang.cpp
@@ -593,6 +594,16 @@ else()
     target_compile_options(test_accessibility PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_accessibility COMMAND test_accessibility)
+
+# photo mode's looks and the photo's picture, header-only
+add_executable(test_photo_look runtime/tests/test_photo_look.cpp)
+target_include_directories(test_photo_look PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_photo_look PRIVATE /W4)
+else()
+    target_compile_options(test_photo_look PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_photo_look COMMAND test_photo_look)
 
 add_executable(test_pica_perf_equiv
     runtime/tests/test_pica_perf_equiv.cpp

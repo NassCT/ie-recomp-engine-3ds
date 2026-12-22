@@ -51,7 +51,7 @@ const char *const CONTROL_IE_KEYS[CONTROL_COUNT] = {
 const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT] = {
     "menu", "fullscreen", "screenshot", "swap_screens", "fast_forward", "fast_forward_toggle",
     "rewind", "save_state", "load_state", "state_slot_prev", "state_slot_next", "touch", "touch_tap",
-    "turbo", "turbo_toggle", "pause", "debug_dump",
+    "turbo", "turbo_toggle", "pause", "debug_dump", "photo_mode", "goal_replay",
 };
 
 void Settings::sync_primary_bindings() {
@@ -103,6 +103,8 @@ void Settings::reset_controls() {
     shortcut_keys[SC_TURBO_TOGGLE] = {SDL_SCANCODE_F3};
     shortcut_keys[SC_PAUSE] = {SDL_SCANCODE_P};
     shortcut_keys[SC_DEBUG_DUMP] = {SDL_SCANCODE_F8};
+    shortcut_keys[SC_PHOTO_MODE] = {SDL_SCANCODE_F10};
+    shortcut_keys[SC_GOAL_REPLAY] = {SDL_SCANCODE_G};
     shortcut_pad[SC_MENU] = {SDL_GAMEPAD_BUTTON_GUIDE};
     shortcut_pad[SC_FULLSCREEN] = {};
     shortcut_pad[SC_SCREENSHOT] = {};
@@ -120,6 +122,8 @@ void Settings::reset_controls() {
     shortcut_pad[SC_TURBO_TOGGLE] = {};
     shortcut_pad[SC_PAUSE] = {};
     shortcut_pad[SC_DEBUG_DUMP] = {};
+    shortcut_pad[SC_PHOTO_MODE] = {};
+    shortcut_pad[SC_GOAL_REPLAY] = {};
 }
 
 void Settings::reset_ie_controls() {
@@ -398,6 +402,10 @@ void Settings::load() {
         else if (k == "high_contrast") high_contrast = b;
         else if (k == "reduce_flashes") reduce_flashes = b;
         else if (k == "hold_toggles") hold_toggles = b;
+        else if (k == "photo_size") photo_size = std::clamp(std::atoi(v.c_str()), 1, 4);
+        else if (k == "replay_offer") replay_offer = b;
+        else if (k == "replay_seconds") replay_seconds = normalize_replay_seconds(std::atoi(v.c_str()));
+        else if (k == "replay_speed") replay_speed = normalize_replay_speed(std::atoi(v.c_str()));
         else if (k == "audio_latency") audio_latency = std::clamp(std::atoi(v.c_str()), 0, 2);
         else
             for (int i = 0; i < CONTROL_COUNT; i++) {
@@ -491,6 +499,10 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     high_contrast = v.high_contrast;
     reduce_flashes = v.reduce_flashes;
     hold_toggles = v.hold_toggles;
+    photo_size = v.photo_size;
+    replay_offer = v.replay_offer;
+    replay_seconds = v.replay_seconds;
+    replay_speed = v.replay_speed;
 
     sync_effective_display(display_aspect, display_refresh_hz);
 
@@ -580,6 +592,10 @@ void Settings::save() const {
         v.high_contrast = high_contrast;
         v.reduce_flashes = reduce_flashes;
         v.hold_toggles = hold_toggles;
+        v.photo_size = std::clamp(photo_size, 1, 4);
+        v.replay_offer = replay_offer;
+        v.replay_seconds = normalize_replay_seconds(replay_seconds);
+        v.replay_speed = normalize_replay_speed(replay_speed);
 
         for (int i = 0; i < CONTROL_COUNT; i++) {
             std::vector<std::string> kb;
@@ -679,6 +695,10 @@ void Settings::save() const {
           << "high_contrast=" << high_contrast << "\n"
           << "reduce_flashes=" << reduce_flashes << "\n"
           << "hold_toggles=" << hold_toggles << "\n"
+          << "photo_size=" << std::clamp(photo_size, 1, 4) << "\n"
+          << "replay_offer=" << replay_offer << "\n"
+          << "replay_seconds=" << normalize_replay_seconds(replay_seconds) << "\n"
+          << "replay_speed=" << normalize_replay_speed(replay_speed) << "\n"
           << "player_name=" << player_name << "\n";
         for (auto &[key, layout] : layouts) f << "layout." << key << "=" << layout << "\n";
         for (int i = 0; i < CONTROL_COUNT; i++) {

@@ -70,6 +70,12 @@ static void test_defaults_and_mapping() {
     CHECK(v.keyboard["pause"].size() == 1 && v.keyboard["pause"][0] == "P");
     CHECK(v.keyboard["debug_dump"].size() == 1 && v.keyboard["debug_dump"][0] == "F8" && v.gamepad["debug_dump"].empty());
     CHECK(v.gamepad["turbo"].empty() && v.gamepad["pause"].empty());
+    // photo mode and the last goal's replay (as on DS), and their [photo] settings
+    CHECK(v.keyboard["photo_mode"].size() == 1 && v.keyboard["photo_mode"][0] == "F10" && v.gamepad["photo_mode"].empty());
+    CHECK(v.keyboard["goal_replay"].size() == 1 && v.keyboard["goal_replay"][0] == "G" && v.gamepad["goal_replay"].empty());
+    CHECK(v.photo_size == 4 && v.replay_offer && v.replay_seconds == 10 && v.replay_speed == 50);
+    CHECK(normalize_replay_seconds(7) == 6 && normalize_replay_seconds(11) == 10 && normalize_replay_seconds(30) == 15);
+    CHECK(normalize_replay_speed(100) == 100 && normalize_replay_speed(40) == 50 && normalize_replay_speed(10) == 25);
     CHECK(v.keyboard["fast_forward_toggle"].size() == 1 && v.keyboard["fast_forward_toggle"][0] == "F2");
     CHECK(v.gamepad["A"].size() == 1 && v.gamepad["A"][0] == "east");
     CHECK(v.gamepad["menu"].size() == 1 && v.gamepad["menu"][0] == "guide");

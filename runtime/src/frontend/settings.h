@@ -44,6 +44,8 @@ enum Shortcut : int {
     SC_TURBO_TOGGLE,    // Auto-A on or off
     SC_PAUSE,           // the game stops without the menu (as on DS)
     SC_DEBUG_DUMP,      // a report of the game's state in the session log, with a screenshot (as on DS)
+    SC_PHOTO_MODE,      // photo mode: the frame on screen, frozen, with looks, saved as a PNG (as on DS)
+    SC_GOAL_REPLAY,     // the last goal of the match again, in slow motion (as on DS)
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
@@ -127,6 +129,12 @@ struct Settings {
     bool high_contrast = false;           // the pause menu on a plain black frame
     bool reduce_flashes = false;          // full-screen white flashes rise a little at a time
     bool hold_toggles = false;            // fast-forward and Auto-A switch on a press
+
+    // [photo] (the DS games' section, same keys): photo mode and goal replays
+    int photo_size = 4;                   // a photo at 1..4 times the 3D resolution
+    bool replay_offer = true;             // a notice after each goal offers its replay
+    int replay_seconds = 10;              // the replay starts 6, 10 or 15 s before the goal
+    int replay_speed = 50;                // 100, 50 or 25 %
 
     // audio
     int volume = 100;            // percent

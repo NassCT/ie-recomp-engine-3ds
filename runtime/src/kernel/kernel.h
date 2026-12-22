@@ -391,6 +391,7 @@ struct Kernel {
     std::atomic<bool> paused{false}; // suspended while the in-game pause menu is open
     std::atomic<int> host_work{0}; // host work outside guest threads that left the lock (the DSP's mixing)
     std::atomic<int> speed_scale{1}; // physical clock speed multiplier [1, 10] (ignored in fixed_clock mode)
+    std::atomic<int> slow_div{1};    // slow motion: the clock at 1/slow_div (goal replays; 1, 2 or 4)
     std::atomic<uint64_t> clock_seq{0};
     std::atomic<uint64_t> base_virtual_ns{0};
     std::atomic<uint64_t> base_raw_ns{0};
@@ -405,6 +406,10 @@ void set_paused(bool paused);
 bool is_paused();
 void set_speed(int scale);
 int speed();
+// slow motion (goal replays): the game's clock runs at 1/divisor of real time (1 to 8); not
+// with the fixed clock
+void set_slow(int divisor);
+int slow();
 
 void init(const GameImage &game);
 // runs the main thread from the entry point on the calling host thread; doesn't return

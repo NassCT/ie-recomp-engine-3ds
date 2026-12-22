@@ -87,7 +87,7 @@ std::string g_stem = "ie3";
 
 // ---- requests ----
 
-enum class Request { None, Save, Load, RewindCapture, RewindStep };
+enum class Request { None, Save, Load, RewindCapture, RewindStep, ReplayBegin, ReplayStep, ReplayEnd };
 std::mutex g_request_lock;
 Request g_request = Request::None;
 int g_request_slot = 1;
@@ -96,6 +96,18 @@ std::atomic<bool> g_loaded{false};
 
 void post(Request r, int slot = 0) {
     std::lock_guard lk(g_request_lock);
+    // a goal replay's request goes first (the frontend asks no save or load meanwhile)
+    const bool replay = r == Request::ReplayBegin || r == Request::ReplayStep || r == Request::ReplayEnd;
+    const bool replay_pending =
+        g_request == Request::ReplayBegin || g_request == Request::ReplayStep || g_request == Request::ReplayEnd;
+    if (replay_pending && !replay) return;
+    if (replay) {
+        if (g_request == Request::ReplayEnd) return; // the end is never replaced
+        g_request = r;
+        if (slot) g_request_slot = slot;
+        kernel::savestate_pending.store(true, std::memory_order_release);
+        return;
+    }
     // a rewind step replaces a pending capture, never a save or load; a capture waits its turn
     if (r == Request::RewindCapture && g_request != Request::None) return;
     if (r == Request::RewindStep && g_request != Request::None && g_request != Request::RewindCapture) return;
@@ -425,10 +437,13 @@ void save_slot(int slot) {
     say("Slot " + std::to_string(slot) + L(" saved"));
 }
 
-// rewind (defined below)
+// rewind and goal replays (defined below)
 void rewind_take();
 bool rewind_back();
 void rewind_clear();
+bool replay_begin(int from_tag);
+bool replay_step();
+bool replay_end();
 
 bool load_slot(int slot) {
     const std::string label = "Slot " + std::to_string(slot);
@@ -542,6 +557,9 @@ void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
     case Request::Load: loaded = load_slot(slot); break;
     case Request::RewindCapture: rewind_take(); break;
     case Request::RewindStep: loaded = rewind_back(); break;
+    case Request::ReplayBegin: loaded = replay_begin(slot - 1); break;
+    case Request::ReplayStep: loaded = replay_step(); break;
+    case Request::ReplayEnd: loaded = replay_end(); break;
     case Request::None: break;
     }
     if (loaded) throw kernel::Retired{};
@@ -565,6 +583,7 @@ struct PageStore {
 };
 
 struct RewindState {
+    int tag = -1; // the game frame it was taken at (savestate::rewind_tag_now)
     PageDelta memory;
     std::vector<uint8_t> rest; // XOR delta of the rest
     size_t bytes() const { return memory.bytes() + rest.size(); }
@@ -576,6 +595,7 @@ struct RewindBuffer {
     size_t capacity = 0;          // most older states kept
     PageStore store;              // the newest state's memory
     std::vector<uint8_t> newest;  // the rest of the newest state, whole
+    int newest_tag = -1;          // the game frame the newest was taken at
     bool newest_applied = false;  // a step already went back to `newest`
     std::deque<RewindState> older; // oldest at the front
     size_t older_bytes = 0;
@@ -588,6 +608,29 @@ struct RewindBuffer {
 };
 std::mutex g_rw_lock; // the buffer is used at the safe point and configured from the frontend
 RewindBuffer g_rw;
+std::atomic<int> g_tag_now{0}; // the game frame now (the frontend's count, rewind_tag_now)
+
+// A goal replay (frontend/goal_replay.cpp): copies of the kept states from a game frame on, the
+// newest first rebuilt from the rewind memory without changing it, then played forward: each
+// state's memory is the one before it with the step's delta. The state from before the replay
+// is kept whole to come back to.
+struct ReplayStep {
+    int tag = -1;
+    std::vector<uint8_t> rest;                         // the rest of the state, whole
+    PageDelta delta;                                   // from the state before (changed pages: XOR)
+    std::map<uint32_t, std::vector<uint8_t>> added;    // the pages new since the state before
+};
+struct Replay {
+    PageStore store;              // the memory of the state loaded last
+    std::vector<ReplayStep> steps; // steps[0]: the first state (no delta)
+    size_t at = 0;                // the step loaded last
+    std::vector<uint8_t> before;  // the state from before the replay, whole
+};
+Replay g_replay;                       // at the safe point only
+std::atomic<bool> g_replay_on{false};  // from the begin's load to the end's
+std::atomic<int> g_replay_tag{-1};     // the tag of the state loaded last
+std::atomic<int> g_replay_next{-1};    // the tag of the next kept state, -1 at the last one
+std::atomic<uint32_t> g_replay_loads{0};
 
 // the committed pages of guest memory now
 std::vector<uint32_t> committed_pages() {
@@ -759,9 +802,8 @@ void store_undo(PageStore &store, const PageDelta &delta) {
     store = std::move(next);
 }
 
-// writes the store into guest memory: pages committed and dropped to match, changed pages copied
-void store_load() {
-    PageStore &store = g_rw.store;
+// writes a store into guest memory: pages committed and dropped to match, changed pages copied
+void store_load_from(const PageStore &store) {
     const std::vector<uint32_t> now = committed_pages();
     size_t j = 0;
     for (uint32_t p : now) { // drop what the state doesn't have
@@ -776,6 +818,9 @@ void store_load() {
         if (std::memcmp(mem::ptr(addr), src, mem::PAGE) != 0) std::memcpy(mem::ptr(addr), src, mem::PAGE);
     }
 }
+
+void store_load() { store_load_from(g_rw.store); }
+void replay_store_load() { store_load_from(g_replay.store); }
 
 void rewind_shrink() {
     while (!g_rw.older.empty() && (g_rw.older.size() > g_rw.capacity || g_rw.older_bytes > REWIND_BUDGET)) {
@@ -820,6 +865,7 @@ void rewind_take() {
     const double t_rest = ms();
     if (!g_rw.newest.empty()) {
         RewindState back;
+        back.tag = g_rw.newest_tag;
         store_capture(g_rw.store, &back.memory);
         const double t_mem = ms();
         back.rest = xor_delta(g_rw.newest, current);
@@ -840,6 +886,7 @@ void rewind_take() {
         store_capture(g_rw.store, nullptr);
     }
     g_rw.newest.swap(current); // the previous newest becomes the spare buffer
+    g_rw.newest_tag = g_tag_now.load(std::memory_order_acquire);
     g_rw.newest_applied = false;
     g_rw.capture_count++;
     g_rw.capture_ns += uint64_t(
@@ -855,6 +902,7 @@ bool rewind_back() {
         RewindState &back = g_rw.older.back();
         store_undo(g_rw.store, back.memory);
         g_rw.newest = undo_delta(back.rest, g_rw.newest);
+        g_rw.newest_tag = back.tag;
         g_rw.older_bytes -= back.bytes();
         g_rw.older.pop_back();
     }
@@ -863,6 +911,147 @@ bool rewind_back() {
     track_from_here(); // guest memory is the store again
     g_rw.newest_applied = true;
     frontend::achievements::manager().notify_rl_casual("save_state");
+    return true;
+}
+
+// the store turned into the next state's memory with a replay step (the opposite of store_undo)
+void store_redo(PageStore &store, const ReplayStep &step) {
+    auto find = [&](uint32_t page) -> uint8_t * {
+        auto it = std::lower_bound(store.pages.begin(), store.pages.end(), page);
+        return it != store.pages.end() && *it == page ? store.data.data() + size_t(it - store.pages.begin()) * mem::PAGE
+                                                       : nullptr;
+    };
+    std::vector<uint32_t> go_away;
+    bool comes = false;
+    size_t at = 0;
+    for (uint32_t entry : step.delta.pages) {
+        const uint32_t page = entry & PageDelta::NUMBER;
+        if (entry & PageDelta::ADDED) {
+            comes = true; // new in the next state: its bytes are in step.added
+        } else if (entry & PageDelta::REMOVED) {
+            go_away.push_back(page); // gone in the next state
+            at += mem::PAGE;
+        } else {
+            const uint32_t length = get32(step.delta.data.data() + at);
+            at += 4;
+            if (uint8_t *bytes = find(page)) apply_page_runs(bytes, step.delta.data.data() + at, length); // XOR: both ways
+            at += length;
+        }
+    }
+    if (!comes && go_away.empty()) return;
+    std::map<uint32_t, const uint8_t *> all;
+    for (size_t i = 0; i < store.pages.size(); i++) all[store.pages[i]] = store.data.data() + i * mem::PAGE;
+    for (uint32_t p : go_away) all.erase(p);
+    for (auto &[p, bytes] : step.added) all[p] = bytes.data();
+    PageStore next;
+    next.pages.reserve(all.size());
+    next.data.resize(all.size() * mem::PAGE);
+    size_t i = 0;
+    for (auto &[p, bytes] : all) {
+        next.pages.push_back(p);
+        std::memcpy(next.data.data() + i * mem::PAGE, bytes, mem::PAGE);
+        i++;
+    }
+    store = std::move(next);
+}
+
+void replay_publish() {
+    g_replay_tag.store(g_replay.steps[g_replay.at].tag, std::memory_order_release);
+    g_replay_next.store(g_replay.at + 1 < g_replay.steps.size() ? g_replay.steps[g_replay.at + 1].tag : -1,
+                        std::memory_order_release);
+    g_replay_loads.fetch_add(1, std::memory_order_acq_rel);
+}
+
+// kernel lock held, at the safe point: the copies from `from_tag` on, the state now kept, the
+// first copy loaded. False (nothing changed) when no kept state is at or after `from_tag`.
+bool replay_begin(int from_tag) {
+    std::unique_lock lk(g_rw_lock);
+    g_replay = Replay{};
+    const size_t n = g_rw.older.size();
+    if (g_rw.newest.empty() || g_rw.newest_tag < from_tag) {
+        LOG("[replay] not started: no rewind state from game frame %d", from_tag);
+        g_replay_tag.store(-2, std::memory_order_release); // tells the frontend it could not start
+        g_replay_loads.fetch_add(1, std::memory_order_acq_rel);
+        return false;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    // from the newest back: each step's forward delta, until the first state at or after from_tag
+    PageStore store = g_rw.store;
+    std::vector<uint8_t> rest = g_rw.newest;
+    int tag = g_rw.newest_tag;
+    std::vector<ReplayStep> backwards;
+    for (size_t k = n; k-- > 0;) {
+        const RewindState &d = g_rw.older[k];
+        if (d.tag < from_tag) break;
+        ReplayStep step;
+        step.tag = tag;
+        step.rest = rest;
+        step.delta = d.memory;
+        for (uint32_t entry : d.memory.pages) {
+            if (!(entry & PageDelta::ADDED)) continue;
+            const uint32_t page = entry & PageDelta::NUMBER;
+            auto it = std::lower_bound(store.pages.begin(), store.pages.end(), page);
+            if (it != store.pages.end() && *it == page) {
+                const uint8_t *bytes = store.data.data() + size_t(it - store.pages.begin()) * mem::PAGE;
+                step.added[page] = std::vector<uint8_t>(bytes, bytes + mem::PAGE);
+            }
+        }
+        backwards.push_back(std::move(step));
+        store_undo(store, d.memory);
+        rest = undo_delta(d.rest, rest);
+        tag = d.tag;
+    }
+    lk.unlock();
+    ReplayStep first;
+    first.tag = tag;
+    first.rest = std::move(rest);
+    g_replay.steps.push_back(std::move(first));
+    for (size_t i = backwards.size(); i-- > 0;) g_replay.steps.push_back(std::move(backwards[i]));
+    g_replay.store = std::move(store);
+    // the state now, whole, to come back to (the GPU's images in guest memory, as a quick save)
+    pica::before_save();
+    std::string error;
+    g_replay.before = capture(size_t(96) << 20, error);
+    if (g_replay.before.empty()) {
+        LOG("[replay] not started: the state now could not be kept (%s)", error.c_str());
+        g_replay = Replay{};
+        g_replay_tag.store(-2, std::memory_order_release);
+        g_replay_loads.fetch_add(1, std::memory_order_acq_rel);
+        return false;
+    }
+    g_replay_on.store(true, std::memory_order_release);
+    g_replay.at = 0;
+    apply(g_replay.steps[0].rest, nullptr, error, replay_store_load);
+    replay_publish();
+    LOG("[replay] from game frame %d (%zu kept states, %.1f ms to prepare)", g_replay.steps[0].tag, g_replay.steps.size(),
+        double(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count()) /
+            1000.0);
+    return true;
+}
+
+// kernel lock held, at the safe point: the next kept state (a drift lasts until it at most)
+bool replay_step() {
+    if (!g_replay_on.load(std::memory_order_acquire) || g_replay.at + 1 >= g_replay.steps.size()) return false;
+    g_replay.at++;
+    store_redo(g_replay.store, g_replay.steps[g_replay.at]);
+    std::string error;
+    apply(g_replay.steps[g_replay.at].rest, nullptr, error, replay_store_load);
+    replay_publish();
+    return true;
+}
+
+// kernel lock held, at the safe point: the state from before the replay, back
+bool replay_end() {
+    if (!g_replay_on.load(std::memory_order_acquire)) return false;
+    std::string error;
+    std::vector<uint8_t> before = std::move(g_replay.before);
+    g_replay = Replay{};
+    apply(before, nullptr, error, nullptr, "the state from before the replay");
+    g_replay_on.store(false, std::memory_order_release);
+    g_replay_tag.store(-1, std::memory_order_release);
+    g_replay_next.store(-1, std::memory_order_release);
+    g_replay_loads.fetch_add(1, std::memory_order_acq_rel);
+    LOG("[replay] back to the match");
     return true;
 }
 
@@ -962,11 +1151,39 @@ bool rewind_enabled() {
     return g_rw.enabled;
 }
 
+void rewind_tag_now(int tag) { g_tag_now.store(tag, std::memory_order_release); }
+
+int rewind_newest_tag() {
+    std::lock_guard lk(g_rw_lock);
+    return g_rw.newest.empty() ? -1 : g_rw.newest_tag;
+}
+
+std::vector<int> rewind_tags() {
+    std::lock_guard lk(g_rw_lock);
+    std::vector<int> tags;
+    if (g_rw.newest.empty()) return tags;
+    for (const RewindState &s : g_rw.older) tags.push_back(s.tag);
+    tags.push_back(g_rw.newest_tag);
+    return tags;
+}
+
+void replay_request_begin(int from_tag) {
+    g_replay_tag.store(-1, std::memory_order_release);
+    post(Request::ReplayBegin, std::max(0, from_tag) + 1); // the slot field: 0 means none
+}
+void replay_request_step() { post(Request::ReplayStep); }
+void replay_request_end() { post(Request::ReplayEnd); }
+bool replay_running() { return g_replay_on.load(std::memory_order_acquire); }
+int replay_loaded_tag() { return g_replay_tag.load(std::memory_order_acquire); }
+int replay_next_tag() { return g_replay_next.load(std::memory_order_acquire); }
+uint32_t replay_loads() { return g_replay_loads.load(std::memory_order_acquire); }
+
 bool rewind_frame(bool held) {
     bool has_more;
     {
         std::lock_guard lk(g_rw_lock);
         if (!g_rw.enabled) return true;
+        if (g_replay_on.load(std::memory_order_acquire)) return true; // a replay keeps the rewind as it was
         g_rw.frame++;
         if (!held) {
             if (g_rw.held) {

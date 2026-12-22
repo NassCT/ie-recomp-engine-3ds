@@ -13,6 +13,8 @@
 #include "discord.h"
 #include "dump.h"
 #include "frontend.h"
+#include "goal_replay.h"
+#include "photo_look.h"
 #include "savestate.h"
 #include "games.h"
 #include "handoff.h"
@@ -1465,7 +1467,10 @@ void handle_pending_fatal() {
 
 } // namespace
 
-void game_frame() { session::frame(uint64_t(++game_frames)); }
+void game_frame() {
+    session::frame(uint64_t(++game_frames));
+    goal_replay::on_game_frame(rewind_held() && savestate::rewind_enabled());
+}
 int game_frame_count() { return game_frames.load(); }
 
 bool is_headless() { return headless.load(std::memory_order_acquire); }
@@ -1480,6 +1485,7 @@ Input input() {
     input_script.apply(top_frames, in);
     control.apply(in);
     title_capture.press(top_frames, in);
+    if (goal_replay::replay_input(in)) return in; // a goal replay: the input of then
     // the HID module reads the input once per update (60 a second): that count keys the recording
     const uint64_t sample = input_samples++;
     if (session::playing()) {
@@ -1494,6 +1500,7 @@ Input input() {
         if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
         session::replay_record(sample, p);
     }
+    goal_replay::log_input(in);
     return in;
 }
 
@@ -1624,6 +1631,7 @@ void save_screen_picture(const std::string &path) {
 }
 
 bool rewind_held() {
+    if (goal_replay::active()) return false; // a goal replay keeps the rewind as it was
     if (rewind_key_held.load(std::memory_order_acquire)) return true;
     std::lock_guard lk(control.lock);
     return control.rewinding;
@@ -1643,6 +1651,20 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
     frame_dump.frame(screen, rgba, width, height);
     frame_hashes.frame(screen, rgba, width, height);
+    // NTR_REPLAY_HASHES=<file> (tests): "<game frame> <g|r><screen> <hash>" for each frame drawn by
+    // the CPU, r for a goal replay's frames: a replay's frames against the first time's
+    {
+        static std::FILE *replay_hashes = [] {
+            const char *path = std::getenv("NTR_REPLAY_HASHES");
+            return path && *path ? std::fopen(path, "w") : nullptr;
+        }();
+        if (replay_hashes) {
+            const bool replaying = goal_replay::phase() == goal_replay::Phase::Running;
+            std::fprintf(replay_hashes, "%d %c%d %016llx\n", replaying ? goal_replay::replay_frame() : goal_replay::frame_now(),
+                         replaying ? 'r' : 'g', screen, (unsigned long long)screen_hash(rgba, size_t(width) * size_t(height) * 4));
+            std::fflush(replay_hashes);
+        }
+    }
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     const bool black = is_rgba_solid_black(rgba, width, height);
     std::lock_guard lk(frame_lock);
@@ -2613,6 +2635,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     std::vector<std::string> cached_mods;
     ie3_save::Ie3MemoryState last_ie3_mem{};
     bool play_was_4v4 = false; // the Play scene began as a 4v4 battle
+    uint64_t replay_offer_until = 0; // a goal: the notice offering its replay, until then (ms)
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
         const bool cro_changed = (gen != last_cro_gen);
@@ -2642,6 +2665,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (last_ie3_mem.valid) {
                 achievements::manager().on_ie3_memory_state(last_ie3_mem);
             }
+            // a goal of a match, 11v11 or 4v4 (its live score, ie3_save.h): the replay is offered (as on DS)
+            const bool in_match = last_ie3_mem.valid && last_ie3_mem.scene_id == ie3_save::kScenePlay;
+            if (goal_replay::watch_goals(in_match ? last_ie3_mem.home_score : -1, in_match ? last_ie3_mem.away_score : -1) &&
+                s.replay_offer && s.rewind)
+                replay_offer_until = SDL_GetTicks() + 5000;
         }
         if (!force && !cro_changed && !poll_due) {
             if (has_ie3_main && last_ie3_mem.valid && last_ie3_mem.scene_id != 0) return;
@@ -2902,6 +2930,289 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int burst_left = 0; // Shift+F12: frames still to save, one after another
     std::filesystem::path burst_dir;
 
+    bool replay_paused = false;  // a goal replay: Space stops it on a frame
+    int replay_speed = 100;      // its speed: 100, 50 or 25 %
+
+    // ---- Photo mode (as on DS, roadmap 7.6): the game stopped on the picture on screen, with
+    // our overlays hidden; contrast, saturation, brightness, vignette and tones; the touch screen
+    // under the photo or not; a PNG in the screenshots folder.
+    struct PhotoMode {
+        bool active = false;
+        photo::Picture base[2];               // the frozen screens, as read back
+        SDL_Texture *tex[2] = {nullptr, nullptr}; // with the look
+        pause_menu::PhotoPanel panel;
+        bool dirty = true;
+        int frame = 0;                        // the game frame it was opened at
+        std::string toast;
+        uint64_t toast_until = 0;
+        // a photo larger than the picture on screen: the frame drawn again at that 3D resolution
+        int render_step = 0;                  // 1 drawing, 2 read it back, 3 the state from before coming back
+        int render_scale = 0, restore_scale = 0;
+        uint64_t render_since = 0;
+        photo::Picture hires[2];
+        std::string render_path;              // where the larger photo goes ("" the screenshots folder)
+    } photo_st;
+    // a screen as shown now, read back from its texture (drawn by the GPU or not)
+    auto read_screen = [&](int i) -> photo::Picture {
+        photo::Picture p;
+        SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
+        if (!t || !screen_has_frame[i]) return p;
+        const int tw = int(t->w), th = int(t->h);
+        SDL_Texture *rt = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th);
+        if (!rt) return p;
+        SDL_Texture *was = SDL_GetRenderTarget(renderer);
+        float alpha = 1.0f;
+        SDL_GetTextureAlphaModFloat(t, &alpha);
+        SDL_SetRenderTarget(renderer, rt);
+        SDL_SetTextureAlphaModFloat(t, 1.0f);
+        SDL_RenderTexture(renderer, t, nullptr, nullptr);
+        if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+            if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
+                p.w = rgba->w, p.h = rgba->h;
+                p.rgba.resize(size_t(p.w) * size_t(p.h) * 4);
+                for (int y = 0; y < p.h; y++)
+                    std::memcpy(&p.rgba[size_t(y) * size_t(p.w) * 4],
+                                static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * size_t(rgba->pitch), size_t(p.w) * 4);
+                SDL_DestroySurface(rgba);
+            }
+            SDL_DestroySurface(got);
+        }
+        SDL_SetRenderTarget(renderer, was);
+        SDL_SetTextureAlphaModFloat(t, alpha);
+        SDL_DestroyTexture(rt);
+        return p;
+    };
+    auto photo_look = [&] {
+        photo::Look l;
+        l.contrast = float(photo_st.panel.contrast) / 100.0f;
+        l.saturation = float(photo_st.panel.saturation) / 100.0f;
+        l.brightness = float(photo_st.panel.brightness) / 100.0f;
+        l.vignette = float(photo_st.panel.vignette) / 100.0f;
+        l.tone = photo_st.panel.tone;
+        return l;
+    };
+    auto photo_toast = [&](std::string text) {
+        photo_st.toast = std::move(text);
+        photo_st.toast_until = SDL_GetTicks() + 2800;
+    };
+    // the 3D resolution's multiple the frozen picture was drawn at
+    auto photo_native_scale = [&] { return std::max(1, photo_st.base[0].h / SCREEN_HEIGHT); };
+    // the photo's 3D resolution: the size times the one on screen, at most the renderer's x4
+    auto photo_out_scale = [&] { return std::min(4, photo_native_scale() * std::clamp(photo_st.panel.size, 1, 4)); };
+    auto photo_keys_text = [&] {
+        return std::string(ui::L("Enter or F12: save · Backspace: reset the look · T: tone · B: touch screen · H: hide the panel · Esc: back")) +
+               "\n" + ui::L("Gamepad: A save, Y reset, X panel, Back touch screen, B back");
+    };
+    auto close_photo = [&] {
+        if (!photo_st.active || photo_st.render_step) return; // a larger photo is being drawn: a moment
+        photo_st.active = false;
+        for (SDL_Texture *&tex : photo_st.tex)
+            if (tex) SDL_DestroyTexture(tex), tex = nullptr;
+        photo_st.base[0] = photo_st.base[1] = {};
+        session::event("photo mode closed");
+        set_game_paused(false);
+    };
+    auto open_photo = [&] {
+        if (photo_st.active) return;
+        const goal_replay::Phase ph = goal_replay::phase();
+        if (ph == goal_replay::Phase::Starting || ph == goal_replay::Phase::Ending) return;
+        if (!paused) set_game_paused(true, false);
+        else pause_menu::set_open(false);
+        freeze_view = back_to_freeze = false;
+        photo_st.base[0] = read_screen(0);
+        photo_st.base[1] = read_screen(1);
+        if (photo_st.base[0].empty()) {
+            LOG("[photo] nothing on the top screen at game frame %d", goal_replay::frame_now());
+            set_game_paused(false);
+            show_message(ui::L("Photo mode: nothing on screen right now"));
+            return;
+        }
+        photo_st.active = true;
+        photo_st.dirty = true;
+        photo_st.frame = goal_replay::frame_now();
+        pause_menu::PhotoPanel fresh;
+        fresh.size = std::clamp(s.photo_size, 1, 4);
+        fresh.show_bottom = photo_st.panel.show_bottom;
+        photo_st.panel = fresh;
+        photo_st.toast.clear();
+        session::event("photo mode");
+        LOG("[photo] open at game frame %d (%dx%d)", photo_st.frame, photo_st.base[0].w, photo_st.base[0].h);
+    };
+    // the photo's picture (the look applied), at the 3D resolution it was drawn at
+    auto photo_picture = [&]() -> photo::Picture {
+        const photo::Look look = photo_look();
+        const bool hi = !photo_st.hires[0].empty();
+        photo::Picture top = hi ? photo_st.hires[0] : photo_st.base[0];
+        photo::Picture bottom = hi && !photo_st.hires[1].empty() ? photo_st.hires[1] : photo_st.base[1];
+        photo::Picture pic = photo_st.panel.show_bottom && !bottom.empty() ? photo::compose(top, &bottom) : top;
+        photo::apply_look(pic.rgba.data(), pic.w, pic.h, look); // over the whole photo (the vignette too)
+        return pic;
+    };
+    auto save_photo = [&](const std::string &forced_path) -> bool {
+        photo::Picture pic = photo_picture();
+        if (pic.empty()) return false;
+        std::string path = forced_path;
+        if (path.empty()) {
+            const std::filesystem::path dir = platform::shots_dir();
+            if (!is_safe_screenshot_dir(dir)) return false;
+            std::time_t now = std::time(nullptr);
+            std::tm local{};
+#ifdef _WIN32
+            localtime_s(&local, &now);
+#else
+            localtime_r(&now, &local);
+#endif
+            char stamp[32];
+            std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+            const char *stem = ie_stem(program_id);
+            const std::string base = resolve_unique_screenshot_base(dir, std::string(stem ? stem : "ie3") + "-photo", stamp);
+            path = (dir / (base + ".png")).string();
+        }
+        SDL_Surface *surf = SDL_CreateSurfaceFrom(pic.w, pic.h, SDL_PIXELFORMAT_RGBA32, pic.rgba.data(), pic.w * 4);
+        const bool ok = surf && SDL_SavePNG(surf, path.c_str());
+        if (surf) SDL_DestroySurface(surf);
+        if (ok) LOG("[photo] %dx%d saved to %s", pic.w, pic.h, path.c_str());
+        else LOG("[photo] %dx%d not written to %s", pic.w, pic.h, path.c_str());
+        return ok;
+    };
+    // Saves the photo: at once at the 3D resolution on screen, or, larger, once the frame has been
+    // drawn again at that resolution (goal_replay::start_photo: from the kept state before it).
+    auto photo_save_request = [&](const std::string &path) {
+        if (photo_st.render_step) return;
+        photo_st.render_path = path;
+        const int native = photo_native_scale(), want = photo_out_scale();
+        if (want > native && s.rewind && goal_replay::start_photo(photo_st.frame)) {
+            photo_st.render_step = 1;
+            photo_st.render_scale = want;
+            photo_st.restore_scale = pica::resolution_scale();
+            photo_st.render_since = SDL_GetTicks();
+            replay_speed = 100;
+            pica::set_resolution_scale(want);
+            kernel::set_paused(false); // the frame is drawn again, then the game stops on it
+            photo_toast(ui::L("Drawing the photo…"));
+            return;
+        }
+        if (want > native) LOG("[photo] kept at x%d: no rewind state just before game frame %d", native, photo_st.frame);
+        photo_toast(save_photo(path) ? ui::L("Photo saved in the screenshots folder") : ui::L("Could not save the photo"));
+    };
+    // the panel's keys (as on DS)
+    auto photo_event = [&](const SDL_Event &e) {
+        auto save_now = [&] { photo_save_request(""); };
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+            const int sc = int(e.key.scancode);
+            if (sc == SDL_SCANCODE_ESCAPE || matches_shortcut_key(s, SC_PHOTO_MODE, sc) || matches_shortcut_key(s, SC_MENU, sc))
+                close_photo();
+            else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || matches_shortcut_key(s, SC_SCREENSHOT, sc))
+                save_now();
+            else if (sc == SDL_SCANCODE_BACKSPACE) {
+                const pause_menu::PhotoPanel keep = photo_st.panel;
+                photo_st.panel = pause_menu::PhotoPanel{};
+                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
+                photo_st.panel.size = keep.size;
+                photo_st.dirty = true;
+            } else if (sc == SDL_SCANCODE_H) {
+                photo_st.panel.visible = !photo_st.panel.visible;
+            } else if (sc == SDL_SCANCODE_B) {
+                photo_st.panel.show_bottom = !photo_st.panel.show_bottom;
+            } else if (sc == SDL_SCANCODE_T) {
+                photo_st.panel.tone = (photo_st.panel.tone + 1) % 5;
+                photo_st.dirty = true;
+            } else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
+                s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+                SDL_SetWindowFullscreen(window, s.fullscreen);
+                s.save();
+            }
+        } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            switch (e.gbutton.button) {
+            // the buttons by their place, Nintendo layout (as the 3DS buttons): A east, B south
+            case SDL_GAMEPAD_BUTTON_EAST: save_now(); break;
+            case SDL_GAMEPAD_BUTTON_SOUTH: close_photo(); break;
+            case SDL_GAMEPAD_BUTTON_NORTH: photo_st.panel.visible = !photo_st.panel.visible; break;
+            case SDL_GAMEPAD_BUTTON_WEST: {
+                const pause_menu::PhotoPanel keep = photo_st.panel;
+                photo_st.panel = pause_menu::PhotoPanel{};
+                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
+                photo_st.panel.size = keep.size;
+                photo_st.dirty = true;
+                break;
+            }
+            case SDL_GAMEPAD_BUTTON_BACK: photo_st.panel.show_bottom = !photo_st.panel.show_bottom; break;
+            case SDL_GAMEPAD_BUTTON_GUIDE: close_photo(); break;
+            default: break;
+            }
+        }
+    };
+
+    // ---- Goal replays (as on DS): goal_replay.h. The window's part: the shortcut and the menu's
+    // entry, the replay's keys (pause, speed, back), slow motion, the notice.
+    auto start_replay = [&] {
+        if (!s.rewind) {
+            show_message(ui::L("Needs rewind (General page)"));
+            return;
+        }
+        const char *why = "";
+        if (!goal_replay::start(std::clamp(s.replay_seconds, 6, 15), why)) {
+            if (why && *why) show_message(ui::L(why));
+            return;
+        }
+        replay_offer_until = 0;
+        replay_paused = false;
+        replay_speed = s.replay_speed;
+        session::event("goal replay");
+        session::replay_finish("a goal replay");
+    };
+    auto replay_event = [&](const SDL_Event &e) {
+        constexpr int kSpeeds[] = {100, 50, 25};
+        int at = 0;
+        while (at < 2 && kSpeeds[at] > replay_speed) at++;
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+            const int sc = int(e.key.scancode);
+            if (sc == SDL_SCANCODE_ESCAPE || matches_shortcut_key(s, SC_MENU, sc) || matches_shortcut_key(s, SC_GOAL_REPLAY, sc))
+                goal_replay::stop();
+            else if (sc == SDL_SCANCODE_SPACE) replay_paused = !replay_paused;
+            else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_MINUS || sc == SDL_SCANCODE_KP_MINUS)
+                replay_speed = kSpeeds[std::min(2, at + 1)];
+            else if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS)
+                replay_speed = kSpeeds[std::max(0, at - 1)];
+            else if (matches_shortcut_key(s, SC_PHOTO_MODE, sc)) open_photo();
+            else if (matches_shortcut_key(s, SC_SCREENSHOT, sc)) capture_requested = true;
+            else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
+                s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+                SDL_SetWindowFullscreen(window, s.fullscreen);
+                s.save();
+            }
+        } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            const int b = int(e.gbutton.button);
+            if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_BACK || matches_shortcut_pad(s, SC_MENU, b) ||
+                matches_shortcut_pad(s, SC_GOAL_REPLAY, b))
+                goal_replay::stop(); // B (south, by its place)
+            else if (b == SDL_GAMEPAD_BUTTON_EAST) replay_paused = !replay_paused; // A
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) replay_speed = kSpeeds[std::min(2, at + 1)];
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) replay_speed = kSpeeds[std::max(0, at - 1)];
+            else if (matches_shortcut_pad(s, SC_PHOTO_MODE, b)) open_photo();
+        }
+    };
+    auto replay_notice_text = [&] {
+        std::string text = std::string(ui::L("Speed")) + " " + std::to_string(replay_speed) + " %";
+        if (replay_paused) text += std::string(" · ") + ui::L("Paused");
+        return text + "\n" + ui::L("Space: pause · Up / Down or + / -: speed · Esc: back to the match");
+    };
+    auto shortcut_name = [&](int sc_index, const char *fallback) -> std::string {
+        for (int sc : s.shortcut_keys[sc_index])
+            if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT)
+                return SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false));
+        return fallback;
+    };
+    // tests: NTR_REPLAY_GOAL=<game frame>: a goal then (outside a match too);
+    // NTR_REPLAY_AT=<game frame>: the last goal's replay starts then (rewind on);
+    // NTR_PHOTO_FRAME=<game frame> with NTR_PHOTO_OUT=<path.png>: a photo then, then on;
+    // NTR_PHOTO_LOOK=contrast,saturation,brightness,vignette,tone,bottom (percent): its look
+    const int test_goal_at = std::getenv("NTR_REPLAY_GOAL") ? std::atoi(std::getenv("NTR_REPLAY_GOAL")) : -1;
+    const int test_replay_at = std::getenv("NTR_REPLAY_AT") ? std::atoi(std::getenv("NTR_REPLAY_AT")) : -1;
+    const int test_photo_at = std::getenv("NTR_PHOTO_FRAME") ? std::atoi(std::getenv("NTR_PHOTO_FRAME")) : -1;
+    const char *test_photo_out = std::getenv("NTR_PHOTO_OUT");
+    bool test_goal_done = false, test_replay_done = false, test_photo_done = false, test_photo_closing = false;
+
     uint64_t last_scene = 0;
     Context candidate = CTX_OTHER;
     int candidate_frames = 0;
@@ -3002,6 +3313,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (matches_shortcut_pad(s, SC_LOAD_STATE, code)) savestate::request_load(state_slot);
         if (matches_shortcut_pad(s, SC_STATE_SLOT_PREV, code)) step_state_slot(-1);
         if (matches_shortcut_pad(s, SC_STATE_SLOT_NEXT, code)) step_state_slot(1);
+        if (!clockwork_debug_keys && matches_shortcut_pad(s, SC_PHOTO_MODE, code)) open_photo();
+        if (!clockwork_debug_keys && matches_shortcut_pad(s, SC_GOAL_REPLAY, code) && SDL_GetTicks() < replay_offer_until)
+            start_replay();
     };
 
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
@@ -3214,6 +3528,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
 
+            // photo mode: its panel and keys take every input
+            if (photo_st.active) {
+                if (!is_second_window_event(e) && !pause_menu::handle_photo_event(e)) photo_event(e);
+                continue;
+            }
+            // a goal replay: its own keys; the game gets the input of then
+            if (goal_replay::active() && !paused) {
+                const bool input = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP ||
+                                   e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+                                   e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                                   e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL;
+                if (input) {
+                    replay_event(e);
+                    continue;
+                }
+            }
+
             // Rising-edge detection for analog triggers and sticks bound to shortcuts
             int axis_shortcut = PAD_NONE;
             if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) axis_shortcut = poll_axis_shortcut(e.gaxis);
@@ -3296,6 +3627,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
                     matches_shortcut_key(s, SC_DEBUG_DUMP, int(e.key.scancode)))
                     report_problem();
+                if (!clockwork_debug_keys && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                    if (matches_shortcut_key(s, SC_PHOTO_MODE, int(e.key.scancode))) open_photo();
+                    // the goal replay's shortcut, while the notice offers it (or the menu's Photo page)
+                    if (matches_shortcut_key(s, SC_GOAL_REPLAY, int(e.key.scancode)) && SDL_GetTicks() < replay_offer_until)
+                        start_replay();
+                }
                 if (matches_shortcut_key(s, SC_SCREENSHOT, int(e.key.scancode))) {
                     if (clockwork_debug_keys && (e.key.mod & SDL_KMOD_SHIFT)) { // a burst: animations
                         burst_dir = platform::data_dir() / "captures" / ("burst" + std::to_string(SDL_GetTicks()));
@@ -3350,6 +3687,124 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
         // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
         sync_discord_place(false);
+
+        // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
+        {
+            const int gf = goal_replay::frame_now();
+            if (test_goal_at >= 0 && !test_goal_done && gf >= test_goal_at) {
+                test_goal_done = true;
+                goal_replay::mark_goal();
+                if (s.replay_offer && s.rewind) replay_offer_until = SDL_GetTicks() + 5000;
+            }
+            if (test_replay_at >= 0 && !test_replay_done && gf >= test_replay_at && !goal_replay::active()) {
+                test_replay_done = true;
+                start_replay();
+            }
+            if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && test_photo_out && screen_has_frame[0]) {
+                test_photo_done = true;
+                open_photo();
+                if (photo_st.active) {
+                    if (const char *look = std::getenv("NTR_PHOTO_LOOK")) {
+                        int bottom = 0;
+                        std::sscanf(look, "%d,%d,%d,%d,%d,%d", &photo_st.panel.contrast, &photo_st.panel.saturation,
+                                    &photo_st.panel.brightness, &photo_st.panel.vignette, &photo_st.panel.tone, &bottom);
+                        photo_st.panel.show_bottom = bottom != 0;
+                    }
+                    if (const char *size = std::getenv("NTR_PHOTO_SIZE")) photo_st.panel.size = std::clamp(std::atoi(size), 1, 4);
+                    photo_save_request(test_photo_out);
+                    test_photo_closing = !std::getenv("NTR_PHOTO_STAY");
+                }
+            }
+            // NTR_REPLAY_AFTER_GOAL=<frames> (tests): the replay starts that many game frames after a goal;
+            // NTR_QUIT_AFTER_REPLAY=<frames>: quits that many game frames after a replay is over
+            static const int replay_after_goal =
+                std::getenv("NTR_REPLAY_AFTER_GOAL") ? std::atoi(std::getenv("NTR_REPLAY_AFTER_GOAL")) : -1;
+            static const int quit_after_replay =
+                std::getenv("NTR_QUIT_AFTER_REPLAY") ? std::atoi(std::getenv("NTR_QUIT_AFTER_REPLAY")) : -1;
+            static int replayed_goal = -1, replay_over_at = -1;
+            if (replay_after_goal >= 0 && goal_replay::goal_frame() >= 0 && goal_replay::goal_frame() != replayed_goal &&
+                !goal_replay::active() && gf >= goal_replay::goal_frame() + replay_after_goal) {
+                replayed_goal = goal_replay::goal_frame();
+                start_replay();
+            }
+            if (quit_after_replay >= 0 && replayed_goal >= 0 && !goal_replay::active()) {
+                if (replay_over_at < 0 && gf > replayed_goal) replay_over_at = gf;
+                if (replay_over_at >= 0 && gf >= replay_over_at + quit_after_replay) clean_shutdown(0, "test frame reached");
+            }
+            // NTR_QUIT_AT=<game frame> (tests): quits there (the replayed frames not counted)
+            static const int quit_at = std::getenv("NTR_QUIT_AT") ? std::atoi(std::getenv("NTR_QUIT_AT")) : -1;
+            if (quit_at >= 0 && gf >= quit_at && !goal_replay::active() && !photo_st.active)
+                clean_shutdown(0, "test frame reached");
+            if (test_photo_closing && photo_st.active && !photo_st.render_step) { // once the photo is written
+                test_photo_closing = false;
+                close_photo();
+            }
+            const goal_replay::Phase ph = goal_replay::phase();
+            const bool on = ph != goal_replay::Phase::Off;
+            kernel::set_slow(on && replay_speed < 100 ? (replay_speed >= 50 ? 2 : 4) : 1);
+            if (!paused) kernel::set_paused(on && replay_paused && ph == goal_replay::Phase::Running);
+            // a larger photo: the frame drawn again (1), read back once shown (2), then the state from
+            // before (3); 8 seconds at most (a slow PC at x4), or the photo stays at the size on screen
+            if (photo_st.render_step == 1 && ph == goal_replay::Phase::Held) {
+                photo_st.render_step = 2;
+            } else if (photo_st.render_step == 2) {
+                photo_st.hires[0] = read_screen(0);
+                photo_st.hires[1] = read_screen(1);
+                if (photo_st.hires[0].h != photo_st.render_scale * SCREEN_HEIGHT) {
+                    LOG("[photo] the frame came back at %dx%d, not at x%d: kept at the size on screen", photo_st.hires[0].w,
+                        photo_st.hires[0].h, photo_st.render_scale);
+                    photo_st.hires[0] = photo_st.hires[1] = {};
+                }
+                photo_st.render_step = 3;
+                goal_replay::stop();
+                kernel::set_paused(false); // the state from before comes back at the game's next safe point
+                pica::set_resolution_scale(photo_st.restore_scale);
+            } else if (photo_st.render_step == 1 && SDL_GetTicks() - photo_st.render_since > 8000) {
+                LOG("[photo] the frame was not drawn again in time: kept at the size on screen");
+                photo_st.render_step = 3;
+                goal_replay::stop();
+                kernel::set_paused(false);
+                pica::set_resolution_scale(photo_st.restore_scale);
+            }
+            bool failed = false;
+            if (goal_replay::take_finished(failed)) {
+                replay_paused = false;
+                kernel::set_slow(1);
+                if (photo_st.render_step) { // the larger photo is read (or not): the game stops again
+                    pica::set_resolution_scale(photo_st.restore_scale);
+                    kernel::set_paused(true);
+                    photo_st.render_step = 0;
+                    const bool hi = !photo_st.hires[0].empty();
+                    const bool ok = save_photo(photo_st.render_path);
+                    photo_st.hires[0] = photo_st.hires[1] = {};
+                    photo_toast(!ok ? ui::L("Could not save the photo")
+                                    : hi ? ui::L("Photo saved in the screenshots folder")
+                                         : ui::L("Photo saved at the 3D resolution on screen"));
+                } else {
+                    if (!paused) kernel::set_paused(false);
+                    if (failed) show_message(ui::L("The replay cannot start now"));
+                    session::event("goal replay over");
+                }
+                std::lock_guard lk(audio_lock);
+                restart_audio_locked();
+            }
+            if (on) {
+                pause_menu::set_replay_notice(ui::L("REPLAY"), replay_notice_text(), 1.0f);
+            } else if (SDL_GetTicks() < replay_offer_until) {
+                const double left = double(replay_offer_until - SDL_GetTicks()) / 1000.0;
+                const float shown = float(std::clamp(std::min(5.0 - left, left) / 0.35, 0.0, 1.0));
+                char text[200];
+                std::snprintf(text, sizeof text, ui::L("Press %s to watch it again"),
+                              shortcut_name(SC_GOAL_REPLAY, "G").c_str());
+                pause_menu::set_replay_notice(ui::L("GOAL!"), text, 1.0f - (1.0f - shown) * (1.0f - shown));
+            } else {
+                pause_menu::set_replay_notice("", "", 0.0f);
+            }
+            if (paused && pause_menu::is_open()) {
+                const char *why = goal_replay::unavailable(s.rewind);
+                pause_menu::set_replay_unavailable(why && *why ? ui::L(why) : "");
+            }
+        }
         achievements::manager().tick_rl_session();
         if (!paused && !ach_ws_unlocked && s.widescreen && s.widescreen_margin > 0) {
             const pica::SceneInfo si = pica::scene_info();
@@ -3510,7 +3965,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         };
         ff_state.set_speed(ff_speed);
         ff_state.set_focused(focus.any() || control_ff);
-        ff_state.set_paused(paused);
+        ff_state.set_paused(paused || goal_replay::active());
         ff_state.set_benchmark_running(bench.running());
         ff_state.set_held(is_ff_held());
         // Rewind (hold R / L2): the game's VBlank steps back while it is held (savestate.cpp)
@@ -3533,7 +3988,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         // Rewind: silent while held, as in the DS games (each step back would replay a scrap of old
         // sound); the sound starts again from the game's next frames once it is let go.
-        if (const bool rw = rewind_held(); rw != rewind_muted) {
+        // a goal replay is silent too (its states come back every 4 frames, each one a cut)
+        if (const bool rw = rewind_held() || goal_replay::active(); rw != rewind_muted) {
             rewind_muted = rw;
             std::lock_guard lk(audio_lock);
             audio_rewinding = rw;
@@ -3739,8 +4195,33 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             big_screen.store(a1 > a0 ? 1 : 0, std::memory_order_release);
         }
         const float px_per_unit = output_pixels_per_unit(renderer);
+        if (photo_st.active && photo_st.dirty) { // the look on copies of the frozen screens
+            photo_st.dirty = false;
+            const photo::Look look = photo_look();
+            for (int i = 0; i < 2; i++) {
+                photo::Picture pic = photo_st.base[i];
+                if (pic.empty()) continue;
+                photo::apply_look(pic.rgba.data(), pic.w, pic.h, look);
+                if (!photo_st.tex[i] || photo_st.tex[i]->w != pic.w || photo_st.tex[i]->h != pic.h) {
+                    if (photo_st.tex[i]) SDL_DestroyTexture(photo_st.tex[i]);
+                    photo_st.tex[i] =
+                        SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, pic.w, pic.h);
+                    if (photo_st.tex[i]) SDL_SetTextureScaleMode(photo_st.tex[i], scale_mode());
+                }
+                if (photo_st.tex[i]) SDL_UpdateTexture(photo_st.tex[i], nullptr, pic.rgba.data(), pic.w * 4);
+            }
+        }
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i]) continue;
+            if (photo_st.active) { // the frozen picture with its look; the touch screen when asked
+                SDL_Texture *t = photo_st.tex[i];
+                if (!t || (i == 1 && !photo_st.panel.show_bottom)) continue;
+                const float k = float(t->h) / SCREEN_HEIGHT;
+                SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
+                SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
+                SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
+                continue;
+            }
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             // the source rect is in native pixels; frames may be rendered larger
@@ -3973,17 +4454,69 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else {
                 hud_badge = ff_state.hud_badge();
             }
-            if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f) {
+            if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            }
+        }
+        // NTR_REPLAY_SHOT=<file.png> (tests): the window during a goal replay, 200 frames before its end
+        static const char *replay_shot = std::getenv("NTR_REPLAY_SHOT");
+        static bool replay_shot_taken = false;
+        if (replay_shot) {
+            if (!replay_shot_taken && goal_replay::phase() == goal_replay::Phase::Running &&
+                goal_replay::replay_frame() >= goal_replay::replay_end_frame() - 200) {
+                replay_shot_taken = true;
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
+                if (surface) SDL_DestroySurface(surface);
             }
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;
             set_game_paused(true);
         }
-        if (freeze_view) {
+        if (photo_st.active) {
+            const int out_scale = photo_out_scale(), native_scale = photo_native_scale();
+            photo_st.panel.out_w = photo_st.base[0].w / native_scale * out_scale;
+            photo_st.panel.out_h = photo_st.base[0].h / native_scale * out_scale *
+                                   (photo_st.panel.show_bottom && !photo_st.base[1].empty() ? 2 : 1);
+            photo_st.panel.keys = photo_keys_text();
+            const pause_menu::PhotoPanel before = photo_st.panel;
+            SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+            const std::string toast = SDL_GetTicks() < photo_st.toast_until ? photo_st.toast : std::string();
+            const pause_menu::PhotoAction pa = pause_menu::render_photo_panel(window, renderer, photo_st.panel, toast);
+            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            const pause_menu::PhotoPanel &now = photo_st.panel;
+            if (now.contrast != before.contrast || now.saturation != before.saturation || now.brightness != before.brightness ||
+                now.vignette != before.vignette || now.tone != before.tone)
+                photo_st.dirty = true;
+            if (now.size != before.size) {
+                s.photo_size = now.size;
+                s.save();
+            }
+            if (pa == pause_menu::PhotoAction::Save) photo_save_request("");
+            else if (pa == pause_menu::PhotoAction::Reset) {
+                const pause_menu::PhotoPanel keep = photo_st.panel;
+                photo_st.panel = pause_menu::PhotoPanel{};
+                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
+                photo_st.panel.size = keep.size;
+                photo_st.dirty = true;
+            } else if (pa == pause_menu::PhotoAction::Close) {
+                close_photo();
+            }
+            // NTR_PHOTO_SHOT=<file.png> (tests): the window in photo mode, a moment after it opened, then quit
+            static const char *photo_shot = std::getenv("NTR_PHOTO_SHOT");
+            static int photo_shot_frames = 0;
+            if (photo_shot && photo_st.active && !photo_st.render_step && ++photo_shot_frames == 40) {
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                if (!surface || !SDL_SavePNG(surface, photo_shot)) LOG("photo shot skipped for %s", photo_shot);
+                if (surface) SDL_DestroySurface(surface);
+                if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
+                clean_shutdown(0, "photo shot taken");
+            }
+        } else if (freeze_view) {
             if (!freeze_still && SDL_GetTicksNS() - freeze_began >= kDoubleTapNs) { // dimmed, "Paused"
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_paused(window, renderer, pause_input_name());
@@ -4014,6 +4547,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (act == pause_menu::Action::SaveState) savestate::request_save(state_slot);
                 else savestate::request_load(state_slot);
                 set_game_paused(false);
+            } else if (act == pause_menu::Action::PhotoMode) {
+                back_to_freeze = false;
+                open_photo(); // the menu closes; the game stays stopped on the picture
+            } else if (act == pause_menu::Action::GoalReplay) {
+                set_game_paused(false);
+                start_replay();
             } else if (act == pause_menu::Action::DeleteState) {
                 const int slot = pause_menu::chosen_state_slot();
                 if (!savestate::delete_slot(slot)) show_message(ui::L("Could not erase slot ") + std::to_string(slot));

@@ -61,6 +61,9 @@ inline constexpr int kRewindSecondsDefault = 30;
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
 // "protanopia", "deuteranopia", "tritanopia" (any case), else "off"
 std::string normalize_color_filter(const std::string &value);
+// the goal replay's settings, to the values the Photo page offers (6, 10, 15 s; 100, 50, 25 %)
+int normalize_replay_seconds(int seconds);
+int normalize_replay_speed(int percent);
 
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
 // Tells ie_language_to_ctr which languages the running cartridge holds.
@@ -135,6 +138,12 @@ struct IeConfigValues {
     bool high_contrast = false;
     bool reduce_flashes = false;
     bool hold_toggles = false;
+
+    // [photo] (as on the DS games)
+    int photo_size = 4;     // 1..4
+    bool replay_offer = true;
+    int replay_seconds = 10; // 6, 10 or 15
+    int replay_speed = 50;   // 100, 50 or 25
 
     // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
     bool keys_by_position = true;

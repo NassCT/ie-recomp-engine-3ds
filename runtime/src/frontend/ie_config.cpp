@@ -75,6 +75,9 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"pause", "P", ""},
     // a report of the game's state for a bug report (as on the DS games)
     {"debug_dump", "F8", ""},
+    // photo mode and the last goal's replay (as on the DS games)
+    {"photo_mode", "F10", ""},
+    {"goal_replay", "G", ""},
 };
 
 } // namespace
@@ -449,6 +452,16 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "reduce_flashes = false\n"
       << "hold_toggles = false\n"
       << "\n"
+      << "; Photo mode and goal replays (the pause menu's Photo page). size: a photo at 1 to 4 times the\n"
+      << "; 3D resolution. replay_offer: a notice after each goal of a match offers its replay.\n"
+      << "; replay_seconds: the replay starts 6, 10 or 15 seconds before the goal. replay_speed: 100, 50\n"
+      << "; or 25 % (slow motion is silent). The replay needs rewind.\n"
+      << "[photo]\n"
+      << "size = 4\n"
+      << "replay_offer = true\n"
+      << "replay_seconds = 10\n"
+      << "replay_speed = 50\n"
+      << "\n"
       << "[keyboard]\n"
       << "by_position = true\n";
     for (const DefaultBinding &b : kDefaultBindings) {
@@ -604,6 +617,10 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.high_contrast = ini.get_bool("accessibility", "high_contrast", false);
     v.reduce_flashes = ini.get_bool("accessibility", "reduce_flashes", false);
     v.hold_toggles = ini.get_bool("accessibility", "hold_toggles", false);
+    v.photo_size = ini.get_int("photo", "size", 1, 4, 4);
+    v.replay_offer = ini.get_bool("photo", "replay_offer", true);
+    v.replay_seconds = normalize_replay_seconds(ini.get_int("photo", "replay_seconds", 1, 60, 10));
+    v.replay_speed = normalize_replay_speed(ini.get_int("photo", "replay_speed", 1, 100, 50));
     v.keys_by_position = ini.get_bool("keyboard", "by_position", true);
     const std::string stick = to_lower_ascii(trim_ascii(ini.get("gamepad", "cursor_stick", "right")));
     v.cursor_stick = (stick == "left" || stick == "off") ? stick : "right";
@@ -624,6 +641,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     return v;
 }
 
+int normalize_replay_seconds(int seconds) { return seconds <= 7 ? 6 : seconds <= 12 ? 10 : 15; }
+int normalize_replay_speed(int percent) { return percent >= 75 ? 100 : percent >= 38 ? 50 : 25; }
+
 std::string normalize_color_filter(const std::string &value) {
     const std::string v = to_lower_ascii(trim_ascii(value));
     return (v == "protanopia" || v == "deuteranopia" || v == "tritanopia") ? v : "off";
@@ -637,6 +657,10 @@ void store_accessibility(IniFile &ini, const IeConfigValues &v) {
     ini.set("accessibility", "high_contrast", v.high_contrast ? "true" : "false");
     ini.set("accessibility", "reduce_flashes", v.reduce_flashes ? "true" : "false");
     ini.set("accessibility", "hold_toggles", v.hold_toggles ? "true" : "false");
+    ini.set("photo", "size", std::to_string(std::clamp(v.photo_size, 1, 4)));
+    ini.set("photo", "replay_offer", v.replay_offer ? "true" : "false");
+    ini.set("photo", "replay_seconds", std::to_string(normalize_replay_seconds(v.replay_seconds)));
+    ini.set("photo", "replay_speed", std::to_string(normalize_replay_speed(v.replay_speed)));
 }
 } // namespace
 
