@@ -43,7 +43,17 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
 | `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
 | `watch_score.py [seconds]` | Prints each change of the live score pair and of the match scene, read every 3 ms, beside `match.py` (only reads) |
+| `match_state.py [seconds] [interval]` | Prints the match being played from its memory: the ball, its holder, every player's team, formation place, FP, TP and position (`docs/IE3-MATCH.md`; only reads) |
+| `xref.py <lo> [<hi>] [--gen <dir>]` | Lists the code of `ina_main3ogre` that uses a global: the literal-pool words pointing into the range and the instructions that load them, from the recompiled C (`build/generated-ie3_eur`) |
 | `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, read from the field camera's matrix (default camera only), fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
+
+## Who reads or writes a global: `NTR_WATCH`
+
+Start the game with `NTR_WATCH=08B44328:w` (`<hex address>[+<hex size>][:r|:w|:rw]`, comma-separated, at most 8) and
+`NTR_WATCH_LOG=<file>`: each access of the guest code to the range is logged with the recompiled function that made
+it (`ina_main3ogre+0x10e7b8 (guest 00d797b8, +0x4cc)`) and, for a write, the word before and after. Host copies
+(a quick save loaded) show as `host 0x…`. Linux x86-64 only; rewind's write tracking is off meanwhile, and a watched
+page that the game uses a lot slows it down. `NTR_WATCH_MAX` caps the lines (200 000).
 
 ## Formation screen
 

@@ -60,6 +60,8 @@ public:
     // One frame of a match's memory (the detailed statistics); `detailed` false: only the goals.
     void match_sample(const MatchSample &s);
     void set_detailed(bool detailed) { detailed_ = detailed; }
+    // The distance from the rival keeper at which a kicked ball is a shot, in the field's units.
+    void set_shot_range(float range) { stats_.set_shot_range(range); }
     // Rewind, fast forward, savestate loads, memory pokes.
     void assist(const std::string &reason);
     // The pause menu's "New run".

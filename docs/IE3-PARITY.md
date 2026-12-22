@@ -164,7 +164,8 @@ Still left — the free camera. The DS engine keeps, while armed, each 3D polygo
 | Pause › Speedrun page (time, attempts, New run, splits with deltas, what assisted the run, rules, file) | yes | yes | fixed | |
 | Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
 | Statistics: goals | yes | yes | fixed | the live score |
-| Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | no | left | the ball's holder, the players' places and their TP in a match are not mapped in IE3's memory yet; the page then says only the goals are known, as on the DS cartridges not mapped. The same tracker (`frontend/match_stats.h`) takes them once `read_sample` in `speedrun_game.cpp` fills them |
+| Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | yes | fixed | read every frame of an 11v11 match from IE3's match memory (`docs/IE3-MATCH.md`, `frontend/ie3_match_memory.h`): the ball's holder (ball +0x48), the players' teams, places, keepers (formation place 1) and TP; shots also from the game's shot scenes |
+| Match difficulty (`[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | no | left | the orders of the players are found (0x90 bytes each, as on IE2); which order codes are ordinary runs is not measured yet (`docs/IE3-MATCH.md`) |
 
 Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
 leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter

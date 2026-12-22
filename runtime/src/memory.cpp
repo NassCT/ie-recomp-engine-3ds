@@ -16,7 +16,16 @@
 #else
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__linux__) && defined(__x86_64__)
+#include <fcntl.h>
+#include <ucontext.h>
+#define NTR_WATCH_SUPPORTED 1
 #endif
+#endif
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+
 
 uint8_t *recomp_mem = nullptr;
 
@@ -116,6 +125,113 @@ void check_range(uint32_t addr, uint32_t size) {
     if (addr % PAGE || size % PAGE || uint64_t(addr) + size > SPACE)
         fatal("bad memory range %08x+%08x", addr, size);
 }
+
+// --- NTR_WATCH (memory.h) ----------------------------------------------------------------------
+struct WatchRange {
+    uint32_t addr = 0, size = 0;
+    bool reads = false, writes = false;
+};
+constexpr int WATCH_MAX_RANGES = 8;
+WatchRange watch_ranges[WATCH_MAX_RANGES];
+int watch_count = 0;
+bool (*watch_describe)(uintptr_t, char *, size_t) = nullptr;
+int watch_fd = 2;
+long watch_max = 200000;
+std::atomic<long> watch_lines{0};
+
+void watch_parse() {
+    static bool parsed = false;
+    if (parsed) return;
+    parsed = true;
+#ifdef NTR_WATCH_SUPPORTED
+    const char *env = std::getenv("NTR_WATCH");
+    if (!env || !*env) return;
+    const char *p = env;
+    while (*p && watch_count < WATCH_MAX_RANGES) {
+        char *end = nullptr;
+        WatchRange r;
+        r.addr = uint32_t(std::strtoul(p, &end, 16));
+        r.size = 4;
+        if (end && *end == '+') r.size = uint32_t(std::strtoul(end + 1, &end, 16));
+        r.writes = true;
+        if (end && *end == ':') {
+            ++end;
+            r.reads = *end == 'r';
+            r.writes = *end == 'w' || (end[0] == 'r' && end[1] == 'w');
+            while (*end && *end != ',') ++end;
+        }
+        if (r.size) watch_ranges[watch_count++] = r;
+        if (!end || *end != ',') break;
+        p = end + 1;
+    }
+    if (const char *f = std::getenv("NTR_WATCH_LOG"); f && *f) {
+        int fd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) watch_fd = fd;
+    }
+    if (const char *m = std::getenv("NTR_WATCH_MAX"); m && *m) watch_max = std::atol(m);
+#endif
+}
+
+// the protection a watched page needs (PROT_NONE when a range on it logs reads); -1: not watched
+int watch_prot(uint32_t page_addr) {
+#ifdef NTR_WATCH_SUPPORTED
+    int prot = -1;
+    for (int i = 0; i < watch_count; ++i) {
+        const WatchRange &r = watch_ranges[i];
+        if (uint64_t(page_addr) + PAGE <= r.addr || page_addr >= uint64_t(r.addr) + r.size) continue;
+        prot = r.reads ? PROT_NONE : (prot == PROT_NONE ? PROT_NONE : PROT_READ);
+    }
+    return prot;
+#else
+    (void)page_addr;
+    return -1;
+#endif
+}
+
+// protects the watched pages of [addr, addr+size) (committed now)
+void watch_arm(uint32_t addr, uint32_t size) {
+#ifdef NTR_WATCH_SUPPORTED
+    for (int i = 0; i < watch_count; ++i) {
+        const WatchRange &r = watch_ranges[i];
+        for (uint64_t a = page_down(r.addr); a < uint64_t(r.addr) + r.size; a += PAGE) {
+            if (a < addr || a >= uint64_t(addr) + size) continue;
+            const int prot = watch_prot(uint32_t(a));
+            if (prot >= 0) mprotect(recomp_mem + a, PAGE, prot);
+        }
+    }
+#else
+    (void)addr, (void)size;
+#endif
+}
+
+#ifdef NTR_WATCH_SUPPORTED
+struct WatchPending {
+    uint32_t page = 0, addr = 0;
+    bool active = false, log_after = false;
+    uint32_t before = 0;
+    char where[160];
+};
+thread_local WatchPending watch_pending[2];
+
+void watch_write(const char *buf, int n) {
+    if (n <= 0) return;
+    if (watch_lines.fetch_add(1, std::memory_order_relaxed) >= watch_max) return;
+    (void)!::write(watch_fd, buf, size_t(n) < 256 ? size_t(n) : 255);
+}
+
+long watch_ms() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return long(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+const WatchRange *watch_find(uint32_t addr) {
+    for (int i = 0; i < watch_count; ++i)
+        if (addr >= watch_ranges[i].addr && uint64_t(addr) < uint64_t(watch_ranges[i].addr) + watch_ranges[i].size)
+            return &watch_ranges[i];
+    return nullptr;
+}
+#endif
 } // namespace
 
 void init() {
@@ -151,6 +267,7 @@ void init() {
     for (size_t i = 0; i < PAGE_WORDS; i++) written[i].store(0, std::memory_order_relaxed);
     recomp_mem = static_cast<uint8_t *>(p);
     committed = std::move(table);
+    watch_parse();
 }
 
 void commit(uint32_t addr, uint32_t size) {
@@ -169,6 +286,7 @@ void commit(uint32_t addr, uint32_t size) {
         committed[page / 64].fetch_or(uint64_t(1) << (page % 64), std::memory_order_release);
         if (tracking_on.load(std::memory_order_acquire)) mark_written(page); // writable, untracked
     }
+    if (watch_count) watch_arm(addr, size);
 }
 
 void decommit(uint32_t addr, uint32_t size) {
@@ -245,7 +363,8 @@ bool on_write_fault(const void *host) {
 bool start_tracking() {
     std::lock_guard lk(mem_lock);
     if (tracking_on.load(std::memory_order_acquire)) return true;
-    if (!recomp_mem || !committed || !faults_handled.load(std::memory_order_acquire) || host_page_size() != PAGE)
+    if (!recomp_mem || !committed || !faults_handled.load(std::memory_order_acquire) || host_page_size() != PAGE ||
+        watch_count)
         return false;
     for (size_t w = 0; w < PAGE_WORDS; w++) written[w].store(0, std::memory_order_relaxed);
     if (!hot) hot = std::make_unique<uint64_t[]>(PAGE_WORDS), faulted_last = std::make_unique<uint64_t[]>(PAGE_WORDS);
@@ -315,6 +434,80 @@ void before_host_write(uint32_t addr, uint32_t size) {
         mark_written(size_t(a / PAGE));
         protect(uint32_t(a), PAGE, true);
     }
+}
+
+} // namespace mem
+
+namespace mem {
+
+bool watch_on() { return watch_count > 0; }
+void set_watch_describer(bool (*describe)(uintptr_t host_pc, char *buf, size_t size)) { watch_describe = describe; }
+
+bool watch_fault(const void *host, void *ucontext) {
+#ifdef NTR_WATCH_SUPPORTED
+    if (!watch_count || !recomp_mem) return false;
+    uint32_t addr;
+    if (!guest_address(host, &addr) || !is_committed(addr)) return false;
+    const uint32_t page = page_down(addr);
+    const int prot = watch_prot(page);
+    if (prot < 0) return false;
+    auto *uc = static_cast<ucontext_t *>(ucontext);
+    WatchPending *slot = !watch_pending[0].active ? &watch_pending[0] : &watch_pending[1];
+    if (slot->active) return false; // a third page in one instruction: not ours to handle
+    const bool is_write = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+    mprotect(recomp_mem + page, PAGE, PROT_READ | PROT_WRITE);
+    slot->active = true;
+    slot->page = page;
+    slot->addr = addr;
+    slot->log_after = false;
+    if (const WatchRange *r = watch_find(addr); r && (is_write ? r->writes : r->reads)) {
+        const void *pc = reinterpret_cast<const void *>(uc->uc_mcontext.gregs[REG_RIP]);
+        if (!watch_describe || !watch_describe(uintptr_t(pc), slot->where, sizeof slot->where))
+            std::snprintf(slot->where, sizeof slot->where, "host %p", pc);
+        uint32_t aligned = addr & ~3u, value;
+        std::memcpy(&value, recomp_mem + aligned, 4);
+        if (is_write) {
+            slot->before = value;
+            slot->log_after = true;
+        } else {
+            char buf[256];
+            const int n = std::snprintf(buf, sizeof buf, "[watch] %ld R %08x [%08x]=%08x %s\n", watch_ms(), addr,
+                                        aligned, value, slot->where);
+            watch_write(buf, n);
+        }
+    }
+    uc->uc_mcontext.gregs[REG_EFL] |= 0x100; // the trap flag: SIGTRAP after this one instruction
+    return true;
+#else
+    (void)host, (void)ucontext;
+    return false;
+#endif
+}
+
+bool watch_trap(void *ucontext) {
+#ifdef NTR_WATCH_SUPPORTED
+    if (!watch_pending[0].active) return false;
+    for (WatchPending &p : watch_pending) {
+        if (!p.active) continue;
+        if (p.log_after) {
+            const uint32_t aligned = p.addr & ~3u;
+            uint32_t value;
+            std::memcpy(&value, recomp_mem + aligned, 4);
+            char buf[256];
+            const int n = std::snprintf(buf, sizeof buf, "[watch] %ld W %08x [%08x]=%08x->%08x %s\n", watch_ms(),
+                                        p.addr, aligned, p.before, value, p.where);
+            watch_write(buf, n);
+        }
+        const int prot = watch_prot(p.page);
+        if (prot >= 0 && is_committed(p.page)) mprotect(recomp_mem + p.page, PAGE, prot);
+        p.active = false;
+    }
+    static_cast<ucontext_t *>(ucontext)->uc_mcontext.gregs[REG_EFL] &= ~0x100LL;
+    return true;
+#else
+    (void)ucontext;
+    return false;
+#endif
 }
 
 } // namespace mem

@@ -42,6 +42,14 @@ class AddressTest(unittest.TestCase):
         self.assertIn("kVaHomeScore = 0x08B40AE8u", header)
         self.assertIn("kVaAwayScore = 0x08B40AE9u", header)
 
+    def test_match_memory_as_the_engine_reads_it(self):
+        # docs/IE3-MATCH.md: the roster pointer, the ball and the match clock, as ie3_match_memory.h has them
+        header = (ROOT / "runtime/src/frontend/ie3_match_memory.h").read_text()
+        self.assertIn(f"kVaRosterPtr = 0x{ie3lib.VA_ROSTER_PTR:08X}u", header)
+        self.assertIn(f"kVaBall = 0x{ie3lib.VA_BALL:08X}u", header)
+        self.assertIn(f"kVaMatchMinutes = 0x{ie3lib.VA_MATCH_MINUTES:08X}u", header)
+        self.assertIn("kBallHolder = 0x48", header)
+
     def test_no_process_lookup_on_import(self):
         self.assertIsNone(ie3lib._proc)
 
@@ -91,3 +99,17 @@ class WalkXYTest(unittest.TestCase):
         self.assertEqual(walkxy.step_command(5.0, 0.1, 0.6), "hold right 20g")
         self.assertEqual(walkxy.step_command(-1.0, -1.0, 0.6), "hold up+left 6g")
         self.assertEqual(walkxy.step_command(0.0, 0.7, 0.6), "hold down 4g")
+
+
+class XrefTest(unittest.TestCase):
+    def test_index_of_pool_loads(self):
+        # xref.py reads the recompiled C's comments: "ldr rN, [0x<pool>]" lines by pool offset
+        import tempfile
+        import xref
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "cro_ina_main3ogre_0001.c").write_text(
+                "    /* 00030010: ldr r3, [0x300d0] */\n    /* 00030014: push {r4, r5} */\n"
+                "    /* 00030018: ldr r0, [0x300d0] */\n    /* 0003001c: ldr r4, [r3] */\n")
+            pools, lines = xref.load_index(d)
+        self.assertEqual(pools, {0x300D0: [0x30010, 0x30018]})
+        self.assertEqual(lines[0x3001C], "ldr r4, [r3]")

@@ -93,6 +93,7 @@ void describe_host_address(const void *addr, char *buf, size_t size) {
 // report faults inside guest memory with the guest address, where the host was (its module, or
 // the recompiled guest function) and which guest thread it ran
 void on_fault(int sig, siginfo_t *info, void *uc) {
+    if (mem::watch_fault(info->si_addr, uc)) return; // NTR_WATCH: logged, the access runs alone
     {
         const int saved_errno = errno;
         const bool handled = mem::on_write_fault(info->si_addr); // rewind's write tracking: the write goes on
@@ -145,6 +146,13 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
 }
 
 void on_quit(int) { kernel::dump_threads(); }
+
+// NTR_WATCH: the step after a watched access (the trap flag) protects the page again
+void on_trap(int, siginfo_t *, void *uc) {
+    if (mem::watch_trap(uc)) return;
+    signal(SIGTRAP, SIG_DFL);
+    raise(SIGTRAP);
+}
 
 // YW2_PROFILE=<file>: samples the host program counter of whichever thread is using CPU
 // (SIGPROF), and on SIGTERM/SIGINT writes "<count> <offset in executable>" lines for
@@ -210,6 +218,13 @@ void install_fault_handler() {
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, nullptr);
     sigaction(SIGBUS, &sa, nullptr);
+    if (const char *w = std::getenv("NTR_WATCH"); w && *w) {
+        struct sigaction st {};
+        st.sa_sigaction = on_trap;
+        st.sa_flags = SA_SIGINFO;
+        sigaction(SIGTRAP, &st, nullptr);
+        mem::set_watch_describer(game_code::describe_host_pc);
+    }
     mem::write_faults_handled();
 }
 #else

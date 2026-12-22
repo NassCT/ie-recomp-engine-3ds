@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -56,6 +57,20 @@ bool tracking();
 void take_written(std::vector<uint32_t> &out);
 uint64_t write_fault_count();
 void before_host_write(uint32_t addr, uint32_t size);
+
+// NTR_WATCH (a debugging tool, Linux x86-64 only, like the DS engine's): logs each access of the guest
+// code to watched ranges with the recompiled guest function that made it. NTR_WATCH=<hex addr>[+<hex
+// size>][:r|:w|:rw],... (default size 4, default w; r and rw log reads too), NTR_WATCH_LOG=<file> (default
+// stderr), NTR_WATCH_MAX=<lines> (default 200000). The pages of a watched range are protected; an access
+// faults, is logged, then runs alone (the trap flag) and the page is protected again. Rewind's write
+// tracking stays off while a watch is on.
+// - watch_fault: from the SIGSEGV handler first; true when it was a watched page (resume).
+// - watch_trap: from the SIGTRAP handler; true when it was the step after a watched access.
+bool watch_on();
+// how a host pc is named in the log (game_code::describe_host_pc in the game)
+void set_watch_describer(bool (*describe)(uintptr_t host_pc, char *buf, size_t size));
+bool watch_fault(const void *host, void *ucontext);
+bool watch_trap(void *ucontext);
 
 inline uint32_t page_down(uint32_t a) { return a & ~(PAGE - 1); }
 inline uint64_t page_up(uint64_t a) {
