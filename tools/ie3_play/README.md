@@ -37,7 +37,8 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `match.py [seconds] [--swap X,Y:MOVES] [--game2]` | Plays any match with the bot until it is over (back on the field, or on the title screen after a lost story match). `--swap`: the swap to make on the half-time formation screen when the game asks for given players. `--game2`: the second game of a story match (match rule below) |
 | `swap.py X,Y:MOVES` | Swaps two players on the formation screen shown now, then B (Finish) |
 | `flee.py` | Runs away from a random battle |
-| `save_now.py [copy]` | Saves from the field and copies the save file |
+| `save_now.py [copy]` | Saves from the field and copies the save file; tries the menu sequence up to 3 times, with longer waits, until the file's save counter goes up (the pause menu opens late right after a scene) |
+| `talk_all.py [max]` | Walks to each person shown on the minimap (small blue dots) and talks to them, until the task text or the story step changes: for steps where the walkthrough does not say who moves the story on |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
 | `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
@@ -83,6 +84,12 @@ if it is still level or behind in the second half, `ie3lib.force_home_plus1()` p
 down in the project log.
 
 ## Story route notes
+
+The full route, step by step, is in the project repository (`docs/ie3-histoire.md`). Chapter 5 notes below.
+
+- Chapter 5 (Liocott): random 4v4 battles are very frequent on the island maps; `match.py` wins most of them ("Score the first goal", "Gain possession"), and they do not move the story on.
+- Chapter 5, 51200 "Head for the clothes shop in the English camp!": the shop is **G-Mart** (orange icon, Empty Plot, north of Fountain Street, door at world x 4.7, z -4.1), not Kool Kit. Talk to the red-haired clerk at the counter (up the left side); the scene is long (`adv.py` may need more than 15 minutes). Then walk back to Fountain Street: the fountain scene gives 51500.
+- Chapter 5, 51500 "Go back to camp and practise until the party!": not solved yet. Tried: the pitch flag and training spot, everyone on the dorm map and in the dorm ground floor (`talk_all.py`), the dining room, and several random battles won. The upper floor of the dorm could not be reached. A walkthrough says "talk to Paolo in the Japanese area": try the Shopping Area (`mr22b01`) next.
 
 - Chapter 2, kick-off against Australia: before the match, `swap.py 120,58:right,right` (Hobbes to the bench, Froste
   on); at half-time the game may ask for Hobbes back: `match.py --swap 120,58:right,right`. A lost story match sends

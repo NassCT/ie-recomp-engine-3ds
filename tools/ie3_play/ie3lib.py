@@ -184,6 +184,13 @@ VA_PRESTIGE = 0x08B40F30
 VA_FRIENDSHIP = 0x08B40F34
 
 
+def read_bytes(va, n):
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "rb") as f:
+        f.seek(base + va)
+        return f.read(n)
+
+
 def read_u32(va):
     pid, base = proc()
     with open(f"/proc/{pid}/mem", "rb") as f:
