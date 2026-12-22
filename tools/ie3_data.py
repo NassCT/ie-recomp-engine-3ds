@@ -278,7 +278,7 @@ STAT_CURVES = (7, 11, 17, 21, 23, 31, 33, 39, 43)
 STAT_TECHS = ((49, 40, 45, 46), (51, 52, 47, 48), (57, 44, 53, 56), (59, 60, 55, 58))
 COMMAND_FIELDS: dict[str, tuple[int, str]] = {
     "tp": (0x04, "H"),
-    "power": (0x06, "H"),
+    "power": (0x06, "B"),  # one byte; 0x07 is a separate field (non-zero on 40 techniques)
     "element": (0x08, "B"),
     "partners": (0x0A, "B"),
 }
@@ -551,7 +551,7 @@ def randomize(data: dict, seed: int, *, elements: bool = True, techniques: bool 
             if elements and t.get("element"):
                 e["element"] = rng.choice(list(ELEMENTS.values()))
             if power and t.get("power"):
-                e["power"] = max(1, min(0xFFFF, round(t["power"] * rng.uniform(0.85, 1.2))))
+                e["power"] = max(1, min(0xFF, round(t["power"] * rng.uniform(0.85, 1.2))))
             if len(e) > 1:
                 edits["techniques"].append(e)
     return edits

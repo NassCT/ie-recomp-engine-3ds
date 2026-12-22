@@ -95,7 +95,8 @@ other is learnt.
 |---|---|---|
 | 0x00 | 1 | Kind: 1–4 the plain actions; 5 dribble, 6 block, 7 shoot, 8 catch, 9 skill |
 | 0x04 | 2 | TP it costs (God Hand 22) |
-| 0x06 | 2 | Power (God Hand 11, Majin The Hand 36, Mugen The Hand 80) |
+| 0x06 | 1 | Power, 1 byte (God Hand 11, Majin The Hand 36, Mugen The Hand 80; highest in the game 150) |
+| 0x07 | 1 | Unknown, kept as is (non-zero on 40 techniques, 34–38 on the « Plus » skills) |
 | 0x08 | 1 | Element: 1 wind, 2 wood, 3 fire, 4 earth |
 | 0x0A | 1 | Partners: 0 alone, 1 one (Dragon Tornado), 2 two (Triple God Hand) |
 | 0x0B | 1 | What a partner must have (as IE2: 0x0E a technique, 0x17 nothing…) |
