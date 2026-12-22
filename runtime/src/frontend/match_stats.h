@@ -22,6 +22,7 @@ struct MatchSample {
     int holder_team = -1;           // 0, 1, or -1 when nobody holds it
     bool holder_keeper = false;     // the holder is his team's keeper
     float ball_x = 0, ball_y = 0;   // the ball's place, in pixels of the field
+    int shot_team = -1;             // a team the game itself shows shooting now (IE3: the shot scenes), -1 none
     bool have_keepers = false;      // keeper[] is known
     float keeper_x[2] = {0, 0}, keeper_y[2] = {0, 0};  // each team's keeper (the goal he guards)
     static constexpr int kPlayers = 32;
@@ -114,6 +115,14 @@ public:
                 flight_shot_ = false;
                 flight_left_ = kFlightFrames;
             }
+            if (s.shot_team >= 0 && !(flight_team_ == s.shot_team && flight_shot_)) {
+                // A shot the game shows (a cut-in, the keeper's menu), even when the kick was not seen.
+                flight_team_ = s.shot_team;
+                flight_from_ = -1;
+                flight_shot_ = true;
+                flight_left_ = kFlightFrames;
+                ++team_[s.shot_team].shots;
+            }
             if (flight_team_ >= 0) {
                 if (!flight_shot_ && s.have_keepers) {
                     const int rival = 1 - flight_team_;
@@ -123,7 +132,8 @@ public:
                         ++team_[flight_team_].shots;
                     }
                 }
-                if (--flight_left_ <= 0) {
+                // The flight's time runs in open play only (a cut-in or a menu stops the ball).
+                if (s.open_play && --flight_left_ <= 0) {
                     flight_team_ = -1;
                     flight_shot_ = false;
                 }

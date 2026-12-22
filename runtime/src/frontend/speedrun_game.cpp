@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 
+#include "ie3_match_memory.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "memory.h"
@@ -40,23 +41,32 @@ void load_file() {
 }
 
 // --- the match's memory --------------------------------------------------------------------
-// Read every frame of an 11v11 match, never written. Only the goals (the live score, ie3_save.h)
-// until the players' records are mapped: read_sample() then fills the rest and says so.
+// Read every frame of an 11v11 match, never written: the goals (the live score, ie3_save.h), and the
+// roster, the ball and the scene (ie3_match_memory.h, docs/IE3-MATCH.md) for the detailed statistics.
 
-bool readable(uint32_t addr, uint32_t size) {
-    for (uint32_t page = addr & ~(mem::PAGE - 1); page < addr + size; page += mem::PAGE)
-        if (!mem::is_committed(page)) return false;
-    return true;
-}
-
-uint8_t rd8(uint32_t addr) { return *mem::ptr(addr); }
+struct GuestMemory {
+    bool readable(uint32_t addr, uint32_t size) const {
+        if (uint64_t(addr) + size > 0x100000000ull) return false;
+        for (uint64_t page = addr & ~uint64_t(mem::PAGE - 1); page < uint64_t(addr) + size; page += mem::PAGE)
+            if (!mem::is_committed(uint32_t(page))) return false;
+        return true;
+    }
+    uint8_t u8(uint32_t addr) const { return *mem::ptr(addr); }
+    uint16_t u16(uint32_t addr) const {
+        uint16_t v;
+        std::memcpy(&v, mem::ptr(addr), 2);
+        return v;
+    }
+    uint32_t u32(uint32_t addr) const { return mem::read32(addr); }
+};
 
 bool read_sample(MatchSample &s) {
+    const GuestMemory m;
     s.goals[0] = s.goals[1] = -1; // not read: the score the state gave last
-    if (!readable(ie3_save::kVaHomeScore, 2)) return false;
-    s.goals[0] = rd8(ie3_save::kVaHomeScore);
-    s.goals[1] = rd8(ie3_save::kVaAwayScore);
-    return false;
+    if (!m.readable(ie3_save::kVaHomeScore, 2)) return false;
+    s.goals[0] = m.u8(ie3_save::kVaHomeScore);
+    s.goals[1] = m.u8(ie3_save::kVaAwayScore);
+    return ie3_match::read_sample(m, s);
 }
 
 } // namespace
@@ -65,6 +75,7 @@ void init(const std::string &game_title, const std::string &stem) {
     g.title = game_title;
     if (!stem.empty()) g.stem = stem;
     g.run.translate = [](const char *text) { return ui::L(text); };
+    g.run.set_shot_range(ie3_match::kShotRange);
     g.run.on_log = [](const std::string &line) {
         LOG("%s", line.c_str());
         if (line.rfind("[speedrun] ", 0) == 0) session::event("speedrun: %s", line.c_str() + 11);

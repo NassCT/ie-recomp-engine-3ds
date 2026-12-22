@@ -33,12 +33,21 @@ VTS = {
     0x00F4066C: "HalfTimeResults",    # half-time / full-time results screen
     0x00F4014C: "PlayDialogue",       # a dialogue during the match (touch to go on)
     0x00F3EDD8: "TechniquePrompt",    # block / shoot: pick the technique offered
+    0x00F3D6D4: "MainPlayShot",       # seen while a shot from the kick-off spot flew to the keeper (docs/IE3-MATCH.md)
 }
 
 # The live score of the match or 4v4 battle being played (bytes). The pair the frontend once read,
 # 0x08B3D6DD/DE, belongs to the match's logic object and lags: it misses goals, so a 6-5 shows 6-4.
 VA_HOME = 0x08B40AE8
 VA_AWAY = 0x08B40AE9
+
+
+# The match's memory (docs/IE3-MATCH.md, runtime/src/frontend/ie3_match_memory.h): the roster (players by id,
+# 0-15 ours, 16-31 the rival), each player's match record (FP, TP, team, formation place: 1 the keeper) and
+# position (20.12 fixed point), the ball and its holder's id (-1: nobody).
+VA_ROSTER_PTR = 0x08B1E390
+VA_BALL = 0x08B442E0
+VA_MATCH_MINUTES = 0x08B3D6C4
 
 
 def wait_pid_and_base():
@@ -284,3 +293,39 @@ def mini_start_touch(png):
 def should_force(game2, second_half, home, away):
     """Match rule, second game only: in the second half, Raimon level or behind gets one goal ahead."""
     return bool(game2 and second_half and home <= away)
+
+
+def read_match():
+    """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "minutes": n,
+    "players": {id: {"name", "team", "place", "fp", "tp", "x", "z"}}}; None outside a match."""
+    pid, base = proc()
+    with open(f"/proc/{pid}/mem", "rb") as f:
+        def rd(va, n):
+            f.seek(base + va)
+            return f.read(n)
+
+        def u32(va):
+            return struct.unpack("<I", rd(va, 4))[0]
+
+        roster = u32(VA_ROSTER_PTR)
+        if not 0x08000000 <= roster < 0x20000000:
+            return None
+        array = u32(roster + 0x08)
+        count = struct.unpack("<H", rd(roster + 0x18, 2))[0]
+        if not 0 < count <= 32:
+            return None
+        players = {}
+        for pid_ in range(count):
+            p = u32(array + 4 * pid_)
+            if not p:
+                continue
+            rec, pos = u32(p + 0x68), u32(p + 0x84)
+            fp, tp = struct.unpack("<HH", rd(rec + 0x34, 4))
+            team, place = struct.unpack("<bB", rd(rec + 0x56, 2))
+            x, z = struct.unpack("<ii", rd(pos, 8))
+            players[pid_] = {"name": rd(p, 16).split(b"\0", 1)[0].decode("ascii", "replace"), "team": team,
+                             "place": place, "fp": fp, "tp": tp, "x": x / 4096, "z": z / 4096}
+        bx, bz, bh = struct.unpack("<iii", rd(VA_BALL, 12))
+        holder, last = struct.unpack("<ii", rd(VA_BALL + 0x48, 8))
+        return {"ball": (bx / 4096, bz / 4096, bh / 4096), "holder": holder, "last": last,
+                "minutes": u32(VA_MATCH_MINUTES), "players": players}

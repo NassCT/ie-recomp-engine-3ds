@@ -1,0 +1,157 @@
+# IE3's match memory
+
+What holds a match of Inazuma Eleven 3 *Team Ogre Attacks!* (Europe, `CTR-P-AXGP`) in memory, as far as it was
+measured, and what the port builds on it: the detailed **match statistics** (possession, shots, saves, passes,
+balls won, techniques) of the pause menu's Match page and of the card after the final whistle, as on the DS games.
+The DS engine's counterpart is `docs/modding/MATCH-AI.md` (IE2): IE3's match engine turns out to be laid out the
+same way (a roster of 32 players, a place and an order per player, the ball with its holder at +0x48).
+
+Measured on 2026-12-22 with the tools below, in two matches started from real saves:
+
+- a **4v4** practice match (chapter 1, Raimon pitch, "FFI Trials Team A", save `ch1_before_11v11_kickoff`,
+  then Silvia's "Yes");
+- the **11v11** selection match (chapter 1, FFI Trials Team A against Team B, save `ch1_selection_match_day`).
+
+The addresses are those of `ina_main3ogre` loaded at `0x00C6B000` (data `0x08B1E000`, bss `0x08B21F7C`; the
+session log says it: `ldr:ro: loaded ina_main3ogre at ...`), where the engine always loads it for this cartridge.
+The code is `runtime/src/frontend/ie3_match_memory.h`.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `NTR_WATCH=<addr>[+<size>][:r\|:w\|:rw],...` | Logs every access of the guest code to the ranges, with the recompiled guest function that made it and the value before and after a write (`NTR_WATCH_LOG=<file>`, `NTR_WATCH_MAX=<lines>`). Linux x86-64 only. The watched pages are protected; an access faults, is logged, runs alone (trap flag) and the page is protected again. Rewind's write tracking stays off meanwhile. `runtime/src/memory.cpp` |
+| `tools/ie3_play/xref.py <lo> [<hi>]` | Lists the literal-pool words of `ina_main3ogre` that point into a range of its data, and the instructions that load them (from the recompiled C's comments, `--gen build/generated-ie3_eur`): who uses a global |
+| `tools/ie3_play/match.py` | The bot that plays a match ([README](../tools/ie3_play/README.md)) |
+| `NTR_STATS_LOG=<n>` | A `[stats]` line every n frames of a match: holder, goals, possession, shots, passes, balls won, techniques |
+
+How the map was found: the score's struct (`0x08B40A60`) and the match manager (`0x08B3D6C0`, 933 loads) from
+`xref.py`; the manager's sub-object at `0x08B3DFC4` lists the players of both teams; snapshots of the heap taken
+with the game stopped (`SIGSTOP`) a few frames apart gave the places and the ball; `NTR_WATCH` on the ball's
+holder gave the function that sets it (`ina_main3ogre+0x10E7B8`, the holder passed as a signed byte) and, from it,
+the roster lookup (`+0x194A6C`) and the team of a player (`+0x196334`).
+
+## The map
+
+### Roster
+
+`*0x08B1E390` is the roster object (vtable `0x00F41934`):
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0x08 | 4 | The array of player pointers, **by id** (the ids the ball's holder uses) |
+| +0x18 | 2 | Its size: 32. Ids 0-15 the player's team, 16-31 the rival (4v4: 0-3 and 16-19; 11v11: 0-10 and 16-26) |
+| +0x1C | 4 | The position records (below), one after the other |
+| +0x20 | 4 | The order records (below) |
+
+The manager also lists them by team: `0x08B3DFCC` (11 pointers, the player's team) and `0x08B3DFF8` (11, the
+rival).
+
+### A player (0x98 bytes)
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0x00 | 16 | Name in ASCII (Europe), e.g. `Mark Evans` |
+| +0x68 | 4 | His **match record** (0x6C bytes) |
+| +0x6C | 2 × 2 | FP and TP at kick-off |
+| +0x84 | 4 | His **position record** |
+| +0x88 | 4 | His **order record** |
+
+### Match record (0x6C bytes)
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0x34 | 2 | **FP now** (goes down in duels and runs: 78 → 68 after a duel) |
+| +0x36 | 2 | **TP now** (goes down when he uses a technique: Mark Evans 94 → 57 after his keeper techniques, Jude Sharp 78 → 4) |
+| +0x56 | 1 | **Team**: 0 the player's, 1 the rival |
+| +0x57 | 1 | **Formation place**, 1-11; **1 is the keeper** (Mark Evans, Darren LaChance, Hurley Kane in the 4v4) |
+
+### Position record (0x20 bytes)
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0x00 | 4 | x, 20.12 fixed point (world units) |
+| +0x04 | 4 | z (along the pitch), 20.12 |
+| +0x0C | 4 | A countdown that runs while he moves |
+| +0x10 | 4 | A state (3 before kick-off) |
+
+The 11v11 pitch spans about x 100-520, z 45-720 (the player's keeper at z 719 in the first half, the rival's at
+z 48); the 4v4 pitch about x 125-400, z 25-375. Kick-off spot: (307, 384) in 11v11.
+
+### Order record (0x90 bytes)
+
+As on IE2: +0x00 and +0x04 the place he runs to (20.12), +0x1C the state of his order (low byte: `0x2D`, `0x2F`,
+`0x0B`, `0x10`, `0x11`, `0x09`... ; the high half counts down during some), +0x20 its countdown, +0x88 a counter
+that grows while he keeps the ball. Which codes are ordinary runs was not measured yet (the IE2 difficulty only
+moves those).
+
+### Ball (`0x08B442E0`, 203 loads)
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0x00, +0x04, +0x08 | 4 each | x, z, height (20.12) |
+| +0x0C–0x14 | 12 | The last place |
+| +0x20, +0x24 | 4 each | Another place (equal to the ball's once it stopped at a keeper; not measured further) |
+| +0x48 | 4 | **The holder's id** (signed), -1 when nobody holds it. Written by `ina_main3ogre+0x10E7B8` (taken) and `+0x10D3AC` (let go) |
+| +0x4C | 4 | Who kicked or touched it last, while nobody holds it (-1 while someone does) |
+
+The ball is not moved during the cut-ins of a technique, a duel's menu or the keeper's menu (it stays where the
+action started): the statistics count only open play.
+
+### Clock, score, scenes
+
+| Where | What |
+|---|---|
+| `0x08B40AE8`, `0x08B40AE9` | Live score (ours, theirs), as before (`ie3_save.h`) |
+| `0x08B3D6C4` | 11v11 match clock: the minutes the scoreboard shows (0 at kick-off, 16 after the first long attack) |
+| `0x08B40A60` | Play frames: counts in open play and during cut-ins (the 4v4 battles' clock runs from it) |
+| `0x08B40F66` | Live chapter (as before) |
+| `*0x08B1E4D8` | The play scene: +0x2C its main sub-scene, +0x30 the second one. **Open play** is main = `MainPlayAction` (vtable `0x00F3DEF8`) with second = `SubPlayAction11v11` (`0x00F3D9C8`) or `SubPlayActionMini` (`0x00F3F4F0`). A duel's menu (`SubPlayEncount`), the keeper's menu (`SubPlayShootGK`), a technique's cut-in (`MainPlayEvent3D`), a set piece (`MainPlayFormation`) are not open play. A shot from the kick-off spot showed main `0x00F3D6D4` |
+
+## The statistics
+
+`speedrun_game.cpp` reads the map every frame of an 11v11 match (`ie3_match::read_sample`) into the DS engine's
+tracker (`frontend/match_stats.h`), unchanged:
+
+| Statistic | From |
+|---|---|
+| Goals | The live score |
+| Possession | Frames of open play with a holder, by his team |
+| Passes | The ball let go and taken by a teammate |
+| Balls won | The ball taken from the other team (a duel won, an interception, a loose ball) |
+| Shots | A kicked ball reaching 64 units of the rival keeper (place 1), a shot scene (main `0x00F3D6D4`, or the keeper's menu `SubPlayShootGK` `0x00F3D24C`: the team of the ball's last touch, +0x4C), or a goal |
+| Saves | A shot then held by the keeper |
+| Techniques | A player whose TP goes down |
+
+A kick's flight ends after 240 frames of open play without a holder: a cut-in or a menu does not count, so a
+shot shown in a cut-in and then caught is still a save (on the DS cartridges, where cut-ins are short, it changes
+nothing). The 4v4 battles are not tracked (as before: the card and the Match page are for 11v11 matches).
+
+Seen in game (selection match, the bot playing ours, English menus): the `[stats]` lines (`NTR_STATS_LOG=120`)
+followed the match: the kick-off shot caught by the rival keeper (the ball won 0-1), passes 1-5, balls won 1-3,
+the rival's goal counted with its shot (0-1, shots 0-1), techniques 1-2, possession 13 % for the bot's side after
+about 20 000 frames. The shot-scene rule (`shot_team`) came after that run: it is covered by `test_speedrun`, not
+yet seen in game.
+
+## The match difficulty: where to start
+
+Not done yet (IE1 and IE2 come first). The DS engine's `runtime/src/match_ai.cpp` and its `MATCH-AI.md` give the
+design; on IE3:
+
+1. Measure which order codes (order record +0x1C, low byte) are ordinary runs: sample every rival's code, his place
+   and his order's place (+0x00, +0x04) during open play with `match_state.py`-style reads, as `MATCH-AI.md` did
+   on IE2 (`0x2D`, `0x2F`, `0x0E`, `0x02` there). `NTR_WATCH` on one rival's order record (`*(player+0x88)`, 0x90
+   bytes, `:w`) gives the AI function that rewrites it.
+2. Check with a `poke` loop that a rival's order place set every frame brings him there at his own speed.
+3. Write the orders from the game thread (a hook at a VBlank, not the frontend thread that reads the statistics),
+   only for rivals (team 1, place ≠ 1) in an ordinary run and only in open play (`open_play()` here).
+4. Plumbing as on DS: `[game] match_difficulty`, `NTR_MATCH_DIFFICULTY`, the General page, the 6 languages;
+   Normal must stay byte for byte the game.
+
+## Still to find
+
+- The order codes that are ordinary runs, then IE3's **match difficulty** (IE2: rivals pressing, marking, running
+  into space through their orders; `MATCH-AI.md` of the DS engine).
+- The players' match stats (kick, body, control...) during a match, the decisions (pass, shot, duel command,
+  technique), the half-time side change in the map (the keepers are read live, so the statistics follow it).
+- *Bomb Blast* / *Lightning Bolt* (`inazuma3` tree) and the Japanese cartridges: not measured.

@@ -3,6 +3,8 @@
 // memory state. Prints one line per failed check and "ok" at the end; exits with 1 if any failed.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -10,6 +12,7 @@
 #include <vector>
 
 #include "frontend/frontend.h"
+#include "frontend/ie3_match_memory.h"
 #include "frontend/json_value.h"
 #include "frontend/match_stats.h"
 #include "frontend/speedrun.h"
@@ -190,6 +193,103 @@ void test_match() {
     expect(us.possession_frames == before, "no possession outside open play");
     m.reset();
     expect(m.team(0).goals == 0 && m.possession_percent(0) == 50, "reset");
+
+    // IE3: a shot the game shows (shot_team) counts even with no kick seen; the cut-in that follows (not open
+    // play, longer than a flight) does not end it, so the keeper's catch is a save.
+    frontend::MatchStatsTracker t;
+    for (int i = 0; i < 10; ++i) t.sample(sample(-1, -1, 300, 400));
+    frontend::MatchSample shown = sample(-1, -1, 300, 400);
+    shown.shot_team = 0;
+    shown.open_play = false;
+    t.sample(shown);
+    t.sample(shown);  // the same shot: counted once
+    frontend::MatchSample cut = sample(-1, -1, 300, 400);
+    cut.open_play = false;
+    for (int i = 0; i < 1000; ++i) t.sample(cut);
+    t.sample(sample(11, 1, 308, 32));
+    expect(t.team(0).shots == 1 && t.team(1).saves == 1, "a shown shot, then the keeper's save");
+}
+
+// A guest memory made of the pages a test writes (ie3_match_memory.h reads through it).
+struct FakeMemory {
+    std::map<uint32_t, std::vector<uint8_t>> pages;
+    uint8_t *at(uint32_t addr) {
+        auto &page = pages[addr & ~0xFFFu];
+        if (page.empty()) page.assign(0x1000, 0);
+        return page.data() + (addr & 0xFFFu);
+    }
+    void w8(uint32_t a, uint8_t v) { *at(a) = v; }
+    void w16(uint32_t a, uint16_t v) { std::memcpy(at(a), &v, 2); }
+    void w32(uint32_t a, uint32_t v) { std::memcpy(at(a), &v, 4); }
+    bool readable(uint32_t addr, uint32_t size) const {
+        for (uint64_t p = addr & ~0xFFFull; p < uint64_t(addr) + size; p += 0x1000)
+            if (!pages.count(uint32_t(p))) return false;
+        return true;
+    }
+    uint8_t u8(uint32_t a) const { return pages.at(a & ~0xFFFu)[a & 0xFFFu]; }
+    uint16_t u16(uint32_t a) const { return uint16_t(u8(a) | (u8(a + 1) << 8)); }
+    uint32_t u32(uint32_t a) const { return uint32_t(u16(a)) | (uint32_t(u16(a + 2)) << 16); }
+};
+
+// IE3's match memory (ie3_match_memory.h): a 4v4 as the game lays it out, read into a sample.
+void test_ie3_match_memory() {
+    namespace im = frontend::ie3_match;
+    FakeMemory m;
+    const uint32_t roster = 0x1528E564, array = 0x14CAED00;
+    m.w32(im::kVaRosterPtr, roster);
+    m.w32(roster + im::kRosterArray, array);
+    m.w16(roster + im::kRosterCount, 32);
+    for (int k = 0; k < 32; ++k) m.w32(array + 4 * k, 0);
+    // ids 0-3 ours, 16-19 theirs; place 1 the keeper; positions in 20.12
+    const int ids[8] = {0, 1, 2, 3, 16, 17, 18, 19};
+    for (int k = 0; k < 8; ++k) {
+        const uint32_t p = 0x14CAD980 + 0x98 * k, rec = 0x14CAEE00 + 0x6C * k, pos = 0x08B5C60C + 0x20 * k;
+        m.w32(array + 4 * ids[k], p);
+        m.w32(p + im::kPlayerMatch, rec);
+        m.w32(p + im::kPlayerPosition, pos);
+        m.w16(rec + im::kMatchTp, uint16_t(50 + k));
+        m.w8(rec + im::kMatchTeam, k < 4 ? 0 : 1);
+        m.w8(rec + im::kMatchPlace, uint8_t(k % 4 + 1));
+        m.w32(pos + im::kPositionX, uint32_t((256 + k) << 12));
+        m.w32(pos + im::kPositionZ, uint32_t(k < 4 ? 333 << 12 : 43 << 12));
+    }
+    m.w32(im::kVaBall + im::kBallX, 255u << 12);
+    m.w32(im::kVaBall + im::kBallZ, 224u << 12);
+    m.w32(im::kVaBall + im::kBallHolder, 17);
+    // the scene: action + 4v4 play
+    const uint32_t play = 0x15000000, main = 0x15000100, sub = 0x15000200;
+    m.w32(im::kVaPlayScene, play);
+    m.w32(play + im::kPlaySceneMain, main);
+    m.w32(play + im::kPlaySceneSub, sub);
+    m.w32(main, im::kVtMainPlayAction);
+    m.w32(sub, im::kVtSubPlayActionMini);
+    frontend::MatchSample s;
+    expect(im::read_sample(m, s), "the match memory is read");
+    expect(s.holder == 17 && s.holder_team == 1 && !s.holder_keeper, "their player 17 holds the ball");
+    expect(s.team[0] == 0 && s.team[3] == 0 && s.team[16] == 1 && s.team[19] == 1 && s.team[4] == -1,
+           "teams by id, -1 off the field");
+    expect(s.tp[16] == 54 && s.tp[0] == 50, "TP by id");
+    expect(s.have_keepers && s.keeper_x[0] == 256 && s.keeper_y[0] == 333 && s.keeper_x[1] == 260 &&
+               s.keeper_y[1] == 43,
+           "the keepers are the players of place 1");
+    expect(s.ball_x == 255 && s.ball_y == 224 && s.open_play, "the ball, in open play");
+    m.w32(sub, 0x00F3E21C);  // a duel (SubPlayEncount)
+    m.w32(im::kVaBall + im::kBallHolder, 0xFFFFFFFFu);
+    frontend::MatchSample duel;
+    expect(im::read_sample(m, duel) && !duel.open_play && duel.holder == -1 && duel.holder_team == -1,
+           "a duel: not open play, nobody holds the ball");
+    m.w32(sub, im::kVtSubPlayShootGK);  // their 17 shot: our keeper's menu
+    m.w32(im::kVaBall + im::kBallLastTouch, 17);
+    frontend::MatchSample gk;
+    expect(im::read_sample(m, gk) && gk.shot_team == 1 && !gk.open_play, "the keeper's menu: their shot");
+    m.w32(sub, im::kVtSubPlayAction11v11);
+    m.w32(main, im::kVtMainPlayShot);  // our 3 shot from the kick-off spot
+    m.w32(im::kVaBall + im::kBallLastTouch, 3);
+    frontend::MatchSample shot;
+    expect(im::read_sample(m, shot) && shot.shot_team == 0, "the shot scene: our shot");
+    m.w32(im::kVaRosterPtr, 0);
+    frontend::MatchSample none;
+    expect(!im::read_sample(m, none), "no roster: nothing read");
 }
 
 
@@ -353,6 +453,7 @@ int main(int argc, char **argv) {
     test_format();
     test_runs(work.string());
     test_match();
+    test_ie3_match_memory();
     test_ie3_run(work.string());
     std::filesystem::remove_all(work);
     if (g_failures) return 1;
