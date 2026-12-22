@@ -2,6 +2,7 @@
 // [mods] enabled filtering, and --mods override precedence.
 
 #include "mods.h"
+#include "frontend/ie_config.h"
 
 #include <chrono>
 #include <cstdio>
@@ -136,12 +137,93 @@ void test_override_setter_state() {
     CHECK(!mods::enabled_override().has_value());
 }
 
+// settings.json: options with texts in one or several languages, defaults, bad files refused.
+void test_options_parse() {
+    std::vector<mods::Option> opts;
+    std::string error;
+    CHECK(mods::parse_options(R"({"settings": [
+        {"id": "kits", "label": {"en": "Kits", "fr": "Maillots", "ja": "ユニフォーム"}, "hint": "Which kits",
+         "default": "away", "options": [{"id": "home", "label": {"en": "Home", "fr": "Domicile"}}, {"id": "away"}]},
+        {"id": "hud", "label": "HUD", "default": "nope", "options": [{"id": "big", "label": "Big"}, {"id": "small", "label": "Small"}]}
+    ]})", opts, error));
+    CHECK(opts.size() == 2);
+    CHECK(opts[0].id == "kits" && opts[0].fallback == "away");
+    CHECK(opts[0].label.get("fr") == "Maillots");
+    CHECK(opts[0].label.get("ja") == "ユニフォーム");
+    CHECK(opts[0].label.get("de") == "Kits");   // English when the language is missing
+    CHECK(opts[0].hint.get("it") == "Which kits"); // one text for every language
+    CHECK(opts[0].choices[1].label.get("fr") == "away"); // no label: the id
+    CHECK(opts[1].fallback == "big");            // unknown default: the first choice
+
+    CHECK(!mods::parse_options("{nope", opts, error));
+    CHECK(!mods::parse_options(R"({"settings": [{"id": "a/b", "options": [{"id": "x"}]}]})", opts, error));
+    CHECK(!mods::parse_options(R"({"settings": [{"id": "a", "options": []}]})", opts, error));
+    CHECK(!mods::parse_options(R"({"settings": [{"id": "a", "options": [{"id": "../x"}]}]})", opts, error));
+}
+
+// The player's choices in [mod_settings], and the folders they pick (options/<id>/<choice>/),
+// applied right after their mod.
+void test_option_choices_and_layers() {
+    TempDir tmp;
+    const fs::path mod = tmp.root / "mods" / "kits_pack";
+    write_file(mod / "mod.ini", "[mod]\nname = Kits Pack\nversion = 1.2\ndescription = New kits\n");
+    write_file(mod / "settings.json", R"({"settings": [
+        {"id": "kits", "label": "Kits", "default": "home", "options": [{"id": "home"}, {"id": "away"}]},
+        {"id": "ball", "label": "Ball", "options": [{"id": "classic"}, {"id": "gold"}]}]})");
+    fs::create_directories(mod / "hd" / "textures");
+    fs::create_directories(mod / "options" / "kits" / "away" / "hd" / "textures");
+    fs::create_directories(mod / "options" / "kits" / "home" / "textures");
+    fs::create_directories(mod / "options" / "ball" / "gold" / "romfs");
+
+    mods::ModInfo info = mods::read_mod(mod);
+    CHECK(info.name == "Kits Pack" && info.version == "1.2" && info.description == "New kits");
+    CHECK(info.options.size() == 2 && info.problem.empty());
+
+    const fs::path ini_path = tmp.root / "ie3ogre.ini";
+    write_file(ini_path, "[mods]\nenabled = kits_pack\n");
+    frontend::IniFile ini;
+    CHECK(ini.load(ini_path));
+    CHECK(mods::option_choice(ini, info.name, info.options[0]) == "home"); // the default
+    mods::Discovery d = mods::discover(tmp.root, "ie3", ini_path);
+    CHECK(d.layers.size() == 2);
+    CHECK(d.layers[1] == mod / "options" / "kits" / "home");
+    CHECK(d.texture_folders.size() == 2);
+    CHECK(d.texture_folders[0] == mod / "hd" / "textures");
+    CHECK(d.texture_folders[1] == mod / "options" / "kits" / "home" / "textures");
+
+    mods::set_option_choice(ini, info.name, "kits", "away");
+    mods::set_option_choice(ini, info.name, "ball", "gold");
+    CHECK(ini.save(ini_path));
+    frontend::IniFile again;
+    CHECK(again.load(ini_path));
+    CHECK(again.get("mod_settings", "Kits Pack / kits") == "away");
+    d = mods::discover(tmp.root, "ie3", ini_path);
+    CHECK(d.layers.size() == 3);
+    CHECK(d.layers[1] == mod / "options" / "kits" / "away");
+    CHECK(d.layers[2] == mod / "options" / "ball" / "gold");
+    CHECK(d.texture_folders.size() == 2);
+    CHECK(d.texture_folders[1] == mod / "options" / "kits" / "away" / "hd" / "textures");
+
+    // a stored choice that is not one of the option's: the default
+    again.set("mod_settings", "Kits Pack / kits", "third");
+    CHECK(mods::option_choice(again, info.name, info.options[0]) == "home");
+
+    // a broken settings.json: no options, the mod still applies
+    write_file(mod / "settings.json", "{\"settings\": 3}");
+    info = mods::read_mod(mod);
+    CHECK(info.options.empty() && !info.problem.empty());
+    d = mods::discover(tmp.root, "ie3", ini_path);
+    CHECK(d.layers.size() == 1);
+}
+
 } // namespace
 
 int main() {
     test_legacy_scan_discovers_textures_and_hd_textures();
     test_ini_enabled_filtering_order_and_launcher_layout();
     test_override_setter_state();
+    test_options_parse();
+    test_option_choices_and_layers();
     std::printf("test_mods: all checks passed\n");
     return 0;
 }

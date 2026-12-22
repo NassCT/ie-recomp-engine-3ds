@@ -53,8 +53,8 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Performance benchmark | yes | yes | same | same texts and buttons |
 | Screen filter | Pixels, Soft, Sharp, LCD | Pixel, Smooth, Sharp, LCD | fixed | « Soft » (FR « Doux ») and the DS help, « 3DS screen's grid »; « Pixel » kept (glossary) |
 | Frame rate 60 / 30 | yes | yes | same | |
-| 3D at 60 fps | help: needs a 3D resolution above DS original | help: GPU renderer | left | IE3's in-between frames are made on the GPU renderer, at any resolution; the DS sentence would be wrong |
-| Texture smoothing | help: blends the 3D's pictures | help: 3D only, 2D stays crisp | left | the 3DS filters textures itself; IE3's text says what its switch does |
+| 3D at 60 fps | help: needs a 3D resolution above DS original | the DS sentence, ending « Needs the graphics card renderer (Vulkan or Metal) » | fixed | IE3's in-between frames are made by the graphics card renderer at any 3D resolution; the switch is dimmed with the software renderer, as the DS dims it at ×1 |
+| Texture smoothing | help: blends the 3D's pictures | the DS sentence: « Blends the pixels of the pictures on the 3D, as the 3DS does », 2D stays crisp | fixed | the 3DS filters the pictures the game asks it to (the DS never does): on, IE3 does as the 3DS; off, they show their pixels |
 | HUD size, Camera zoom | no | yes | IE3 only | widescreen tools of the 3DS port |
 | Renderer | Auto, D3D11, D3D12, Vulkan, OpenGL | Auto, D3D11, (Metal), Vulkan, OpenGL | left | no Direct3D 12 choice yet on IE3; help now the DS sentence (« Auto picks Vulkan or Metal ») |
 | Anti-aliasing, FSR 1 | yes | yes | same | « Needs Vulkan or Metal » instead of Direct3D 12 or Vulkan |
@@ -97,7 +97,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 | Item | DS | IE3 | Status | Note |
 |---|---|---|---|---|
-| Mods page | list of mods with options | message only | left | IE3 mods have no options file yet (`docs/MODS.md`); the page says so in the DS words |
+| Mods page | list of mods with options | same | fixed | the DS `settings.json` and `[mod_settings]`; a choice picks the mod's `options/<option>/<choice>/` files (`docs/MODS.md`), applied at the next start (the page says so) |
 | Quick saves: 6 slots, Save / Load / Erase, questions, notes | yes | yes | same | |
 | Achievements page | yes | yes | same | |
 
@@ -114,9 +114,8 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Count
 
-- Gaps found on the IE3 side: 21 (17 fixed, 4 left).
-- Left: the « 3D at 60 fps » and « Texture smoothing » help texts (IE3's say what its switches do),
-  no Direct3D 12 choice, Mods page without options.
+- Gaps found on the IE3 side: 21 (20 fixed, 1 left).
+- Left: no Direct3D 12 choice.
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

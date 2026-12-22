@@ -2,6 +2,7 @@
 
 #include "dump.h"
 #include "frontend/ie_config.h"
+#include "frontend/json_value.h"
 #include "frontend/session.h"
 #include "level5.h"
 #include "log.h"
@@ -10,6 +11,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <vector>
@@ -24,6 +27,31 @@ namespace {
 std::vector<fs::path> textures;
 std::string current_game;
 std::optional<std::string> g_enabled_override;
+std::vector<ModInfo> g_in_use;
+
+// Option and choice ids end up in an INI key and a folder name.
+bool usable_id(const std::string &id) {
+    return !id.empty() && id != "." && id != ".." && id.find_first_of("/\\=[]\n\r:*?\"<>|") == std::string::npos;
+}
+
+Text read_text(const frontend::json::JVal *node) {
+    Text t;
+    if (!node) return t;
+    if (node->is_string()) t.by_language[""] = node->s;
+    else if (node->is_object())
+        for (const auto &[lang, v] : node->obj)
+            if (v.is_string()) t.by_language[frontend::to_lower_ascii(lang)] = v.s;
+    return t;
+}
+
+std::string option_key(const std::string &mod, const std::string &option) { return mod + " / " + option; }
+
+bool read_text_file(const fs::path &path, std::string &out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
 
 bool is_safe_mod_id(const std::string &name) {
     return !name.empty() && name[0] != '.' && name.find('/') == std::string::npos &&
@@ -37,6 +65,99 @@ const std::optional<std::string> &enabled_override() { return g_enabled_override
 
 const std::vector<fs::path> &texture_folders() { return textures; }
 const std::string &game() { return current_game; }
+const std::vector<ModInfo> &in_use() { return g_in_use; }
+
+const std::string &Text::get(const std::string &language) const {
+    static const std::string none;
+    for (const std::string &want : {language, std::string("en"), std::string()})
+        if (auto it = by_language.find(want); it != by_language.end() && !it->second.empty()) return it->second;
+    for (const auto &[lang, text] : by_language)
+        if (!text.empty()) return text;
+    return none;
+}
+
+bool parse_options(const std::string &text, std::vector<Option> &out, std::string &error) {
+    out.clear();
+    frontend::json::JVal root;
+    if (!frontend::json::parse_json(text, root) || !root.is_object()) {
+        error = "not valid JSON";
+        return false;
+    }
+    const frontend::json::JVal *list = root.find("settings");
+    if (!list || !list->is_array()) {
+        error = "no \"settings\" list";
+        return false;
+    }
+    for (const frontend::json::JVal &node : list->arr) {
+        Option o;
+        if (const auto *id = node.find("id")) o.id = id->as_string();
+        o.label = read_text(node.find("label"));
+        o.hint = read_text(node.find("hint"));
+        if (const auto *def = node.find("default")) o.fallback = def->as_string();
+        if (const auto *choices = node.find("options"); choices && choices->is_array())
+            for (const frontend::json::JVal &c : choices->arr) {
+                Option::Choice choice;
+                if (const auto *id = c.find("id")) choice.id = id->as_string();
+                choice.label = read_text(c.find("label"));
+                if (!usable_id(choice.id)) {
+                    error = (o.id.empty() ? std::string("an option") : o.id) + ": a choice without a usable id";
+                    return false;
+                }
+                if (choice.label.by_language.empty()) choice.label.by_language[""] = choice.id;
+                o.choices.push_back(std::move(choice));
+            }
+        if (!usable_id(o.id) || o.choices.empty()) {
+            error = "an option without a usable id or without choices";
+            return false;
+        }
+        if (o.label.by_language.empty()) o.label.by_language[""] = o.id;
+        bool listed = false;
+        for (const Option::Choice &c : o.choices) listed |= c.id == o.fallback;
+        if (!listed) o.fallback = o.choices.front().id; // a missing or unknown default: the first choice
+        out.push_back(std::move(o));
+    }
+    return true;
+}
+
+ModInfo read_mod(const fs::path &folder) {
+    ModInfo m;
+    m.folder = folder;
+    m.name = folder.filename().string();
+    frontend::IniFile ini;
+    if (ini.load(folder / "mod.ini")) {
+        if (std::string v = ini.get("mod", "name"); !v.empty()) m.name = v;
+        m.version = ini.get("mod", "version");
+        m.description = ini.get("mod", "description");
+    }
+    std::string text;
+    if (read_text_file(folder / kOptionsFile, text) && !parse_options(text, m.options, m.problem)) {
+        m.options.clear();
+        LOG("mods: %s: %s: %s (options ignored)", m.name.c_str(), kOptionsFile, m.problem.c_str());
+    }
+    return m;
+}
+
+std::string option_choice(const frontend::IniFile &ini, const std::string &mod, const Option &option) {
+    const std::string stored = ini.get(kOptionsSection, option_key(mod, option.id));
+    for (const Option::Choice &c : option.choices)
+        if (c.id == stored) return stored;
+    return option.fallback;
+}
+
+void set_option_choice(frontend::IniFile &ini, const std::string &mod, const std::string &option,
+                       const std::string &choice) {
+    ini.set(kOptionsSection, option_key(mod, option), choice);
+}
+
+std::vector<fs::path> chosen_option_folders(const ModInfo &mod, const frontend::IniFile &ini) {
+    std::vector<fs::path> out;
+    std::error_code ec;
+    for (const Option &o : mod.options) {
+        fs::path dir = mod.folder / "options" / o.id / option_choice(ini, mod.name, o);
+        if (fs::is_directory(dir, ec)) out.push_back(std::move(dir));
+    }
+    return out;
+}
 
 Discovery discover(const fs::path &data_dir, const std::string &game, const fs::path &ini_path,
                    const std::optional<std::string> &override_list) {
@@ -45,12 +166,13 @@ Discovery discover(const fs::path &data_dir, const std::string &game, const fs::
 
     bool has_filter = false;
     std::vector<std::string> filter_names;
+    frontend::IniFile ini;
+    if (!ini_path.empty()) ini.load(ini_path);
     if (override_list.has_value()) {
         has_filter = true;
         filter_names = frontend::parse_binding_list(*override_list);
     } else if (!ini_path.empty()) {
-        frontend::IniFile ini;
-        if (ini.load(ini_path) && ini.has("mods", "enabled")) {
+        if (ini.has("mods", "enabled")) {
             has_filter = true;
             filter_names = frontend::parse_binding_list(ini.get("mods", "enabled"));
         }
@@ -84,8 +206,12 @@ Discovery discover(const fs::path &data_dir, const std::string &game, const fs::
     }
 
     for (const fs::path &mod : out.enabled_mods) {
-        if (fs::is_directory(mod / "textures", ec)) out.texture_folders.push_back(mod / "textures");
-        if (fs::is_directory(mod / "hd" / "textures", ec)) out.texture_folders.push_back(mod / "hd" / "textures");
+        out.layers.push_back(mod);
+        for (fs::path &dir : chosen_option_folders(read_mod(mod), ini)) out.layers.push_back(std::move(dir));
+    }
+    for (const fs::path &layer : out.layers) {
+        if (fs::is_directory(layer / "textures", ec)) out.texture_folders.push_back(layer / "textures");
+        if (fs::is_directory(layer / "hd" / "textures", ec)) out.texture_folders.push_back(layer / "hd" / "textures");
     }
     return out;
 }
@@ -101,12 +227,18 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     const fs::path ini_path = frontend::resolve_ie3_config_path(program_id, platform::config_path(),
                                                                 platform::data_dir(), platform::ie_recomp_mode());
     Discovery disc = discover(platform::data_dir(), game, ini_path, effective_override);
-    std::vector<fs::path> enabled = std::move(disc.enabled_mods);
     {
         std::string names; // the session's start line ("mods: none" until now)
-        for (const fs::path &m : enabled) names += (names.empty() ? "" : ", ") + m.filename().string();
+        for (const fs::path &m : disc.enabled_mods) names += (names.empty() ? "" : ", ") + m.filename().string();
         session::info("mods", names.empty() ? "none" : names);
     }
+    g_in_use.clear();
+    for (const fs::path &m : disc.enabled_mods) g_in_use.push_back(read_mod(m));
+    // each mod's files, then those of its chosen options (options/<id>/<choice>/), which win over them
+    std::vector<fs::path> enabled = std::move(disc.layers);
+    for (const fs::path &layer : enabled)
+        if (layer.parent_path().parent_path().filename() == "options")
+            LOG("mods: option files from %s", layer.string().c_str());
     current_game = game;
     textures = std::move(disc.texture_folders);
 
@@ -233,7 +365,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
         if (fs::exists(own / code, ec))
             LOG("mods: %s changes the game's code, which is recompiled ahead of time; it isn't applied",
                 (own / code).string().c_str());
-    if (!enabled.empty()) LOG("mods: %zu mod%s on", enabled.size(), enabled.size() == 1 ? "" : "s");
+    if (!g_in_use.empty()) LOG("mods: %zu mod%s on", g_in_use.size(), g_in_use.size() == 1 ? "" : "s");
 }
 
 } // namespace mods

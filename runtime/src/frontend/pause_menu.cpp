@@ -2,6 +2,7 @@
 
 #include "achievements.h"
 #include "controls_diagram.h"
+#include "mods.h"
 #include "savestate.h"
 #include "settings.h"
 #include "ui/fonts_embedded.h"
@@ -113,6 +114,9 @@ struct State {
     bool slots_stale = true;   // read the slots again before drawing them
     std::vector<savestate::SlotInfo> slots;
     std::map<std::string, std::pair<std::filesystem::file_time_type, SDL_Texture *>> pictures;
+
+    // Mods: the mod whose options the page shows ("": the list)
+    std::string mod;
 };
 
 State g_st;
@@ -1263,13 +1267,16 @@ void draw_display_page() {
         changed = true;
     }
 
+    // The DS games' sentences, true to IE3: its in-between frames are made by the graphics card
+    // renderer (at any 3D resolution, where the DS needs one above ×1), and the 3DS itself filters
+    // the pictures the game asks it to (the DS never does).
     const bool cap_30 = (s.fps_cap == 30);
     changed |= toggle_row("disp_interp", ui::L("3D at 60 fps"), s.frame_interpolation,
                           cap_30 ? ui::L("Not used while Frame rate is set to 30 fps.")
-                                 : ui::L("Draws in-between frames on the GPU renderer so 30 fps 3D scenes move at 60 fps."),
-                          cap_30);
+                                 : ui::L("Adds in-between frames so the 3D moves at 60 frames per second instead of 30, one frame later. Needs the graphics card renderer (Vulkan or Metal)."),
+                          cap_30 || !s.gpu_renderer);
     changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
-                          ui::L("Softens the textures of the 3D world with linear filtering. Menus, the HUD and 2D sprites always stay crisp."));
+                          ui::L("Blends the pixels of the pictures on the 3D, as the 3DS does. Menus, the HUD and 2D sprites always stay crisp."));
     changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%",
                           ui::L("Size of 2D dialogue boxes and overlays in widescreen, with the graphics card renderer."));
     changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
@@ -2790,8 +2797,6 @@ void draw_general_page() {
     }
 }
 
-// The Mods page. Mods are applied when the game starts (mods.h); this engine has no mod options
-// (the DS engine's settings.json), so the page says so, as the DS menu does without any.
 // --- Quick saves (the DS engine's Savestates page) -------------------------------------------
 
 // A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed.
@@ -3024,9 +3029,85 @@ void draw_states_page() {
     if (ask_dialog("##delete", ui::L("Erase"), question, ui::L("Erase"), true)) choose(Action::DeleteState, asked);
 }
 
+// --- Mods: the options of the mods in use (settings.json, mods.h), as on the DS engine ---------
+
+const mods::ModInfo *shown_mod() {
+    if (g_st.mod.empty()) return nullptr;
+    for (const mods::ModInfo &m : mods::in_use())
+        if (m.name == g_st.mod && !m.options.empty()) return &m;
+    return nullptr;
+}
+
 void draw_mods_page() {
+    const std::string language = ui::language_code();
+    if (const mods::ModInfo *mod = shown_mod()) {
+        Settings &s = settings();
+        section_header(ui::L("OPTIONS"), true);
+        for (const mods::Option &o : mod->options) {
+            std::vector<std::string> labels;
+            int chosen = -1;
+            const std::string current = mods::option_choice(s.ie_ini, mod->name, o);
+            for (size_t i = 0; i < o.choices.size(); i++) {
+                labels.push_back(o.choices[i].label.get(language));
+                if (o.choices[i].id == current) chosen = int(i);
+            }
+            ImGui::PushID(o.id.c_str());
+            if (choice_row("##choice", o.label.get(language).c_str(), chosen, labels, o.hint.get(language).c_str())) {
+                mods::set_option_choice(s.ie_ini, mod->name, o.id, o.choices[size_t(chosen)].id);
+                s.save();
+            }
+            ImGui::PopID();
+        }
+        // The 3DS engine applies mods when the game starts (the DS one changes its HD font at once).
+        note_box(ui::L("A changed option applies when the game starts again (Restart)."));
+        return;
+    }
+    g_st.mod.clear();
     section_header(ui::L("MODS IN USE"), true);
-    note_box(ui::L("No mod in use has options. Mods are added and turned on in the launcher."));
+    int listed = 0;
+    const char *open_label = ui::L("Options");
+    for (const mods::ModInfo &mod : mods::in_use()) {
+        if (mod.options.empty()) continue;
+        listed++;
+        // Like the DS menu's rows (the launcher's .mod-row): the mods icon on a light tile, the name
+        // and its version, the description below, then Options.
+        char count[64];
+        if (mod.options.size() == 1) std::snprintf(count, sizeof count, "%s", ui::L("1 option"));
+        else std::snprintf(count, sizeof count, ui::L("%d options"), int(mod.options.size()));
+        const std::string desc = mod.description.empty() ? std::string(count) : mod.description;
+        ImGui::PushID(mod.name.c_str());
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float button_w = sk_width(open_label, "sliders", SkSize::Sm);
+        const float tile = U(40), text_x = p.x + tile + U(14), text_w = std::max(U(40), width - (text_x - p.x) - button_w - U(24));
+        const ImVec2 ns = text_size(g_st.fonts.label, 15, mod.name.c_str());
+        const ImVec2 ds = text_size(g_st.fonts.text, 12, desc.c_str(), text_w);
+        const float height = std::max(U(62), ns.y + ds.y + U(16));
+        const float cy = p.y + height / 2;
+        fill_slanted(dl, ImVec2(p.x + U(2), cy - tile / 2), ImVec2(p.x + U(2) + tile, cy + tile / 2), kIconSkew,
+                     rgba(58, 208, 255, 0.1f), rgba(58, 208, 255, 0.1f), -1, U(3));
+        draw_icon(dl, "mods", ImVec2(p.x + U(2) + tile / 2, cy), U(20), kIconBlue, rgba(11, 28, 70));
+        const float ty = cy - (ns.y + ds.y) / 2;
+        text_at(dl, g_st.fonts.label, 15, ImVec2(text_x, ty), kInk, mod.name.c_str());
+        if (!mod.version.empty()) {
+            const std::string v = "v" + mod.version;
+            text_at(dl, g_st.fonts.label, 12,
+                    ImVec2(text_x + ns.x + U(10), ty + (ns.y - text_size(g_st.fonts.label, 12, v.c_str()).y) / 2), kMute,
+                    v.c_str());
+        }
+        text_at(dl, g_st.fonts.text, 12, ImVec2(text_x, ty + ns.y), kMute, desc.c_str(), text_w);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + width - button_w - U(4), cy - U(15)));
+        if (sk(open_label, "sliders", Tone::Glass, SkSize::Sm)) {
+            g_st.mod = mod.name;
+            g_st.reset_page_scroll = true;
+        }
+        dl->AddLine(ImVec2(p.x, p.y + height - 0.5f), ImVec2(p.x + width, p.y + height - 0.5f), kLine, 1);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + height));
+        ImGui::Dummy(ImVec2(width, 0));
+        ImGui::PopID();
+    }
+    if (listed == 0) note_box(ui::L("No mod in use has options. Mods are added and turned on in the launcher."));
 }
 
 // --- the pause screen's frame --------------------------------------------------------------
@@ -3059,7 +3140,13 @@ PageHead page_head() {
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
     case kPageControls: return {ui::L("Controls"), ui::L("The 3DS buttons and the port's shortcuts"), true};
     case kPageGeneral: return {ui::L("General"), ui::L("Port features and notifications"), true};
-    default: return {ui::L("Mods"), ui::L("Settings of the mods in use"), false};
+    default:
+        if (const mods::ModInfo *mod = shown_mod()) { // a mod's options: its name and version, as on DS
+            static std::string version;
+            version = mod->version.empty() ? "" : "v" + mod->version;
+            return {mod->name.c_str(), version.c_str(), false};
+        }
+        return {ui::L("Mods"), ui::L("Settings of the mods in use"), false};
     }
 }
 
@@ -3420,8 +3507,10 @@ void set_open(bool open) {
                 g_st.controls_tab_chosen = true;
             } else if (std::strcmp(env_page, "achievements") == 0) g_st.page = kPageAchievements;
             else if (std::strcmp(env_page, "general") == 0) g_st.page = kPageGeneral;
-            else if (std::strcmp(env_page, "mods") == 0) g_st.page = kPageMods;
-            else if (std::strcmp(env_page, "restore") == 0) {
+            else if (std::strcmp(env_page, "mods") == 0) {
+                g_st.page = kPageMods;
+                if (const char *env_mod = std::getenv("NTR_UI_MOD")) g_st.mod = env_mod; // that mod's options, as on DS
+            } else if (std::strcmp(env_page, "restore") == 0) {
                 g_st.page = kPageGeneral;
                 g_st.confirm_modal = ConfirmModal::Restore;
                 g_st.open_confirm_popup = true;
@@ -3609,7 +3698,9 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         if (next) go_to((g_st.page + 1) % kPageCount);
         if (prev || next) g_st.focus_page = true;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
-            if (!nav_in_left) {
+            if (g_st.page == kPageMods && shown_mod()) { // B goes back from a mod's options, as on DS
+                g_st.mod.clear();
+            } else if (!nav_in_left) {
                 focus_tab_now = true;
                 if (g.NavMoveScoringItems) ImGui::NavMoveRequestCancel();
             } else {
@@ -3796,8 +3887,12 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     {
         const ImVec2 ts = text_size(g_st.fonts.heavy, 30, head.title);
         text_at(dl, g_st.fonts.heavy, 30, ImVec2(page_lo.x, page_lo.y - U(2)), kInk, head.title);
-        const char *tool = ui::L("Restore this page");
-        const float tw = head.restorable ? sk_width(tool, "refresh", SkSize::Sm) : 0;
+        // Tools on the right, as on DS: "Back to mods" in a mod's options, "Restore this page" on the settings.
+        const bool in_mod = g_st.page == kPageMods && shown_mod();
+        const bool has_tool = in_mod || head.restorable;
+        const char *tool = in_mod ? ui::L("Back to mods") : ui::L("Restore this page");
+        const char *tool_icon = in_mod ? "mods" : "refresh";
+        const float tw = has_tool ? sk_width(tool, tool_icon, SkSize::Sm) : 0;
         if (head.subtitle[0]) {
             const ImVec2 ss = text_size(g_st.fonts.label, 13, head.subtitle);
             const float sx = page_lo.x + ts.x + U(14);
@@ -3806,13 +3901,17 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             }
         }
         head_h = ts.y + U(10);
-        if (head.restorable) {
+        if (has_tool) {
             ImGui::SetCursorScreenPos(ImVec2(page_lo.x + page_w - tw - U(6), page_lo.y + U(4)));
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
-            if (sk(tool, "refresh", Tone::Glass, SkSize::Sm, 0, false, "##tool")) {
-                g_st.confirm_modal = ConfirmModal::Restore;
-                g_st.open_confirm_popup = true;
-                g_st.capturing = false;
+            if (sk(tool, tool_icon, Tone::Glass, SkSize::Sm, 0, false, "##tool")) {
+                if (in_mod) {
+                    g_st.mod.clear();
+                } else {
+                    g_st.confirm_modal = ConfirmModal::Restore;
+                    g_st.open_confirm_popup = true;
+                    g_st.capturing = false;
+                }
             }
             ImGui::PopItemFlag();
         }

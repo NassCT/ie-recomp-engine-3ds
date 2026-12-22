@@ -13,18 +13,31 @@
 //   mods/<mod>/                 launcher mod layout when selected via [mods] enabled / NTR_MODS / --mods
 //   mods/<program id>/romfs/    whole RomFS files for one version, applied last
 // Later mods win where two change the same file.
+//
+// A mod may also have options, as on the DS engine (docs/MODS.md, "Mod options"): a settings.json
+// beside its mod.ini lists them, the pause menu's Mods page shows them, and the player's choices go
+// to the game's settings file under [mod_settings], "<mod name> / <option id> = <choice id>". On the
+// 3DS engine a choice picks files: options/<option id>/<choice id>/ in the mod has the same layout
+// as the mod (include/, romfs/, loose/, textures/, hd/textures/) and is applied right after the
+// mod's own files, so it wins over them.
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 class Dump;
 
+namespace frontend {
+struct IniFile;
+}
+
 namespace mods {
 
 struct Discovery {
     std::vector<std::filesystem::path> enabled_mods;
+    std::vector<std::filesystem::path> layers; // each enabled mod, then its chosen options' folders
     std::vector<std::filesystem::path> texture_folders;
 };
 
@@ -36,7 +49,8 @@ void set_enabled_override(const std::string &list);
 void clear_enabled_override();
 const std::optional<std::string> &enabled_override();
 
-// Discovers enabled mod folders and their texture folders (textures/ and hd/textures/).
+// Discovers enabled mod folders, the folders of their chosen options (from [mod_settings] in
+// ini_path) and the texture folders of both (textures/ and hd/textures/).
 // Precedence: override_list (if engaged) > [mods] enabled in ini_path (if present) >
 // legacy data_dir/mods/<game>/ scan (every subfolder without a "disabled" file, sorted).
 Discovery discover(const std::filesystem::path &data_dir, const std::string &game,
@@ -49,5 +63,53 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id);
 // and the game's id
 const std::vector<std::filesystem::path> &texture_folders();
 const std::string &game();
+
+// --- mod options (settings.json) ---
+
+// A label or hint: one text for every language, or one per language code ("en", "fr", "de", "it",
+// "es", "ja").
+struct Text {
+    std::map<std::string, std::string> by_language; // "" : the text for every language
+    // the text in `language`, else English, else the one for every language, else any
+    const std::string &get(const std::string &language) const;
+};
+
+struct Option {
+    struct Choice {
+        std::string id;
+        Text label;
+    };
+    std::string id;
+    Text label, hint;
+    std::vector<Choice> choices;
+    std::string fallback; // "default" in the JSON (the first choice when missing or unknown)
+};
+
+// One mod as the Mods page shows it.
+struct ModInfo {
+    std::filesystem::path folder;
+    std::string name; // [mod] name in mod.ini (the folder's name without one): the key prefix in [mod_settings]
+    std::string version, description;
+    std::vector<Option> options;
+    std::string problem; // why settings.json was ignored ("" : fine or absent)
+};
+
+constexpr const char *kOptionsFile = "settings.json";
+constexpr const char *kOptionsSection = "mod_settings";
+
+// Parses a settings.json. False, with the reason, when it can't be used.
+bool parse_options(const std::string &text, std::vector<Option> &out, std::string &error);
+// Reads a mod folder's mod.ini ([mod] name, version, description) and settings.json.
+ModInfo read_mod(const std::filesystem::path &folder);
+// The player's choice for an option (the stored one if it is a choice of the option, else the
+// option's default), and storing a new one.
+std::string option_choice(const frontend::IniFile &ini, const std::string &mod, const Option &option);
+void set_option_choice(frontend::IniFile &ini, const std::string &mod, const std::string &option,
+                       const std::string &choice);
+// The folders of a mod's chosen options that exist (options/<option id>/<choice id>/), in the
+// order of settings.json.
+std::vector<std::filesystem::path> chosen_option_folders(const ModInfo &mod, const frontend::IniFile &ini);
+// The mods in use (set by apply), with their options.
+const std::vector<ModInfo> &in_use();
 
 } // namespace mods

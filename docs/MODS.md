@@ -144,6 +144,53 @@ Use one or more comma- or space-separated 4-character cartridge codes from [`EDI
 - **Always set `game = ...`** for 3DS mods: omitting `game` is reserved for legacy *Inazuma Eleven 2* DS mods.
 - For translation packs, add `type = translation` and `language = <code>` (for example `fr`, `en`, `it`, `es`, `de`, `ja`) under `[mod]`.
 
+## Mod options (`settings.json`)
+
+As on the DS games, a mod can let the player choose between versions of what it changes. A `settings.json` beside
+`mod.ini` lists the options; they show in the pause menu (Esc) › **Mods**: the list of the mods in use that have
+options, then, with **Options**, the mod's own page, one row per option (B or « Back to mods » returns to the list).
+The format is the DS engine's:
+
+```json
+{"settings": [{
+  "id": "kits",
+  "label": {"en": "Kits", "fr": "Maillots", "de": "Trikots"},
+  "hint": "Which kits Raimon wears in matches",
+  "default": "home",
+  "options": [{"id": "home", "label": {"en": "Home", "fr": "Domicile"}},
+              {"id": "away", "label": "Away"}]
+}]}
+```
+
+- A label or hint is one text for every language, or an object with any of `en`, `fr`, `de`, `it`, `es`, `ja`
+  (the interface language first, then English). A choice without a label shows its id.
+- `default` is used until the player picks something; a missing or unknown one means the first choice.
+- Option and choice ids are folder and INI names: no `/ \ = [ ] : * ? " < > |`, not `.` or `..`. A file with a
+  mistake is ignored (logged as `mods: <mod>: settings.json: … (options ignored)`); the mod still applies.
+
+The choice goes to the game's settings file (`ie3ogre.ini`), under `[mod_settings]`, by the mod's `name` in
+`mod.ini` (its folder name without one), so it holds across the mod's updates:
+
+```ini
+[mod_settings]
+IE3 HD Texture Pack / kits = away
+```
+
+**What a choice does on the 3DS engine:** it picks files. `options/<option id>/<choice id>/` inside the mod has the
+mod's own layout (`include/`, `romfs/`, `loose/`, `textures/`, `hd/textures/`) and is applied right after the mod's
+files, so where both change the same file the chosen option wins. A choice with no folder changes nothing (handy for
+« Off »). Mods are applied when the game starts, so a new choice takes effect at the next start (the page says so;
+« Restart » in the menu does it at once).
+
+```text
+my-kits/
+  mod.ini
+  settings.json
+  hd/textures/...                       always used
+  options/kits/home/hd/textures/...     used with « Kits: Home »
+  options/kits/away/hd/textures/...     used with « Kits: Away »
+```
+
 ## Launcher integration & load order
 
 ### Installing `.zip` mods in the launcher
