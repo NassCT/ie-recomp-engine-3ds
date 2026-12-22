@@ -158,6 +158,18 @@ class HiddenBytes(unittest.TestCase):
         self.assertTrue(all(0 <= o < d.STAT for o in offs))
 
 
+class Letters(unittest.TestCase):
+    def test_game_letters_round_trip(self) -> None:
+        for text in ("Feint", "\u00c9clair pulv\u00e9risant", "Int\u2019l Redux", "Gro\u00df", "Hache du b\u00fbcheron"):
+            with self.subTest(text=text):
+                self.assertEqual(d.dec_name(d.enc_name(text, 32)), text)
+        self.assertEqual(d.enc_name("\u00e9", 4), b"\xba")  # what the French cartridge stores
+        self.assertEqual(d.dec_name(b"Int\x81fl\0junk"), "Int\u2019l")
+        for bad in ("x" * 32, "tab\there", "\U0001f600"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                d.enc_name(bad, 32)
+
+
 class Sszl(unittest.TestCase):
     def test_literals_and_back_reference(self) -> None:
         # "abcabcabc": 3 literals, then a copy of 6 from ring position 0xFEE.
@@ -215,6 +227,17 @@ class Cartridge(unittest.TestCase):
                     {"id": 1, "position": "XX"}, {"id": 1, "name": "x" * 40}):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
                 d.build_mod(base, {"players": [bad]}, Path(tmp))
+
+    def test_technique_name(self) -> None:
+        base = d.Tables.load(self.arc(), "en", "inazuma3_ogre")
+        with tempfile.TemporaryDirectory() as tmp:
+            written = d.build_mod(base, {"techniques": [{"id": 4, "name": "Tornade de feu"}]}, Path(tmp))
+            self.assertEqual(written, ["include/en/inazuma3_ogre/data_iz/logic/command.STR"])
+            strs = (Path(tmp) / written[0]).read_bytes()
+        names = [t["name"] for t in d.read_techniques(base.command, strs)]
+        self.assertEqual(names[3:6], ["God Hand", "Tornade de feu", "Spark Wind"])
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+            d.build_mod(base, {"techniques": [{"id": 9, "name": "x"}]}, Path(tmp))
 
     def test_technique_fields(self) -> None:
         base = d.Tables.load(self.arc(), "en", "inazuma3_ogre")

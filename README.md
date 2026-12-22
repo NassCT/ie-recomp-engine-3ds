@@ -102,6 +102,7 @@ Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DE
 | [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, 3DS kit build, and IE Recomp launcher integration |
 | [IE3 6-edition parity](docs/EDITIONS-IE3.md) | verified structural parity across all 6 European cartridges (`code.bin`, CRO modules, `iz::PACKAGE`, saves) |
 | [IE3 save format & RAM](docs/IE3-SAVE.md) | 65,536-byte 4-CRC32 `ina3{O,B,S}_save.dat` schema, EU/Shift-JIS text encoding, and fixed `ina_main3ogre.cro` RAM addresses |
+| [IE3 name pictures](docs/IE3-IMAGES.md) | the technique and team names the game shows as pictures; `tools/ie3_images.py` export, import, and new names drawn in the game's style |
 | [IE3 game data](docs/IE3-DATA.md) | players' stats and special techniques (hidden `unitstat.dat` decoded), `command.dat`, `team.pkb`; `tools/ie3_data.py` export, mod and seeded randomizer |
 | [Mods & HD texture packs](docs/MODS.md) | dumping textures (`YW2_DUMP_HD=1`), `hd/textures/` and `textures/` layouts, `mod.ini`, launcher `.zip` & `[mods] enabled` integration, GPU LRU/filtering |
 | [Clockwork's design notes](docs/clockwork/ARCHITECTURE.md) | upstream project architecture and plan (reference) |

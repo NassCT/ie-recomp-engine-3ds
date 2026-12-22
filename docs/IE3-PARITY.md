@@ -103,7 +103,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Mods page | list of mods with options | same | fixed | the DS `settings.json` and `[mod_settings]`; a choice picks the mod's `options/<option>/<choice>/` files (`docs/MODS.md`), applied at the next start (the page says so) |
 | Music mods (`music/<track>.wav`) | yes | yes | same | IE3's streams are the DS games' SAD files: a mod's WAV is encoded to a SAD the game plays itself (`docs/MODS.md`, Music) |
-| Game data tools (`ie1_data.py`, `ie2_data.py`: players, techniques, teams to JSON and back as a mod) | yes | yes | fixed | `tools/ie3_data.py` (2026-12-22): players with FP, TP, stats and techniques (hidden `unitstat.dat` decoded), techniques, teams; checked in game (`docs/IE3-DATA.md`). Not yet: items, shops, matches, formations' points, text |
+| Game data tools (`ie1_data.py`, `ie2_data.py`: players, techniques, teams to JSON and back as a mod) | yes | yes | fixed | `tools/ie3_data.py` (2026-12-22): players with FP, TP, stats and techniques (hidden `unitstat.dat` decoded), techniques, teams; checked in game (`docs/IE3-DATA.md`); names the game shows as pictures redrawn by `tools/ie3_images.py` (`docs/IE3-IMAGES.md`, checked in game). Not yet: items, shops, matches, formations' points, text |
 | Seeded randomizer | yes | yes | fixed | `ie3_data.py randomize --seed N`: techniques of the same kind, elements, stats, powers; checked in game |
 | Quick saves: 6 slots, Save / Load / Erase, questions, notes | yes | yes | same | |
 | Achievements page | yes | yes | same | |
