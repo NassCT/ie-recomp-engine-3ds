@@ -216,7 +216,7 @@ class Cartridge(unittest.TestCase):
             edits.write_text(json.dumps({"techniques": [{"id": 3, "name": "AHA"}, {"id": 4, "power": 50}],
                                          "teams": [{"id": 1, "name": "HAH"}]}))
             self.assertEqual(d.main(["apply", str(rom), str(edits), str(Path(tmp) / "mod")]), 0)
-            got = sorted(str(p.relative_to(Path(tmp) / "mod/include")) for p in (Path(tmp) / "mod/include").rglob("*.arc"))
+            got = sorted(p.relative_to(Path(tmp) / "mod/include").as_posix() for p in (Path(tmp) / "mod/include").rglob("*.arc"))
             self.assertEqual(got, sorted(im.picture_path("en", "inazuma3_ogre", k, n) for k, n in (
                 ("command_technique", 3), ("command_technique_grey", 3), ("vs_school_name", 1), ("score_school", 1),
                 ("pk_school_name", 1))))
