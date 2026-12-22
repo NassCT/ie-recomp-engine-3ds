@@ -404,7 +404,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         cls.raw_texts = {p.name: p.read_text(encoding="utf-8") for p in cls.workflow_paths}
 
     def test_expected_workflows_exist_and_parse(self):
-        self.assertEqual(set(self.workflows.keys()), {"build.yml", "tests.yml"})
+        self.assertEqual(set(self.workflows.keys()), {"build.yml", "sonar.yml", "tests.yml"})
         for name, wf in self.workflows.items():
             with self.subTest(workflow=name):
                 self.assertTrue(wf["name"], f"{name} must have a workflow name")
