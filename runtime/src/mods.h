@@ -10,6 +10,7 @@
 //     textures/<hash>*.png      HD textures: a dumped texture (F10 while playing writes them to
 //                               dump/textures/<game>/) redrawn at any size, under its dumped name
 //     hd/textures/<hash>*.png   HD textures in the IE Recomp launcher's mod layout
+//     music/<stream>.wav        a WAV in place of the game's SAD streams of that name (audio/sad.h)
 //   mods/<mod>/                 launcher mod layout when selected via [mods] enabled / NTR_MODS / --mods
 //   mods/<program id>/romfs/    whole RomFS files for one version, applied last
 // Later mods win where two change the same file.

@@ -51,6 +51,7 @@ add_library(runtime OBJECT
     runtime/src/arm_ops.c
     runtime/src/audio/bcstm.cpp
     runtime/src/audio/dsp_hle.cpp
+    runtime/src/audio/sad.cpp
     runtime/src/dump.cpp
     runtime/src/frontend/achievements.cpp
     runtime/src/frontend/autobuild.cpp
@@ -690,6 +691,7 @@ add_test(NAME test_level5 COMMAND test_level5)
 
 add_executable(test_mods
     runtime/tests/test_mods.cpp
+    runtime/src/audio/sad.cpp
     runtime/src/mods.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/ie_config.cpp

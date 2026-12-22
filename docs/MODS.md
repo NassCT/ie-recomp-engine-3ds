@@ -46,6 +46,7 @@ The engine recognizes both the **IE Recomp launcher layout** and the **legacy pe
       romfs/                             # Optional: whole RomFS file replacements
       include/                           # Optional: files patched inside Level-5 .fa archives (ARC0, B123)
       loose/                             # Optional: archive files matched by unique trailing path
+      music/                             # Optional: <stream>.wav in place of the game's SAD streams
     ie3/
       legacy-pack/                       # Legacy standalone layout (scanned when no enabled filter is set)
         textures/
@@ -64,6 +65,7 @@ The engine recognizes both the **IE Recomp launcher layout** and the **legacy pe
 | `romfs/` | Full RomFS files (LayeredFS style). Any file inside `romfs/` whose relative path is not a top-level RomFS entry is also checked against Level-5 `.fa` archive paths. |
 | `include/` | Files inside the game's Level-5 `.fa` archives (`ARC0`, and `B123` like IE3's `archive_op.fa`), addressed by their exact archive-relative path (case-sensitive), e.g. `include/en/inazuma3_ogre/data_iz/logic/unitbase.dat`. |
 | `loose/` | Files inside `.fa` archives matched by unique trailing path (ambiguous or absent paths are skipped and logged). |
+| `music/` | `<stream>.wav`: a WAV played in place of the game's SAD stream of that name (see **Music** below). |
 
 > [!NOTE]
 > Executable code files (`code.bin`, `code.ips`, `exefs`) cannot be patched by mods because ARM code is statically recompiled ahead of time. Any such file placed under `<data>/mods/<program_id>/` is ignored and logged.
@@ -143,6 +145,30 @@ Use one or more comma- or space-separated 4-character cartridge codes from [`EDI
 - Because all six European IE3 editions belong to the same `ie3_eur` engine group, declaring `game = AXGP` (or listing all six codes) makes the mod selectable for European IE3 3DS in the launcher while keeping it hidden from Nintendo DS games (*IE1* / *IE2*).
 - **Always set `game = ...`** for 3DS mods: omitting `game` is reserved for legacy *Inazuma Eleven 2* DS mods.
 - For translation packs, add `type = translation` and `language = <code>` (for example `fr`, `en`, `it`, `es`, `de`, `ja`) under `[mod]`.
+
+## Music (`music/<stream>.wav`)
+
+As on the DS games, a mod can play a WAV of its own in place of a music stream: `music/<stream>.wav`, where
+`<stream>` is the name of one of the game's streams (upper or lower case). IE3 keeps the DS games' sound formats:
+its music, jingles, voices and the videos' sound are **SAD** streams (`*.SAD`, Level-5's « sadl », stereo, 32728 Hz,
+Procyon ADPCM) in `<lang>/<tree>/data_iz/sound/` (and `sound/logo_l5.SAD`, the Level-5 logo's sound). The names
+are the IE2 ones: `TITLE`, the jingles `J…`, the map and match music `a3m…` (some in two parts, `a3m03a` then
+`a3m03b`), the voices `V…`, the opening movie's sound `op00f`, the ending's `end00f`.
+
+- The WAV may be PCM 8, 16, 24 or 32 bits or 32-bit float, mono or stereo, at any rate. When the game starts, it is
+  resampled to 32728 Hz and encoded to a SAD once (a few seconds for a long track), for every copy of the stream
+  (one per language folder), with the copy's channel count; the result is kept in `cache/music/` of the data
+  folder and used again until the WAV changes.
+- The game plays it itself, as its own stream: its fades, volumes, loops and the order of a track's parts stay the
+  game's. A WAV shorter than the stream ends in silence where the original went on; a longer one is cut where the
+  game stops the stream.
+- The sound effects and the sequenced music (`.SWD`/`.SED`, `*.pkb`) cannot be replaced this way.
+- The log says what happened: `mods: …/music/op00f.wav made into ….SAD (20.0 s of sound)`, then
+  `mods: …/music/op00f.wav plays in place of …/op00f.SAD (3 streams)`, or `… isn't a stream of the game`.
+
+Checked in the game (headless, with the sound written to a file): `music/LOGO_L5.wav` (a 2 s tone) plays at the
+Level-5 logo and `music/op00f.wav` (20 s) during the opening movie, at the game's level, then the game goes on. As
+for any mod, the music must be yours or under a licence that lets you share it.
 
 ## Mod options (`settings.json`)
 

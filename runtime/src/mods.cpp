@@ -1,5 +1,6 @@
 #include "mods.h"
 
+#include "audio/sad.h"
 #include "dump.h"
 #include "frontend/ie_config.h"
 #include "frontend/json_value.h"
@@ -45,6 +46,106 @@ Text read_text(const frontend::json::JVal *node) {
 }
 
 std::string option_key(const std::string &mod, const std::string &option) { return mod + " / " + option; }
+
+uint64_t fnv1a(uint64_t h, const void *data, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ static_cast<const uint8_t *>(data)[i]) * 0x100000001b3ull;
+    return h;
+}
+
+// music/<stream>.wav: each WAV is encoded once to a SAD (audio/sad.h) for every stream of the game
+// named <stream> (one per language folder), cached under cache/music/ and keyed on the WAV (path,
+// size, time) and the stream's header, then swapped in like a romfs/ file. The game plays it itself.
+void apply_music(Dump &dump, const std::vector<fs::path> &layers) {
+    std::error_code ec;
+    std::map<std::string, fs::path> wavs; // stream name (lower case) -> WAV, later layers winning
+    for (const fs::path &layer : layers)
+        for (auto &e : fs::directory_iterator(layer / "music", ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            const std::string ext = frontend::to_lower_ascii(e.path().extension().string());
+            if (ext != ".wav") {
+                LOG("mods: %s isn't a music/<stream>.wav file; skipped", e.path().string().c_str());
+                continue;
+            }
+            wavs[frontend::to_lower_ascii(e.path().stem().string())] = e.path();
+        }
+    if (wavs.empty()) return;
+    std::map<std::string, std::vector<std::string>> streams; // stream name (lower case) -> its paths
+    for (const std::string &path : dump.romfs_paths()) {
+        const std::string lower = frontend::to_lower_ascii(path);
+        if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".sad") != 0) continue;
+        const size_t slash = lower.rfind('/');
+        streams[lower.substr(slash == std::string::npos ? 0 : slash + 1, lower.size() - 4 - (slash == std::string::npos ? 0 : slash + 1))]
+            .push_back(path);
+    }
+    const fs::path cache = platform::data_dir() / "cache" / "music";
+    for (const auto &[name, wav] : wavs) {
+        auto found = streams.find(name);
+        if (found == streams.end()) {
+            LOG("mods: %s isn't a stream of the game (its streams are the .SAD files of data_iz/sound/)",
+                wav.string().c_str());
+            continue;
+        }
+        std::optional<audio::Pcm> pcm; // read once, when a SAD is to be made
+        int replaced = 0;
+        for (const std::string &path : found->second) {
+            auto file = dump.romfs_file(path);
+            std::vector<uint8_t> header(audio::kSadHeader);
+            if (!file || file->size < header.size() ||
+                dump.read_romfs(file->offset, header.data(), header.size()) != header.size() || !audio::is_procyon_sad(header)) {
+                LOG("mods: %s isn't a SAD stream this can replace; left as it is", path.c_str());
+                continue;
+            }
+            const std::string where = wav.string();
+            const uint64_t size = uint64_t(fs::file_size(wav, ec));
+            const auto when = fs::last_write_time(wav, ec).time_since_epoch().count();
+            uint64_t key = fnv1a(0xcbf29ce484222325ull, "sad1", 4);
+            key = fnv1a(key, where.data(), where.size());
+            key = fnv1a(key, &size, sizeof size);
+            key = fnv1a(key, &when, sizeof when);
+            key = fnv1a(key, header.data(), header.size());
+            char name16[24];
+            std::snprintf(name16, sizeof name16, "%016llx.SAD", (unsigned long long)key);
+            const fs::path made = cache / name16;
+            if (!fs::is_regular_file(made, ec)) {
+                if (!pcm) {
+                    std::ifstream in(wav, std::ios::binary);
+                    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    std::string error;
+                    pcm = audio::read_wav(bytes, error);
+                    if (!pcm) {
+                        LOG("mods: %s: %s; skipped", where.c_str(), error.c_str());
+                        break;
+                    }
+                }
+                std::vector<uint8_t> sad = audio::make_sad(header, *pcm);
+                fs::create_directories(cache, ec);
+                const fs::path part = made.string() + ".part";
+                {
+                    std::ofstream out(part, std::ios::binary | std::ios::trunc);
+                    out.write(reinterpret_cast<const char *>(sad.data()), std::streamsize(sad.size()));
+                    if (!out) {
+                        LOG("mods: can't write %s; %s skipped", part.string().c_str(), where.c_str());
+                        continue;
+                    }
+                }
+                fs::rename(part, made, ec);
+                if (ec) {
+                    LOG("mods: can't write %s; %s skipped", made.string().c_str(), where.c_str());
+                    continue;
+                }
+                LOG("mods: %s made into %s (%.1f s of sound)", where.c_str(), made.filename().string().c_str(),
+                    double(pcm->samples.size() / size_t(pcm->channels)) / double(pcm->rate));
+            }
+            std::vector<level5::Piece> pieces(1);
+            pieces[0].size = uint64_t(fs::file_size(made, ec));
+            pieces[0].file = made.string();
+            if (!ec && dump.replace_romfs_file(path, std::move(pieces))) replaced++;
+        }
+        if (replaced)
+            LOG("mods: %s plays in place of %s (%d stream%s)", wav.string().c_str(), found->second.front().c_str(), replaced,
+                replaced == 1 ? "" : "s");
+    }
+}
 
 bool read_text_file(const fs::path &path, std::string &out) {
     std::ifstream in(path, std::ios::binary);
@@ -355,6 +456,9 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
             int n = dump.apply_romfs_mod(mod / "romfs");
             LOG("mods: %s: %d RomFS file%s replaced", mod.filename().string().c_str(), n, n == 1 ? "" : "s");
         }
+
+    // music/: the mods' WAVs in place of the game's streams, after the romfs/ files (later mods win)
+    apply_music(dump, enabled);
 
     // one version's own romfs/ (a translation for that release), last
     if (fs::is_directory(own / "romfs", ec)) {

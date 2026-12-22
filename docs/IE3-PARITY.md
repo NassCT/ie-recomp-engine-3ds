@@ -98,6 +98,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Item | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | Mods page | list of mods with options | same | fixed | the DS `settings.json` and `[mod_settings]`; a choice picks the mod's `options/<option>/<choice>/` files (`docs/MODS.md`), applied at the next start (the page says so) |
+| Music mods (`music/<track>.wav`) | yes | yes | same | IE3's streams are the DS games' SAD files: a mod's WAV is encoded to a SAD the game plays itself (`docs/MODS.md`, Music) |
 | Quick saves: 6 slots, Save / Load / Erase, questions, notes | yes | yes | same | |
 | Achievements page | yes | yes | same | |
 

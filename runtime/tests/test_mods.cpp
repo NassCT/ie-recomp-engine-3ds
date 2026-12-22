@@ -2,9 +2,12 @@
 // [mods] enabled filtering, and --mods override precedence.
 
 #include "mods.h"
+#include "audio/sad.h"
 #include "frontend/ie_config.h"
 
 #include <chrono>
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -216,6 +219,77 @@ void test_option_choices_and_layers() {
     CHECK(d.layers.size() == 1);
 }
 
+// A WAV of a mod's music made into a SAD (Procyon ADPCM, 32728 Hz) decodes back to the same sound,
+// in the original stream's channel count, with its header fields set as the game's are.
+std::vector<uint8_t> wav_bytes(int channels, uint32_t rate, int bits, const std::vector<int16_t> &samples) {
+    std::vector<uint8_t> w;
+    auto put = [&](const void *p, size_t n) { w.insert(w.end(), (const uint8_t *)p, (const uint8_t *)p + n); };
+    auto u32 = [&](uint32_t v) { put(&v, 4); };
+    auto u16 = [&](uint16_t v) { put(&v, 2); };
+    const uint32_t data = uint32_t(samples.size() * size_t(bits / 8));
+    put("RIFF", 4), u32(36 + data), put("WAVE", 4), put("fmt ", 4), u32(16), u16(1), u16(uint16_t(channels)), u32(rate),
+        u32(rate * uint32_t(channels * bits / 8)), u16(uint16_t(channels * bits / 8)), u16(uint16_t(bits));
+    put("data", 4), u32(data);
+    for (int16_t v : samples) {
+        if (bits == 16) u16(uint16_t(v));
+        else w.push_back(uint8_t((v >> 8) + 128));
+    }
+    return w;
+}
+
+void test_music_sad_codec() {
+    const double pi = 3.14159265358979;
+    // 1 s of 440 Hz at 44100 Hz, stereo (right half as loud)
+    std::vector<int16_t> st;
+    for (int i = 0; i < 44100; i++) {
+        const int16_t v = int16_t(8000 * std::sin(2 * pi * 440 * i / 44100.0));
+        st.push_back(v), st.push_back(int16_t(v / 2));
+    }
+    std::string error;
+    auto pcm = audio::read_wav(wav_bytes(2, 44100, 16, st), error);
+    CHECK(pcm && pcm->channels == 2 && pcm->rate == 44100 && pcm->samples.size() == st.size());
+    CHECK(!audio::read_wav(std::vector<uint8_t>(40, 0), error) && !error.empty());
+
+    std::vector<uint8_t> header(audio::kSadHeader, 0);
+    std::memcpy(header.data(), "sadl", 4);
+    header[0x30] = 1, header[0x32] = 2, header[0x33] = 0xB4;
+    std::memcpy(&header[0x20], "A3M03A.SAD", 10);
+    CHECK(audio::is_procyon_sad(header));
+    const std::vector<uint8_t> sad = audio::make_sad(header, *pcm);
+    CHECK(audio::is_procyon_sad(sad));
+    CHECK(std::memcmp(&sad[0x20], "A3M03A.SAD", 10) == 0); // other fields kept
+    uint32_t size, per_channel;
+    std::memcpy(&size, &sad[0x40], 4), std::memcpy(&per_channel, &sad[0x44], 4);
+    CHECK(size == sad.size() && per_channel == (size - 0x100) / 2 && (size - 0x100) % 32 == 0);
+    auto ch = audio::decode_sad(sad);
+    CHECK(ch && ch->size() == 2);
+    const size_t n = (*ch)[0].size();
+    CHECK(n >= 32700 && n <= 32760); // 1 s at 32728 Hz, whole frames
+    // compare with the sine at 32728 Hz (skip the first samples: the resampler's edge)
+    double err = 0, ref = 0, err_r = 0;
+    for (size_t i = 100; i + 100 < n; i++) {
+        const double want = 8000 * std::sin(2 * pi * 440 * double(i) / 32728.0);
+        err += ((*ch)[0][i] - want) * ((*ch)[0][i] - want), ref += want * want;
+        err_r += ((*ch)[1][i] - want / 2) * ((*ch)[1][i] - want / 2);
+    }
+    const double snr = 10 * std::log10(ref / err), snr_r = 10 * std::log10(ref / 4 / err_r);
+    std::printf("test_mods: SAD round trip %.1f dB (left), %.1f dB (right)\n", snr, snr_r);
+    CHECK(snr > 30 && snr_r > 25);
+
+    // a mono 8-bit WAV into a mono stream
+    std::vector<int16_t> mono;
+    for (int i = 0; i < 16000; i++) mono.push_back(int16_t(8000 * std::sin(2 * pi * 300 * i / 16000.0)));
+    pcm = audio::read_wav(wav_bytes(1, 16000, 8, mono), error);
+    CHECK(pcm && pcm->channels == 1);
+    header[0x32] = 1;
+    auto one = audio::decode_sad(audio::make_sad(header, *pcm));
+    CHECK(one && one->size() == 1 && (*one)[0].size() >= 32700);
+    // a stereo stream from a mono WAV: both channels the same
+    header[0x32] = 2;
+    auto two = audio::decode_sad(audio::make_sad(header, *pcm));
+    CHECK(two && two->size() == 2 && (*two)[0] == (*two)[1]);
+}
+
 } // namespace
 
 int main() {
@@ -224,6 +298,7 @@ int main() {
     test_override_setter_state();
     test_options_parse();
     test_option_choices_and_layers();
+    test_music_sad_codec();
     std::printf("test_mods: all checks passed\n");
     return 0;
 }
