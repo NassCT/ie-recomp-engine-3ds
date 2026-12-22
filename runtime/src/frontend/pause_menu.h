@@ -8,7 +8,7 @@
 
 namespace frontend::pause_menu {
 
-enum class Action { None, Resume, Restart, Quit, SaveState, LoadState, DeleteState };
+enum class Action { None, Resume, Restart, Quit, SaveState, LoadState, DeleteState, PhotoMode, GoalReplay };
 
 struct BenchmarkUiScale {
     int scale = 1;
@@ -78,6 +78,10 @@ void set_state_slot(int slot);
 int chosen_state_slot();
 void refresh_state_slots();
 
+// The Photo page: why the goal replay cannot start now ("" when it can), and the page shown next
+void set_replay_unavailable(const std::string &why);
+void open_photo_page();
+
 bool is_open();
 void set_open(bool open);
 bool is_capturing_binding();
@@ -102,6 +106,29 @@ struct AchievementToast {
 // The pause shortcut's pause (as on DS): the picture dimmed, "Paused" in the middle and how to
 // resume (`resume_input`, the key or button bound to the shortcut) under it.
 void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string &resume_input);
+// The goal replay's notice ("GOAL!" offering it, "REPLAY" while it plays), drawn by
+// render_hud_overlay at the top centre: shown 0 (hidden) to 1.
+void set_replay_notice(const std::string &title, const std::string &body, float shown);
+
+// Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
+// photo's size. Values in percent (brightness -50..50), tone 0 none, 1 black and white, 2 sepia,
+// 3 warm, 4 cold.
+struct PhotoPanel {
+    bool visible = true; // H hides it
+    int contrast = 100, saturation = 100, brightness = 0, vignette = 0, tone = 0;
+    bool show_bottom = false;
+    int size = 1;       // 1..4: times the 3D resolution
+    int out_w = 0, out_h = 0; // the photo's size in pixels
+    std::string keys;   // the keys, under the settings
+};
+enum class PhotoAction { None, Save, Reset, Close };
+// feeds an event to the panel; true when the panel takes it (the mouse over it)
+bool handle_photo_event(const SDL_Event &e);
+PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, PhotoPanel &panel, const std::string &toast);
+
+// The speedrun timer is on, or the card of the last match's statistics shows (render_hud_overlay draws
+// them): called once a frame, it also takes the card when a match ends (speedrun_game.h).
+bool hud_speedrun_wanted();
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement = nullptr);
 

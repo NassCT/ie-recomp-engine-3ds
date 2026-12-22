@@ -1,0 +1,361 @@
+// The speedrun timer and the match statistics (runtime/src/frontend/speedrun.h, match_stats.h, speedrun_game.h
+// Ie3Run), the DS engine's speedrun_test.cpp on the 3DS's frame rate, plus IE3's milestones read from its
+// memory state. Prints one line per failed check and "ok" at the end; exits with 1 if any failed.
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "frontend/frontend.h"
+#include "frontend/json_value.h"
+#include "frontend/match_stats.h"
+#include "frontend/speedrun.h"
+#include "frontend/speedrun_game.h"
+
+namespace {
+
+int g_failures = 0;
+
+void expect(bool ok, const char *what) {
+    if (!ok) {
+        std::printf("FAIL: %s\n", what);
+        ++g_failures;
+    }
+}
+
+void run_frames(frontend::speedrun::Timer &t, int n) {
+    t.add_frames(n);
+}
+
+void test_format() {
+    expect(frontend::speedrun::format(0) == "0:00.000", "format 0");
+    expect(frontend::speedrun::format(60) == "0:01.003", "format one second of 3DS frames (59.831 a second)");
+    expect(frontend::speedrun::format(215393) == "1:00:00.010", "format an hour with hours");
+    expect(frontend::speedrun::format(-60, true) == "-0:01.003", "negative delta");
+    expect(frontend::speedrun::format(60, true) == "+0:01.003", "positive delta");
+}
+
+void test_runs(const std::string &dir) {
+    const std::filesystem::path file = std::filesystem::path(dir) / "splits.json";
+    frontend::speedrun::Timer t;
+    std::string error;
+    expect(t.load(file, error), "a missing file is no error");
+    t.add_frames(1);
+    expect(t.frames() == 0, "nothing counted before the start");
+    t.start();
+    run_frames(t, 600);
+    expect(t.split("Chapter 2", "chapter:2"), "first split");
+    expect(!t.split("Chapter 2", "chapter:2"), "the same milestone splits once");
+    run_frames(t, 900);
+    expect(t.split("Win: A", "win:a"), "second split");
+    expect(t.splits().size() == 2 && t.splits()[1].frames == 1500, "split times are run times");
+    expect(t.colour(0) == frontend::speedrun::SplitColour::None, "no colour without a personal best");
+    expect(t.finish(), "the first run becomes the personal best");
+    expect(t.attempts() == 1, "one attempt");
+    expect(t.save(file, "IE3", "Any%", error), "saved");
+    expect(std::filesystem::exists(std::filesystem::path(dir) / "splits.lss"), "the LiveSplit file is written next to it");
+
+    // A second run, loaded from the file: faster first segment (gold), slower second.
+    frontend::speedrun::Timer u;
+    expect(u.load(file, error), "load");
+    expect(u.personal_best().size() == 2 && u.personal_best()[1].frames == 1500, "personal best read back");
+    expect(u.best_segment("win:a") == 900, "best segment read back");
+    u.start();
+    run_frames(u, 500);
+    int64_t live = 0;
+    expect(u.live_delta(live) && live == -100, "live delta against the next split");
+    expect(u.next_split_name() == "Chapter 2", "next split name");
+    u.split("Chapter 2", "chapter:2");
+    expect(u.colour(0) == frontend::speedrun::SplitColour::Gold, "a better segment is gold");
+    run_frames(u, 1100);
+    u.split("Win: A", "win:a");
+    int64_t d = 0;
+    expect(u.delta(1, d) && d == 100, "delta of the second split");
+    expect(u.colour(1) == frontend::speedrun::SplitColour::BehindLosing, "behind and losing time");
+    expect(!u.finish(), "a slower run does not replace the personal best");
+    expect(u.personal_best()[1].frames == 1500, "personal best kept");
+    expect(u.best_segment("chapter:2") == 500, "best segment lowered by the slower run's good segment");
+
+    // An assisted run never becomes the personal best, however fast.
+    u.start();
+    run_frames(u, 100);
+    u.assist("rewind");
+    u.assist("rewind");
+    expect(u.assist_reasons().size() == 1, "a reason is recorded once");
+    u.split("Chapter 2", "chapter:2");
+    run_frames(u, 100);
+    u.split("Win: A", "win:a");
+    u.split("Win: B", "win:b");
+    expect(u.colour(0) != frontend::speedrun::SplitColour::Gold, "no gold in an assisted run");
+    expect(u.best_segment("chapter:2") == 500, "an assisted run does not change best segments");
+    expect(!u.finish(), "an assisted run is not recorded");
+    expect(u.personal_best().size() == 2, "personal best untouched by the assisted run");
+
+    // Further (more splits) beats faster.
+    u.start();
+    run_frames(u, 700);
+    u.split("Chapter 2", "chapter:2");
+    run_frames(u, 1000);
+    u.split("Win: A", "win:a");
+    run_frames(u, 10);
+    u.split("Win: B", "win:b");
+    expect(u.colour(1) == frontend::speedrun::SplitColour::BehindLosing, "behind");
+    expect(u.finish(), "a run with more splits is the new personal best");
+    expect(u.save(file, "IE3", "Any%", error), "saved again");
+    std::ifstream f(file, std::ios::binary);
+    std::stringstream text;
+    text << f.rdbuf();
+    frontend::json::JVal doc;
+    expect(frontend::json::parse_json(text.str(), doc), "the splits file is JSON");
+    const frontend::json::JVal *segs = doc.find("segments");
+    expect(segs && segs->is_array() && segs->arr.size() == 3, "three segments in the file");
+    if (segs && segs->arr.size() == 3) {
+        const frontend::json::JVal *time = segs->arr[2].find("time");
+        expect(time && time->as_string() == "0:28.580", "segment time text");
+    }
+    const frontend::json::JVal *last = doc.find("last_run");
+    const frontend::json::JVal *assisted = last ? last->find("assisted") : nullptr;
+    expect(assisted && assisted->as_bool(true) == false, "last run not assisted");
+    std::string lss = u.to_lss("IE3 <Ogre>", "Any%");
+    expect(lss.find("<GameName>IE3 &lt;Ogre&gt;</GameName>") != std::string::npos, "LSS escapes the game name");
+    expect(lss.find("<Name>Win: B</Name>") != std::string::npos, "LSS has the segments");
+    expect(lss.find("<GameTime>00:00:28.5800000</GameTime>") != std::string::npos, "LSS game time");
+
+    u.start();
+    run_frames(u, 10);
+    u.reset();
+    expect(!u.running() && u.frames() == 0 && u.splits().empty(), "reset drops the run");
+}
+
+frontend::MatchSample sample(int holder, int team_of_holder, float bx, float by) {
+    frontend::MatchSample s;
+    s.open_play = true;
+    for (int i = 0; i < 22; ++i) {
+        s.team[i] = i < 11 ? 0 : 1;
+        s.tp[i] = 50;
+    }
+    s.holder = holder;
+    s.holder_team = team_of_holder;
+    s.holder_keeper = holder == 0 || holder == 11;
+    s.ball_x = bx;
+    s.ball_y = by;
+    s.have_keepers = true;
+    s.keeper_x[0] = 308;
+    s.keeper_y[0] = 690;  // our keeper at the bottom
+    s.keeper_x[1] = 308;
+    s.keeper_y[1] = 30;   // theirs at the top
+    return s;
+}
+
+void test_match() {
+    frontend::MatchStatsTracker m;
+    // We hold the ball 300 frames, pass (player 5 -> 7), then shoot; their keeper catches it.
+    for (int i = 0; i < 300; ++i) m.sample(sample(5, 0, 300, 400));
+    for (int i = 0; i < 20; ++i) m.sample(sample(-1, -1, 300, 380 - i));
+    for (int i = 0; i < 100; ++i) m.sample(sample(7, 0, 300, 200));
+    for (int i = 0; i < 30; ++i) m.sample(sample(-1, -1, 300, 200 - i * 5.5f));  // reaches y 40: a shot
+    m.sample(sample(11, 1, 308, 32));  // the keeper's catch
+    for (int i = 0; i < 99; ++i) m.sample(sample(11, 1, 308, 32));
+    const auto &us = m.team(0);
+    const auto &them = m.team(1);
+    expect(us.passes == 1, "one pass");
+    expect(us.shots == 1, "one shot");
+    expect(them.saves == 1, "one save");
+    expect(them.balls_won == 1, "the catch wins the ball");
+    expect(m.possession_percent(0) == 80, "possession 400 / 500 frames");
+    // They lose it to a tackle, we score: a goal counts a shot even without a flight seen.
+    m.sample(sample(3, 0, 300, 300));
+    expect(us.balls_won == 1, "a tackle wins the ball");
+    frontend::MatchSample goal = sample(-1, -1, 300, 20);
+    goal.goals[0] = 1;
+    m.sample(goal);
+    expect(us.goals == 1 && us.shots == 2, "a goal is also a shot");
+    // A technique: a player spends TP.
+    frontend::MatchSample tech = sample(3, 0, 300, 300);
+    tech.goals[0] = 1;
+    tech.tp[3] = 30;
+    m.sample(tech);
+    tech.tp[3] = 31;  // TP coming back is not a technique
+    m.sample(tech);
+    expect(us.techniques == 1 && them.techniques == 0, "one technique");
+    // Out of open play (a set piece): no possession counted.
+    const int64_t before = us.possession_frames;
+    frontend::MatchSample set = sample(3, 0, 300, 300);
+    set.goals[0] = 1;
+    set.open_play = false;
+    m.sample(set);
+    expect(us.possession_frames == before, "no possession outside open play");
+    m.reset();
+    expect(m.team(0).goals == 0 && m.possession_percent(0) == 50, "reset");
+}
+
+
+// IE3's state as ie3_save::parse_memory_window reads it.
+frontend::ie3_save::Ie3MemoryState scene(uint8_t id, int chapter = 3, int step = 30500) {
+    frontend::ie3_save::Ie3MemoryState st;
+    st.valid = true;
+    st.scene_id = id;
+    st.live_chapter = uint8_t(chapter);
+    st.story_step = step;
+    return st;
+}
+
+constexpr uint64_t kSecond = frontend::speedrun::kTicksPerSecond;
+
+void test_ie3_run(const std::string &dir) {
+    namespace ie3 = frontend::ie3_save;
+    using frontend::speedrun::Ie3Run;
+    Ie3Run r;
+    std::vector<std::string> logs;
+    int saves = 0;
+    r.on_log = [&](const std::string &line) { logs.push_back(line); };
+    r.on_save = [&](const frontend::speedrun::Timer &) { ++saves; };
+    uint64_t ticks = 1000;
+    r.clock(ticks);
+
+    // Off: nothing runs, but a match still gives its statistics.
+    r.state(scene(ie3::kSceneTitle));
+    r.state(scene(ie3::kSceneAdventure));
+    expect(!r.timer().running(), "the timer is off by default");
+
+    r.set_enabled(true, true);
+    r.state(scene(ie3::kSceneTitle));
+    ticks += 5 * kSecond;
+    r.clock(ticks);
+    expect(r.timer().frames() == 0, "no time before the run");
+    // Continue from the title screen: the run starts (no run going), the chapter is the baseline.
+    r.state(scene(ie3::kSceneAdventure, 3, 30500));
+    expect(r.timer().running(), "leaving the title screen starts the run");
+    ticks += 10 * kSecond;
+    r.clock(ticks);
+    expect(r.timer().frames() >= 598 && r.timer().frames() <= 599, "ten seconds of the game's clock are 598 3DS frames");
+    // A clock that jumps (a state loaded with its own clock) adds nothing.
+    const int64_t before_jump = r.timer().frames();
+    ticks += 600 * kSecond;
+    r.clock(ticks);
+    expect(r.timer().frames() == before_jump, "a jump of the clock is not time played");
+    // Not counting (a goal replay): the time goes by without being counted.
+    ticks += 3 * kSecond;
+    r.clock(ticks, false);
+    expect(r.timer().frames() == before_jump, "a goal replay's time is not counted");
+
+    // An 11v11 match won 2-1 against a named rival: a split; a 4v4 battle is none.
+    ie3::Ie3MemoryState play = scene(ie3::kScenePlay);
+    play.is_4v4 = true;
+    play.home_score = 1;
+    r.state(play);
+    expect(!r.in_match(), "a 4v4 battle is not a match of the statistics");
+    r.state(scene(ie3::kSceneAdventure));
+    play.is_4v4 = false;
+    play.home_score = 0;
+    play.opponent_team_name = "Little Gigantes";
+    r.state(play);
+    expect(r.in_match(), "the match begins with the Play scene");
+    for (int i = 0; i < 700; ++i) {
+        frontend::MatchSample s;
+        s.goals[0] = i < 300 ? 0 : i < 500 ? 1 : 2;
+        s.goals[1] = i < 400 ? 0 : 1;
+        r.match_sample(s);
+    }
+    play.home_score = 2;
+    play.away_score = 1;
+    r.state(play);
+    frontend::speedrun::MatchView v;
+    expect(r.match_view(v) && v.live && v.stats->team(0).goals == 2 && v.stats->team(1).goals == 1, "the live score");
+    expect(v.away == "Little Gigantes", "the rival's name");
+    r.state(scene(ie3::kSceneAdventure));
+    expect(!r.in_match(), "the match ends with its scene");
+    expect(r.take_card() && !r.take_card(), "the card comes once after the match");
+    expect(r.timer().splits().size() == 1 && r.timer().splits()[0].key == "win:little gigantes" &&
+               r.timer().splits()[0].name == "Win: Little Gigantes",
+           "a match won is a split");
+    // A match lost: no split.
+    play.home_score = 0;
+    play.away_score = 1;
+    play.opponent_team_name = "Ogre";
+    r.state(play);
+    r.state(scene(ie3::kSceneAdventure));
+    expect(r.timer().splits().size() == 1, "a match lost is no split");
+
+    // The next chapter: a split; the same chapter again, none.
+    r.state(scene(ie3::kSceneAdventure, 4, 40100));
+    r.state(scene(ie3::kSceneAdventure, 4, 40200));
+    expect(r.timer().splits().size() == 2 && r.timer().splits()[1].key == "chapter:4" &&
+               r.timer().splits()[1].name == "Chapter 4",
+           "a new chapter is a split");
+    // A scene change in progress (pending scene) is not read.
+    ie3::Ie3MemoryState pending = scene(ie3::kSceneAdventure, 5, 50100);
+    pending.pending_scene_id = ie3::kScenePlay;
+    r.state(pending);
+    expect(r.timer().splits().size() == 2, "nothing read during a scene change");
+
+    // Continue from the title screen while the run goes (after a lost match): the run goes on.
+    r.state(scene(ie3::kSceneTitle));
+    r.state(scene(ie3::kSceneAdventure, 4, 40200));
+    expect(r.timer().running() && r.timer().splits().size() == 2, "Continue goes on with the run");
+
+    // Rewind makes the run assisted for good.
+    r.assist("rewind");
+    expect(r.timer().assisted() && r.timer().assist_reasons()[0] == "rewind", "assisted");
+
+    // The credits: the end of the story, the run is finished and written.
+    const int saves_before = saves;
+    r.state(scene(ie3::kSceneEndroll, 10, 100000));
+    expect(!r.timer().running() && r.timer().splits().back().key == "end", "the credits end the run");
+    expect(saves > saves_before, "the run is written at the end");
+    expect(r.timer().personal_best().empty(), "an assisted run is never the personal best");
+
+    // A new game from the title screen: a new run; a savestate used on the title screen makes it assisted.
+    r.state(scene(ie3::kSceneTitle));
+    r.assist("save_state");
+    r.state(scene(ie3::kSceneAdventure, 0, 100));
+    expect(r.timer().running() && r.timer().assisted(), "a state loaded from the title screen: the run is assisted");
+    // L + R + Select held one second: a fresh run, not assisted.
+    const uint32_t combo = frontend::BTN_L | frontend::BTN_R | frontend::BTN_SELECT;
+    r.buttons(combo, 5000);
+    r.buttons(combo, 5900);
+    expect(r.timer().assisted(), "not before one second");
+    r.buttons(combo, 6000);
+    expect(r.timer().running() && !r.timer().assisted() && r.timer().splits().empty(), "L + R + Select: a new run");
+    const int attempts = r.timer().attempts();
+    r.buttons(combo, 8000);
+    expect(r.timer().attempts() == attempts, "held on, it starts no more runs");
+    // A run that reaches the end unassisted becomes the personal best.
+    r.state(scene(ie3::kSceneAdventure, 1, 10200));
+    ticks += 2 * kSecond;
+    r.clock(ticks);
+    r.state(scene(ie3::kSceneAdventure, 2, 20100));
+    r.state(scene(ie3::kSceneAdventure, 11, 110000));
+    expect(!r.timer().running() && r.timer().personal_best().size() == 2, "a chapter past 10 ends the story");
+    expect(r.timer().personal_best()[0].key == "chapter:2" && r.timer().personal_best()[0].frames > 100,
+           "the personal best's first split");
+
+    // Off while a run goes: it is finished and dropped.
+    r.restart();
+    expect(r.timer().running(), "New run from the menu");
+    r.set_enabled(false, true);
+    expect(!r.timer().running() && !r.timer().started(), "the timer switched off ends the run");
+    (void)dir;
+    expect(frontend::speedrun::ascii_key("Équipe Ogre  ") == "equipe ogre", "ASCII keys without accents");
+    expect(frontend::speedrun::ascii_key("\xE3\x82\xAA\xE3\x83\xBC\xE3\x82\xAC") == "", "no ASCII in a Japanese name");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string dir = argc > 1 ? argv[1] : std::filesystem::temp_directory_path().string();
+    const std::filesystem::path work = std::filesystem::path(dir) / "ie3-speedrun-test";
+    std::filesystem::remove_all(work);
+    std::filesystem::create_directories(work);
+    test_format();
+    test_runs(work.string());
+    test_match();
+    test_ie3_run(work.string());
+    std::filesystem::remove_all(work);
+    if (g_failures) return 1;
+    std::printf("ok\n");
+    return 0;
+}

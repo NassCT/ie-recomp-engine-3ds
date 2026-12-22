@@ -43,6 +43,22 @@ bool rewind_frame(bool held);
 // a line for the log about the states kept
 void rewind_log();
 
+// Goal replays (frontend/goal_replay.h). Each rewind state is tagged with the game frame given
+// here when it is taken (the frontend's count, without replayed frames).
+void rewind_tag_now(int tag);
+int rewind_newest_tag();          // -1 when none
+std::vector<int> rewind_tags();   // the kept states' tags, oldest first
+// At the next safe point: copies of the kept states from the first one tagged `from_tag` or
+// later are made (the rewind memory stays as it is), the state now is kept whole, and the first
+// copy is loaded. A step loads the next copy; the end loads back the state from before.
+void replay_request_begin(int from_tag);
+void replay_request_step();
+void replay_request_end();
+bool replay_running();       // from the begin's load to the end's
+int replay_loaded_tag();     // the tag of the copy loaded last; -2 when the begin failed
+int replay_next_tag();       // the tag of the next copy, -1 at the last one
+uint32_t replay_loads();     // counts the loads (begin, steps, end, a failed begin)
+
 // A message for the player once a request is done ("Slot 2 saved"), "" when none; taken once.
 std::string take_message();
 // true once after a state was loaded (savestate or rewind): the frontend restarts its sound

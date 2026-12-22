@@ -59,6 +59,14 @@ inline constexpr int kRewindSecondsDefault = 30;
 
 // Maps [game] language ("auto", "en", "fr", "de", "it", "es") + [ui] language to 3DS CFG language
 // code (1=English, 2=French, 3=German, 4=Italian, 5=Spanish).
+// "protanopia", "deuteranopia", "tritanopia" (any case), else "off"
+std::string normalize_color_filter(const std::string &value);
+// the goal replay's settings, to the values the Photo page offers (6, 10, 15 s; 100, 50, 25 %)
+int normalize_replay_seconds(int seconds);
+// [ui] speedrun_corner: "top_right", "bottom_left", "bottom_right" (any case), else "top_left"
+std::string normalize_speedrun_corner(const std::string &value);
+int normalize_replay_speed(int percent);
+
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
 // Tells ie_language_to_ctr which languages the running cartridge holds.
 void ie_set_cartridge(uint64_t program_id);
@@ -124,6 +132,23 @@ struct IeConfigValues {
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
+    bool match_stats = true;           // the statistics card after a match (as on the DS games)
+    bool speedrun_timer = false;       // the speedrun timer, Solo only (as on the DS games)
+    std::string speedrun_corner = "top_left"; // top_left, top_right, bottom_left, bottom_right
+
+    // [accessibility] (as on the DS games)
+    std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia
+    int color_strength = 100;             // 0..100
+    int ui_scale = 100;                   // 75..200
+    bool high_contrast = false;
+    bool reduce_flashes = false;
+    bool hold_toggles = false;
+
+    // [photo] (as on the DS games)
+    int photo_size = 4;     // 1..4
+    bool replay_offer = true;
+    int replay_seconds = 10; // 6, 10 or 15
+    int replay_speed = 50;   // 100, 50 or 25
 
     // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
     bool keys_by_position = true;
@@ -137,7 +162,8 @@ struct IeConfigValues {
 
 IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz);
 void store_ie_values(IniFile &ini, const IeConfigValues &v);
-// Copies [keyboard] and [gamepad] sections into existing sibling IE3 INI files in the same folder.
+// Copies [keyboard], [gamepad] and [accessibility] (preferences shared by every game) into existing
+// sibling IE3 INI files in the same folder.
 void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v);
 
 } // namespace frontend

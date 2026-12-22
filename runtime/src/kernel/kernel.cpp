@@ -117,6 +117,7 @@ uint64_t raw_ns() {
 uint64_t scaled_virtual_ns(uint64_t base_v, uint64_t base_r, uint64_t raw, int scale) {
     uint64_t s = uint64_t(std::clamp(scale, 1, 10));
     uint64_t delta = raw > base_r ? raw - base_r : 0;
+    delta /= uint64_t(std::clamp(k().slow_div.load(std::memory_order_relaxed), 1, 8)); // slow motion (set_slow)
     if (delta > (UINT64_MAX - base_v) / s) return UINT64_MAX;
     return base_v + delta * s;
 }
@@ -242,7 +243,8 @@ void timer_loop() {
             continue;
         }
         if (due > now) {
-            uint64_t real_wait_ns = scale_wait_ns(ticks_to_ns(due - now), k().speed_scale.load(std::memory_order_acquire));
+            uint64_t real_wait_ns = scale_wait_ns(ticks_to_ns(due - now), k().speed_scale.load(std::memory_order_acquire)) *
+                                    uint64_t(std::clamp(k().slow_div.load(std::memory_order_acquire), 1, 8));
             auto wait = std::chrono::nanoseconds(std::min<uint64_t>(real_wait_ns, 1000000000ull));
             k().timer_cv.wait_for(lk, wait);
             continue;
@@ -403,6 +405,28 @@ void set_speed(int scale) {
 }
 
 int speed() { return k().speed_scale.load(std::memory_order_acquire); }
+
+void set_slow(int divisor) {
+    divisor = std::clamp(divisor, 1, 8);
+    {
+        std::lock_guard plk(k().pause_lock);
+        if (divisor == k().slow_div.load(std::memory_order_relaxed)) return;
+        k().clock_seq.fetch_add(1, std::memory_order_acq_rel); // odd: clock update in progress
+        if (!k().paused.load(std::memory_order_relaxed)) {
+            uint64_t raw = raw_ns();
+            uint64_t base_v = k().base_virtual_ns.load(std::memory_order_relaxed);
+            uint64_t base_r = k().base_raw_ns.load(std::memory_order_relaxed);
+            int s = k().speed_scale.load(std::memory_order_relaxed);
+            k().base_virtual_ns.store(scaled_virtual_ns(base_v, base_r, raw, s), std::memory_order_relaxed);
+            k().base_raw_ns.store(raw, std::memory_order_relaxed);
+        }
+        k().slow_div.store(divisor, std::memory_order_relaxed);
+        k().clock_seq.fetch_add(1, std::memory_order_release); // even: snapshot consistent
+    }
+    k().timer_cv.notify_all();
+}
+
+int slow() { return k().slow_div.load(std::memory_order_acquire); }
 
 void run_due_timers() {
     auto &timers = k().timers;

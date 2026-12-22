@@ -24,7 +24,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Title « Pause », then the game | title · place (Discord place) | title only | fixed | « Team Ogre Attacks! · Écran titre »: the place in the menu's language, from the same source as Discord (`pause_menu::set_place`) |
 | Resume, GAME / SETTINGS groups | yes | yes | same | |
-| GAME pages | Savestates, Achievements | Quick saves, Achievements | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both) |
+| GAME pages | Savestates, Photo, Achievements, Match (after a match), Speedrun (timer on) | Quick saves, Photo, Achievements, Match (after a match), Speedrun (timer on) | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both); Photo, Match and Speedrun added on 2026-12-22 |
 | SETTINGS pages | Display, Sound, Controls, General, Mods | same order | same | |
 | Restart, Quit, their questions | yes | yes | same | same texts |
 | Rail (narrow window: icons only) | yes | yes | same | |
@@ -75,11 +75,11 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | DEVICE: Button icons, Device to set up, Keys by their place | yes | yes | same | |
 | Console diagram and buttons | DS BUTTONS | 3DS BUTTONS | same | 3DS buttons (ZL, ZR, Circle Pad) |
 | TOUCH SCREEN: stylus cursor, speed, acceleration, Touch, Tap, notes | yes | yes | same | |
-| SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, swap, report | same without report | fixed | |
+| SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, photo mode, goal replay, swap, report | same | fixed | photo mode and goal replay added on 2026-12-22 |
 | « Report a problem » (F8) | yes | no | fixed | `[dump]` lines in the session log (frame, place, loaded modules, guest threads) and a screenshot, as the DS's `debug_dump` |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | also menu, fullscreen, screenshot, swap | fixed | the four extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
-| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | |
+| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F10, G, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 photo mode and G goal replay added on 2026-12-22 |
 | ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR: they come from `ir:rst` (Circle Pad Pro, New 3DS), which the game does not open (its `code.bin` names only `hid:USER` and `hid:SPVR`); the triggers are rewind and fast-forward only |
 
 ## General
@@ -92,6 +92,10 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
 | Discord | always on, no option | same | same | |
+| ACCESSIBILITY: colour filter (protanopia, deuteranopia, tritanopia), strength 25–100 % | yes (2026-12-22) | yes | fixed | same daltonization (Fidaner shift on the Machado 2009 matrices, `frontend/accessibility.h`), on the finished screens: a shader pass on the GPU renderer (`video/post/shaders/a11y_color.frag`), the CPU on the software renderer's frames when the window has no shader passes (OpenGL, Direct3D 11); checked in game against the CPU maths (at most 1 level apart, both paths) |
+| ACCESSIBILITY: menu size 75–200 %, high contrast | yes | yes | fixed | same rules: below 100 % the frame shrinks, above it fills the window (side menu as icons when it no longer fits); the notices follow; plain black frame, brighter text, thicker outline |
+| ACCESSIBILITY: reduce flashes | yes | yes | fixed | a rise of the mean brightness of more than 0.06 per frame is held to 0.06 per new frame of the screen; GPU: `a11y_luma.frag` keeps the state in a 1×1 target (no read-back); checked on the opening: largest rise per frame 0.212 → 0.064 |
+| ACCESSIBILITY: press instead of hold | yes | yes | fixed | fast-forward and Auto-A keys and buttons switch on a press |
 
 ## Mods, quick saves, achievements
 
@@ -103,6 +107,69 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Seeded randomizer | yes | yes | fixed | `ie3_data.py randomize --seed N`: techniques of the same kind, elements, stats, powers; checked in game |
 | Quick saves: 6 slots, Save / Load / Erase, questions, notes | yes | yes | same | |
 | Achievements page | yes | yes | same | |
+
+## Photo mode and goal replay (DS: 2026-12-22, `docs/features/PHOTO-REPLAY.md` of the DS engine)
+
+| Item | DS | IE3 | Status | Note |
+|---|---|---|---|---|
+| Pause › Photo page (« Photo & replays »): open photo mode, photo size, the replay's entry and settings | yes | yes | fixed | same place (GAME, after Quick saves), same texts in the 6 languages; `[photo]` keys as on DS (`size`, `replay_offer`, `replay_seconds`, `replay_speed`) |
+| Shortcuts `photo_mode` (F10) and `goal_replay` (G), rebindable in Controls | yes | yes | fixed | |
+| Photo mode: frozen picture, our overlays hidden, panel (look, touch screen, size), PNG in the screenshots folder | yes | yes | fixed | `<stem>-photo-<date>-<time>.png`; looks with the DS's maths (`frontend/photo_look.h`) |
+| Photo size ×1–×4 | 3D drawn again at ×N (up to ×16) | the frame drawn again at ×N | fixed | the 3DS renderer goes up to ×4 (1600 × 960): ×N of the Display page's resolution, at most that. The frame is drawn again from the kept rewind state just before it, with the input of then (below); without rewind, the photo stays at the resolution on screen |
+| Photo mode: free camera | yes | no | left | needs the frame's command lists played again with a moved camera (below) |
+| Goal replay: offer after a goal (5 s, G), menu entry, 6 / 10 / 15 s before, 100 / 50 / 25 %, Space pause, Up / Down speed, Esc / B back, the match then goes on as it was | yes | yes | fixed | goal = the live score `0x08B40AE8` / `0x08B40AE9` adding up to one more in the Play scene (11v11 matches, and the 4v4 battles that count their goals there); replays are silent on IE3 (a state comes back every 4 frames) |
+
+How IE3 does it (`frontend/goal_replay.{h,cpp}`, `savestate.cpp`, `sdl.cpp`):
+
+- Each rewind state is tagged with the **game frame** it was taken at (the window's count of the
+  game's frames, without replayed ones; a rewind step puts the count back to the state's tag), and
+  the input of each game frame is logged (two minutes).
+- A replay (`savestate::replay_request_begin`, at the game's safe point) copies the rewind memory's
+  newest state and walks the backward deltas down to the first state at or after the start, keeping
+  each step's delta forward (changed pages are XOR runs, the same both ways; pages that appear keep
+  their bytes). The rewind memory itself is not touched. The state now is kept whole, then the first
+  copy is loaded. Each time the replay reaches the next kept state's frame (every 4 frames), that state
+  is loaded: on the real clock a replay can drift (threads, DSP), but at most for 4 frames. At the
+  end the state from before is loaded back. Rewind captures pause meanwhile.
+- Slow motion: the kernel's clock at 1/2 or 1/4 of real time (`kernel::set_slow`).
+- The larger photo uses the same path: the replay from the newest state before the frozen frame,
+  at the asked 3D resolution, stopped on that frame (`Held`), read back, then the state from before.
+
+Still left — the free camera. The DS engine keeps, while armed, each 3D polygon of the frame before
+  culling (clip-space vertices, texture, palette, projection matrix), and draws them again with a moved
+  camera (`gpu3d_photo_render`). The DS 3D engine receives the projection matrix as such
+  (`gx.proj`), so eye space can be rebuilt from it. On the 3DS the game's own vertex shaders turn the
+  model into clip space (PICA200 shader units, run on the CPU in `video/shader.cpp`): `pica::gpu::triangle`
+  only sees clip-space vertices, the projection is one of 96 float uniforms the game chooses, and a frame is
+  many render passes (shadow maps, off-screen targets, display transfers) whose textures the game may
+  rewrite at the next frame. What is needed: (1) the frame drawn again on demand — now possible with the
+  replay path above (the kept state before the frame, the input of then); (2) a camera hook in
+  `gpu::triangle` for perspective draws (`w` not 1), re-projecting clip space with the focal scales read
+  from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) the
+  game's targets left as they were (the state from before is loaded back, as for the larger photo).
+
+## Speedrun timer and match statistics (DS: 2026-12-22, `docs/features/SPEEDRUN-STATS.md` of the DS engine)
+
+| Item | DS | IE3 | Status | Note |
+|---|---|---|---|---|
+| General › SPEEDRUN: « Speedrun timer » (off), « Timer corner », the note on L + R + Select and assisted runs | yes | yes | fixed | same place (after « Match statistics »), same texts in the 6 languages (English says « quick saves », the glossary's word); Solo only (IE3 has no online play yet) |
+| General › « Match statistics » (on) | yes | yes | fixed | |
+| `[ui]` keys `speedrun_timer`, `speedrun_corner`, `match_stats` | yes | yes | fixed | same keys and defaults |
+| The timer in a corner: in-game time, last split and its delta, LiveSplit colours, ASSISTED / STOPPED | yes | yes | fixed | the DS drawing (`pause_menu.cpp`, `draw_speedrun_overlay`); checked in game (capture) |
+| In-game time | DS frames (59.8261/s) | 3DS frames (59.831/s) | fixed | from the game's own clock (kernel ticks, 4 481 136 a frame); the pause menu stops it; a goal replay's time and a clock jump (a state loaded with its clock) are not counted |
+| Start: leaving the title screen, L + R + Select held one second, « New run » | yes | yes | fixed | IE3: Continue while a run goes (after a lost story match, the game goes back to the title screen) goes on with the run; a new game (chapter ≤ 1, prologue steps) always starts a new one |
+| Splits: story match won (11v11), new chapter, the end | yes | yes | fixed | the live score when the Play scene of an 11v11 match ends (4v4 battles are not milestones); the live chapter (`0x08B40F66`) instead of the save's; the credits (Endroll scene) or a chapter past 10. Keys as on DS (`win:<rival in ASCII>`, `chapter:N`, `end`) |
+| Assisted: rewind, fast forward, quick-save loads, memory pokes | yes (`NTR_POKE`) | yes | fixed | pokes: the control folder's new `poke <addr> <byte>`; writes from outside the process (`ie3lib.write_u32`) are not seen |
+| Splits file `speedrun/<stem>.json` and LiveSplit `.lss`, `NTR_SPEEDRUN_FILE` | yes | yes | fixed | same format (`timing` says 3DS frames, the `.lss` platform Nintendo 3DS) |
+| Pause › Speedrun page (time, attempts, New run, splits with deltas, what assisted the run, rules, file) | yes | yes | fixed | |
+| Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
+| Statistics: goals | yes | yes | fixed | the live score |
+| Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | no | left | the ball's holder, the players' places and their TP in a match are not mapped in IE3's memory yet; the page then says only the goals are known, as on the DS cartridges not mapped. The same tracker (`frontend/match_stats.h`) takes them once `read_sample` in `speedrun_game.cpp` fills them |
+
+Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
+leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter
+mark the run assisted, the chapter split comes with its time, the Speedrun page and the splits file follow. Not
+yet seen in game: a split on an 11v11 match won and the card (the logic is in `test_speedrun`).
 
 ## Notices and window
 
@@ -117,8 +184,11 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Count
 
-- Gaps found on the IE3 side: 23 (22 fixed, 1 left; the data tools and the randomizer added on 2026-12-22).
-- Left: no Direct3D 12 choice.
+- Gaps found on the IE3 side: 44 (41 fixed, 3 left; the data tools and the randomizer, then the four
+  accessibility settings, then photo mode and goal replays, then the speedrun timer and the match
+  statistics, added on 2026-12-22).
+- Left: no Direct3D 12 choice; photo mode's free camera (what it needs: section above); the detailed
+  match statistics (the match's memory is not mapped yet: section above).
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

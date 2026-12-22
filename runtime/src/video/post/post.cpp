@@ -2,6 +2,7 @@
 // (its host.cpp): SDL_GPURenderState fragment shaders drawn over SDL_RenderTexture.
 #include "post.h"
 
+#include "a11y_shaders.h"
 #include "shader_select.h"
 #include "shaders_embedded.h"
 
@@ -69,7 +70,12 @@ struct Passes::Pass {
     bool broken = false; // logged once; the pass stays off
 };
 
-enum PassId { kFxaa, kSmaaEdges, kSmaaWeights, kSmaaBlendTop, kSmaaBlendBottom, kEasu, kRcas, kPassCount };
+enum PassId {
+    kFxaa, kSmaaEdges, kSmaaWeights, kSmaaBlendTop, kSmaaBlendBottom, kEasu, kRcas,
+    kA11yLumaTop, kA11yLumaBottom, kA11yColorTop, kA11yColorBottom, kPassCount
+};
+
+constexpr float kFlashStep = 0.06f; // a11y::FlashLimiter's max_step
 
 Aa aa_from_name(const std::string &name) {
     if (name == "fxaa") return Aa::Fxaa;
@@ -78,6 +84,19 @@ Aa aa_from_name(const std::string &name) {
 }
 
 bool fsr_from_name(const std::string &name) { return name == "fsr1"; }
+
+void Passes::configure_accessibility(const float *matrix, bool limit_flashes) {
+    static constexpr float kId[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const float *m = matrix ? matrix : kId;
+    bool identity = true;
+    for (int i = 0; i < 9; i++) identity = identity && m[i] == kId[i];
+    if (limit_flashes && !flashes_) restart_[0] = restart_[1] = true;
+    std::copy(m, m + 9, matrix_);
+    colour_on_ = !identity;
+    flashes_ = limit_flashes;
+}
+
+bool Passes::gpu_ready() const { return renderer_ && SDL_GetGPURendererDevice(renderer_); }
 
 Passes::~Passes() { release(); }
 
@@ -105,16 +124,19 @@ void Passes::release() {
         delete[] passes_;
         passes_ = nullptr;
     }
-    for (SDL_Texture **set : {opaque_, aa_out_, edges_, weights_, easu_out_, rcas_out_})
+    for (SDL_Texture **set : {opaque_, aa_out_, edges_, weights_, easu_out_, rcas_out_, state_, state_next_, a11y_out_})
         for (int i = 0; i < 2; i++) destroy(set[i]);
     destroy(area_tex_);
     destroy(search_tex_);
     if (device) {
         if (sampler_linear_) SDL_ReleaseGPUSampler(device, sampler_linear_);
         if (sampler_point_) SDL_ReleaseGPUSampler(device, sampler_point_);
+        if (sampler_state_) SDL_ReleaseGPUSampler(device, sampler_state_);
     }
-    sampler_linear_ = sampler_point_ = nullptr;
+    sampler_linear_ = sampler_point_ = sampler_state_ = nullptr;
     tables_broken_ = false;
+    restart_[0] = restart_[1] = true;
+    serial_[0] = serial_[1] = ~0ull;
 }
 
 namespace {
@@ -293,14 +315,61 @@ SDL_Texture *Passes::upscale(SDL_Texture *in, int ow, int oh, int which) {
     return rcas_out_[which];
 }
 
+SDL_Texture *Passes::accessibility(SDL_Texture *in, int which, uint64_t serial) {
+    if (!sampler_state_) {
+        SDL_GPUDevice *device = SDL_GetGPURendererDevice(renderer_);
+        SDL_GPUSamplerCreateInfo sampler = {};
+        sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
+        if (device) sampler_state_ = SDL_CreateGPUSampler(device, &sampler);
+        if (!sampler_state_) {
+            static bool told = false;
+            if (!told) LOG("video: accessibility: no sampler for the flash limiter (%s); off", SDL_GetError());
+            told = true;
+            return in;
+        }
+    }
+    const bool fresh_state = !state_[which];
+    if (!ensure_target(renderer_, state_[which], 1, 1) || !ensure_target(renderer_, state_next_[which], 1, 1)) return in;
+    if (fresh_state) { // alpha 0: no brightness shown yet
+        SDL_Texture *old_target = SDL_GetRenderTarget(renderer_);
+        SDL_SetRenderTarget(renderer_, state_[which]);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+        SDL_RenderClear(renderer_);
+        SDL_SetRenderTarget(renderer_, old_target);
+    }
+    const SDL_GPUTextureSamplerBinding state = {gpu_handle(state_[which]), sampler_state_};
+    if (!state.texture) return in;
+    if (flashes_ && (serial == 0 || serial != serial_[which])) {
+        serial_[which] = serial;
+        SDL_GPURenderState *luma = ready(renderer_, passes_[which == 0 ? kA11yLumaTop : kA11yLumaBottom], &state);
+        const float args[4] = {kFlashStep, restart_[which] ? 1.0f : 0.0f, 0, 0};
+        if (apply(renderer_, luma, in, state_next_[which], 1, 1, args, sizeof args)) {
+            restart_[which] = false;
+            SDL_Texture *old_target = SDL_GetRenderTarget(renderer_);
+            SDL_SetRenderTarget(renderer_, state_[which]);
+            SDL_SetTextureScaleMode(state_next_[which], SDL_SCALEMODE_NEAREST);
+            SDL_RenderTexture(renderer_, state_next_[which], nullptr, nullptr);
+            SDL_SetRenderTarget(renderer_, old_target);
+        }
+    }
+    float w = 0, h = 0;
+    SDL_GetTextureSize(in, &w, &h);
+    const float args[16] = {matrix_[0], matrix_[1], matrix_[2], 0, matrix_[3], matrix_[4], matrix_[5], 0,
+                            matrix_[6], matrix_[7], matrix_[8], 0, colour_on_ ? 1.0f : 0.0f, flashes_ ? 1.0f : 0.0f, 0, 0};
+    SDL_GPURenderState *colour = ready(renderer_, passes_[which == 0 ? kA11yColorTop : kA11yColorBottom], &state);
+    return apply(renderer_, colour, in, a11y_out_[which], int(w), int(h), args, sizeof args) ? a11y_out_[which] : in;
+}
+
 bool Passes::draw(SDL_Texture *tex, const SDL_FRect &src, const SDL_FRect &dst, float px_per_unit, SDL_ScaleMode mode,
-                  float alpha, int which) {
+                  float alpha, int which, uint64_t serial) {
     if (!active() || !renderer_ || !tex || which < 0 || which > 1 || dst.w <= 0 || dst.h <= 0 || src.w < 1 || src.h < 1)
         return false;
     if (!SDL_GetGPURendererDevice(renderer_)) {
         static bool told = false;
-        if (!told) LOG("video: post_aa and upscaler need the GPU renderer (api = auto, vulkan or metal); off");
-        told = true;
+        if (!told && (aa_ != Aa::Off || fsr_))
+            LOG("video: post_aa and upscaler need the GPU renderer (api = auto, vulkan or metal); off");
+        told = told || aa_ != Aa::Off || fsr_;
         return false;
     }
     if (!passes_) {
@@ -312,10 +381,15 @@ bool Passes::draw(SDL_Texture *tex, const SDL_FRect &src, const SDL_FRect &dst, 
             {&kSmaaBlendShader, "post_aa", "smaa (blend)", 2},
             {&kEasuShader, "upscaler", "fsr1 (easu)"},
             {&kRcasShader, "upscaler", "fsr1 (rcas)"},
+            {&kA11yLumaShader, "reduce_flashes", "flash limiter", 2},
+            {&kA11yLumaShader, "reduce_flashes", "flash limiter", 2},
+            {&kA11yColorShader, "accessibility", "colour filter", 2},
+            {&kA11yColorShader, "accessibility", "colour filter", 2},
         };
     }
     SDL_Texture *pic = opaque_copy(tex, src, which);
     if (!pic) return false;
+    if (accessibility_active()) pic = accessibility(pic, which, serial);
     if (aa_ != Aa::Off) pic = anti_alias(pic, which);
     SDL_Texture *out = pic;
     SDL_ScaleMode out_mode = mode;

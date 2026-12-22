@@ -44,6 +44,8 @@ enum Shortcut : int {
     SC_TURBO_TOGGLE,    // Auto-A on or off
     SC_PAUSE,           // the game stops without the menu (as on DS)
     SC_DEBUG_DUMP,      // a report of the game's state in the session log, with a screenshot (as on DS)
+    SC_PHOTO_MODE,      // photo mode: the frame on screen, frozen, with looks, saved as a PNG (as on DS)
+    SC_GOAL_REPLAY,     // the last goal of the match again, in slow motion (as on DS)
     SHORTCUT_COUNT
 };
 extern const char *const SHORTCUT_IE_KEYS[SHORTCUT_COUNT];
@@ -118,7 +120,24 @@ struct Settings {
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
+    bool match_stats = true;              // [ui] the statistics card after a match (as on DS)
+    bool speedrun_timer = false;          // [ui] the speedrun timer, Solo only (as on DS)
+    std::string speedrun_corner = "top_left"; // [ui] where it sits: top_left, top_right, bottom_left, bottom_right
     bool keys_by_position = true;
+
+    // [accessibility] (the DS games' section, same keys, all off by default)
+    std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia
+    int color_strength = 100;             // percent, 0..100 (the menu offers 25, 50, 75, 100)
+    int ui_scale = 100;                   // percent, 75..200: the pause menu and the notices
+    bool high_contrast = false;           // the pause menu on a plain black frame
+    bool reduce_flashes = false;          // full-screen white flashes rise a little at a time
+    bool hold_toggles = false;            // fast-forward and Auto-A switch on a press
+
+    // [photo] (the DS games' section, same keys): photo mode and goal replays
+    int photo_size = 4;                   // a photo at 1..4 times the 3D resolution
+    bool replay_offer = true;             // a notice after each goal offers its replay
+    int replay_seconds = 10;              // the replay starts 6, 10 or 15 s before the goal
+    int replay_speed = 50;                // 100, 50 or 25 %
 
     // audio
     int volume = 100;            // percent

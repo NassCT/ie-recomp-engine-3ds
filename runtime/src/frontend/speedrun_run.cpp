@@ -1,0 +1,219 @@
+// Ie3Run (speedrun_game.h): the speedrun timer's and the match statistics' rules on IE3's state.
+// Pure: no memory read here (speedrun_game.cpp does that), for the unit tests.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include <algorithm>
+#include <cstdio>
+
+#include "frontend.h"
+#include "speedrun_game.h"
+
+namespace frontend::speedrun {
+
+namespace {
+constexpr uint32_t kResetCombo = BTN_L | BTN_R | BTN_SELECT;
+constexpr uint64_t kResetHoldMs = 1000;
+// a jump of the clock (a state loaded with its own clock): not time played
+constexpr uint64_t kMaxStepTicks = 10 * kTicksPerSecond;
+constexpr int64_t kCardMinFrames = 600; // not for a match left at once (10 s)
+} // namespace
+
+void Ie3Run::set_enabled(bool timer_on, bool stats_on) {
+    stats_on_ = stats_on;
+    if (timer_on == timer_on_) return;
+    timer_on_ = timer_on;
+    if (!timer_on && timer_.running()) {
+        timer_.finish();
+        save();
+        timer_.reset();
+    }
+    from_title_ = false;
+    combo_since_ = 0;
+}
+
+void Ie3Run::new_run(const char *why) {
+    if (timer_.running() && timer_.finish()) log("[speedrun] new personal best");
+    timer_.start();
+    if (!pending_assist_.empty()) timer_.assist(pending_assist_); // a savestate loaded from the title screen
+    pending_assist_.clear();
+    last_chapter_ = -1;
+    wins_ = 0;
+    finished_story_ = false;
+    tick_rest_ = 0;
+    log(std::string("[speedrun] run started (") + why + ")");
+}
+
+void Ie3Run::split(const std::string &name, const std::string &key) {
+    if (!timer_.split(name, key)) return;
+    log("[speedrun] split " + key + " at " + format(timer_.frames()) + (timer_.assisted() ? " (assisted)" : ""));
+    save();
+}
+
+void Ie3Run::story_end() {
+    if (finished_story_ || !timer_.running()) return;
+    finished_story_ = true;
+    split(tr("The end"), "end");
+    if (timer_.finish()) log("[speedrun] new personal best");
+    save();
+}
+
+void Ie3Run::match_started() {
+    in_match_ = true;
+    have_match_ = true;
+    stats_.reset();
+    goals_[0] = goals_[1] = 0;
+    away_.clear();
+    match_samples_ = 0;
+    card_pending_ = false;
+    log("[stats] match started");
+}
+
+void Ie3Run::match_ended() {
+    in_match_ = false;
+    const TeamMatchStats &h = stats_.team(0), &a = stats_.team(1);
+    char line[400];
+    std::snprintf(line, sizeof line,
+                  "[stats] match over %d-%d (vs %s): possession %d%%, shots %d-%d, saves %d-%d, passes %d-%d, "
+                  "balls won %d-%d, techniques %d-%d, %lld frames read",
+                  goals_[0], goals_[1], away_.c_str(), stats_.possession_percent(0), h.shots, a.shots, h.saves, a.saves,
+                  h.passes, a.passes, h.balls_won, a.balls_won, h.techniques, a.techniques, (long long)match_samples_);
+    log(line);
+    if (stats_on_ && match_samples_ >= kCardMinFrames) card_pending_ = true;
+    // a story match won (11 against 11: the 4v4 battles never come here)
+    if (goals_[0] > goals_[1] && timer_.running()) {
+        ++wins_;
+        // a rival the game has not named (or a name with no ASCII) is known by the number of the win
+        const std::string key = ascii_key(away_);
+        const std::string rival = away_.empty() ? "#" + std::to_string(wins_) : away_;
+        split(std::string(tr("Win:")) + " " + rival, "win:" + (key.empty() ? "#" + std::to_string(wins_) : key));
+    }
+}
+
+void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
+    if (!st.valid) return;
+    // The match: from the Play scene of an 11v11 match to the next scene.
+    const bool match = st.scene_id == ie3_save::kScenePlay && !st.is_4v4;
+    if (match && !in_match_) match_started();
+    if (in_match_) {
+        if (st.scene_id == ie3_save::kScenePlay) {
+            if (st.home_score < 100 && st.away_score < 100) {
+                goals_[0] = st.home_score;
+                goals_[1] = st.away_score;
+            }
+            if (!st.opponent_team_name.empty() && st.opponent_team_name.find_first_not_of('?') != std::string::npos)
+                away_ = st.opponent_team_name;
+        } else {
+            match_ended();
+        }
+    }
+    if (!timer_on_) return;
+    // From the title screen to the story (a new game, or Continue when no run goes).
+    if (st.scene_id == ie3_save::kSceneTitle) {
+        from_title_ = true;
+        pending_assist_.clear();
+        return;
+    }
+    if (st.scene_id == ie3_save::kScenePlay) from_title_ = false;
+    if (st.scene_id != ie3_save::kSceneAdventure || st.pending_scene_id != 0) {
+        if (st.scene_id == ie3_save::kSceneEndroll) story_end();
+        return;
+    }
+    if (from_title_) {
+        from_title_ = false;
+        const bool new_game = st.live_chapter <= 1 && st.story_step < ie3_save::kPrologueStepMax;
+        if (!timer_.running()) new_run(new_game ? "new game" : "left the title screen");
+        else if (new_game) new_run("new game");
+    }
+    if (!timer_.running()) return;
+    const int chapter = st.live_chapter;
+    if (chapter > 10) {
+        story_end();
+        return;
+    }
+    if (last_chapter_ >= 0 && chapter > last_chapter_) {
+        char name[64];
+        std::snprintf(name, sizeof name, tr("Chapter %d"), chapter);
+        split(name, "chapter:" + std::to_string(chapter));
+    }
+    last_chapter_ = chapter;
+}
+
+void Ie3Run::clock(uint64_t ticks, bool counting) {
+    if (!have_ticks_) {
+        have_ticks_ = true;
+        last_ticks_ = ticks;
+        return;
+    }
+    uint64_t step = ticks > last_ticks_ ? ticks - last_ticks_ : 0;
+    last_ticks_ = ticks;
+    if (step > kMaxStepTicks || !counting) return;
+    tick_rest_ += step;
+    const int64_t frames = int64_t(tick_rest_ / kTicksPerFrame);
+    tick_rest_ %= kTicksPerFrame;
+    if (timer_on_ && timer_.running()) timer_.add_frames(frames);
+    else tick_rest_ = 0;
+}
+
+void Ie3Run::buttons(uint32_t held, uint64_t now_ms) {
+    if (!timer_on_ || (held & kResetCombo) != kResetCombo) {
+        combo_since_ = 0;
+        combo_done_ = false;
+        return;
+    }
+    if (!combo_since_) combo_since_ = now_ms ? now_ms : 1;
+    if (!combo_done_ && now_ms - combo_since_ >= kResetHoldMs) {
+        combo_done_ = true;
+        pending_assist_.clear(); // a fresh start, whatever was used before it
+        new_run("L + R + Select");
+    }
+}
+
+void Ie3Run::match_sample(const MatchSample &s) {
+    if (!in_match_) return;
+    MatchSample with_goals = s;
+    for (int t = 0; t < 2; ++t) {
+        if (s.goals[t] >= 0 && s.goals[t] < 100) goals_[t] = s.goals[t]; // read this frame
+        with_goals.goals[t] = goals_[t];
+    }
+    stats_.sample(with_goals);
+    ++match_samples_;
+}
+
+void Ie3Run::assist(const std::string &reason) {
+    if (!timer_on_ || reason.empty()) return;
+    if (!timer_.running()) {
+        pending_assist_ = reason; // kept until the title screen: a run starting now is assisted
+        return;
+    }
+    if (!timer_.assisted()) log("[speedrun] run assisted (" + reason + ")");
+    timer_.assist(reason);
+}
+
+void Ie3Run::restart() {
+    if (timer_on_) new_run("menu");
+}
+
+void Ie3Run::shutdown() {
+    if (!timer_.running()) return;
+    if (timer_.finish()) log("[speedrun] new personal best");
+    save();
+}
+
+bool Ie3Run::match_view(MatchView &view) const {
+    if (!have_match_) return false;
+    view.stats = &stats_;
+    view.home.clear();
+    view.away = away_;
+    view.detailed = detailed_;
+    view.live = in_match_;
+    return true;
+}
+
+bool Ie3Run::take_card() {
+    const bool pending = card_pending_;
+    card_pending_ = false;
+    return pending;
+}
+
+} // namespace frontend::speedrun

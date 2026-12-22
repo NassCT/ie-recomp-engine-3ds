@@ -1,0 +1,132 @@
+#pragma once
+// The speedrun timer and the match statistics during play (roadmap 7.6; the DS engine's
+// speedrun_game.cpp, docs/features/SPEEDRUN-STATS.md there): what IE3's memory says, fed to
+// speedrun::Timer (speedrun.h) and MatchStatsTracker (match_stats.h). Solo only.
+//
+// Ie3Run is the pure part (unit tests): the game's state as ie3_save::parse_memory_window reads it
+// (scene, live chapter, story step, the live score of an 11v11 match, the rival's name), the game
+// clock, the 3DS buttons held. The functions below it run it on the game: sdl.cpp calls them.
+//
+// - The run starts when the player leaves the title screen for the story (a new game, or Continue
+//   when no run goes; Continue after a lost match goes on with the run), with L + R + Select held
+//   one second, or with "New run" in the pause menu's Speedrun page.
+// - Splits come by themselves: each story match won (11 against 11, the live score when the match
+//   scene ends; the 4v4 battles of the field are not milestones), each new chapter (the live
+//   chapter), and the end of the story (the credits, or a chapter past 10): the run ends there.
+// - In-game time: the game's own clock (the kernel's ticks), in 3DS frames; the pause menu stops the
+//   game, so its time is not counted, nor is a goal replay's.
+// - Rewind, fast forward, savestate loads and memory pokes mark the run assisted for good.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+
+#include "ie3_save.h"
+#include "match_stats.h"
+#include "speedrun.h"
+
+namespace frontend::speedrun {
+
+// A match's statistics for the card and the pause menu's Match page. `detailed` is false while only
+// the goals of a match are read.
+struct MatchView {
+    const MatchStatsTracker *stats = nullptr;
+    std::string home, away; // team names (UTF-8), "" when unknown
+    bool detailed = false;
+    bool live = false; // the match is still going
+};
+
+class Ie3Run {
+public:
+    // Translates the split names ("Chapter %d", "Win:", "The end"); identity when not set.
+    std::function<const char *(const char *)> translate;
+    // Writes the splits file (after every split and when a run ends); nothing when not set.
+    std::function<void(const Timer &)> on_save;
+    // Log lines ("[speedrun] ...", "[stats] ...").
+    std::function<void(const std::string &)> on_log;
+
+    // [ui] speedrun_timer and match_stats (Solo only: false online).
+    void set_enabled(bool timer_on, bool stats_on);
+    // The game's state, as often as it is read (every 100 ms in sdl.cpp).
+    void state(const ie3_save::Ie3MemoryState &st);
+    // The game's clock (kernel ticks); `counting` false while the time must not count (a goal replay).
+    void clock(uint64_t ticks, bool counting = true);
+    // The 3DS buttons held (frontend.h BTN_*) and the host's time in ms: L + R + Select for a new run.
+    void buttons(uint32_t held, uint64_t now_ms);
+    // One frame of a match's memory (the detailed statistics); `detailed` false: only the goals.
+    void match_sample(const MatchSample &s);
+    void set_detailed(bool detailed) { detailed_ = detailed; }
+    // Rewind, fast forward, savestate loads, memory pokes.
+    void assist(const std::string &reason);
+    // The pause menu's "New run".
+    void restart();
+    // At exit: the run is finished and written.
+    void shutdown();
+
+    const Timer &timer() const { return timer_; }
+    Timer &timer() { return timer_; }
+    bool timer_on() const { return timer_on_; }
+    bool in_match() const { return in_match_; }
+    // The match in progress or the last one, false before any.
+    bool match_view(MatchView &view) const;
+    // True once after a match ended with [ui] match_stats on (the card to show).
+    bool take_card();
+
+private:
+    const char *tr(const char *text) const { return translate ? translate(text) : text; }
+    void log(const std::string &line) const {
+        if (on_log) on_log(line);
+    }
+    void save() const {
+        if (on_save) on_save(timer_);
+    }
+    void new_run(const char *why);
+    void split(const std::string &name, const std::string &key);
+    void match_started();
+    void match_ended();
+    void story_end();
+
+    Timer timer_;
+    bool timer_on_ = false, stats_on_ = true;
+    bool from_title_ = false;
+    int last_chapter_ = -1;
+    int wins_ = 0;
+    bool finished_story_ = false;
+    uint64_t combo_since_ = 0; // when L + R + Select began to be held (ms), 0: not held
+    bool combo_done_ = false;
+    std::string pending_assist_;
+    uint64_t last_ticks_ = 0;
+    bool have_ticks_ = false;
+    uint64_t tick_rest_ = 0;
+    // the match in progress, or the last one
+    bool in_match_ = false, have_match_ = false, detailed_ = false;
+    MatchStatsTracker stats_;
+    std::string away_;
+    int goals_[2] = {0, 0};
+    int64_t match_samples_ = 0;
+    bool card_pending_ = false;
+};
+
+// --- on the game (speedrun_game.cpp) ----------------------------------------------------------
+
+// Once, when the game starts: the game's title (the splits file's) and the settings file's stem
+// (ie3ogre, ie3bomb...): the splits go to <data>/speedrun/<stem>.json (NTR_SPEEDRUN_FILE: another file).
+void init(const std::string &game_title, const std::string &stem);
+// Each turn of the main loop: the settings, the game's state read last, whether a match's memory can be
+// read now (the Play scene of an 11v11 match), the buttons held, the game's clock.
+void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
+           bool counting);
+void assist(const char *reason); // rewind, fast_forward, save_state, debug (a memory poke)
+void restart();
+void shutdown();
+const Timer &timer();
+const std::filesystem::path &file(); // the splits file, empty before the timer was on
+bool timer_on();
+bool match_view(MatchView &view);
+bool take_card();
+
+} // namespace frontend::speedrun

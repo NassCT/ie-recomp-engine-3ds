@@ -75,6 +75,9 @@ constexpr DefaultBinding kDefaultBindings[] = {
     {"pause", "P", ""},
     // a report of the game's state for a bug report (as on the DS games)
     {"debug_dump", "F8", ""},
+    // photo mode and the last goal's replay (as on the DS games)
+    {"photo_mode", "F10", ""},
+    {"goal_replay", "G", ""},
 };
 
 } // namespace
@@ -430,8 +433,43 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
       << "language = en\n"
       << "achievement_popups = true\n"
+      << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
+      << "; menu shows them too during a match.\n"
+      << "match_stats = true\n"
+      << "; Speedrun timer (Solo only): in-game time in a corner of the screen, splits at each chapter and\n"
+      << "; each match won, a personal best in speedrun/<game>.json (and .lss for LiveSplit). Corner:\n"
+      << "; top_left, top_right, bottom_left or bottom_right. L + R + Select held for one second starts a\n"
+      << "; new run.\n"
+      << "speedrun_timer = false\n"
+      << "speedrun_corner = top_left\n"
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
       << "button_icons = auto\n"
+      << "\n"
+      << "; Accessibility (the pause menu's General page). color_filter: off, protanopia, deuteranopia or\n"
+      << "; tritanopia: recolours the finished picture so that the colours that colour vision mixes up\n"
+      << "; are easier to tell apart (daltonization; greys, black and white do not change);\n"
+      << "; color_strength: how much, 0 to 100 %. ui_scale: size of the pause menu and of the notices,\n"
+      << "; 75 to 200 %. high_contrast: pause menu on a plain black frame, brighter text, thicker\n"
+      << "; outline. reduce_flashes: softens the sudden white flashes of the whole screen (super\n"
+      << "; techniques): the brightness rises a little at a time instead. hold_toggles: the keys held for\n"
+      << "; fast forward and auto A switch them on and off with a press instead.\n"
+      << "[accessibility]\n"
+      << "color_filter = off\n"
+      << "color_strength = 100\n"
+      << "ui_scale = 100\n"
+      << "high_contrast = false\n"
+      << "reduce_flashes = false\n"
+      << "hold_toggles = false\n"
+      << "\n"
+      << "; Photo mode and goal replays (the pause menu's Photo page). size: a photo at 1 to 4 times the\n"
+      << "; 3D resolution. replay_offer: a notice after each goal of a match offers its replay.\n"
+      << "; replay_seconds: the replay starts 6, 10 or 15 seconds before the goal. replay_speed: 100, 50\n"
+      << "; or 25 % (slow motion is silent). The replay needs rewind.\n"
+      << "[photo]\n"
+      << "size = 4\n"
+      << "replay_offer = true\n"
+      << "replay_seconds = 10\n"
+      << "replay_speed = 50\n"
       << "\n"
       << "[keyboard]\n"
       << "by_position = true\n";
@@ -582,6 +620,19 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.button_icons = "auto";
 
     v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
+    v.match_stats = ini.get_bool("ui", "match_stats", true);
+    v.speedrun_timer = ini.get_bool("ui", "speedrun_timer", false);
+    v.speedrun_corner = normalize_speedrun_corner(ini.get("ui", "speedrun_corner", "top_left"));
+    v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
+    v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
+    v.ui_scale = ini.get_int("accessibility", "ui_scale", 75, 200, 100);
+    v.high_contrast = ini.get_bool("accessibility", "high_contrast", false);
+    v.reduce_flashes = ini.get_bool("accessibility", "reduce_flashes", false);
+    v.hold_toggles = ini.get_bool("accessibility", "hold_toggles", false);
+    v.photo_size = ini.get_int("photo", "size", 1, 4, 4);
+    v.replay_offer = ini.get_bool("photo", "replay_offer", true);
+    v.replay_seconds = normalize_replay_seconds(ini.get_int("photo", "replay_seconds", 1, 60, 10));
+    v.replay_speed = normalize_replay_speed(ini.get_int("photo", "replay_speed", 1, 100, 50));
     v.keys_by_position = ini.get_bool("keyboard", "by_position", true);
     const std::string stick = to_lower_ascii(trim_ascii(ini.get("gamepad", "cursor_stick", "right")));
     v.cursor_stick = (stick == "left" || stick == "off") ? stick : "right";
@@ -601,6 +652,34 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     return v;
 }
+
+std::string normalize_speedrun_corner(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    return (v == "top_right" || v == "bottom_left" || v == "bottom_right") ? v : "top_left";
+}
+
+int normalize_replay_seconds(int seconds) { return seconds <= 7 ? 6 : seconds <= 12 ? 10 : 15; }
+int normalize_replay_speed(int percent) { return percent >= 75 ? 100 : percent >= 38 ? 50 : 25; }
+
+std::string normalize_color_filter(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    return (v == "protanopia" || v == "deuteranopia" || v == "tritanopia") ? v : "off";
+}
+
+namespace {
+void store_accessibility(IniFile &ini, const IeConfigValues &v) {
+    ini.set("accessibility", "color_filter", normalize_color_filter(v.color_filter));
+    ini.set("accessibility", "color_strength", std::to_string(std::clamp(v.color_strength, 0, 100)));
+    ini.set("accessibility", "ui_scale", std::to_string(std::clamp(v.ui_scale, 75, 200)));
+    ini.set("accessibility", "high_contrast", v.high_contrast ? "true" : "false");
+    ini.set("accessibility", "reduce_flashes", v.reduce_flashes ? "true" : "false");
+    ini.set("accessibility", "hold_toggles", v.hold_toggles ? "true" : "false");
+    ini.set("photo", "size", std::to_string(std::clamp(v.photo_size, 1, 4)));
+    ini.set("photo", "replay_offer", v.replay_offer ? "true" : "false");
+    ini.set("photo", "replay_seconds", std::to_string(normalize_replay_seconds(v.replay_seconds)));
+    ini.set("photo", "replay_speed", std::to_string(normalize_replay_speed(v.replay_speed)));
+}
+} // namespace
 
 void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
@@ -646,7 +725,11 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("ui", "language", v.ui_language);
     ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");
+    ini.set("ui", "match_stats", v.match_stats ? "true" : "false");
+    ini.set("ui", "speedrun_timer", v.speedrun_timer ? "true" : "false");
+    ini.set("ui", "speedrun_corner", normalize_speedrun_corner(v.speedrun_corner));
     ini.set("ui", "button_icons", v.button_icons);
+    store_accessibility(ini, v);
 
     ini.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
     for (const DefaultBinding &b : kDefaultBindings) {
@@ -680,6 +763,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         IniFile other;
         if (!other.load(sibling)) continue;
         other.set("ui", "button_icons", v.button_icons);
+        store_accessibility(other, v);
         other.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
         for (const DefaultBinding &b : kDefaultBindings) {
             if (auto it = v.keyboard.find(b.name); it != v.keyboard.end())

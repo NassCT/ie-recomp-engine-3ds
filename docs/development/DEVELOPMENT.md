@@ -106,6 +106,17 @@ cartridges.
     by page, and for the older states the changed pages as XOR runs (`savestate_codec.h`), within 256 MiB.
   - `state save N`, `state load N` and `rewind <n>g` drive them in a `YW2_CONTROL` session;
     `tools/ie3_play/state_check.py` checks that a loaded state goes on exactly as the saved one.
+  - **Goal replays and larger photos** (`frontend/goal_replay.{h,cpp}`): each rewind state is tagged with the game
+    frame it was taken at (`rewind_tag_now`, the window's count without replayed frames), and the input of each game
+    frame is logged (two minutes). `replay_request_begin` (at the safe point) copies the newest rewind state and walks
+    the backward deltas down to the start, keeping each step forward (changed pages are XOR runs, the same both ways),
+    keeps the state now whole and loads the first copy; the frontend gives the game the logged input and asks for the
+    next copy each time its frame comes (every 4 frames), then `replay_request_end` loads the state from before.
+    Rewind captures pause meanwhile; slow motion is `kernel::set_slow`. Photo mode uses the same path to draw the
+    frozen frame again at a higher 3D resolution (`goal_replay::start_photo`, stopped on that frame: `Held`).
+    Window-side test hooks: `NTR_PHOTO_FRAME` / `NTR_PHOTO_OUT` / `NTR_PHOTO_SIZE` / `NTR_PHOTO_LOOK` /
+    `NTR_PHOTO_SHOT`, `NTR_REPLAY_GOAL`, `NTR_REPLAY_AT`, `NTR_REPLAY_AFTER_GOAL`, `NTR_REPLAY_HASHES` (game frame,
+    `g` or `r`, hash of each top frame drawn by the CPU), `NTR_QUIT_AT`, `NTR_QUIT_AFTER_REPLAY`.
 - **The game restarting itself** (APT `DoApplicationJump` to its own title, `hle/apt.cpp`): Inazuma Eleven 3 does it
   after a lost story match, to go back to its title screen. A console ends the process and starts the title again;
   here the process goes on (the launcher watches it):
@@ -250,6 +261,9 @@ python3 tools/ie3_play.py config/ie3_eur/scripts/name_entry.txt --dump dump/ie3.
 | `mark <name>` | writes both screens' hashes to `dir/marks` |
 | `shot <name>` | saves `dir/<name>.png` (both screens with no window) |
 | `log <text>` | writes a line to the log |
+| `poke 8B40F66 2` | writes a byte of the game's memory (hex address, hex byte); a speedrun is assisted from then on |
+| `wshot <name>` | with a window: saves the window as shown, the speedrun timer and notices included |
+| `menu <page> <name>` | with a window: opens the pause menu on a page (`NTR_UI_PAGE`'s names: `general`, `speedrun`, `match`…), saves it as `<name>.png`, closes it |
 
 - A number of frames counts VBlanks (60 a second). With `g` after it (`3g`), it counts the frames the game drew.
   On a slow machine the game draws fewer frames than VBlanks (about 15 a second headless on a busy machine), and its
