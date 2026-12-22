@@ -404,7 +404,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         cls.raw_texts = {p.name: p.read_text(encoding="utf-8") for p in cls.workflow_paths}
 
     def test_expected_workflows_exist_and_parse(self):
-        self.assertEqual(set(self.workflows.keys()), {"build.yml", "sonar.yml", "tests.yml"})
+        self.assertEqual(set(self.workflows.keys()), {"build.yml", "codeql.yml", "sonar.yml", "tests.yml"})
         for name, wf in self.workflows.items():
             with self.subTest(workflow=name):
                 self.assertTrue(wf["name"], f"{name} must have a workflow name")
@@ -417,9 +417,11 @@ class WorkflowPolicyTest(unittest.TestCase):
                 self.assertEqual(wf.get("permissions"), {}, f"{name} must set top-level permissions: {{}}")
             for job_id, job in wf["jobs"].items():
                 with self.subTest(workflow=name, job=job_id):
+                    # CodeQL uploads its results to code scanning: that needs security-events.
+                    expected = {"contents": "read", "security-events": "write"} if name == "codeql.yml" else {"contents": "read"}
                     self.assertEqual(
                         job.get("permissions"),
-                        {"contents": "read"},
+                        expected,
                         f"{name}:{job_id} must declare minimal contents: read permission",
                     )
                     timeout = job.get("timeout-minutes")
