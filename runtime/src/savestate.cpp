@@ -36,6 +36,7 @@
 #include "dump.h"
 #include "frontend/achievements.h"
 #include "frontend/frontend.h"
+#include "frontend/speedrun_game.h"
 #include "frontend/ui/ui_lang.h"
 #include "game_code.h"
 #include "hle/cro.h"
@@ -478,6 +479,7 @@ bool load_slot(int slot) {
     notify(Event::Loaded, slot);
     say(label + L(" loaded"));
     frontend::achievements::manager().notify_rl_casual("save_state");
+    frontend::speedrun::assist("save_state"); // a speedrun is assisted from then on, as on DS
     rewind_clear();
     return true;
 }

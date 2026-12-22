@@ -63,6 +63,8 @@ inline constexpr int kRewindSecondsDefault = 30;
 std::string normalize_color_filter(const std::string &value);
 // the goal replay's settings, to the values the Photo page offers (6, 10, 15 s; 100, 50, 25 %)
 int normalize_replay_seconds(int seconds);
+// [ui] speedrun_corner: "top_right", "bottom_left", "bottom_right" (any case), else "top_left"
+std::string normalize_speedrun_corner(const std::string &value);
 int normalize_replay_speed(int percent);
 
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
@@ -130,6 +132,9 @@ struct IeConfigValues {
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
+    bool match_stats = true;           // the statistics card after a match (as on the DS games)
+    bool speedrun_timer = false;       // the speedrun timer, Solo only (as on the DS games)
+    std::string speedrun_corner = "top_left"; // top_left, top_right, bottom_left, bottom_right
 
     // [accessibility] (as on the DS games)
     std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia

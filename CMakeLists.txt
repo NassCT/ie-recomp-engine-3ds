@@ -68,6 +68,9 @@ add_library(runtime OBJECT
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
     runtime/src/frontend/goal_replay.cpp
+    runtime/src/frontend/speedrun.cpp
+    runtime/src/frontend/speedrun_run.cpp
+    runtime/src/frontend/speedrun_game.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/settings.cpp
     runtime/src/frontend/ui/ui_lang.cpp
@@ -697,6 +700,20 @@ else()
     target_compile_options(test_gsp_irq PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gsp_irq COMMAND test_gsp_irq)
+
+# the speedrun timer and the match statistics (pure parts), as on the DS games
+add_executable(test_speedrun
+    runtime/tests/test_speedrun.cpp
+    runtime/src/frontend/speedrun.cpp
+    runtime/src/frontend/speedrun_run.cpp
+)
+target_include_directories(test_speedrun PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_speedrun PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_speedrun PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_speedrun COMMAND test_speedrun)
 
 add_executable(test_level5
     runtime/tests/test_level5.cpp

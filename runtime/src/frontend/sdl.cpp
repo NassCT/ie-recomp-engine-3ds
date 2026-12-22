@@ -25,9 +25,11 @@
 #include "pause_menu.h"
 #include "perf_warning.h"
 #include "second_window.h"
+#include "speedrun_game.h"
 #include "ui/ui_lang.h"
 #include "kernel/kernel.h"
 #include "log.h"
+#include "memory.h"
 #include "saves.h"
 #include "screen_layout.h"
 #include "session.h"
@@ -420,6 +422,9 @@ void start_session(uint64_t program_id, bool is_headless) {
 //   "until" that times out ("timeout:<hash> ...");
 // - "until?" is the same wait, but a time-out is no failure: the lines that follow and start with
 //   "? " run only when the last "until?" timed out (to tap again when a tap came too early).
+// "wshot <name>" saves the window as shown, our overlays included.
+// "menu <page> <name>" opens the pause menu on a page (NTR_UI_PAGE's names) and saves the window as <name>.png.
+// "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
 // "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
 // game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
@@ -455,6 +460,11 @@ struct Control {
         return true;
     }
     std::string pending_shot;
+    // "menu <page> <name>": the pause menu opened on that page (NTR_UI_PAGE's names), saved as
+    // <dir>/<name>.png a few frames later, then closed (screenshots of the menu during play)
+    std::string menu_page, menu_name;
+    // "wshot <name>": the window as shown, our overlays included (the speedrun timer, notices)
+    std::string window_shot;
 
     Control() {
         if (const char *env = std::getenv("YW2_CONTROL")) dir = env;
@@ -591,6 +601,21 @@ struct Control {
                 std::lock_guard lk(lock);
                 held = {}, fast_forward.store(clamp_fast_forward_speed(sp));
                 if (headless.load(std::memory_order_acquire)) kernel::set_speed(fast_forward.load());
+            } else if (w == "wshot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                window_shot = (dir / (std::string(arg) + ".png")).string();
+            } else if (char name[64] = {};
+                       w == "menu" && std::sscanf(line.c_str(), "%*s %63s %63s", arg, name) == 2) {
+                menu_page = arg;
+                menu_name = name;
+            } else if (unsigned addr = 0, value = 0;
+                       w == "poke" && std::sscanf(line.c_str(), "%*s %x %x", &addr, &value) == 2) {
+                // "poke <hex address> <hex byte>": a byte of the game's memory written (tests, score
+                // corrections); a speedrun is assisted from then on, as NTR_POKE does on DS
+                if (mem::is_committed(addr & ~(mem::PAGE - 1))) {
+                    *mem::ptr(addr) = uint8_t(value);
+                    speedrun::assist("debug");
+                    LOG("control: poke %08X = %02X", addr, value & 0xFF);
+                }
             } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_resolution_scale(a);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
@@ -1682,6 +1707,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
             static std::vector<std::string> hl_mods;
             static ie3_save::Ie3MemoryState hl_mem{};
             static std::string hl_last_place;
+            static bool hl_new_state = false;
             const uint64_t gen = cro::module_generation();
             const bool cro_changed = (gen != hl_last_cro_gen);
             if (cro_changed) {
@@ -1697,6 +1723,24 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 hl_last_poll_frame = fnum;
                 hl_mem = discord::read_live_ie3_memory_state(hl_mods);
                 if (hl_mem.valid) achievements::manager().on_ie3_memory_state(hl_mem);
+                // a 4v4 battle clears its flag while its end screens show: it stays one until the scene changes
+                static bool hl_play_4v4 = false;
+                if (hl_mem.valid && hl_mem.scene_id == ie3_save::kScenePlay) {
+                    if (hl_mem.is_4v4) hl_play_4v4 = true;
+                    else if (hl_play_4v4) hl_mem.is_4v4 = true;
+                } else if (hl_mem.valid) {
+                    hl_play_4v4 = false;
+                }
+                hl_new_state = true;
+            }
+            // the speedrun timer and the match statistics (the bot's runs, tests), as with a window
+            {
+                const Settings &hs = settings();
+                if (control.rewinding) speedrun::assist("rewind");
+                if (control.fast_forward.load()) speedrun::assist("fast_forward");
+                speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
+                                !goal_replay::active());
+                hl_new_state = false;
             }
             bool story_active = achievements::manager().story_gameplay_active();
             if (!hl_mem.valid || hl_mem.scene_id == 0) {
@@ -1777,6 +1821,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
     auto shutdown_achievements_runtime = [] {
+        speedrun::shutdown(); // every exit goes through here: the run is written
         cro::set_module_loaded_callback(nullptr);
         hle::fs::set_save_write_callback(nullptr);
         auto &ach = achievements::manager();
@@ -1811,6 +1856,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
     const char *env_headless = std::getenv("YW2_HEADLESS");
@@ -2626,6 +2672,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     // Always-on Discord Rich Presence and IE Recomp in-game pause menu
     discord::start(title, known && known->version && *known->version ? known->version : "IE Recomp");
+    speedrun::init(title, s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
     uint64_t last_cro_gen = UINT64_MAX;
     bool last_story_active = false;
     std::string last_discord_place;
@@ -2635,6 +2682,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     std::vector<std::string> cached_mods;
     ie3_save::Ie3MemoryState last_ie3_mem{};
     bool play_was_4v4 = false; // the Play scene began as a 4v4 battle
+    uint64_t ie3_mem_reads = 0; // the times the game's state was read (speedrun.h: a new state)
+    uint64_t ie3_mem_reads_seen = 0;
     uint64_t replay_offer_until = 0; // a goal: the notice offering its replay, until then (ms)
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
@@ -2665,6 +2714,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (last_ie3_mem.valid) {
                 achievements::manager().on_ie3_memory_state(last_ie3_mem);
             }
+            ++ie3_mem_reads;
             // a goal of a match, 11v11 or 4v4 (its live score, ie3_save.h): the replay is offered (as on DS)
             const bool in_match = last_ie3_mem.valid && last_ie3_mem.scene_id == ie3_save::kScenePlay;
             if (goal_replay::watch_goals(in_match ? last_ie3_mem.home_score : -1, in_match ? last_ie3_mem.away_score : -1) &&
@@ -3688,6 +3738,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
         sync_discord_place(false);
 
+        // The speedrun timer (Solo: IE3 has no online play) and the match statistics, as on DS. Rewind and
+        // fast forward make the run assisted; a goal replay's time is not counted.
+        if (!paused) {
+            if (rewind_held()) speedrun::assist("rewind");
+            if (ff_active) speedrun::assist("fast_forward");
+        }
+        speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
+                        paused ? 0u : input().buttons, !paused && !goal_replay::active());
+        ie3_mem_reads_seen = ie3_mem_reads;
+
         // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
         {
             const int gf = goal_replay::frame_now();
@@ -4454,8 +4514,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else {
                 hud_badge = ff_state.hud_badge();
             }
+            const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -4476,6 +4537,39 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;
             set_game_paused(true);
+        }
+        // the control folder's "wshot <name>": the window with the overlays drawn on it
+        if (control && !paused) {
+            std::string path;
+            {
+                std::lock_guard lk(control.lock);
+                path.swap(control.window_shot);
+            }
+            if (!path.empty()) {
+                // the overlays went straight to the window, over the screens: read without the logical size
+                SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+                if (!surface || !SDL_SavePNG(surface, path.c_str())) LOG("control: window shot skipped for %s", path.c_str());
+                if (surface) SDL_DestroySurface(surface);
+            }
+        }
+        // the control folder's "menu <page> <name>"
+        static std::string control_menu_shot;
+        static int control_menu_frames = 0;
+        if (control && control_menu_shot.empty()) {
+            std::lock_guard lk(control.lock);
+            if (!control.menu_page.empty() && !paused) {
+#ifdef _WIN32
+                _putenv_s("NTR_UI_PAGE", control.menu_page.c_str());
+#else
+                setenv("NTR_UI_PAGE", control.menu_page.c_str(), 1);
+#endif
+                control_menu_shot = (control.dir / (control.menu_name + ".png")).string();
+                control_menu_frames = 0;
+                control.menu_page.clear();
+                set_game_paused(true);
+            }
         }
         if (photo_st.active) {
             const int out_scale = photo_out_scale(), native_scale = photo_native_scale();
@@ -4525,6 +4619,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         } else if (paused) {
             SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
             pause_menu::Action act = pause_menu::render(window, renderer);
+            if (!control_menu_shot.empty() && ++control_menu_frames >= 8) {
+                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                if (!surface || !SDL_SavePNG(surface, control_menu_shot.c_str()))
+                    LOG("control: menu shot skipped for %s", control_menu_shot.c_str());
+                if (surface) SDL_DestroySurface(surface);
+                control_menu_shot.clear();
+                act = pause_menu::Action::Resume;
+            }
             if (menu_shot_opened && ++menu_shot_frames >= menu_shot_after) {
                 SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, menu_shot_path.c_str())) {

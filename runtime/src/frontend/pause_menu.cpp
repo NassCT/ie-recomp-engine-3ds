@@ -5,6 +5,7 @@
 #include "mods.h"
 #include "savestate.h"
 #include "settings.h"
+#include "speedrun_game.h"
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
 #include "ui/ui_lang.h"
@@ -89,8 +90,12 @@ enum class PadFamily { Xbox, PlayStation, Nintendo };
 enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
 enum class ConfirmModal { None, Restart, Quit, Restore };
 
-// The pages, in the side menu's order: GAME (Quick saves, Achievements), then SETTINGS.
-enum Page : int { kPageStates, kPagePhoto, kPageAchievements, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount };
+// The pages, in the side menu's order: GAME (Quick saves, Photo, Achievements, and as on the DS games
+// Match once a match was played and Speedrun with the timer on), then SETTINGS.
+enum Page : int {
+    kPageStates, kPagePhoto, kPageAchievements, kPageMatch, kPageSpeedrun,
+    kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount
+};
 
 struct State {
     bool initialized = false;
@@ -2789,6 +2794,214 @@ bool accessibility_section() {
     return changed;
 }
 
+// --- speedrun timer and match statistics (the DS engine's ui.cpp, same texts) -----------------
+
+// LiveSplit's colours for a split (speedrun.h SplitColour), on the menu's dark glass.
+ImU32 split_ink(speedrun::SplitColour c) {
+    switch (c) {
+    case speedrun::SplitColour::Gold: return kYellow;
+    case speedrun::SplitColour::AheadGaining: return rgba(41, 214, 96);
+    case speedrun::SplitColour::AheadLosing: return rgba(122, 214, 150);
+    case speedrun::SplitColour::BehindGaining: return rgba(230, 120, 120);
+    case speedrun::SplitColour::BehindLosing: return rgba(255, 70, 70);
+    case speedrun::SplitColour::None: break;
+    }
+    return kSkInk;
+}
+
+// The time of the run: green ahead of the personal best, red behind, white without one.
+ImU32 live_ink(const speedrun::Timer &t) {
+    int64_t d = 0;
+    if (!t.running()) return kMute;
+    if (!t.live_delta(d)) return IM_COL32_WHITE;
+    return d < 0 ? rgba(41, 214, 96) : rgba(255, 90, 90);
+}
+
+constexpr ImU32 kAssistInk = rgba(255, 160, 70);
+constexpr ImU32 kHomeInk = rgba(58, 160, 255); // the player's team: the launcher's blue
+constexpr ImU32 kAwayInk = rgba(255, 96, 86);  // the rival: red, as on the game's score box
+
+// What made a run assisted (the reasons speedrun_game.cpp records), translated.
+const char *assist_reason_text(const std::string &reason) {
+    if (reason == "rewind") return ui::L("rewind");
+    if (reason == "fast_forward") return ui::L("fast forward");
+    if (reason == "save_state") return ui::L("quick saves");
+    if (reason == "debug") return ui::L("memory cheats"); // a memory poke (the control folder's "poke")
+    return reason.c_str();
+}
+
+// The General page's SPEEDRUN section: Solo only, off by default.
+bool speedrun_section() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("SPEEDRUN"));
+    changed |= toggle_row("gen_speedrun", ui::L("Speedrun timer"), s.speedrun_timer,
+                          ui::L("In-game time in a corner of the screen, with splits at each chapter and each match won, and your personal best."));
+    if (s.speedrun_timer) {
+        static const char *const kCorners[] = {"top_left", "top_right", "bottom_left", "bottom_right"};
+        int corner = 0;
+        for (int i = 0; i < 4; ++i)
+            if (s.speedrun_corner == kCorners[i]) corner = i;
+        if (choice_row("gen_speedrun_corner", ui::L("Timer corner"), corner,
+                       {ui::L("Top left"), ui::L("Top right"), ui::L("Bottom left"), ui::L("Bottom right")},
+                       ui::L("Where the timer sits on the screen."))) {
+            s.speedrun_corner = kCorners[corner];
+            changed = true;
+        }
+        note_box(ui::L("Hold L + R + Select for one second to start a new run. Rewind, fast forward, quick saves and cheats mark the run as assisted."));
+    }
+    return changed;
+}
+
+void draw_speedrun_page() {
+    const speedrun::Timer &timer = speedrun::timer();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const float width = std::max(U(120), ImGui::GetContentRegionAvail().x);
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const std::string time = speedrun::format(timer.frames());
+        const ImVec2 ts = text_size(g_st.fonts.heavy, 30, time.c_str());
+        text_at(dl, g_st.fonts.heavy, 30, at, live_ink(timer), time.c_str());
+        char sub[160];
+        std::snprintf(sub, sizeof sub, ui::L("Attempts: %d"), timer.attempts());
+        const char *state = timer.assisted() ? ui::L("Assisted run: it will not be recorded")
+                            : timer.running() ? ui::L("Run in progress")
+                                              : ui::L("No run in progress");
+        text_at(dl, g_st.fonts.label, 13, ImVec2(at.x + ts.x + U(16), at.y + U(4)), timer.assisted() ? kAssistInk : kSkInk,
+                state);
+        text_at(dl, g_st.fonts.label, 12, ImVec2(at.x + ts.x + U(16), at.y + U(22)), kMute, sub);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ts.y + U(8)));
+        ImGui::Dummy(ImVec2(width, 0));
+    }
+    if (sk(ui::L("New run"), "refresh", Tone::Glass, SkSize::Sm)) speedrun::restart();
+    ImGui::Dummy(ImVec2(0, U(6)));
+
+    section_header(ui::L("SPLITS"));
+    const auto &run = timer.splits();
+    const auto &pb = timer.personal_best();
+    const size_t rows = std::max(run.size(), pb.size());
+    if (rows == 0) note_box(ui::L("No split yet: they come by themselves, at each chapter and each match won."));
+    for (size_t i = 0; i < rows; ++i) {
+        const bool done = i < run.size();
+        const speedrun::Split &sp = done ? run[i] : pb[i];
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = U(26);
+        const std::string time = speedrun::format(sp.frames);
+        std::string delta;
+        ImU32 ink = kSkInk;
+        int64_t d = 0;
+        if (done && timer.delta(i, d)) {
+            delta = speedrun::format(d, true);
+            ink = split_ink(timer.colour(i));
+        } else if (done && timer.colour(i) == speedrun::SplitColour::Gold) {
+            ink = kYellow;
+        }
+        const ImU32 name_ink = done ? kInk : faded(kMute, 0.8f);
+        const ImVec2 tsz = text_size(g_st.fonts.label, 13, time.c_str());
+        const float time_x = p.x + width - tsz.x;
+        const float delta_x = time_x - U(90);
+        dl->PushClipRect(p, ImVec2(delta_x - U(8), p.y + h), true);
+        text_at(dl, g_st.fonts.label, 13, ImVec2(p.x, p.y + U(4)), name_ink, sp.name.c_str());
+        dl->PopClipRect();
+        if (!delta.empty()) text_at(dl, g_st.fonts.heavy, 12.5f, ImVec2(delta_x, p.y + U(4)), ink, delta.c_str());
+        text_at(dl, g_st.fonts.label, 13, ImVec2(time_x, p.y + U(4)), done ? IM_COL32_WHITE : kMute, time.c_str());
+        dl->AddLine(ImVec2(p.x, p.y + h - 0.5f), ImVec2(p.x + width, p.y + h - 0.5f), kLine, 1);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+        ImGui::Dummy(ImVec2(width, 0));
+    }
+    if (timer.assisted()) {
+        std::string why = ui::L("Used during this run:");
+        const char *sep = " ";
+        for (const std::string &r : timer.assist_reasons()) {
+            why += sep;
+            why += assist_reason_text(r);
+            sep = ", ";
+        }
+        tip_box(why.c_str());
+    }
+    section_header(ui::L("RULES"));
+    note_box(ui::L("In-game time: the game's own frames, loadings included; the pause menu is not counted. The run starts when you leave the title screen."));
+    note_box(ui::L("Rewind, fast forward, quick saves and memory cheats mark the run as assisted: it is shown in orange and never becomes your personal best."));
+    note_box(ui::L("Hold L + R + Select for one second during play to start a new run."));
+    if (!speedrun::file().empty())
+        note_box((std::string(ui::L("Splits file (LiveSplit .lss next to it):")) + " " + speedrun::file().string()).c_str());
+}
+
+// One line of the statistics: the label in the middle, a value on each side and a bar that splits
+// between the two teams.
+void stat_row(ImDrawList *dl, ImVec2 p, float width, float scale, const char *label, int home, int away,
+              const char *suffix = "") {
+    char a[24], b[24];
+    std::snprintf(a, sizeof a, "%d%s", home, suffix);
+    std::snprintf(b, sizeof b, "%d%s", away, suffix);
+    const float font = 14 * scale;
+    const ImVec2 as = text_size(g_st.fonts.heavy, font, a), bs = text_size(g_st.fonts.heavy, font, b);
+    const ImVec2 ls = text_size(g_st.fonts.label, 12.5f * scale, label);
+    text_at(dl, g_st.fonts.heavy, font, p, home > away ? IM_COL32_WHITE : kSkInk, a);
+    text_at(dl, g_st.fonts.heavy, font, ImVec2(p.x + width - bs.x, p.y), away > home ? IM_COL32_WHITE : kSkInk, b);
+    text_at(dl, g_st.fonts.label, 12.5f * scale, ImVec2(p.x + (width - ls.x) / 2, p.y + (as.y - ls.y) / 2), kMute, label);
+    const float by = p.y + as.y + U(2) * scale, bh = U(4) * scale;
+    const int total = home + away;
+    const float part = total > 0 ? float(home) / float(total) : 0.5f;
+    const float mid = p.x + width * part;
+    dl->AddRectFilled(ImVec2(p.x, by), ImVec2(mid - U(1), by + bh), faded(kHomeInk, total ? 0.9f : 0.25f));
+    dl->AddRectFilled(ImVec2(mid + U(1), by), ImVec2(p.x + width, by + bh), faded(kAwayInk, total ? 0.9f : 0.25f));
+}
+
+// The statistics' lines, from `p` over `width`; returns the height used.
+float stats_rows(ImDrawList *dl, ImVec2 p, float width, float scale, const speedrun::MatchView &v) {
+    const MatchStatsTracker &st = *v.stats;
+    const TeamMatchStats &h = st.team(0), &a = st.team(1);
+    const float step = U(34) * scale;
+    float y = p.y;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Goals"), h.goals, a.goals);
+    y += step;
+    if (!v.detailed) return y - p.y;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Possession"), st.possession_percent(0), st.possession_percent(1), "%");
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Shots"), h.shots, a.shots);
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Saves"), h.saves, a.saves);
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Passes"), h.passes, a.passes);
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Balls won"), h.balls_won, a.balls_won);
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Techniques"), h.techniques, a.techniques);
+    y += step;
+    return y - p.y;
+}
+
+void team_heads(ImDrawList *dl, ImVec2 p, float width, float scale, const speedrun::MatchView &v) {
+    const char *home = v.home.empty() ? ui::L("Your team") : v.home.c_str();
+    const char *away = v.away.empty() ? ui::L("Rival") : v.away.c_str();
+    const ImVec2 as = text_size(g_st.fonts.heavy, 15 * scale, away);
+    dl->PushClipRect(p, ImVec2(p.x + width / 2 - U(6), p.y + U(40)), true);
+    text_at(dl, g_st.fonts.heavy, 15 * scale, p, kHomeInk, home);
+    dl->PopClipRect();
+    dl->PushClipRect(ImVec2(p.x + width / 2 + U(6), p.y), ImVec2(p.x + width, p.y + U(40)), true);
+    text_at(dl, g_st.fonts.heavy, 15 * scale, ImVec2(p.x + width - as.x, p.y), kAwayInk, away);
+    dl->PopClipRect();
+}
+
+void draw_match_page() {
+    speedrun::MatchView v;
+    if (!speedrun::match_view(v) || !v.stats) {
+        note_box(ui::L("No match played since the game started. The statistics of the match in progress, or of the last one, are shown here."));
+        return;
+    }
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const float width = std::min(ImGui::GetContentRegionAvail().x, U(560));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    text_at(dl, g_st.fonts.heavy, 12.5f, p, kYellow, v.live ? ui::L("MATCH IN PROGRESS") : ui::L("LAST MATCH"));
+    team_heads(dl, ImVec2(p.x, p.y + U(22)), width, 1, v);
+    const float used = stats_rows(dl, ImVec2(p.x, p.y + U(52)), width, 1, v);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + U(56) + used));
+    ImGui::Dummy(ImVec2(width, 0));
+    if (!v.detailed) note_box(ui::L("Only the goals are known on this cartridge for now: its match memory is not mapped yet."));
+    else note_box(ui::L("Measured from the game's memory while you play: possession counts the time each team holds the ball, a shot is a kick that reaches the rival's goal area, a technique is a player spending TP."));
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
@@ -2866,6 +3079,9 @@ void draw_general_page() {
 
     changed |= toggle_row("gen_ach", ui::L("Achievement notifications"), s.achievement_popups,
                           ui::L("A notice in the corner of the screen when you unlock an achievement."));
+    changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
+                          ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
+    changed |= speedrun_section(); // Solo only: IE3 has no online play
 
     // Discord Rich Presence is always on with no option to disable it.
     changed |= accessibility_section();
@@ -3244,11 +3460,31 @@ struct NavEntry {
 constexpr NavEntry kNavEntries[kPageCount] = {
     {kPageStates, "Quick saves", "save"},          {kPagePhoto, "Photo", "play"},
     {kPageAchievements, "Achievements", "trophy"},
+    {kPageMatch, "Match", "info"},                 {kPageSpeedrun, "Speedrun", "refresh"},
     {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
     {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
     {kPageMods, "Mods", "mods"},
 };
-constexpr int kSettingsStart = 3; // the first entry under SETTINGS
+constexpr int kSettingsStart = 5; // the first entry under SETTINGS
+
+// Match: once a match was played since the game started; Speedrun: with the timer on (Solo only).
+bool page_shown(int page) {
+    if (page == kPageMatch) {
+        speedrun::MatchView v;
+        return speedrun::match_view(v);
+    }
+    if (page == kPageSpeedrun) return settings().speedrun_timer;
+    return true;
+}
+
+// The next page shown from `page`, one way or the other (L1 / R1).
+int next_shown_page(int page, int step) {
+    for (int i = 0; i < kPageCount; ++i) {
+        page = (page + step + kPageCount) % kPageCount;
+        if (page_shown(page)) break;
+    }
+    return page;
+}
 
 // The page's title, its subtitle, and whether "Restore this page" applies to it.
 struct PageHead {
@@ -3262,6 +3498,8 @@ PageHead page_head() {
     case kPageStates: return {ui::L("Quick saves"), ui::L("Come back to this exact moment later"), false};
     case kPagePhoto: return {ui::L("Photo & replays"), ui::L("The picture on screen and the last goal"), true};
     case kPageAchievements: return {ui::L("Achievements"), "", false};
+    case kPageMatch: return {ui::L("Match"), ui::L("The match in progress, or the last one"), false};
+    case kPageSpeedrun: return {ui::L("Speedrun"), ui::L("Splits and personal best"), false};
     case kPageDisplay: return {ui::L("Display"), ui::L("Everything applies right away"), true};
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
     case kPageControls: return {ui::L("Controls"), ui::L("The 3DS buttons and the port's shortcuts"), true};
@@ -3344,6 +3582,9 @@ void restore_page() {
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
         s.achievement_popups = d.achievement_popups;
+        s.match_stats = d.match_stats;
+        s.speedrun_timer = d.speedrun_timer;
+        s.speedrun_corner = d.speedrun_corner;
         s.color_filter = d.color_filter;
         s.color_strength = d.color_strength;
         s.ui_scale = d.ui_scale;
@@ -3659,6 +3900,8 @@ void set_open(bool open) {
                 g_st.controls_tab = 1;
                 g_st.controls_tab_chosen = true;
             } else if (std::strcmp(env_page, "achievements") == 0) g_st.page = kPageAchievements;
+            else if (std::strcmp(env_page, "match") == 0) g_st.page = kPageMatch;
+            else if (std::strcmp(env_page, "speedrun") == 0) g_st.page = kPageSpeedrun;
             else if (std::strcmp(env_page, "general") == 0) g_st.page = kPageGeneral;
             else if (std::strcmp(env_page, "photo") == 0) g_st.page = kPagePhoto;
             else if (std::strcmp(env_page, "mods") == 0) {
@@ -3857,8 +4100,8 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     if (!g_st.capturing && !popup_open) {
         const bool prev = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
         const bool next = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false);
-        if (prev) go_to((g_st.page + kPageCount - 1) % kPageCount);
-        if (next) go_to((g_st.page + 1) % kPageCount);
+        if (prev) go_to(next_shown_page(g_st.page, -1));
+        if (next) go_to(next_shown_page(g_st.page, 1));
         if (prev || next) g_st.focus_page = true;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
             if (g_st.page == kPageMods && shown_mod()) { // B goes back from a mod's options, as on DS
@@ -3973,6 +4216,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         }
         at.y += U(rail ? 46 : 52) + U(8);
         for (int i = 0; i < kPageCount; i++) {
+            if (!page_shown(i)) continue;
             if ((i == 0 || i == kSettingsStart) && !rail) {
                 const char *group = i == 0 ? ui::L("GAME") : ui::L("SETTINGS");
                 at.y += U(12);
@@ -4097,10 +4341,13 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         ImGui::SetNavCursorVisible(true);
     }
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
+    if (!page_shown(g_st.page)) g_st.page = kPageGeneral; // the timer switched off, for one
     switch (g_st.page) {
     case kPageStates: draw_states_page(); break;
     case kPagePhoto: draw_photo_page(); break;
     case kPageAchievements: draw_achievements_page(); break;
+    case kPageMatch: draw_match_page(); break;
+    case kPageSpeedrun: draw_speedrun_page(); break;
     case kPageDisplay: draw_display_page(); break;
     case kPageSound: draw_sound_page(); break;
     case kPageControls: draw_controls_page(); break;
@@ -4292,12 +4539,127 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     return g_st.pending_action;
 }
 
+namespace {
+uint64_t g_card_since = 0; // when the match statistics card came up (SDL ns), 0: not shown
+constexpr double kCardS = 12, kCardSlideS = 0.35;
+
+// How much of the card shows (0 hidden to 1), sliding in and out over its 12 seconds.
+float card_shown() {
+    if (!g_card_since) return 0;
+    const double t = double(SDL_GetTicksNS() - g_card_since) / 1e9;
+    if (t > kCardS) {
+        g_card_since = 0;
+        return 0;
+    }
+    const float linear = float(std::clamp(std::min(t, kCardS - t) / kCardSlideS, 0.0, 1.0));
+    return 1 - (1 - linear) * (1 - linear);
+}
+
+// The timer in a corner (0 top left, 1 top right, 2 bottom left, 3 bottom right): the run's in-game
+// time coloured against the personal best, the last split and its delta, ASSISTED when rewind, fast
+// forward, savestates or cheats were used (the DS engine's speedrun_overlay).
+void draw_speedrun_overlay(ImDrawList *dl, ImVec2 screen, const speedrun::Timer &timer, int corner) {
+    const float saved_u = g_u;
+    g_u = std::clamp(screen.y / 620, 0.55f, 2.4f); // a little smaller than the notices
+    const float pad = U(8);
+    const std::string time = speedrun::format(timer.frames());
+    std::string line, delta_text;
+    ImU32 delta_ink = kSkInk;
+    const auto &run = timer.splits();
+    if (!run.empty()) {
+        line = run.back().name;
+        int64_t d = 0;
+        if (timer.delta(run.size() - 1, d)) {
+            delta_text = speedrun::format(d, true);
+            delta_ink = split_ink(timer.colour(run.size() - 1));
+        } else {
+            delta_text = speedrun::format(run.back().frames);
+        }
+    } else if (!timer.next_split_name().empty()) {
+        line = std::string(ui::L("Next:")) + " " + timer.next_split_name();
+    }
+    const char *tag = timer.assisted() ? ui::L("ASSISTED") : (!timer.running() ? ui::L("STOPPED") : nullptr);
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 22, time.c_str());
+    const ImVec2 ls = line.empty() ? ImVec2(0, 0) : text_size(g_st.fonts.label, 11.5f, line.c_str());
+    const ImVec2 ds = delta_text.empty() ? ImVec2(0, 0) : text_size(g_st.fonts.heavy, 11.5f, delta_text.c_str());
+    const ImVec2 gs = tag ? text_size(g_st.fonts.heavy, 9.5f, tag) : ImVec2(0, 0);
+    const float width = std::max({ts.x + (tag ? gs.x + U(8) : 0), ls.x + (ds.x ? ds.x + U(10) : 0), U(120)}) + pad * 2;
+    const float height = ts.y + (line.empty() ? 0 : std::max(ls.y, ds.y)) + pad * 1.5f;
+    const float margin = U(10);
+    const float x = (corner & 1) ? screen.x - width - margin : margin;
+    const float y = (corner & 2) ? screen.y - height - margin : margin;
+    const ImVec2 lo(x, y), hi(x + width, y + height);
+    dl->AddRectFilledMultiColor(lo, hi, rgba(10, 24, 62, 0.78f), rgba(10, 24, 62, 0.78f), rgba(6, 14, 40, 0.84f),
+                                rgba(6, 14, 40, 0.84f));
+    dl->AddRect(lo, hi, rgba(120, 190, 255, 0.22f));
+    const ImVec2 strip[4] = {lo, ImVec2(lo.x + width * 0.5f, lo.y), ImVec2(lo.x + width * 0.5f - U(4), lo.y + U(2)),
+                             ImVec2(lo.x, lo.y + U(2))};
+    dl->AddConvexPolyFilled(strip, 4, timer.assisted() ? kAssistInk : kCyan);
+    text_at(dl, g_st.fonts.heavy, 22, ImVec2(lo.x + pad, lo.y + pad * 0.6f), live_ink(timer), time.c_str());
+    if (tag)
+        text_at(dl, g_st.fonts.heavy, 9.5f, ImVec2(hi.x - pad - gs.x, lo.y + pad * 0.6f + (ts.y - gs.y) / 2),
+                timer.assisted() ? kAssistInk : kMute, tag);
+    if (!line.empty()) {
+        const float ly = lo.y + pad * 0.6f + ts.y;
+        dl->PushClipRect(lo, ImVec2(hi.x - pad - (ds.x ? ds.x + U(6) : 0), hi.y), true);
+        text_at(dl, g_st.fonts.label, 11.5f, ImVec2(lo.x + pad, ly), kSkInk, line.c_str());
+        dl->PopClipRect();
+        if (ds.x) text_at(dl, g_st.fonts.heavy, 11.5f, ImVec2(hi.x - pad - ds.x, ly), delta_ink, delta_text.c_str());
+    }
+    g_u = saved_u;
+}
+
+// The card after the final whistle, at the top centre; `shown` 0..1 (the DS engine's match_stats_card).
+void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v, float shown) {
+    if (!v.stats) return;
+    const float saved_u = g_u;
+    g_u = std::clamp(screen.y / 620, 0.55f, 2.4f);
+    constexpr float kScale = 0.72f; // compact: the game's own screens go on under it
+    const float pad = U(10), width = std::min(U(300), screen.x - U(24));
+    const float rows = v.detailed ? 7 : 1;
+    const float height = pad * 2 + U(14) + U(20) + rows * U(34) * kScale;
+    const float top = U(12);
+    const ImVec2 lo((screen.x - width) / 2, top - (1 - shown) * (top + height));
+    const ImVec2 hi(lo.x + width, lo.y + height);
+    dl->AddRectFilledMultiColor(lo, hi, faded(rgba(10, 24, 62), 0.95f * shown), faded(rgba(10, 24, 62), 0.95f * shown),
+                                faded(rgba(6, 14, 40), 0.97f * shown), faded(rgba(6, 14, 40), 0.97f * shown));
+    dl->AddRect(lo, hi, faded(rgba(120, 190, 255, 0.28f), shown));
+    const ImVec2 strip[4] = {lo, ImVec2(lo.x + width * 0.62f, lo.y), ImVec2(lo.x + width * 0.62f - U(6), lo.y + U(3)),
+                             ImVec2(lo.x, lo.y + U(3))};
+    const int first = dl->VtxBuffer.Size;
+    dl->AddConvexPolyFilled(strip, 4, faded(kCyan, shown));
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, first, dl->VtxBuffer.Size, lo, strip[1], faded(kCyan, shown),
+                                                  faded(kBlue, shown));
+    const ImVec2 in(lo.x + pad, lo.y + pad);
+    text_at(dl, g_st.fonts.heavy, 10, in, kYellow, ui::L("MATCH STATISTICS"));
+    team_heads(dl, ImVec2(in.x, in.y + U(14)), width - pad * 2, kScale, v);
+    stats_rows(dl, ImVec2(in.x, in.y + U(34)), width - pad * 2, kScale, v);
+    g_u = saved_u;
+}
+
+int corner_index(const std::string &corner) {
+    return corner == "top_right" ? 1 : corner == "bottom_left" ? 2 : corner == "bottom_right" ? 3 : 0;
+}
+} // namespace
+
+bool hud_speedrun_wanted() {
+    if (speedrun::take_card()) g_card_since = SDL_GetTicksNS();
+    // NTR_STATS_CARD=1 (screenshots, tests): the card of the match so far stays up
+    static const bool card_test = std::getenv("NTR_STATS_CARD") != nullptr;
+    speedrun::MatchView v;
+    if (card_test && speedrun::match_view(v) && !g_card_since) g_card_since = SDL_GetTicksNS();
+    return speedrun::timer_on() || card_shown() > 0;
+}
+
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
     const bool show_notice = g_st.notice_to > 0 && g_st.notice_shown > 0.001f;
     const bool show_replay = !g_st.replay_title.empty() && g_st.replay_shown > 0.001f;
-    if (!g_st.initialized || g_st.open || (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay))
+    const bool show_timer = speedrun::timer_on();
+    const float card = card_shown();
+    if (!g_st.initialized || g_st.open ||
+        (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -4318,6 +4680,12 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
+    if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));
+    if (card > 0) {
+        speedrun::MatchView v;
+        if (speedrun::match_view(v)) draw_match_card(dl, screen, v, card);
+    }
 
     float top_right_y = U(14.0f);
     if (!badge.empty()) {

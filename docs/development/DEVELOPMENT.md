@@ -261,6 +261,9 @@ python3 tools/ie3_play.py config/ie3_eur/scripts/name_entry.txt --dump dump/ie3.
 | `mark <name>` | writes both screens' hashes to `dir/marks` |
 | `shot <name>` | saves `dir/<name>.png` (both screens with no window) |
 | `log <text>` | writes a line to the log |
+| `poke 8B40F66 2` | writes a byte of the game's memory (hex address, hex byte); a speedrun is assisted from then on |
+| `wshot <name>` | with a window: saves the window as shown, the speedrun timer and notices included |
+| `menu <page> <name>` | with a window: opens the pause menu on a page (`NTR_UI_PAGE`'s names: `general`, `speedrun`, `match`…), saves it as `<name>.png`, closes it |
 
 - A number of frames counts VBlanks (60 a second). With `g` after it (`3g`), it counts the frames the game drew.
   On a slow machine the game draws fewer frames than VBlanks (about 15 a second headless on a busy machine), and its

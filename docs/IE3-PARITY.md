@@ -24,7 +24,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Title « Pause », then the game | title · place (Discord place) | title only | fixed | « Team Ogre Attacks! · Écran titre »: the place in the menu's language, from the same source as Discord (`pause_menu::set_place`) |
 | Resume, GAME / SETTINGS groups | yes | yes | same | |
-| GAME pages | Savestates, Photo, Achievements | Quick saves, Photo, Achievements | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both); Photo added on 2026-12-22 |
+| GAME pages | Savestates, Photo, Achievements, Match (after a match), Speedrun (timer on) | Quick saves, Photo, Achievements, Match (after a match), Speedrun (timer on) | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both); Photo, Match and Speedrun added on 2026-12-22 |
 | SETTINGS pages | Display, Sound, Controls, General, Mods | same order | same | |
 | Restart, Quit, their questions | yes | yes | same | same texts |
 | Rail (narrow window: icons only) | yes | yes | same | |
@@ -148,6 +148,29 @@ Still left — the free camera. The DS engine keeps, while armed, each 3D polygo
   from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) the
   game's targets left as they were (the state from before is loaded back, as for the larger photo).
 
+## Speedrun timer and match statistics (DS: 2026-12-22, `docs/features/SPEEDRUN-STATS.md` of the DS engine)
+
+| Item | DS | IE3 | Status | Note |
+|---|---|---|---|---|
+| General › SPEEDRUN: « Speedrun timer » (off), « Timer corner », the note on L + R + Select and assisted runs | yes | yes | fixed | same place (after « Match statistics »), same texts in the 6 languages (English says « quick saves », the glossary's word); Solo only (IE3 has no online play yet) |
+| General › « Match statistics » (on) | yes | yes | fixed | |
+| `[ui]` keys `speedrun_timer`, `speedrun_corner`, `match_stats` | yes | yes | fixed | same keys and defaults |
+| The timer in a corner: in-game time, last split and its delta, LiveSplit colours, ASSISTED / STOPPED | yes | yes | fixed | the DS drawing (`pause_menu.cpp`, `draw_speedrun_overlay`); checked in game (capture) |
+| In-game time | DS frames (59.8261/s) | 3DS frames (59.831/s) | fixed | from the game's own clock (kernel ticks, 4 481 136 a frame); the pause menu stops it; a goal replay's time and a clock jump (a state loaded with its clock) are not counted |
+| Start: leaving the title screen, L + R + Select held one second, « New run » | yes | yes | fixed | IE3: Continue while a run goes (after a lost story match, the game goes back to the title screen) goes on with the run; a new game (chapter ≤ 1, prologue steps) always starts a new one |
+| Splits: story match won (11v11), new chapter, the end | yes | yes | fixed | the live score when the Play scene of an 11v11 match ends (4v4 battles are not milestones); the live chapter (`0x08B40F66`) instead of the save's; the credits (Endroll scene) or a chapter past 10. Keys as on DS (`win:<rival in ASCII>`, `chapter:N`, `end`) |
+| Assisted: rewind, fast forward, quick-save loads, memory pokes | yes (`NTR_POKE`) | yes | fixed | pokes: the control folder's new `poke <addr> <byte>`; writes from outside the process (`ie3lib.write_u32`) are not seen |
+| Splits file `speedrun/<stem>.json` and LiveSplit `.lss`, `NTR_SPEEDRUN_FILE` | yes | yes | fixed | same format (`timing` says 3DS frames, the `.lss` platform Nintendo 3DS) |
+| Pause › Speedrun page (time, attempts, New run, splits with deltas, what assisted the run, rules, file) | yes | yes | fixed | |
+| Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
+| Statistics: goals | yes | yes | fixed | the live score |
+| Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | no | left | the ball's holder, the players' places and their TP in a match are not mapped in IE3's memory yet; the page then says only the goals are known, as on the DS cartridges not mapped. The same tracker (`frontend/match_stats.h`) takes them once `read_sample` in `speedrun_game.cpp` fills them |
+
+Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
+leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter
+mark the run assisted, the chapter split comes with its time, the Speedrun page and the splits file follow. Not
+yet seen in game: a split on an 11v11 match won and the card (the logic is in `test_speedrun`).
+
 ## Notices and window
 
 | Item | DS | IE3 | Status |
@@ -161,9 +184,11 @@ Still left — the free camera. The DS engine keeps, while armed, each 3D polygo
 
 ## Count
 
-- Gaps found on the IE3 side: 31 (29 fixed, 2 left; the data tools and the randomizer, then the four
-  accessibility settings, then photo mode and goal replays, added on 2026-12-22).
-- Left: no Direct3D 12 choice; photo mode's free camera (what it needs: section above).
+- Gaps found on the IE3 side: 44 (41 fixed, 3 left; the data tools and the randomizer, then the four
+  accessibility settings, then photo mode and goal replays, then the speedrun timer and the match
+  statistics, added on 2026-12-22).
+- Left: no Direct3D 12 choice; photo mode's free camera (what it needs: section above); the detailed
+  match statistics (the match's memory is not mapped yet: section above).
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

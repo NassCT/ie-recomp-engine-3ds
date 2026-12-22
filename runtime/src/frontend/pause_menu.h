@@ -126,6 +126,9 @@ enum class PhotoAction { None, Save, Reset, Close };
 bool handle_photo_event(const SDL_Event &e);
 PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, PhotoPanel &panel, const std::string &toast);
 
+// The speedrun timer is on, or the card of the last match's statistics shows (render_hud_overlay draws
+// them): called once a frame, it also takes the card when a match ends (speedrun_game.h).
+bool hud_speedrun_wanted();
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement = nullptr);
 

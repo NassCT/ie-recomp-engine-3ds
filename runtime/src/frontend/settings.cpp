@@ -402,6 +402,9 @@ void Settings::load() {
         else if (k == "high_contrast") high_contrast = b;
         else if (k == "reduce_flashes") reduce_flashes = b;
         else if (k == "hold_toggles") hold_toggles = b;
+        else if (k == "match_stats") match_stats = b;
+        else if (k == "speedrun_timer") speedrun_timer = b;
+        else if (k == "speedrun_corner") speedrun_corner = normalize_speedrun_corner(v);
         else if (k == "photo_size") photo_size = std::clamp(std::atoi(v.c_str()), 1, 4);
         else if (k == "replay_offer") replay_offer = b;
         else if (k == "replay_seconds") replay_seconds = normalize_replay_seconds(std::atoi(v.c_str()));
@@ -492,6 +495,9 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     rewind_seconds = v.rewind_seconds;
     button_icons = v.button_icons;
     achievement_popups = v.achievement_popups;
+    match_stats = v.match_stats;
+    speedrun_timer = v.speedrun_timer;
+    speedrun_corner = v.speedrun_corner;
     keys_by_position = v.keys_by_position;
     color_filter = v.color_filter;
     color_strength = v.color_strength;
@@ -585,6 +591,9 @@ void Settings::save() const {
         v.ui_language = ui_language;
         v.button_icons = button_icons;
         v.achievement_popups = achievement_popups;
+        v.match_stats = match_stats;
+        v.speedrun_timer = speedrun_timer;
+        v.speedrun_corner = normalize_speedrun_corner(speedrun_corner);
         v.keys_by_position = keys_by_position;
         v.color_filter = color_filter;
         v.color_strength = color_strength;
@@ -695,6 +704,9 @@ void Settings::save() const {
           << "high_contrast=" << high_contrast << "\n"
           << "reduce_flashes=" << reduce_flashes << "\n"
           << "hold_toggles=" << hold_toggles << "\n"
+          << "match_stats=" << match_stats << "\n"
+          << "speedrun_timer=" << speedrun_timer << "\n"
+          << "speedrun_corner=" << normalize_speedrun_corner(speedrun_corner) << "\n"
           << "photo_size=" << std::clamp(photo_size, 1, 4) << "\n"
           << "replay_offer=" << replay_offer << "\n"
           << "replay_seconds=" << normalize_replay_seconds(replay_seconds) << "\n"

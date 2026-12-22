@@ -433,6 +433,15 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
       << "language = en\n"
       << "achievement_popups = true\n"
+      << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
+      << "; menu shows them too during a match.\n"
+      << "match_stats = true\n"
+      << "; Speedrun timer (Solo only): in-game time in a corner of the screen, splits at each chapter and\n"
+      << "; each match won, a personal best in speedrun/<game>.json (and .lss for LiveSplit). Corner:\n"
+      << "; top_left, top_right, bottom_left or bottom_right. L + R + Select held for one second starts a\n"
+      << "; new run.\n"
+      << "speedrun_timer = false\n"
+      << "speedrun_corner = top_left\n"
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
       << "button_icons = auto\n"
       << "\n"
@@ -611,6 +620,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.button_icons = "auto";
 
     v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
+    v.match_stats = ini.get_bool("ui", "match_stats", true);
+    v.speedrun_timer = ini.get_bool("ui", "speedrun_timer", false);
+    v.speedrun_corner = normalize_speedrun_corner(ini.get("ui", "speedrun_corner", "top_left"));
     v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
     v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
     v.ui_scale = ini.get_int("accessibility", "ui_scale", 75, 200, 100);
@@ -639,6 +651,11 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.gamepad[b.name] = parse_binding_list(gp);
     }
     return v;
+}
+
+std::string normalize_speedrun_corner(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    return (v == "top_right" || v == "bottom_left" || v == "bottom_right") ? v : "top_left";
 }
 
 int normalize_replay_seconds(int seconds) { return seconds <= 7 ? 6 : seconds <= 12 ? 10 : 15; }
@@ -708,6 +725,9 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("ui", "language", v.ui_language);
     ini.set("ui", "achievement_popups", v.achievement_popups ? "true" : "false");
+    ini.set("ui", "match_stats", v.match_stats ? "true" : "false");
+    ini.set("ui", "speedrun_timer", v.speedrun_timer ? "true" : "false");
+    ini.set("ui", "speedrun_corner", normalize_speedrun_corner(v.speedrun_corner));
     ini.set("ui", "button_icons", v.button_icons);
     store_accessibility(ini, v);
 

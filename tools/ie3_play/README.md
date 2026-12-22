@@ -21,7 +21,7 @@ another session's quick save keeps writing in-game saves into the current sessio
 before this fix still point at the folder of the session that made them).
 
 Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
-`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
+`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks, `poke 8B40AE8 2`: a byte of the game's memory, `wshot name`: the window with our overlays, `menu speedrun name`: a pause menu page during play, both with a window only); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
 
 ## Scripts
 

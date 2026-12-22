@@ -120,6 +120,9 @@ struct Settings {
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
+    bool match_stats = true;              // [ui] the statistics card after a match (as on DS)
+    bool speedrun_timer = false;          // [ui] the speedrun timer, Solo only (as on DS)
+    std::string speedrun_corner = "top_left"; // [ui] where it sits: top_left, top_right, bottom_left, bottom_right
     bool keys_by_position = true;
 
     // [accessibility] (the DS games' section, same keys, all off by default)
