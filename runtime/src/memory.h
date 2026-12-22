@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 
 // The guest's 32-bit address space: 4 GiB reserved up front at recomp_mem, with pages
 // committed only where the 3DS would have memory mapped, so stray accesses fault.
@@ -31,6 +32,27 @@ void write32(uint32_t addr, uint32_t value);
 
 // guest address of a host pointer into guest memory, for fault reporting; false if outside
 bool guest_address(const void *host, uint32_t *out);
+
+// The committed page numbers (addr / PAGE), ascending, into `out`.
+void committed_pages(std::vector<uint32_t> &out);
+
+// Write tracking, for rewind: committed pages are made read-only and the first write to one
+// (a fault) marks it written and makes it writable again, so a capture only looks at the pages
+// written since the last one instead of comparing all of guest memory.
+// - The fault handlers call on_write_fault first (true: handled, resume the write). They tell
+//   memory that they do with write_faults_handled(); tracking never starts before.
+// - start_tracking: false where it can't (no fault handler, host pages other than PAGE).
+// - take_written: the pages written since the last call (or since start), ascending; they are
+//   made read-only again.
+// - before_host_write: before the host OS writes into guest memory itself (a file read straight
+//   into a guest buffer), which can't fault the way a store does.
+void write_faults_handled();
+bool on_write_fault(const void *host);
+bool start_tracking();
+void stop_tracking();
+bool tracking();
+void take_written(std::vector<uint32_t> &out);
+void before_host_write(uint32_t addr, uint32_t size);
 
 inline uint32_t page_down(uint32_t a) { return a & ~(PAGE - 1); }
 inline uint64_t page_up(uint64_t a) {
