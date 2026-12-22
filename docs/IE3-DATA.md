@@ -138,3 +138,17 @@ battle at Raimon Gate (chapter 3 save) shows « MODDED TEAM 0 » against « MODD
 Comeback Kids, whose players Forker, Lakeman, DeVille and Charmers came on). A changed list of
 players is written and tested on synthetic tables but not yet seen in a match: the next battle of
 that test was a « Gathering » team, a name that is not in `team.pkb`.
+
+### Names: text and pictures
+
+A technique's name is its `command.STR` record (the index at `command.dat` 0x18, 32 bytes);
+`apply` writes it when a technique of the JSON has `"name"`. Names are written and read in the
+game's letters, as the launcher's editor does: ASCII (0x7B is `ß`), the European letters at
+0xA1–0xDF (`é` is 0xBA: the bytes Shift-JIS keeps for half-width katakana; the cartridge's
+`font/CodeTable.bin` pairs them) and two-byte Shift-JIS for the rest (`’` is 0x81 0x66). Older
+exports showed those bytes as Latin-1 (`Ùclair pulvºrisant`); they now read `Éclair pulvérisant`.
+
+Some screens do not write these names: they show pictures made when the game was built (the
+techniques in the menus, the teams on the « VS » screen, the scoreboard and the penalty screen).
+`apply` redraws those pictures for every renamed technique and team (`--no-pictures` to skip):
+see [`IE3-IMAGES.md`](IE3-IMAGES.md).

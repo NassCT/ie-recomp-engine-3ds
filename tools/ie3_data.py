@@ -10,7 +10,7 @@ straight from the player's own `.3ds` dump (decrypted, "NoCrypto"), without unpa
     ie3_data.py ls        <rom> [--lang en] [--tree inazuma3_ogre]
     ie3_data.py extract   <rom> <out dir> [names...]     (local work only)
     ie3_data.py export    <rom> <out.json>
-    ie3_data.py apply     <rom> <edits.json> <mod dir>
+    ie3_data.py apply     <rom> <edits.json> <mod dir> [--no-pictures]
     ie3_data.py randomize <rom> <mod dir> --seed N [--no-elements] [--no-techniques] [--no-stats] [--no-power]
 
 The tree defaults to the cartridge's own (Team Ogre Attacks!: `inazuma3_ogre`); `apply` and
@@ -20,7 +20,8 @@ The JSON holds the players (`unitbase.dat`: names, position, element, sex, curve
 `unitstat.dat`: FP, TP, stats, special techniques, see docs/IE3-DATA.md) and the special
 techniques (`command.dat`: kind, TP cost, power, element; name from `command.STR`) and the
 teams (`team.pkb`: name, formation, kit, captain, boots, gloves, players and shirt numbers).
-`apply` writes back only the fields given; every other byte stays as the cartridge has it.
+`apply` writes back only the fields given; every other byte stays as the cartridge has it. A renamed
+technique or team is also drawn into the pictures some screens show instead of text (tools/ie3_images.py).
 The mod is made from the player's own cartridge: it holds game data and is not for sharing.
 """
 
@@ -222,20 +223,56 @@ COMMAND = 36  # command.dat record
 COMMAND_STR = 32  # command.STR record
 KINDS = {5: "dribble", 6: "block", 7: "shoot", 8: "catch", 9: "skill"}
 
-# European letters of the game's font (as the save tool): latin-1 is close enough for names,
-# with the game's own `œ`/`Œ` and a few symbols left as they are.
+# The game's letters (as the launcher's save and data editors): ASCII, with 0x7B for `ß`; the
+# European letters at 0xA1..0xDF (bytes Shift-JIS keeps for half-width katakana; the cartridge's
+# `font/CodeTable.bin` pairs them); anything else as a 2-byte Shift-JIS letter (`’` is 0x81 0x66).
+EU_HIGH = "ÙÚÛÜ¿ÍÏÐÑÒÓÔÕÖØ\0àáâãäœæçèéêëìíîïðñòóôõö„ùúûüý€ÿÀÁÂÃÄŒÆÇÈÉÊËÌÎÝ¡"
+assert len(EU_HIGH) == 63
 
 
 def dec_name(raw: bytes) -> str:
     raw = raw.split(b"\0", 1)[0]
-    return raw.decode("latin-1")
+    out, i = [], 0
+    while i < len(raw):
+        b = raw[i]
+        if b == 0x7B:
+            out.append("ß")
+        elif b < 0x80:
+            out.append(chr(b))
+        elif 0xA1 <= b <= 0xDF:
+            out.append(EU_HIGH[b - 0xA1].strip("\0"))
+        elif (0x81 <= b <= 0x9F or 0xE0 <= b <= 0xFC) and i + 1 < len(raw):
+            ch = raw[i : i + 2].decode("cp932", "replace")
+            out.append(chr(ord(ch) - 0xFEE0) if "\uff01" <= ch <= "\uff5e" else " " if ch == "\u3000" else ch)
+            i += 1
+        else:
+            out.append("\ufffd")
+        i += 1
+    return "".join(out)
 
 
 def enc_name(text: str, size: int) -> bytes:
-    raw = text.encode("latin-1")
+    raw = bytearray()
+    for ch in text:
+        if ch == "ß":
+            raw.append(0x7B)
+        elif ch == "{":
+            raw += b"\x81\x6f"
+        elif 0x20 <= ord(ch) <= 0x7E:
+            raw.append(ord(ch))
+        elif ch != "\0" and ch in EU_HIGH:
+            raw.append(0xA1 + EU_HIGH.index(ch))
+        else:
+            try:
+                two = ch.encode("cp932")
+            except UnicodeEncodeError:
+                two = b""
+            if len(two) != 2 or ch.isspace() or not ch.isprintable():
+                raise ValueError(f"{text!r}: {ch!r} is not one of the game's letters")
+            raw += two
     if len(raw) >= size:
         raise ValueError(f"{text!r}: longer than {size - 1} letters")
-    return raw
+    return bytes(raw)
 
 
 def _inv(d: dict[int, str]) -> dict[str, int]:
@@ -476,18 +513,33 @@ class Tables:
         }
 
 
+def write_technique_name(cmd: bytes, strs: bytearray, t: dict) -> None:
+    """A technique's name, in `command.STR` (the record its `command.dat` entry names at 0x18)."""
+    i = int(t["id"])
+    if not 0 <= i < len(cmd) // COMMAND:
+        raise ValueError(f"technique {i}: no such record")
+    at = _u16(cmd, i * COMMAND + 0x18) * COMMAND_STR
+    if at + COMMAND_STR > len(strs):
+        raise ValueError(f"technique {i}: no name in command.STR")
+    raw = enc_name(t["name"], COMMAND_STR)
+    strs[at : at + COMMAND_STR] = raw + bytes(COMMAND_STR - len(raw))
+
+
 def build_mod(base: Tables, edits: dict, mod_dir: Path, title: str = "IE3 data mod", game: str = "AXGP") -> list[str]:
     """Write the changed tables as `include/<archive path>` files; return the files written."""
     unit, stat, cmd, team = bytearray(base.unit), bytearray(base.stat), bytearray(base.command), bytearray(base.team)
+    strs = bytearray(base.strs)
     for p in edits.get("players", []):
         write_player(unit, stat, p)
     for t in edits.get("techniques", []):
         write_technique(cmd, t)
+        if "name" in t:
+            write_technique_name(cmd, strs, t)
     for t in edits.get("teams", []):
         write_team(team, t)
     written = []
     for n, before, after in (("unitbase.dat", base.unit, unit), ("unitstat.dat", base.stat, stat), ("command.dat", base.command, cmd),
-                              ("team.pkb", base.team, team)):
+                              ("command.STR", base.strs, strs), ("team.pkb", base.team, team)):
         if bytes(after) == before:
             continue
         rel = Path("include") / table_path(base.lang, base.tree, n)
@@ -590,6 +642,8 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     p.add_argument("edits")
     p.add_argument("mod")
+    p.add_argument("--no-pictures", action="store_true",
+                   help="do not redraw the name pictures of renamed techniques and teams (ie3_images.py)")
     p = sub.add_parser("randomize", help="a seeded random mod")
     common(p)
     p.add_argument("mod")
@@ -635,7 +689,12 @@ def main(argv: list[str] | None = None) -> int:
             title = f"IE3 randomizer (seed {a.seed})"
         written = []
         for each in [a.lang] if a.lang else langs:
-            written += build_mod(Tables.load(arc, each, tree), edits, Path(a.mod), title=title, game=arc.rom.product[-4:])
+            tables = Tables.load(arc, each, tree)
+            written += build_mod(tables, edits, Path(a.mod), title=title, game=arc.rom.product[-4:])
+            if not getattr(a, "no_pictures", True):
+                # renamed techniques and teams are also drawn into the game's name pictures (ie3_images.py)
+                import ie3_images
+                written += ie3_images.build_pictures(arc, tables, edits, Path(a.mod))
         print("\n".join(written) or "nothing changed")
         return 0
 

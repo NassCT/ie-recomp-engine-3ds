@@ -122,7 +122,10 @@ game when that screen opens.
 special techniques and their learning levels), the special techniques (kind, TP, power, element) and
 the teams of the player's own cartridge to JSON, and writes a JSON of changes back as a mod of
 `include/<lang>/<tree>/data_iz/logic/` tables; `randomize --seed N` makes a seeded randomizer mod.
-The formats, including the hidden `unitstat.dat`, are in [`IE3-DATA.md`](IE3-DATA.md).
+The formats, including the hidden `unitstat.dat`, are in [`IE3-DATA.md`](IE3-DATA.md). A renamed
+technique or team is also drawn into the pictures the game shows in place of text (menus, « VS »
+screen, scoreboard): `tools/ie3_images.py`, [`IE3-IMAGES.md`](IE3-IMAGES.md); it also exports a
+picture as PNG and imports an edited one.
 
 ## `mod.ini` manifest
 
