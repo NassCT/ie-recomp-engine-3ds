@@ -492,6 +492,12 @@ class WorkflowPolicyTest(unittest.TestCase):
         limit = re.search(r"ctest --test-dir build-tests .*--timeout (\d+)", runs)
         self.assertIsNotNone(limit)
         self.assertLessEqual(int(limit.group(1)), 180)
+        # as many compilers as the runner has cores, not all of them at once
+        for name in ("tests.yml", "build.yml"):
+            for step in (s for j in self.workflows[name]["jobs"].values() for s in j["steps"]):
+                for line in step.get("run", "").splitlines():
+                    if "--parallel" in line:
+                        self.assertRegex(line, r"--parallel [1-8]$")
         self.assertIn("unittest discover -s tools/tests -t tools", runs)
         self.assertIn("tools/check_package.py --git", runs)
 

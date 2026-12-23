@@ -37,11 +37,13 @@ jobs:
         run: |
           cargo test --workspace
           cargo build --bin ctrx
+      # a number after --parallel: without one, make starts every compiler at once (165, about 200 MB
+      # each) and the Linux runner runs out of memory: it stops answering, or is shut down
       - name: Build the C++ unit tests
         timeout-minutes: 10
         run: |
           cmake -B build-tests -DCLOCKWORK_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-tests --config Release --parallel
+          cmake --build build-tests --config Release --parallel 4
       # one line per test as it starts and ends; a test that hangs is stopped, named, with its output
       - name: C++ unit tests
         timeout-minutes: 10

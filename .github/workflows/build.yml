@@ -92,8 +92,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             cmake -B build $CMAKE_ARGS
-            cmake --build build --config Release --parallel
-            ctest --test-dir build -C Release --output-on-failure
+            cmake --build build --config Release --parallel 4
+            ctest --test-dir build -C Release --output-on-failure --timeout 120
             LIB_ARGS=()
             for dll in build/Release/*.dll; do
               [ -f "$dll" ] && LIB_ARGS+=(--lib "$dll")
@@ -112,8 +112,8 @@ jobs:
             python tools/check_package.py dist/ie-recomp-kit-3ds-windows-x86_64.zip
           else
             cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build --parallel
-            ctest --test-dir build --output-on-failure
+            cmake --build build --parallel 4
+            ctest --test-dir build --output-on-failure --timeout 120
             LIB_ARGS=()
             LIC_ARGS=()
             if [ -f "$HOME/sdl3/lib/libSDL3.so.0" ]; then
@@ -174,8 +174,8 @@ jobs:
       - name: Runtime
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure --timeout 120
           SDL_PREFIX="$(brew --prefix sdl3)"
           LIB_ARGS=()
           for dylib in "$SDL_PREFIX"/lib/libSDL3*.dylib; do
