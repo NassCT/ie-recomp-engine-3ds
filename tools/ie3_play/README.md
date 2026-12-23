@@ -21,7 +21,12 @@ another session's quick save keeps writing in-game saves into the current sessio
 before this fix still point at the folder of the session that made them).
 
 Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
-`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks, `poke 8B40AE8 2`: a byte of the game's memory, `wshot name`: the window with our overlays, `menu speedrun name`: a pause menu page during play, both with a window only); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
+`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks, `poke 8B40AE8 2`: a byte of the game's memory, `wshot name`: the window with our overlays, `menu speedrun name`: a pause menu page during play, both with a window only, `draw 0` / `draw 1`: stop and resume drawing the game's pictures, several times faster without a graphics card; wait a few `g` after `draw 1` before a shot; a text or a picture the game prepared while drawing was off stays blank until its screen is opened again); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
+
+Without a local build of the runtime: take the Linux kit of the branch's Build run (`gh run download`), link the
+objects of an earlier local build of the game (`build/CMakeFiles/ie3_eur_code.dir`, unchanged as long as the
+recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.so` (`cc -shared`, only
+`clockwork_module` exported), and put it next to the kit's `clockwork`.
 
 ## Scripts
 
@@ -46,6 +51,19 @@ Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 3
 | `match_state.py [seconds] [interval]` | Prints the match being played from its memory: the ball, its holder, every player's team, formation place, FP, TP and position (`docs/IE3-MATCH.md`; only reads) |
 | `xref.py <lo> [<hi>] [--gen <dir>]` | Lists the code of `ina_main3ogre` that uses a global: the literal-pool words pointing into the range and the instructions that load them, from the recompiled C (`build/generated-ie3_eur`) |
 | `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, read from the field camera's matrix (default camera only), fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
+
+## A gamepad without a gamepad: `virtual_pad.c`
+
+SDL's virtual joystick, plugged into the running game from outside: a script plays through the same code as a player's
+pad (events, bindings, icons). Linux, with the shared SDL3.
+
+```sh
+cc -shared -fPIC -O1 tools/ie3_play/virtual_pad.c -o virtual_pad.so -lSDL3 -lpthread
+VPAD=pad.txt VPAD_TYPE=xbox LD_PRELOAD=./virtual_pad.so build/ie3_eur --play dump/ie3.3ds
+echo "press a 100" >> pad.txt       # also: axis leftx 1 800, wait 500, unplug, plug
+```
+
+`VPAD_TYPE` is `xbox`, `ps5` or `switch`; `pad.txt.done` holds the number of lines done.
 
 ## Who reads or writes a global: `NTR_WATCH`
 

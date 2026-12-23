@@ -651,6 +651,90 @@ static void test_effective_layout_follows_widescreen() {
     CHECK(approx(r.rect[0].x, 42.8f) && approx(r.rect[0].y, 24.0f));
 }
 
+static bool apart(const Rect &a, const Rect &b) {
+    return a.x + a.w <= b.x + 1e-3f || b.x + b.w <= a.x + 1e-3f || a.y + a.h <= b.y + 1e-3f || b.y + b.h <= a.y + 1e-3f;
+}
+
+// A menu is a 4:3 page: in a wide window nothing of it is under the small screen.
+static void test_small_screen_beside_a_page() {
+    for (const char *shape : {"16:10", "16:9", "21:9"}) {
+        for (const int size : {10, 30, 45}) {
+            ScreenLayoutInput in;
+            in.layout = "single";
+            in.widescreen_shape = shape;
+            in.pip_size = size;
+            const ScreenLayoutResult r = compute_screen_layout(in);
+            CHECK(approx(r.w, shape_width(shape)) && r.first == 1 && r.shown[0]);
+            check_rect_in_canvas(r.rect[0], r.w, r.h);
+            check_rect_in_canvas(r.rect[1], r.w, r.h);
+            CHECK(apart(r.rect[0], r.rect[1]));
+            CHECK(r.rect[1].w >= 320.0f * kSmallest - 1e-2f && approx(r.rect[1].w / r.rect[1].h, 4.0f / 3.0f));
+            CHECK(approx(r.rect[0].w / r.rect[0].h, 400.0f / 240.0f, 1e-2f));
+            float tx = 0, ty = 0; // the last button of the page answers where it is drawn
+            CHECK(map_touch(r, r.rect[1].x + r.rect[1].w * 0.95f, r.rect[1].y + r.rect[1].h * 0.95f, tx, ty));
+            CHECK(approx(tx, 304.0f, 0.1f) && approx(ty, 228.0f, 0.1f));
+
+            in.hide_blank_pip = true; // no small screen: the page in the middle, whole
+            const ScreenLayoutResult alone = compute_screen_layout(in);
+            CHECK(approx(alone.rect[1].w, 320.0f) && approx(alone.rect[1].x, (r.w - 320.0f) / 2));
+        }
+    }
+    ScreenLayoutInput in;
+    in.layout = "single";
+    in.widescreen_shape = "16:9";
+    in.pip_spot = "bottom-left"; // the player's place: the page goes to the other side
+    ScreenLayoutResult r = compute_screen_layout(in);
+    CHECK(approx(r.rect[0].x, 4.0f) && approx(r.rect[0].h, 72.0f) && apart(r.rect[0], r.rect[1]));
+    in.pip_spot = "middle-right";
+    in.pip_size = 60; // too large to be avoided: nothing moves
+    r = compute_screen_layout(in);
+    CHECK(approx(r.rect[1].w, 320.0f) && approx(r.rect[1].x, 54.0f));
+}
+
+// A dialogue under the small screen: it goes up, and comes back after the scene.
+static void test_small_screen_leaves_the_text() {
+    ScreenLayoutInput in;
+    in.layout = "single";
+    in.widescreen_shape = "16:9";
+    in.bottom_width = 428.0f;
+    const Rect home = compute_screen_layout(in).rect[0];
+    CHECK(home.y > 150.0f);
+    in.pip_up = 1.0f;
+    Rect r = compute_screen_layout(in).rect[0];
+    CHECK(approx(r.x, home.x) && approx(r.y, 4.0f) && approx(r.w, home.w) && approx(r.h, home.h));
+    in.pip_size = 60; // a large one gets smaller up there
+    r = compute_screen_layout(in).rect[0];
+    CHECK(r.y + r.h <= kReadingTop && approx(r.x + r.w, 424.0f));
+    in.pip_spot = "custom"; // a place the player chose stays
+    const Rect chosen = compute_screen_layout(in).rect[0];
+    in.pip_up = 0.0f;
+    CHECK(approx(chosen.y, compute_screen_layout(in).rect[0].y));
+    in.pip_spot = "bottom-right";
+    in.pip_up = 1.0f;
+    in.top_3d_focus = true; // the bottom screen is the small one
+    CHECK(compute_screen_layout(in).rect[1].y > 80.0f);
+
+    constexpr float dt = 1.0f / 60.0f;
+    SmallScreenLift lift;
+    CHECK(!lift.update(dt, false) && lift.up() == 0.0f);
+    const auto run = [&](float seconds, bool reading) {
+        for (float t = 0; t < seconds; t += dt) {
+            const float was = lift.up();
+            lift.update(dt, reading);
+            CHECK(std::fabs(lift.up() - was) < 0.15f);
+        }
+    };
+    run(0.4f, true);
+    CHECK(lift.up() == 1.0f);
+    run(0.4f, false); // between two lines
+    CHECK(lift.up() == 1.0f);
+    run(0.2f, true);
+    run(1.2f, false);
+    CHECK(lift.up() == 0.0f);
+    SmallScreenLift loaded;
+    CHECK(loaded.update(dt, true) && loaded.up() == 1.0f);
+}
+
 int main() {
     test_hybrid_geometry_across_widescreen_shapes();
     test_effective_layout_follows_widescreen();
@@ -662,6 +746,8 @@ int main() {
     test_is_rgba_solid_black();
     test_blank_pip_tracker_hysteresis();
     test_hide_blank_pip_layout_and_touch();
+    test_small_screen_beside_a_page();
+    test_small_screen_leaves_the_text();
     test_present_minifies();
     test_present_needs_linear();
     std::printf("test_screen_layout: all checks passed\n");

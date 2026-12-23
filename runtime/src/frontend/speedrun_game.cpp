@@ -88,10 +88,11 @@ void init(const std::string &game_title, const std::string &stem) {
 }
 
 void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
-           bool counting) {
+           bool paused, bool replay) {
+    const bool counting = !paused && !replay;
     if (timer_on && !g.run.timer_on()) load_file();
     g.run.set_enabled(timer_on, stats_on);
-    g.run.clock(kernel::ticks(), counting);
+    g.run.clock(kernel::ticks(), counting, replay);
     if (new_state) g.run.state(st);
     g.run.buttons(buttons_held, uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
                                    std::chrono::steady_clock::now().time_since_epoch()).count()));

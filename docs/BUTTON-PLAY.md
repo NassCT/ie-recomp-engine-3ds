@@ -90,9 +90,24 @@ Nothing is sent to the console's touch panel. A button of the picture is still g
 
 | Manager of the events (dialogues, films, tutorials), its function for the buttons | `0x08B2BC0C`, `0x00CE11BC` |
 | Its talk window: flags, step of the printer, count of the letters | +0x26B4, then +0x08, +0x370D, +0x371A |
+| Something to read is open (`button_play::reading`): the talk window of the events manager; the field's menu, second scene of the manager at `0x08B48980` | +0x26BC, bit 0x02; class `0x00F3E8A8`, +0x30 of class `0x00F40434` |
 
 An area: +1 id, +3 layer (under 3: a button), +0x0C and +0x10 its place in tiles of 10 px, +0x24 to +0x30 its rectangle,
 +0x34 hidden. A touch reaches a scene in the DS's 256 × 192 units, not in the 320 × 240 of the panel.
+
+## Seen in play
+
+2026-12-23, the selection match of chapter 1 (11 against 11), played by a script that presses the buttons and never
+writes the game's memory: ten whole matches (six in Normal, four in Expert), from the kick-off to the results and the
+story after them. Seen: the kick-off, passes, duels, the technique lists, shots (« Shoot », then a technique), the
+keeper's choices, fouls and set pieces, the time-out, half-time and its formation screen, the goals of both teams,
+« Watch again » / « Return to the match », the full-time results. The script's team scored twice, in one match (2-2),
+the first time after quick loads of the same attack. Menu, before the kick-off: two players change places with the
+D-pad and A (the game's own screen; no one was on the bench in that match). Not seen: a penalty, the T of the team
+tactics (this team has none), « Get your stylus ready! ».
+
+Without any quick load, that weak script took 1.4 goals a match in Normal (5 matches) and 2.8 in Expert (4); shots of
+the rival, by our statistics: 5.8 and 8 a match.
 
 ## Tests
 

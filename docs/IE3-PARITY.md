@@ -54,6 +54,7 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 | **SCREENS** Display mode, Widescreen, Second window, Screen layout, Swap, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
+| Small screen out of the way: up during a dialogue, the field's menu, a match's commands; 4:3 menus beside it | yes (2026-12-23) | yes | fixed | `SmallScreenLift`, `raised_pip`, `beside_pip` (`screen_layout.h`); what is open is read in the game's memory (`button_play::reading`). IE3 hides an empty small screen at once, the DS fades it |
 | **ADVANCED** VSync, Frame rate, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
 | 3D test | yes | none | 3DS | compares the DS's two ways of drawing the 3D |
 | Performance benchmark | removed from the menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it; Auto makes it useless otherwise |
@@ -104,8 +105,8 @@ only draws what its own camera sees.
 |---|---|---|---|---|
 | PORT FEATURES: fast-forward speed, rewind, rewind length | ×4, on, 30 s | same | same | |
 | Language (menu) | 6 languages, own names | same | same | |
-| Languages translated by players (Polish, Brazilian Portuguese), « i » to their credits | yes | no | left | IE3 has no catalogue for them |
 | Language help | « the game's own text stays in the cartridge's language » | same sentence | fixed | wrong on IE3, where the game's language is chosen: « The game's own text follows Game language » |
+| Community languages of the menu (Brazilian Portuguese, Polish) and their credits | yes (2026-12-22) | no | left | the DS reads them from `runtime/ui/lang/*.tsv`; IE3's catalogues are headers |
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
 | Text speed (As in the game, Fast, Instant) | yes | no | fixed | same key `[game] text_speed` |
@@ -143,6 +144,7 @@ fold takes the name *Advanced* and holds VSync, Frame rate and Renderer, and for
 | Photo mode: frozen picture, our overlays hidden, panel (look, touch screen, size), PNG in the screenshots folder | yes | yes | fixed | `<stem>-photo-<date>-<time>.png`; looks with the DS's maths (`frontend/photo_look.h`) |
 | Photo size ×1–×4 | 3D drawn again at ×N (up to ×16) | the frame drawn again at ×N | fixed | the 3DS renderer goes up to ×4 (1600 × 960): ×N of the Display page's resolution, at most that. The frame's GPU work, kept when photo mode opens, is played again at that size (below) |
 | Photo mode: free camera (turn, pan, move, tilt, zoom; mouse, keys, gamepad), « 2D elements drawn in 3D » | yes | yes | fixed | same CAMERA section, keys and texts. Where the picture is 3D: the towns and the technique films. The field of a match, the duels and the dialogues are flat pictures on the 3DS: there the panel keeps the look alone |
+| Photo mode and replay with a gamepad alone | the sliders need the mouse; the replay's texts name the keyboard | D-pad: settings of the panel; texts with the gamepad's buttons | IE3 only | to bring back to the DS engine. Same buttons as on the DS: south save / pause, east back, north reset, west panel |
 | Goal replay: offer after a goal (5 s, G), menu entry, 6 / 10 / 15 s before, 100 / 50 / 25 %, Space pause, Up / Down speed, Esc / B back, the match then goes on as it was | yes | yes | fixed | goal = the live score `0x08B40AE8` / `0x08B40AE9` adding up to one more in the Play scene (11v11 matches, and the 4v4 battles that count their goals there); replays are silent on IE3 (a state comes back every 4 frames) |
 
 How IE3 does it (`frontend/goal_replay.{h,cpp}`, `savestate.cpp`, `sdl.cpp`):
@@ -206,10 +208,10 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 
 ## Count
 
-- Gaps found on the IE3 side: 44 (43 fixed, 1 left; the data tools and the randomizer, then the four
+- Gaps found on the IE3 side: 48 (44 fixed, 4 left; the data tools and the randomizer, then the four
   accessibility settings, then photo mode and goal replays, then the speedrun timer and the match
   statistics, added on 2026-12-22; the free camera and the match difficulty on 2026-12-23).
-- Left: no Direct3D 12 choice.
+- Left: no Direct3D 12 choice, the graphics card for the 3D, the redrawn 2D, the community languages.
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 
