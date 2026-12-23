@@ -21,7 +21,12 @@ another session's quick save keeps writing in-game saves into the current sessio
 before this fix still point at the folder of the session that made them).
 
 Commands go to `ctl/cmd` (`hold a 3g`, `hold up+left 20g`, `tap x y 4g`, `wait 30g`, `shot name`, `state save 2`,
-`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks, `poke 8B40AE8 2`: a byte of the game's memory, `wshot name`: the window with our overlays, `menu speedrun name`: a pause menu page during play, both with a window only, `draw 0` / `draw 1`: stop and resume drawing the game's pictures, several times faster without a graphics card; wait a few `g` after `draw 1` before a shot); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
+`state load 2`, `rewind 30g`, `ff 600 4`: fast forward ×4 for 600 VBlanks, `poke 8B40AE8 2`: a byte of the game's memory, `wshot name`: the window with our overlays, `menu speedrun name`: a pause menu page during play, both with a window only, `draw 0` / `draw 1`: stop and resume drawing the game's pictures, several times faster without a graphics card; wait a few `g` after `draw 1` before a shot; a text or a picture the game prepared while drawing was off stays blank until its screen is opened again); screenshots land in `ctl/<name>.png`. Quick saves go to `data/savestates/`.
+
+Without a local build of the runtime: take the Linux kit of the branch's Build run (`gh run download`), link the
+objects of an earlier local build of the game (`build/CMakeFiles/ie3_eur_code.dir`, unchanged as long as the
+recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.so` (`cc -shared`, only
+`clockwork_module` exported), and put it next to the kit's `clockwork`.
 
 ## Scripts
 
