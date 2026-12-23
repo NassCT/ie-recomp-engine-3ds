@@ -18,7 +18,7 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | | L held | the D-pad moves the view | the game's own |
 | Open play | circle pad or D-pad | **the player we control runs that way** (any angle on the stick, 8 ways on the D-pad) | the game's own order of a drawn run |
 | | A (our ball) | pass to the team-mate in the direction held, else the best one towards the goal | the game's kick function |
-| | B (our ball) | shot, with the game's shoot button when it shows one | the game's kick function, or its button |
+| | B (our ball) | shot between the posts, with the game's shoot button when it shows one; the hint shows only when the ball is near enough | the game's kick function, or its button |
 | | A (their ball) | the player we control goes for the ball | the game's own order |
 | | X (their ball) | control the next of our players nearest to the ball | (the module's choice) |
 | | X (our ball) | the T of the matches of 11 (team tactics); not seen working yet, the match tried has none to use | the screen's own touch handler |
@@ -35,6 +35,15 @@ key or the gamepad button bound to it; a window with no free place shows none ra
 
 Dialogues, yes / no, the name keyboard and nearly every menu already answer to the console's buttons: nothing is changed
 there (seen in the pad function of each screen's class; the capsule machine and the wireless screens were not tried).
+
+## What makes a kick a shot
+
+The game takes a kick as a shot only when its line goes between the posts and the ball is near enough to the goal line;
+any other kick is a pass, even towards the goal, and often to nobody. Aiming behind the keeper was not enough: once he
+comes out, or from a side, that line passes beside the goal. B aims at the middle of the goal, 8 units behind its line.
+
+The words and pictures of the game that name the stylus or the console's buttons show the player's own controls:
+[`CONTROL-WORDS.md`](CONTROL-WORDS.md).
 
 ## Text speed
 
@@ -72,6 +81,9 @@ Nothing is sent to the console's touch panel. A button of the picture is still g
 | State and step of a scene | +0x0C, +0x0D |
 | Kick (scene, screen x, y, field x, z, from the shoot button) | `0x00D312D8` |
 | Placement: a player held by the stylus (scene, x, y in 256 x 192) | `0x00E1E4D0`; free in state 0x0E, closed while +0x31 is not 0; +0x0F touching, +0x10 the player held, +0x1C moved, +0x20 and +0x24 first point, +0x28 what is held |
+| Shooting range from the goal line, in units (0: 192) | `0x08B44340` + 0xC8; 0.8 of it for a player with 0x40 at +0x8E |
+| The two goals: left, top, right, bottom (20.12) | `0x08B44340` + 0xEC (top of the field), +0xFC (bottom) |
+| Is a kick a shot? (its line goes between the posts, the ball is in range) | `0x00F090BC`, called by the kick |
 | Start of a drawn run (match, player) | `0x00EED184`; the path at +0x34 of the player's motion, index +0x84, count +0x85 |
 | Touch areas: 48 entries of 0x4C bytes | `0x08B2A6D8` + 0x24 |
 | View (field = screen + view) | `0x08B1E3E4` (x), `0x08B1E3E8` (z) |

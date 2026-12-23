@@ -10,6 +10,7 @@
 #include "game/match_ai.h"
 #include "game/text_speed.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -142,6 +143,27 @@ void test_play() {
     r = live(l, m, press(kB));
     CHECK(r.action.kind == Action::Kick && r.action.world_x == 256 << 12 && r.action.world_z == (60 - 14) << 12);
     CHECK(live(l, m, press(0, kA)).action.kind == Action::None); // held, not pressed
+
+    // with the game's goals: between the posts even when their keeper has come out, and "Shoot" only in range
+    const int goals[8] = {212, -6, 299, 25, 212, 375, 299, 448};
+    for (uint32_t i = 0; i < 8; i++) m.w32(0x08B44340 + 0xEC + 4 * i, uint32_t(goals[i]) << 12);
+    m.w8(0x08B44340 + 0xC8, 128);
+    const auto shoot_shown = [&] {
+        const Result at = live(l, m, press(0));
+        return std::any_of(at.view.hints.begin(), at.view.hints.end(), [](const auto &h) { return std::string(h.text) == "Shoot"; });
+    };
+    m.ball(170, 80, 1);
+    r = live(l, m, press(kB));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == int(255.5 * 4096) && r.action.world_z == 17 << 12);
+    CHECK(shoot_shown());
+    m.ball(170, 200, 1);
+    CHECK(!shoot_shown());
+    m.ball(256, 145, 1); // 120 from the line: too far for a player whose kicks are short
+    CHECK(shoot_shown());
+    m.w8(0x15010000 + 1 * 0x1000 + 0x8E, 0x40);
+    CHECK(!shoot_shown());
+    m.w8(0x15010000 + 1 * 0x1000 + 0x8E, 0);
+    m.ball(256, 240, 1);
 
     // the game's own shoot button when it shows it, and its time-out
     m.area(0, 0x15, 10, 5, 30, 30);

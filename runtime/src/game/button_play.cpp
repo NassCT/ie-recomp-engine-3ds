@@ -18,6 +18,11 @@ constexpr uint32_t kRoster = 0x08B1E390u;
 constexpr uint32_t kBall = 0x08B442E0u;
 constexpr uint32_t kCameraX = 0x08B1E3E4u;    // world units at the left and top of the touch screen
 constexpr uint32_t kCameraZ = 0x08B1E3E8u;
+// What makes a kick a shot for the game (0x00F090BC): its line goes between the posts, and the ball is near
+// enough (0x00E00220). The two goals: left, top, right, bottom, in fixed point.
+constexpr uint32_t kPitch = 0x08B44340u, kPitchRange = 0xC8u;
+constexpr uint32_t kGoalTop = 0xECu, kGoalBottom = 0xFCu;
+constexpr uint32_t kPlayerFlags = 0x8Eu, kShortKick = 0x40u; // 0.8 of that range
 constexpr uint32_t kManagerMain = 0x2Cu, kManagerSub = 0x30u, kManagerWhich = 0x34u;
 constexpr uint32_t kSceneState = 0x0Cu, kSceneStep = 0x0Du;
 
@@ -49,7 +54,7 @@ constexpr int kPlayers = 32;
 constexpr double kScale = 1.25;
 
 struct Player {
-    bool on = false, ours = false, keeper = false;
+    bool on = false, ours = false, keeper = false, short_kick = false;
     double x = 0, z = 0;
 };
 
@@ -83,6 +88,7 @@ bool read_field(const Memory &m, Field &f) {
         p.x = units(m.u32(place));
         p.z = units(m.u32(place + 4));
         p.ours = i < kPlayers / 2;
+        p.short_kick = (m.u16(e + kPlayerFlags) & kShortKick) != 0;
         p.keeper = m.u8(record + 0x57) == 1;
         p.on = p.x != 0 || p.z != 0;
     }
@@ -112,8 +118,15 @@ int nearest_ours(const Field &f, double x, double z, int skip) {
     return best;
 }
 
+// Where a shot goes: between the posts of the goal we attack. Aiming behind their keeper is not enough:
+// once he comes out, the kick from a side passes beside the goal, and is a pass to nobody.
+struct Goal {
+    double x = 0, z = 0, line = 0, left = 0, right = 0;
+    double range = 0; // of a shot, from the line; 0 when the goals are not known
+};
+
 // The goal we attack: behind their keeper, or their player farthest from our keeper.
-bool goal(const Field &f, double &gx, double &gz) {
+bool behind_keeper(const Field &f, double &gx, double &gz) {
     int mine = -1, far = -1;
     double best = -1;
     for (int i = 0; i < kPlayers; i++)
@@ -128,6 +141,28 @@ bool goal(const Field &f, double &gx, double &gz) {
     gx = f.p[far].x;
     gz = f.p[far].z + (f.p[far].z < f.p[mine].z ? -14 : 14);
     return true;
+}
+
+bool goal(const Memory &m, const Field &f, Goal &g) {
+    if (!behind_keeper(f, g.x, g.z)) return false;
+    if (!m.readable(kPitch, 0x10C)) return true;
+    double mine = 0;
+    for (int i = 0; i < kPlayers; i++)
+        if (ours(f, i) && f.p[i].keeper) mine = f.p[i].z;
+    const bool top = g.z < mine;
+    const uint32_t zone = kPitch + (top ? kGoalTop : kGoalBottom);
+    const double x0 = units(m.u32(zone)), z0 = units(m.u32(zone + 4)), x1 = units(m.u32(zone + 8)), z1 = units(m.u32(zone + 12));
+    if (x1 - x0 < 8 || z1 - z0 < 2) return true;
+    g.left = x0, g.right = x1, g.line = top ? z1 : z0;
+    g.x = (x0 + x1) / 2, g.z = g.line + (top ? -8 : 8);
+    g.range = m.u16(kPitch + kPitchRange) ? m.u16(kPitch + kPitchRange) : 192;
+    return true;
+}
+
+// Near enough for a shot: from the line, or from the nearest post.
+bool in_range(const Goal &g, const Field &f, int kicker) {
+    const double range = g.range * (kicker >= 0 && f.p[kicker].short_kick ? 0.8 : 1);
+    return g.range <= 0 || std::hypot(f.bx - std::clamp(f.bx, g.left, g.right), f.bz - g.line) <= range;
 }
 
 // The direction asked: the circle pad when pushed, else the directional buttons (eight ways).
@@ -169,7 +204,7 @@ void press(Result &out, const Area &a) {
 // The team-mate a pass goes to: the one in the direction held, else the one nearest to their goal.
 int pass_target(const Field &f, int from, bool aimed, double dx, double dz) {
     double gx = 0, gz = 0, best = -1e9;
-    const bool has_goal = goal(f, gx, gz);
+    const bool has_goal = behind_keeper(f, gx, gz);
     int to = -1;
     for (int i = 0; i < kPlayers; i++) {
         if (i == from || !ours(f, i)) continue;
@@ -358,8 +393,10 @@ void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
         const int to = pass_target(f, from, aimed, dx, dz);
         if (to < 0) return;
         x = f.p[to].x, z = f.p[to].z;
-    } else if (!goal(f, x, z)) {
-        return;
+    } else {
+        Goal g;
+        if (!goal(m, f, g)) return;
+        x = g.x, z = g.z;
     }
     // the point must be on the screen: towards a place out of it, the last point of the picture
     x = std::clamp((x - f.cx) * kScale, 4.0, 315.0);
@@ -443,11 +480,13 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
         out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
     }
+    Goal there;
+    const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
     const Area *timeout = find(areas, kAreaTimeout);
     if (timeout) out.taken |= kSelect;
     if (kicker >= 0) {
         out.view.hints.push_back({"A", "Pass"});
-        out.view.hints.push_back({"B", "Shoot"});
+        if (near_goal || find(areas, kAreaShoot)) out.view.hints.push_back({"B", "Shoot"});
     } else {
         out.view.hints.push_back({"A", "Go for the ball"});
         out.view.hints.push_back({"X", "Switch player"});
@@ -467,13 +506,12 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         return out;
     }
     if (kicker >= 0 && (pad.down & kB)) {
-        double gx = 0, gz = 0;
         if (const Area *t = find(areas, kAreaShoot)) { // the game's own button
             press(out, *t);
             out.log = "shot (the game's button)";
-        } else if (goal(f, gx, gz)) {
-            kick(out, gx, gz);
-            out.log = text("shot by %d", kicker);
+        } else if (has_goal) {
+            kick(out, there.x, there.z);
+            out.log = text("%s by %d", near_goal ? "shot" : "long ball", kicker);
         }
         return out;
     }
