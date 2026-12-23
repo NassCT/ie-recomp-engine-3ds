@@ -21,7 +21,8 @@ constexpr uint32_t kCameraZ = 0x08B1E3E8u;
 constexpr uint32_t kManagerMain = 0x2Cu, kManagerSub = 0x30u, kManagerWhich = 0x34u;
 constexpr uint32_t kSceneState = 0x0Cu, kSceneStep = 0x0Du;
 
-constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassPenalty = 0x00F3CA20u, kClassPlacement = 0x00F3F250u;
+constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassPenalty = 0x00F3CA20u, kClassPlacement = 0x00F3F250u,
+                   kClassTimeout = 0x00F3EAE0u; // the placement again, during a time-out
 // The teams shown before a match: the game takes A only until its Info and Next buttons are there.
 constexpr uint32_t kClassTeams = 0x00F4014Cu;
 constexpr int kAreaNext = 0x0A, kAreaStart = 0x01;
@@ -311,7 +312,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
             out.taken = kA | kDirections;
         return out;
     }
-    if (!action && type != kClassPlacement) return reset(), out;
+    if (!action && type != kClassPlacement && type != kClassTimeout) return reset(), out;
 
     const bool look = (pad.held & (action ? kY : kL)) != 0; // the directions move the view, as on the console
     const uint32_t directions = look ? 0 : uint32_t(kDirections);

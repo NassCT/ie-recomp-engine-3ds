@@ -239,6 +239,18 @@ void test_choice() {
     CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));
 }
 
+void test_select() {
+    StartSelect which;
+    CHECK(!which.is_select(0) && which.is_select(kSelect) && which.is_select(0) && !which.is_select(kStart));
+    CHECK(split_select(kStart | kA, true) == (kSelect | kA) && split_select(kStart, false) == kStart);
+    Fake m;
+    Logic l;
+    m.scene(0x00F3EAE0, 7); // the time-out: Continue and Menu, as before a kick-off
+    m.area(0, 0x01, 5, 20, 80, 40);
+    m.area(1, 0x02, 19, 20, 80, 40);
+    CHECK(l.frame(m, kManager, press(kA)).view.area.id == 0x01);
+}
+
 void test_replay() {
     Fake m;
     Logic l;
@@ -317,6 +329,7 @@ int main() {
     test_defence();
     test_set_piece();
     test_choice();
+    test_select();
     test_replay();
     test_teams();
     test_elsewhere();

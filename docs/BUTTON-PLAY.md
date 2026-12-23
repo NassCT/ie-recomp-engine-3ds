@@ -40,6 +40,11 @@ Pause › General › **Text speed**, as in the DS games: *As in the game* (defa
 on each frame (100 is one letter; negative, the whole page: what A does during a page). `game/text_speed.h` raises that
 count before the game reads it; the game still writes every letter, and a page still waits for A.
 
+## Start and Select
+
+For the game the two are one button (it receives `8` for both). The runtime tells them apart with the console's own
+buttons: Select asks for the time-out, Start stays the game's.
+
 ## How it steps in
 
 Every screen of the game belongs to a manager, whose table of functions has one for the buttons (`0x00C9A0EC`) and one

@@ -32,6 +32,20 @@ enum Button : uint32_t {
     kDirections = kRight | kLeft | kUp | kDown | 0xF0000000u,
 };
 
+// Start and Select are one button for the game: both reach it as kStart. Which one it was comes from the
+// console's buttons (the last one held: the game may read a short press after it ended).
+struct StartSelect {
+    bool select = false;
+    bool is_select(uint32_t console) {
+        if (console & kStart) select = false;
+        else if (console & kSelect) select = true;
+        return select;
+    }
+};
+constexpr uint32_t split_select(uint32_t game, bool select) {
+    return select && (game & kStart) ? (game & ~uint32_t(kStart)) | kSelect : game;
+}
+
 struct Pad {
     uint32_t held = 0, down = 0; // down: pressed on this frame
     float x = 0, y = 0;          // the circle pad, -1..1, y towards the bottom of the screen

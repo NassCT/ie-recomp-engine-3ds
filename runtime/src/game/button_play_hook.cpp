@@ -59,6 +59,7 @@ void write16(uint32_t address, uint16_t v) { std::memcpy(mem::ptr(address), &v, 
 
 GameMemory memory;
 Logic logic;
+StartSelect start_select;
 Action pending;
 int press_left = 0, press_x = 0, press_y = 0; // a button of the picture being pressed
 std::mutex view_lock;
@@ -126,11 +127,13 @@ void on_pad(Ctx *ctx) {
     }
     const frontend::Input in = frontend::input();
     Pad pad;
-    pad.down = ctx->r[1];
-    pad.held = ctx->r[2];
+    const bool select = start_select.is_select(in.buttons);
+    pad.down = split_select(ctx->r[1], select);
+    pad.held = split_select(ctx->r[2], select);
     pad.x = float(in.circle_x) / 156.0f;
     pad.y = -float(in.circle_y) / 156.0f;
     Result r = logic.frame(memory, manager, pad);
+    if (select && (r.taken & kSelect)) r.taken |= kStart; // the game's name for it
     ctx->r[1] &= ~r.taken;
     ctx->r[2] &= ~r.taken;
     pending = r.action;
