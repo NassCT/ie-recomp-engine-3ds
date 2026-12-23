@@ -36,6 +36,10 @@ void tables() {
     }
     CHECK(seen.size() == size_t(What::Burst) + 1); // each kind has a picture
     CHECK(spots(1).empty());
+    // the labels of the save file ("Team Level", "Play Time"; English, French, German) are the game's own: they
+    // once were taken for the "Loading..." message
+    for (const uint64_t labels : {0x8DCF4AD62A60C62Eull, 0x69BEA82D246B2FACull, 0xCA1B3F807E11BF2Full})
+        CHECK(spots(labels).empty());
     CHECK(!sentence_for(1));
 }
 

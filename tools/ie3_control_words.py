@@ -56,7 +56,7 @@ CARDS = {
 # Messages, by the name of their texture: (what, x, y, w, h)
 MESSAGES = {
     "ie03_command_msg_b01": [("CancelPass", 0, 80, 176, 16), ("Kick", 0, 112, 176, 16), ("Kick", 0, 128, 176, 16)],
-    "ie03_slot_b_font01": [("Loading", 0, 0, 256, 64), ("Saving", 0, 64, 256, 64)],
+    "ie03_slot_window_win_msg_slot01": [("Loading", 256, 0, 256, 64), ("Saving", 256, 64, 256, 64)],
     "ie03_menu_system_window_b03": [("RunButton", 100, 4, 120, 15)],
 }
 
