@@ -11,6 +11,7 @@
 #include "log.h"
 #include "memory.h"
 #include "video/gpu/gpu.h"
+#include "video/gx_capture.h"
 #include "video/pica.h"
 #include "video/target_classify.h"
 
@@ -239,6 +240,7 @@ struct Gsp : Service {
 
     uint32_t frames_rendered = 0; // display transfers to the top screen, for YW2_FPS
     std::mutex gx_lock;
+    pica::gx_capture::Recorder capture; // under gx_lock
     // Protects software display_transfer (wide_frames) against concurrent VBlank present() without
     // ever taking k().lock inside transfer_lock; present() only try_locks it.
     std::mutex transfer_lock;
@@ -464,6 +466,11 @@ struct Gsp : Service {
                 gx.lock();
             }
         }
+        capture.before(c);
+        struct Captured {
+            pica::gx_capture::Recorder &r;
+            ~Captured() { r.after(); }
+        } captured{capture};
         switch (c[0] & 0xFF) {
         case 0x00: { // RequestDma(src, dst, size)
             const uint32_t src = c[1], dst = c[2], size = c[3];

@@ -16,6 +16,7 @@
 #include "gpu/gpu.h"
 #include "log.h"
 #include "pool.h"
+#include "simd4.h"
 
 #include <algorithm>
 #include <array>
@@ -92,6 +93,7 @@ struct State {
     bool tex2_uses_tex1 = false, tex0_projected = false;
     TevStage tev[6];
     int tev_count = 0;
+    bool tev_reads[16] = {}; // the sources its stages read
     TevFast tev_fast = TevFast::General;
     Rgba tev_buffer_init{};
     bool wbuffer = false;
@@ -122,11 +124,12 @@ struct State {
     int scale = 1, margin = 0;
     uint32_t orig_height = 0, pad_y = 0;
     bool skip = true;
-    bool fast_span = false; // eligible for hoisted span rasterizer
     uint32_t color_addr = 0, depth_addr = 0; // the game's target buffers (for batching)
     std::shared_ptr<const LightingState> light;
     std::shared_ptr<const std::array<uint32_t, 128>> fog_lut;
 } cur; // the draw being set up
+
+bool reference_raster = false; // set_reference_raster
 
 inline uint8_t u8_of(float f) {
     return std::isfinite(f) ? uint8_t(std::clamp(f * 255.0f + 0.5f, 0.0f, 255.0f)) : uint8_t(0);
@@ -432,6 +435,28 @@ inline void write_color_pixel(const State &st, uint32_t index, Rgba color) {
     fb_encode(st.color_format, out, cp);
 }
 
+// The stencil test, then the depth test, and what they leave in the depth buffer; whether the color is written.
+bool stencil_pass(const State &st, uint8_t *dp, uint32_t z) {
+    const uint32_t stored = st.depth_format == 0 ? load16(dp) : dp[0] | (dp[1] << 8) | (dp[2] << 16);
+    const uint8_t stencil = st.depth_format == 3 ? dp[3] : 0;
+    auto update_stencil = [&](uint32_t op) {
+        uint8_t n = stencil_op(op, stencil, st.stencil_ref);
+        dp[3] = uint8_t((stencil & ~st.stencil_write) | (n & st.stencil_write));
+    };
+    if (st.stencil && !test(st.stencil_func, st.stencil_ref & st.stencil_mask, stencil & st.stencil_mask)) {
+        update_stencil(st.stencil_ops);
+        return false;
+    }
+    if (st.depth_test && !test(st.depth_func, z, stored)) {
+        if (st.stencil) update_stencil(st.stencil_ops >> 4);
+        return false;
+    }
+    if (st.depth_write) write_depth_val(st, dp, z);
+    if (st.stencil) update_stencil(st.stencil_ops >> 8);
+    return true;
+}
+
+// One pixel, step by step: what a span (below) must give for each of its pixels. Only the tests draw with it.
 void shade_pixel(const State &st, uint32_t index, const ScreenVertex &v0, const ScreenVertex &v1, const ScreenVertex &v2,
                  float b0, float b1, float b2) {
     // depth: z/w is linear in screen space; W-buffering multiplies it back by w
@@ -498,24 +523,7 @@ void shade_pixel(const State &st, uint32_t index, const ScreenVertex &v0, const 
     if (early_depth) {
         if (st.depth_write) write_depth_val(st, dp, z);
     } else if (st.depth) {
-        dp = st.depth + index * st.depth_bpp;
-        uint32_t stored = st.depth_format == 0 ? load16(dp) : dp[0] | (dp[1] << 8) | (dp[2] << 16);
-        uint8_t stencil = st.depth_format == 3 ? dp[3] : 0;
-        z = uint32_t(depth * float(st.depth_max));
-        auto update_stencil = [&](uint32_t op) {
-            uint8_t n = stencil_op(op, stencil, st.stencil_ref);
-            dp[3] = uint8_t((stencil & ~st.stencil_write) | (n & st.stencil_write));
-        };
-        if (st.stencil && !test(st.stencil_func, st.stencil_ref & st.stencil_mask, stencil & st.stencil_mask)) {
-            update_stencil(st.stencil_ops);
-            return;
-        }
-        if (st.depth_test && !test(st.depth_func, z, stored)) {
-            if (st.stencil) update_stencil(st.stencil_ops >> 4);
-            return;
-        }
-        if (st.depth_write) write_depth_val(st, dp, z);
-        if (st.stencil) update_stencil(st.stencil_ops >> 8);
+        if (!stencil_pass(st, st.depth + index * st.depth_bpp, uint32_t(depth * float(st.depth_max)))) return;
     }
 
     write_color_pixel(st, index, color);
@@ -527,6 +535,7 @@ struct Triangle {
     int64_t e_a[3], e_b[3], e_c[3], e_bias[3];
     int64_t e_a16[3], e_b16[3];
     float inv_area;
+    bool small; // the edge values inside it fit 32 bits
     int minx, maxx, miny, maxy;
 };
 
@@ -578,6 +587,7 @@ bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, 
         t.e_b16[i] = t.e_b[i] * 16;
     }
     t.inv_area = 1.0f / float(area);
+    t.small = area <= INT32_MAX;
     return true;
 }
 
@@ -606,183 +616,398 @@ inline bool clip_scanline_span(int64_t row_w0, int64_t row_w1, int64_t row_w2, c
     return dx_lo <= dx_hi;
 }
 
-// Hoisted fast-path span rasterizer for the common 3D/2D draw configuration
-// (no lighting, no fog, no stencil, no tex1/tex2, no projected tex0, no exclude-scissor, no wbuffer, 1-stage fast TEV).
-template <bool Linear, bool FastOpaque>
-void rasterize_fast_span_impl(const State &st, const Triangle &t, int x0, int x1, uint32_t row_tile_base, int64_t w0,
-                              int64_t w1, int64_t w2) {
-    const int64_t a0 = t.e_a16[0], a1 = t.e_a16[1], a2 = t.e_a16[2];
-    const float inv_area = t.inv_area;
-    const ScreenVertex &v0 = t.v[0], &v1 = t.v[1], &v2 = t.v[2];
-    const bool has_depth = st.depth != nullptr;
-    const bool do_depth_test = has_depth && st.depth_test;
-    const bool do_depth_write = has_depth && st.depth_write;
-    const uint32_t depth_func = st.depth_func;
-    const uint32_t depth_fmt = st.depth_format;
-    const uint32_t depth_bpp = st.depth_bpp;
-    const bool fast_lequal24 = do_depth_test && depth_func == 5u && depth_fmt != 0u;
-    const float depth_max_f = float(st.depth_max);
-    uint8_t *const depth_base = st.depth;
-    uint8_t *const color_base = st.color;
-    const uint32_t color_fmt = st.color_format;
-    const uint32_t color_bpp = st.color_bpp;
-    const bool use_prim = st.use_primary;
-    const bool use_tex0 = st.sample_tex[0];
-    const Texture &tex0 = st.tex[0];
-    const Rgba *const dec = tex0.decoded;
-    const uint32_t tw_u = tex0.width, th_u = tex0.height;
-    const int tw = int(tw_u), th = int(th_u);
-    const float tw_f = float(tw_u), th_f = float(th_u);
-    const TevFast tev_fast = st.tev_fast;
-    const Rgba tev_k = st.tev[0].constant;
-    const bool do_alpha_test = st.alpha_test;
-    const uint32_t alpha_func = st.alpha_func;
-    const uint32_t alpha_ref = st.alpha_ref;
+// ---- spans: the pixels of one triangle on one row, a few at a time ----
+//
+// The same steps as shade_pixel, each done for all the pixels of the span before the next one: weights and depth,
+// the depth test (what fails goes no further), attributes, textures, lighting, combiner, fog, output. The arithmetic
+// is the same operations in the same order, four pixels or sixteen bytes at a time (simd4.h), so the bytes written
+// are the same; test_raster_spans compares the two on random draws.
 
-    for (int x = x0; x <= x1; x++, w0 += a0, w1 += a1, w2 += a2) {
-        const float b0 = float(w0) * inv_area;
-        const float b1 = float(w1) * inv_area;
-        const float b2 = float(w2) * inv_area;
-        const uint32_t index = row_tile_base + ((uint32_t(x) & ~7u) << 3) + MORTON_X8[x & 7];
+constexpr int SPAN = 32; // pixels at a time, a multiple of 4
 
-        uint8_t *dp = nullptr;
-        uint32_t z = 0;
-        if (has_depth) {
-            float depth = b0 * v0.z + b1 * v1.z + b2 * v2.z;
-            depth = std::isfinite(depth) ? std::clamp(depth, 0.0f, 1.0f) : 0.0f;
-            dp = depth_base + index * depth_bpp;
-            z = uint32_t(depth * depth_max_f);
-            if (fast_lequal24) {
-                const uint32_t stored = dp[0] | (dp[1] << 8) | (dp[2] << 16);
-                if (z > stored) continue;
-            } else if (do_depth_test) {
-                const uint32_t stored = depth_fmt == 0 ? load16(dp) : dp[0] | (dp[1] << 8) | (dp[2] << 16);
-                if (!test(depth_func, z, stored)) continue;
-            }
+using simd::B16;
+using simd::F4;
+using simd::I4;
+
+template <class T> struct alignas(16) Lane {
+    T v[SPAN];
+    T &operator[](int i) { return v[i]; }
+    const T &operator[](int i) const { return v[i]; }
+};
+using Pixels = Lane<Rgba>;
+
+inline uint32_t load32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
+inline Rgba from_abgr(uint32_t v) { return {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)}; }
+
+inline uint32_t load_depth(uint32_t format, const uint8_t *p) {
+    return format == 0 ? load16(p) : format == 3 ? load32(p) & 0xFFFFFFu : p[0] | (p[1] << 8) | (uint32_t(p[2]) << 16);
+}
+
+struct Weights {
+    const Triangle &t;
+    int n;
+    Lane<float> b[3], w; // barycentric weights; the perspective divide
+
+    // the attribute the three vertices hold in `at`, at each pixel
+    template <class At> F4 plain(int i, At &&at) const {
+        using namespace simd;
+        return load(&b[0].v[i]) * splat(at(t.v[0])) + load(&b[1].v[i]) * splat(at(t.v[1])) +
+               load(&b[2].v[i]) * splat(at(t.v[2]));
+    }
+    F4 attribute(int i, int k) const {
+        return plain(i, [k](const ScreenVertex &v) { return v.attr[k]; }) * simd::load(&w.v[i]);
+    }
+    void attribute(int k, Lane<float> &out) const {
+        for (int i = 0; i < n; i += 4) simd::store(&out.v[i], attribute(i, k));
+    }
+    void divide() {
+        using namespace simd;
+        for (int i = 0; i < n; i += 4) {
+            const F4 inv_w = plain(i, [](const ScreenVertex &v) { return v.inv_w; });
+            store(&w.v[i], if_finite(inv_w, if_nonzero(inv_w, splat(1.0f) / inv_w)));
         }
+    }
+    void keep(const Lane<uint8_t> &which, int count) { // only these pixels go on
+        for (auto &lane : b)
+            for (int i = 0; i < count; i++) lane[i] = lane[which[i]];
+        n = count;
+    }
+};
 
-        const float inv_w = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
-        const float w = (std::isfinite(inv_w) && inv_w != 0.0f) ? (1.0f / inv_w) : 0.0f;
+inline I4 color_byte(F4 f) { // u8_of
+    using namespace simd;
+    return truncate(if_finite(f, least(most(f * splat(255.0f) + splat(0.5f), splat(0.0f)), splat(255.0f))));
+}
 
-        Rgba primary{};
-        if (use_prim) {
-            primary.r = u8_of((b0 * v0.attr[0] + b1 * v1.attr[0] + b2 * v2.attr[0]) * w);
-            primary.g = u8_of((b0 * v0.attr[1] + b1 * v1.attr[1] + b2 * v2.attr[1]) * w);
-            primary.b = u8_of((b0 * v0.attr[2] + b1 * v1.attr[2] + b2 * v2.attr[2]) * w);
-            primary.a = u8_of((b0 * v0.attr[3] + b1 * v1.attr[3] + b2 * v2.attr[3]) * w);
+inline Rgba texel(const Texture &t, int x, int y) {
+    if (uint32_t(x) < t.width && uint32_t(y) < t.height) return t.decoded[size_t(y) * t.width + size_t(x)];
+    const int w = int(t.width), h = int(t.height);
+    if ((t.border_s && (x < 0 || x >= w)) || (t.border_t && (y < 0 || y >= h))) return t.border;
+    return t.decoded[size_t(wrap_coord_fast(y, h, t.wrap_t, t.pow2_h)) * t.width +
+                     size_t(wrap_coord_fast(x, w, t.wrap_s, t.pow2_w))];
+}
+
+// sample_texture_cached at each pixel; `ku` and `kv`: the attributes of the coordinates, `kq` their divisor or -1
+void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int kv, int kq, Pixels &out) {
+    using namespace simd;
+    constexpr int32_t NOWHERE = INT32_MIN; // a coordinate that is not finite: transparent black
+    Lane<int32_t> x, y, fx, fy;
+    const F4 width = splat(float(t.width)), height = splat(float(t.height));
+    const F4 low = splat(-1e6f), high = splat(1e6f), half = splat(0.5f), sixteen = splat(16.0f);
+    if (!t.decoded || kq >= 0) { // rare: a texture outside the cache, or projected
+        Lane<float> u, v, q;
+        px.attribute(ku, u), px.attribute(kv, v);
+        if (kq >= 0) px.attribute(kq, q);
+        for (int i = 0; i < px.n; i++) {
+            if (kq >= 0 && q[i] != 0.0f) u[i] /= q[i], v[i] /= q[i];
+            out[i] = sample_texture_cached(t, u[i], v[i]);
         }
-        Rgba t0{};
-        if (use_tex0) {
-            const float u = (b0 * v0.attr[4] + b1 * v1.attr[4] + b2 * v2.attr[4]) * w;
-            const float v = (b0 * v0.attr[5] + b1 * v1.attr[5] + b2 * v2.attr[5]) * w;
-            float s = u * tw_f, tt = v * th_f;
-            if (!((s == s) && (s - s == 0.0f) && (tt == tt) && (tt - tt == 0.0f))) {
-                t0 = {0, 0, 0, 0};
-            } else {
-                if (s < -1e6f) s = -1e6f;
-                else if (s > 1e6f) s = 1e6f;
-                if (tt < -1e6f) tt = -1e6f;
-                else if (tt > 1e6f) tt = 1e6f;
-                if constexpr (!Linear) {
-                    const int tx = floor_clamped_i(s), ty = floor_clamped_i(tt);
-                    if (uint32_t(tx) < tw_u && uint32_t(ty) < th_u) {
-                        t0 = dec[size_t(ty) * tw_u + size_t(tx)];
-                    } else if ((tex0.border_s && (tx < 0 || tx >= tw)) || (tex0.border_t && (ty < 0 || ty >= th))) {
-                        t0 = tex0.border;
-                    } else {
-                        const int wx = wrap_coord_fast(tx, tw, tex0.wrap_s, tex0.pow2_w);
-                        const int wy = wrap_coord_fast(ty, th, tex0.wrap_t, tex0.pow2_h);
-                        t0 = dec[size_t(wy) * tw_u + size_t(wx)];
-                    }
-                } else {
-                    s -= 0.5f, tt -= 0.5f;
-                    const int tx = floor_clamped_i(s), ty = floor_clamped_i(tt);
-                    const int wx = int((s - float(tx)) * 16.0f), wy = int((tt - float(ty)) * 16.0f);
-                    Rgba c00, c10, c01, c11;
-                    if (tx >= 0 && tx + 1 < tw && ty >= 0 && ty + 1 < th) {
-                        const Rgba *r0 = dec + size_t(ty) * tw_u + size_t(tx);
-                        const Rgba *r1 = r0 + tw_u;
-                        c00 = r0[0], c10 = r0[1], c01 = r1[0], c11 = r1[1];
-                    } else {
-                        const bool bx0 = tex0.border_s && (tx < 0 || tx >= tw);
-                        const bool bx1 = tex0.border_s && (tx + 1 < 0 || tx + 1 >= tw);
-                        const bool by0 = tex0.border_t && (ty < 0 || ty >= th);
-                        const bool by1 = tex0.border_t && (ty + 1 < 0 || ty + 1 >= th);
-                        const int x0c = bx0 ? 0 : wrap_coord_fast(tx, tw, tex0.wrap_s, tex0.pow2_w);
-                        const int x1c = bx1 ? 0 : wrap_coord_fast(tx + 1, tw, tex0.wrap_s, tex0.pow2_w);
-                        const int y0c = by0 ? 0 : wrap_coord_fast(ty, th, tex0.wrap_t, tex0.pow2_h);
-                        const int y1c = by1 ? 0 : wrap_coord_fast(ty + 1, th, tex0.wrap_t, tex0.pow2_h);
-                        const Rgba *r0 = dec + size_t(y0c) * tw_u;
-                        const Rgba *r1 = dec + size_t(y1c) * tw_u;
-                        c00 = (bx0 || by0) ? tex0.border : r0[x0c];
-                        c10 = (bx1 || by0) ? tex0.border : r0[x1c];
-                        c01 = (bx0 || by1) ? tex0.border : r1[x0c];
-                        c11 = (bx1 || by1) ? tex0.border : r1[x1c];
-                    }
-                    if ((wx | wy) == 0) {
-                        t0 = c00;
-                    } else {
-                        const int w00 = (16 - wx) * (16 - wy);
-                        const int w10 = wx * (16 - wy);
-                        const int w01 = (16 - wx) * wy;
-                        const int w11 = wx * wy;
-                        t0 = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
-                              uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
-                              uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
-                              uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
-                    }
-                }
-            }
+        return;
+    }
+    for (int i = 0; i < px.n; i += 4) {
+        F4 s = px.attribute(i, ku) * width, r = px.attribute(i, kv) * height;
+        const F4 s0 = s, r0 = r;
+        s = least(most(s, low), high), r = least(most(r, low), high);
+        if (linear) s = s - half, r = r - half;
+        const I4 xi = floor_i(s), yi = floor_i(r);
+        store(&x.v[i], if_finite2(s0, r0, xi, splat(NOWHERE)));
+        store(&y.v[i], yi);
+        if (linear) {
+            store(&fx.v[i], truncate((s - to_float(xi)) * sixteen));
+            store(&fy.v[i], truncate((r - to_float(yi)) * sixteen));
         }
-
-        Rgba color;
-        switch (tev_fast) {
-        case TevFast::ModPrimTex0RgbConstA:
-            color = {uint8_t(div255(primary.r * t0.r)), uint8_t(div255(primary.g * t0.g)),
-                     uint8_t(div255(primary.b * t0.b)), tev_k.a};
-            break;
-        case TevFast::ModPrimTex0Rgba:
-            color = {uint8_t(div255(primary.r * t0.r)), uint8_t(div255(primary.g * t0.g)),
-                     uint8_t(div255(primary.b * t0.b)), uint8_t(div255(primary.a * t0.a))};
-            break;
-        case TevFast::ModTex0ConstRgba:
-            color = {uint8_t(div255(t0.r * tev_k.r)), uint8_t(div255(t0.g * tev_k.g)),
-                     uint8_t(div255(t0.b * tev_k.b)), uint8_t(div255(t0.a * tev_k.a))};
-            break;
-        case TevFast::Tex0: color = t0; break;
-        case TevFast::Primary: color = primary; break;
-        case TevFast::Constant:
-        default: color = tev_k; break;
+    }
+    if (!linear) {
+        for (int i = 0; i < px.n; i++) out[i] = x[i] == NOWHERE ? Rgba{} : texel(t, x[i], y[i]);
+        return;
+    }
+    const int w = int(t.width), h = int(t.height);
+    for (int i = 0; i < px.n; i++) {
+        if (x[i] == NOWHERE) {
+            out[i] = {};
+            continue;
         }
-
-        if (do_alpha_test && !test(alpha_func, color.a, alpha_ref)) continue;
-        if (do_depth_write) write_depth_val(st, dp, z);
-        if constexpr (FastOpaque) {
-            uint8_t *cp = color_base + index * color_bpp;
-            if (color_fmt == FB_RGBA8) {
-                cp[0] = color.a, cp[1] = color.b, cp[2] = color.g, cp[3] = color.r;
-            } else if (color_fmt == FB_RGB8) {
-                cp[0] = color.b, cp[1] = color.g, cp[2] = color.r;
-            } else {
-                fb_encode(color_fmt, color, cp);
-            }
+        Rgba c00, c10, c01, c11;
+        if (x[i] >= 0 && x[i] + 1 < w && y[i] >= 0 && y[i] + 1 < h) {
+            const Rgba *r0 = t.decoded + size_t(y[i]) * t.width + size_t(x[i]), *r1 = r0 + t.width;
+            c00 = r0[0], c10 = r0[1], c01 = r1[0], c11 = r1[1];
         } else {
-            write_color_pixel(st, index, color);
+            c00 = texel(t, x[i], y[i]), c10 = texel(t, x[i] + 1, y[i]);
+            c01 = texel(t, x[i], y[i] + 1), c11 = texel(t, x[i] + 1, y[i] + 1);
         }
+        const int wx = fx[i], wy = fy[i];
+        const int w00 = (16 - wx) * (16 - wy), w10 = wx * (16 - wy), w01 = (16 - wx) * wy, w11 = wx * wy;
+        out[i] = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
+                  uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
+                  uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
+                  uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
     }
 }
 
-void rasterize_fast_span(const State &st, const Triangle &t, int x0, int x1, uint32_t row_tile_base, int64_t w0,
-                         int64_t w1, int64_t w2) {
-    const bool linear = st.sample_tex[0] && st.tex[0].mag_linear && smooth_textures();
-    const bool fast_opaque = st.color && st.fast_opaque;
-    if (linear) {
-        if (fast_opaque) rasterize_fast_span_impl<true, true>(st, t, x0, x1, row_tile_base, w0, w1, w2);
-        else rasterize_fast_span_impl<true, false>(st, t, x0, x1, row_tile_base, w0, w1, w2);
-    } else {
-        if (fast_opaque) rasterize_fast_span_impl<false, true>(st, t, x0, x1, row_tile_base, w0, w1, w2);
-        else rasterize_fast_span_impl<false, false>(st, t, x0, x1, row_tile_base, w0, w1, w2);
+inline uint32_t word_of(Rgba c) { return c.r | (c.g << 8) | (c.b << 16) | (uint32_t(c.a) << 24); }
+constexpr uint32_t ALPHA_BYTES = 0xFF000000u;
+
+inline B16 color_operand(B16 v, uint32_t op) {
+    using namespace simd;
+    switch (op) {
+    case 1: return invert(v);
+    case 2: return spread<3>(v);
+    case 3: return invert(spread<3>(v));
+    case 4: return spread<0>(v);
+    case 5: return invert(spread<0>(v));
+    case 8: return spread<1>(v);
+    case 9: return invert(spread<1>(v));
+    case 12: return spread<2>(v);
+    case 13: return invert(spread<2>(v));
+    default: return v;
     }
+}
+
+inline B16 alpha_operand(B16 v, uint32_t op) { // in the alpha byte; the others mean nothing
+    using namespace simd;
+    switch (op & 7u) {
+    case 0: return v;
+    case 1: return invert(v);
+    case 2: return spread<0>(v);
+    case 3: return invert(spread<0>(v));
+    case 4: return spread<1>(v);
+    case 5: return invert(spread<1>(v));
+    case 6: return spread<2>(v);
+    default: return invert(spread<2>(v));
+    }
+}
+
+inline B16 combine(uint32_t op, uint32_t scale, const B16 v[3]) {
+    using namespace simd;
+    B16 r = v[0];
+    switch (op) {
+    case 1: r = mul255(v[0], v[1]); break;
+    case 2: r = add_sat(v[0], v[1]); break;
+    case 3: r = add_signed(v[0], v[1]); break;
+    case 4: r = mix255(v[0], v[1], v[2]); break;
+    case 5: r = sub_sat(v[0], v[1]); break;
+    case 8: r = add_sat(mul255(v[0], v[1]), v[2]); break;
+    case 9: r = mul255(add_sat(v[0], v[1]), v[2]); break;
+    default: break;
+    }
+    for (; scale; scale--) r = add_sat(r, r);
+    return r;
+}
+
+// run_tev at each pixel; `tex` and the lighting colors are only read when a stage uses them
+void tev_span(const State &st, int n, const Pixels &primary, const Pixels *light, const Pixels tex[3], Pixels &out) {
+    using namespace simd;
+    const B16 alpha = splat_word(ALPHA_BYTES);
+    if (st.tev_fast == TevFast::ModPrimTex0Rgba && st.sample_tex[0]) {
+        for (int i = 0; i < n; i += 4) store_bytes(&out[i], mul255(load_bytes(&primary[i]), load_bytes(&tex[0][i])));
+        return;
+    }
+    const Pixels *source[6] = {st.tev_reads[0] ? &primary : nullptr,
+                               light ? &light[0] : nullptr,
+                               light ? &light[1] : nullptr,
+                               st.sample_tex[0] ? &tex[0] : nullptr,
+                               st.sample_tex[1] ? &tex[1] : nullptr,
+                               st.sample_tex[2] ? &tex[2] : nullptr};
+    for (int i = 0; i < n; i += 4) {
+        B16 src[16];
+        for (auto &v : src) v = splat_word(0);
+        for (int k = 0; k < 6; k++)
+            if (source[k]) src[k] = load_bytes(&(*source[k])[i]);
+        B16 next_buffer = splat_word(word_of(st.tev_buffer_init));
+        src[0xD] = next_buffer;
+        for (int j = 0; j < st.tev_count; j++) {
+            const TevStage &s = st.tev[j];
+            src[0xE] = splat_word(word_of(s.constant));
+            B16 c[3], a[3], r;
+            for (int k = 0; k < s.c_ops; k++) c[k] = color_operand(src[s.csrc[k]], s.cop[k]);
+            for (int k = 0; k < s.a_ops; k++) a[k] = alpha_operand(src[s.asrc[k]], s.aop[k]);
+            if (s.ccomb == 6 || s.ccomb == 7) {
+                Rgba p[4], q[4], d[4];
+                store_bytes(p, c[0]), store_bytes(q, c[1]);
+                for (int k = 0; k < 4; k++) {
+                    const uint8_t v = uint8_t(std::min(
+                        dot3(Rgb{p[k].r, p[k].g, p[k].b}, Rgb{q[k].r, q[k].g, q[k].b}) << s.cscale, 255));
+                    d[k] = {v, v, v, v};
+                }
+                r = load_bytes(d);
+                if (s.ccomb == 6) r = choose(alpha, combine(s.acomb, s.ascale, a), r);
+            } else if (s.ccomb == s.acomb && s.cscale == s.ascale) { // the four bytes at once
+                for (int k = 0; k < s.c_ops; k++) c[k] = choose(alpha, a[k], c[k]);
+                r = combine(s.ccomb, s.cscale, c);
+            } else {
+                r = choose(alpha, combine(s.acomb, s.ascale, a), combine(s.ccomb, s.cscale, c));
+            }
+            src[0xF] = r;
+            src[0xD] = next_buffer;
+            if (s.update_color) next_buffer = choose(alpha, next_buffer, r);
+            if (s.update_alpha) next_buffer = choose(alpha, r, next_buffer);
+        }
+        store_bytes(&out[i], src[0xF]);
+    }
+}
+
+// what write_color_pixel puts in the target, from the colors (`c`, changed) and what is there (`dst`)
+void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
+    using namespace simd;
+    const B16 alpha = splat_word(ALPHA_BYTES);
+    if (st.blend && st.blend_fast == BlendFast::General) {
+        for (int i = 0; i < n; i++) c[i] = blend(st, c[i], dst[i]);
+    } else if (st.blend) {
+        for (int i = 0; i < n; i += 4) {
+            const B16 s = load_bytes(&c[i]), d = load_bytes(&dst[i]), sa = spread<3>(s);
+            B16 r;
+            if (st.blend_fast == BlendFast::AdditiveSrcAKeepDstA) r = add_sat(mul255(s, sa), d);
+            else r = mix255(s, d, sa);
+            switch (st.blend_fast) {
+            case BlendFast::AlphaOverSrcA: r = choose(alpha, s, r); break;
+            case BlendFast::AlphaOverKeepDstA:
+            case BlendFast::AdditiveSrcAKeepDstA: r = choose(alpha, d, r); break;
+            case BlendFast::AlphaOverOneMinusSrcA: r = choose(alpha, add_sat(s, mul255(d, invert(sa))), r); break;
+            default: break;
+            }
+            store_bytes(&c[i], r);
+        }
+    } else if (st.logic != 3) {
+        for (int i = 0; i < n; i++)
+            c[i] = {logic_op(st.logic, c[i].r, dst[i].r), logic_op(st.logic, c[i].g, dst[i].g),
+                    logic_op(st.logic, c[i].b, dst[i].b), logic_op(st.logic, c[i].a, dst[i].a)};
+    }
+    if (st.write_mask != 0xF) {
+        uint32_t written = 0;
+        for (int k = 0; k < 4; k++)
+            if (st.write_mask & (1u << k)) written |= 0xFFu << (8 * k);
+        for (int i = 0; i < n; i += 4)
+            store_bytes(&c[i], choose(splat_word(written), load_bytes(&c[i]), load_bytes(&dst[i])));
+    }
+}
+
+void fog_span(const State &st, int n, const Lane<float> &depth, Pixels &color) {
+    for (int k = 0; k < n; k++) {
+        const float at = (st.fog_flip ? 1.0f - depth[k] : depth[k]) * 128.0f;
+        const float i = std::isfinite(at) ? std::clamp(std::floor(at), 0.0f, 127.0f) : 0.0f;
+        const uint32_t e = (*st.fog_lut)[size_t(std::clamp(int(i), 0, 127))];
+        const float diff = float(int32_t(e << 19) >> 19) / 2047.0f;
+        const float raw = float((e >> 13) & 0x7FF) / 2047.0f + diff * (at - i);
+        const float f = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 0.0f;
+        Rgba &c = color[k];
+        c.r = uint8_t(f * c.r + (1.0f - f) * st.fog_color.r);
+        c.g = uint8_t(f * c.g + (1.0f - f) * st.fog_color.g);
+        c.b = uint8_t(f * c.b + (1.0f - f) * st.fog_color.b);
+    }
+}
+
+// `n` pixels (SPAN at most) from column `x`, whose edge values start at w0, w1, w2
+void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, int n, int64_t w0, int64_t w1, int64_t w2) {
+    using namespace simd;
+    Weights px{t, n, {}, {}};
+    const int64_t start[3] = {w0, w1, w2};
+    for (int k = 0; k < 3; k++) {
+        const int64_t step = t.e_a16[k];
+        if (t.small) {
+            int32_t first[4];
+            for (int i = 0; i < 4; i++) first[i] = int32_t(uint32_t(uint64_t(start[k] + i * step)));
+            I4 w = simd::load(first);
+            const I4 four = splat(int32_t(uint32_t(uint64_t(4 * step))));
+            for (int i = 0; i < n; i += 4, w = w + four) store(&px.b[k].v[i], to_float(w) * splat(t.inv_area));
+        } else {
+            for (int i = 0; i < n; i++) px.b[k][i] = float(start[k] + i * step) * t.inv_area;
+        }
+    }
+    Lane<uint32_t> index;
+    for (int i = 0; i < n; i++)
+        index[i] = row_base + ((uint32_t(x + i) & ~7u) << 3) + MORTON_X8[(x + i) & 7];
+
+    bool divided = false;
+    Lane<float> depth;
+    Lane<int32_t> z;
+    if (st.depth || st.fog) {
+        if (st.wbuffer) px.divide(), divided = true;
+        const F4 most_z = splat(float(st.depth_max));
+        for (int i = 0; i < n; i += 4) {
+            F4 d = px.plain(i, [](const ScreenVertex &v) { return v.z; });
+            if (st.wbuffer) d = d * simd::load(&px.w.v[i]);
+            d = if_finite(d, least(most(d, splat(0.0f)), splat(1.0f)));
+            store(&depth.v[i], d);
+            store(&z.v[i], truncate(d * most_z));
+        }
+    }
+    if (st.depth && st.depth_test && !st.stencil) {
+        // which of below, equal and above pass, by the test's function
+        static constexpr uint8_t PASSES[8] = {0, 7, 2, 5, 1, 3, 4, 6};
+        const uint32_t passes = PASSES[st.depth_func & 7];
+        Lane<uint8_t> which;
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const uint32_t stored = load_depth(st.depth_format, st.depth + index[i] * st.depth_bpp), mine = uint32_t(z[i]);
+            which[m] = uint8_t(i);
+            m += int((passes >> (int(mine >= stored) + int(mine > stored))) & 1u);
+        }
+        if (!m) return;
+        if (m != n) {
+            px.keep(which, m);
+            for (int i = 0; i < m; i++) index[i] = index[which[i]], z[i] = z[which[i]], depth[i] = depth[which[i]];
+            if (divided)
+                for (int i = 0; i < m; i++) px.w[i] = px.w[which[i]];
+            n = m;
+        }
+    }
+
+    Pixels primary, tex[3], light[2], color;
+    if (!divided && (st.use_primary || st.lighting || st.sample_tex[0] || st.sample_tex[1] || st.sample_tex[2])) px.divide();
+    if (st.use_primary)
+        for (int i = 0; i < n; i += 4)
+            store_bytes(&primary[i], pack_rgba(color_byte(px.attribute(i, 0)), color_byte(px.attribute(i, 1)),
+                                               color_byte(px.attribute(i, 2)), color_byte(px.attribute(i, 3))));
+    const bool smooth = smooth_textures();
+    if (st.sample_tex[0]) sample_span(st.tex[0], st.tex[0].mag_linear && smooth, px, 4, 5, st.tex0_projected ? 10 : -1, tex[0]);
+    if (st.sample_tex[1]) sample_span(st.tex[1], st.tex[1].mag_linear && smooth, px, 6, 7, -1, tex[1]);
+    if (st.sample_tex[2])
+        sample_span(st.tex[2], st.tex[2].mag_linear && smooth, px, st.tex2_uses_tex1 ? 6 : 8, st.tex2_uses_tex1 ? 7 : 9,
+                    -1, tex[2]);
+    if (st.lighting) {
+        Lane<float> q[7];
+        for (int k = 0; k < 7; k++) px.attribute(11 + k, q[k]);
+        for (int i = 0; i < n; i++) {
+            const float quat[4] = {q[0][i], q[1][i], q[2][i], q[3][i]}, view[3] = {q[4][i], q[5][i], q[6][i]};
+            const Rgba all[4] = {st.sample_tex[0] ? tex[0][i] : Rgba{}, st.sample_tex[1] ? tex[1][i] : Rgba{},
+                                 st.sample_tex[2] ? tex[2][i] : Rgba{}, {}};
+            fragment_lighting(*st.light, quat, view, all, light[0][i], light[1][i]);
+        }
+    }
+    const Pixels *result = &color;
+    if (st.tev_fast == TevFast::Tex0 && st.sample_tex[0]) result = &tex[0];
+    else tev_span(st, n, primary, st.lighting ? light : nullptr, tex, color);
+    if (result != &color) std::memcpy(color.v, result->v, size_t(n) * sizeof(Rgba));
+    if (st.fog && st.fog_lut) fog_span(st, n, depth, color);
+
+    if (st.alpha_test || st.stencil) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (st.alpha_test && !test(st.alpha_func, color[i].a, st.alpha_ref)) continue;
+            if (st.stencil && !stencil_pass(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]))) continue;
+            index[m] = index[i], z[m] = z[i], color[m] = color[i];
+            m++;
+        }
+        if (!m) return;
+        n = m;
+    }
+    if (st.depth && st.depth_write && !st.stencil)
+        for (int i = 0; i < n; i++) write_depth_val(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]));
+    if (!st.color) return;
+
+    const uint32_t bpp = st.color_bpp, format = st.color_format;
+    if (!st.fast_opaque) {
+        Pixels dst;
+        if (format == FB_RGBA8)
+            for (int i = 0; i < n; i++) dst[i] = from_abgr(load32(st.color + index[i] * 4));
+        else
+            for (int i = 0; i < n; i++) dst[i] = fb_decode(format, st.color + index[i] * bpp);
+        merge_span(st, n, color, dst);
+    }
+    if (format == FB_RGBA8)
+        for (int i = 0; i < n; i++) fb_encode(FB_RGBA8, color[i], st.color + index[i] * 4);
+    else
+        for (int i = 0; i < n; i++) fb_encode(format, color[i], st.color + index[i] * bpp);
 }
 
 // scan-converts rows [y0, y1] of a triangle
@@ -792,34 +1017,33 @@ void rasterize(const State &st, const Triangle &t, int y0, int y1) {
 
     const int64_t px0 = int64_t(t.minx) * 16 + 8;
     const int64_t py0 = int64_t(y0) * 16 + 8;
-    int64_t row_w0 = t.e_a[0] * px0 + t.e_b[0] * py0 + t.e_c[0];
-    int64_t row_w1 = t.e_a[1] * px0 + t.e_b[1] * py0 + t.e_c[1];
-    int64_t row_w2 = t.e_a[2] * px0 + t.e_b[2] * py0 + t.e_c[2];
-    const int64_t a0 = t.e_a16[0], a1 = t.e_a16[1], a2 = t.e_a16[2];
-    const float inv_area = t.inv_area;
-    const bool exclude_scissor = (st.scissor == 1);
-    const bool fast_span = st.fast_span && (!st.sample_tex[0] || st.tex[0].decoded != nullptr);
+    int64_t row[3];
+    for (int k = 0; k < 3; k++) row[k] = t.e_a[k] * px0 + t.e_b[k] * py0 + t.e_c[k];
+    const bool reference = reference_raster;
 
-    for (int y = y0; y <= y1; y++, row_w0 += t.e_b16[0], row_w1 += t.e_b16[1], row_w2 += t.e_b16[2]) {
+    for (int y = y0; y <= y1; y++, row[0] += t.e_b16[0], row[1] += t.e_b16[1], row[2] += t.e_b16[2]) {
         int64_t dx_lo = 0, dx_hi = 0;
-        if (!clip_scanline_span(row_w0, row_w1, row_w2, t, dx_lo, dx_hi)) continue;
+        if (!clip_scanline_span(row[0], row[1], row[2], t, dx_lo, dx_hi)) continue;
         const uint32_t ty = st.height - 1u - uint32_t(y);
-        const uint32_t row_tile_base = (ty & ~7u) * st.width + MORTON_Y8[ty & 7u];
-        const int x0 = t.minx + int(dx_lo);
-        const int x1 = t.minx + int(dx_hi);
-        int64_t w0 = row_w0 + dx_lo * a0;
-        int64_t w1 = row_w1 + dx_lo * a1;
-        int64_t w2 = row_w2 + dx_lo * a2;
-        if (fast_span) {
-            rasterize_fast_span(st, t, x0, x1, row_tile_base, w0, w1, w2);
-            continue;
-        }
-        const bool y_scissored = exclude_scissor && y >= st.sy0 && y <= st.sy1;
-        for (int x = x0; x <= x1; x++, w0 += a0, w1 += a1, w2 += a2) {
-            if (y_scissored && x >= st.sx0 && x <= st.sx1) continue;
-            const uint32_t index = row_tile_base + ((uint32_t(x) & ~7u) << 3) + MORTON_X8[x & 7];
-            shade_pixel(st, index, t.v[0], t.v[1], t.v[2], float(w0) * inv_area, float(w1) * inv_area,
-                        float(w2) * inv_area);
+        const uint32_t row_base = (ty & ~7u) * st.width + MORTON_Y8[ty & 7u];
+        const auto draw = [&](int from, int to) { // columns from..to
+            for (int n; from <= to; from += n) {
+                n = reference ? 1 : std::min(SPAN, to - from + 1);
+                const int64_t dx = from - t.minx;
+                const int64_t w[3] = {row[0] + dx * t.e_a16[0], row[1] + dx * t.e_a16[1], row[2] + dx * t.e_a16[2]};
+                if (reference)
+                    shade_pixel(st, row_base + ((uint32_t(from) & ~7u) << 3) + MORTON_X8[from & 7], t.v[0], t.v[1], t.v[2],
+                                float(w[0]) * t.inv_area, float(w[1]) * t.inv_area, float(w[2]) * t.inv_area);
+                else
+                    shade_span(st, t, row_base, from, n, w[0], w[1], w[2]);
+            }
+        };
+        const int from = t.minx + int(dx_lo), to = t.minx + int(dx_hi);
+        if (st.scissor == 1 && y >= st.sy0 && y <= st.sy1) { // everything but the box
+            draw(from, std::min(to, st.sx0 - 1));
+            draw(std::max(from, st.sx1 + 1), to);
+        } else {
+            draw(from, to);
         }
     }
 }
@@ -896,6 +1120,8 @@ void latch_output_merger() {
     uint32_t b = regs[BLEND_COLOR];
     cur.blend_const = {uint8_t(b), uint8_t(b >> 8), uint8_t(b >> 16), uint8_t(b >> 24)};
     cur.logic = regs[LOGIC_OP] & 0xF;
+    // a blend that only replaces (source x 1 + target x 0): what the game's 3D models are drawn with
+    if (cur.blend && (cur.blend_cfg & 0xFFFF0707u) == 0x01010000u) cur.blend = false, cur.logic = 3;
     cur.fast_opaque = !cur.blend && cur.logic == 3 && cur.write_mask == 0xF;
 
     cur.blend_fast = BlendFast::General;
@@ -1019,7 +1245,8 @@ void latch_tev() {
     }
 
     // only sample the textures and primary color some active stage operand reads (or lighting uses)
-    bool used[16] = {};
+    bool (&used)[16] = cur.tev_reads;
+    std::fill(std::begin(used), std::end(used), false);
     for (int i = 0; i < cur.tev_count; i++) {
         for (int k = 0; k < cur.tev[i].c_ops; k++) used[cur.tev[i].csrc[k]] = true;
         for (int k = 0; k < cur.tev[i].a_ops; k++) used[cur.tev[i].asrc[k]] = true;
@@ -1042,6 +1269,11 @@ std::shared_ptr<const std::array<uint32_t, 128>> latch_fog_lut() {
 }
 
 } // namespace
+
+void set_reference_raster(bool on) {
+    flush_draws();
+    reference_raster = on;
+}
 
 void set_raster_threads(int threads) {
     flush_draws();
@@ -1127,8 +1359,6 @@ void begin_draw() {
     if (cur.depth && cur.depth_test && !cur.stencil && cur.depth_func == 0) return;
     latch_tev();
     latch_rasterizer();
-    cur.fast_span = !cur.lighting && !cur.fog && !cur.stencil && !cur.sample_tex[1] && !cur.sample_tex[2] &&
-                    !cur.tex0_projected && cur.tev_fast != TevFast::General && cur.scissor != 1 && !cur.wbuffer;
     triangles.clear();
     cur.skip = false;
 }

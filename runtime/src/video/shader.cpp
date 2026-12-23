@@ -6,6 +6,7 @@
 #include "internal.h"
 
 #include "log.h"
+#include "simd4.h"
 
 #include <algorithm>
 #include <cmath>
@@ -448,6 +449,251 @@ void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 ou
     static bool warned;
     if (!warned) LOG("pica: vertex shader at %#x did not reach END", entry);
     warned = true;
+}
+
+// The same program on four vertices: each register component is four floats, one a vertex, so a swizzle costs
+// nothing. The four must go the same way through the program; where a test of the vertices' own values sends them apart
+// (rare: the games' programs branch on uniforms), it gives up and run_shader does them one by one.
+bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4], simd::F4 out[16][4]) {
+    using namespace simd;
+    if (&s != &vs || g_decoded_version != s.code_version) return false;
+    F4 tmp[16][4];
+    for (auto &t : tmp) t[0] = t[1] = t[2] = splat(0.0f), t[3] = splat(1.0f);
+    int32_t addr[2][4] = {}; // a0.x and a0.y of each vertex
+    int32_t loop = 0;        // aL
+    bool cond[2][4] = {};
+    Frame stack[16];
+    int sp = 0;
+    uint32_t pc = entry;
+
+    const auto uniform = [&](int32_t index) -> const float * {
+        static const float ones[4] = {1, 1, 1, 1};
+        return uint32_t(index) < 96u ? s.f[index].v : ones;
+    };
+    // component sw[c] of a source, for the components asked for
+    const auto read = [&](uint32_t reg, uint32_t idx, const uint8_t sw[4], bool negative, uint32_t need, F4 r[4]) {
+        if (reg < 0x20) {
+            const F4 *v = reg < 0x10 ? in[reg] : tmp[reg - 0x10];
+            for (int c = 0; c < 4; c++)
+                if (need & (8u >> c)) r[c] = v[sw[c]];
+        } else {
+            const int32_t base = int32_t(reg) - 0x20;
+            const int32_t *a = idx == 1 || idx == 2 ? addr[idx - 1] : nullptr;
+            if (!a || (a[0] == a[1] && a[0] == a[2] && a[0] == a[3])) {
+                const float *u = uniform(base + (a ? a[0] : idx == 3 ? loop : 0));
+                for (int c = 0; c < 4; c++)
+                    if (need & (8u >> c)) r[c] = splat(u[sw[c]]);
+            } else {
+                F4 v[4];
+                for (int k = 0; k < 4; k++) v[k] = load(uniform(base + a[k]));
+                transpose(v[0], v[1], v[2], v[3]);
+                for (int c = 0; c < 4; c++)
+                    if (need & (8u >> c)) r[c] = v[sw[c]];
+            }
+        }
+        if (negative)
+            for (int c = 0; c < 4; c++)
+                if (need & (8u >> c)) r[c] = negate(r[c]);
+    };
+    // 1 or 0 when the four agree, -1 when they do not
+    const auto eval_cond = [&](uint8_t aux) {
+        int yes = 0;
+        for (int k = 0; k < 4; k++) {
+            const bool x = bool((aux >> 3) & 1) == cond[0][k], y = bool((aux >> 2) & 1) == cond[1][k];
+            yes += (aux & 3) == 0 ? x || y : (aux & 3) == 1 ? x && y : (aux & 3) == 2 ? x : y;
+        }
+        return yes == 4 ? 1 : yes == 0 ? 0 : -1;
+    };
+    const auto each = [](F4 a, auto &&f) {
+        float v[4];
+        store(v, a);
+        for (float &x : v) x = f(x);
+        return load(v);
+    };
+    const auto push = [&](Frame f) {
+        if (sp < 16) stack[sp++] = f;
+    };
+
+    for (int steps = 0; steps < 0x40000; steps++) {
+        while (sp > 0 && pc == stack[sp - 1].final_pc) {
+            Frame &f = stack[sp - 1];
+            if (f.loop) {
+                loop += f.increment;
+                if (f.repeat-- == 0) pc = f.return_pc, sp--;
+                else pc = f.loop_pc;
+            } else {
+                pc = f.return_pc;
+                sp--;
+            }
+        }
+        const DecodedInsn &di = g_decoded[pc & 4095];
+        if (di.flags & F_ARITH) {
+            const uint32_t mask = di.mask;
+            // which components of the operands the operation reads
+            uint32_t need = mask, need_b = mask;
+            bool one = false; // one value, written to every component asked for
+            switch (di.op) {
+            case 0x01: need = need_b = 0xE, one = true; break;
+            case 0x02: need = need_b = 0xF, one = true; break;
+            case 0x03:
+            case 0x18: need = 0xE, need_b = 0xF, one = true; break;
+            case 0x04:
+            case 0x19: need = 0x6, need_b = 0x5; break;
+            case 0x05:
+            case 0x06:
+            case 0x0E:
+            case 0x0F: need = 0x8, one = true; break;
+            case 0x07: need = 0xD; break;
+            case 0x12: need = mask & 0xC; break;
+            case 0x2E:
+            case 0x2F: need = need_b = 0xC; break;
+            default: break;
+            }
+            F4 a[4] = {}, b[4] = {}, r[4];
+            read(di.s1, di.idx1, di.sw1, di.flags & F_NEG1, need, a);
+            if (di.flags & F_HAS_S2) read(di.s2, di.idx2, di.sw2, di.flags & F_NEG2, need_b, b);
+            const auto all = [&](auto &&f) {
+                for (int c = 0; c < 4; c++)
+                    if (mask & (8u >> c)) r[c] = f(a[c], b[c]);
+            };
+            bool write = true;
+            switch (di.op) {
+            case 0x00: all([](F4 x, F4 y) { return x + y; }); break;
+            case 0x01: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]); break;
+            case 0x02: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]) + times(a[3], b[3]); break;
+            case 0x03:
+            case 0x18: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]) + b[3]; break;
+            case 0x04:
+            case 0x19: r[0] = splat(1.0f), r[1] = times(a[1], b[1]), r[2] = a[2], r[3] = b[3]; break;
+            case 0x05: r[0] = each(a[0], [](float x) { return std::exp2(x); }); break;
+            case 0x06: r[0] = each(a[0], [](float x) { return std::log2(x); }); break;
+            case 0x07: {
+                float x[4], w[4];
+                store(x, a[0]), store(w, a[3]);
+                for (int k = 0; k < 4; k++) cond[0][k] = x[k] >= 0.0f, cond[1][k] = w[k] >= 0.0f;
+                const auto positive = [](float v) { return std::fmax(v, 0.0f); };
+                r[0] = each(a[0], positive);
+                r[1] = each(a[1], [](float v) { return std::fmin(std::fmax(v, -127.9961f), 127.9961f); });
+                r[2] = splat(0.0f), r[3] = each(a[3], positive);
+                break;
+            }
+            case 0x08: all([](F4 x, F4 y) { return times(x, y); }); break;
+            case 0x09:
+            case 0x1A: all([](F4 x, F4 y) { return one_if_ge(x, y); }); break;
+            case 0x0A:
+            case 0x1B: all([](F4 x, F4 y) { return one_if_lt(x, y); }); break;
+            case 0x0B: all([&](F4 x, F4) { return each(x, [](float v) { return std::floor(v); }); }); break;
+            case 0x0C: all([](F4 x, F4 y) { return most(x, y); }); break;
+            case 0x0D: all([](F4 x, F4 y) { return least(x, y); }); break;
+            case 0x0E: r[0] = splat(1.0f) / a[0]; break;
+            case 0x0F: r[0] = splat(1.0f) / root(a[0]); break;
+            case 0x12:
+                for (int c = 0; c < 2; c++) {
+                    if (!(mask & (8u >> c))) continue;
+                    float v[4];
+                    store(v, a[c]);
+                    for (int k = 0; k < 4; k++)
+                        addr[c][k] = std::isfinite(v[k]) ? int32_t(std::clamp(v[k], -128.0f, 127.0f)) : 0;
+                }
+                write = false;
+                break;
+            case 0x13: all([](F4 x, F4) { return x; }); break;
+            case 0x2E:
+            case 0x2F: {
+                float x[2][4], y[2][4];
+                for (int c = 0; c < 2; c++) store(x[c], a[c]), store(y[c], b[c]);
+                for (int k = 0; k < 4; k++)
+                    cond[0][k] = compare(x[0][k], y[0][k], di.num), cond[1][k] = compare(x[1][k], y[1][k], di.aux);
+                write = false;
+                break;
+            }
+            default:
+                if (di.op < 0x30) return false; // unknown: run_shader says so
+                F4 c3[4] = {};
+                read(di.s3, di.idx3, di.sw3, false, mask, c3);
+                for (int c = 0; c < 4; c++)
+                    if (mask & (8u >> c))
+                        r[c] = di.flags & F_NEG3 ? times(a[c], b[c]) - c3[c] : times(a[c], b[c]) + c3[c];
+            }
+            if (write) {
+                F4 *dst = di.dest < 0x10 ? out[di.dest] : tmp[di.dest - 0x10];
+                for (int c = 0; c < 4; c++)
+                    if (mask & (8u >> c)) dst[c] = one ? r[0] : r[c];
+            }
+            pc++;
+            continue;
+        }
+
+        const uint32_t num = di.num, dst = di.dst;
+        switch (di.op) {
+        case 0x22: return true;
+        case 0x20:
+        case 0x23: {
+            const int yes = di.op == 0x20 ? 1 : eval_cond(di.aux);
+            if (yes < 0) return false;
+            if (yes) {
+                int k = sp - 1;
+                while (k >= 0 && !stack[k].loop) k--;
+                if (k >= 0) {
+                    pc = stack[k].return_pc;
+                    sp = k;
+                    continue;
+                }
+            }
+            break;
+        }
+        case 0x24:
+        case 0x25:
+        case 0x26: {
+            const int yes = di.op == 0x24 ? 1 : di.op == 0x25 ? eval_cond(di.aux) : (s.b >> di.aux) & 1;
+            if (yes < 0) return false;
+            if (yes) {
+                push({dst + num, pc + 1, 0, 0, 0, false});
+                pc = dst;
+                continue;
+            }
+            break;
+        }
+        case 0x27:
+        case 0x28: {
+            const int yes = di.op == 0x27 ? (s.b >> di.aux) & 1 : eval_cond(di.aux);
+            if (yes < 0) return false;
+            if (yes) {
+                push({dst, dst + num, 0, 0, 0, false});
+                pc++;
+            } else {
+                push({dst + num, dst + num, 0, 0, 0, false});
+                pc = dst;
+            }
+            continue;
+        }
+        case 0x29: {
+            const uint8_t *iu = s.i[di.aux & 3];
+            loop = iu[1];
+            push({dst + 1, dst + 1, pc + 1, iu[0], iu[2], true});
+            pc++;
+            continue;
+        }
+        case 0x2C: {
+            const int yes = eval_cond(di.aux);
+            if (yes < 0) return false;
+            if (yes) {
+                pc = dst;
+                continue;
+            }
+            break;
+        }
+        case 0x2D:
+            if (((s.b >> di.aux) & 1) == !(num & 1)) {
+                pc = dst;
+                continue;
+            }
+            break;
+        default: break;
+        }
+        pc++;
+    }
+    return false;
 }
 
 } // namespace pica

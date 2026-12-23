@@ -4,6 +4,8 @@
 //   3. Texture cache invalidation via explicit invalidate, MemoryFill, TextureCopy, DisplayTransfer,
 //      render-to-texture, and cross-list VRAM mutation.
 //   4. Pre-decoded vertex shader cache equivalence and reload invalidation.
+//   5. Spans vs the plain pixel-by-pixel rasterizer, on random draws.
+//   6. The vertex program on four vertices at once vs one by one, on random programs.
 #include "memory.h"
 #include "video/gpu/gpu.h"
 #include "video/internal.h"
@@ -537,7 +539,202 @@ void test_vertex_shader_cache_equiv() {
     CHECK(std::memcmp(out_ref3, out_cached4, sizeof out_ref3) == 0);
 }
 
-// 5. Independent pixel-by-pixel reference ETC1/ETC1A4 decoder vs fast 4x4 block decoder
+// A draw whose every setting is random, drawn on random color and depth buffers.
+void render_random_draw(uint32_t seed, uint32_t color_paddr, uint32_t depth_paddr, const uint32_t tex_paddr[3], bool reference) {
+    using namespace pica;
+    constexpr uint32_t kW = 96, kH = 64;
+    uint32_t s = seed * 2654435761u + 1u;
+    for (int i = 0; i < 8; i++) next_rng(s);
+    const auto pick = [&](uint32_t n) { return (next_rng(s) >> 7) % n; };
+    const auto real = [&](float lo, float hi) { return lo + (hi - lo) * float(next_rng(s) & 0xFFFF) / 65535.0f; };
+
+    set_reference_raster(reference);
+    set_raster_threads(1);
+    clear_texture_cache();
+    fill_random_bytes(phys(color_paddr, kW * kH * 4u), kW * kH * 4u, seed + 1);
+    fill_random_bytes(phys(depth_paddr, kW * kH * 4u), kW * kH * 4u, seed + 2);
+
+    std::memset(regs, 0, sizeof regs);
+    regs[COLOR_ADDR] = color_paddr >> 3;
+    regs[DEPTH_ADDR] = depth_paddr >> 3;
+    regs[COLOR_FORMAT] = (pick(2) ? 0u : pick(5)) << 16;
+    regs[DEPTH_FORMAT] = pick(3) ? 3u : pick(2) * 2u;
+    regs[COLOR_WRITE_ALLOW] = regs[DEPTH_STENCIL_READ_ALLOW] = regs[DEPTH_STENCIL_WRITE_ALLOW] = 0xFu;
+    regs[FB_DIM] = kW | ((kH - 1u) << 12);
+    regs[DEPTHMAP_ENABLE] = pick(2);
+    regs[DEPTH_SCALE] = pack_f24(-1.0f);
+    regs[VIEWPORT_WIDTH] = pack_f24(float(kW) * 0.5f);
+    regs[VIEWPORT_HEIGHT] = pack_f24(float(kH) * 0.5f);
+    regs[LIGHTING_OFF] = 1u;
+    regs[LOGIC_OP] = pick(2) ? 3u : pick(16);
+    regs[COLOR_OP] = pick(3) ? 1u << 8 : 0u;
+    static const uint32_t blends[7] = {0x01010000u, 0x01760000u, 0x76760000u, 0x10760000u, 0x71760000u, 0x10160000u, 0u};
+    regs[BLEND_FUNC] = blends[pick(7)];
+    if (!regs[BLEND_FUNC]) regs[BLEND_FUNC] = (next_rng(s) & 0xFFFF0000u) | pick(5) | pick(5) << 8;
+    regs[BLEND_COLOR] = next_rng(s);
+    if (!pick(3)) regs[ALPHA_TEST] = 1u | pick(8) << 4 | pick(256) << 8;
+    regs[DEPTH_COLOR_MASK] = pick(2) | pick(8) << 4 | (pick(4) ? 0xFu : pick(16)) << 8 | pick(2) << 12;
+    if (!pick(4)) {
+        regs[STENCIL_TEST] = 1u | pick(8) << 4 | pick(256) << 8 | pick(256) << 16 | pick(256) << 24;
+        regs[STENCIL_OP] = pick(8) | pick(8) << 4 | pick(8) << 8;
+    }
+    if (!pick(4)) {
+        regs[SCISSOR_MODE] = pick(2) ? 3u : 1u;
+        regs[SCISSOR_MIN] = pick(50) | pick(30) << 16;
+        regs[SCISSOR_MAX] = (40 + pick(60)) | (30 + pick(40)) << 16;
+    }
+    if (!pick(4)) {
+        for (uint32_t &v : fog_lut) v = next_rng(s) & 0xFFFFFFu;
+        regs[TEV_BUFFER_CONFIG] = 5u | pick(2) << 16;
+        regs[FOG_COLOR] = next_rng(s);
+    }
+    regs[TEV_BUFFER_CONFIG] |= pick(256) << 8;
+    regs[TEV_BUFFER_COLOR] = next_rng(s);
+
+    configure_tex0(tex_paddr[0], 32, 32, 0u, pick(2), pick(4), pick(4));
+    const uint32_t units = pick(8) | 1u;
+    regs[TEX_CONFIG] = units | pick(2) << 13;
+    if (!pick(6)) regs[TEX0_PARAM] |= 3u << 28; // projected
+    static const uint32_t unit_regs[2] = {0x091u, 0x099u};
+    for (uint32_t u = 0; u < 2; u++) {
+        const uint32_t b = unit_regs[u];
+        regs[b] = next_rng(s);
+        regs[b + 1] = 32u << 16 | 32u;
+        regs[b + 2] = pick(4) << 8 | pick(4) << 12 | pick(4) << 1;
+        regs[b + 4] = tex_paddr[u + 1] >> 3;
+        regs[b + 5] = 0u;
+    }
+
+    const bool lit = !pick(5);
+    if (lit) {
+        for (uint32_t r = 0x140u; r < 0x1C5u; r++) regs[r] = next_rng(s);
+        for (uint32_t r = 0x1D0u; r < 0x1DAu; r++) regs[r] = next_rng(s);
+        for (auto &table : lighting_lut)
+            for (uint32_t &v : table) v = next_rng(s) & 0xFFFFFFu;
+        lighting_lut_version++;
+        regs[LIGHTING_OFF] = 0u;
+    }
+
+    reset_tev_passthrough_from(0);
+    const uint32_t stages = 1 + pick(4);
+    static const uint32_t sources[9] = {0u, 3u, 4u, 5u, 0xDu, 0xEu, 0xFu, 1u, 2u}, combiners[8] = {0u, 1u, 2u, 3u, 4u, 5u, 8u, 9u};
+    static const uint32_t color_ops[10] = {0u, 1u, 2u, 3u, 4u, 5u, 8u, 9u, 12u, 13u};
+    for (uint32_t i = 0; i < stages; i++) {
+        uint32_t src = 0, op = 0;
+        for (uint32_t k = 0; k < 3; k++) {
+            src |= sources[pick(lit ? 9 : 7)] << (4 * k) | sources[pick(lit ? 9 : 7)] << (16 + 4 * k);
+            op |= color_ops[pick(10)] << (4 * k) | pick(8) << (12 + 4 * k);
+        }
+        const uint32_t color = pick(6) ? combiners[pick(8)] : 6u + pick(2), alpha = pick(2) && color < 6 ? color : combiners[pick(8)];
+        const uint32_t scale = pick(3), scale_a = pick(2) ? scale : pick(3);
+        set_tev_stage(int(i), src, op, color | alpha << 16, next_rng(s));
+        regs[(i < 4 ? 0x0C0u + 8u * i : 0x0F0u) + 4u] = scale | scale_a << 16;
+    }
+
+    tex_cache_begin_list();
+    begin_draw();
+    for (uint32_t k = 1 + pick(3); k; k--) {
+        Vertex v[3];
+        for (Vertex &p : v) {
+            const float w = pick(2) ? 1.0f : real(0.3f, 4.0f);
+            p = make_vtx(real(-1.3f, 1.3f) * w, real(-1.3f, 1.3f) * w, real(-1.0f, 0.0f) * w, w, real(0, 1), real(0, 1),
+                         real(0, 1), real(0, 1), real(-2, 3), real(-2, 3));
+            for (int c = 0; c < 2; c++) p.a[TEX1 + c] = real(-2, 3), p.a[TEX2 + c] = real(-2, 3);
+            p.a[TEX0_W] = real(0.5f, 2.0f);
+            for (int c = 0; c < 4; c++) p.a[QUAT + c] = real(-1, 1);
+            for (int c = 0; c < 3; c++) p.a[VIEW + c] = real(-1, 1);
+        }
+        for (uint32_t twice = 1 + pick(2); twice; twice--) draw_triangle(v[0], v[1], v[2]); // again: equal depths
+    }
+    end_draw();
+    flush_draws();
+    tex_cache_end_list();
+    set_reference_raster(false);
+}
+
+void test_spans_equal_reference() {
+    using namespace pica;
+    constexpr uint32_t kBytes = 96 * 64 * 4u, kTexBytes = 32 * 32 * 4u;
+    constexpr uint32_t kColor[2] = {0x18200000u, 0x18210000u}, kDepth[2] = {0x18220000u, 0x18230000u};
+    constexpr uint32_t kTex[3] = {0x18280000u, 0x18290000u, 0x182A0000u};
+    for (uint32_t i = 0; i < 3; i++) fill_random_bytes(phys(kTex[i], kTexBytes), kTexBytes, 77u + i);
+    std::vector<uint8_t> before(kBytes);
+    int drawn = 0;
+    for (uint32_t seed = 1; seed <= 3000; seed++) {
+        set_smooth_textures(seed % 3 != 0);
+        render_random_draw(seed, kColor[0], kDepth[0], kTex, true);
+        render_random_draw(seed, kColor[1], kDepth[1], kTex, false);
+        const bool same = std::memcmp(phys(kColor[0], kBytes), phys(kColor[1], kBytes), kBytes) == 0 &&
+                          std::memcmp(phys(kDepth[0], kBytes), phys(kDepth[1], kBytes), kBytes) == 0;
+        if (!same) std::fprintf(stderr, "random draw %u: the spans differ from the reference\n", seed);
+        CHECK(same);
+        fill_random_bytes(before.data(), kBytes, seed + 1);
+        drawn += std::memcmp(before.data(), phys(kColor[1], kBytes), kBytes) != 0;
+    }
+    CHECK(drawn > 1000); // the draws do draw
+    set_smooth_textures(true);
+    set_raster_threads(0);
+}
+
+void test_four_vertices_equal_one() {
+    using namespace pica;
+    uint32_t s = 0x1357924u;
+    const auto pick = [&](uint32_t n) { return (next_rng(s) >> 7) % n; };
+    static const float odd[6] = {0.0f, -0.0f, 1.0f, -1.0f, std::numeric_limits<float>::infinity(), 1e-30f};
+    const auto value = [&] { return pick(5) ? float(int32_t(next_rng(s))) / 1e8f : odd[pick(6)]; };
+    static const uint32_t ops[20] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+                                     0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x1A, 0x2E};
+    int together = 0;
+    for (int program = 0; program < 2000; program++) {
+        vs = ShaderSetup{};
+        vs.code_version = 1000u + uint32_t(program);
+        for (uint32_t &d : vs.swizzle) d = next_rng(s);
+        for (Vec4 &f : vs.f) f = {{value(), value(), value(), value()}};
+        vs.b = uint16_t(next_rng(s));
+        for (auto &loop : vs.i) loop[0] = uint8_t(pick(4)), loop[1] = uint8_t(pick(20)), loop[2] = uint8_t(pick(4));
+        const uint32_t length = 24;
+        for (uint32_t pc = 0; pc < length; pc++) {
+            const uint32_t r = next_rng(s);
+            if (pick(8) == 0 && pc + 4 < length) { // IFU, IFC, LOOP or JMPU, forward
+                static const uint32_t flow[4] = {0x27, 0x28, 0x29, 0x2D};
+                const uint32_t op = flow[pick(4)];
+                vs.code[pc] = op << 26 | (r & 0x03C00000u) | (pc + 2 + pick(2)) << 10 | pick(2);
+            } else if (pick(4) == 0) {
+                vs.code[pc] = (0x30u + pick(16)) << 26 | (r & 0x03FFFFFFu); // MAD, MADI
+            } else {
+                vs.code[pc] = ops[pick(20)] << 26 | (r & 0x03FFFFFFu);
+            }
+        }
+        vs.code[length] = 0x22u << 26;
+        prepare_shader(vs);
+
+        Vec4 in[4][16], one[4][16] = {};
+        simd::F4 in4[16][4], out4[16][4] = {};
+        const bool alike = pick(2); // the same values: no reason to part ways
+        for (int i = 0; i < 16; i++) {
+            for (int v = 0; v < 4; v++) in[v][i] = v && alike ? in[0][i] : Vec4{{value(), value(), value(), value()}};
+            for (int v = 0; v < 4; v++) in4[i][v] = simd::load(in[v][i].v);
+            simd::transpose(in4[i][0], in4[i][1], in4[i][2], in4[i][3]);
+        }
+        const bool done = run_shader4(vs, 0, in4, out4);
+        CHECK(done || !alike);
+        if (!done) continue;
+        together++;
+        for (int v = 0; v < 4; v++) {
+            run_shader(vs, 0, in[v], one[v]);
+            for (int i = 0; i < 16; i++)
+                for (int c = 0; c < 4; c++) {
+                    float f[4];
+                    simd::store(f, out4[i][c]);
+                    // the bits, but for which NaN it is
+                    CHECK(std::memcmp(&f[v], &one[v][i].v[c], 4) == 0 || (f[v] != f[v] && one[v][i].v[c] != one[v][i].v[c]));
+                }
+        }
+    }
+    CHECK(together > 1000);
+}
+
+// 7. Independent pixel-by-pixel reference ETC1/ETC1A4 decoder vs fast 4x4 block decoder
 // (both non-flipped GPU decode_texture and Y-flipped software ensure_decoded_texture).
 void test_etc1_block_decoder_bit_exact() {
     using namespace pica;
@@ -671,7 +868,9 @@ int main() {
     test_all_texture_formats_bit_exact();
     test_texture_cache_invalidation();
     test_1t_equals_4t_bit_exact();
+    test_spans_equal_reference();
     test_vertex_shader_cache_equiv();
+    test_four_vertices_equal_one();
     test_etc1_block_decoder_bit_exact();
     test_draw_log_and_smart_layout_guards();
     std::printf("test_pica_perf_equiv: all checks passed\n");

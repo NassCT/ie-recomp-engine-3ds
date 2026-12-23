@@ -1,5 +1,6 @@
 #pragma once
 // Shared state of the PICA200 implementation (command processor, shaders, rasterizer).
+#include "simd4.h"
 #include "color.h"
 #include "target_classify.h"
 
@@ -162,6 +163,9 @@ extern ShaderSetup vs;
 void prepare_shader(const ShaderSetup &s);
 // runs the vertex shader from `entry` on input registers v0-v15, writing o0-o15
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]);
+// The same for four vertices at once: a register is four components of four floats, one a vertex. `s` must be `vs`,
+// prepared. False (and `out` means nothing) when the four do not go the same way: run_shader does them.
+bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4], simd::F4 out[16][4]);
 
 // A texture unit's configuration, latched at draw time
 struct Texture {
@@ -362,6 +366,8 @@ extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setu
 
 // queues the triangles collected since begin_draw
 void end_draw();
+// Draws pixel by pixel, the plain way the spans are compared with (tests only).
+void set_reference_raster(bool on);
 // rasterizes all queued draws (in parallel); called when a command list ends
 void flush_draws();
 

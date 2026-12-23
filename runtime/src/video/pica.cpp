@@ -208,6 +208,11 @@ struct OutputMap {
     }
 };
 
+// colors are clamped to [0, 1] by magnitude
+void clamp_color(Vertex &v) {
+    for (int c = 0; c < 4; c++) v.a[COLOR + c] = std::fmin(std::fabs(v.a[COLOR + c]), 1.0f);
+}
+
 Vertex shade(const Vec4 attrs[16], const OutputMap &map) {
     Vec4 out[16] = {};
     if (map.identity_inputs) {
@@ -223,9 +228,44 @@ Vertex shade(const Vec4 attrs[16], const OutputMap &map) {
         const auto &e = map.entries[i];
         v.a[e.sem] = out[e.reg][e.comp];
     }
-    // colors are clamped to [0, 1] by magnitude
-    for (int c = 0; c < 4; c++) v.a[COLOR + c] = std::fmin(std::fabs(v.a[COLOR + c]), 1.0f);
+    clamp_color(v);
     return v;
+}
+
+// `n` vertices, four at a time where their program allows it; index_of(k): the k-th one's index
+template <class IndexOf>
+void shade_all(const VertexLoader &loader, const OutputMap &map, size_t n, IndexOf &&index_of, Vertex *to) {
+    Vec4 attrs[4][16] = {};
+    size_t k = 0;
+    for (bool together = true; k + 4 <= n; k += 4) {
+        for (size_t i = 0; i < 4; i++) loader.read(index_of(k + i), attrs[i]);
+        if (together) {
+            simd::F4 in[16][4] = {}, out[16][4] = {};
+            const uint32_t read = std::min(loader.attr_count, 12u);
+            for (uint32_t i = 0; i < (map.identity_inputs ? read : map.inputs); i++) {
+                simd::F4 *r = in[map.identity_inputs ? i : map.input_dst[i]];
+                for (int v = 0; v < 4; v++) r[v] = simd::load(attrs[v][i].v);
+                simd::transpose(r[0], r[1], r[2], r[3]);
+            }
+            if (run_shader4(vs, map.entry, in, out)) {
+                for (int v = 0; v < 4; v++) to[k + size_t(v)] = Vertex{};
+                for (int i = 0; i < map.count; i++) {
+                    const auto &e = map.entries[i];
+                    float value[4];
+                    simd::store(value, out[e.reg][e.comp]);
+                    for (int v = 0; v < 4; v++) to[k + size_t(v)].a[e.sem] = value[v];
+                }
+                for (int v = 0; v < 4; v++) clamp_color(to[k + size_t(v)]);
+                continue;
+            }
+            together = false; // this program sends its vertices different ways: one by one
+        }
+        for (size_t i = 0; i < 4; i++) to[k + i] = shade(attrs[i], map);
+    }
+    for (; k < n; k++) {
+        loader.read(index_of(k), attrs[0]);
+        to[k] = shade(attrs[0], map);
+    }
 }
 
 // Widescreen: whether a draw fills the screen can only be told from all of its triangles (a
@@ -482,71 +522,38 @@ void draw(bool indexed) {
     }
 
     float w = 1.0f; // of the last vertex: perspective (3D) draws have w != 1
-    auto index_at = [&](uint32_t i) {
-        return indexed ? (wide ? load16(indices + 2 * i) : indices[i]) : regs[VERTEX_OFFSET] + i;
+    // each distinct vertex is shaded once (big draws across the CPU's cores), then the triangles are put together in order
+    static std::vector<Vertex> shaded;
+    const auto shade_range = [&](size_t count, auto &&index_of) {
+        shaded.resize(count);
+        const auto slice = [&](size_t begin, size_t end) {
+            shade_all(loader, map, end - begin, [&](size_t k) { return index_of(begin + k); }, shaded.data() + begin);
+        };
+        if (n >= 128) worker_pool().run_slices(count, 64, slice);
+        else slice(0, count);
     };
-    if (n >= 128) {
-        // big draws: shade each distinct vertex once, spread across the CPU's cores, then
-        // assemble in order
-        static std::vector<int32_t> slot;   // vertex index -> position in `unique`, or -1
+    if (indexed) {
+        static std::vector<int32_t> slot; // vertex index -> position in `unique`, or -1
         static std::vector<uint32_t> unique;
-        static std::vector<Vertex> shaded;
         unique.clear();
         for (uint32_t i = 0; i < n; i++) {
-            uint32_t index = index_at(i);
+            const uint32_t index = wide ? load16(indices + 2 * i) : indices[i];
             if (index >= slot.size()) slot.resize(index + 1, -1);
             if (slot[index] < 0) {
                 slot[index] = int32_t(unique.size());
                 unique.push_back(index);
             }
         }
-        shaded.resize(unique.size());
-        worker_pool().run_slices(unique.size(), 64, [&](size_t begin, size_t end) {
-            Vec4 attrs[16] = {};
-            for (size_t k = begin; k < end; k++) {
-                loader.read(unique[k], attrs);
-                shaded[k] = shade(attrs, map);
-            }
-        });
-        for (uint32_t i = 0; i < n; i++) assembler.push(shaded[size_t(slot[index_at(i)])]);
-        if (!shaded.empty()) w = shaded.back().a[POS + 3];
+        shade_range(unique.size(), [&](size_t k) { return unique[k]; });
+        for (uint32_t i = 0; i < n; i++)
+            assembler.push(shaded[size_t(slot[wide ? load16(indices + 2 * i) : indices[i]])]);
+        if (n) w = shaded[size_t(slot[wide ? load16(indices + 2 * (n - 1)) : indices[n - 1]])].a[POS + 3];
         for (uint32_t index : unique) slot[index] = -1;
     } else {
-        Vec4 attrs[16] = {};
-        if (indexed) {
-            // indexed draws reuse shaded vertices; generation tag avoids clearing 256 entries per draw
-            struct CacheEntry {
-                uint32_t gen = 0;
-                uint32_t index = 0;
-                Vertex v;
-            };
-            static CacheEntry cache[256];
-            static uint32_t cache_gen = 0;
-            if (++cache_gen == 0) {
-                for (auto &e : cache) e.gen = 0;
-                cache_gen = 1;
-            }
-            for (uint32_t i = 0; i < n; i++) {
-                const uint32_t index = wide ? load16(indices + 2 * i) : indices[i];
-                CacheEntry &e = cache[index & 255];
-                if (e.gen != cache_gen || e.index != index) {
-                    loader.read(index, attrs);
-                    e.v = shade(attrs, map);
-                    e.index = index;
-                    e.gen = cache_gen;
-                }
-                assembler.push(e.v);
-                w = e.v.a[POS + 3];
-            }
-        } else {
-            const uint32_t base_v = regs[VERTEX_OFFSET];
-            for (uint32_t i = 0; i < n; i++) {
-                loader.read(base_v + i, attrs);
-                Vertex v = shade(attrs, map);
-                assembler.push(v);
-                w = v.a[POS + 3];
-            }
-        }
+        const uint32_t first = regs[VERTEX_OFFSET];
+        shade_range(n, [&](size_t k) { return first + uint32_t(k); });
+        for (const Vertex &v : shaded) assembler.push(v);
+        if (n) w = shaded.back().a[POS + 3];
     }
     time_vertices += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_shade).count();
     vertex_count += n;

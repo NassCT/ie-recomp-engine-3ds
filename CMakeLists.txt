@@ -617,8 +617,39 @@ else()
 endif()
 add_test(NAME test_photo_look COMMAND test_photo_look)
 
-add_executable(test_pica_perf_equiv
-    runtime/tests/test_pica_perf_equiv.cpp
+# the software renderer against its plain references; the second time with simd4.h's loops, as on a processor without SSE2
+foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
+    add_executable(${equiv}
+        runtime/tests/test_pica_perf_equiv.cpp
+        runtime/src/log.cpp
+        runtime/src/memory.cpp
+        runtime/src/video/lighting.cpp
+        runtime/src/video/pica.cpp
+        runtime/src/video/transfer.cpp
+        runtime/src/video/shader.cpp
+        runtime/src/video/texture.cpp
+        runtime/src/video/raster.cpp
+        runtime/src/video/widescreen.cpp
+    )
+    target_include_directories(${equiv} PRIVATE runtime/src runtime/include)
+    target_link_libraries(${equiv} PRIVATE Threads::Threads)
+    if(WIN32)
+        target_compile_definitions(${equiv} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(MSVC)
+        target_compile_options(${equiv} PRIVATE /W4)
+    else()
+        target_compile_options(${equiv} PRIVATE -Wall -Wextra)
+        target_link_libraries(${equiv} PRIVATE m)
+    endif()
+    add_test(NAME ${equiv} COMMAND ${equiv})
+endforeach()
+target_compile_definitions(test_pica_perf_equiv_plain PRIVATE PICA_PLAIN_SIMD)
+
+# Draws a recording of the game's GPU work (docs/development/RENDERER-BENCH.md); built on request:
+# cmake --build build --target bench_gx
+add_executable(bench_gx EXCLUDE_FROM_ALL
+    runtime/tests/bench_gx.cpp
     runtime/src/log.cpp
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
@@ -629,18 +660,11 @@ add_executable(test_pica_perf_equiv
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
-target_include_directories(test_pica_perf_equiv PRIVATE runtime/src runtime/include)
-target_link_libraries(test_pica_perf_equiv PRIVATE Threads::Threads)
+target_include_directories(bench_gx PRIVATE runtime/src runtime/include)
+target_link_libraries(bench_gx PRIVATE Threads::Threads)
 if(WIN32)
-    target_compile_definitions(test_pica_perf_equiv PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(bench_gx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
-if(MSVC)
-    target_compile_options(test_pica_perf_equiv PRIVATE /W4)
-else()
-    target_compile_options(test_pica_perf_equiv PRIVATE -Wall -Wextra)
-    target_link_libraries(test_pica_perf_equiv PRIVATE m)
-endif()
-add_test(NAME test_pica_perf_equiv COMMAND test_pica_perf_equiv)
 
 add_executable(test_achievements
     runtime/tests/test_achievements.cpp

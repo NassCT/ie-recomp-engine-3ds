@@ -99,6 +99,7 @@ bool rewind_frame(bool) { return true; }
 } // namespace savestate
 
 namespace pica {
+void state(state::Io &) {}
 std::atomic<int64_t> time_commands{0}, time_raster{0}, time_transfer{0}, time_setup{0}, time_vertices{0},
     vertex_count{0};
 int resolution_scale() { return 1; }
