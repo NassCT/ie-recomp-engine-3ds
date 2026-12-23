@@ -571,7 +571,7 @@ bool compose(const words::Request &r, words::Image &im) {
     const auto spots = words::spots(r.hash);
     for (const words::Spot &s : spots)
         if (s.what >= What::Kick && !words::is_card(s.what)) erase(im, s);
-    ImDrawList dl(ImGui::GetDrawListSharedData());
+    ImDrawList dl(control_raster::draw_list_data());
     // A letter drawn for the first time may give the fonts a larger texture: drawn again, on that one.
     for (int turn = 0; turn < 3; turn++) {
         const int before = ImGui::GetIO().Fonts->TexData ? ImGui::GetIO().Fonts->TexData->UniqueID : -1;

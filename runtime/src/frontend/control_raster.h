@@ -6,12 +6,22 @@
 #pragma once
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace frontend::control_raster {
+
+// What a draw list of our own needs from ImGui. NewFrame fills it, and none has run while the game had
+// nothing of ours to show (no message, no menu): a rounded corner then divided by zero.
+inline ImDrawListSharedData *draw_list_data() {
+    ImDrawListSharedData *data = ImGui::GetDrawListSharedData();
+    data->CurveTessellationTol = ImGui::GetStyle().CurveTessellationTol;
+    data->SetCircleTessellationMaxError(ImGui::GetStyle().CircleTessellationMaxError);
+    return data;
+}
 
 struct Target {
     uint8_t *rgba;

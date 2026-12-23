@@ -113,6 +113,23 @@ void raster() {
     CHECK(at(6, 6)[3] == 255 && at(7, 6)[3] == 0 && at(6, 7)[3] == 0);
 }
 
+// A picture drawn before ImGui's first frame, as when a game loads a savestate at once.
+void before_first_frame() {
+    ImGui::CreateContext();
+    CHECK(ImGui::GetFrameCount() == 0);
+    {
+        ImDrawList dl(frontend::control_raster::draw_list_data());
+        dl._ResetForNewFrame();
+        dl.PushClipRect({0, 0}, {64, 64});
+        dl.AddRectFilled({2, 2}, {40, 30}, IM_COL32_WHITE, 6);
+        dl.AddRect({2, 2}, {40, 30}, IM_COL32_WHITE, 6);
+        dl.AddCircleFilled({20, 20}, 9, IM_COL32_WHITE);
+        CHECK(dl.VtxBuffer.Size > 24);
+        dl.PopClipRect();
+    }
+    ImGui::DestroyContext();
+}
+
 } // namespace
 
 int main() {
@@ -120,6 +137,7 @@ int main() {
     sentences();
     exchange();
     raster();
+    before_first_frame();
     std::printf("%s\n", failures ? "test_control_words: some checks do not hold" : "test_control_words: ok");
     return failures != 0;
 }

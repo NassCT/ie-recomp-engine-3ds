@@ -771,6 +771,10 @@ add_test(NAME test_save_file COMMAND test_save_file ${CMAKE_BINARY_DIR}/test-sav
 add_executable(test_control_words
     runtime/tests/test_control_words.cpp
     runtime/src/game/control_words.cpp
+    runtime/third_party/imgui/imgui.cpp
+    runtime/third_party/imgui/imgui_draw.cpp
+    runtime/third_party/imgui/imgui_tables.cpp
+    runtime/third_party/imgui/imgui_widgets.cpp
 )
 target_include_directories(test_control_words PRIVATE runtime/src runtime/third_party/imgui)
 if(WIN32)
