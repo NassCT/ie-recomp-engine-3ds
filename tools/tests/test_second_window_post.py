@@ -1,6 +1,6 @@
 # Copyright (c) 2026 NassCT
 # SPDX-License-Identifier: MIT
-"""The second window draws its screen through the same anti-aliasing and FSR 1 passes as the main window."""
+"""The second window draws its screen through the same passes as the main window."""
 import unittest
 from pathlib import Path
 
@@ -9,7 +9,7 @@ SDL = (Path(__file__).resolve().parents[2] / "runtime/src/frontend/sdl.cpp").rea
 
 class SecondWindowPost(unittest.TestCase):
     def test_passes_follow_the_settings(self):
-        self.assertEqual(SDL.count("sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));"), 2)
+        self.assertEqual(SDL.count("sub_post.configure(post::aa_from_name(s.post_aa), false);"), 2)
 
     def test_drawn_through_the_passes(self):
         self.assertIn("if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {", SDL)

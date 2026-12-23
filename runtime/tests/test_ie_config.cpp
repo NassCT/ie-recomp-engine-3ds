@@ -617,14 +617,14 @@ static void test_discord_payload_hygiene() {
     CHECK(hs == std::string("{\"v\":1,\"client_id\":\"") + discord::kDefaultAppId + "\"}");
 }
 
-// DS parity (roadmap 7.6): anti-aliasing, FSR 1, window size, pixel-perfect scaling and the
+// DS parity (roadmap 7.6): smoothed edges, window size, pixel-perfect scaling and the
 // controller's stylus cursor, with the DS games' defaults and the right stick's old default moved.
 static void test_display_extras_and_stylus() {
     IniFile ini;
     ini.parse(default_ie3_ini("Inazuma Eleven 3"));
     IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
     CHECK(v.post_aa == "off");
-    CHECK(v.upscaler == "off");
+    CHECK(!ini.has("video", "upscaler") && !ini.has("video", "hud_size"));
     CHECK(v.integer_scale == false);
     CHECK(v.window_scale == 2);
     CHECK(v.cursor_stick == "right");
@@ -640,7 +640,6 @@ static void test_display_extras_and_stylus() {
               "[gamepad]\ncursor_stick = left\ncursor_speed = 0\ncursor_acceleration = false\n");
     v = load_ie_values(odd, 16.0f / 9.0f, 60.0f);
     CHECK(v.post_aa == "smaa");
-    CHECK(v.upscaler == "fsr1");
     CHECK(v.integer_scale == true);
     CHECK(v.window_scale == 4); // out of range: clamped
     CHECK(v.cursor_stick == "left");
@@ -649,7 +648,6 @@ static void test_display_extras_and_stylus() {
     odd.parse("[video]\npost_aa = msaa\nupscaler = dlss\n[gamepad]\ncursor_stick = middle\n");
     v = load_ie_values(odd, 16.0f / 9.0f, 60.0f);
     CHECK(v.post_aa == "off");
-    CHECK(v.upscaler == "off");
     CHECK(v.cursor_stick == "right");
 
     // a file from before the stylus: the right stick's click leaves swap_screens for touch_tap
@@ -666,23 +664,52 @@ static void test_display_extras_and_stylus() {
 
     IniFile out;
     v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
-    v.post_aa = "fxaa";
-    v.upscaler = "fsr1";
+    v.post_aa = "smaa";
     v.integer_scale = true;
     v.window_scale = 3;
     v.cursor_stick = "off";
     v.cursor_speed = 7;
     store_ie_values(out, v);
     IeConfigValues back = load_ie_values(out, 16.0f / 9.0f, 60.0f);
-    CHECK(back.post_aa == "fxaa");
-    CHECK(back.upscaler == "fsr1");
+    CHECK(back.post_aa == "smaa");
     CHECK(back.integer_scale == true);
     CHECK(back.window_scale == 3);
     CHECK(back.cursor_stick == "off");
     CHECK(back.cursor_speed == 7);
 }
 
+// A file written before the Display page lost choices nobody could tell apart: it loads without a word, each
+// choice gets the nearest one left, what the player set by hand stays, and the dead keys go at the first save.
+static void test_older_display_choices() {
+    IniFile old_file;
+    old_file.parse("[video]\nhud_size = 60\ncamera_zoom = 75\nupscaler = fsr1\npost_aa = fxaa\nfilter = sharp\n"
+                   "pip_spot = custom\npip_x = 12.5\npip_y = 40\npip_size = 44\nwide_side = right\nvolume_note = kept\n"
+                   "[audio]\nvolume = 20\n");
+    IeConfigValues v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
+    CHECK(v.filter == "nearest");
+    CHECK(v.post_aa == "smaa");
+    CHECK(v.camera_zoom == 75);
+    CHECK(v.pip_spot == "custom" && v.pip_x == 12.5f && v.pip_y == 40.0f && v.pip_size == 44);
+    CHECK(v.volume == 20);
+    store_ie_values(old_file, v);
+    CHECK(!old_file.has("video", "hud_size") && !old_file.has("video", "upscaler"));
+    CHECK(old_file.get("video", "volume_note") == "kept"); // an unknown key is not ours to remove
+    // the index still finds every line after the two removals
+    IniFile again;
+    again.parse(old_file.serialize());
+    CHECK(again.get("video", "camera_zoom") == "75" && old_file.get("video", "camera_zoom") == "75");
+    CHECK(again.get("video", "pip_size") == "44" && old_file.get("video", "pip_size") == "44");
+    CHECK(again.get("audio", "volume") == "20" && old_file.get("audio", "volume") == "20");
+    old_file.erase("video", "never_there");
+    CHECK(old_file.get("video", "filter") == "nearest");
+    old_file.parse("[video]\nfilter = linear\n");
+    CHECK(load_ie_values(old_file, 16.0f / 9.0f, 60.0f).filter == "nearest");
+    old_file.parse("[video]\nfilter = LCD\n");
+    CHECK(load_ie_values(old_file, 16.0f / 9.0f, 60.0f).filter == "lcd");
+}
+
 int main() {
+    test_older_display_choices();
     test_defaults_and_mapping();
     test_display_extras_and_stylus();
     test_auto_rules_and_widescreen_16_10();

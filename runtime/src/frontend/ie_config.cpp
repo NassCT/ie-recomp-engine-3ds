@@ -242,6 +242,16 @@ int IniFile::get_int(const std::string &section, const std::string &key, int min
     return int(v);
 }
 
+void IniFile::erase(const std::string &section, const std::string &key) {
+    const auto it = index.find(to_lower_ascii(section) + "." + to_lower_ascii(key));
+    if (it == index.end()) return;
+    const size_t at = it->second;
+    lines.erase(lines.begin() + std::ptrdiff_t(at));
+    index.erase(it);
+    for (auto &entry : index)
+        if (entry.second > at) --entry.second;
+}
+
 void IniFile::set(const std::string &section, const std::string &key, const std::string &value) {
     std::string sec_lc = to_lower_ascii(section);
     std::string key_lc = to_lower_ascii(key);
@@ -400,13 +410,10 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "vsync = auto\n"
       << "; Presentation frame rate cap: 60 (default) or 30 (for external frame generation tools).\n"
       << "fps_cap = 60\n"
-      << "; 2D HUD size and widescreen camera zoom (percent).\n"
-      << "hud_size = 80\n"
+      << "; How much of the 3D scene widescreen shows (percent; less shows more of it).\n"
       << "camera_zoom = 90\n"
-      << "; Anti-aliasing of the finished picture: off, fxaa or smaa (GPU renderer only).\n"
+      << "; Anti-aliasing of the finished picture: off or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
-      << "; Upscaling by the graphics card up to the window size: off or fsr1 (AMD FSR 1, GPU renderer only).\n"
-      << "upscaler = off\n"
       << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
       << "integer_scale = false\n"
       << "; Window size in multiples of the 3DS screens (1..4), with layout = stacked or side-by-side.\n"
@@ -574,11 +581,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
 
     std::string flt = to_lower_ascii(ini.get("video", "filter", "nearest"));
-    if (flt == "nearest" || flt == "linear" || flt == "sharp" || flt == "lcd") {
-        v.filter = flt;
-    } else {
-        v.filter = "nearest";
-    }
+    // linear and sharp, of older files and launchers: the choice left that is closest
+    v.filter = flt == "lcd" ? "lcd" : "nearest";
 
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
@@ -591,12 +595,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     v.gpu_renderer = (v.api != "opengl" && v.api != "d3d11");
 
-    v.hud_size = ini.get_int("video", "hud_size", 50, 120, 80);
     v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 90);
     const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
-    v.post_aa = (aa == "fxaa" || aa == "smaa") ? aa : "off";
-    const std::string up = to_lower_ascii(trim_ascii(ini.get("video", "upscaler", "off")));
-    v.upscaler = up == "fsr1" ? up : "off";
+    v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
     v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
@@ -721,10 +722,11 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
-    ini.set("video", "hud_size", std::to_string(std::clamp(v.hud_size, 50, 120)));
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "post_aa", v.post_aa);
-    ini.set("video", "upscaler", v.upscaler);
+    // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save
+    ini.erase("video", "hud_size");
+    ini.erase("video", "upscaler");
     ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
 

@@ -3,7 +3,9 @@
 
 #include "achievements.h"
 #include "controls_diagram.h"
+#include "display_preview.h"
 #include "mods.h"
+#include "nav_ring.h"
 #include "savestate.h"
 #include "settings.h"
 #include "speedrun_game.h"
@@ -355,7 +357,9 @@ void outline_slanted(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float t, ImU32 col, f
 
 constexpr ImGuiButtonFlags kNavButton = ImGuiButtonFlags_EnableNav;
 
-bool nav_focused() { return ImGui::IsItemFocused() && GImGui->NavCursorVisible; }
+// see nav_ring.h; a menu opened with Esc has no frame, one opened with a gamepad has it
+bool g_nav_ring = false;
+bool nav_focused() { return ImGui::IsItemFocused() && GImGui->NavCursorVisible && g_nav_ring; }
 
 void focus_ring(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float t) {
     if (!nav_focused()) return;
@@ -1090,11 +1094,61 @@ std::vector<std::string> resolution_names(int auto_scale) {
     return out;
 }
 
-void draw_display_page() {
+// The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
+// and with their words.
+
+// What changes the picture itself.
+bool picture_rows() {
     Settings &s = settings();
     bool changed = false;
+    section_header(ui::L("PICTURE"), true);
 
-    section_header(ui::L("SCREENS"), true);
+    int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
+    const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
+    if (choice_row("disp_res", ui::L("3D resolution"), res_idx, resolution_names(auto_scale),
+                   ui::L("How sharp the 3D is. A larger size asks more of your PC; Auto takes the largest one it keeps at full speed."))) {
+        s.resolution_auto = res_idx == 0;
+        if (res_idx > 0) s.resolution = res_idx;
+        changed = true;
+    }
+
+    // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
+    const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
+    int edges = s.post_aa == "smaa" ? 1 : 0;
+    if (choice_row("disp_aa", ui::L("Edge smoothing"), edges, {ui::L("Off"), ui::L("On")},
+                   on_gpu ? ui::L("Softens the jagged edges of the 3D.")
+                          : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
+        s.post_aa = edges == 1 ? "smaa" : "off";
+        changed = true;
+    }
+
+    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
+                          ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."));
+
+    int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
+    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
+                   ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
+        s.filter_mode = flt_idx == 1 ? "lcd" : "nearest";
+        changed = true;
+    }
+
+    // The DS games' sentence, true to IE3: its in-between frames are made by the graphics card renderer, at any
+    // 3D resolution.
+    const bool cap_30 = (s.fps_cap == 30);
+    changed |= toggle_row("disp_interp", ui::L("3D at 60 fps"), s.frame_interpolation,
+                          cap_30 ? ui::L("Not used while Frame rate is set to 30 fps.")
+                                 : ui::L("Adds in-between frames so the 3D moves at 60 frames per second instead of 30, one frame later. Needs the graphics card renderer (Vulkan or Metal)."),
+                          cap_30 || !s.gpu_renderer);
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
+                          ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
+    return changed;
+}
+
+// Which screens, where and how large.
+bool screens_rows() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("SCREENS"));
 
     int fs_idx = s.fullscreen ? 1 : 0;
     if (choice_row("disp_fs", ui::L("Display mode"), fs_idx, {ui::L("Window"), ui::L("Fullscreen")},
@@ -1103,66 +1157,48 @@ void draw_display_page() {
         changed = true;
     }
 
-    int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
-    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
-                   ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
-        s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
-        changed = true;
-    }
-
     int ws_idx = (s.widescreen_mode == "16:10") ? 1
                  : (s.widescreen_mode == "16:9") ? 2
                  : (s.widescreen_mode == "21:9") ? 3
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
+    const bool wide = s.widescreen_shape != "off";
     std::string ws_hint = ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
-    if (s.widescreen_mode == "auto") {
-        const std::string active_shape = (s.widescreen_shape == "off") ? std::string(ui::L("Off")) : s.widescreen_shape;
-        ws_hint += std::string(" ") + ui::L("In use: ") + active_shape;
-    }
+    if (s.widescreen_mode == "auto") ws_hint += std::string(" ") + ui::L("In use: ") + (wide ? s.widescreen_shape : std::string(ui::L("Off")));
     if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
                    ws_hint.c_str())) {
         static const char *const kWs[] = {"auto", "16:10", "16:9", "21:9", "off"};
         s.widescreen_mode = kWs[ws_idx];
         changed = true;
     }
+    // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
+    // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
+    if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
 
     changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
                           ui::L("Opens the secondary screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
-    // as on the DS games: with Widescreen on, one screen large with the other small over it, so the
-    // layout choice only appears with Widescreen off (Settings::layout_in_use)
-    const std::string layout_in_use = s.layout_in_use();
-    const bool wide_pip = !s.second_window && s.widescreen_shape != "off";
-    if (!s.second_window && !wide_pip) {
-        // in the DS games' order: Stacked (as on the console), Side by side, Single screen, Hybrid
+    // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
+    if (!s.second_window && !wide) {
         int lay_idx = (s.screen_layout == "side-by-side") ? 1
                       : (s.screen_layout == "single") ? 2
                       : (s.screen_layout == "hybrid") ? 3
                                                       : 0;
         if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
                        {ui::L("Stacked (3DS)"), ui::L("Side by side"), ui::L("Single screen"), ui::L("Hybrid")},
-                       ui::L("How the two 3DS screens share the window: Stacked as on the 3DS, Hybrid with one screen large beside the other small one."))) {
+                       ui::L("How the two 3DS screens share the window when Widescreen is off: Stacked as on the 3DS, Hybrid with one screen large beside the other small one."))) {
             static const char *const kLayouts[] = {"stacked", "side-by-side", "single", "hybrid"};
             s.screen_layout = kLayouts[lay_idx];
             changed = true;
         }
-        if (layout_in_use == "hybrid") {
-            int side_idx = s.wide_side == "right" ? 1 : 0;
-            if (choice_row("disp_wide_side", ui::L("Side of the small screen"), side_idx, {ui::L("Left"), ui::L("Right")},
-                           ui::L("In Hybrid, the side of the window where the small screen goes."))) {
-                s.wide_side = side_idx == 1 ? "right" : "left";
-                changed = true;
-            }
-        }
     }
-
     changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
     // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
-    // multiples of them, and the picture enlarged by whole multiples only (as on the DS games).
-    const bool scaled_layout = !s.second_window && (layout_in_use == "stacked" || layout_in_use == "side-by-side");
-    if (scaled_layout) {
+    // multiples of them, and the picture enlarged by whole multiples only.
+    const std::string layout = s.layout_in_use();
+    const bool scaled = !s.second_window && (layout == "stacked" || layout == "side-by-side");
+    if (scaled) {
         int win_idx = std::clamp(s.window_scale, 1, 4) - 1;
         if (choice_row("disp_winsize", ui::L("Window size"), win_idx, {times(1), times(2), times(3), times(4)},
                        ui::L("The window's size in multiples of the 3DS screens: ×2 is twice their size."))) {
@@ -1170,49 +1206,18 @@ void draw_display_page() {
             changed = true;
         }
     }
-    if (scaled_layout || s.second_window) {
+    if (scaled || s.second_window) {
         changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
                               ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
     }
-    if (!s.second_window && layout_in_use == "single") {
-        changed |= toggle_row("disp_pip", ui::L("Small screen"), s.picture_in_picture,
-                              ui::L("Shows the second screen as a movable inset over the large one (Widescreen, or Single screen layout)."));
-        if (s.picture_in_picture) {
-            // the eight snap spots, as arrows (as on DS); a spot dragged with the mouse selects none
-            static const char *const kSpots[] = {"top-left",    "top-center",    "top-right",
-                                                 "middle-left", "middle-right",  "bottom-left",
-                                                 "bottom-center", "bottom-right"};
-            int spot_idx = -1;
-            for (int i = 0; i < 8; i++)
-                if (s.pip_spot == kSpots[i]) spot_idx = i;
-            if (choice_row("disp_pip_spot", ui::L("Small screen position"), spot_idx,
-                           {"↖", "↑", "↗", "←", "→", "↙", "↓", "↘"},
-                           ui::L("Where the small screen sits over the large one."))) {
-                s.pip_spot = kSpots[spot_idx];
-                changed = true;
-            }
-            changed |= slider_row("disp_pip_size", ui::L("Small screen size"), s.pip_size, 10, 60, 2, "%",
-                                  ui::L("Its height, as a share of the window's height."));
-            // the owner's reference text, the same in every game, the launcher and the guides
-            tip_box(ui::L(kSmallScreenHint));
-        }
-    }
+    return changed;
+}
 
-    section_header(ui::L("PICTURE"));
-
-    int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
-    const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
-    if (choice_row("disp_res", ui::L("3D resolution"), res_idx, resolution_names(auto_scale),
-                   ui::L("How detailed the 3D is. Original 3DS draws it at the 3DS's own size, 400 × 240 on the top screen; every other choice is that size times the small number. Auto picks, while you play, the highest one your processor keeps at full speed (up to ×4)."))) {
-        if (res_idx == 0) {
-            s.resolution_auto = true;
-        } else {
-            s.resolution_auto = false;
-            s.resolution = res_idx;
-        }
-        changed = true;
-    }
-
+// The benchmark of the 3D resolutions: the DS games' menu no longer has it (Auto does it while playing); here an
+// achievement asks for it.
+bool benchmark_row() {
+    Settings &s = settings();
+    bool changed = false;
     if (g_st.cb.benchmark_status) {
         const BenchmarkUi bench = g_st.cb.benchmark_status();
         if (bench.available) {
@@ -1280,46 +1285,27 @@ void draw_display_page() {
             }
         }
     }
+    return changed;
+}
 
-    int flt_idx = (s.filter_mode == "linear") ? 1
-                  : (s.filter_mode == "sharp") ? 2
-                  : (s.filter_mode == "lcd") ? 3
-                                             : 0;
-    // FSR 1 enlarges the screens itself: the filter is not used while it is on.
-    const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
-    const bool fsr = on_gpu && s.upscaler == "fsr1";
-    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixel"), ui::L("Soft"), ui::L("Sharp"), "LCD"},
-                   fsr ? ui::L("Not used while Upscaling (FSR 1) is on.")
-                       : ui::L("How the picture is enlarged: Pixel keeps hard square pixels, Soft blurs them slightly, Sharp keeps them crisp and even at any size, LCD adds the 3DS screen's grid."),
-                   fsr)) {
-        static const char *const kFilters[] = {"nearest", "linear", "sharp", "lcd"};
-        s.filter_mode = kFilters[flt_idx];
+// What most players never need.
+bool advanced_rows() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("ADVANCED"));
+
+    int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
+    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+                   ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
+        s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
-
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
                    ui::L("How many pictures per second the window shows. 30 fps shows every second frame while the game, its sound and its controls keep running at full speed: useful with frame generation tools (such as Lossless Scaling) to double 30 to 60 fps."))) {
         s.fps_cap = (cap_idx == 1) ? 30 : 60;
         changed = true;
     }
-
-    // The DS games' sentences, true to IE3: its in-between frames are made by the graphics card
-    // renderer (at any 3D resolution, where the DS needs one above ×1), and the 3DS itself filters
-    // the pictures the game asks it to (the DS never does).
-    const bool cap_30 = (s.fps_cap == 30);
-    changed |= toggle_row("disp_interp", ui::L("3D at 60 fps"), s.frame_interpolation,
-                          cap_30 ? ui::L("Not used while Frame rate is set to 30 fps.")
-                                 : ui::L("Adds in-between frames so the 3D moves at 60 frames per second instead of 30, one frame later. Needs the graphics card renderer (Vulkan or Metal)."),
-                          cap_30 || !s.gpu_renderer);
-    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
-                          ui::L("Blends the pixels of the pictures on the 3D, as the 3DS does. Menus, the HUD and 2D sprites always stay crisp."));
-    changed |= slider_row("disp_hud", ui::L("HUD size"), s.hud_size, 50, 120, 5, "%",
-                          ui::L("Size of 2D dialogue boxes and overlays in widescreen, with the graphics card renderer."));
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
-                          ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
-
-    section_header(ui::L("GRAPHICS CARD"));
     struct ApiOption {
         const char *value;
         std::string label;
@@ -1346,27 +1332,17 @@ void draw_display_page() {
         s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
         changed = true;
     }
-    // Shader passes on the finished picture, as on the DS games: they run on the GPU renderer.
-    const char *needs = ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.");
-    int aa_idx = s.post_aa == "fxaa" ? 1 : s.post_aa == "smaa" ? 2 : 0;
-    if (choice_row("disp_aa", ui::L("Edge smoothing (anti-aliasing)"), aa_idx, {ui::L("Off"), "FXAA", "SMAA"},
-                   on_gpu ? ui::L("Removes jagged edges. SMAA is sharper, FXAA is lighter on the GPU.") : needs, !on_gpu)) {
-        static const char *const kAa[] = {"off", "fxaa", "smaa"};
-        s.post_aa = kAa[aa_idx];
-        changed = true;
-    }
-    int up_idx = s.upscaler == "fsr1" ? 1 : 0;
-    if (choice_row("disp_fsr", ui::L("Upscaling (FSR 1)"), up_idx, {ui::L("Off"), "FSR 1"},
-                   on_gpu ? ui::L("AMD FSR 1: upscales a lower resolution to your window; faster, slightly softer.") : needs,
-                   !on_gpu)) {
-        s.upscaler = up_idx == 1 ? "fsr1" : "off";
-        changed = true;
-    }
+    changed |= benchmark_row();
+    return changed;
+}
 
-    if (changed) {
-        if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
-        else s.save();
-    }
+void draw_display_page() {
+    bool changed = picture_rows();
+    changed |= screens_rows();
+    changed |= advanced_rows();
+    if (!changed) return;
+    if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
+    else settings().save();
 }
 
 void draw_sound_page() {
@@ -2619,7 +2595,7 @@ void draw_controls_page() {
         "Switches Auto-A on or off.",
         "Freezes the game without opening the menu.",
         "Writes a report of the game's state, to join to a bug report.",
-        "Stops the game on the picture on screen: change its look and save it.",
+        "Stops the game: move the camera around the 3D scene and save the picture.",
         "In a match, plays the last goal again in slow motion, then goes back to the match.",
     };
     // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
@@ -3214,6 +3190,81 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
 
 ImTextureRef as_texture_ref(SDL_Texture *texture) { return ImTextureRef(ImTextureID(intptr_t(texture))); }
 
+// The Display page's preview (as on the DS games): a part of the game's main screen as the window shows it, pixel for
+// pixel, with the settings of the moment; those of when the page was opened while C, Y / Triangle or the button is held.
+// Drag it, push the right stick or use I J K L to look elsewhere. It takes no part in the menu's navigation.
+preview::Point g_preview_at;
+
+void preview_panel(ImDrawList *dl, ImVec2 lo, ImVec2 hi, const Preview &p, bool keys) {
+    panel_back(dl, lo, hi);
+    const float pad = U(16), inner = hi.x - lo.x - 2 * pad;
+    const char *title = ui::L("PREVIEW");
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 12.5f, title);
+    text_at(dl, g_st.fonts.heavy, 12.5f, ImVec2(lo.x + pad, lo.y + U(12)), kYellow, title);
+
+    // Under the picture: what to know about it, then how to compare.
+    const bool pad_used = active_ui_family() != UiFamily::Keyboard;
+    const char *remark = p.now && !p.has_3d ? ui::L("No 3D in this scene: open this page in a town to judge the 3D.")
+                         : pad_used ? ui::L("Your game, at its real size. The right stick shows another part.")
+                                    : ui::L("Your game, at its real size. Drag the picture to see another part.");
+    const ImVec2 rs = text_size(g_st.fonts.text, 12, remark, inner);
+    const float bottom = hi.y - pad - rs.y;
+    text_at(dl, g_st.fonts.text, 12, ImVec2(lo.x + pad, bottom), kMute, remark, inner);
+    const float hold_y = bottom - U(8) - U(30);
+
+    const ImVec2 box(std::floor(lo.x + pad), std::floor(lo.y + U(12) + ts.y + U(8)));
+    // the picture is in pixels, the menu in points (more than one pixel each on some displays)
+    const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    const int view_w = std::max(1, int(inner * px)), view_h = std::max(1, int((hold_y - U(10) - box.y) * px));
+    const preview::Box part = preview::part(p.w, p.h, view_w, view_h, g_preview_at);
+    const ImVec2 shown(float(part.w) / px, float(part.h) / px);
+    const ImVec2 at(box.x + float((view_w - part.w) / 2) / px, box.y + float((view_h - part.h) / 2) / px);
+    const ImVec2 end(at.x + shown.x, at.y + shown.y);
+
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    const char *hold = ui::L("Hold to compare with before");
+    const float key_w = pad_used ? U(22) : key_width("C");
+    const float button_w = std::min(inner - key_w - U(8), sk_width(hold, nullptr, SkSize::Sm));
+    ImGui::SetCursorScreenPos(ImVec2(lo.x + pad, hold_y));
+    ImGui::BeginDisabled(!p.before);
+    sk(hold, nullptr, Tone::Glass, SkSize::Sm, button_w, false, "##compare");
+    bool compare = ImGui::IsItemActive();
+    ImGui::EndDisabled();
+    const float key_x = lo.x + pad + button_w + U(8), key_y = hold_y + U(15);
+    if (pad_used) draw_face(dl, ImVec2(key_x + U(11), key_y), active_pad_family(), 3);
+    else draw_key(dl, key_x, key_y, "C");
+    if (keys) compare |= ImGui::IsKeyDown(ImGuiKey_C) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceUp);
+    compare = compare && p.before;
+
+    if (p.now && part.w > 0 && part.h > 0) {
+        const ImVec2 uv0(float(part.x) / float(p.w), float(part.y) / float(p.h));
+        const ImVec2 uv1(float(part.x + part.w) / float(p.w), float(part.y + part.h) / float(p.h));
+        dl->AddImage(as_texture_ref(compare ? p.before : p.now), at, end, uv0, uv1);
+        ImGui::SetCursorScreenPos(at);
+        ImGui::InvisibleButton("##preview", shown);
+        ImVec2 move(0, 0);
+        if (ImGui::IsItemActive()) move = ImVec2(-ImGui::GetIO().MouseDelta.x, -ImGui::GetIO().MouseDelta.y);
+        if (keys) {
+            const float step = U(700) * ImGui::GetIO().DeltaTime;
+            auto held = [](ImGuiKey stick, ImGuiKey key) {
+                return ImGui::IsKeyDown(key) ? 1.0f : ImGui::GetKeyData(stick)->AnalogValue;
+            };
+            move.x += step * (held(ImGuiKey_GamepadRStickRight, ImGuiKey_L) - held(ImGuiKey_GamepadRStickLeft, ImGuiKey_J));
+            move.y += step * (held(ImGuiKey_GamepadRStickDown, ImGuiKey_K) - held(ImGuiKey_GamepadRStickUp, ImGuiKey_I));
+        }
+        if (move.x != 0 || move.y != 0) g_preview_at = preview::moved(p.w, p.h, part.w, part.h, g_preview_at, move.x * px, move.y * px);
+        if (p.before) {
+            const char *tag = compare ? ui::L("Before") : ui::L("Now");
+            const ImVec2 size = text_size(g_st.fonts.label, 12.5f, tag);
+            const ImVec2 t_lo(at.x + U(6), at.y + U(6)), t_hi(t_lo.x + size.x + U(14), t_lo.y + size.y + U(6));
+            dl->AddRectFilled(t_lo, t_hi, rgba(6, 14, 40, 0.85f), U(3));
+            text_at(dl, g_st.fonts.label, 12.5f, ImVec2(t_lo.x + U(7), t_lo.y + U(3)), compare ? kYellow : kInk, tag);
+        }
+    }
+    dl->AddRect(ImVec2(at.x - 1, at.y - 1), ImVec2(end.x + 1, end.y + 1), rgba(120, 190, 255, 0.35f));
+    ImGui::PopItemFlag();
+}
+
 // A picture that may be written again while the game runs: loaded again when its file changes.
 SDL_Texture *fresh_texture(const std::string &path) {
     if (!g_st.renderer) return nullptr;
@@ -3563,10 +3614,8 @@ void restore_page() {
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;
-        s.hud_size = d.hud_size;
         s.camera_zoom = d.camera_zoom;
         s.post_aa = d.post_aa;
-        s.upscaler = d.upscaler;
         s.integer_scale = d.integer_scale;
         s.window_scale = d.window_scale;
         if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -3882,7 +3931,31 @@ Kit kit() {
 std::string kit_pad_label(int code) { return pad_label_for_family(code, active_pad_family()); }
 std::string kit_key_label(int scancode) { return short_key_label(scancode); }
 
+// The yellow frame, from the same events (nav_ring.h).
+static void track_nav_ring(const SDL_Event &e) {
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: {
+        const SDL_Keycode k = e.key.key;
+        const bool arrow = k == SDLK_UP || k == SDLK_DOWN || k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_TAB;
+        g_nav_ring = nav_ring_after(g_nav_ring, arrow ? NavInput::Arrow : NavInput::OtherKey);
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: g_nav_ring = nav_ring_after(g_nav_ring, NavInput::Gamepad); break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (std::abs(e.gaxis.value) > 16000) g_nav_ring = nav_ring_after(g_nav_ring, NavInput::Gamepad);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_FINGER_DOWN: g_nav_ring = nav_ring_after(g_nav_ring, NavInput::MouseButton); break;
+    case SDL_EVENT_MOUSE_MOTION:
+        g_nav_ring = nav_ring_after(g_nav_ring, NavInput::MouseMove, std::fabs(e.motion.xrel) + std::fabs(e.motion.yrel));
+        break;
+    default: break;
+    }
+}
+
 void track_input_device(const SDL_Event &e) {
+    track_nav_ring(e);
     // The stylus of the game: a click or a finger on it. The right button only moves the small screen.
     if (!g_st.open && ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) || e.type == SDL_EVENT_FINGER_DOWN))
         g_st.last_was_stylus = true;
@@ -3926,6 +3999,8 @@ void set_open(bool open) {
     if (opening) {
         g_st.controls_tab_chosen = false;
         g_st.just_opened = true;
+        g_nav_ring = g_st.last_was_gamepad;
+        g_preview_at = {};
         g_st.focus_page = false;
         g_st.reset_page_scroll = false;
         g_st.slots_stale = true; // a save may have happened since
@@ -4368,7 +4443,21 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             ImGui::PopItemFlag();
         }
     }
-    const ImVec2 panel_lo(page_lo.x, page_lo.y + head_h), panel_hi(area_hi.x, area_hi.y);
+    ImVec2 panel_lo(page_lo.x, page_lo.y + head_h), panel_hi(area_hi.x, area_hi.y);
+    // The Display page beside its preview, or under it on a narrow window.
+    if (g_st.page == kPageDisplay && g_st.cb.preview) {
+        if (const Preview p = g_st.cb.preview(); p.available) {
+            ImVec2 view_lo = panel_lo, view_hi = panel_hi;
+            if (rail) {
+                view_hi.y = panel_lo.y + std::floor((panel_hi.y - panel_lo.y) * 0.45f);
+                panel_lo.y = view_hi.y + U(10);
+            } else {
+                view_lo.x = panel_hi.x - std::floor((panel_hi.x - panel_lo.x) * 0.46f);
+                panel_hi.x = view_lo.x - U(12);
+            }
+            preview_panel(dl, view_lo, view_hi, p, !popup_open);
+        }
+    }
     panel_back(dl, panel_lo, panel_hi);
     ImGui::SetCursorScreenPos(ImVec2(panel_lo.x, panel_lo.y + U(3)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(24), U(16)));

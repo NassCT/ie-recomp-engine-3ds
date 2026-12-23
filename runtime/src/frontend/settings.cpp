@@ -473,10 +473,9 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
     gpu_renderer = v.gpu_renderer;
-    hud_size = v.hud_size;
+    hud_size = 100;
     camera_zoom = v.camera_zoom;
     post_aa = v.post_aa;
-    upscaler = v.upscaler;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
     cursor_stick = v.cursor_stick;
@@ -571,10 +570,8 @@ void Settings::save() const {
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
         v.gpu_renderer = gpu_renderer;
-        v.hud_size = hud_size;
         v.camera_zoom = camera_zoom;
         v.post_aa = post_aa;
-        v.upscaler = upscaler;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
         v.cursor_stick = cursor_stick;
