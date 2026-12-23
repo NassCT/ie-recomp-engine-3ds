@@ -425,8 +425,9 @@ Fiber *at(int index) {
 }
 
 namespace {
-// where the image holding `probe` is loaded: its first byte and the size of all its segments
-Range image_of(const void *probe) {
+// where the image holding `probe` is loaded: its first byte and the size of all its segments; `code`
+// gets the ones that hold machine code
+Range image_of(const void *probe, std::vector<Range> *code = nullptr) {
     Range r;
     if (!probe) return r;
 #if defined(_WIN32)
@@ -438,6 +439,10 @@ Range image_of(const void *probe) {
         auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(reinterpret_cast<const uint8_t *>(module) + dos->e_lfanew);
         r.base = reinterpret_cast<uintptr_t>(module);
         r.size = nt->OptionalHeader.SizeOfImage;
+        const IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(nt);
+        for (int k = 0; code && k < nt->FileHeader.NumberOfSections; k++)
+            if (section[k].Characteristics & IMAGE_SCN_MEM_EXECUTE)
+                code->push_back({r.base + section[k].VirtualAddress, section[k].Misc.VirtualSize});
     }
 #elif defined(__linux__)
     Dl_info info{};
@@ -445,7 +450,8 @@ Range image_of(const void *probe) {
         struct Want {
             uintptr_t fbase;
             Range out;
-        } want{reinterpret_cast<uintptr_t>(info.dli_fbase), {}};
+            std::vector<Range> *code;
+        } want{reinterpret_cast<uintptr_t>(info.dli_fbase), {}, code};
         dl_iterate_phdr(
             [](dl_phdr_info *i, size_t, void *data) {
                 auto *w = static_cast<Want *>(data);
@@ -459,6 +465,11 @@ Range image_of(const void *probe) {
                 if (hi <= lo || w->fbase < lo || w->fbase >= hi) return 0;
                 w->out.base = lo;
                 w->out.size = hi - lo;
+                for (int k = 0; w->code && k < i->dlpi_phnum; k++) {
+                    const auto &ph = i->dlpi_phdr[k];
+                    if (ph.p_type == PT_LOAD && (ph.p_flags & PF_X) && (ph.p_flags & PF_R))
+                        w->code->push_back({uintptr_t(i->dlpi_addr + ph.p_vaddr), uintptr_t(ph.p_filesz)});
+                }
                 return 1;
             },
             &want);
@@ -484,6 +495,7 @@ Range image_of(const void *probe) {
                         const uintptr_t s = uintptr_t(seg->vmaddr) + uintptr_t(slide);
                         lo = std::min(lo, s);
                         hi = std::max(hi, s + uintptr_t(seg->vmsize));
+                        if (code && (seg->initprot & 4 /* VM_PROT_EXECUTE */)) code->push_back({s, uintptr_t(seg->filesize)});
                     }
                 }
                 cmd += lc->cmdsize;
@@ -509,6 +521,34 @@ std::vector<Range> images() {
     Range module = image_of(game_code_probe);
     if (module.size && module.base != out[0].base) out.push_back(module);
     return out;
+}
+
+uint64_t hash_ranges(const std::vector<Range> &ranges) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    const auto mix = [&](uint64_t w) { h = (h ^ w) * 0x100000001B3ull, h ^= h >> 29; };
+    for (const Range &r : ranges) {
+        const auto *p = reinterpret_cast<const uint8_t *>(r.base);
+        uintptr_t i = 0;
+        for (uint64_t w; i + 8 <= r.size; i += 8) std::memcpy(&w, p + i, 8), mix(w);
+        for (; i < r.size; i++) mix(p[i]);
+        mix(r.size);
+    }
+    return h;
+}
+
+uint64_t code_hash() { // a few tens of megabytes: once for each set of images
+    static std::mutex lock;
+    static std::vector<Range> done;
+    static uint64_t hash = 0;
+    std::vector<Range> code;
+    const Range own = image_of(reinterpret_cast<const void *>(&clockwork_fiber_main), &code);
+    if (const Range module = image_of(game_code_probe); module.size && module.base != own.base)
+        image_of(game_code_probe, &code);
+    std::lock_guard lk(lock);
+    const bool same = std::equal(code.begin(), code.end(), done.begin(), done.end(),
+                                 [](const Range &a, const Range &b) { return a.base == b.base && a.size == b.size; });
+    if (!same || code.empty()) hash = hash_ranges(code), done = code;
+    return hash;
 }
 
 void state(state::Io &io, const std::vector<Range> &moved_from, const std::vector<Range> &moved_to) {

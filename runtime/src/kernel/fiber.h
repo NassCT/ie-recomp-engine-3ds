@@ -60,6 +60,10 @@ struct Range {
     uintptr_t base = 0, size = 0;
 };
 std::vector<Range> images();
+// What the machine code of these images is, wherever they are loaded: the stacks of a state hold return
+// addresses, so only the very same code can go on from them. Images of the same size are not enough.
+uint64_t code_hash();
+uint64_t hash_ranges(const std::vector<Range> &ranges); // (the bytes there)
 // an address inside the game's code module, when the game's code is one (set by game_code.cpp)
 extern void *game_code_probe;
 // Saves or loads every fiber of the pool: entry, argument, stack pointer and the live part of

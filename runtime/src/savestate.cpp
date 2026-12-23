@@ -142,8 +142,9 @@ stdfs::path from_utf8(const std::string &s) { return stdfs::path(std::u8string(s
 
 // ---- what a state is ----
 
-// The build and the process layout: this file's compile time, the format version, the game, its
-// code (the recompiled function table by its place in its image), the CPU state's size.
+// The build and the process layout: this file's compile time, the format version, the game, the
+// machine code itself (one file compiled again moves the functions the stacks return to, and may
+// leave the program's size as it was), the CPU state's size.
 uint64_t build_fingerprint() {
     static const char compiled[] = __DATE__ " " __TIME__;
     Fnv1a h;
@@ -158,6 +159,7 @@ uint64_t build_fingerprint() {
     const std::vector<fiber::Range> images = fiber::images();
     h.u64(images.size());
     for (const fiber::Range &r : images) h.u64(r.size);
+    h.u64(fiber::code_hash());
     return h.value();
 }
 

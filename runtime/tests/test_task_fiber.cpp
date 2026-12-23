@@ -9,6 +9,7 @@
 //   switch, explicit hle::task::reset(), and OS thread teardown (~Tasks()).
 
 #include "hle/task.h"
+#include "kernel/fiber.h"
 #include "kernel/kernel.h"
 #include "memory.h"
 #include "recomp.h"
@@ -349,6 +350,27 @@ static void test_backend_and_guard_page_size() {
     CHECK(hle::task::live_fiber_count() == 0);
 }
 
+// A savestate goes on only with the very same machine code (its stacks hold return addresses).
+static void test_code_hash() {
+    const uint64_t own = fiber::code_hash();
+    CHECK(own != fiber::hash_ranges({})); // some code was found
+    CHECK(own == fiber::code_hash());
+    fiber::game_code_probe = reinterpret_cast<void *>(&std::fopen); // the C library, as a game's module
+    if (fiber::images().size() == 2) CHECK(fiber::code_hash() != own);
+    fiber::game_code_probe = nullptr;
+    CHECK(own == fiber::code_hash());
+
+    std::array<uint8_t, 4099> code{};
+    const auto hash = [&] { return fiber::hash_ranges({{reinterpret_cast<uintptr_t>(code.data()), code.size()}}); };
+    const uint64_t before = hash();
+    for (size_t at : {size_t(0), size_t(2049), code.size() - 1}) { // one byte, the same size
+        code[at] ^= 1;
+        CHECK(hash() != before);
+        code[at] ^= 1;
+    }
+    CHECK(hash() == before);
+}
+
 static void test_basic_yield_resume_and_exit() {
     std::memset(mem::ptr(TABLE_A), 0, 0x100);
     g_active_table = TABLE_A;
@@ -545,6 +567,7 @@ int main() {
     std::memset(mem::ptr(TEST_BASE), 0, 4 * mem::PAGE);
 
     test_backend_and_guard_page_size();
+    test_code_hash();
     test_basic_yield_resume_and_exit();
     test_sixteen_concurrent_slots_and_deep_stacks();
     test_cancellation_replacement_table_switch_reset_and_teardown();
