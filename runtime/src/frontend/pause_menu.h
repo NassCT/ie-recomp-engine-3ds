@@ -123,6 +123,9 @@ struct PhotoPanel {
     int size = 1;       // 1..4: times the 3D resolution
     int out_w = 0, out_h = 0; // the photo's size in pixels
     std::string keys;   // the keys, under the settings
+    bool camera = false; // the scene is 3D: the free camera
+    float zoom = 1, roll_deg = 0;
+    bool hide_flat = true; // only the 3D scene
 };
 enum class PhotoAction { None, Save, Reset, Close };
 // feeds an event to the panel; true when the panel takes it (the mouse over it)

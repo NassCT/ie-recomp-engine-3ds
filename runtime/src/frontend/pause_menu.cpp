@@ -3046,6 +3046,15 @@ void draw_general_page() {
         }
     }
 
+    static const char *const kDifficulties[] = {"normal", "hard", "expert"};
+    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" ? 2 : 0;
+    if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
+                   {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
+                   ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
+        s.match_difficulty = kDifficulties[difficulty];
+        changed = true;
+    }
+
     section_header(ui::L("INTERFACE"));
 
     int ui_idx = (s.ui_language == "fr") ? 1
@@ -3590,6 +3599,7 @@ void restore_page() {
         break;
     case kPageGeneral:
         s.text_speed = d.text_speed;
+        s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
@@ -4992,10 +5002,26 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
         if (sk(ui::L("Save the photo"), nullptr, Tone::On, SkSize::Md, -1)) action = PhotoAction::Save;
         ImGui::Dummy(ImVec2(1, U(2)));
         const float half = (ImGui::GetContentRegionAvail().x - U(8)) / 2;
-        if (sk(ui::L("Reset the look"), nullptr, Tone::Glass, SkSize::Md, half)) action = PhotoAction::Reset;
+        if (sk(d.camera ? ui::L("Reset the camera") : ui::L("Reset the look"), nullptr, Tone::Glass, SkSize::Md, half)) action = PhotoAction::Reset;
         ImGui::SameLine(0, U(8));
         if (sk(ui::L("Back to the game"), nullptr, Tone::Red, SkSize::Md, half)) action = PhotoAction::Close;
 
+        if (d.camera) {
+            section_header(ui::L("CAMERA"));
+            opt(ui::L("Zoom"), nullptr, U(kSliderW), U(20), [&] {
+                int v = int(std::lround(d.zoom * 100));
+                if (slider("##ph_zoom", v, 35, 600, 5, " %")) d.zoom = float(v) / 100;
+            });
+            opt(ui::L("Tilt"), nullptr, U(kSliderW), U(20), [&] {
+                int v = int(std::lround(d.roll_deg));
+                if (slider("##ph_roll", v, -45, 45, 1, "°")) d.roll_deg = float(v);
+            });
+            opt(ui::L("2D elements drawn in 3D"), ui::L("Off: only the 3D scene, without the flat marks and menus."),
+                U(kToggleW), U(kToggleH), [&] {
+                    bool shown = !d.hide_flat;
+                    if (toggle("##ph_flat", shown)) d.hide_flat = !shown;
+                });
+        }
         section_header(ui::L("LOOK"));
         auto row = [](const char *name, const char *id, int &value, int lo, int hi, int step, const char *suffix) {
             opt(name, nullptr, U(kSliderW), U(20), [&] { slider(id, value, lo, hi, step, suffix); });

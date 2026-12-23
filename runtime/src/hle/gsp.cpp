@@ -239,8 +239,6 @@ struct Gsp : Service {
     }
 
     uint32_t frames_rendered = 0; // display transfers to the top screen, for YW2_FPS
-    std::mutex gx_lock;
-    pica::gx_capture::Recorder capture; // under gx_lock
     // Protects software display_transfer (wide_frames) against concurrent VBlank present() without
     // ever taking k().lock inside transfer_lock; present() only try_locks it.
     std::mutex transfer_lock;
@@ -456,21 +454,23 @@ struct Gsp : Service {
     void run_command(const uint32_t *c, std::unique_lock<std::mutex> *lk) {
         // One thread at a time drives the GPU. Waiting for it never holds the kernel lock: the
         // thread rendering below runs without it and needs it back when done.
-        std::unique_lock gx(gx_lock, std::defer_lock);
+        std::unique_lock gx(pica::gx_capture::gx_lock, std::defer_lock);
         if (!gx.try_lock()) {
             if (lk && lk->owns_lock()) {
+                kernel::note_stopped(true); // at the door: photo mode may hold it for long
                 lk->unlock();
                 gx.lock();
                 lk->lock();
+                kernel::note_stopped(false);
             } else {
                 gx.lock();
             }
         }
-        capture.before(c);
+        pica::gx_capture::before(c);
         struct Captured {
-            pica::gx_capture::Recorder &r;
-            ~Captured() { r.after(); }
-        } captured{capture};
+            const uint32_t *c;
+            ~Captured() { pica::gx_capture::after(c); }
+        } captured{c};
         switch (c[0] & 0xFF) {
         case 0x00: { // RequestDma(src, dst, size)
             const uint32_t src = c[1], dst = c[2], size = c[3];

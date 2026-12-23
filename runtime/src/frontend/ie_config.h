@@ -65,6 +65,8 @@ std::string normalize_color_filter(const std::string &value);
 int normalize_replay_seconds(int seconds);
 // [game] text_speed: "fast" or "instant" (any case), else "game"
 std::string normalize_text_speed(const std::string &value);
+// [game] match_difficulty: "hard" or "expert" (any case), else "normal"
+std::string normalize_match_difficulty(const std::string &value);
 // [ui] speedrun_corner: "top_right", "bottom_left", "bottom_right" (any case), else "top_left"
 std::string normalize_speedrun_corner(const std::string &value);
 int normalize_replay_speed(int percent);
@@ -127,6 +129,7 @@ struct IeConfigValues {
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
+    std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;
     int rewind_seconds = kRewindSecondsDefault; // 5..120

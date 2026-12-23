@@ -123,14 +123,17 @@ uint64_t scaled_virtual_ns(uint64_t base_v, uint64_t base_r, uint64_t raw, int s
 }
 
 // Releases k().lock while paused so set_paused() on the UI thread never contends with k().lock.
-void wait_if_paused(std::unique_lock<std::mutex> &lk) {
+// `runs`: from the game's running thread, not from the clock's.
+void wait_if_paused(std::unique_lock<std::mutex> &lk, bool runs = true) {
     if (!k().paused.load(std::memory_order_acquire)) return;
+    if (runs) k().current_stopped = true;
     lk.unlock();
     {
         std::unique_lock plk(k().pause_lock);
         k().pause_cv.wait(plk, [] { return !k().paused.load(std::memory_order_acquire); });
     }
     lk.lock();
+    if (runs) k().current_stopped = false;
 }
 
 void switch_to(Thread *next) {
@@ -221,7 +224,7 @@ void timer_loop() {
     std::unique_lock lk(k().lock);
     for (;;) {
         if (k().paused.load(std::memory_order_acquire)) {
-            wait_if_paused(lk);
+            wait_if_paused(lk, false);
             continue;
         }
         auto &timers = k().timers;
@@ -383,6 +386,14 @@ void set_paused(bool paused) {
 }
 
 bool is_paused() { return k().paused.load(std::memory_order_acquire); }
+
+void note_stopped(bool stopped) { k().current_stopped = stopped; }
+
+bool is_stopped() {
+    if (!is_paused()) return false;
+    std::unique_lock lk(k().lock, std::try_to_lock);
+    return lk.owns_lock() && (!k().current || k().current_stopped);
+}
 
 void set_speed(int scale) {
     scale = std::clamp(scale, 1, 10);

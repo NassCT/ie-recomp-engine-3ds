@@ -7,8 +7,10 @@
 // SPDX-License-Identifier: MIT
 #include "frontend/screen_layout.h"
 #include "game/button_play.h"
+#include "game/match_ai.h"
 #include "game/text_speed.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -239,6 +241,45 @@ void test_choice() {
     CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));
 }
 
+void test_placement() {
+    Fake m;
+    Logic l;
+    m.scene(kPlacement, 0x0E);
+    m.area(0, 0x01, 5, 20, 80, 40);
+    m.area(1, 0x02, 19, 20, 80, 40);
+    m.ball(256, 200, -1);
+    // R held: the direction moves the player nearest to the ball (1, at 256,240; the camera at 100,100), whose feet
+    // are 12 under the stylus
+    Result r = l.frame(m, kManager, press(0, kR));
+    CHECK(r.action.kind == Action::None && r.view.marker && r.view.marker_x == 195 && r.view.marker_y == 175);
+    CHECK((r.taken & (kA | kB | kX | kY | kR | kUp)) == (kA | kB | kX | kY | kR | kUp) && !r.view.choice && r.given == 0);
+    r = l.frame(m, kManager, press(0, kR | kRight));
+    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 258 && r.action.y == 228);
+    // X: from left to right, then down the field: 2 (180,220), 3 (330,220), 1 (256,240)
+    r = l.frame(m, kManager, press(kX, kR));
+    CHECK(r.view.marker_x == int((180 - 100) * 1.25));
+    r = l.frame(m, kManager, press(kX, kR));
+    CHECK(r.view.marker_x == int((330 - 100) * 1.25) && r.given == kRight); // near the edge: the view follows
+    r = l.frame(m, kManager, press(kX, kR));
+    CHECK(r.view.marker_x == 195 && r.given == 0);
+    r = l.frame(m, kManager, {});
+    CHECK(r.action.kind == Action::None && r.view.choice && r.view.area.id == 0x01 && !r.view.marker);
+    // X: next to the ball, in 15 steps; Y: 56 away from it
+    r = l.frame(m, kManager, press(kX));
+    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 256 && r.action.y == 226); // 240 to 216
+    int steps = 1;
+    for (; steps < 30 && l.frame(m, kManager, {}).action.kind == Action::Move; steps++) {
+    }
+    CHECK(steps == 15);
+    r = l.frame(m, kManager, press(kY));
+    CHECK(r.action.kind == Action::Move && r.action.y == int(std::lround(240 + 56.0 / 15)) - 12);
+    r = l.frame(m, kManager, press(kA)); // Start still answers
+    CHECK(r.action.kind == Action::Press);
+    m.w8(kScene + 0x31, 1); // the screen does not take the stylus yet
+    r = l.frame(m, kManager, press(0, kR | kRight));
+    CHECK(r.action.kind == Action::None && !r.view.marker);
+}
+
 void test_select() {
     StartSelect which;
     CHECK(!which.is_select(0) && which.is_select(kSelect) && which.is_select(0) && !which.is_select(kStart));
@@ -288,6 +329,65 @@ void test_elsewhere() {
     CHECK(r.taken == 0);
 }
 
+// The rivals' new places, by roster id: {x, z}; the other writes are bytes of their stats.
+std::map<int, std::pair<int, int>> sent(const std::vector<game::match_ai::Write> &writes) {
+    std::map<int, std::pair<int, int>> out;
+    for (size_t i = 0; i < writes.size(); i++) {
+        if (writes[i].size != 4) continue;
+        CHECK(i + 1 < writes.size() && writes[i + 1].address == writes[i].address + 4);
+        const int id = int((writes[i].address - 0x15010300) / 0x1000);
+        out[id] = {int(writes[i].value >> 12), int(writes[i + 1].value >> 12)};
+        i++;
+    }
+    return out;
+}
+
+void test_match_difficulty() {
+    using namespace game::match_ai;
+    CHECK(level_from_text("hard") == kHard && level_from_text("expert") == kExpert && level_from_text("") == kNormal);
+    Fake m; // ours attack the goal at the top
+    m.w32(kManager + 0x30, 0x15001800);
+    m.w32(0x15001800, 0x00F3D9C8);
+    m.player(0, 307, 720, 1);
+    m.player(1, 300, 400, 2);
+    m.player(2, 200, 300, 3);
+    m.player(3, 420, 420, 4);
+    m.player(16, 307, 45, 1);
+    m.player(17, 300, 330, 2);
+    m.player(18, 210, 250, 3);
+    m.player(19, 430, 300, 4);
+    for (int id = 16; id < 20; id++) m.w8(0x15010300 + uint32_t(id) * 0x1000 + 0x1C, 0x2D);
+    m.ball(300, 400, 1);
+    CHECK(frame(m, kManager, kNormal).empty()); // the original game: nothing is touched
+    auto to = sent(frame(m, kManager, kHard));
+    CHECK(to.size() == 3 && !to.count(16));
+    CHECK(to[17] == std::make_pair(300, 394));       // onto the holder, goal-side
+    CHECK(to[18].second < 300 && to[18].second > 270); // between our forward and their goal
+    m.w8(0x15010300 + 17 * 0x1000 + 0x1C, 0x18);     // a dribble: not an ordinary run
+    CHECK(!sent(frame(m, kManager, kHard)).count(17));
+    m.w8(0x15010300 + 17 * 0x1000 + 0x1C, 0x2D);
+    m.ball(300, 380, -1); // a loose ball: one goes for it, two in expert
+    to = sent(frame(m, kManager, kHard));
+    CHECK(to.size() == 1 && to[17] == std::make_pair(300, 380));
+    CHECK(sent(frame(m, kManager, kExpert)).size() == 2);
+    m.ball(210, 250, 18); // theirs: the most advanced runs ahead of the ball
+    to = sent(frame(m, kManager, kHard));
+    CHECK(to.size() == 1 && to.count(17) && to[17].second > 250);
+    m.scene(kAction, 0x0B); // a duel's menu: nobody is moved
+    CHECK(sent(frame(m, kManager, kExpert)).empty());
+
+    // the stats, 0x74 to 0x7A, from the player's own, 0x7B to 0x81: the rivals' only, once and for all
+    const uint32_t rival = 0x15010000 + 17 * 0x1000, mine = 0x15010000 + 1 * 0x1000;
+    for (uint32_t k = 0; k < 7; k++) m.w8(rival + 0x74 + k, 40), m.w8(rival + 0x7B + k, 40), m.w8(mine + 0x7B + k, 40);
+    m.w8(rival + 0x76, 60); // a bonus of his gear, above
+    for (int twice = 0; twice < 2; twice++) {
+        const auto writes = frame(m, kManager, kExpert);
+        CHECK(writes.size() == (twice ? 0u : 6u));
+        for (const Write &w : writes) m.w8(w.address, w.value);
+    }
+    CHECK(m.u8(rival + 0x74) == 48 && m.u8(rival + 0x76) == 60 && m.u8(rival + 0x7B) == 40 && m.u8(mine + 0x74) == 0);
+}
+
 void test_text_speed() {
     using namespace game::text_speed;
     set("fast");
@@ -329,11 +429,13 @@ int main() {
     test_defence();
     test_set_piece();
     test_choice();
+    test_placement();
     test_select();
     test_replay();
     test_teams();
     test_elsewhere();
     test_text_speed();
+    test_match_difficulty();
     test_free_band();
     if (!failures) std::printf("test_button_play: ok\n");
     return failures ? 1 : 0;

@@ -62,6 +62,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/ie_config.cpp
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/button_play.cpp
+    runtime/src/game/match_ai.cpp
     runtime/src/game/button_play_hook.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
@@ -113,6 +114,7 @@ add_library(runtime OBJECT
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -322,6 +324,7 @@ add_executable(test_video_cro
     runtime/src/hle/gsp.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -540,6 +543,7 @@ add_executable(test_pica_padded_targets
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -617,6 +621,16 @@ else()
 endif()
 add_test(NAME test_photo_look COMMAND test_photo_look)
 
+# photo mode's free camera (the math)
+add_executable(test_photo_camera runtime/tests/test_photo_camera.cpp)
+target_include_directories(test_photo_camera PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_photo_camera PRIVATE /W4)
+else()
+    target_compile_options(test_photo_camera PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_photo_camera COMMAND test_photo_camera)
+
 # the software renderer against its plain references; the second time with simd4.h's loops, as on a processor without SSE2
 foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
     add_executable(${equiv}
@@ -625,6 +639,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/memory.cpp
         runtime/src/video/lighting.cpp
         runtime/src/video/pica.cpp
+        runtime/src/video/gx_capture.cpp
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
         runtime/src/video/texture.cpp
@@ -654,6 +669,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -718,6 +734,7 @@ add_test(NAME test_save_file COMMAND test_save_file ${CMAKE_BINARY_DIR}/test-sav
 add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
+    runtime/src/game/match_ai.cpp
 )
 target_include_directories(test_button_play PRIVATE runtime/src)
 if(WIN32)

@@ -1,5 +1,6 @@
 // PICA200 command processor: register writes from command lists, shader uploads, vertex
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
+#include "gx_capture.h"
 #include "internal.h"
 #include "pica.h"
 #include "state_io.h"
@@ -420,11 +421,73 @@ int side_of(const std::vector<Vertex> &tris) {
     return side;
 }
 
+// Photo mode's free camera, around one draw: the projection the program reads is the moved one.
+class PhotoDraw {
+public:
+    PhotoDraw() {
+        if (!photo::camera) return;
+        const ScreenKind kind = current_target_geometry().screen;
+        if (kind != ScreenKind::Top && kind != ScreenKind::Bottom) return;
+        screen_ = kind == ScreenKind::Top ? 0 : 1;
+        std::memcpy(kept_, vs.f[photo::kProjection].v, sizeof kept_);
+        std::memcpy(rows_, kept_, sizeof rows_);
+        if (!photo::is_perspective(rows_)) return;
+        photo::move_projection(rows_, photo::camera->view, photo::camera->pivot[screen_]);
+        std::memcpy(vs.f[photo::kProjection].v, rows_, sizeof rows_);
+        moved_ = true;
+    }
+    ~PhotoDraw() {
+        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_);
+        measuring = nullptr;
+    }
+    PhotoDraw(const PhotoDraw &) = delete;
+    PhotoDraw &operator=(const PhotoDraw &) = delete;
+
+    // After its vertices: true when it is left out of the picture.
+    bool hidden(const std::vector<Vertex> &vertices) {
+        if (screen_ < 0) return false;
+        photo::Camera &camera = *photo::camera;
+        bool flat = true;
+        for (size_t i = 0; i < vertices.size() && flat; i++) flat = std::fabs(vertices[i].a[POS + 3] - 1.0f) <= 1e-4f;
+        if (flat) return camera.flat_hidden[screen_];
+        if (moved_) camera.draws_3d[screen_]++;
+        for (size_t i = 0; i < vertices.size() && moved_; i += 16)
+            if (vertices[i].a[POS + 3] > 0) camera.depths[screen_].push_back(vertices[i].a[POS + 3]);
+        measuring = moved_ ? &camera.middle[screen_] : nullptr;
+        return false;
+    }
+
+    // A triangle over the middle of the screen: how far it is there.
+    static void measure(const Vertex &a, const Vertex &b, const Vertex &c) {
+        const float *p[3] = {a.a, b.a, c.a};
+        float x[3], y[3], area[3];
+        for (int i = 0; i < 3; i++) {
+            const float w = p[i][POS + 3];
+            if (!(w > 0)) return;
+            x[i] = p[i][POS] / w, y[i] = p[i][POS + 1] / w;
+        }
+        for (int i = 0; i < 3; i++) area[i] = x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3];
+        const float all = area[0] + area[1] + area[2];
+        if (all == 0 || area[0] * all < 0 || area[1] * all < 0 || area[2] * all < 0) return;
+        float inverse = 0; // 1 / w goes straight across the screen
+        for (int i = 0; i < 3; i++) inverse += area[i] / all / p[i][POS + 3];
+        const float w = 1 / inverse;
+        if (*measuring == 0 || w < *measuring) *measuring = w;
+    }
+    static inline float *measuring = nullptr;
+
+private:
+    int screen_ = -1;
+    bool moved_ = false;
+    float kept_[4][4], rows_[4][4];
+};
+
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
     }
+    if (PhotoDraw::measuring) PhotoDraw::measure(v0, v1, v2);
     if (!deferring) return draw_triangle(v0, v1, v2);
     deferred.push_back(v0), deferred.push_back(v1), deferred.push_back(v2);
 }
@@ -506,6 +569,7 @@ void draw(bool indexed) {
     }
     VertexLoader loader;
     OutputMap map;
+    PhotoDraw photographed;
     prepare_shader(vs);
     uint32_t n = regs[VERTEX_COUNT];
     const uint8_t *indices = nullptr;
@@ -545,14 +609,16 @@ void draw(bool indexed) {
             }
         }
         shade_range(unique.size(), [&](size_t k) { return unique[k]; });
-        for (uint32_t i = 0; i < n; i++)
+        const bool hidden = photographed.hidden(shaded);
+        for (uint32_t i = 0; i < n && !hidden; i++)
             assembler.push(shaded[size_t(slot[wide ? load16(indices + 2 * i) : indices[i]])]);
         if (n) w = shaded[size_t(slot[wide ? load16(indices + 2 * (n - 1)) : indices[n - 1]])].a[POS + 3];
         for (uint32_t index : unique) slot[index] = -1;
     } else {
         const uint32_t first = regs[VERTEX_OFFSET];
         shade_range(n, [&](size_t k) { return first + uint32_t(k); });
-        for (const Vertex &v : shaded) assembler.push(v);
+        if (!photographed.hidden(shaded))
+            for (const Vertex &v : shaded) assembler.push(v);
         if (n) w = shaded.back().a[POS + 3];
     }
     time_vertices += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_shade).count();

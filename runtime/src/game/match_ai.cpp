@@ -1,0 +1,157 @@
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "match_ai.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace game::match_ai {
+namespace {
+
+using button_play::Memory;
+
+// Team Ogre Attacks! (Europe), ina_main3ogre at 0x00C6B000 (docs/IE3-MATCH.md)
+constexpr uint32_t kRoster = 0x08B1E390u, kBall = 0x08B442E0u;
+constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassOpenPlay = 0x00F3D9C8u; // the matches of 11
+constexpr uint32_t kRecord = 0x68u, kStats = 0x74u, kOwnStats = 0x7Bu, kPlace = 0x84u, kOrder = 0x88u; // of a player
+constexpr uint32_t kOrderCode = 0x1Cu;
+constexpr int kStatCount = 7, kPlayers = 32;
+constexpr uint32_t kStatePlay = 4;
+constexpr double kGoalNear = 30, kGoalFar = 738, kGoalX = 307; // the goal lines, the middle of the field
+
+struct Player {
+    bool on = false, rival = false, keeper = false, used = false;
+    uint32_t order = 0;
+    double x = 0, z = 0;
+};
+
+bool heap(const Memory &m, uint32_t p, uint32_t size) {
+    return p >= 0x08000000u && p < 0x20000000u && m.readable(p, size);
+}
+double units(uint32_t v) { return double(int32_t(v)) / 4096.0; }
+
+} // namespace
+
+int level_from_text(const std::string &text) { return text == "hard" ? kHard : text == "expert" ? kExpert : kNormal; }
+
+const Tuning &tuning(int level) { // the DS engine's, measured there (MATCH-AI.md)
+    static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100}, {1, 3, 26, 1, 1, 110}, {2, 4, 18, 2, 2, 120}};
+    return kTuning[std::clamp(level, 0, 2)];
+}
+
+bool ordinary_run(uint8_t code) { return code == 0x0B || code == 0x0E || code == 0x2D || code == 0x2F || code == 0x02; }
+
+std::vector<Write> frame(const Memory &m, uint32_t manager, int level) {
+    std::vector<Write> out;
+    if (level <= kNormal || !heap(m, manager, 0x38) || !m.readable(kRoster, 4) || !m.readable(kBall, 0x50)) return out;
+    const Tuning &t = tuning(level);
+    const uint32_t main = m.u32(manager + 0x2C), sub = m.u32(manager + 0x30);
+    const uint32_t roster = m.u32(kRoster);
+    if (!heap(m, main, 0x50) || !heap(m, sub, 4) || !heap(m, roster, 0x24) || m.u16(roster + 0x18) != kPlayers) return out;
+    const uint32_t list = m.u32(roster + 0x08);
+    if (!heap(m, list, kPlayers * 4)) return out;
+
+    Player p[kPlayers];
+    int keepers[2] = {-1, -1}; // ours, theirs
+    for (int i = 0; i < kPlayers; i++) {
+        const uint32_t e = m.u32(list + 4 * uint32_t(i));
+        if (!heap(m, e, 0x98)) continue;
+        const uint32_t record = m.u32(e + kRecord), place = m.u32(e + kPlace), order = m.u32(e + kOrder);
+        if (!heap(m, record, 0x6C) || !heap(m, place, 0x20) || !heap(m, order, 0x90)) continue;
+        p[i].rival = i >= kPlayers / 2;
+        p[i].order = order;
+        p[i].x = units(m.u32(place));
+        p[i].z = units(m.u32(place + 4));
+        p[i].on = p[i].x != 0 || p[i].z != 0;
+        p[i].keeper = m.u8(record + 0x57) == 1;
+        if (p[i].on && p[i].keeper) keepers[p[i].rival] = i;
+        // The game copies a player's own stats over the ones the match uses, then adds the bonuses of his gear:
+        // the largest of the two gives the same bytes however often it is done.
+        if (p[i].rival)
+            for (uint32_t k = 0; k < kStatCount; k++) {
+                const int own = m.u8(e + kOwnStats + k), least = std::min((own * t.stat_percent + 50) / 100, 255);
+                if (own && m.u8(e + kStats + k) < least) out.push_back({e + kStats + k, uint32_t(least), 1});
+            }
+    }
+    if (m.u8(manager + 0x34) || m.u32(main) != kClassAction || m.u32(sub) != kClassOpenPlay ||
+        m.u8(main + 0x0C) != kStatePlay || keepers[0] < 0 || keepers[1] < 0)
+        return out;
+
+    // The goal each team defends: the one its keeper stands nearer to.
+    const bool low = p[keepers[1]].z < (kGoalNear + kGoalFar) / 2;
+    const double their_goal = low ? kGoalNear : kGoalFar, our_goal = low ? kGoalFar : kGoalNear;
+    const double bx = units(m.u32(kBall)), bz = units(m.u32(kBall + 4));
+    const int id = int(int32_t(m.u32(kBall + 0x48)));
+    const Player *holder = id >= 0 && id < kPlayers && p[id].on ? &p[id] : nullptr;
+
+    const auto dist = [](double ax, double az, double x, double z) { return std::hypot(ax - x, az - z); };
+    const auto free = [&](const Player &r) {
+        return r.on && r.rival && !r.keeper && !r.used && ordinary_run(m.u8(r.order + kOrderCode));
+    };
+    const auto send = [&](const Player &r, double x, double z) {
+        x = std::clamp(x, 105.0, 510.0); // inside the field
+        z = std::clamp(z, kGoalNear + 18, kGoalFar - 18);
+        out.push_back({r.order, uint32_t(int32_t(x * 4096.0)), 4});
+        out.push_back({r.order + 4, uint32_t(int32_t(z * 4096.0)), 4});
+    };
+    const auto nearest = [&](double x, double z, double within) -> Player * {
+        Player *best = nullptr;
+        for (Player &r : p)
+            if (free(r) && dist(r.x, r.z, x, z) < within) within = dist(r.x, r.z, x, z), best = &r;
+        if (best) best->used = true;
+        return best;
+    };
+
+    if (holder && !holder->rival) {
+        // Pressing: onto the holder, a little goal-side so that he has to go round.
+        for (int k = 0; k < t.pressers; k++)
+            if (const Player *r = nearest(holder->x, holder->z, 220))
+                send(*r, holder->x, holder->z + (their_goal > holder->z ? 6 : -6));
+        // Marking: our forwards nearest to their goal, each by the rival nearest to him.
+        std::vector<const Player *> forwards;
+        for (const Player &o : p)
+            if (o.on && !o.rival && !o.keeper && &o != holder) forwards.push_back(&o);
+        std::stable_sort(forwards.begin(), forwards.end(), [&](const Player *a, const Player *b) {
+            return std::fabs(a->z - their_goal) < std::fabs(b->z - their_goal);
+        });
+        for (int k = 0; k < std::min(int(forwards.size()), t.markers); k++) {
+            const Player &o = *forwards[size_t(k)];
+            const double dx = kGoalX - o.x, dz = their_goal - o.z, d = std::max(1.0, std::hypot(dx, dz));
+            if (const Player *r = nearest(o.x, o.z, 180)) send(*r, o.x + dx / d * t.mark_gap, o.z + dz / d * t.mark_gap);
+        }
+        return out;
+    }
+    if (!holder) { // a loose ball
+        for (int k = 0; k < t.chasers; k++)
+            if (const Player *r = nearest(bx, bz, 260)) send(*r, bx, bz);
+        return out;
+    }
+    // The rivals have the ball: their forwards run into the space ahead of it, away from us.
+    const double ahead = our_goal > holder->z ? 1 : -1;
+    const auto open = [&](double x, double z) {
+        double d = 1e9;
+        for (const Player &o : p)
+            if (o.on && !o.rival) d = std::min(d, dist(o.x, o.z, x, z));
+        return d;
+    };
+    p[id].used = true;
+    for (int k = 0; k < t.runners; k++) {
+        Player *runner = nullptr;
+        for (Player &r : p)
+            if (free(r) && (!runner || (r.z - runner->z) * ahead > 0)) runner = &r;
+        if (!runner) break;
+        runner->used = true;
+        double to_x = runner->x, to_z = runner->z, best = -1e9;
+        for (int a = -2; a <= 2; a++)
+            for (int b = 1; b <= 3; b++) {
+                const double x = std::clamp(holder->x + 60.0 * a, 110.0, 505.0);
+                const double z = std::clamp(holder->z + ahead * 50 * b, kGoalNear + 28, kGoalFar - 28);
+                const double score = std::min(open(x, z), 90.0) + 20.0 * b - 0.2 * dist(runner->x, runner->z, x, z);
+                if (score > best) best = score, to_x = x, to_z = z;
+            }
+        send(*runner, to_x, to_z);
+    }
+    return out;
+}
+
+} // namespace game::match_ai

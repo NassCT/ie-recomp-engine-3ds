@@ -70,16 +70,17 @@ struct Area {
 
 // What the game is asked for on this frame.
 struct Action {
-    enum Kind { None, Run, Kick, Press } kind = None;
-    int player = -1;            // Run
+    enum Kind { None, Run, Kick, Press, Move } kind = None;
+    int player = -1;            // Run, Move
     int32_t world_x = 0, world_z = 0; // Run, Kick: a place of the field (20.12)
-    int x = 0, y = 0;           // Press: the point (320 x 240)
+    int x = 0, y = 0;           // Press: the point (320 x 240). Move: where the stylus holds him (field units; the view may
+                                // still move before the game looks at it)
 };
 
 enum class Screen { None, Play, Choice };
 
 struct Hint {
-    const char *button; // "A", "B", "X", "Y", "SELECT"
+    const char *button; // "A", "B", "X", "Y", "R", "SELECT"
     const char *text;   // English, the key of the interface's translations
 };
 
@@ -95,6 +96,7 @@ struct View {
 
 struct Result {
     uint32_t taken = 0; // buttons the game must not see on this frame
+    uint32_t given = 0; // buttons it sees held although they are not
     Action action{};
     View view{};
     std::string log{};  // a line for the log, when a button did something
@@ -115,6 +117,14 @@ private:
 
     void field_choice(const Memory &m, const Pad &pad, Result &out);
 
+    // The placement: true when the buttons moved a player (R held), and the screen's own buttons are not chosen from.
+    bool place(const Memory &m, const Pad &pad, bool look, Result &out);
+
+    int placed_ = -1;     // the player R moves at the placement, a roster id
+    struct {
+        int player = -1, left = 0; // a player going next to the ball or away from it, and the steps left
+        double x = 0, z = 0;
+    } going_;
     int selected_ = -1;   // the player the buttons move, a roster id
     int chase_ = 0;       // frames left of "go for the ball"
     int still_ = 0;       // frames without a move on the field: the game waits for a kick

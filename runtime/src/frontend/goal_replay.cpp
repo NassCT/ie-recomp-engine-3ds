@@ -30,7 +30,6 @@ struct State {
     uint32_t loads_seen = 0;
     bool finished = false, failed = false;
     bool stop_wanted = false; // Esc before the first state was loaded
-    bool hold = false;        // a photo's frame drawn again: stop on the last frame (Held)
 };
 std::mutex g_lock;
 State g;
@@ -100,11 +99,6 @@ void on_game_frame(bool rewinding) {
     if (g.phase != Phase::Running) return;
     g.replayed++;
     if (g.replayed >= g.end) {
-        if (g.hold) { // the photo's frame: presented right after this, then the game stops on it
-            g.phase = Phase::Held;
-            kernel::set_paused(true);
-            return;
-        }
         g.phase = Phase::Ending;
         savestate::replay_request_end();
         return;
@@ -190,7 +184,6 @@ bool start(int seconds, const char *&why) {
         return false;
     }
     g.phase = Phase::Starting;
-    g.hold = false;
     g.start = from;
     g.end = std::min(g.frame, g.goal + kAfterGoalFrames);
     g.replayed = from;
@@ -202,29 +195,9 @@ bool start(int seconds, const char *&why) {
     return true;
 }
 
-bool start_photo(int frame) {
-    std::lock_guard lk(g_lock);
-    if (g.phase != Phase::Off) return false;
-    int from = -1;
-    for (int tag : savestate::rewind_tags()) // the newest before the frame, within the input log
-        if (tag < frame && tag >= frame - 30 && (g.oldest_logged < 0 || tag >= g.oldest_logged)) from = tag;
-    if (from < 0) return false;
-    g.phase = Phase::Starting;
-    g.hold = true;
-    g.start = from;
-    g.end = frame;
-    g.replayed = from;
-    g.step_asked = -1;
-    g.loads_seen = savestate::replay_loads();
-    g.finished = g.failed = g.stop_wanted = false;
-    savestate::replay_request_begin(from);
-    LOG("[photo] drawing game frame %d again, from game frame %d", frame, from);
-    return true;
-}
-
 void stop() {
     std::lock_guard lk(g_lock);
-    if (g.phase == Phase::Running || g.phase == Phase::Held) {
+    if (g.phase == Phase::Running) {
         g.phase = Phase::Ending;
         savestate::replay_request_end();
     } else if (g.phase == Phase::Starting) {

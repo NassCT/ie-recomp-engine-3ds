@@ -17,6 +17,7 @@
 #include "frontend/frontend.h"
 #include "kernel/kernel.h"
 #include "log.h"
+#include "match_ai.h"
 #include "memory.h"
 #include "text_speed.h"
 
@@ -31,6 +32,7 @@ constexpr uint32_t kTouchDispatch = 0x00C9A23Cu; // (manager, {u16 x, y, touchin
 constexpr uint32_t kEventPad = 0x00CE11BCu, kStylusLifted = 0x4000u;
 constexpr uint32_t kKick = 0x00D312D8u;          // (scene, x, y, world x, world z, from the shoot button)
 constexpr uint32_t kStartRun = 0x00EED184u;      // (match, player): the action of a run drawn by the stylus
+constexpr uint32_t kHeld = 0x00E1E4D0u;          // (placement, x, y): what the stylus does there, first the player it holds
 constexpr uint32_t kPlayManager = 0x00F3CCA4u;   // the class of the matches' screen manager
 constexpr uint32_t kMatch = 0x08B1E0C0u;         // a pointer to the match
 constexpr uint32_t kRoster = 0x08B1E390u;
@@ -116,6 +118,23 @@ void start_run(Ctx *ctx, const Action &a) {
     }
 }
 
+// The placement keeps what the stylus holds: +0x0F down, +0x10 our player (-1: none), +0x1C begun, +0x20 where,
+// +0x28 what else it could be (0: nothing). Set for one call of its routine, then as with the stylus up.
+void move_player(Ctx *ctx, uint32_t scene, const Action &a) {
+    const auto hold = [&](bool down) {
+        *mem::ptr(scene + 0x0F) = down;
+        mem::write32(scene + 0x10, down ? uint32_t(a.player) : ~0u);
+        *mem::ptr(scene + 0x1C) = down;
+        mem::write32(scene + 0x20, ~0u);
+        mem::write32(scene + 0x24, ~0u);
+        *mem::ptr(scene + 0x28) = 0;
+    };
+    if (memory.u8(scene + 0x0F)) return; // the player's own stylus is still down
+    hold(true);
+    call_game(ctx, kHeld, {scene, uint32_t(a.x) - memory.u32(kCameraX), uint32_t(a.y) - memory.u32(kCameraZ), 0, 0, 0});
+    hold(false);
+}
+
 void on_pad(Ctx *ctx) {
     const uint32_t manager = ctx->r[0];
     if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) {
@@ -135,7 +154,7 @@ void on_pad(Ctx *ctx) {
     Result r = logic.frame(memory, manager, pad);
     if (select && (r.taken & kSelect)) r.taken |= kStart; // the game's name for it
     ctx->r[1] &= ~r.taken;
-    ctx->r[2] &= ~r.taken;
+    ctx->r[2] = (ctx->r[2] & ~r.taken) | r.given;
     pending = r.action;
     static const bool logged = std::getenv("NTR_BUTTON_LOG") != nullptr;
     if (logged && !r.log.empty()) LOG("buttons: %s", r.log.c_str());
@@ -164,6 +183,7 @@ void on_touch(Ctx *ctx, RecompFn fn) {
         const int z = (a.world_z >> 12) - int32_t(memory.u32(kCameraZ));
         call_game(ctx, kKick, {scene, uint32_t(x), uint32_t(z), uint32_t(a.world_x), uint32_t(a.world_z), 0});
     }
+    if (!busy && a.kind == Action::Move) move_player(ctx, scene, a);
     if (press_left > 0) {
         press_left--;
         const uint16_t was[4] = {memory.u16(touch), memory.u16(touch + 2), memory.u16(touch + 4), memory.u16(touch + 6)};
@@ -188,7 +208,18 @@ void write_text(uint32_t manager) {
     write16(at, uint16_t(text_speed::count(speed, int16_t(memory.u16(at)))));
 }
 
+// The match difficulty, once a frame of a match, before the game moves its players.
+void play_harder(uint32_t manager) {
+    const int level = match_ai::level.load(std::memory_order_relaxed);
+    if (level == match_ai::kNormal || !memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
+    for (const match_ai::Write &w : match_ai::frame(memory, manager, level)) {
+        if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
+        else mem::write32(w.address, w.value);
+    }
+}
+
 void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+    if (target == kPadDispatch) play_harder(ctx->r[0]);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_text(ctx->r[0]);

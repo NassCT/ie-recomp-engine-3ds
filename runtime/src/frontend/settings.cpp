@@ -393,6 +393,7 @@ void Settings::load() {
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
+        else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
         else if (k == "rewind") rewind = b;
         else if (k == "rewind_seconds")
@@ -492,6 +493,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     game_language = v.game_language;
     language = v.ctr_language;
     text_speed = v.text_speed;
+    match_difficulty = v.match_difficulty;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
     rewind_seconds = v.rewind_seconds;
@@ -588,6 +590,7 @@ void Settings::save() const {
         v.game_language = game_language;
         v.ctr_language = language;
         v.text_speed = normalize_text_speed(text_speed);
+        v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
         v.rewind_seconds = rewind_seconds;
@@ -699,6 +702,7 @@ void Settings::save() const {
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
+          << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
           << "rewind=" << rewind << "\n"
           << "rewind_seconds=" << rewind_seconds << "\n"

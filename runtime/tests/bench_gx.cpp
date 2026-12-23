@@ -3,10 +3,13 @@
 // docs/development/RENDERER-BENCH.md
 //
 //   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
+//   bench_gx <file.gxcap> --photo <yaw,pitch,roll,right,up,forward,zoom,hide 2D> <picture>: through photo mode's
+//   camera, the two screens in <picture>0.ppm and <picture>1.ppm
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "memory.h"
+#include "state_io.h"
 #include "video/gpu/gpu.h"
 #include "video/gx_capture.h"
 #include "video/internal.h"
@@ -43,11 +46,7 @@ SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 
 namespace {
 
-struct Command {
-    uint32_t c[8];
-    std::vector<uint32_t> addresses;
-    std::vector<uint8_t> pages;
-};
+using pica::gx_capture::Command;
 
 uint64_t sum(const uint8_t *p, size_t n, uint64_t h) {
     for (size_t i = 0; i + 8 <= n; i += 8) {
@@ -59,32 +58,36 @@ uint64_t sum(const uint8_t *p, size_t n, uint64_t h) {
     return h;
 }
 
-void fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
-    if (!start || end <= start) return;
-    const uint32_t width = (control >> 8) & 3, step = width == 0 ? 2 : width == 2 ? 4 : 3;
-    uint8_t *p = mem::ptr(pica::to_virtual(start) ? pica::to_virtual(start) : start), *e = p + (end - start);
-    for (; p + step <= e; p += step) std::memcpy(p, &value, step);
-}
-
-void run(const uint32_t c[8]) {
-    switch (c[0] & 0xFF) {
-    case 0:
-        std::memmove(mem::ptr(c[2]), mem::ptr(c[1]), c[3]);
-        pica::invalidate_texture_cache(c[2], c[3]);
-        break;
-    case 1: pica::run_command_list(c[1], c[2]); break;
-    case 2:
-        fill(c[1], c[2], c[3], c[7] & 0xFFFF);
-        fill(c[4], c[5], c[6], c[7] >> 16);
-        if (c[3] > c[1]) pica::invalidate_texture_cache(c[1], c[3] - c[1]);
-        if (c[6] > c[4]) pica::invalidate_texture_cache(c[4], c[6] - c[4]);
-        pica::wide_memory_filled(c[1], c[3]);
-        pica::wide_memory_filled(c[4], c[6]);
-        break;
-    case 3: pica::display_transfer(c[1], c[2], c[3], c[4], c[5]); break;
-    case 4: pica::texture_copy(c[1], c[2], c[3], c[4], c[5], c[6]); break;
-    default: break;
+int photo(pica::gx_capture::Tape tape, const char *text, const std::string &picture) {
+    pica::photo::View v;
+    int hide = 1;
+    std::sscanf(text, "%f,%f,%f,%f,%f,%f,%f,%d", &v.yaw, &v.pitch, &v.roll, &v.pan_x, &v.pan_y, &v.dolly, &v.zoom, &hide);
+    v.hide_flat = hide != 0;
+    pica::gx_capture::Scene scene;
+    const int scale = pica::resolution_scale();
+    pica::set_resolution_scale(1); // as in the game: opened at one resolution, saved at another
+    scene.open(std::move(tape));
+    pica::set_resolution_scale(scale);
+    const auto t0 = std::chrono::steady_clock::now();
+    scene.draw(v);
+    std::printf("drawn in %.1f ms, 3D: %d %d\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), scene.has_3d(0),
+                scene.has_3d(1));
+    for (int i = 0; i < 2; i++) {
+        const auto lcd = scene.lcd(i);
+        if (!lcd.address) continue;
+        uint32_t w = i ? 320 : 400, h = 240, stride = 0, format = 0;
+        const uint8_t *wide = pica::wide_lcd(lcd.address, &w, &h, &stride, &format);
+        std::vector<uint8_t> rgba(size_t(w) * h * 4);
+        if (wide) pica::read_lcd_host(wide, stride, format, int(w), int(h), rgba.data());
+        else pica::read_lcd(lcd.address, lcd.stride, lcd.format, int(w), rgba.data());
+        std::FILE *f = std::fopen((picture + char('0' + i) + ".ppm").c_str(), "wb");
+        if (!f) return 1;
+        std::fprintf(f, "P6 %u %u 255\n", w, h);
+        for (size_t p = 0; p < rgba.size(); p += 4) std::fwrite(&rgba[p], 1, 3, f);
+        std::fclose(f);
     }
+    return 0;
 }
 
 } // namespace
@@ -92,7 +95,7 @@ void run(const uint32_t c[8]) {
 int main(int argc, char **argv) {
     int scale = 1, margin = 0, threads = 1, repeat = 1;
     bool smooth = false;
-    const char *sums = nullptr, *path = nullptr;
+    const char *sums = nullptr, *path = nullptr, *view = nullptr, *picture = nullptr;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         const auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; };
@@ -102,6 +105,7 @@ int main(int argc, char **argv) {
         else if (a == "--repeat") repeat = std::max(1, std::atoi(next()));
         else if (a == "--smooth") smooth = std::atoi(next()) != 0;
         else if (a == "--sums") sums = next();
+        else if (a == "--photo") view = next(), picture = next();
         else path = argv[i];
     }
     std::FILE *f = path ? std::fopen(path, "rb") : nullptr;
@@ -136,6 +140,8 @@ int main(int argc, char **argv) {
     if (margin) pica::set_widescreen_margin(margin);
     pica::set_raster_threads(threads);
 
+    if (view) return photo({std::move(first), std::move(commands)}, view, picture);
+
     std::FILE *out = sums ? std::fopen(sums, "w") : nullptr;
     std::vector<double> times;
     for (int k = 0; k < repeat; k++) {
@@ -147,10 +153,9 @@ int main(int argc, char **argv) {
         double ms = 0;
         for (size_t n = 0; n < commands.size(); n++) {
             const Command &c = commands[n];
-            for (size_t i = 0; i < c.addresses.size(); i++)
-                std::memcpy(mem::ptr(c.addresses[i]), &c.pages[i * mem::PAGE], mem::PAGE);
+            pica::gx_capture::put_pages(c);
             const auto t0 = std::chrono::steady_clock::now();
-            run(c.c);
+            pica::gx_capture::play(c.c);
             ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             if (!out || k) continue;
             uint64_t h = 1;

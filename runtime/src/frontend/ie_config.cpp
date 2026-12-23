@@ -430,6 +430,9 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "rewind_seconds = 30\n"
       << "; How fast the letters of a dialogue appear: game (the original), fast or instant (a page at once).\n"
       << "text_speed = game\n"
+      << "; Match difficulty: normal (the original game), hard or expert (the rival team presses, marks, makes\n"
+      << "; runs, and its players are stronger).\n"
+      << "match_difficulty = normal\n"
       << "\n"
       << "[ui]\n"
       << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
@@ -612,6 +615,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
     v.text_speed = normalize_text_speed(ini.get("game", "text_speed", "game"));
+    v.match_difficulty = normalize_match_difficulty(ini.get("game", "match_difficulty", "normal"));
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
     v.rewind = ini.get_bool("game", "rewind", true);
     v.rewind_seconds = ini.get_int("game", "rewind_seconds", kRewindSecondsMin, kRewindSecondsMax, kRewindSecondsDefault);
@@ -659,6 +663,11 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 std::string normalize_text_speed(const std::string &value) {
     const std::string v = to_lower_ascii(trim_ascii(value));
     return (v == "fast" || v == "instant") ? v : "game";
+}
+
+std::string normalize_match_difficulty(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    return (v == "hard" || v == "expert") ? v : "normal";
 }
 
 std::string normalize_speedrun_corner(const std::string &value) {
@@ -727,6 +736,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("game", "language", v.game_language);
     ini.set("game", "text_speed", normalize_text_speed(v.text_speed));
+    ini.set("game", "match_difficulty", normalize_match_difficulty(v.match_difficulty));
     ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));
     ini.set("game", "rewind", v.rewind ? "true" : "false");
     ini.set("game", "rewind_seconds",

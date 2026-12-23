@@ -52,7 +52,7 @@ bool start_photo(int frame);
 // point (the kernel must run for it).
 void stop();
 
-enum class Phase { Off, Starting, Running, Held, Ending };
+enum class Phase { Off, Starting, Running, Ending };
 Phase phase();
 bool active(); // from start to the state from before loaded back
 // true once when the replay is over (the state from before is back) or could not start

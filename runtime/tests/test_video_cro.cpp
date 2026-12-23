@@ -113,6 +113,7 @@ extern "C" void recomp_unhandled(Ctx *, uint32_t, const char *what) {
 }
 
 namespace kernel {
+void note_stopped(bool) {}
 void Event::signal() { signaled = true; }
 Handle add_handle(std::shared_ptr<Object> obj) {
     Handle h = g_next_handle++;

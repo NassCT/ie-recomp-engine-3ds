@@ -50,6 +50,7 @@ std::function<void()> g_vblank_cb;
 } // namespace
 
 namespace kernel {
+void note_stopped(bool) {}
 void Event::signal() { signaled = true; }
 Handle add_handle(std::shared_ptr<Object> obj) {
     Handle h = g_next_handle++;
@@ -99,7 +100,11 @@ bool rewind_frame(bool) { return true; }
 } // namespace savestate
 
 namespace pica {
-void state(state::Io &) {}
+namespace gx_capture {
+std::mutex gx_lock;
+void before(const uint32_t *) {}
+void after(const uint32_t *) {}
+} // namespace gx_capture
 std::atomic<int64_t> time_commands{0}, time_raster{0}, time_transfer{0}, time_setup{0}, time_vertices{0},
     vertex_count{0};
 int resolution_scale() { return 1; }

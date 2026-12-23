@@ -29,6 +29,8 @@ constexpr int kAreaNext = 0x0A, kAreaStart = 0x01;
 // After a goal: Watch again above Return to the match, which the frame starts on.
 constexpr int kAreaReturn = 0x1B;
 constexpr uint32_t kStatePlay = 4, kStateReplay = 0x3D;
+// The placement waits for the player: only then does the game let the stylus take one of ours. +0x31: not yet.
+constexpr uint32_t kStateFree = 0x0E, kSceneClosed = 0x31u;
 
 constexpr int kAreaTimeout = 0x14, kAreaShoot = 0x15, kAreaTactics = 0x16;
 
@@ -271,6 +273,74 @@ bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad,
     return true;
 }
 
+// The placement, as in the DS games. R held: the direction moves one of our players, X picks another one, the view
+// follows him. X: our player nearest to the ball goes next to it ("Place a player near the ball"); Y: he goes 56 away
+// from it. The game's own routine for a player the stylus holds does each step, so he stops where the stylus would
+// have stopped him: the halfway line, the ball, another player.
+bool Logic::place(const Memory &m, const Pad &pad, bool look, Result &out) {
+    Field f;
+    if (!read_field(m, f)) return false;
+    const auto move = [&](int player, double x, double z) { // the game puts his feet 12 under the stylus
+        out.action = {};
+        out.action.kind = Action::Move;
+        out.action.player = player;
+        out.action.x = int(std::lround(x));
+        out.action.y = int(std::lround(z)) - 12;
+    };
+    if (pad.held & kR) {
+        going_ = {};
+        out.taken = kA | kB | kX | kY | kR | kDirections;
+        if (!ours(f, placed_)) placed_ = nearest_ours(f, f.bx, f.bz, -1);
+        if (pad.down & kX) { // the next one from left to right, then down the field
+            const auto after = [&](int a, int b) {
+                const int za = int(f.p[a].z) / 16, zb = int(f.p[b].z) / 16;
+                return za != zb ? za > zb : f.p[a].x != f.p[b].x ? f.p[a].x > f.p[b].x : a > b;
+            };
+            int next = -1, first = -1;
+            for (int i = 0; i < kPlayers; i++) {
+                if (!ours(f, i) || f.p[i].keeper) continue;
+                if (first < 0 || after(first, i)) first = i;
+                if (placed_ >= 0 && i != placed_ && after(i, placed_) && (next < 0 || after(next, i))) next = i;
+            }
+            placed_ = next >= 0 ? next : first;
+            out.log = text("placement: player %d", placed_);
+        }
+        out.view.screen = Screen::Choice;
+        out.view.hints.push_back({"X", "Switch player"});
+        if (placed_ < 0) return true;
+        const Player &p = f.p[placed_];
+        const double x = p.x - f.cx, z = p.z - f.cz;
+        out.view.marker = true;
+        out.view.marker_x = int(x * kScale);
+        out.view.marker_y = int(z * kScale);
+        double dx = 0, dz = 0;
+        if (direction(pad, dx, dz)) move(placed_, p.x + dx * 2, p.z + dz * 2);
+        // the game moves the view with the directions
+        out.given = (x < 48 ? kLeft : x > 208 ? kRight : 0u) | (z < 48 ? kUp : z > 144 ? kDown : 0u);
+        return true;
+    }
+    if (!look && (pad.down & (kX | kY))) {
+        const int me = nearest_ours(f, f.bx, f.bz, -1);
+        if (me >= 0) {
+            const Player &p = f.p[me];
+            const double d = std::max(1.0, std::hypot(p.x - f.bx, p.z - f.bz));
+            going_ = {me, 15, f.bx, f.bz + 16};
+            if (pad.down & kY) going_.x = p.x + (p.x - f.bx) / d * 56, going_.z = p.z + (p.z - f.bz) / d * 56;
+            out.log = text(pad.down & kY ? "placement: %d away from the ball" : "placement: %d next to the ball", me);
+        }
+    }
+    if (going_.left > 0) {
+        if (!ours(f, going_.player)) {
+            going_ = {};
+        } else {
+            const Player &p = f.p[going_.player];
+            move(going_.player, p.x + (going_.x - p.x) / going_.left, p.z + (going_.z - p.z) / going_.left);
+            going_.left--;
+        }
+    }
+    return false;
+}
+
 // The game waits for a place of the field, or a player: A gives a team-mate (the one in the direction
 // held), B their goal.
 void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
@@ -318,8 +388,17 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const uint32_t directions = look ? 0 : uint32_t(kDirections);
     std::vector<Area> areas = read_areas(m);
 
+    const bool placing = type == kClassPlacement && state == kStateFree && !m.u8(scene + kSceneClosed) && !areas.empty();
+    if (!placing) placed_ = -1, going_ = {};
+
     if (!action || state != kStatePlay) {
         chase_ = 0;
+        if (placing && place(m, pad, look, out)) {
+            choices_ = 0;
+            steered_ = true;
+            return out;
+        }
+        const Action moved = out.action;
         if (action)
             std::erase_if(areas, [](const Area &a) { return a.id >= kAreaTimeout && a.id <= kAreaTactics; });
         const int first = !action ? kAreaStart : state == kStateReplay ? kAreaReturn : -1;
@@ -330,6 +409,14 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         } else if (choices_ = 0; action && (state == kStatePlace || state == kStatePlayer)) {
             field_choice(m, p, out);
             out.taken = kA | kB | kX | kY | directions;
+        }
+        if (placing) {
+            out.taken |= kX | kY; // the game's own: they move the view, as the directions
+            out.view.screen = Screen::Choice;
+            out.view.hints.push_back({"X", "Next to the ball"});
+            out.view.hints.push_back({"Y", "Away from the ball"});
+            out.view.hints.push_back({"R", "Move a player"});
+            if (out.action.kind == Action::None) out.action = moved;
         }
         return out;
     }

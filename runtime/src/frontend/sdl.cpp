@@ -14,6 +14,7 @@
 #include "dump.h"
 #include "frontend.h"
 #include "game/button_play_hook.h"
+#include "game/match_ai.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
 #include "goal_replay.h"
@@ -40,6 +41,7 @@
 #include "stylus_cursor.h"
 #include "video/gpu/gpu.h"
 #include "video/post/post.h"
+#include "video/gx_capture.h"
 #include "video/pica.h"
 #include "video/res_auto.h"
 #include "video/target_classify.h"
@@ -114,6 +116,14 @@ std::mutex thumbnail_lock;
 std::string pending_thumbnail;
 int pending_thumbnail_screen = 0;
 std::atomic<int> big_screen{-1}; // the window's large screen (0 top, 1 bottom), -1 with no window
+
+// NTR_MATCH_DIFFICULTY (as on the DS engine) wins over the setting: to compare the levels.
+void set_match_difficulty(const std::string &chosen) {
+    static const char *const forced = std::getenv("NTR_MATCH_DIFFICULTY");
+    const int level = game::match_ai::level_from_text(forced ? forced : chosen);
+    if (game::match_ai::level.exchange(level) != level)
+        LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
+}
 
 void set_current_place(const std::string &place) {
     {
@@ -1778,6 +1788,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
             {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
+                set_match_difficulty(hs.match_difficulty);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -3027,6 +3038,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool replay_paused = false;  // a goal replay: Space stops it on a frame
     int replay_speed = 100;      // its speed: 100, 50 or 25 %
 
+    std::vector<SDL_Gamepad *> pads;
+
     // ---- Photo mode (as on DS, roadmap 7.6): the game stopped on the picture on screen, with
     // our overlays hidden; contrast, saturation, brightness, vignette and tones; the touch screen
     // under the photo or not; a PNG in the screenshots folder.
@@ -3036,21 +3049,24 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_Texture *tex[2] = {nullptr, nullptr}; // with the look
         pause_menu::PhotoPanel panel;
         bool dirty = true;
-        int frame = 0;                        // the game frame it was opened at
+        // the free camera: the frame's GPU work, drawn again (video/gx_capture.h)
+        pica::gx_capture::Scene scene;
+        pica::photo::View view;
+        uint64_t asked = 0;                   // waiting for a frame since then (0: not), before it opens
+        bool view_dirty = false, turning = false, panning = false;
+        int drawn_scale = 1;                  // of the picture on screen
+        double draw_ms = 0;
+        uint64_t moved_at = 0, last_tick = 0;
         std::string toast;
         uint64_t toast_until = 0;
-        // a photo larger than the picture on screen: the frame drawn again at that 3D resolution
-        int render_step = 0;                  // 1 drawing, 2 read it back, 3 the state from before coming back
-        int render_scale = 0, restore_scale = 0;
-        uint64_t render_since = 0;
-        photo::Picture hires[2];
-        std::string render_path;              // where the larger photo goes ("" the screenshots folder)
+        int native = 1;                       // the 3D resolution on screen when it opened
+        int saving = 0;                       // 1 asked, 2 the notice is on screen: the photo is drawn
+        std::string save_path;                // where it goes ("" the screenshots folder)
     } photo_st;
-    // a screen as shown now, read back from its texture (drawn by the GPU or not)
-    auto read_screen = [&](int i) -> photo::Picture {
+    // a picture on the GPU, or a texture of the window, read back
+    auto read_texture = [&](SDL_Texture *t) -> photo::Picture {
         photo::Picture p;
-        SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
-        if (!t || !screen_has_frame[i]) return p;
+        if (!t) return p;
         const int tw = int(t->w), th = int(t->h);
         SDL_Texture *rt = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, tw, th);
         if (!rt) return p;
@@ -3076,6 +3092,40 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_DestroyTexture(rt);
         return p;
     };
+    auto read_screen = [&](int i) -> photo::Picture { // as shown now
+        return screen_has_frame[i] ? read_texture(shown_gpu[i] ? shown_gpu[i] : textures[i]) : photo::Picture{};
+    };
+    // the screen the photo is of: the 3D one (in the towns it is the bottom one), else the top one
+    auto photo_main = [&] { return photo_st.scene.has_3d(1) && !photo_st.scene.has_3d(0) ? 1 : 0; };
+    // the frame drawn again through the free camera, at a 3D resolution
+    auto photo_draw = [&](const pica::photo::View &view, int scale, photo::Picture (&out)[2]) {
+        const uint64_t t0 = SDL_GetTicksNS();
+        const int was = pica::resolution_scale();
+        pica::set_resolution_scale(scale);
+        photo_st.scene.draw(view);
+        for (int i = 0; i < 2; i++) {
+            const auto lcd = photo_st.scene.lcd(i);
+            if (!lcd.address) continue;
+            int gw = 0, gh = 0;
+            if (SDL_GPUTexture *t = pica::gpu::lcd_frame(lcd.address, &gw, &gh, nullptr)) {
+                out[i] = read_texture(gpu_texture(t, gw, gh));
+                continue;
+            }
+            uint32_t w = i ? BOTTOM_WIDTH : TOP_WIDTH, h = SCREEN_HEIGHT, stride = 0, format = 0;
+            const uint8_t *wide = pica::wide_lcd(lcd.address, &w, &h, &stride, &format);
+            photo::Picture p;
+            p.w = int(w), p.h = int(h);
+            p.rgba.resize(size_t(w) * h * 4);
+            if (wide) pica::read_lcd_host(wide, stride, format, p.w, p.h, p.rgba.data());
+            else pica::read_lcd(lcd.address, lcd.stride, lcd.format, p.w, p.rgba.data());
+            if (post_passes.accessibility_active() && !post_passes.gpu_ready())
+                std::memmove(p.rgba.data(), cpu_a11y.process(i, reinterpret_cast<const uint32_t *>(p.rgba.data()), p.w, p.h),
+                             p.rgba.size());
+            out[i] = std::move(p);
+        }
+        pica::set_resolution_scale(was);
+        photo_st.draw_ms = double(SDL_GetTicksNS() - t0) / 1e6;
+    };
     auto photo_look = [&] {
         photo::Look l;
         l.contrast = float(photo_st.panel.contrast) / 100.0f;
@@ -3089,16 +3139,41 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         photo_st.toast = std::move(text);
         photo_st.toast_until = SDL_GetTicks() + 2800;
     };
-    // the 3D resolution's multiple the frozen picture was drawn at
-    auto photo_native_scale = [&] { return std::max(1, photo_st.base[0].h / SCREEN_HEIGHT); };
     // the photo's 3D resolution: the size times the one on screen, at most the renderer's x4
-    auto photo_out_scale = [&] { return std::min(4, photo_native_scale() * std::clamp(photo_st.panel.size, 1, 4)); };
-    auto photo_keys_text = [&] {
+    auto photo_out_scale = [&] {
+        return photo_st.scene.is_open() ? std::min(4, photo_st.native * std::clamp(photo_st.panel.size, 1, 4)) : photo_st.native;
+    };
+    auto photo_keys_text = [&]() -> std::string {
+        if (photo_st.panel.camera)
+            return std::string(ui::L("Mouse: drag to turn, right-drag to pan, wheel to move (Shift: zoom)")) + "\n" +
+                   ui::L("Keys: W A S D turn, R F move, Q E tilt, arrows pan, Page Up / Page Down zoom") + "\n" +
+                   ui::L("Gamepad: sticks turn and pan, triggers move, LB / RB zoom, A save, Y reset, X panel, B back") + "\n" +
+                   ui::L("Enter: save · Backspace: reset · H: hide the panel · B: touch screen · Esc: back");
         return std::string(ui::L("Enter or F12: save · Backspace: reset the look · T: tone · B: touch screen · H: hide the panel · Esc: back")) +
                "\n" + ui::L("Gamepad: A save, Y reset, X panel, Back touch screen, B back");
     };
+    auto photo_reset = [&] { // the camera, or in a flat scene the look
+        if (photo_st.panel.camera) {
+            const bool hide_flat = photo_st.view.hide_flat;
+            photo_st.view = {};
+            photo_st.view.hide_flat = hide_flat;
+            photo_st.view_dirty = true;
+            return;
+        }
+        photo_st.panel.contrast = photo_st.panel.saturation = 100;
+        photo_st.panel.brightness = photo_st.panel.vignette = photo_st.panel.tone = 0;
+        photo_st.dirty = true;
+    };
     auto close_photo = [&] {
-        if (!photo_st.active || photo_st.render_step) return; // a larger photo is being drawn: a moment
+        if (!photo_st.active) return;
+        if (photo_st.scene.is_open()) { // the game's own picture back on its screens, then its memory
+            photo::Picture unused[2];
+            photo_draw({.hide_flat = false}, photo_st.native, unused);
+            photo_st.scene.close();
+        }
+        pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
+        photo_st.saving = 0;
+        photo_st.turning = photo_st.panning = false;
         photo_st.active = false;
         for (SDL_Texture *&tex : photo_st.tex)
             if (tex) SDL_DestroyTexture(tex), tex = nullptr;
@@ -3106,48 +3181,69 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         session::event("photo mode closed");
         set_game_paused(false);
     };
+    // Photo mode opens on the next frame, whose GPU work is kept for the free camera.
     auto open_photo = [&] {
-        if (photo_st.active) return;
+        if (photo_st.active || photo_st.asked) return;
         const goal_replay::Phase ph = goal_replay::phase();
         if (ph == goal_replay::Phase::Starting || ph == goal_replay::Phase::Ending) return;
+        replay_paused = false; // the frame is drawn while the game runs
+        pica::set_frame_interpolation(false);
+        pica::gx_capture::request();
+        photo_st.asked = SDL_GetTicks();
+        if (paused) set_game_paused(false);
+    };
+    auto open_photo_now = [&](pica::gx_capture::Tape tape) {
+        photo_st.asked = 0;
+        const bool kept = !tape.commands.empty();
+        if (!kept) LOG("[photo] no new frame came: the picture as it is");
+        if (kept) photo_st.scene.hold();
         if (!paused) set_game_paused(true, false);
         else pause_menu::set_open(false);
-        freeze_view = back_to_freeze = false;
         photo_st.base[0] = read_screen(0);
         photo_st.base[1] = read_screen(1);
         if (photo_st.base[0].empty()) {
             LOG("[photo] nothing on the top screen at game frame %d", goal_replay::frame_now());
+            photo_st.scene.close();
             set_game_paused(false);
             show_message(ui::L("Photo mode: nothing on screen right now"));
             return;
         }
         photo_st.active = true;
         photo_st.dirty = true;
-        photo_st.frame = goal_replay::frame_now();
+        photo_st.native = photo_st.drawn_scale = std::clamp(photo_st.base[0].h / SCREEN_HEIGHT, 1, 4);
+        photo_st.view = {};
+        photo_st.last_tick = photo_st.moved_at = 0;
+        if (kept) {
+            const uint64_t until = SDL_GetTicks() + 500;
+            while (!kernel::is_stopped() && SDL_GetTicks() < until) SDL_Delay(1);
+            if (kernel::is_stopped()) photo_st.scene.open(std::move(tape));
+            else photo_st.scene.close(), LOG("[photo] the game did not stop in time: the picture as it is");
+        }
         pause_menu::PhotoPanel fresh;
         fresh.size = std::clamp(s.photo_size, 1, 4);
         fresh.show_bottom = photo_st.panel.show_bottom;
+        fresh.camera = photo_st.scene.has_3d(0) || photo_st.scene.has_3d(1);
         photo_st.panel = fresh;
+        photo_st.view_dirty = fresh.camera;
         photo_st.toast.clear();
         session::event("photo mode");
-        LOG("[photo] open at game frame %d (%dx%d)", photo_st.frame, photo_st.base[0].w, photo_st.base[0].h);
+        LOG("[photo] open at game frame %d (%dx%d)%s", goal_replay::frame_now(), photo_st.base[0].w, photo_st.base[0].h,
+            fresh.camera ? ", free camera" : "");
     };
-    // the photo's picture (the look applied), at the 3D resolution it was drawn at
-    auto photo_picture = [&]() -> photo::Picture {
-        const photo::Look look = photo_look();
-        const bool hi = !photo_st.hires[0].empty();
-        photo::Picture top = hi ? photo_st.hires[0] : photo_st.base[0];
-        photo::Picture bottom = hi && !photo_st.hires[1].empty() ? photo_st.hires[1] : photo_st.base[1];
-        photo::Picture pic = photo_st.panel.show_bottom && !bottom.empty() ? photo::compose(top, &bottom) : top;
-        photo::apply_look(pic.rgba.data(), pic.w, pic.h, look); // over the whole photo (the vignette too)
+    // the photo's picture (the look applied): the 3D screen, or both
+    auto photo_picture = [&](const photo::Picture (&from)[2]) -> photo::Picture {
+        photo::Picture pic = photo_st.panel.show_bottom && !from[1].empty() ? photo::compose(from[0], &from[1]) : from[photo_main()];
+        photo::apply_look(pic.rgba.data(), pic.w, pic.h, photo_look()); // over the whole photo (the vignette too)
         return pic;
     };
-    auto save_photo = [&](const std::string &forced_path) -> bool {
-        photo::Picture pic = photo_picture();
+    auto save_photo = [&](const std::string &forced_path, const photo::Picture (&from)[2]) -> bool {
+        photo::Picture pic = photo_picture(from);
         if (pic.empty()) return false;
         std::string path = forced_path;
         if (path.empty()) {
             const std::filesystem::path dir = platform::shots_dir();
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec); // the first photo makes it
             if (!is_safe_screenshot_dir(dir)) return false;
             std::time_t now = std::time(nullptr);
             std::tm local{};
@@ -3169,29 +3265,98 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         else LOG("[photo] %dx%d not written to %s", pic.w, pic.h, path.c_str());
         return ok;
     };
-    // Saves the photo: at once at the 3D resolution on screen, or, larger, once the frame has been
-    // drawn again at that resolution (goal_replay::start_photo: from the kept state before it).
+    // Saves the photo: at once at the 3D resolution on screen; larger, the frame is drawn again (once the notice shows).
     auto photo_save_request = [&](const std::string &path) {
-        if (photo_st.render_step) return;
-        photo_st.render_path = path;
-        const int native = photo_native_scale(), want = photo_out_scale();
-        if (want > native && s.rewind && goal_replay::start_photo(photo_st.frame)) {
-            photo_st.render_step = 1;
-            photo_st.render_scale = want;
-            photo_st.restore_scale = pica::resolution_scale();
-            photo_st.render_since = SDL_GetTicks();
-            replay_speed = 100;
-            pica::set_resolution_scale(want);
-            kernel::set_paused(false); // the frame is drawn again, then the game stops on it
-            photo_toast(ui::L("Drawing the photo…"));
-            return;
+        if (photo_st.saving) return;
+        photo_st.save_path = path;
+        photo_st.saving = 1;
+        photo_toast(ui::L("Drawing the photo…"));
+    };
+    auto photo_save_now = [&] {
+        photo_st.saving = 0;
+        const int want = photo_out_scale();
+        photo::Picture larger[2] = {photo_st.base[0], photo_st.base[1]};
+        if (photo_st.scene.is_open() && want != photo_st.drawn_scale)
+            photo_draw(photo_st.panel.camera ? photo_st.view : pica::photo::View{.hide_flat = false}, want, larger);
+        photo_toast(save_photo(photo_st.save_path, larger) ? ui::L("Photo saved in the screenshots folder")
+                                                           : ui::L("Could not save the photo"));
+    };
+    auto photo_moved = [&] {
+        photo_st.view_dirty = true;
+        photo_st.moved_at = SDL_GetTicks();
+    };
+    // The free camera's controls that act once (as on DS): mouse drags and the wheel.
+    auto photo_mouse = [&](const SDL_Event &e) {
+        pica::photo::View &v = photo_st.view;
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (e.button.button == SDL_BUTTON_LEFT) photo_st.turning = true;
+            else if (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_MIDDLE) photo_st.panning = true;
+        } else if (e.type == SDL_EVENT_MOUSE_MOTION && photo_st.turning) {
+            v.yaw += e.motion.xrel * 0.006f;
+            v.pitch = std::clamp(v.pitch + e.motion.yrel * 0.006f, -pica::photo::kMaxPitch, pica::photo::kMaxPitch);
+            photo_moved();
+        } else if (e.type == SDL_EVENT_MOUSE_MOTION && photo_st.panning) {
+            v.pan_x -= e.motion.xrel * 0.0025f / v.zoom;
+            v.pan_y += e.motion.yrel * 0.0025f / v.zoom;
+            photo_moved();
+        } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+            if (SDL_GetModState() & SDL_KMOD_SHIFT) // some systems turn the wheel sideways with Shift
+                v.zoom = std::clamp(v.zoom * std::pow(1.12f, e.wheel.y != 0 ? e.wheel.y : e.wheel.x), pica::photo::kMinZoom,
+                                    pica::photo::kMaxZoom);
+            else v.dolly = std::clamp(v.dolly + e.wheel.y * 0.06f, pica::photo::kMinDolly, pica::photo::kMaxDolly);
+            photo_moved();
         }
-        if (want > native) LOG("[photo] kept at x%d: no rewind state just before game frame %d", native, photo_st.frame);
-        photo_toast(save_photo(path) ? ui::L("Photo saved in the screenshots folder") : ui::L("Could not save the photo"));
+    };
+    // ... and the held ones, by time: keys by their place, every gamepad.
+    auto photo_tick = [&] {
+        const uint64_t now = SDL_GetTicksNS();
+        const float dt = photo_st.last_tick ? std::min(0.1f, float(now - photo_st.last_tick) / 1e9f) : 0.0f;
+        photo_st.last_tick = now;
+        if (dt <= 0 || !photo_st.panel.camera) return;
+        const bool *keys = SDL_GetKeyboardState(nullptr);
+        const auto pair = [&](SDL_Scancode more, SDL_Scancode less) { return float(keys[more]) - float(keys[less]); };
+        float yaw = pair(SDL_SCANCODE_D, SDL_SCANCODE_A), pitch = pair(SDL_SCANCODE_S, SDL_SCANCODE_W);
+        float roll = pair(SDL_SCANCODE_E, SDL_SCANCODE_Q), dolly = pair(SDL_SCANCODE_R, SDL_SCANCODE_F);
+        float px = pair(SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT), py = pair(SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);
+        float zoom = pair(SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN);
+        for (SDL_Gamepad *pad : pads) {
+            const auto axis = [&](SDL_GamepadAxis a) {
+                const float v = SDL_GetGamepadAxis(pad, a) / 32767.0f;
+                return std::fabs(v) < 0.18f ? 0.0f : v;
+            };
+            const auto button = [&](SDL_GamepadButton b) { return float(SDL_GetGamepadButton(pad, b)); };
+            yaw += axis(SDL_GAMEPAD_AXIS_LEFTX), pitch += axis(SDL_GAMEPAD_AXIS_LEFTY);
+            px += axis(SDL_GAMEPAD_AXIS_RIGHTX), py -= axis(SDL_GAMEPAD_AXIS_RIGHTY);
+            dolly += axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) - axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+            zoom += button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) - button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+            roll += button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) - button(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        }
+        if (yaw == 0 && pitch == 0 && roll == 0 && dolly == 0 && px == 0 && py == 0 && zoom == 0) return;
+        pica::photo::View &v = photo_st.view;
+        v.yaw += yaw * 1.4f * dt;
+        v.pitch = std::clamp(v.pitch + pitch * dt, -pica::photo::kMaxPitch, pica::photo::kMaxPitch);
+        v.roll = std::clamp(v.roll + roll * 0.8f * dt, -pica::photo::kMaxRoll, pica::photo::kMaxRoll);
+        v.dolly = std::clamp(v.dolly + dolly * 0.6f * dt, pica::photo::kMinDolly, pica::photo::kMaxDolly);
+        v.pan_x += px * 0.5f * dt / v.zoom;
+        v.pan_y += py * 0.5f * dt / v.zoom;
+        v.zoom = std::clamp(v.zoom * std::pow(2.0f, zoom * dt), pica::photo::kMinZoom, pica::photo::kMaxZoom);
+        photo_moved();
+    };
+    // The picture on screen: at the 3D resolution of the game, or x1 while the camera moves where that is too slow.
+    auto photo_refresh = [&] {
+        if (!photo_st.scene.is_open()) return;
+        const bool moving = SDL_GetTicks() - photo_st.moved_at < 250;
+        const int scale = moving && (photo_st.drawn_scale < photo_st.native || photo_st.draw_ms > 80) ? 1 : photo_st.native;
+        if (!photo_st.view_dirty && (moving || scale == photo_st.drawn_scale)) return;
+        photo_st.view_dirty = false;
+        photo_draw(photo_st.view, scale, photo_st.base);
+        photo_st.drawn_scale = scale;
+        photo_st.dirty = true;
     };
     // the panel's keys (as on DS)
     auto photo_event = [&](const SDL_Event &e) {
         auto save_now = [&] { photo_save_request(""); };
+        if (photo_st.panel.camera) photo_mouse(e);
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             const int sc = int(e.key.scancode);
             if (sc == SDL_SCANCODE_ESCAPE || matches_shortcut_key(s, SC_PHOTO_MODE, sc) || matches_shortcut_key(s, SC_MENU, sc))
@@ -3199,11 +3364,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || matches_shortcut_key(s, SC_SCREENSHOT, sc))
                 save_now();
             else if (sc == SDL_SCANCODE_BACKSPACE) {
-                const pause_menu::PhotoPanel keep = photo_st.panel;
-                photo_st.panel = pause_menu::PhotoPanel{};
-                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
-                photo_st.panel.size = keep.size;
-                photo_st.dirty = true;
+                photo_reset();
             } else if (sc == SDL_SCANCODE_H) {
                 photo_st.panel.visible = !photo_st.panel.visible;
             } else if (sc == SDL_SCANCODE_B) {
@@ -3223,11 +3384,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             case SDL_GAMEPAD_BUTTON_SOUTH: close_photo(); break;
             case SDL_GAMEPAD_BUTTON_NORTH: photo_st.panel.visible = !photo_st.panel.visible; break;
             case SDL_GAMEPAD_BUTTON_WEST: {
-                const pause_menu::PhotoPanel keep = photo_st.panel;
-                photo_st.panel = pause_menu::PhotoPanel{};
-                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
-                photo_st.panel.size = keep.size;
-                photo_st.dirty = true;
+                photo_reset();
                 break;
             }
             case SDL_GAMEPAD_BUTTON_BACK: photo_st.panel.show_bottom = !photo_st.panel.show_bottom; break;
@@ -3305,13 +3462,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     const int test_replay_at = std::getenv("NTR_REPLAY_AT") ? std::atoi(std::getenv("NTR_REPLAY_AT")) : -1;
     const int test_photo_at = std::getenv("NTR_PHOTO_FRAME") ? std::atoi(std::getenv("NTR_PHOTO_FRAME")) : -1;
     const char *test_photo_out = std::getenv("NTR_PHOTO_OUT");
-    bool test_goal_done = false, test_replay_done = false, test_photo_done = false, test_photo_closing = false;
+    bool test_goal_done = false, test_replay_done = false, test_photo_done = false, test_photo_closing = false, test_photo_asked = false;
 
     uint64_t last_scene = 0;
     Context candidate = CTX_OTHER;
     int candidate_frames = 0;
 
-    std::vector<SDL_Gamepad *> pads;
     int count = 0; // controllers already connected (the launcher consumed their "added" events)
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int j = 0; j < count; j++)
@@ -3624,6 +3780,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
             // photo mode: its panel and keys take every input
             if (photo_st.active) {
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) photo_st.turning = photo_st.panning = false;
                 if (!is_second_window_event(e) && !pause_menu::handle_photo_event(e)) photo_event(e);
                 continue;
             }
@@ -3807,7 +3964,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && test_photo_out && screen_has_frame[0]) {
                 test_photo_done = true;
                 open_photo();
-                if (photo_st.active) {
+            }
+            if (test_photo_done && !test_photo_closing && !test_photo_asked && photo_st.active) {
+                test_photo_asked = true;
+                {
                     if (const char *look = std::getenv("NTR_PHOTO_LOOK")) {
                         int bottom = 0;
                         std::sscanf(look, "%d,%d,%d,%d,%d,%d", &photo_st.panel.contrast, &photo_st.panel.saturation,
@@ -3815,6 +3975,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         photo_st.panel.show_bottom = bottom != 0;
                     }
                     if (const char *size = std::getenv("NTR_PHOTO_SIZE")) photo_st.panel.size = std::clamp(std::atoi(size), 1, 4);
+                    if (const char *view = std::getenv("NTR_PHOTO_VIEW")) // yaw, pitch, forward, zoom
+                        std::sscanf(view, "%f,%f,%f,%f", &photo_st.view.yaw, &photo_st.view.pitch, &photo_st.view.dolly,
+                                    &photo_st.view.zoom);
+                    photo_st.view_dirty = photo_st.panel.camera;
+                    photo_refresh();
                     photo_save_request(test_photo_out);
                     test_photo_closing = !std::getenv("NTR_PHOTO_STAY");
                 }
@@ -3839,7 +4004,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             static const int quit_at = std::getenv("NTR_QUIT_AT") ? std::atoi(std::getenv("NTR_QUIT_AT")) : -1;
             if (quit_at >= 0 && gf >= quit_at && !goal_replay::active() && !photo_st.active)
                 clean_shutdown(0, "test frame reached");
-            if (test_photo_closing && photo_st.active && !photo_st.render_step) { // once the photo is written
+            if (test_photo_closing && photo_st.active && !photo_st.saving) { // once the photo is written
                 test_photo_closing = false;
                 close_photo();
             }
@@ -3847,48 +4012,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool on = ph != goal_replay::Phase::Off;
             kernel::set_slow(on && replay_speed < 100 ? (replay_speed >= 50 ? 2 : 4) : 1);
             if (!paused) kernel::set_paused(on && replay_paused && ph == goal_replay::Phase::Running);
-            // a larger photo: the frame drawn again (1), read back once shown (2), then the state from
-            // before (3); 8 seconds at most (a slow PC at x4), or the photo stays at the size on screen
-            if (photo_st.render_step == 1 && ph == goal_replay::Phase::Held) {
-                photo_st.render_step = 2;
-            } else if (photo_st.render_step == 2) {
-                photo_st.hires[0] = read_screen(0);
-                photo_st.hires[1] = read_screen(1);
-                if (photo_st.hires[0].h != photo_st.render_scale * SCREEN_HEIGHT) {
-                    LOG("[photo] the frame came back at %dx%d, not at x%d: kept at the size on screen", photo_st.hires[0].w,
-                        photo_st.hires[0].h, photo_st.render_scale);
-                    photo_st.hires[0] = photo_st.hires[1] = {};
+            if (photo_st.asked) { // the frame is there, or the game shows none: the picture as it is
+                pica::gx_capture::Tape tape;
+                if (pica::gx_capture::take(tape) || SDL_GetTicks() - photo_st.asked > 3000) {
+                    pica::gx_capture::cancel();
+                    open_photo_now(std::move(tape));
                 }
-                photo_st.render_step = 3;
-                goal_replay::stop();
-                kernel::set_paused(false); // the state from before comes back at the game's next safe point
-                pica::set_resolution_scale(photo_st.restore_scale);
-            } else if (photo_st.render_step == 1 && SDL_GetTicks() - photo_st.render_since > 8000) {
-                LOG("[photo] the frame was not drawn again in time: kept at the size on screen");
-                photo_st.render_step = 3;
-                goal_replay::stop();
-                kernel::set_paused(false);
-                pica::set_resolution_scale(photo_st.restore_scale);
             }
             bool failed = false;
             if (goal_replay::take_finished(failed)) {
                 replay_paused = false;
                 kernel::set_slow(1);
-                if (photo_st.render_step) { // the larger photo is read (or not): the game stops again
-                    pica::set_resolution_scale(photo_st.restore_scale);
-                    kernel::set_paused(true);
-                    photo_st.render_step = 0;
-                    const bool hi = !photo_st.hires[0].empty();
-                    const bool ok = save_photo(photo_st.render_path);
-                    photo_st.hires[0] = photo_st.hires[1] = {};
-                    photo_toast(!ok ? ui::L("Could not save the photo")
-                                    : hi ? ui::L("Photo saved in the screenshots folder")
-                                         : ui::L("Photo saved at the 3D resolution on screen"));
-                } else {
-                    if (!paused) kernel::set_paused(false);
-                    if (failed) show_message(ui::L("The replay cannot start now"));
-                    session::event("goal replay over");
-                }
+                if (!paused) kernel::set_paused(false);
+                if (failed) show_message(ui::L("The replay cannot start now"));
+                session::event("goal replay over");
                 std::lock_guard lk(audio_lock);
                 restart_audio_locked();
             }
@@ -4049,6 +4186,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // Fast-forward (hold R2 / Tab or toggle F2): smoothly accelerate presentation pacing
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
+        set_match_difficulty(s.match_difficulty);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -4300,6 +4438,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             big_screen.store(a1 > a0 ? 1 : 0, std::memory_order_release);
         }
         const float px_per_unit = output_pixels_per_unit(renderer);
+        if (photo_st.active) photo_tick(), photo_refresh();
         if (photo_st.active && photo_st.dirty) { // the look on copies of the frozen screens
             photo_st.dirty = false;
             const photo::Look look = photo_look();
@@ -4311,23 +4450,31 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (photo_st.tex[i]) SDL_DestroyTexture(photo_st.tex[i]);
                     photo_st.tex[i] =
                         SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, pic.w, pic.h);
-                    if (photo_st.tex[i]) SDL_SetTextureScaleMode(photo_st.tex[i], scale_mode());
+                    if (photo_st.tex[i]) SDL_SetTextureScaleMode(photo_st.tex[i], SDL_SCALEMODE_LINEAR);
                 }
                 if (photo_st.tex[i]) SDL_UpdateTexture(photo_st.tex[i], nullptr, pic.rgba.data(), pic.w * 4);
             }
         }
         button_view = photo_st.active || goal_replay::active() ? game::button_play::View{} : game::button_play::shown();
-        for (int i : {layout.first, 1 - layout.first}) {
-            if (!layout.shown[i]) continue;
-            if (photo_st.active) { // the frozen picture with its look; the touch screen when asked
-                SDL_Texture *t = photo_st.tex[i];
-                if (!t || (i == 1 && !photo_st.panel.show_bottom)) continue;
-                const float k = float(t->h) / SCREEN_HEIGHT;
-                SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
-                SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
-                SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
-                continue;
+        if (photo_st.active) { // the photo over the whole window (as on DS), the touch screen under it when asked
+            SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+            int ow = 0, oh = 0;
+            SDL_GetRenderOutputSize(renderer, &ow, &oh);
+            const bool both = photo_st.panel.show_bottom && photo_st.tex[1];
+            SDL_Texture *t = photo_st.tex[both ? 0 : photo_main()];
+            if (t && ow > 0 && oh > 0) {
+                const float w = float(t->w) / float(t->h), h = both ? 2.0f : 1.0f; // in heights of a screen
+                const float k = std::min(float(ow) / w, float(oh) / h);
+                const SDL_FRect at = {(float(ow) - w * k) / 2, (float(oh) - h * k) / 2, w * k, k};
+                SDL_RenderTexture(renderer, t, nullptr, &at);
+                const float bw = w * float(BOTTOM_WIDTH) / float(TOP_WIDTH); // as in the file (photo::compose)
+                const SDL_FRect under = {(float(ow) - bw * k) / 2, at.y + k, bw * k, k};
+                if (both) SDL_RenderTexture(renderer, photo_st.tex[1], nullptr, &under);
             }
+            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+        }
+        for (int i : {layout.first, 1 - layout.first}) {
+            if (!layout.shown[i] || photo_st.active) continue;
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             // the source rect is in native pixels; frames may be rendered larger
@@ -4581,7 +4728,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 hints_area = free_band({0, 0, float(ww), float(wh)}, layout.as_result(), on_window);
                 if (hints_area.w > 0)
                     for (const auto &h : button_view.hints)
-                        for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"SELECT", C_SELECT}})
+                        for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"R", C_R}, {"SELECT", C_SELECT}})
                             if (std::strcmp(h.button, name) == 0) button_hints.emplace_back(control, h.text);
             }
             const bool hints_shown = !button_hints.empty();
@@ -4643,10 +4790,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         if (photo_st.active) {
-            const int out_scale = photo_out_scale(), native_scale = photo_native_scale();
-            photo_st.panel.out_w = photo_st.base[0].w / native_scale * out_scale;
-            photo_st.panel.out_h = photo_st.base[0].h / native_scale * out_scale *
-                                   (photo_st.panel.show_bottom && !photo_st.base[1].empty() ? 2 : 1);
+            const int out_scale = photo_out_scale(), shown = std::max(1, photo_st.base[0].h / SCREEN_HEIGHT);
+            const bool both = photo_st.panel.show_bottom && !photo_st.base[1].empty();
+            photo_st.panel.out_w = photo_st.base[both ? 0 : photo_main()].w / shown * out_scale;
+            photo_st.panel.out_h = photo_st.base[0].h / shown * out_scale * (both ? 2 : 1);
+            photo_st.panel.zoom = photo_st.view.zoom;
+            photo_st.panel.roll_deg = photo_st.view.roll * 57.29578f;
+            photo_st.panel.hide_flat = photo_st.view.hide_flat;
             photo_st.panel.keys = photo_keys_text();
             const pause_menu::PhotoPanel before = photo_st.panel;
             SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
@@ -4657,24 +4807,29 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (now.contrast != before.contrast || now.saturation != before.saturation || now.brightness != before.brightness ||
                 now.vignette != before.vignette || now.tone != before.tone)
                 photo_st.dirty = true;
+            if (now.zoom != before.zoom || now.roll_deg != before.roll_deg || now.hide_flat != before.hide_flat) {
+                photo_st.view.zoom = now.zoom;
+                photo_st.view.roll = now.roll_deg / 57.29578f;
+                photo_st.view.hide_flat = now.hide_flat;
+                photo_moved();
+            }
             if (now.size != before.size) {
                 s.photo_size = now.size;
                 s.save();
             }
+            if (photo_st.saving == 1) photo_st.saving = 2; // the notice goes on screen with this frame
+            else if (photo_st.saving) photo_save_now();
             if (pa == pause_menu::PhotoAction::Save) photo_save_request("");
             else if (pa == pause_menu::PhotoAction::Reset) {
-                const pause_menu::PhotoPanel keep = photo_st.panel;
-                photo_st.panel = pause_menu::PhotoPanel{};
-                photo_st.panel.visible = keep.visible, photo_st.panel.show_bottom = keep.show_bottom,
-                photo_st.panel.size = keep.size;
-                photo_st.dirty = true;
+                photo_reset();
             } else if (pa == pause_menu::PhotoAction::Close) {
                 close_photo();
             }
             // NTR_PHOTO_SHOT=<file.png> (tests): the window in photo mode, a moment after it opened, then quit
             static const char *photo_shot = std::getenv("NTR_PHOTO_SHOT");
             static int photo_shot_frames = 0;
-            if (photo_shot && photo_st.active && !photo_st.render_step && ++photo_shot_frames == 40) {
+            if (photo_shot && photo_st.active && !photo_st.saving && ++photo_shot_frames == 40) {
+                SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, photo_shot)) LOG("photo shot skipped for %s", photo_shot);
                 if (surface) SDL_DestroySurface(surface);

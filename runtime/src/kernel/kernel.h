@@ -389,6 +389,7 @@ struct Kernel {
     // thread never block on k().lock and ticks() reads a consistent monotonic snapshot without taking a lock.
     std::mutex pause_lock;
     std::condition_variable pause_cv;
+    bool current_stopped = false;    // the running thread waits for the end of the pause (kernel lock held)
     std::atomic<bool> paused{false}; // suspended while the in-game pause menu is open
     std::atomic<int> host_work{0}; // host work outside guest threads that left the lock (the DSP's mixing)
     std::atomic<int> speed_scale{1}; // physical clock speed multiplier [1, 10] (ignored in fixed_clock mode)
@@ -411,6 +412,10 @@ void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook);
 
 void set_paused(bool paused);
 bool is_paused();
+// Paused, and the game's running thread has come to a stop: nothing of the game writes to its memory (a thread waiting
+// for the GPU stays at the door while the caller holds gx_lock). False when not known at once: ask again.
+bool is_stopped();
+void note_stopped(bool stopped); // the running thread waits, outside of the kernel's own waits (kernel lock held)
 void set_speed(int scale);
 int speed();
 // slow motion (goal replays): the game's clock runs at 1/divisor of real time (1 to 8); not
