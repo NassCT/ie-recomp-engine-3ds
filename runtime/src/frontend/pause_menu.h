@@ -121,6 +121,7 @@ struct PhotoPanel {
     int contrast = 100, saturation = 100, brightness = 0, vignette = 0, tone = 0;
     bool show_bottom = false;
     int size = 1;       // 1..4: times the 3D resolution
+    bool sized = true;  // the scene can be drawn again larger; not a picture without 3D, whose size is not offered
     int out_w = 0, out_h = 0; // the photo's size in pixels
     std::string keys;   // the keys, under the settings
     bool camera = false; // the scene is 3D: the free camera

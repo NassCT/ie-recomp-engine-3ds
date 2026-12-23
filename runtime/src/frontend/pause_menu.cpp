@@ -5037,7 +5037,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
         const float list_top = from.y, list_end = from.y + list_h;
 
         // A gamepad's D-pad: up and down choose a setting, left and right change it.
-        const int rows = (d.camera ? 3 : 0) + 7;
+        const int rows = (d.camera ? 3 : 0) + (d.sized ? 7 : 6);
         const bool pad = kit().pad;
         if (!pad) d.row = -1;
         else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)) d.row = (d.row + 1) % rows;
@@ -5111,7 +5111,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
             opt(ui::L("Touch screen"), ui::L("The bottom screen under the photo."), U(kToggleW), U(kToggleH),
                 [&] { toggle("##ph_bottom", d.show_bottom); });
         }, [&](int by) { d.show_bottom = by > 0; });
-        {
+        if (d.sized) {
             const std::vector<std::string> sizes = {"×1", "×2", "×3", "×4"};
             char desc[96];
             std::snprintf(desc, sizeof desc, ui::L("%d × %d pixels"), d.out_w, d.out_h);

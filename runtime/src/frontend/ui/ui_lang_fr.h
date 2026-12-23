@@ -318,7 +318,7 @@ inline constexpr UiText kUiFrench[] = {
     {"D-pad ",
      "Croix directionnelle "},
     {"D-pad: settings · %s: save · %s: reset · %s: hide the panel · %s: touch screen · %s: back",
-     "Croix : réglages · %s : enregistrer · %s : réinitialiser · %s : cacher le panneau · %s : écran tactile · %s : retour"},
+     "Croix directionnelle : réglages · %s : enregistrer · %s : réinitialiser · %s : cacher le panneau · %s : écran tactile · %s : retour"},
     {"DEVICE",
      "APPAREIL"},
     {"DS BUTTONS",

@@ -4848,6 +4848,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool both = photo_st.panel.show_bottom && !photo_st.base[1].empty();
             photo_st.panel.out_w = photo_st.base[both ? 0 : photo_main()].w / shown * out_scale;
             photo_st.panel.out_h = photo_st.base[0].h / shown * out_scale * (both ? 2 : 1);
+            photo_st.panel.sized = photo_st.scene.is_open();
             photo_st.panel.zoom = photo_st.view.zoom;
             photo_st.panel.roll_deg = photo_st.view.roll * 57.29578f;
             photo_st.panel.hide_flat = photo_st.view.hide_flat;
