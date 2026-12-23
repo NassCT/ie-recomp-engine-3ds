@@ -239,6 +239,17 @@ void test_choice() {
     CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));
 }
 
+void test_replay() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x3D, 0x25); // after a goal: Watch again, Return to the match
+    m.area(0, 0x1A, 9, 6, 140, 40);
+    m.area(1, 0x1B, 9, 14, 140, 40);
+    CHECK(l.frame(m, kManager, press(kA)).view.area.id == 0x1B);
+    l.frame(m, kManager, {});
+    CHECK(l.frame(m, kManager, press(kUp)).view.area.id == 0x1A);
+}
+
 void test_teams() {
     Fake m;
     Logic l;
@@ -306,6 +317,7 @@ int main() {
     test_defence();
     test_set_piece();
     test_choice();
+    test_replay();
     test_teams();
     test_elsewhere();
     test_text_speed();

@@ -23,6 +23,7 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | | Y held | the D-pad moves the view | the game's own |
 | | L or R held | the burning phase | the game's own |
 | Kick-off, set piece | A | the kick, to the team-mate in the direction held | the game's kick function |
+| After a goal | D-pad, A | Return to the match first, then Watch again | the screen's own touch handler |
 | Duel, shot, defence, techniques | D-pad, A | a yellow frame on the commands; A takes it | the screen's own touch handler |
 | | X / B | the techniques / back, when the screen has them | the screen's own touch handler |
 

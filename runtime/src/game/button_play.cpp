@@ -25,7 +25,9 @@ constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassPenalty = 0x00F3CA20u, kCla
 // The teams shown before a match: the game takes A only until its Info and Next buttons are there.
 constexpr uint32_t kClassTeams = 0x00F4014Cu;
 constexpr int kAreaNext = 0x0A, kAreaStart = 0x01;
-constexpr uint32_t kStatePlay = 4;
+// After a goal: Watch again above Return to the match, which the frame starts on.
+constexpr int kAreaReturn = 0x1B;
+constexpr uint32_t kStatePlay = 4, kStateReplay = 0x3D;
 
 constexpr int kAreaTimeout = 0x14, kAreaShoot = 0x15, kAreaTactics = 0x16;
 
@@ -319,9 +321,10 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         chase_ = 0;
         if (action)
             std::erase_if(areas, [](const Area &a) { return a.id >= kAreaTimeout && a.id <= kAreaTactics; });
+        const int first = !action ? kAreaStart : state == kStateReplay ? kAreaReturn : -1;
         Pad p = pad;
         if (look) p.held &= ~uint32_t(kDirections), p.x = p.y = 0;
-        if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action, action ? -1 : kAreaStart)) {
+        if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action, first)) {
             out.taken = kA | kB | directions | (action ? kX | kY : kL);
         } else if (choices_ = 0; action && (state == kStatePlace || state == kStatePlayer)) {
             field_choice(m, p, out);
