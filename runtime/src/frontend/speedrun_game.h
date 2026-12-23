@@ -56,8 +56,9 @@ public:
     void set_enabled(bool timer_on, bool stats_on);
     // The game's state, as often as it is read (every 100 ms in sdl.cpp).
     void state(const ie3_save::Ie3MemoryState &st);
-    // The game's clock (kernel ticks); `counting` false while the time must not count (a goal replay).
-    void clock(uint64_t ticks, bool counting = true);
+    // The game's clock (kernel ticks); `counting` false while the time must not count (the pause menu).
+    // `replay`: a goal replay shows another moment, then the game is back at this one.
+    void clock(uint64_t ticks, bool counting = true, bool replay = false);
     // The 3DS buttons held (frontend.h BTN_*) and the host's time in ms: L + R + Select for a new run.
     void buttons(uint32_t held, uint64_t now_ms);
     // One frame of a match's memory (the detailed statistics); `detailed` false: only the goals.
@@ -132,9 +133,9 @@ private:
 // (ie3ogre, ie3bomb...): the splits go to <data>/speedrun/<stem>.json (NTR_SPEEDRUN_FILE: another file).
 void init(const std::string &game_title, const std::string &stem);
 // Each turn of the main loop: the settings, the game's state read last, whether a match's memory can be
-// read now (the Play scene of an 11v11 match), the buttons held, the game's clock.
+// read now (the Play scene of an 11v11 match), the buttons held, and whether the game is stopped or replays a goal.
 void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
-           bool counting);
+           bool paused, bool replay);
 void assist(const char *reason); // rewind, fast_forward, save_state, debug (a memory poke)
 void restart();
 void shutdown();

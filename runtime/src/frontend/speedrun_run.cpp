@@ -146,8 +146,8 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
     last_chapter_ = chapter;
 }
 
-void Ie3Run::clock(uint64_t ticks, bool counting) {
-    if (!counting) { // a goal replay goes back in time, then to where the match was: no jump of the match
+void Ie3Run::clock(uint64_t ticks, bool counting, bool replay) {
+    if (replay) { // it goes back in time, then to where the match was: no jump of the match
         have_ticks_ = false;
         jump_until_ = 0;
         return;
@@ -163,7 +163,7 @@ void Ie3Run::clock(uint64_t ticks, bool counting) {
     }
     uint64_t step = ticks > last_ticks_ ? ticks - last_ticks_ : 0;
     last_ticks_ = ticks;
-    if (step > kMaxStepTicks) return;
+    if (step > kMaxStepTicks || !counting) return;
     tick_rest_ += step;
     const int64_t frames = int64_t(tick_rest_ / kTicksPerFrame);
     tick_rest_ %= kTicksPerFrame;

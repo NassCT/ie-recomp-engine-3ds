@@ -348,6 +348,33 @@ void test_stats_back_in_time() {
         frames(1);
         expect(stats().goals == 0 && stats().shots == 0 && stats().techniques == 0, "a state loaded: as they were then");
     }
+    // From the pause menu, the game may load before the clock is read again: a state of this match, then one of
+    // the street, which gives no card.
+    const auto pause = [&] {
+        for (int i = 0; i < 30; ++i) r.clock(ticks, false);
+    };
+    goals = 1;
+    frames(300);
+    pause();
+    ticks = saved;
+    goals = 0;
+    frames(1);
+    expect(stats().goals == 0 && stats().shots == 0, "a state loaded from the pause menu: as they were then");
+    frames(700);
+    pause();
+    ticks = 50 * kSecond;
+    r.clock(ticks);
+    r.state(town);
+    expect(!r.in_match() && !r.take_card(), "a match left from the pause menu gives no card");
+    ticks = saved;
+    r.clock(ticks);
+    r.state(play);
+    // Time spent in the pause menu is no jump: nothing changes.
+    frames(60);
+    const int64_t before_pause = stats().possession_frames;
+    pause();
+    frames(1);
+    expect(stats().possession_frames == before_pause + 1, "the pause menu leaves the statistics");
     // Rewind, a few frames at a time, then play on.
     tp = 60;
     frames(300);
@@ -369,7 +396,7 @@ void test_stats_back_in_time() {
     expect(r.in_match() && std::llabs(stats().possession_frames - held) <= 60, "back in the match: its statistics again");
     // A goal replay shows an earlier moment, then the match goes on: nothing changes, and its end is its end.
     const int64_t before_replay = stats().possession_frames;
-    r.clock(saved - 3 * kSecond, false);
+    r.clock(saved - 3 * kSecond, false, true);
     frames(1);
     expect(stats().possession_frames == before_replay + 1, "a goal replay leaves the statistics");
     // A state never seen: counted from there.
@@ -416,7 +443,7 @@ void test_ie3_run(const std::string &dir) {
     expect(r.timer().frames() == before_jump, "a jump of the clock is not time played");
     // Not counting (a goal replay): the time goes by without being counted.
     ticks += 3 * kSecond;
-    r.clock(ticks, false);
+    r.clock(ticks, false, true);
     r.clock(ticks);
     expect(r.timer().frames() == before_jump, "a goal replay's time is not counted");
 

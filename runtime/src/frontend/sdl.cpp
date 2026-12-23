@@ -1800,7 +1800,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
-                                !goal_replay::active());
+                                false, goal_replay::active());
                 hl_new_state = false;
             }
             bool story_active = achievements::manager().story_gameplay_active();
@@ -3989,7 +3989,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (ff_active) speedrun::assist("fast_forward");
         }
         speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
-                        paused ? 0u : input().buttons, !paused && !goal_replay::active());
+                        paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
 
         // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
