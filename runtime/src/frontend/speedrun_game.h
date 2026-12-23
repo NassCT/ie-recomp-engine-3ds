@@ -16,6 +16,8 @@
 // - In-game time: the game's own clock (the kernel's ticks), in 3DS frames; the pause menu stops the
 //   game, so its time is not counted, nor is a goal replay's.
 // - Rewind, fast forward, savestate loads and memory pokes mark the run assisted for good.
+// - The statistics follow the game back in time (rewind, a state loaded): they are the ones of that
+//   moment again. A state loaded out of a match leaves the match, with no card.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -23,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "ie3_save.h"
@@ -91,6 +94,7 @@ private:
     void match_started();
     void match_ended();
     void story_end();
+    void stats_follow_clock(); // the match's statistics at this moment of the game's clock
 
     Timer timer_;
     bool timer_on_ = false, stats_on_ = true;
@@ -111,6 +115,15 @@ private:
     int goals_[2] = {0, 0};
     int64_t match_samples_ = 0;
     bool card_pending_ = false;
+    // The statistics twice a second, by the game's clock.
+    struct Moment {
+        MatchStatsTracker stats;
+        int64_t samples = 0;
+    };
+    std::map<uint64_t, Moment> moments_;
+    uint64_t last_moment_ = 0;
+    bool jumped_ = false;     // the clock jumped since the last frame of a match read
+    uint64_t jump_until_ = 0; // until then, a change of scene comes from that jump
 };
 
 // --- on the game (speedrun_game.cpp) ----------------------------------------------------------

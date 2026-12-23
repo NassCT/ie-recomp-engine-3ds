@@ -305,6 +305,83 @@ frontend::ie3_save::Ie3MemoryState scene(uint8_t id, int chapter = 3, int step =
 
 constexpr uint64_t kSecond = frontend::speedrun::kTicksPerSecond;
 
+// A rewind or a state loaded in a match: its statistics go back with the game, and are not counted twice.
+void test_stats_back_in_time() {
+    namespace ie3 = frontend::ie3_save;
+    frontend::speedrun::Ie3Run r;
+    r.set_enabled(false, true);
+    constexpr uint64_t kFrame = frontend::speedrun::kTicksPerFrame;
+    ie3::Ie3MemoryState play = scene(ie3::kScenePlay), town = scene(ie3::kSceneAdventure);
+    int goals = 0, tp = 90;
+    uint64_t ticks = 100 * kSecond;
+    const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            r.clock(ticks += kFrame);
+            frontend::MatchSample s;
+            s.open_play = true;
+            s.goals[0] = goals;
+            s.holder = 3;
+            s.holder_team = s.team[3] = 0;
+            s.tp[3] = tp;
+            r.match_sample(s);
+        }
+    };
+    const auto stats = [&] {
+        frontend::speedrun::MatchView v;
+        return r.match_view(v) ? v.stats->team(0) : frontend::TeamMatchStats{};
+    };
+    r.clock(ticks);
+    r.state(play);
+    frames(600);
+    const uint64_t saved = ticks; // a state saved here: no goal, no technique
+    const int64_t held = stats().possession_frames;
+    for (int again = 0; again < 3; ++again) {
+        tp = 60;
+        frames(60);
+        goals = 1;
+        frames(300);
+        expect(stats().goals == 1 && stats().shots == 1 && stats().techniques == 1, "a goal and a technique");
+        expect(std::llabs(stats().possession_frames - held - 360) <= 60, "the time with the ball is not counted twice");
+        ticks = saved;
+        goals = 0;
+        tp = 90;
+        frames(1);
+        expect(stats().goals == 0 && stats().shots == 0 && stats().techniques == 0, "a state loaded: as they were then");
+    }
+    // Rewind, a few frames at a time, then play on.
+    tp = 60;
+    frames(300);
+    for (int i = 0; i < 40; ++i) {
+        ticks -= 11 * kFrame;
+        if (i == 20) tp = 90;
+        frames(1);
+    }
+    expect(stats().techniques == 0, "rewind takes the technique back");
+    // A state of the street loaded in the match: the match is left, with no card; and back in it.
+    ticks = 50 * kSecond;
+    r.clock(ticks);
+    r.state(town);
+    expect(!r.in_match() && !r.take_card(), "a match left by a state gives no card");
+    ticks = saved;
+    r.clock(ticks);
+    r.state(play);
+    frames(1);
+    expect(r.in_match() && std::llabs(stats().possession_frames - held) <= 60, "back in the match: its statistics again");
+    // A goal replay shows an earlier moment, then the match goes on: nothing changes, and its end is its end.
+    const int64_t before_replay = stats().possession_frames;
+    r.clock(saved - 3 * kSecond, false);
+    frames(1);
+    expect(stats().possession_frames == before_replay + 1, "a goal replay leaves the statistics");
+    // A state never seen: counted from there.
+    ticks = 5000 * kSecond;
+    frames(1);
+    expect(stats().possession_frames == 1, "a moment never seen starts at zero");
+    // The end of the match still gives its card.
+    frames(700);
+    r.state(town);
+    expect(r.take_card(), "the card at the end of the match");
+}
+
 void test_ie3_run(const std::string &dir) {
     namespace ie3 = frontend::ie3_save;
     using frontend::speedrun::Ie3Run;
@@ -340,6 +417,7 @@ void test_ie3_run(const std::string &dir) {
     // Not counting (a goal replay): the time goes by without being counted.
     ticks += 3 * kSecond;
     r.clock(ticks, false);
+    r.clock(ticks);
     expect(r.timer().frames() == before_jump, "a goal replay's time is not counted");
 
     // An 11v11 match won 2-1 against a named rival: a split; a 4v4 battle is none.
@@ -455,6 +533,7 @@ int main(int argc, char **argv) {
     test_match();
     test_ie3_match_memory();
     test_ie3_run(work.string());
+    test_stats_back_in_time();
     std::filesystem::remove_all(work);
     if (g_failures) return 1;
     std::printf("ok\n");
