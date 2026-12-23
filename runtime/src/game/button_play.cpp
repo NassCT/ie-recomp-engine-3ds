@@ -22,6 +22,9 @@ constexpr uint32_t kManagerMain = 0x2Cu, kManagerSub = 0x30u, kManagerWhich = 0x
 constexpr uint32_t kSceneState = 0x0Cu, kSceneStep = 0x0Du;
 
 constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassPenalty = 0x00F3CA20u, kClassPlacement = 0x00F3F250u;
+// The teams shown before a match: the game takes A only until its Info and Next buttons are there.
+constexpr uint32_t kClassTeams = 0x00F4014Cu;
+constexpr int kAreaNext = 0x0A, kAreaStart = 0x01;
 constexpr uint32_t kStatePlay = 4;
 
 constexpr int kAreaTimeout = 0x14, kAreaShoot = 0x15, kAreaTactics = 0x16;
@@ -215,7 +218,7 @@ std::vector<Area> read_areas(const Memory &m) {
 }
 
 // The direction moves a choice over the areas, A presses the one chosen, B the one that goes back.
-bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action) {
+bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action, int first) {
     if (areas.empty()) return false;
     for (const Area &a : areas) key = key * 31 + uint32_t(a.id);
     // The small button of the corner (the menu) and the one of the techniques are never the first choice.
@@ -228,7 +231,7 @@ bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad,
     if (!chosen) {
         double best = 1e9;
         for (const Area &a : areas) {
-            const double d = a.cx() + 4.0 * a.cy() + (corner(a) || &a == techniques ? 4000 : 0);
+            const double d = a.cx() + 4.0 * a.cy() + (corner(a) || &a == techniques ? 4000 : a.id == first ? -4000 : 0);
             if (d < best) best = d, chosen = &a;
         }
     }
@@ -301,6 +304,11 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const uint32_t type = m.u32(scene);
     const uint32_t state = m.u8(scene + kSceneState);
     const bool action = type == kClassAction || type == kClassPenalty;
+    if (type == kClassTeams) {
+        if (state == 4 && m.u8(scene + kSceneStep) != 0 && choose(read_areas(m), 0x20000, pad, out, false, kAreaNext))
+            out.taken = kA | kDirections;
+        return out;
+    }
     if (!action && type != kClassPlacement) return reset(), out;
 
     const bool look = (pad.held & (action ? kY : kL)) != 0; // the directions move the view, as on the console
@@ -313,7 +321,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
             std::erase_if(areas, [](const Area &a) { return a.id >= kAreaTimeout && a.id <= kAreaTactics; });
         Pad p = pad;
         if (look) p.held &= ~uint32_t(kDirections), p.x = p.y = 0;
-        if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action)) {
+        if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action, action ? -1 : kAreaStart)) {
             out.taken = kA | kB | directions | (action ? kX | kY : kL);
         } else if (choices_ = 0; action && (state == kStatePlace || state == kStatePlayer)) {
             field_choice(m, p, out);
@@ -381,6 +389,12 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     if (timeout && (pad.down & kSelect)) {
         press(out, *timeout);
         out.log = "time-out";
+        return out;
+    }
+    const Area *tactics = holding && (pad.down & kX) ? find(areas, kAreaTactics) : nullptr;
+    if (tactics) { // the matches of 11; the game ignores it while the team has no tactic to use
+        press(out, *tactics);
+        out.log = "tactics";
         return out;
     }
     if (!holding && (pad.down & kX)) {

@@ -3084,6 +3084,14 @@ void draw_general_page() {
                           ui::L("A notice in the corner of the screen when you unlock an achievement."));
     changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
                           ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
+    static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
+    int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
+    if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
+                   {ui::L("As in the game"), ui::L("Fast"), ui::L("Instant")},
+                   ui::L("How fast the letters of a dialogue appear. Instant shows each page at once."))) {
+        s.text_speed = kTextSpeeds[text_speed];
+        changed = true;
+    }
     changed |= speedrun_section(); // Solo only: IE3 has no online play
 
     // Discord Rich Presence is always on with no option to disable it.
@@ -3581,6 +3589,7 @@ void restore_page() {
         s.save();
         break;
     case kPageGeneral:
+        s.text_speed = d.text_speed;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;

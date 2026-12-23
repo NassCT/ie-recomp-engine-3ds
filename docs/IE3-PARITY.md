@@ -92,6 +92,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Language help | « the game's own text stays in the cartridge's language » | same sentence | fixed | wrong on IE3, where the game's language is chosen: « The game's own text follows Game language » |
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
+| Text speed (As in the game, Fast, Instant) | yes | no | fixed | same key `[game] text_speed` |
 | Discord | always on, no option | same | same | |
 | ACCESSIBILITY: colour filter (protanopia, deuteranopia, tritanopia), strength 25–100 % | yes (2026-12-22) | yes | fixed | same daltonization (Fidaner shift on the Machado 2009 matrices, `frontend/accessibility.h`), on the finished screens: a shader pass on the GPU renderer (`video/post/shaders/a11y_color.frag`), the CPU on the software renderer's frames when the window has no shader passes (OpenGL, Direct3D 11); checked in game against the CPU maths (at most 1 level apart, both paths) |
 | ACCESSIBILITY: menu size 75–200 %, high contrast | yes | yes | fixed | same rules: below 100 % the frame shrinks, above it fills the window (side menu as icons when it no longer fits); the notices follow; plain black frame, brighter text, thicker outline |

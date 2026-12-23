@@ -115,6 +115,7 @@ struct Settings {
     bool mute = false;
     std::string ui_language = "en";       // en, fr, it, ja, es, de
     std::string game_language = "auto";   // auto, en, fr, de, it, es
+    std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s

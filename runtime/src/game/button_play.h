@@ -96,7 +96,8 @@ public:
     void reset() { *this = Logic{}; }
 
 private:
-    bool choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action);
+    bool choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action,
+                int first = -1);
 
     void field_choice(const Memory &m, const Pad &pad, Result &out);
 

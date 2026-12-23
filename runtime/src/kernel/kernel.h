@@ -407,7 +407,7 @@ RecompFn lookup(uint32_t addr);
 // pointer (a C++ virtual function): it gets the address called and the recompiled code there, which
 // it runs itself or not. Set before the game starts (game/button_play_hook.cpp).
 using CallHook = void (*)(Ctx *ctx, uint32_t target, RecompFn fn);
-void set_call_hook(const std::array<uint32_t, 2> &addresses, CallHook hook);
+void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook);
 
 void set_paused(bool paused);
 bool is_paused();

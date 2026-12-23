@@ -1,4 +1,4 @@
-# Playing the matches with the buttons
+# Playing the matches with the buttons, and the text speed
 
 On a 3DS a match of Inazuma Eleven 3 is played with the stylus: the buttons only move the view, pause, and hold the
 burning phase. Here the keyboard and the gamepad play it, with the same buttons as in the DS games
@@ -9,6 +9,8 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 
 | Where | Button | What happens | How |
 |---|---|---|---|
+| « Get your stylus ready! » and the other pictures of an event | A | goes on | the game's own: a stylus lifted is one more button there (`0x4000`), A gives it too |
+| The teams before a match | D-pad, A | a yellow frame on Next, Info; A presses it | the screen's own touch handler |
 | Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
 | | L held | the D-pad moves the view | the game's own |
 | Open play | circle pad or D-pad | **the player we control runs that way** (any angle on the stick, 8 ways on the D-pad) | the game's own order of a drawn run |
@@ -16,6 +18,7 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | | B (our ball) | shot, with the game's shoot button when it shows one | the game's kick function, or its button |
 | | A (their ball) | the player we control goes for the ball | the game's own order |
 | | X (their ball) | control the next of our players nearest to the ball | (the module's choice) |
+| | X (our ball) | the T of the matches of 11 (team tactics); not seen working yet, the match tried has none to use | the screen's own touch handler |
 | | Select | time-out, when the game offers it | the screen's own touch handler |
 | | Y held | the D-pad moves the view | the game's own |
 | | L or R held | the burning phase | the game's own |
@@ -26,7 +29,15 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 A yellow arrow marks the player the buttons move. A strip outside the picture says what each button does now, with the
 key or the gamepad button bound to it; a window with no free place shows none rather than cover the game.
 
-Dialogues, yes / no and the menus already answer to the console's buttons: nothing is changed there.
+Dialogues, yes / no, the name keyboard and nearly every menu already answer to the console's buttons: nothing is changed
+there (seen in the pad function of each screen's class; the capsule machine and the wireless screens were not tried).
+
+## Text speed
+
+Pause › General › **Text speed**, as in the DS games: *As in the game* (default), *Fast* (three letters a frame) or
+*Instant* (each page at once). `[game] text_speed = game | fast | instant`. The game writes a page from a count it raises
+on each frame (100 is one letter; negative, the whole page: what A does during a page). `game/text_speed.h` raises that
+count before the game reads it; the game still writes every letter, and a page still waits for A.
 
 ## How it steps in
 
@@ -54,6 +65,9 @@ Nothing is sent to the console's touch panel. A button of the picture is still g
 | Start of a drawn run (match, player) | `0x00EED184`; the path at +0x34 of the player's motion, index +0x84, count +0x85 |
 | Touch areas: 48 entries of 0x4C bytes | `0x08B2A6D8` + 0x24 |
 | View (field = screen + view) | `0x08B1E3E4` (x), `0x08B1E3E8` (z) |
+
+| Manager of the events (dialogues, films, tutorials), its function for the buttons | `0x08B2BC0C`, `0x00CE11BC` |
+| Its talk window: flags, step of the printer, count of the letters | +0x26B4, then +0x08, +0x370D, +0x371A |
 
 An area: +1 id, +3 layer (under 3: a button), +0x0C and +0x10 its place in tiles of 10 px, +0x24 to +0x30 its rectangle,
 +0x34 hidden. A touch reaches a scene in the DS's 256 × 192 units, not in the 320 × 240 of the panel.

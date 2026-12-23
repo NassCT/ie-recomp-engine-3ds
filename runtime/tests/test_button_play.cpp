@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: MIT
 #include "frontend/screen_layout.h"
 #include "game/button_play.h"
+#include "game/text_speed.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -147,6 +148,9 @@ void test_play() {
     CHECK(r.action.kind == Action::Press && r.action.x == 114 && r.action.y == 64);
     r = live(l, m, press(kSelect));
     CHECK(r.action.kind == Action::Press && r.action.x == 304 && (r.taken & kSelect));
+    m.area(2, 0x16, 9, 0, 30, 30); // the tactics of a match of 11
+    r = live(l, m, press(kX));
+    CHECK(r.action.kind == Action::Press && r.action.x == 104 && r.action.y == 14);
 }
 
 void test_defence() {
@@ -220,6 +224,9 @@ void test_choice() {
     m.area(2, 0x02, 19, 20, 80, 40);
     r = l.frame(m, kManager, press(kA));
     CHECK(r.view.area.id == 0x01 && r.action.kind == Action::Press);
+    m.area(3, 0x0F, 29, 3, 30, 30); // the same screen in a match of 11
+    m.area(4, 0x10, 9, 0, 30, 30);
+    CHECK(l.frame(m, kManager, {}).view.area.id == 0x01);
     r = l.frame(m, kManager, press(0, kL | kUp));
     CHECK(!(r.taken & kUp) && (r.taken & kA)); // L held: the view
 
@@ -232,6 +239,22 @@ void test_choice() {
     CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));
 }
 
+void test_teams() {
+    Fake m;
+    Logic l;
+    m.scene(0x00F4014C, 4, 1); // the teams before a match: Info and Next
+    m.area(0, 0x09, 0, 20, 66, 26);
+    m.area(1, 0x0A, 25, 20, 66, 26);
+    Result r = l.frame(m, kManager, press(kA));
+    CHECK(r.view.area.id == 0x0A && r.action.kind == Action::Press && r.action.x == 282);
+    l.frame(m, kManager, {});
+    r = l.frame(m, kManager, press(kLeft));
+    CHECK(r.view.area.id == 0x09 && r.action.kind == Action::None);
+    m.scene(0x00F4014C, 4, 0); // the names still come in: the game's own A
+    r = l.frame(m, kManager, press(kA));
+    CHECK(r.taken == 0 && r.action.kind == Action::None);
+}
+
 void test_elsewhere() {
     Fake m;
     Logic l;
@@ -240,6 +263,20 @@ void test_elsewhere() {
     CHECK(r.taken == 0 && r.action.kind == Action::None && r.view.screen == Screen::None && r.view.hints.empty());
     r = l.frame(m, 0, press(kA));
     CHECK(r.taken == 0);
+}
+
+void test_text_speed() {
+    using namespace game::text_speed;
+    set("fast");
+    CHECK(speed == kFast);
+    set("instant");
+    CHECK(speed == kInstant);
+    set("game");
+    CHECK(speed == kGame);
+    CHECK(count(kGame, 40) == 40);
+    CHECK(count(kFast, 40) == 240 && count(kFast, 240) == 240 && count(kFast, -1) == -1);
+    CHECK(count(kInstant, 0) + 1000 < 0);
+    CHECK(writing(0x02, 3) && !writing(0x02, 4) && !writing(0x12, 3) && !writing(0x42, 3) && !writing(0, 3));
 }
 
 void test_free_band() {
@@ -269,7 +306,9 @@ int main() {
     test_defence();
     test_set_piece();
     test_choice();
+    test_teams();
     test_elsewhere();
+    test_text_speed();
     test_free_band();
     if (!failures) std::printf("test_button_play: ok\n");
     return failures ? 1 : 0;

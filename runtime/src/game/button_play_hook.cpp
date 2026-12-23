@@ -18,12 +18,17 @@
 #include "kernel/kernel.h"
 #include "log.h"
 #include "memory.h"
+#include "text_speed.h"
 
 namespace game::button_play {
 namespace {
 
 constexpr uint32_t kPadDispatch = 0x00C9A0ECu;   // (manager, pressed, held)
 constexpr uint32_t kTouchDispatch = 0x00C9A23Cu; // (manager, {u16 x, y, touching, not valid})
+// The manager of the events (dialogues, tutorials, films) has a function of its own for the buttons. It
+// writes a stylus lifted anywhere as one more button, 0x4000, and some of its pictures ("Get your stylus
+// ready!") wait for that one alone.
+constexpr uint32_t kEventPad = 0x00CE11BCu, kStylusLifted = 0x4000u;
 constexpr uint32_t kKick = 0x00D312D8u;          // (scene, x, y, world x, world z, from the shoot button)
 constexpr uint32_t kStartRun = 0x00EED184u;      // (match, player): the action of a run drawn by the stylus
 constexpr uint32_t kPlayManager = 0x00F3CCA4u;   // the class of the matches' screen manager
@@ -170,7 +175,23 @@ void on_touch(Ctx *ctx, RecompFn fn) {
     fn(ctx);
 }
 
+bool enabled = true; // the matches with the buttons
+
+void write_text(uint32_t manager) {
+    const int speed = text_speed::speed.load(std::memory_order_relaxed);
+    if (speed == text_speed::kGame || !memory.readable(manager + text_speed::kWindow, 0x3720)) return;
+    if (!text_speed::writing(memory.u32(manager + text_speed::kFlags), memory.u8(manager + text_speed::kStep))) return;
+    const uint32_t at = manager + text_speed::kCount;
+    write16(at, uint16_t(text_speed::count(speed, int16_t(memory.u16(at)))));
+}
+
 void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+    if (target == kEventPad) {
+        if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
+        write_text(ctx->r[0]);
+        return fn(ctx);
+    }
+    if (!enabled) return fn(ctx);
     if (target == kTouchDispatch) return on_touch(ctx, fn);
     on_pad(ctx);
     fn(ctx);
@@ -180,8 +201,8 @@ void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
 
 void install() {
     const char *off = std::getenv("NTR_BUTTON_PLAY");
-    if (off && std::strcmp(off, "0") == 0) return;
-    kernel::set_call_hook({kPadDispatch, kTouchDispatch}, on_call);
+    enabled = !(off && std::strcmp(off, "0") == 0);
+    kernel::set_call_hook({kPadDispatch, kTouchDispatch, kEventPad}, on_call);
 }
 
 View shown() {

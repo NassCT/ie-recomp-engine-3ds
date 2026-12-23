@@ -14,6 +14,7 @@
 #include "dump.h"
 #include "frontend.h"
 #include "game/button_play_hook.h"
+#include "game/text_speed.h"
 #include "game/save_store.h"
 #include "goal_replay.h"
 #include "photo_look.h"
@@ -1776,6 +1777,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
             // the speedrun timer and the match statistics (the bot's runs, tests), as with a window
             {
                 const Settings &hs = settings();
+                game::text_speed::set(hs.text_speed);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -4046,6 +4048,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
         // Fast-forward (hold R2 / Tab or toggle F2): smoothly accelerate presentation pacing
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
+        game::text_speed::set(s.text_speed);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {

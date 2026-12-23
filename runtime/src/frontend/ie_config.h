@@ -63,6 +63,8 @@ inline constexpr int kRewindSecondsDefault = 30;
 std::string normalize_color_filter(const std::string &value);
 // the goal replay's settings, to the values the Photo page offers (6, 10, 15 s; 100, 50, 25 %)
 int normalize_replay_seconds(int seconds);
+// [game] text_speed: "fast" or "instant" (any case), else "game"
+std::string normalize_text_speed(const std::string &value);
 // [ui] speedrun_corner: "top_right", "bottom_left", "bottom_right" (any case), else "top_left"
 std::string normalize_speedrun_corner(const std::string &value);
 int normalize_replay_speed(int percent);
@@ -124,6 +126,7 @@ struct IeConfigValues {
     // [game]
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
+    std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;
     int rewind_seconds = kRewindSecondsDefault; // 5..120

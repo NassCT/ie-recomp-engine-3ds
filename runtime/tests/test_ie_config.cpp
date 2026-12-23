@@ -75,6 +75,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.keyboard["goal_replay"].size() == 1 && v.keyboard["goal_replay"][0] == "G" && v.gamepad["goal_replay"].empty());
     CHECK(v.photo_size == 4 && v.replay_offer && v.replay_seconds == 10 && v.replay_speed == 50);
     // the speedrun timer (off, Solo only) and the match statistics card (on), as on DS ([ui], same keys)
+    CHECK(v.text_speed == "game" && normalize_text_speed(" Fast") == "fast" && normalize_text_speed("slow") == "game");
     CHECK(v.match_stats && !v.speedrun_timer && v.speedrun_corner == "top_left");
     CHECK(normalize_speedrun_corner(" Bottom_Right ") == "bottom_right" && normalize_speedrun_corner("middle") == "top_left");
     CHECK(normalize_replay_seconds(7) == 6 && normalize_replay_seconds(11) == 10 && normalize_replay_seconds(30) == 15);
