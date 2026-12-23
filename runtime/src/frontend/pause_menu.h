@@ -37,7 +37,18 @@ struct BenchmarkUi {
     std::vector<BenchmarkUiScale> scales;
 };
 
+// The Display page's preview: the frame the menu opened on, as the window shows its main screen, with the
+// settings of the moment and with those of when the page was opened. Asked for each time the page is drawn.
+struct Preview {
+    bool available = false;        // a frame of the game was kept
+    SDL_Texture *now = nullptr;    // null until it is drawn, a frame or two after the page opens
+    SDL_Texture *before = nullptr; // null until a setting changes the picture
+    int w = 0, h = 0;              // their size, in window pixels
+    bool has_3d = false;           // the frame has 3D in it
+};
+
 struct Callbacks {
+    std::function<Preview()> preview;
     std::function<void()> on_display_changed;
     std::function<void()> on_audio_changed;
     std::function<void()> on_language_changed;

@@ -3,6 +3,7 @@
 
 #include "achievements.h"
 #include "controls_diagram.h"
+#include "display_preview.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -3189,6 +3190,81 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
 
 ImTextureRef as_texture_ref(SDL_Texture *texture) { return ImTextureRef(ImTextureID(intptr_t(texture))); }
 
+// The Display page's preview (as on the DS games): a part of the game's main screen as the window shows it, pixel for
+// pixel, with the settings of the moment; those of when the page was opened while C, Y / Triangle or the button is held.
+// Drag it, push the right stick or use I J K L to look elsewhere. It takes no part in the menu's navigation.
+preview::Point g_preview_at;
+
+void preview_panel(ImDrawList *dl, ImVec2 lo, ImVec2 hi, const Preview &p, bool keys) {
+    panel_back(dl, lo, hi);
+    const float pad = U(16), inner = hi.x - lo.x - 2 * pad;
+    const char *title = ui::L("PREVIEW");
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 12.5f, title);
+    text_at(dl, g_st.fonts.heavy, 12.5f, ImVec2(lo.x + pad, lo.y + U(12)), kYellow, title);
+
+    // Under the picture: what to know about it, then how to compare.
+    const bool pad_used = active_ui_family() != UiFamily::Keyboard;
+    const char *remark = p.now && !p.has_3d ? ui::L("No 3D in this scene: open this page in a town to judge the 3D.")
+                         : pad_used ? ui::L("Your game, at its real size. The right stick shows another part.")
+                                    : ui::L("Your game, at its real size. Drag the picture to see another part.");
+    const ImVec2 rs = text_size(g_st.fonts.text, 12, remark, inner);
+    const float bottom = hi.y - pad - rs.y;
+    text_at(dl, g_st.fonts.text, 12, ImVec2(lo.x + pad, bottom), kMute, remark, inner);
+    const float hold_y = bottom - U(8) - U(30);
+
+    const ImVec2 box(std::floor(lo.x + pad), std::floor(lo.y + U(12) + ts.y + U(8)));
+    // the picture is in pixels, the menu in points (more than one pixel each on some displays)
+    const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    const int view_w = std::max(1, int(inner * px)), view_h = std::max(1, int((hold_y - U(10) - box.y) * px));
+    const preview::Box part = preview::part(p.w, p.h, view_w, view_h, g_preview_at);
+    const ImVec2 shown(float(part.w) / px, float(part.h) / px);
+    const ImVec2 at(box.x + float((view_w - part.w) / 2) / px, box.y + float((view_h - part.h) / 2) / px);
+    const ImVec2 end(at.x + shown.x, at.y + shown.y);
+
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    const char *hold = ui::L("Hold to compare with before");
+    const float key_w = pad_used ? U(22) : key_width("C");
+    const float button_w = std::min(inner - key_w - U(8), sk_width(hold, nullptr, SkSize::Sm));
+    ImGui::SetCursorScreenPos(ImVec2(lo.x + pad, hold_y));
+    ImGui::BeginDisabled(!p.before);
+    sk(hold, nullptr, Tone::Glass, SkSize::Sm, button_w, false, "##compare");
+    bool compare = ImGui::IsItemActive();
+    ImGui::EndDisabled();
+    const float key_x = lo.x + pad + button_w + U(8), key_y = hold_y + U(15);
+    if (pad_used) draw_face(dl, ImVec2(key_x + U(11), key_y), active_pad_family(), 3);
+    else draw_key(dl, key_x, key_y, "C");
+    if (keys) compare |= ImGui::IsKeyDown(ImGuiKey_C) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceUp);
+    compare = compare && p.before;
+
+    if (p.now && part.w > 0 && part.h > 0) {
+        const ImVec2 uv0(float(part.x) / float(p.w), float(part.y) / float(p.h));
+        const ImVec2 uv1(float(part.x + part.w) / float(p.w), float(part.y + part.h) / float(p.h));
+        dl->AddImage(as_texture_ref(compare ? p.before : p.now), at, end, uv0, uv1);
+        ImGui::SetCursorScreenPos(at);
+        ImGui::InvisibleButton("##preview", shown);
+        ImVec2 move(0, 0);
+        if (ImGui::IsItemActive()) move = ImVec2(-ImGui::GetIO().MouseDelta.x, -ImGui::GetIO().MouseDelta.y);
+        if (keys) {
+            const float step = U(700) * ImGui::GetIO().DeltaTime;
+            auto held = [](ImGuiKey stick, ImGuiKey key) {
+                return ImGui::IsKeyDown(key) ? 1.0f : ImGui::GetKeyData(stick)->AnalogValue;
+            };
+            move.x += step * (held(ImGuiKey_GamepadRStickRight, ImGuiKey_L) - held(ImGuiKey_GamepadRStickLeft, ImGuiKey_J));
+            move.y += step * (held(ImGuiKey_GamepadRStickDown, ImGuiKey_K) - held(ImGuiKey_GamepadRStickUp, ImGuiKey_I));
+        }
+        if (move.x != 0 || move.y != 0) g_preview_at = preview::moved(p.w, p.h, part.w, part.h, g_preview_at, move.x * px, move.y * px);
+        if (p.before) {
+            const char *tag = compare ? ui::L("Before") : ui::L("Now");
+            const ImVec2 size = text_size(g_st.fonts.label, 12.5f, tag);
+            const ImVec2 t_lo(at.x + U(6), at.y + U(6)), t_hi(t_lo.x + size.x + U(14), t_lo.y + size.y + U(6));
+            dl->AddRectFilled(t_lo, t_hi, rgba(6, 14, 40, 0.85f), U(3));
+            text_at(dl, g_st.fonts.label, 12.5f, ImVec2(t_lo.x + U(7), t_lo.y + U(3)), compare ? kYellow : kInk, tag);
+        }
+    }
+    dl->AddRect(ImVec2(at.x - 1, at.y - 1), ImVec2(end.x + 1, end.y + 1), rgba(120, 190, 255, 0.35f));
+    ImGui::PopItemFlag();
+}
+
 // A picture that may be written again while the game runs: loaded again when its file changes.
 SDL_Texture *fresh_texture(const std::string &path) {
     if (!g_st.renderer) return nullptr;
@@ -3924,6 +4000,7 @@ void set_open(bool open) {
         g_st.controls_tab_chosen = false;
         g_st.just_opened = true;
         g_nav_ring = g_st.last_was_gamepad;
+        g_preview_at = {};
         g_st.focus_page = false;
         g_st.reset_page_scroll = false;
         g_st.slots_stale = true; // a save may have happened since
@@ -4366,7 +4443,21 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             ImGui::PopItemFlag();
         }
     }
-    const ImVec2 panel_lo(page_lo.x, page_lo.y + head_h), panel_hi(area_hi.x, area_hi.y);
+    ImVec2 panel_lo(page_lo.x, page_lo.y + head_h), panel_hi(area_hi.x, area_hi.y);
+    // The Display page beside its preview, or under it on a narrow window.
+    if (g_st.page == kPageDisplay && g_st.cb.preview) {
+        if (const Preview p = g_st.cb.preview(); p.available) {
+            ImVec2 view_lo = panel_lo, view_hi = panel_hi;
+            if (rail) {
+                view_hi.y = panel_lo.y + std::floor((panel_hi.y - panel_lo.y) * 0.45f);
+                panel_lo.y = view_hi.y + U(10);
+            } else {
+                view_lo.x = panel_hi.x - std::floor((panel_hi.x - panel_lo.x) * 0.46f);
+                panel_hi.x = view_lo.x - U(12);
+            }
+            preview_panel(dl, view_lo, view_hi, p, !popup_open);
+        }
+    }
     panel_back(dl, panel_lo, panel_hi);
     ImGui::SetCursorScreenPos(ImVec2(panel_lo.x, panel_lo.y + U(3)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(24), U(16)));

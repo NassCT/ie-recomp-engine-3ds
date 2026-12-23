@@ -81,6 +81,7 @@ std::unique_ptr<Recording> recording; // under gx_lock
 bool frame_over = false;              // the last command showed a screen: the next one begins a frame
 
 std::atomic<bool> wanted{false};
+std::atomic<bool> drawing{false}, drew{false}; // a command is running; one ran since request
 std::mutex done_lock;
 std::unique_ptr<Tape> done;
 
@@ -149,6 +150,7 @@ void fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
 } // namespace
 
 void before(const uint32_t *c) {
+    drawing = drew = true;
     if (!recording) {
         if (frame_over && wanted.exchange(false)) start("", 60);
         else look_for_go();
@@ -164,6 +166,7 @@ void before(const uint32_t *c) {
 }
 
 void after(const uint32_t *c) {
+    drawing = false;
     const int screen = shown_screen(c);
     frame_over = screen >= 0;
     if (!recording) return;
@@ -186,6 +189,7 @@ void after(const uint32_t *c) {
 void request() {
     std::lock_guard lk(done_lock);
     done.reset();
+    drew = false;
     wanted = true;
 }
 
@@ -194,6 +198,8 @@ void cancel() {
     std::lock_guard lk(done_lock);
     done.reset();
 }
+
+bool coming() { return !wanted || drawing || drew; }
 
 bool take(Tape &out) {
     std::lock_guard lk(done_lock);
@@ -288,6 +294,11 @@ void Scene::draw(const photo::View &view) {
 }
 
 void Scene::close() {
+    put_back();
+    if (lock_.owns_lock()) lock_.unlock();
+}
+
+void Scene::put_back() {
     if (is_open()) {
         for (size_t i = 0; i < pages_.size(); i++) std::memcpy(mem::ptr(pages_[i]), &before_[i * mem::PAGE], mem::PAGE);
         state::Io io(state_, true);
@@ -302,7 +313,6 @@ void Scene::close() {
     draws_3d_[0] = draws_3d_[1] = 0;
     pivot_[0] = pivot_[1] = 1;
     drawn_ = false;
-    if (lock_.owns_lock()) lock_.unlock();
 }
 
 } // namespace pica::gx_capture

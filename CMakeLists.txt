@@ -498,6 +498,18 @@ else()
 endif()
 add_test(NAME test_nav_ring COMMAND test_nav_ring)
 
+add_executable(test_display_preview
+    runtime/tests/test_display_preview.cpp
+)
+target_include_directories(test_display_preview PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_display_preview PRIVATE /W4)
+else()
+    target_compile_options(test_display_preview PRIVATE -Wall -Wextra)
+    target_link_libraries(test_display_preview PRIVATE m)
+endif()
+add_test(NAME test_display_preview COMMAND test_display_preview)
+
 add_executable(test_ui_lang
     runtime/tests/test_ui_lang.cpp
     runtime/src/frontend/ui/ui_lang.cpp

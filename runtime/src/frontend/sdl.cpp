@@ -2159,6 +2159,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // the same passes in the second window (its own renderer, so its own shaders and targets)
     post::Passes sub_post;
     sub_post.configure(post::aa_from_name(s.post_aa), false);
+    // and for the Display page's preview, which has another size
+    post::Passes view_post;
+    view_post.set_renderer(renderer);
     // [accessibility] colour filter and flash limiter on the finished screens (as on the DS
     // games): a shader pass of post_passes / sub_post on the GPU renderer; without it, the
     // software renderer's frames are filtered on the CPU before they are uploaded
@@ -2814,8 +2817,158 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
+    // ---- The Display page's preview (as on DS, display_preview.h). The menu opens on the next frame of the game,
+    // whose GPU work is kept (video/gx_capture.h). While the page shows, that frame is drawn again each time a setting
+    // changes the picture: it becomes the one the window shows, and the page shows a part of it at its real size.
+    // The game's memory is put back before anything else than the menu runs.
+    struct DisplayPreview {
+        uint64_t asked = 0;      // the menu waits for a frame since then (0: it does not)
+        uint64_t tried = 0;      // the page waits for the game to have stopped since then
+        pica::gx_capture::Tape tape;
+        pica::gx_capture::Scene scene;
+        bool wanted = false;     // the page was drawn: asked for by the menu, cleared once a frame
+        std::string drawn;       // what the scene was last drawn with
+        bool uploaded = true;    // that picture is on the window's screens
+        std::string look;        // what `now` shows
+        std::string first_look;  // and `before`
+        SDL_Texture *now = nullptr, *before = nullptr;
+        int w = 0, h = 0;
+    } preview_st;
+    auto drop_preview_pictures = [&] {
+        for (SDL_Texture **t : {&preview_st.now, &preview_st.before})
+            if (*t) SDL_DestroyTexture(*t), *t = nullptr;
+        preview_st.look.clear();
+        preview_st.first_look.clear();
+        preview_st.w = preview_st.h = 0;
+    };
+    // The page is left: the memory as the game had it. The kept frame stays for a next visit, and until the game goes
+    // on no thread of it may take the GPU: one that ends its work while paused would keep it (kernel.cpp, reacquire_cpu).
+    auto close_preview = [&](bool game_goes_on) {
+        if (game_goes_on) preview_st.scene.close();
+        else preview_st.scene.put_back();
+        preview_st.drawn.clear();
+        preview_st.uploaded = true;
+        preview_st.tried = 0;
+        drop_preview_pictures();
+    };
+    // The kept frame with the settings of the moment, as if the game had just shown it.
+    auto draw_preview_scene = [&] {
+        pica::set_frame_interpolation(false);
+        preview_st.scene.draw({.hide_flat = false});
+        for (int i = 0; i < 2; i++) {
+            const auto lcd = preview_st.scene.lcd(i);
+            if (!lcd.address) continue;
+            int gw = 0, gh = 0;
+            bool black = false;
+            if (SDL_GPUTexture *t = pica::gpu::lcd_frame(lcd.address, &gw, &gh, &black)) {
+                std::lock_guard lk(frame_lock);
+                gpu_frame[i] = t;
+                frame_width[i] = gw, frame_height[i] = gh;
+                frame_solid_black[i] = black;
+                frame_dirty[i] = true;
+                continue;
+            }
+            uint32_t w = i ? BOTTOM_WIDTH : TOP_WIDTH, h = SCREEN_HEIGHT, stride = 0, format = 0;
+            const uint8_t *wide = pica::wide_lcd(lcd.address, &w, &h, &stride, &format);
+            std::vector<uint8_t> px(size_t(w) * h * 4);
+            if (wide) pica::read_lcd_host(wide, stride, format, int(w), int(h), px.data());
+            else pica::read_lcd(lcd.address, lcd.stride, lcd.format, int(w), px.data());
+            std::lock_guard lk(frame_lock);
+            frames[i] = std::move(px);
+            gpu_frame[i] = nullptr;
+            frame_width[i] = int(w), frame_height[i] = int(h);
+            frame_dirty[i] = true;
+        }
+        pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
+    };
+    // A screen as the window shows it, alone and at its size there.
+    auto draw_preview_picture = [&](int screen, SDL_Texture *from, int w, int h) -> SDL_Texture * {
+        SDL_Texture *to = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (!to) return nullptr;
+        SDL_SetTextureScaleMode(to, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(to, SDL_BLENDMODE_NONE);
+        const a11y::Mat3 m = a11y::correction(a11y::color_filter_from(s.color_filter),
+                                              float(std::clamp(s.color_strength, 0, 100)) / 100.0f);
+        view_post.configure(post::aa_from_name(s.post_aa), false);
+        view_post.configure_accessibility(m.data(), false);
+        SDL_Texture *was = SDL_GetRenderTarget(renderer);
+        SDL_SetRenderTarget(renderer, to);
+        const SDL_FRect src = {0, 0, float(from->w), float(from->h)}, dst = {0, 0, float(w), float(h)};
+        const SDL_ScaleMode mode =
+            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), dst, 1.0f);
+        if (!view_post.draw(from, src, dst, 1.0f, mode, 1.0f, screen)) {
+            SDL_SetTextureAlphaModFloat(from, 1.0f);
+            SDL_SetTextureScaleMode(from, mode);
+            SDL_RenderTexture(renderer, from, &src, &dst);
+        }
+        if (s.filter == FILTER_LCD) overlay_lcd_mask(renderer, lcd_mask, dst);
+        SDL_SetRenderTarget(renderer, was);
+        return to;
+    };
+    auto display_preview = [&]() -> pause_menu::Preview {
+        pause_menu::Preview out;
+        preview_st.wanted = true;
+        if (!preview_st.scene.is_open()) {
+            if (preview_st.tape.commands.empty()) return out;
+            if (!preview_st.tried) preview_st.tried = SDL_GetTicks();
+            if (!kernel::is_stopped()) { // the game is still ending what it did
+                if (SDL_GetTicks() - preview_st.tried > 1000) preview_st.tape = {};
+                out.available = !preview_st.tape.commands.empty();
+                return out;
+            }
+            preview_st.scene.open(preview_st.tape);
+        }
+        out.available = true;
+        // the screen of the 3D: in the towns the bottom one; without any, the large one
+        const bool top_3d = preview_st.scene.has_3d(0), bottom_3d = preview_st.scene.has_3d(1);
+        const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
+        out.has_3d = top_3d || bottom_3d;
+        char text[160];
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooth_textures),
+                      s.widescreen_margin, s.camera_zoom);
+        if (preview_st.drawn != text) {
+            preview_st.drawn = text;
+            preview_st.uploaded = false; // the window takes it before the menu's next frame
+            draw_preview_scene();
+        } else {
+            preview_st.uploaded = true;
+        }
+        SDL_Texture *from = shown_gpu[screen] ? shown_gpu[screen] : textures[screen];
+        // a screen that is not in this window (second window): as large as the one that is
+        const int sized = layout.rect[screen].h > 0 ? screen : layout.first;
+        const SDL_FRect &rect = layout.rect[sized], &part = layout.src[sized];
+        if (preview_st.uploaded && from && rect.h > 0 && part.h > 0) {
+            int out_w = 0, out_h = 0;
+            SDL_GetRenderOutputSize(renderer, &out_w, &out_h);
+            const float px = std::min(float(out_w) / layout.w, float(out_h) / layout.h);
+            const int h = std::clamp(int(std::lround(rect.h / part.h * SCREEN_HEIGHT * px)), 1, 8192);
+            const int w = std::clamp(int(std::lround(double(h) * from->w / from->h)), 1, 8192);
+            if (w != preview_st.w || h != preview_st.h) drop_preview_pictures(); // nothing to compare with
+            const std::string look = preview_st.drawn + " filter " + std::to_string(int(s.filter)) + " edges " + s.post_aa +
+                                     " screen " + std::to_string(screen);
+            if (look != preview_st.look) {
+                SDL_Texture *made = draw_preview_picture(screen, from, w, h);
+                if (preview_st.now && !preview_st.before) preview_st.before = preview_st.now;
+                else if (preview_st.now) SDL_DestroyTexture(preview_st.now);
+                preview_st.now = made;
+                preview_st.look = look;
+                if (preview_st.first_look.empty()) preview_st.first_look = look;
+                preview_st.w = w, preview_st.h = h;
+            }
+        }
+        out.now = preview_st.now;
+        out.before = preview_st.look != preview_st.first_look ? preview_st.before : nullptr;
+        out.w = preview_st.w, out.h = preview_st.h;
+        return out;
+    };
+
     auto set_game_paused = [&](bool p, bool menu = true) {
-        if (!p) freeze_view = back_to_freeze = false;
+        if (!p) {
+            freeze_view = back_to_freeze = false;
+            close_preview(true);
+            preview_st.tape = {};
+        }
+        if (preview_st.asked) preview_st.asked = 0, pica::gx_capture::cancel(); // paused another way meanwhile
         if (paused == p) return;
         paused = p;
         session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
@@ -2861,6 +3014,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             std::lock_guard lk(input_lock);
             current_input = {};
         }
+    };
+
+    // The pause menu, over the next frame of the game; at once when none comes soon, or during a goal replay.
+    auto open_menu = [&] {
+        if (paused || preview_st.asked) return;
+        if (goal_replay::active()) {
+            set_game_paused(true);
+            return;
+        }
+        pica::gx_capture::request();
+        preview_st.asked = std::max<uint64_t>(SDL_GetTicks(), 1);
     };
 
     // the pause shortcut: pauses, freezes on a double press, resumes (as on DS, run_pause)
@@ -2927,6 +3091,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
 
     pause_menu::Callbacks menu_cb;
+    menu_cb.preview = display_preview;
     menu_cb.on_display_changed = [&] {
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
@@ -3221,6 +3386,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_frame_interpolation(false);
         pica::gx_capture::request();
         photo_st.asked = SDL_GetTicks();
+        preview_st.asked = 0; // this frame is the photo's
         if (paused) set_game_paused(false);
     };
     auto open_photo_now = [&](pica::gx_capture::Tape tape) {
@@ -3852,8 +4018,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         pause_menu::set_open(true);
                     } else if (paused && back_to_freeze) {
                         return_to_freeze();
-                    } else {
-                        set_game_paused(!paused);
+                    } else if (paused) {
+                        set_game_paused(false);
+                    } else if (!photo_st.asked) { // else photo mode opens on the next frame
+                        open_menu();
                     }
                 };
                 if (!paused || freeze_view) {
@@ -4055,6 +4223,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool on = ph != goal_replay::Phase::Off;
             kernel::set_slow(on && replay_speed < 100 ? (replay_speed >= 50 ? 2 : 4) : 1);
             if (!paused) kernel::set_paused(on && replay_paused && ph == goal_replay::Phase::Running);
+            if (preview_st.asked) {
+                pica::gx_capture::Tape tape;
+                const uint64_t waited = SDL_GetTicks() - preview_st.asked;
+                // a slow PC takes its time over a frame; a game that shows none is not waited for
+                if (pica::gx_capture::take(tape) || waited > (pica::gx_capture::coming() ? 2000 : 250)) {
+                    LOG("[menu] waited %d ms for a frame%s", int(waited), tape.commands.empty() ? ": none came" : "");
+                    if (!tape.commands.empty()) preview_st.scene.hold(); // no thread in the middle of a command
+                    set_game_paused(true);
+                    preview_st.tape = std::move(tape);
+                }
+            }
             if (photo_st.asked) { // the frame is there, or the game shows none: the picture as it is
                 pica::gx_capture::Tape tape;
                 if (pica::gx_capture::take(tape) || SDL_GetTicks() - photo_st.asked > 3000) {
@@ -4808,7 +4987,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;
-            set_game_paused(true);
+            open_menu();
         }
         // the control folder's "wshot <name>": the window with the overlays drawn on it
         if (control && !paused) {
@@ -4840,7 +5019,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 control_menu_shot = (control.dir / (control.menu_name + ".png")).string();
                 control_menu_frames = 0;
                 control.menu_page.clear();
-                set_game_paused(true);
+                open_menu();
             }
         }
         if (photo_st.active) {
@@ -4899,7 +5078,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         } else if (paused) {
             SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+            preview_st.wanted = false;
             pause_menu::Action act = pause_menu::render(window, renderer);
+            if (!preview_st.wanted || act != pause_menu::Action::None) close_preview(false);
             if (!control_menu_shot.empty() && ++control_menu_frames >= 8) {
                 SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, control_menu_shot.c_str()))

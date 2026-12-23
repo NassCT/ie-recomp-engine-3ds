@@ -50,7 +50,7 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 | Camera zoom | none | 60–120 %, 90 by default | IE3 only | see below |
 | HUD size | none | removed | fixed | see below |
 | Upscaling (FSR 1) | removed | removed | fixed | the key leaves an older file at its first save |
-| Live preview of the picture | yes | none | left | the DS page redraws a kept frame; IE3 has what it needs (`video/gx_capture.h`, the photo mode's kept frame) |
+| Live preview of the picture | yes | yes | fixed | the frame the menu opened on, drawn again as photo mode does (`video/gx_capture.h`, `frontend/display_preview.h`); same keys and texts (a match is flat on the 3DS: the page says to open it in a town). Seen in the game on Linux (Vulkan and software renderers); not yet on Windows. No « too much for your PC » remark: the time to replay a frame is not the game's |
 | **SCREENS** Display mode, Widescreen, Second window, Screen layout, Swap, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
@@ -208,10 +208,10 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 
 ## Count
 
-- Gaps found on the IE3 side: 48 (44 fixed, 4 left; the data tools and the randomizer, then the four
+- Gaps found on the IE3 side: 48 (45 fixed, 3 left; the data tools and the randomizer, then the four
   accessibility settings, then photo mode and goal replays, then the speedrun timer and the match
   statistics, added on 2026-12-22; the free camera and the match difficulty on 2026-12-23).
-- Left: no Direct3D 12 choice, the graphics card for the 3D, the redrawn 2D, the community languages.
+- Left: no Direct3D 12 choice, the redrawn 2D, the community languages.
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

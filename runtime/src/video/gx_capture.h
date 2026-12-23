@@ -47,6 +47,7 @@ void after(const uint32_t *c);
 // One frame of both screens, from the next one on (any thread); take: true once, when it is there.
 void request();
 void cancel();
+bool coming(); // since request, the game drew something: its frame is on the way, or there
 bool take(Tape &out);
 
 // Does a command (gx_lock held or no game running): what gsp::Gpu does, without its interrupts.
@@ -60,6 +61,7 @@ public:
     void hold(); // before the game is paused: no thread of the game is then in the middle of a command
     void open(Tape tape); // once it has stopped (kernel::is_stopped)
     void close(); // the memory and the GPU as they were
+    void put_back(); // the same, but the game still cannot give its GPU work (it stays stopped)
     bool is_open() const { return !tape_.commands.empty(); }
     bool has_3d(int screen) const { return is_open() && draws_3d_[screen & 1] > 0; }
     // The frame through `view`; the pictures are then in the LCD framebuffers `lcd`.
