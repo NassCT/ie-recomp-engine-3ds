@@ -9,11 +9,13 @@
 // SPDX-License-Identifier: MIT
 #include "button_play_hook.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 
+#include "control_words.h"
 #include "frontend/frontend.h"
 #include "kernel/kernel.h"
 #include "log.h"
@@ -208,6 +210,41 @@ void write_text(uint32_t manager) {
     write16(at, uint16_t(text_speed::count(speed, int16_t(memory.u16(at)))));
 }
 
+// The player's controls in the dialogues (control_words.h). The game copies a whole line into the talk
+// window, cut in rows and pages, and starts its printer (step 1) before the next frame's buttons: the
+// line is replaced there, measured with the game's own function and font.
+constexpr uint32_t kWindow = text_speed::kWindow, kText = kWindow + 0x3508u, kTextRoom = 0x200u; // up to the printer's fields
+constexpr uint32_t kRowWidth = kWindow + 0x371Eu, kPageRows = kWindow + 0x3720u;
+constexpr int kRowMore = 44; // the frame has room for 300 pixels where the field says 256
+constexpr uint32_t kLetterWidth = 0x00DDFE18u; // (font, a letter) -> pixels
+constexpr uint32_t kFont = 0x08B1E0B0u;        // a pointer to the dialogues' font
+
+void write_controls(Ctx *ctx, uint32_t manager) {
+    if (!memory.readable(manager + kWindow, 0x3724) || memory.u8(manager + text_speed::kStep) != 1) return;
+    const uint32_t at = manager + kText;
+    const char *shown = reinterpret_cast<const char *>(mem::ptr(at));
+    const size_t size = size_t(std::find(shown, shown + kTextRoom, char(0)) - shown);
+    if (size == 0 || size == kTextRoom) return;
+    const uint64_t original = control_words::text_fingerprint({shown, size});
+    const control_words::Sentence *ours = control_words::sentence_for(original);
+    control_words::Words words;
+    if (!ours || !control_words::words(ours->language, words)) return;
+    const std::string bytes = control_words::game_bytes(control_words::fill(ours->text, words));
+    if (bytes.empty()) return; // a button bound to nothing, a letter the font has not
+    const uint32_t font = memory.u32(kFont), stack = ctx->r[13];
+    const std::string text = control_words::cut_rows(bytes, int16_t(memory.u16(manager + kRowWidth)) + kRowMore,
+                                                     std::max<int>(1, int16_t(memory.u16(manager + kPageRows))), [&](const char *letter) {
+        ctx->r[13] = stack - 8; // the letter on the game's stack, for its function to read
+        std::memcpy(mem::ptr(ctx->r[13]), letter, 3);
+        const uint32_t w = call_game(ctx, kLetterWidth, {font, ctx->r[13], 0, 0, 0, 0});
+        ctx->r[13] = stack;
+        return int(int32_t(w)) + 1; // the pixel between two letters
+    });
+    if (text.size() >= kTextRoom) return;
+    std::memcpy(mem::ptr(at), text.c_str(), text.size() + 1);
+    LOG("controls: a line of dialogue with the player's controls (%016llx)", static_cast<unsigned long long>(original));
+}
+
 // The match difficulty, once a frame of a match, before the game moves its players.
 void play_harder(uint32_t manager) {
     const int level = match_ai::level.load(std::memory_order_relaxed);
@@ -222,6 +259,7 @@ void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == kPadDispatch) play_harder(ctx->r[0]);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
+        write_controls(ctx, ctx->r[0]);
         write_text(ctx->r[0]);
         return fn(ctx);
     }

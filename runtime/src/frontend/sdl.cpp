@@ -26,6 +26,7 @@
 #include "hle/fs.h"
 #include "ie_config.h"
 #include "launcher.h"
+#include "control_art.h"
 #include "pause_menu.h"
 #include "perf_warning.h"
 #include "second_window.h"
@@ -4695,6 +4696,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const float linear = float(std::clamp(std::min(t, kNoticeS - t) / kSlideS, 0.0, 1.0));
                 notice_shown = 1.0f - (1.0f - linear) * (1.0f - linear);
             }
+            control_art::update();
             pause_menu::set_slow_notice(slow_from, slow_to, notice_shown);
             const std::string active_toast = (!message.empty() && now_ms < message_until) ? message : std::string();
             std::string hud_badge;

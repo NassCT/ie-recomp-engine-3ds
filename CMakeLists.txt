@@ -64,12 +64,14 @@ add_library(runtime OBJECT
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
     runtime/src/game/button_play_hook.cpp
+    runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
     runtime/src/game/save_vault.cpp
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
     runtime/src/frontend/pause_menu.cpp
+    runtime/src/frontend/control_art.cpp
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
@@ -328,6 +330,7 @@ add_executable(test_video_cro
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
     runtime/src/video/raster.cpp
 )
 target_include_directories(test_video_cro PRIVATE runtime/src runtime/include)
@@ -547,6 +550,7 @@ add_executable(test_pica_padded_targets
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -643,6 +647,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
         runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
         runtime/src/video/raster.cpp
         runtime/src/video/widescreen.cpp
     )
@@ -673,6 +678,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -729,6 +735,22 @@ else()
     target_compile_options(test_save_file PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_save_file COMMAND test_save_file ${CMAKE_BINARY_DIR}/test-save-file)
+
+# the player's controls in the game's words and pictures
+add_executable(test_control_words
+    runtime/tests/test_control_words.cpp
+    runtime/src/game/control_words.cpp
+)
+target_include_directories(test_control_words PRIVATE runtime/src runtime/third_party/imgui)
+if(WIN32)
+    target_compile_definitions(test_control_words PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_control_words PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_control_words PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_control_words COMMAND test_control_words)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play

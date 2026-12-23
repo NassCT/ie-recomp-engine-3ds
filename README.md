@@ -101,6 +101,7 @@ Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DE
 | [Development](docs/development/DEVELOPMENT.md) | repository layout, recompiler, runtime, HLE services, PICA200, DSP, CRO loading, tests |
 | [Launcher integration](docs/development/LAUNCHER.md) | CLI/INI contract, SIL OFL shared font fallback, 3DS kit build, and IE Recomp launcher integration |
 | [IE3 6-edition parity](docs/EDITIONS-IE3.md) | verified structural parity across all 6 European cartridges (`code.bin`, CRO modules, `iz::PACKAGE`, saves) |
+| [The player's controls in the game's words](docs/CONTROL-WORDS.md) | dialogues, tutorials and menus name the keys or the gamepad's buttons instead of the stylus |
 | [Playing the matches with the buttons](docs/BUTTON-PLAY.md) | run, pass, shoot, duels and techniques from the keyboard or a gamepad, through the game's own functions |
 | [Save files](docs/SAVE-FILES.md) | our own readable `.iesave` (history, repair), with the console's `.dat` kept next to it; `tools/ie_save.py` |
 | [IE3 save format & RAM](docs/IE3-SAVE.md) | 65,536-byte 4-CRC32 `ina3{O,B,S}_save.dat` schema, EU/Shift-JIS text encoding, and fixed `ina_main3ogre.cro` RAM addresses |

@@ -47,16 +47,19 @@ const char *lookup_catalogue(Lang l, const char *en) {
     return nullptr;
 }
 
+Lang from_code(const char *code) {
+    static constexpr struct {
+        const char *code;
+        Lang lang;
+    } kCodes[] = {{"fr", Lang::Fr}, {"it", Lang::It}, {"ja", Lang::Ja}, {"es", Lang::Es}, {"de", Lang::De}};
+    for (const auto &c : kCodes)
+        if (std::strncmp(code, c.code, 2) == 0) return c.lang;
+    return Lang::En;
+}
+
 } // namespace
 
-void set_language_code(const std::string &code) {
-    if (code.rfind("fr", 0) == 0) g_lang.store(Lang::Fr, std::memory_order_relaxed);
-    else if (code.rfind("it", 0) == 0) g_lang.store(Lang::It, std::memory_order_relaxed);
-    else if (code.rfind("ja", 0) == 0) g_lang.store(Lang::Ja, std::memory_order_relaxed);
-    else if (code.rfind("es", 0) == 0) g_lang.store(Lang::Es, std::memory_order_relaxed);
-    else if (code.rfind("de", 0) == 0) g_lang.store(Lang::De, std::memory_order_relaxed);
-    else g_lang.store(Lang::En, std::memory_order_relaxed);
-}
+void set_language_code(const std::string &code) { g_lang.store(from_code(code.c_str()), std::memory_order_relaxed); }
 
 const char *language_code() {
     switch (g_lang.load(std::memory_order_relaxed)) {
@@ -69,12 +72,15 @@ const char *language_code() {
     }
 }
 
-const char *L(const char *en) {
+namespace {
+const char *translated(Lang l, const char *en) {
     if (!en) return "";
-    const Lang l = g_lang.load(std::memory_order_relaxed);
-    if (l == Lang::En) return en;
-    if (const char *tr = lookup_catalogue(l, en)) return tr;
-    return en;
+    const char *tr = l == Lang::En ? nullptr : lookup_catalogue(l, en);
+    return tr ? tr : en;
 }
+} // namespace
+
+const char *L(const char *en) { return translated(g_lang.load(std::memory_order_relaxed), en); }
+const char *L_in(const char *code, const char *en) { return translated(from_code(code), en); }
 
 } // namespace frontend::ui

@@ -180,6 +180,20 @@ struct Texture {
     std::shared_ptr<const Rgba[]> decoded_owner;
     const Rgba *decoded = nullptr;
 };
+// A texture's identity, whatever its address: the name of its file in an HD pack (gpu/gpu.cpp), and what
+// game/control_words.h knows it by.
+inline uint64_t hash_bytes(const uint8_t *p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
 // latches texture unit 0-2 from the registers
 Texture load_texture(int unit);
 // populates `t.decoded` from the software decoded-texture cache (hashes and decodes on miss/change)

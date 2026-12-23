@@ -19,6 +19,7 @@
 #include "blend_const.h"
 #include "shader_select.h"
 
+#include "game/control_words.h"
 #include "log.h"
 #include "memory.h"
 #include "mods.h"
@@ -140,8 +141,6 @@ struct Surface {
 std::vector<std::unique_ptr<Surface>> surfaces;
 uint64_t use_clock = 0; // top-screen frames so far, for evicting what the game stopped using
 uint64_t list_gen = 1;  // incremented on begin_list and any guest-memory mutation
-
-uint64_t hash_bytes(const uint8_t *p, size_t n);
 
 // Bounded strided hash for render-to-texture overwrite detection (caps work at 4 KiB per surface
 // instead of scanning entire 512 KiB color buffers on every RTT bind).
@@ -271,6 +270,11 @@ struct CachedTexture {
     uint32_t w, h;      // the GPU texture's size: the game's, or an HD replacement's
     uint32_t changes = 0; // times its contents changed: text the game draws into it, not art
     bool is_hd = false;   // true when backed by an HD texture pack / upscaled replacement
+    // a picture that shows the console's controls (game/control_words.h): the words last looked at, and
+    // the image of ours that is in `tex` (null: the original)
+    bool controls = false;
+    uint32_t words = 0;
+    std::shared_ptr<const game::control_words::Image> ours;
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -299,19 +303,6 @@ std::unordered_map<PipelineKey, SDL_GPUGraphicsPipeline *, PipelineKeyHash> pipe
 void invalidate_list_hashes() {
     list_hashes.clear();
     ++list_gen;
-}
-
-uint64_t hash_bytes(const uint8_t *p, size_t n) {
-    uint64_t h = 0xcbf29ce484222325ull;
-    size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        uint64_t w;
-        std::memcpy(&w, p + i, 8);
-        h = (h ^ w) * 0x100000001b3ull;
-        h ^= h >> 29;
-    }
-    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
-    return h;
 }
 
 SDL_GPUSampler *sampler(bool mag_linear, bool min_linear, uint32_t wrap_s, uint32_t wrap_t) {
@@ -470,6 +461,7 @@ struct SurfaceLoad {
 std::vector<DrawRec> batch;
 std::vector<GpuVertex> vertices;
 std::vector<TextureUpload> texture_uploads;
+std::vector<SDL_GPUTexture *> replaced_textures; // draws or uploads still queued may use them: freed by flush
 std::vector<SurfaceLoad> surface_loads;
 std::vector<Surface *> depth_clears; // new depth surfaces start at the far plane
 bool lut_upload = false;
@@ -705,6 +697,7 @@ std::unordered_map<uint64_t, std::string> hd_files; // hash -> PNG, later mods w
 std::unordered_map<uint64_t, HdImage> hd_loaded;
 std::list<uint64_t> hd_lru;
 size_t hd_loaded_bytes = 0;
+std::unordered_set<uint64_t> hd_upscaled; // of hd_files, those the runtime upscaled itself
 bool hd_indexed = false;
 std::atomic<bool> dumping{std::getenv("YW2_DUMP_HD") != nullptr}; // or from the start (testing)
 std::unordered_set<uint64_t> dumped;
@@ -732,16 +725,22 @@ void index_hd_textures() {
     // Upscaled textures first, so that a pack's own wins
     std::vector<fs::path> folders;
     if (upscale::on()) folders.push_back(upscale::cache_folder());
+    const size_t own = folders.size();
     for (const fs::path &folder : mods::texture_folders()) folders.push_back(folder);
-    for (const fs::path &folder : folders)
+    for (size_t i = 0; const fs::path &folder : folders) {
+        const bool upscaled = i++ < own;
         for (auto it = fs::recursive_directory_iterator(folder, ec); it != fs::recursive_directory_iterator();
              it.increment(ec)) {
             std::string name = it->path().filename().string();
             if (name.size() < 20 || it->path().extension() != ".png") continue;
             char *end = nullptr;
             uint64_t h = std::strtoull(name.substr(0, 16).c_str(), &end, 16);
-            if (end && *end == 0) hd_files[h] = it->path().string();
+            if (!end || *end != 0) continue;
+            hd_files[h] = it->path().string();
+            if (upscaled) hd_upscaled.insert(h);
+            else hd_upscaled.erase(h);
         }
+    }
     if (!hd_files.empty()) LOG("textures: %zu HD texture%s", hd_files.size(), hd_files.size() == 1 ? "" : "s");
 }
 
@@ -798,8 +797,9 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 }
 
 SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
-                            uint32_t *rtt_height_out = nullptr) {
+                            uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr) {
     if (is_hd_out) *is_hd_out = false;
+    if (controls_out) *controls_out = false;
     if (rtt_margin_out) *rtt_margin_out = 0;
     if (rtt_height_out) *rtt_height_out = 0;
     // render-to-texture: sample the GPU copy, unless the memory has since been given new
@@ -817,33 +817,55 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     uint64_t h = known->second;
     const TexKey key{t.addr, t.width, t.height, t.format};
     auto it = textures.find(key);
+    namespace words = game::control_words;
+    const uint32_t words_version = words::version();
+    const auto with_controls = [&] {
+        const uint32_t texels = t.width * t.height, scale = texels <= 32768 ? 4 : texels <= 131072 ? 3 : 2;
+        return words::drawn(h, t.width, t.height, scale, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+    };
     if (it != textures.end() && it->second.hash == h) {
-        it->second.last_used = use_clock;
-        if (is_hd_out) *is_hd_out = it->second.is_hd;
-        return it->second.tex;
+        CachedTexture &c = it->second;
+        const bool same = !c.controls || c.words == words_version || with_controls() == c.ours;
+        if (same) {
+            c.words = words_version;
+            c.last_used = use_clock;
+            if (is_hd_out) *is_hd_out = c.is_hd;
+            if (controls_out) *controls_out = c.ours != nullptr;
+            return c.tex;
+        }
     }
     int64_t t0 = now_ns();
     const HdImage *hd = hd_texture(h);
-    uint32_t w = hd ? hd->w : t.width, th = hd ? hd->h : t.height;
-    uint32_t changes = it != textures.end() && it->second.hash != 0 ? it->second.changes + 1 : 0;
+    // a pack's picture stays as it is: its maker chose it; one the runtime upscaled still shows the old controls
+    const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
+    const auto ours = controls ? with_controls() : nullptr;
+    if (ours) hd = nullptr;
+    uint32_t w = hd ? hd->w : ours ? ours->w : t.width, th = hd ? hd->h : ours ? ours->h : t.height;
+    uint32_t changes = it != textures.end() && it->second.hash != 0 && it->second.hash != h ? it->second.changes + 1 : 0;
     if (it != textures.end() && (it->second.w != w || it->second.h != th)) { // an HD texture came or went
-        SDL_ReleaseGPUTexture(dev, it->second.tex);
+        replaced_textures.push_back(it->second.tex);
         textures.erase(it);
         it = textures.end();
     }
     if (it == textures.end())
         it = textures.emplace(key, CachedTexture{make_texture(w, th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                                               SDL_GPU_TEXTUREUSAGE_SAMPLER),
-                                                 h, use_clock, w, th, 0, hd != nullptr})
+                                                 h, use_clock, w, th, 0, hd != nullptr, false, 0, nullptr})
                  .first;
     it->second.last_used = use_clock;
     it->second.hash = h;
     it->second.changes = std::max(it->second.changes, changes);
     it->second.is_hd = (hd != nullptr);
+    it->second.controls = controls;
+    it->second.words = words_version;
+    it->second.ours = ours;
     if (is_hd_out) *is_hd_out = it->second.is_hd;
+    if (controls_out) *controls_out = ours != nullptr;
     TextureUpload u{it->second.tex, {}, w, th};
     if (hd) {
         u.rgba = hd->rgba;
+    } else if (ours) {
+        u.rgba = ours->rgba;
     } else {
         u.rgba.resize(size_t(t.width) * t.height * 4);
         decode_texture(t, u.rgba.data());
@@ -1692,6 +1714,8 @@ void shutdown() {
 
     for (auto &[key, c] : textures)
         if (c.tex) SDL_ReleaseGPUTexture(dev, c.tex);
+    for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
+    replaced_textures.clear();
     textures.clear();
 
     for (auto &s : surfaces) {
@@ -1772,6 +1796,7 @@ void begin_list() {
     for (auto &[h, path] : upscale::take_ready()) {
         if (hd_files.count(h)) continue; // a pack has its own
         hd_files[h] = path;
+        hd_upscaled.insert(h);
         erase_hd_loaded(h);
         for (auto &[key, c] : textures)
             if (c.hash == h) c.hash = 0; // uploaded again, as the HD image
@@ -1920,14 +1945,15 @@ void begin_draw() {
         d.tex[unit] = dummy_tex, d.samp[unit] = nearest_clamp;
         Texture t = load_texture(unit);
         if (!t.data || !(used[3 + unit] || lighting_reads_tex)) continue;
-        bool is_hd = false;
+        bool is_hd = false, controls = false;
         int rtt_margin = 0;
         uint32_t rtt_height = 0;
-        d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height);
+        d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height, &controls);
         // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp.
         const bool world = d.depth != nullptr && (regs[DEPTH_COLOR_MASK] & 1);
         const bool allow_linear = (smooth_textures() && world) || is_hd;
-        d.samp[unit] = sampler(allow_linear && t.mag_linear, allow_linear && t.min_linear, t.wrap_s, t.wrap_t);
+        // Ours is larger than the original, whose pixels stay sharp in it.
+        d.samp[unit] = sampler(controls || (allow_linear && t.mag_linear), controls || (allow_linear && t.min_linear), t.wrap_s, t.wrap_t);
         int wrap_t_mode = 0;
         switch (t.wrap_t & 7) {
         case 2:
@@ -2556,6 +2582,8 @@ void flush() {
         if (pass) SDL_EndGPURenderPass(pass);
     }
     SDL_SubmitGPUCommandBuffer(cmd);
+    for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
+    replaced_textures.clear();
     batch.clear();
     vertices.clear();
     tri_ids.clear();

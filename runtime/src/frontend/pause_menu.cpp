@@ -1,4 +1,5 @@
 #include "pause_menu.h"
+#include "pause_menu_kit.h"
 
 #include "achievements.h"
 #include "controls_diagram.h"
@@ -108,6 +109,7 @@ struct State {
     std::string active_renderer;
     int auto_res_scale = 0;
     bool last_was_gamepad = false;
+    bool last_was_stylus = false; // the mouse or a finger, on the game
     SDL_GamepadType detected_pad_type = SDL_GAMEPAD_TYPE_STANDARD;
     Callbacks cb;
     FontSet fonts;
@@ -3871,7 +3873,22 @@ void dismiss_modal() {
     g_st.open_confirm_popup = false;
 }
 
+Kit kit() {
+    if (!g_st.initialized) return {};
+    const PadFamily family = active_pad_family();
+    return {g_st.fonts.bold, g_st.fonts.heavy, g_st.fonts.label, active_ui_family() != UiFamily::Keyboard,
+            family == PadFamily::PlayStation ? 1 : family == PadFamily::Nintendo ? 2 : 0, g_st.last_was_stylus};
+}
+std::string kit_pad_label(int code) { return pad_label_for_family(code, active_pad_family()); }
+std::string kit_key_label(int scancode) { return short_key_label(scancode); }
+
 void track_input_device(const SDL_Event &e) {
+    // The stylus of the game: a click or a finger on it. The right button only moves the small screen.
+    if (!g_st.open && ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) || e.type == SDL_EVENT_FINGER_DOWN))
+        g_st.last_was_stylus = true;
+    else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+             (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000))
+        g_st.last_was_stylus = false;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         g_st.last_was_gamepad = false;
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {

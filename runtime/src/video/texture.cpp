@@ -4,6 +4,7 @@
 #include "internal.h"
 #include "pica.h"
 
+#include "game/control_words.h"
 #include "log.h"
 #include "memory.h"
 
@@ -18,6 +19,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace pica {
 namespace {
@@ -376,7 +378,22 @@ struct TexCacheEntry {
     uint64_t hash = 0;
     uint64_t last_used = 0;
     std::shared_ptr<const Rgba[]> pixels;
+    // a picture that shows the console's controls (game/control_words.h): the words last looked at, and
+    // our image `pixels` holds (null: the original)
+    bool controls = false;
+    uint32_t words = 0;
+    std::shared_ptr<const game::control_words::Image> ours;
 };
+
+// The player's controls in place of the console's, at the texture's own size.
+std::shared_ptr<const game::control_words::Image> with_controls(const Texture &t) {
+    return game::control_words::drawn(hash_bytes(t.data, t.bytes), t.width, t.height, 1, [&](uint8_t *upright) {
+        std::vector<Rgba> px(size_t(t.width) * t.height);
+        decode_to_rgba_flipped(t, px.data());
+        for (uint32_t y = 0; y < t.height; y++)
+            std::memcpy(upright + size_t(y) * t.width * 4, &px[size_t(t.height - 1 - y) * t.width], size_t(t.width) * 4);
+    });
+}
 
 constexpr size_t kMaxTexCacheBytes = 32u * 1024u * 1024u;
 constexpr size_t kMaxTexCacheEntries = 512u;
@@ -529,10 +546,14 @@ void ensure_decoded_texture(Texture &t) {
     }
 
     const uint64_t h = hash_tex_bytes(t.data, t.bytes);
+    const uint32_t words = game::control_words::version();
     {
         std::lock_guard lk(g_tex_cache_lock);
         auto it = g_tex_cache.find(key);
-        if (it != g_tex_cache.end() && it->second.hash == h) {
+        if (it != g_tex_cache.end() && it->second.hash == h && it->second.controls && it->second.words != words &&
+            with_controls(t) == it->second.ours)
+            it->second.words = words;
+        if (it != g_tex_cache.end() && it->second.hash == h && (!it->second.controls || it->second.words == words)) {
             it->second.last_used = ++g_tex_cache_clock;
             t.decoded_owner = it->second.pixels;
             t.decoded = t.decoded_owner.get();
@@ -543,7 +564,14 @@ void ensure_decoded_texture(Texture &t) {
 
     const size_t pixel_count = size_t(t.width) * size_t(t.height);
     std::shared_ptr<Rgba[]> buf(new Rgba[pixel_count]);
-    decode_to_rgba_flipped(t, buf.get());
+    const bool controls = !game::control_words::spots(hash_bytes(t.data, t.bytes)).empty();
+    const auto ours = controls ? with_controls(t) : nullptr;
+    if (ours) {
+        for (uint32_t y = 0; y < t.height; y++)
+            std::memcpy(&buf[size_t(t.height - 1 - y) * t.width], &ours->rgba[size_t(y) * t.width * 4], size_t(t.width) * 4);
+    } else {
+        decode_to_rgba_flipped(t, buf.get());
+    }
     std::shared_ptr<const Rgba[]> cbuf = std::move(buf);
 
     {
@@ -555,6 +583,9 @@ void ensure_decoded_texture(Texture &t) {
         e.hash = h;
         e.last_used = ++g_tex_cache_clock;
         e.pixels = cbuf;
+        e.controls = controls;
+        e.words = words;
+        e.ours = ours;
         g_tex_cache_bytes += e.decoded_bytes;
         evict_tex_cache_locked();
     }
