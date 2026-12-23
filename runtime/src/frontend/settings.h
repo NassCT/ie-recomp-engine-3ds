@@ -89,7 +89,7 @@ struct Settings {
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
     bool resolution_auto = false;
     int resolution = 1; // internal resolution of the 3D render targets, times native (1-4)
-    int hud_size = 80;  // percent: 2D HUD scaling
+    int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)
     int camera_zoom = 90; // percent, in widescreen: the 3D scene's size (less shows more of it)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)
@@ -105,8 +105,7 @@ struct Settings {
     std::string screen_layout = "hybrid"; // hybrid, stacked, side-by-side, single
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
     std::string video_api = "auto";       // auto, vulkan, metal, d3d12, d3d11, opengl
-    std::string post_aa = "off";          // off, fxaa, smaa (GPU renderer)
-    std::string upscaler = "off";         // off, fsr1 (GPU renderer)
+    std::string post_aa = "off";          // off, smaa (GPU renderer)
     bool integer_scale = false;           // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                 // 1..4: the window's size in stacked and side-by-side
     std::string cursor_stick = "right";   // the stick moving the stylus cursor: right, left, off

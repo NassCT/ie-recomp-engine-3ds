@@ -2145,13 +2145,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
-    // anti-aliasing and FSR 1 on the finished screens ([video] post_aa, upscaler)
+    // smoothed edges on the finished screens ([video] post_aa)
     post::Passes post_passes;
     post_passes.set_renderer(renderer);
-    post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+    post_passes.configure(post::aa_from_name(s.post_aa), false);
     // the same passes in the second window (its own renderer, so its own shaders and targets)
     post::Passes sub_post;
-    sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+    sub_post.configure(post::aa_from_name(s.post_aa), false);
     // [accessibility] colour filter and flash limiter on the finished screens (as on the DS
     // games): a shader pass of post_passes / sub_post on the GPU renderer; without it, the
     // software renderer's frames are filtered on the CPU before they are uploaded
@@ -2531,7 +2531,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_RenderClear(sub.renderer);
         const SDL_FRect dst{0.0f, 0.0f, sub.logical_w, float(SCREEN_HEIGHT)};
         if (draw_tex) {
-            // anti-aliasing and FSR 1 as in the main window ([video] post_aa, upscaler)
+            // smoothed edges as in the main window ([video] post_aa)
             const float sub_px = output_pixels_per_unit(sub.renderer);
             const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst, sub_px);
             float tw = 0.0f, th = 0.0f;
@@ -2930,8 +2930,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
-        post_passes.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
-        sub_post.configure(post::aa_from_name(s.post_aa), post::fsr_from_name(s.upscaler));
+        post_passes.configure(post::aa_from_name(s.post_aa), false);
+        sub_post.configure(post::aa_from_name(s.post_aa), false);
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);

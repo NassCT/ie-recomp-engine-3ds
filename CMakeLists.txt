@@ -486,6 +486,18 @@ else()
 endif()
 add_test(NAME test_controls_diagram COMMAND test_controls_diagram)
 
+add_executable(test_nav_ring
+    runtime/tests/test_nav_ring.cpp
+)
+target_include_directories(test_nav_ring PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_nav_ring PRIVATE /W4)
+else()
+    target_compile_options(test_nav_ring PRIVATE -Wall -Wextra)
+    target_link_libraries(test_nav_ring PRIVATE m)
+endif()
+add_test(NAME test_nav_ring COMMAND test_nav_ring)
+
 add_executable(test_ui_lang
     runtime/tests/test_ui_lang.cpp
     runtime/src/frontend/ui/ui_lang.cpp

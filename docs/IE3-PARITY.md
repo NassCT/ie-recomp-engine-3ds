@@ -4,7 +4,7 @@ The owner's rule: « IE3 se fait comme IE1 et IE2 ». The pause menu, the settin
 features are the same as in the DS engine, at the same place and in the same style; a difference
 is a defect, unless the 3DS makes it meaningless. This page compares the two menus page by page.
 
-Sources compared (2026-12-21):
+Sources compared (2026-12-21, Display and the yellow frame again on 2026-12-23):
 
 - DS engine: `runtime/ui/ui.cpp` (pages), `runtime/src/host.cpp` (shortcuts, notices, title),
   `runtime/src/config.cpp` (defaults), `runtime/ui/lang/*.tsv` (texts);
@@ -29,36 +29,48 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Restart, Quit, their questions | yes | yes | same | same texts |
 | Rail (narrow window: icons only) | yes | yes | same | |
 | Page title, subtitle, « Restore this page » | yes | yes | same | same subtitles (« The 3DS buttons… » for Controls) |
+| Yellow frame around the focused item | only after an arrow, Tab or a gamepad; the mouse takes it away | same | fixed | opening the menu with a key shows none (`frontend/nav_ring.h`) |
 | Footer keys, « Saved automatically » | yes | yes | same | |
 | Footer « Could not write the settings file » | yes | yes | fixed | `Settings::save()` records a failed write (`write_failed`); the footer says it in red |
 | Online menu (players, friends, chat) | IE1 only | none | 3DS | multiplayer is IE1 first (owner, 2026-12-11) |
 
 ## Display
 
+Since 2026-12-23 the page has the DS page's three parts, in its order and with its words (DS branch
+`night-display`): the picture, the screens, then what most players never need.
+
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
-| Display mode | Window / Full screen, F11 | same | same | |
-| VSync | Auto / On / Off, same help | same | same | |
-| Widescreen | Auto, 16:10, 16:9, 21:9, Off; « In use » | same choices, « In use » | fixed | as on the DS: one screen large (widened) with the other small over it, whatever the layout (`effective_screen_layout`); the DS help without « menus stay 4:3 » |
-| Second window | yes | yes | same | « secondary screen » instead of « bottom screen » (IE3 can show either) |
-| Screen layout: choices and order | Stacked (DS), Side by side, Single screen, Hybrid | Hybrid, Stacked, Side by side, Single screen | fixed | now Stacked (3DS), Side by side, Single screen, Hybrid |
-| Screen layout: help | « …Stacked as on the DS, Hybrid… » | own text | fixed | same sentence for the 3DS, 6 languages |
-| Screen layout: when shown | only with Widescreen off | same | fixed | with Widescreen on the layout in use is Single screen and its small screen (`Settings::layout_in_use`); Hybrid, Stacked and Side by side stay with Widescreen off, as on the DS |
-| Side of the small screen(s) | Hybrid only | Hybrid only | same | one small screen on IE3 (singular) |
-| Swap screens (F4) | yes | yes | same | |
-| Window size, Pixel-perfect scaling | stacked / side by side, second window | same | same | |
-| Small screen spot, size | 8 arrows, 10–60 % | same | same | shown with Widescreen on, as on the DS (and in Single screen with it off); IE3 also has a « Small screen » switch to hide it; mouse: right-drag, wheel, right double-click (left click too when the small screen is the top one) |
-| Small screen yellow hint | DS mouse text (« vous » in FR) | DS text | fixed | the owner's reference text, 6 languages: « En mode écran large, maintiens le clic droit… » |
-| 3D resolution | Auto, DS original, 512 × 384…; help | Auto, Original 3DS, 800 × 480…; own help | fixed | DS help adapted: 400 × 240 on the top screen, up to ×4 |
-| Performance benchmark | yes | yes | same | same texts and buttons |
-| Screen filter | Pixels, Soft, Sharp, LCD | Pixel, Smooth, Sharp, LCD | fixed | « Soft » (FR « Doux ») and the DS help, « 3DS screen's grid »; « Pixel » kept (glossary) |
-| Frame rate 60 / 30 | yes | yes | same | |
-| 3D at 60 fps | help: needs a 3D resolution above DS original | the DS sentence, ending « Needs the graphics card renderer (Vulkan or Metal) » | fixed | IE3's in-between frames are made by the graphics card renderer at any 3D resolution; the switch is dimmed with the software renderer, as the DS dims it at ×1 |
-| Texture smoothing | help: blends the 3D's pictures | the DS sentence: « Blends the pixels of the pictures on the 3D, as the 3DS does », 2D stays crisp | fixed | the 3DS filters the pictures the game asks it to (the DS never does): on, IE3 does as the 3DS; off, they show their pixels |
-| HUD size, Camera zoom | no | yes | IE3 only | widescreen tools of the 3DS port |
-| Renderer | Auto, D3D11, D3D12, Vulkan, OpenGL | Auto, D3D11, (Metal), Vulkan, OpenGL | left | no Direct3D 12 choice yet on IE3; help now the DS sentence (« Auto picks Vulkan or Metal ») |
-| Anti-aliasing, FSR 1 | yes | yes | same | « Needs Vulkan or Metal » instead of Direct3D 12 or Vulkan |
+| **PICTURE** 3D resolution | Auto, DS original, 512 × 384… | Auto, Original 3DS, 800 × 480… up to ×4 | same | same help; the 3DS renderer stops at ×4 |
+| 3D drawn by (processor / graphics card) | yes | none | 3DS | IE3's 3D is drawn by the graphics card; Renderer is the only choice |
+| Edge smoothing | Off / On | Off / On | fixed | was Off / FXAA / SMAA; On is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
+| Texture smoothing | yes | yes | same | same help |
+| Screen filter | Pixels, DS grid, Redrawn | Pixels, 3DS grid | fixed | Soft and Sharp went, as on the DS (`linear`, `sharp` read as `nearest`); Redrawn is made for the DS's 2D |
+| 3D at 60 fps | yes | yes | same | on IE3 at any 3D resolution, with the graphics card renderer |
+| Camera zoom | none | 60–120 %, 90 by default | IE3 only | see below |
+| HUD size | none | removed | fixed | see below |
+| Upscaling (FSR 1) | removed | removed | fixed | the key leaves an older file at its first save |
+| Live preview of the picture | yes | none | left | the DS page redraws a kept frame; IE3 has what it needs (`video/gx_capture.h`, the photo mode's kept frame) |
+| **SCREENS** Display mode, Widescreen, Second window, Screen layout, Swap, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
+| Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
+| Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
+| **ADVANCED** VSync, Frame rate, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
+| 3D test | yes | none | 3DS | compares the DS's two ways of drawing the 3D |
+| Performance benchmark | removed from the menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it; Auto makes it useless otherwise |
 | Phone layout, touch controls | Android | none | 3DS | no IE3 Android build yet |
+
+**HUD size did nothing** (checked in the game, 2026-12-23, at 60, 100 and 120 %). It came with the
+engine for another game, whose 2D panels sit on the edges of a top screen in 3D. IE3 has no such panel:
+the top screen of a town has the bag, the bubbles and the dialogue box, which stay as they are; a match is a flat picture on the bottom
+screen. A town, a dialogue and a match look the same at the three sizes. The option is gone and
+the size stays 100 %; an older `hud_size` is ignored, then leaves the file.
+
+**Camera zoom works in the towns only, with Widescreen on**: the 3D is drawn smaller about the middle of
+the screen, so more of the town shows. The field of a match is flat: nothing changes there. Its limit: the
+marks the game places over the 3D (speech bubbles) stay where they were, so they leave the character's
+head, more so near the edges. The DS engine would have the same limit, and more: its towns are on the
+touch screen, where the game compares the stylus with the character's place by its own camera, and it
+only draws what its own camera sees.
 
 ## Sound
 

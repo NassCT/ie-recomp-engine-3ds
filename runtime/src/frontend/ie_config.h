@@ -33,6 +33,7 @@ struct IniFile {
     bool get_bool(const std::string &section, const std::string &key, bool fallback) const;
     int get_int(const std::string &section, const std::string &key, int min_v, int max_v, int fallback) const;
     void set(const std::string &section, const std::string &key, const std::string &value);
+    void erase(const std::string &section, const std::string &key); // the key's line; the rest stays
 };
 
 // Pure helpers (also exercised by standalone unit tests).
@@ -111,10 +112,8 @@ struct IeConfigValues {
     bool interpolate_3d = false;
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
-    int hud_size = 80;                         // 50..120
     int camera_zoom = 90;                      // 60..120
-    std::string post_aa = "off";               // off, fxaa, smaa (GPU renderer)
-    std::string upscaler = "off";              // off, fsr1 (GPU renderer)
+    std::string post_aa = "off";               // off, smaa (GPU renderer)
     bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                      // 1..4: window size in stacked and side-by-side
 
