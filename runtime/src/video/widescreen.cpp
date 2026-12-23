@@ -13,6 +13,7 @@
 #include "memory.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -38,6 +39,7 @@ struct Shadow {
     int margin = 0, scale = 1;
     uint64_t last_used = 0;
     bool drawn = false; // drawn into since the game's buffer last got its pixels (sync_to_guest)
+    bool depth_started = false; // a draw with depth came since the buffers were made
 
     uint32_t rows() const { return (height + 2u * uint32_t(margin)) * uint32_t(scale); }
     uint32_t columns() const { return width * uint32_t(scale); }
@@ -46,6 +48,18 @@ struct Shadow {
 std::vector<Shadow> shadows;
 uint64_t shadow_clock = 0;
 constexpr size_t kMaxShadows = 4;
+
+// The buffers the game cleared last (physical addresses), for a shadow made after the clear.
+std::array<uint32_t, 16> clears{};
+size_t next_clear = 0;
+bool cleared(uint32_t addr) { return addr && std::find(clears.begin(), clears.end(), addr) != clears.end(); }
+
+// repeats the pattern a clear wrote at the start of the game's buffer over a shadow's
+void repeat_first(uint32_t addr, std::vector<uint8_t> &buf, uint32_t bpp) {
+    const uint8_t *p = phys(addr, bpp);
+    if (!p) return;
+    for (size_t i = 0; i + bpp <= buf.size(); i += bpp) std::memcpy(&buf[i], p, bpp);
+}
 
 struct WideFrame {
     std::vector<uint8_t> pixels; // LCD layout: one row of `column_height` pixels per screen column
@@ -191,6 +205,13 @@ bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint3
         size_t pixels = size_t(sh.columns()) * ((sh.rows() + 7u) & ~7u);
         sh.color.assign(pixels * fb_bpp(color_format), 0);
         sh.depth.assign(pixels * depth_bpp(depth_format), 0);
+        sh.depth_started = false;
+        // cleared before it existed (the first frame at a resolution): cleared here too
+        if (cleared(color_addr)) repeat_first(color_addr, sh.color, fb_bpp(color_format));
+    }
+    if (depth_addr && !sh.depth_started) {
+        sh.depth_started = true;
+        if (cleared(depth_addr)) repeat_first(depth_addr, sh.depth, depth_bpp(depth_format));
     }
     if (depth_addr) sh.depth_addr = depth_addr; // remembered across draws without depth, for clears
     sh.drawn = true;
@@ -216,23 +237,17 @@ void wide_sync_all() {
 void wide_drop_all() {
     shadows.clear();
     wide_frames.clear();
+    clears.fill(0);
 }
 
 void wide_memory_filled(uint32_t start, uint32_t end) {
-    if (shadows.empty()) return;
     start = to_physical(start), end = to_physical(end);
     if (end <= start) return;
-    // repeat the pattern the fill wrote at the start of the game's buffer over matching shadows
-    auto fill = [&](uint32_t addr, std::vector<uint8_t> &buf, uint32_t bpp) {
-        if (!addr || start != addr) return;
-        const uint8_t *p = phys(addr, bpp);
-        if (!p) return;
-        for (size_t i = 0; i + bpp <= buf.size(); i += bpp) std::memcpy(&buf[i], p, bpp);
-    };
+    if (!cleared(start)) clears[next_clear++ % clears.size()] = start;
     for (Shadow &sh : shadows) {
         if (sh.color.empty()) continue;
-        fill(sh.color_addr, sh.color, fb_bpp(sh.color_format));
-        fill(sh.depth_addr, sh.depth, depth_bpp(sh.depth_format));
+        if (start == sh.color_addr) repeat_first(start, sh.color, fb_bpp(sh.color_format));
+        if (start == sh.depth_addr) repeat_first(start, sh.depth, depth_bpp(sh.depth_format));
     }
 }
 
