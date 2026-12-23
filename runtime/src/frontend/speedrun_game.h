@@ -16,6 +16,8 @@
 // - In-game time: the game's own clock (the kernel's ticks), in 3DS frames; the pause menu stops the
 //   game, so its time is not counted, nor is a goal replay's.
 // - Rewind, fast forward, savestate loads and memory pokes mark the run assisted for good.
+// - The statistics follow the game back in time (rewind, a state loaded): they are the ones of that
+//   moment again. A state loaded out of a match leaves the match, with no card.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -23,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "ie3_save.h"
@@ -53,8 +56,9 @@ public:
     void set_enabled(bool timer_on, bool stats_on);
     // The game's state, as often as it is read (every 100 ms in sdl.cpp).
     void state(const ie3_save::Ie3MemoryState &st);
-    // The game's clock (kernel ticks); `counting` false while the time must not count (a goal replay).
-    void clock(uint64_t ticks, bool counting = true);
+    // The game's clock (kernel ticks); `counting` false while the time must not count (the pause menu).
+    // `replay`: a goal replay shows another moment, then the game is back at this one.
+    void clock(uint64_t ticks, bool counting = true, bool replay = false);
     // The 3DS buttons held (frontend.h BTN_*) and the host's time in ms: L + R + Select for a new run.
     void buttons(uint32_t held, uint64_t now_ms);
     // One frame of a match's memory (the detailed statistics); `detailed` false: only the goals.
@@ -91,6 +95,7 @@ private:
     void match_started();
     void match_ended();
     void story_end();
+    void stats_follow_clock(); // the match's statistics at this moment of the game's clock
 
     Timer timer_;
     bool timer_on_ = false, stats_on_ = true;
@@ -111,6 +116,15 @@ private:
     int goals_[2] = {0, 0};
     int64_t match_samples_ = 0;
     bool card_pending_ = false;
+    // The statistics twice a second, by the game's clock.
+    struct Moment {
+        MatchStatsTracker stats;
+        int64_t samples = 0;
+    };
+    std::map<uint64_t, Moment> moments_;
+    uint64_t last_moment_ = 0;
+    bool jumped_ = false;     // the clock jumped since the last frame of a match read
+    uint64_t jump_until_ = 0; // until then, a change of scene comes from that jump
 };
 
 // --- on the game (speedrun_game.cpp) ----------------------------------------------------------
@@ -119,9 +133,9 @@ private:
 // (ie3ogre, ie3bomb...): the splits go to <data>/speedrun/<stem>.json (NTR_SPEEDRUN_FILE: another file).
 void init(const std::string &game_title, const std::string &stem);
 // Each turn of the main loop: the settings, the game's state read last, whether a match's memory can be
-// read now (the Play scene of an 11v11 match), the buttons held, the game's clock.
+// read now (the Play scene of an 11v11 match), the buttons held, and whether the game is stopped or replays a goal.
 void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
-           bool counting);
+           bool paused, bool replay);
 void assist(const char *reason); // rewind, fast_forward, save_state, debug (a memory poke)
 void restart();
 void shutdown();

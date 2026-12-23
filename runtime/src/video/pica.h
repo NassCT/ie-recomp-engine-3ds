@@ -32,6 +32,8 @@ SceneInfo scene_info();
 // Enables/disables per-draw bottom-screen texture signature hashing used only by standalone smart layout.
 void set_smart_layout_active(bool on);
 bool smart_layout_active();
+// Tests that play with no window: false, and the game's pictures are no longer drawn (they keep the last one).
+void set_draws(bool on);
 // records every draw of the next top-screen frame into a text file (F12 captures)
 void request_draw_log(const std::string &path);
 // the same for the next `frames` top frames in a row: <dir>/000_draws.txt, 001_draws.txt, ...

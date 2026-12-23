@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MIT
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 #include "frontend.h"
 #include "speedrun_game.h"
@@ -17,6 +18,9 @@ constexpr uint64_t kResetHoldMs = 1000;
 // a jump of the clock (a state loaded with its own clock): not time played
 constexpr uint64_t kMaxStepTicks = 10 * kTicksPerSecond;
 constexpr int64_t kCardMinFrames = 600; // not for a match left at once (10 s)
+constexpr uint64_t kJumpTicks = 2 * kTicksPerSecond; // the state is read ten times a second: long enough to see the new one
+constexpr uint64_t kMomentTicks = kTicksPerSecond / 2;
+constexpr size_t kMaxMoments = 7200;    // an hour of matches
 } // namespace
 
 void Ie3Run::set_enabled(bool timer_on, bool stats_on) {
@@ -103,6 +107,9 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
             }
             if (!st.opponent_team_name.empty() && st.opponent_team_name.find_first_not_of('?') != std::string::npos)
                 away_ = st.opponent_team_name;
+        } else if (last_ticks_ < jump_until_) { // a state loaded, or a rewind to before the match: not its end
+            in_match_ = have_match_ = false;
+            log("[stats] match left");
         } else {
             match_ended();
         }
@@ -139,11 +146,20 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
     last_chapter_ = chapter;
 }
 
-void Ie3Run::clock(uint64_t ticks, bool counting) {
+void Ie3Run::clock(uint64_t ticks, bool counting, bool replay) {
+    if (replay) { // it goes back in time, then to where the match was: no jump of the match
+        have_ticks_ = false;
+        jump_until_ = 0;
+        return;
+    }
     if (!have_ticks_) {
         have_ticks_ = true;
         last_ticks_ = ticks;
         return;
+    }
+    if (ticks < last_ticks_ || ticks - last_ticks_ > kMaxStepTicks) {
+        jumped_ = true;
+        jump_until_ = ticks + kJumpTicks;
     }
     uint64_t step = ticks > last_ticks_ ? ticks - last_ticks_ : 0;
     last_ticks_ = ticks;
@@ -169,8 +185,32 @@ void Ie3Run::buttons(uint32_t held, uint64_t now_ms) {
     }
 }
 
+void Ie3Run::stats_follow_clock() {
+    const uint64_t now = last_ticks_;
+    if (jumped_) {
+        jumped_ = false;
+        auto it = moments_.upper_bound(now);
+        if (it != moments_.begin() && now - std::prev(it)->first <= 2 * kMomentTicks) {
+            --it;
+            stats_ = it->second.stats;
+            match_samples_ = it->second.samples;
+        } else { // a moment never seen (a state of another day): counted from here
+            stats_.reset();
+            match_samples_ = 0;
+        }
+        last_moment_ = now;
+        return;
+    }
+    if (!moments_.empty() && now >= last_moment_ && now - last_moment_ < kMomentTicks) return;
+    if (now > last_moment_) moments_.erase(moments_.upper_bound(last_moment_), moments_.upper_bound(now)); // played again
+    if (moments_.size() >= kMaxMoments) moments_.erase(moments_.begin());
+    moments_[now] = {stats_, match_samples_};
+    last_moment_ = now;
+}
+
 void Ie3Run::match_sample(const MatchSample &s) {
     if (!in_match_) return;
+    stats_follow_clock();
     MatchSample with_goals = s;
     for (int t = 0; t < 2; ++t) {
         if (s.goals[t] >= 0 && s.goals[t] < 100) goals_[t] = s.goals[t]; // read this frame

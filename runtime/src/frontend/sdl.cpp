@@ -28,6 +28,7 @@
 #include "launcher.h"
 #include "control_art.h"
 #include "pause_menu.h"
+#include "pause_menu_kit.h"
 #include "perf_warning.h"
 #include "second_window.h"
 #include "speedrun_game.h"
@@ -441,6 +442,8 @@ void start_session(uint64_t program_id, bool is_headless) {
 // "wshot <name>" saves the window as shown, our overlays included.
 // "menu <page> <name>" opens the pause menu on a page (NTR_UI_PAGE's names) and saves the window as <name>.png.
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
+// "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
+// a few game frames before a "shot".
 // "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
 // game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
@@ -634,6 +637,8 @@ struct Control {
                 }
             } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_resolution_scale(a);
+            } else if (w == "draw" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+                pica::set_draws(a != 0);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
             }
@@ -1125,6 +1130,7 @@ struct Layout {
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
+    float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -1239,6 +1245,7 @@ struct Layout {
         in.pip_x = s.pip_x;
         in.pip_y = s.pip_y;
         in.pip_size = s.pip_size;
+        in.pip_up = pip_up;
         apply_result(compute_screen_layout(in));
     }
 
@@ -1793,7 +1800,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
-                                !goal_replay::active());
+                                false, goal_replay::active());
                 hl_new_state = false;
             }
             bool story_active = achievements::manager().story_gameplay_active();
@@ -2578,10 +2585,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Texture *lcd_mask = nullptr;
     uint64_t next_present_ns = 0;
     uint64_t last_present_ns = 0;
-    bool pip_dragging = false;
+    bool pip_dragging = false, pip_moved = false;
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
     uint64_t pip_edit_hold_until = 0;
     BlankPipTracker blank_pip_tracker;
+    SmallScreenLift small_lift;
+    uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
     int last_blank_game_frames = 0;
@@ -2879,6 +2888,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // what resumes from that pause, for its hint: the first key bound to it, else its first button
     auto pause_input_name = [&]() -> std::string {
+        if (pause_menu::kit().pad && !s.shortcut_pad[SC_PAUSE].empty())
+            return pause_menu::kit_pad_label(s.shortcut_pad[SC_PAUSE].front());
         for (int sc : s.shortcut_keys[SC_PAUSE])
             if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT)
                 return SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false));
@@ -2945,6 +2956,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (sub.lcd_mask) SDL_DestroyTexture(sub.lcd_mask), sub.lcd_mask = nullptr;
         }
         blank_pip_tracker.reset();
+        small_lift.restart();
+        layout.pip_up = 0.0f;
         layout.hide_blank_pip = false;
         apply_layout();
         s.save();
@@ -3144,14 +3157,31 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto photo_out_scale = [&] {
         return photo_st.scene.is_open() ? std::min(4, photo_st.native * std::clamp(photo_st.panel.size, 1, 4)) : photo_st.native;
     };
+    // with the names of the gamepad's own buttons when it was used last, else the keys
     auto photo_keys_text = [&]() -> std::string {
-        if (photo_st.panel.camera)
+        const bool camera = photo_st.panel.camera;
+        if (pause_menu::kit().pad) {
+            const auto name = [](int code) { return pause_menu::kit_pad_label(code); };
+            char text[512];
+            std::string out;
+            if (camera) {
+                std::snprintf(text, sizeof text, ui::L("Left stick: turn · Right stick: pan · %s / %s: move · %s / %s: zoom"),
+                              name(PAD_LEFT_TRIGGER).c_str(), name(PAD_RIGHT_TRIGGER).c_str(),
+                              name(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER).c_str(), name(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER).c_str());
+                out = std::string(text) + "\n";
+            }
+            std::snprintf(text, sizeof text,
+                          ui::L("D-pad: settings · %s: save · %s: reset · %s: hide the panel · %s: touch screen · %s: back"),
+                          name(SDL_GAMEPAD_BUTTON_SOUTH).c_str(), name(SDL_GAMEPAD_BUTTON_NORTH).c_str(),
+                          name(SDL_GAMEPAD_BUTTON_WEST).c_str(), name(SDL_GAMEPAD_BUTTON_BACK).c_str(),
+                          name(SDL_GAMEPAD_BUTTON_EAST).c_str());
+            return out + text;
+        }
+        if (camera)
             return std::string(ui::L("Mouse: drag to turn, right-drag to pan, wheel to move (Shift: zoom)")) + "\n" +
                    ui::L("Keys: W A S D turn, R F move, Q E tilt, arrows pan, Page Up / Page Down zoom") + "\n" +
-                   ui::L("Gamepad: sticks turn and pan, triggers move, LB / RB zoom, A save, Y reset, X panel, B back") + "\n" +
                    ui::L("Enter: save · Backspace: reset · H: hide the panel · B: touch screen · Esc: back");
-        return std::string(ui::L("Enter or F12: save · Backspace: reset the look · T: tone · B: touch screen · H: hide the panel · Esc: back")) +
-               "\n" + ui::L("Gamepad: A save, Y reset, X panel, Back touch screen, B back");
+        return ui::L("Enter or F12: save · Backspace: reset the look · T: tone · B: touch screen · H: hide the panel · Esc: back");
     };
     auto photo_reset = [&] { // the camera, or in a flat scene the look
         if (photo_st.panel.camera) {
@@ -3330,7 +3360,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             px += axis(SDL_GAMEPAD_AXIS_RIGHTX), py -= axis(SDL_GAMEPAD_AXIS_RIGHTY);
             dolly += axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) - axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
             zoom += button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) - button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
-            roll += button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) - button(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
         }
         if (yaw == 0 && pitch == 0 && roll == 0 && dolly == 0 && px == 0 && py == 0 && zoom == 0) return;
         pica::photo::View &v = photo_st.view;
@@ -3380,14 +3409,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
             switch (e.gbutton.button) {
-            // the buttons by their place, Nintendo layout (as the 3DS buttons): A east, B south
-            case SDL_GAMEPAD_BUTTON_EAST: save_now(); break;
-            case SDL_GAMEPAD_BUTTON_SOUTH: close_photo(); break;
-            case SDL_GAMEPAD_BUTTON_NORTH: photo_st.panel.visible = !photo_st.panel.visible; break;
-            case SDL_GAMEPAD_BUTTON_WEST: {
-                photo_reset();
-                break;
-            }
+            // by their place, as in the pause menu and on the DS games: the south one confirms, the east one goes back
+            case SDL_GAMEPAD_BUTTON_SOUTH: save_now(); break;
+            case SDL_GAMEPAD_BUTTON_EAST: close_photo(); break;
+            case SDL_GAMEPAD_BUTTON_NORTH: photo_reset(); break;
+            case SDL_GAMEPAD_BUTTON_WEST: photo_st.panel.visible = !photo_st.panel.visible; break;
             case SDL_GAMEPAD_BUTTON_BACK: photo_st.panel.show_bottom = !photo_st.panel.show_bottom; break;
             case SDL_GAMEPAD_BUTTON_GUIDE: close_photo(); break;
             default: break;
@@ -3435,10 +3461,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
             const int b = int(e.gbutton.button);
-            if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_BACK || matches_shortcut_pad(s, SC_MENU, b) ||
+            if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK || matches_shortcut_pad(s, SC_MENU, b) ||
                 matches_shortcut_pad(s, SC_GOAL_REPLAY, b))
-                goal_replay::stop(); // B (south, by its place)
-            else if (b == SDL_GAMEPAD_BUTTON_EAST) replay_paused = !replay_paused; // A
+                goal_replay::stop();
+            else if (b == SDL_GAMEPAD_BUTTON_SOUTH) replay_paused = !replay_paused;
             else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) replay_speed = kSpeeds[std::min(2, at + 1)];
             else if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) replay_speed = kSpeeds[std::max(0, at - 1)];
             else if (matches_shortcut_pad(s, SC_PHOTO_MODE, b)) open_photo();
@@ -3447,9 +3473,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto replay_notice_text = [&] {
         std::string text = std::string(ui::L("Speed")) + " " + std::to_string(replay_speed) + " %";
         if (replay_paused) text += std::string(" · ") + ui::L("Paused");
+        if (pause_menu::kit().pad) {
+            char keys[256];
+            std::snprintf(keys, sizeof keys, ui::L("%s: pause · D-pad up / down: speed · %s: back to the match"),
+                          pause_menu::kit_pad_label(SDL_GAMEPAD_BUTTON_SOUTH).c_str(),
+                          pause_menu::kit_pad_label(SDL_GAMEPAD_BUTTON_EAST).c_str());
+            return text + "\n" + keys;
+        }
         return text + "\n" + ui::L("Space: pause · Up / Down or + / -: speed · Esc: back to the match");
     };
-    auto shortcut_name = [&](int sc_index, const char *fallback) -> std::string {
+    // `pad_fallback`: the button that does it on a gamepad with none bound to it
+    auto shortcut_name = [&](int sc_index, const char *fallback, int pad_fallback) -> std::string {
+        if (pause_menu::kit().pad)
+            return pause_menu::kit_pad_label(s.shortcut_pad[sc_index].empty() ? pad_fallback : s.shortcut_pad[sc_index].front());
         for (int sc : s.shortcut_keys[sc_index])
             if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT)
                 return SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(sc), SDL_KMOD_NONE, false));
@@ -3565,7 +3601,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (matches_shortcut_pad(s, SC_STATE_SLOT_PREV, code)) step_state_slot(-1);
         if (matches_shortcut_pad(s, SC_STATE_SLOT_NEXT, code)) step_state_slot(1);
         if (!clockwork_debug_keys && matches_shortcut_pad(s, SC_PHOTO_MODE, code)) open_photo();
-        if (!clockwork_debug_keys && matches_shortcut_pad(s, SC_GOAL_REPLAY, code) && SDL_GetTicks() < replay_offer_until)
+        // with no button bound to it, Back / View / Share while the notice offers the replay
+        if (!clockwork_debug_keys && SDL_GetTicks() < replay_offer_until &&
+            (matches_shortcut_pad(s, SC_GOAL_REPLAY, code) ||
+             (s.shortcut_pad[SC_GOAL_REPLAY].empty() && code == SDL_GAMEPAD_BUTTON_BACK)))
             start_replay();
     };
 
@@ -3600,10 +3639,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 LOG("pip: small screen back at its default place and size");
                 return true;
             }
-            if (!pip_has_custom_placement(s)) {
+            if (!pip_has_custom_placement(s) && layout.first == 0) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
             }
             pip_dragging = true;
+            pip_moved = false;
             pip_grab_x = lx - small.x;
             pip_grab_y = ly - small.y;
             return true;
@@ -3611,6 +3651,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         case SDL_EVENT_MOUSE_MOTION:
             if (!pip_dragging) return false;
             SDL_RenderCoordinatesFromWindow(renderer, ev.motion.x, ev.motion.y, &lx, &ly);
+            pip_moved = true;
             s.pip_spot = "custom";
             s.pip_x = std::clamp((lx - pip_grab_x) / std::max(1.0f, layout.w) * 100.0f, 0.0f, 100.0f);
             s.pip_y = std::clamp((ly - pip_grab_y) / std::max(1.0f, layout.h) * 100.0f, 0.0f, 100.0f);
@@ -3620,6 +3661,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!pip_dragging) return false;
             if (ev.button.button != SDL_BUTTON_RIGHT && ev.button.button != SDL_BUTTON_LEFT) return true;
             pip_dragging = false;
+            if (!pip_moved) return true; // a click: its place does not change
             const SDL_FRect cur = layout.rect[small_idx];
             const float reach = std::min(layout.w, layout.h) * 0.06f;
             s.pip_spot = "custom";
@@ -3643,7 +3685,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_RenderCoordinatesFromWindow(renderer, ev.wheel.mouse_x, ev.wheel.mouse_y, &lx, &ly);
             if (!point_in_sdl_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
             pip_edit_hold_until = SDL_GetTicks() + 600;
-            if (!pip_has_custom_placement(s)) {
+            if (!pip_has_custom_placement(s) && layout.first == 0) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
                 s.pip_spot = (small.y < layout.h * 0.4f) ? "top-right" : "bottom-right";
             }
@@ -3947,7 +3989,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (ff_active) speedrun::assist("fast_forward");
         }
         speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
-                        paused ? 0u : input().buttons, !paused && !goal_replay::active());
+                        paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
 
         // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
@@ -4037,7 +4079,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const float shown = float(std::clamp(std::min(5.0 - left, left) / 0.35, 0.0, 1.0));
                 char text[200];
                 std::snprintf(text, sizeof text, ui::L("Press %s to watch it again"),
-                              shortcut_name(SC_GOAL_REPLAY, "G").c_str());
+                              shortcut_name(SC_GOAL_REPLAY, "G", SDL_GAMEPAD_BUTTON_BACK).c_str());
                 pause_menu::set_replay_notice(ui::L("GOAL!"), text, 1.0f - (1.0f - shown) * (1.0f - shown));
             } else {
                 pause_menu::set_replay_notice("", "", 0.0f);
@@ -4431,6 +4473,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
+        if (!paused) {
+            const uint64_t now = SDL_GetTicksNS();
+            const float dt = small_lift_at ? float(double(now - small_lift_at) / 1e9) : 0.0f;
+            small_lift_at = now;
+            // not under the mouse that holds it, and no touch that changes place while the stylus is down
+            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game::button_play::reading())) {
+                layout.pip_up = small_lift.up();
+                layout.update();
+            }
+        }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
@@ -4796,6 +4848,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool both = photo_st.panel.show_bottom && !photo_st.base[1].empty();
             photo_st.panel.out_w = photo_st.base[both ? 0 : photo_main()].w / shown * out_scale;
             photo_st.panel.out_h = photo_st.base[0].h / shown * out_scale * (both ? 2 : 1);
+            photo_st.panel.sized = photo_st.scene.is_open();
             photo_st.panel.zoom = photo_st.view.zoom;
             photo_st.panel.roll_deg = photo_st.view.roll * 57.29578f;
             photo_st.panel.hide_flat = photo_st.view.hide_flat;

@@ -20,4 +20,8 @@ void install();
 // What to show over the bottom screen now; Screen::None outside a match, or while the mouse touches.
 View shown();
 
+// Something the player reads is in the lower part of the bottom screen: a dialogue, the field's menu with its
+// totals, the commands of a match. For the small screen of the widescreen layout, which leaves it free.
+bool reading();
+
 } // namespace game::button_play

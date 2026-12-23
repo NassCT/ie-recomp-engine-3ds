@@ -210,6 +210,62 @@ struct BlankPipTracker {
     }
 };
 
+// The small screen leaves what the player reads on the large one, as on the DS games: while a dialogue, the field's
+// menu or the commands of a match are under it, it goes up to the top of the window, on its side. It comes back a
+// moment after, not between two lines.
+struct SmallScreenLift {
+    static constexpr float kMove = 0.22f, kDownAfter = 0.6f; // seconds
+    float at = 0.0f, quiet = 0.0f;
+    bool wanted = false, first = true;
+
+    // One picture of the window, `dt` seconds after the last one; `reading`: something to read is down there.
+    // True when the small screen moved.
+    bool update(float dt, bool reading) {
+        dt = std::clamp(dt, 0.0f, 0.05f); // a pause is no jump
+        quiet = reading ? 0.0f : quiet + dt;
+        if (reading) wanted = true;
+        else if (quiet >= kDownAfter) wanted = false;
+        const float was = at;
+        if (first) at = wanted ? 1.0f : 0.0f; // the first picture: at its place at once
+        else at = wanted ? std::min(1.0f, at + dt / kMove) : std::max(0.0f, at - dt / kMove);
+        first = false;
+        return at != was;
+    }
+    void restart() { *this = SmallScreenLift{}; }
+    float up() const { return at * at * (3.0f - 2.0f * at); }
+};
+
+// What the player reads (a dialogue's window and its answers, the commands of a match) starts below this height of
+// the 240 of the screen.
+inline constexpr float kReadingTop = 100.0f;
+
+inline Rect raised_pip(const Rect &home, float up) {
+    const float h = std::min(home.h, kReadingTop - 8.0f), w = home.w * h / home.h;
+    const Rect top = {home.x + home.w - w, 4.0f, w, h};
+    const auto mix = [up](float a, float b) { return a + (b - a) * up; };
+    return {mix(home.x, top.x), mix(home.y, top.y), mix(home.w, top.w), mix(home.h, top.h)};
+}
+
+// The large picture, `centered` in the window, moved beside `small` when that uncovers all of it: as little as
+// needed, at least at kSmallest of its size. A small screen in the middle leaves it where it is.
+inline constexpr float kSmallest = 0.85f;
+inline Rect beside_pip(const Rect &centered, const Rect &small, float canvas_w) {
+    constexpr float kGap = 4.0f;
+    if (small.x >= centered.x + centered.w || small.x + small.w <= centered.x) return centered;
+    const bool right = small.x + small.w / 2 >= canvas_w / 2;
+    const float from = right ? 0.0f : small.x + small.w + kGap;
+    const float room = right ? small.x - kGap : canvas_w - from;
+    const float k = std::min(1.0f, room / centered.w);
+    if (k < kSmallest - 1e-3f) return centered;
+    const float w = centered.w * k, h = centered.h * k, middle = centered.x + (centered.w - w) / 2;
+    return {right ? std::min(middle, room - w) : std::max(middle, from), centered.y + (centered.h - h) / 2, w, h};
+}
+
+// The width of the window's picture for a shape, for 240 of height.
+inline float shape_width(const std::string &shape) {
+    return shape == "16:10" ? 384.0f : shape == "16:9" ? 428.0f : shape == "21:9" ? 560.0f : 0.0f;
+}
+
 // The layout in use, as on the DS games: with Widescreen on (a shape other than "off"), one screen
 // large with the other small over it (Single screen and its small screen), whatever the chosen
 // layout; the chosen layout (Stacked, Side by side, Single screen, Hybrid) only applies with
@@ -235,6 +291,7 @@ struct ScreenLayoutInput {
     float pip_x = 70.0f;
     float pip_y = 65.0f;
     int pip_size = 30;
+    float pip_up = 0.0f; // 0: the small screen at its place, 1: at the top of the window (SmallScreenLift)
 };
 
 struct ScreenLayoutResult {
@@ -347,10 +404,24 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         const bool top_primary = (in.swap_screens != in.top_3d_focus);
         const int big = top_primary ? 0 : 1;
         const int small = 1 - big;
-        out.w = W[big];
+        // A 4:3 page (a menu, the name's keyboard, the teams) in a wide window keeps the window's shape, with the
+        // small screen on the side it leaves free.
+        const bool page = big == 1 && shape_width(in.widescreen_shape) > W[big] + 1.0f;
+        const bool automatic = in.pip_spot == "bottom-right"; // not a place the player chose
+        out.w = page ? shape_width(in.widescreen_shape) : W[big];
         out.h = H;
-        out.rect[big] = {0.0f, 0.0f, W[big], H};
-        out.rect[small] = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
+        out.rect[big] = {(out.w - W[big]) * 0.5f, 0.0f, W[big], H};
+        Rect &inset = out.rect[small];
+        inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
+        if (page && in.pip && !in.hide_blank_pip) {
+            if (const float most = out.w - W[big] * kSmallest - 8.0f; automatic && inset.w > most) {
+                const float h = inset.h * most / inset.w;
+                inset = {inset.x + inset.w - most, inset.y + inset.h - h, most, h};
+            }
+            out.rect[big] = beside_pip(out.rect[big], inset, out.w);
+        } else if (big == 1 && automatic && in.pip_up > 0.0f) {
+            inset = raised_pip(inset, in.pip_up);
+        }
         out.shown[big] = true;
         out.shown[small] = in.pip && !in.hide_blank_pip;
         out.first = big;
