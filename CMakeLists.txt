@@ -61,6 +61,8 @@ add_library(runtime OBJECT
     runtime/src/frontend/handoff.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/frontend/ie3_save.cpp
+    runtime/src/game/button_play.cpp
+    runtime/src/game/button_play_hook.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
     runtime/src/game/save_vault.cpp
@@ -687,6 +689,22 @@ else()
     target_compile_options(test_save_file PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_save_file COMMAND test_save_file ${CMAKE_BINARY_DIR}/test-save-file)
+
+# the matches from the buttons: the logic, over a made-up memory
+add_executable(test_button_play
+    runtime/tests/test_button_play.cpp
+    runtime/src/game/button_play.cpp
+)
+target_include_directories(test_button_play PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_button_play PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_button_play PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_button_play PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_button_play COMMAND test_button_play)
 
 add_executable(test_dsp_hle
     runtime/tests/test_dsp_hle.cpp

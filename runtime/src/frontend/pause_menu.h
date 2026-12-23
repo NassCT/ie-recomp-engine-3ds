@@ -63,6 +63,9 @@ void set_auto_resolution_scale(int scale);
 void set_lower_3d_offer(int from, int to, std::function<void(bool)> answer);
 // The slowdown notice over the game (render_hud_overlay): shown 0 (hidden) to 1.
 void set_slow_notice(int from, int to, float shown);
+// What the buttons do on the screen of the match shown now (game/button_play.h): each a control
+// (settings.h) and its English text, in a free place of the window (pixels). None: nothing drawn.
+void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h);
 // Switches to Display and opens the Performance Benchmark result modal.
 void open_benchmark_results();
 bool is_modal_open();

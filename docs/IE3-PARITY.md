@@ -75,6 +75,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | DEVICE: Button icons, Device to set up, Keys by their place | yes | yes | same | |
 | Console diagram and buttons | DS BUTTONS | 3DS BUTTONS | same | 3DS buttons (ZL, ZR, Circle Pad) |
 | TOUCH SCREEN: stylus cursor, speed, acceleration, Touch, Tap, notes | yes | yes | same | |
+| Playing the matches with the buttons (player run, pass, shot, duels, techniques, help strip) | yes | no | fixed | same buttons and texts; [`BUTTON-PLAY.md`](BUTTON-PLAY.md) lists what still needs the stylus |
 | SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, photo mode, goal replay, swap, report | same | fixed | photo mode and goal replay added on 2026-12-22 |
 | « Report a problem » (F8) | yes | no | fixed | `[dump]` lines in the session log (frame, place, loaded modules, guest threads) and a screenshot, as the DS's `debug_dump` |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | also menu, fullscreen, screenshot, swap | fixed | the four extra lines removed |

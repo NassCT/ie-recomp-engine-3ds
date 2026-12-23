@@ -1,0 +1,194 @@
+// The game reads its input twice a frame through its screen manager: one function hands the buttons
+// to the screen shown, the next hands it the stylus. Both are called through the manager's table of
+// functions, so the runtime can step in before them: the first gives the logic (button_play.cpp) the
+// buttons and hides from the game the ones it took; the second, where the game itself acts on a
+// stylus, does what the logic asked, with the game's own functions for a kick and a run, and with
+// the screen's own handler for a button on the picture.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "button_play_hook.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+#include "frontend/frontend.h"
+#include "kernel/kernel.h"
+#include "log.h"
+#include "memory.h"
+
+namespace game::button_play {
+namespace {
+
+constexpr uint32_t kPadDispatch = 0x00C9A0ECu;   // (manager, pressed, held)
+constexpr uint32_t kTouchDispatch = 0x00C9A23Cu; // (manager, {u16 x, y, touching, not valid})
+constexpr uint32_t kKick = 0x00D312D8u;          // (scene, x, y, world x, world z, from the shoot button)
+constexpr uint32_t kStartRun = 0x00EED184u;      // (match, player): the action of a run drawn by the stylus
+constexpr uint32_t kPlayManager = 0x00F3CCA4u;   // the class of the matches' screen manager
+constexpr uint32_t kMatch = 0x08B1E0C0u;         // a pointer to the match
+constexpr uint32_t kRoster = 0x08B1E390u;
+constexpr uint32_t kCameraX = 0x08B1E3E4u, kCameraZ = 0x08B1E3E8u;
+// a dialogue or a fade has the screen: the game's touch handlers do nothing then
+constexpr uint32_t kDialogue = 0x08B2BB94u + 0x14u, kFade = 0x08B2A6D8u + 0x14A6u, kSceneBusy = 0x08B48920u;
+constexpr uint8_t kActionRun = 0x0A, kActionDribble = 0x19;
+constexpr int kPressFrames = 3; // the stylus stays down, as a quick tap does
+
+struct GameMemory final : Memory {
+    bool readable(uint32_t address, uint32_t size) const override {
+        for (uint64_t page = mem::page_down(address); page < uint64_t(address) + size; page += mem::PAGE)
+            if (!mem::is_committed(uint32_t(page))) return false;
+        return true;
+    }
+    uint8_t u8(uint32_t address) const override { return *mem::ptr(address); }
+    uint16_t u16(uint32_t address) const override {
+        uint16_t v;
+        std::memcpy(&v, mem::ptr(address), 2);
+        return v;
+    }
+    uint32_t u32(uint32_t address) const override { return mem::read32(address); }
+};
+
+void write16(uint32_t address, uint16_t v) { std::memcpy(mem::ptr(address), &v, 2); }
+
+GameMemory memory;
+Logic logic;
+Action pending;
+int press_left = 0, press_x = 0, press_y = 0; // a button of the picture being pressed
+std::mutex view_lock;
+View view;
+std::chrono::steady_clock::time_point view_time;
+
+void publish(View v) {
+    std::lock_guard lk(view_lock);
+    view = std::move(v);
+    view_time = std::chrono::steady_clock::now();
+}
+
+// A function of the game, called from inside one of its own: the registers come back as they were.
+uint32_t call_game(Ctx *ctx, uint32_t address, const uint32_t (&args)[6]) {
+    const RecompFn fn = kernel::lookup(address);
+    if (!fn) return 0;
+    uint32_t r[16], s[32];
+    std::memcpy(r, ctx->r, sizeof r);
+    std::memcpy(s, ctx->s, sizeof s);
+    const uint32_t flags[6] = {ctx->n, ctx->z, ctx->c, ctx->v, ctx->q, ctx->ge}, fpscr = ctx->fpscr;
+    ctx->r[13] -= 8;
+    mem::write32(ctx->r[13], args[4]);
+    mem::write32(ctx->r[13] + 4, args[5]);
+    for (int i = 0; i < 4; i++) ctx->r[i] = args[i];
+    fn(ctx);
+    const uint32_t result = ctx->r[0];
+    std::memcpy(ctx->r, r, sizeof r);
+    std::memcpy(ctx->s, s, sizeof s);
+    ctx->n = flags[0], ctx->z = flags[1], ctx->c = flags[2], ctx->v = flags[3], ctx->q = flags[4], ctx->ge = flags[5];
+    ctx->fpscr = fpscr;
+    return result;
+}
+
+uint32_t scene_of(uint32_t manager) {
+    return memory.u32(manager + (memory.u8(manager + 0x34) ? 0x30 : 0x2C));
+}
+
+void start_run(Ctx *ctx, const Action &a) {
+    const uint32_t roster = memory.u32(kRoster), list = memory.u32(roster + 8);
+    const uint32_t player = memory.u32(list + 4 * uint32_t(a.player)), motion = memory.u32(player + 0x88);
+    // The path the stylus draws: up to ten points (+0x34, x and z), the one he runs to (+0x84) and how
+    // many there are (+0x85). Here one point, moved ahead of him on every frame. The game leaves the
+    // run by itself for a player without a point.
+    mem::write32(motion + 0x34, uint32_t(a.world_x));
+    mem::write32(motion + 0x38, uint32_t(a.world_z));
+    *mem::ptr(motion + 0x84) = 0;
+    *mem::ptr(motion + 0x85) = 1;
+    const uint8_t action = memory.u8(motion + 0x1C);
+    if (action == kActionRun || action == kActionDribble) {
+        mem::write32(motion, uint32_t(a.world_x));
+        mem::write32(motion + 4, uint32_t(a.world_z));
+    } else {
+        call_game(ctx, kStartRun, {memory.u32(kMatch), player, 0, 0, 0, 0});
+    }
+}
+
+void on_pad(Ctx *ctx) {
+    const uint32_t manager = ctx->r[0];
+    if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) {
+        logic.reset();
+        pending = {};
+        press_left = 0;
+        publish({});
+        return;
+    }
+    const frontend::Input in = frontend::input();
+    Pad pad;
+    pad.down = ctx->r[1];
+    pad.held = ctx->r[2];
+    pad.x = float(in.circle_x) / 156.0f;
+    pad.y = -float(in.circle_y) / 156.0f;
+    Result r = logic.frame(memory, manager, pad);
+    ctx->r[1] &= ~r.taken;
+    ctx->r[2] &= ~r.taken;
+    pending = r.action;
+    static const bool logged = std::getenv("NTR_BUTTON_LOG") != nullptr;
+    if (logged && !r.log.empty()) LOG("buttons: %s", r.log.c_str());
+    publish(std::move(r.view));
+}
+
+void on_touch(Ctx *ctx, RecompFn fn) {
+    const uint32_t manager = ctx->r[0], touch = ctx->r[1];
+    const Action a = pending;
+    pending = {};
+    if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return fn(ctx);
+    if (memory.u16(touch + 4)) { // the player's own stylus wins
+        press_left = 0;
+        return fn(ctx);
+    }
+    const uint32_t scene = scene_of(manager);
+    const bool busy = !scene || memory.u8(kDialogue) || memory.u8(kFade) || memory.u8(kSceneBusy);
+    if (a.kind == Action::Press) {
+        press_left = kPressFrames;
+        press_x = a.x * 4 / 5; // the handlers take the DS's 256 x 192
+        press_y = a.y * 4 / 5;
+    } else if (!busy && a.kind == Action::Run) {
+        start_run(ctx, a);
+    } else if (!busy && a.kind == Action::Kick) {
+        const int x = (a.world_x >> 12) - int32_t(memory.u32(kCameraX));
+        const int z = (a.world_z >> 12) - int32_t(memory.u32(kCameraZ));
+        call_game(ctx, kKick, {scene, uint32_t(x), uint32_t(z), uint32_t(a.world_x), uint32_t(a.world_z), 0});
+    }
+    if (press_left > 0) {
+        press_left--;
+        const uint16_t was[4] = {memory.u16(touch), memory.u16(touch + 2), memory.u16(touch + 4), memory.u16(touch + 6)};
+        write16(touch, uint16_t(press_x));
+        write16(touch + 2, uint16_t(press_y));
+        write16(touch + 4, 1);
+        write16(touch + 6, 0);
+        fn(ctx);
+        for (uint32_t i = 0; i < 4; i++) write16(touch + 2 * i, was[i]);
+        return;
+    }
+    fn(ctx);
+}
+
+void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+    if (target == kTouchDispatch) return on_touch(ctx, fn);
+    on_pad(ctx);
+    fn(ctx);
+}
+
+} // namespace
+
+void install() {
+    const char *off = std::getenv("NTR_BUTTON_PLAY");
+    if (off && std::strcmp(off, "0") == 0) return;
+    kernel::set_call_hook({kPadDispatch, kTouchDispatch}, on_call);
+}
+
+View shown() {
+    std::lock_guard lk(view_lock);
+    // the game no longer reads its input (a menu of ours is open, a loading): nothing to show
+    if (std::chrono::steady_clock::now() - view_time > std::chrono::milliseconds(400)) return {};
+    return view;
+}
+
+} // namespace game::button_play

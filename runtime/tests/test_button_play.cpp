@@ -1,0 +1,276 @@
+// The matches played with the buttons (game/button_play.h), over a made-up memory laid out as the
+// game's: which player the buttons move, what each button asks the game for, which buttons the game
+// must not see, the choice between the buttons of the picture. And where the window has room for the
+// line of help (screen_layout.h).
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "frontend/screen_layout.h"
+#include "game/button_play.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+
+using namespace game::button_play;
+
+namespace {
+
+int failures = 0;
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        if (!(x)) std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x), failures++;                                      \
+    } while (0)
+
+constexpr uint32_t kManager = 0x15000000, kScene = 0x15001000, kLayout = 0x08B2A6D8, kBall = 0x08B442E0;
+constexpr uint32_t kAction = 0x00F3DEF8, kPlacement = 0x00F3F250;
+
+struct Fake final : Memory {
+    std::map<uint32_t, uint8_t> bytes;
+    bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000; }
+    uint8_t u8(uint32_t a) const override {
+        const auto it = bytes.find(a);
+        return it == bytes.end() ? 0 : it->second;
+    }
+    uint16_t u16(uint32_t a) const override { return uint16_t(u8(a) | u8(a + 1) << 8); }
+    uint32_t u32(uint32_t a) const override { return u16(a) | uint32_t(u16(a + 2)) << 16; }
+    void w8(uint32_t a, uint32_t v) { bytes[a] = uint8_t(v); }
+    void w32(uint32_t a, uint32_t v) {
+        for (int i = 0; i < 4; i++) w8(a + uint32_t(i), v >> (8 * i));
+    }
+
+    void scene(uint32_t type, int state, int step = 0) {
+        w32(kManager + 0x2C, kScene);
+        w32(kScene, type);
+        w8(kScene + 0x0C, uint32_t(state));
+        w8(kScene + 0x0D, uint32_t(step));
+    }
+    void player(int id, int x, int z, int place) {
+        const uint32_t e = 0x15010000 + uint32_t(id) * 0x1000;
+        w32(0x15002000 + 4 * uint32_t(id), e);
+        w32(e + 0x68, e + 0x100);
+        w32(e + 0x84, e + 0x200);
+        w32(e + 0x88, e + 0x300);
+        w8(e + 0x100 + 0x57, uint32_t(place));
+        w32(e + 0x200, uint32_t(x) << 12);
+        w32(e + 0x204, uint32_t(z) << 12);
+    }
+    void ball(int x, int z, int holder, int receiver = -1) {
+        w32(kBall, uint32_t(x) << 12);
+        w32(kBall + 4, uint32_t(z) << 12);
+        w32(kBall + 0x48, uint32_t(holder));
+        w32(kBall + 0x4C, uint32_t(receiver));
+    }
+    // entry n of the bottom screen: at (tx, ty) tiles, w x h pixels
+    void area(int n, int id, int tx, int ty, int w, int h, int layer = 2, int hidden = 0) {
+        const uint32_t e = kLayout + 0x24 + 0x4C * uint32_t(n);
+        w8(e + 1, uint32_t(id));
+        w8(e + 3, uint32_t(layer));
+        w32(e + 0x0C, uint32_t(tx));
+        w32(e + 0x10, uint32_t(ty));
+        w32(e + 0x2C, uint32_t(w - 1));
+        w32(e + 0x30, uint32_t(h - 1));
+        w32(e + 0x34, uint32_t(hidden));
+    }
+    void no_areas() {
+        for (int n = 0; n < 48; n++) w8(kLayout + 0x25 + 0x4C * uint32_t(n), 0);
+    }
+
+    // a 4v4: ours at the bottom of the field, theirs at the top, the camera at (100, 100)
+    Fake() {
+        w32(0x08B1E390, 0x15003000);
+        w32(0x15003000 + 8, 0x15002000);
+        w8(0x15003000 + 0x18, 32);
+        player(0, 256, 420, 1);
+        player(1, 256, 240, 2);
+        player(2, 180, 220, 3);
+        player(3, 330, 220, 4);
+        player(16, 256, 60, 1);
+        player(17, 256, 200, 2);
+        ball(256, 240, 1);
+        w32(0x08B1E3E4, 100);
+        w32(0x08B1E3E8, 100);
+        scene(kAction, 4);
+    }
+};
+
+Pad press(uint32_t down, uint32_t also_held = 0) {
+    Pad p;
+    p.down = down;
+    p.held = down | also_held;
+    return p;
+}
+
+// the ball rolls a little: the match is not waiting for a kick
+Result live(Logic &l, Fake &m, const Pad &p) {
+    m.w32(kBall + 4, m.u32(kBall + 4) + 16);
+    return l.frame(m, kManager, p);
+}
+
+void test_play() {
+    Fake m;
+    Logic l;
+    Result r = live(l, m, {});
+    CHECK(r.view.screen == Screen::Play && r.view.marker && r.action.kind == Action::None);
+    CHECK(r.view.marker_x == int((256 - 100) * 1.25) && r.view.marker_y == int((240 - 100) * 1.25));
+    CHECK((r.taken & (kA | kB | kX | kY | kUp)) == (kA | kB | kX | kY | kUp));
+    CHECK(!(r.taken & (kStart | kSelect | kL | kR))); // the game's own; Select only when it offers the time-out
+
+    // the run: a point ahead of the holder, on every frame; the circle pad at any angle
+    for (int i = 0; i < 6; i++) r = live(l, m, press(0, kLeft));
+    CHECK(r.action.kind == Action::Run && r.action.player == 1);
+    CHECK(r.action.world_x == (256 - 48) << 12 && r.action.world_z == 240 << 12);
+    Pad stick;
+    stick.x = 0.6f, stick.y = -0.8f;
+    r = live(l, m, stick);
+    CHECK(r.action.kind == Action::Run && std::abs(r.action.world_x - (256 * 4096 + int(48 * 0.6 * 4096))) < 8);
+    CHECK(std::abs(r.action.world_z - (240 * 4096 - int(48 * 0.8 * 4096))) < 8);
+    CHECK(live(l, m, {}).action.kind == Action::None);
+
+    // Y held: the directions stay the game's, which moves the view
+    r = live(l, m, press(0, kY | kLeft));
+    CHECK(r.action.kind == Action::None && !(r.taken & kLeft) && (r.taken & kY));
+
+    // the pass, to the side held; the shot, at the goal behind their keeper
+    r = live(l, m, press(kA, kRight));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == 330 << 12 && r.action.world_z == 220 << 12);
+    r = live(l, m, press(kA, kLeft));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == 180 << 12);
+    r = live(l, m, press(kB));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == 256 << 12 && r.action.world_z == (60 - 14) << 12);
+    CHECK(live(l, m, press(0, kA)).action.kind == Action::None); // held, not pressed
+
+    // the game's own shoot button when it shows it, and its time-out
+    m.area(0, 0x15, 10, 5, 30, 30);
+    m.area(1, 0x14, 29, 0, 30, 30);
+    r = live(l, m, press(kB));
+    CHECK(r.action.kind == Action::Press && r.action.x == 114 && r.action.y == 64);
+    r = live(l, m, press(kSelect));
+    CHECK(r.action.kind == Action::Press && r.action.x == 304 && (r.taken & kSelect));
+}
+
+void test_defence() {
+    Fake m;
+    Logic l;
+    m.ball(256, 200, 17);
+    Result r = live(l, m, {});
+    CHECK(r.view.marker_y == int((240 - 100) * 1.25)); // our player nearest to the ball
+    CHECK(r.view.hints.size() == 2 && std::string(r.view.hints[0].text) == "Go for the ball");
+    r = live(l, m, press(kX));
+    CHECK(r.action.kind == Action::None);
+    r = live(l, m, {});
+    CHECK(r.view.marker_y == int((220 - 100) * 1.25)); // another one
+    r = live(l, m, press(kA));
+    CHECK(r.action.kind == Action::Run && r.action.player != 1 && r.action.world_x == 256 << 12);
+    int frames = 1;
+    while (frames < 100 && live(l, m, {}).action.kind == Action::Run) frames++;
+    CHECK(frames == 45);
+    // a pass on its way to one of ours: the kick is taken before the ball is there
+    m.ball(200, 230, -1, 2);
+    r = live(l, m, press(kA));
+    CHECK(r.action.kind == Action::Kick);
+}
+
+void test_set_piece() {
+    Fake m;
+    Logic l;
+    Result r;
+    for (int i = 0; i < 8; i++) r = l.frame(m, kManager, press(0, kUp));
+    CHECK(r.action.kind == Action::None); // nobody moves until the kick: the direction only aims
+    r = l.frame(m, kManager, press(kA, kRight));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == 330 << 12);
+}
+
+void test_choice() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x0B, 0x0C); // a duel: two commands, the techniques between them
+    m.area(0, 0x2D, 0, 20, 140, 40);
+    m.area(1, 0x2E, 18, 20, 140, 40);
+    m.area(2, 0x04, 14, 20, 40, 40);
+    m.area(3, 0x31, 0, 5, 40, 40, 2, 1); // hidden
+    m.area(4, 0x32, 0, 5, 40, 40, 7);    // a picture, not a button
+    CHECK(read_areas(m).size() == 3);
+    Result r = l.frame(m, kManager, {});
+    CHECK(r.view.choice && r.view.area.id == 0x2D && !r.view.marker);
+    r = l.frame(m, kManager, press(kRight));
+    CHECK(r.view.area.id == 0x04);
+    r = l.frame(m, kManager, press(0, kRight)); // still held: one step a press
+    CHECK(r.view.area.id == 0x04);
+    l.frame(m, kManager, {});
+    r = l.frame(m, kManager, press(kRight));
+    CHECK(r.view.area.id == 0x2E);
+    r = l.frame(m, kManager, press(kA));
+    CHECK(r.action.kind == Action::Press && r.action.x == 249 && r.action.y == 219);
+    r = l.frame(m, kManager, press(kB));
+    CHECK(r.action.kind == Action::None);
+    r = l.frame(m, kManager, press(kX));
+    CHECK(r.action.kind == Action::Press && r.action.x == 159);
+    m.no_areas(); // the techniques: B goes back
+    m.area(0, 0x2F, 0, 20, 140, 40);
+    m.area(1, 0x04, 14, 20, 40, 40);
+    r = l.frame(m, kManager, press(kB));
+    CHECK(r.view.area.id == 0x2F && r.action.kind == Action::Press && r.action.x == 159);
+
+    // before a match: Start, Menu and the small button of the corner, never chosen first
+    m.no_areas();
+    m.scene(kPlacement, 0x0E);
+    m.area(0, 0x0E, 29, 0, 30, 30);
+    m.area(1, 0x01, 5, 20, 80, 40);
+    m.area(2, 0x02, 19, 20, 80, 40);
+    r = l.frame(m, kManager, press(kA));
+    CHECK(r.view.area.id == 0x01 && r.action.kind == Action::Press);
+    r = l.frame(m, kManager, press(0, kL | kUp));
+    CHECK(!(r.taken & kUp) && (r.taken & kA)); // L held: the view
+
+    // nothing to choose: the game keeps its buttons
+    m.no_areas();
+    r = l.frame(m, kManager, press(kA));
+    CHECK(r.taken == 0 && r.action.kind == Action::None && r.view.screen == Screen::None);
+    m.scene(kAction, 0x17); // a place of the field: a team-mate, as a point of the picture
+    r = l.frame(m, kManager, press(kA, kRight));
+    CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));
+}
+
+void test_elsewhere() {
+    Fake m;
+    Logic l;
+    m.scene(0x00F3E900, 4); // the map
+    Result r = l.frame(m, kManager, press(kA, kUp));
+    CHECK(r.taken == 0 && r.action.kind == Action::None && r.view.screen == Screen::None && r.view.hints.empty());
+    r = l.frame(m, 0, press(kA));
+    CHECK(r.taken == 0);
+}
+
+void test_free_band() {
+    using frontend::Rect;
+    frontend::ScreenLayoutResult l;
+    l.src[0] = {0, 0, 400, 240};
+    l.src[1] = {0, 0, 320, 240};
+    // the two screens one above the other in the middle of the window: a side
+    const Rect stacked[2] = {{400, 0, 400, 240}, {440, 240, 320, 240}};
+    Rect b = frontend::free_band({0, 0, 1200, 480}, l, stacked);
+    CHECK(b.w == 400 && b.h == 480 && (b.x == 0 || b.x == 800));
+    // the window full of screens: no place
+    const Rect full[2] = {{0, 0, 400, 240}, {400, 0, 320, 240}};
+    CHECK(frontend::free_band({0, 0, 720, 240}, l, full).w == 0);
+    // a touch screen drawn wider: beside its own 320 columns, but not under the small screen over it
+    l.src[1] = {0, 0, 420, 240};
+    l.framed = true;
+    const Rect wide[2] = {{0, 10, 100, 60}, {0, 0, 840, 480}};
+    b = frontend::free_band({0, 0, 840, 480}, l, wide);
+    CHECK(b.x == 740 && b.w == 100 && b.h == 480);
+}
+
+} // namespace
+
+int main() {
+    test_play();
+    test_defence();
+    test_set_piece();
+    test_choice();
+    test_elsewhere();
+    test_free_band();
+    if (!failures) std::printf("test_button_play: ok\n");
+    return failures ? 1 : 0;
+}

@@ -1272,6 +1272,14 @@ void resume_loaded() {
     switch_to(cur && cur->state != ThreadState::Dead ? cur : pick_next());
     kk.timer_cv.notify_all();
 }
+
+static std::array<uint32_t, 2> hooked_calls{};
+static CallHook call_hook = nullptr;
+
+void set_call_hook(const std::array<uint32_t, 2> &addresses, CallHook hook) {
+    hooked_calls = addresses;
+    call_hook = hook;
+}
 } // namespace kernel
 
 extern "C" {
@@ -1281,6 +1289,10 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
     if (!fn)
         fatal("jump to %08x, which was not recompiled (lr=%08x). Add it as a manual entry point.", target,
               ctx->r[14]);
+    if (kernel::call_hook && (target == kernel::hooked_calls[0] || target == kernel::hooked_calls[1])) {
+        kernel::call_hook(ctx, target, fn);
+        return;
+    }
     fn(ctx);
 }
 

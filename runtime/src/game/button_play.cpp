@@ -1,0 +1,409 @@
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "button_play.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace game::button_play {
+namespace {
+
+// Team Ogre Attacks! (Europe), ina_main3ogre at 0x00C6B000 (docs/IE3-MATCH.md, docs/BUTTON-PLAY.md)
+constexpr uint32_t kLayout = 0x08B2A6D8u;     // the screens' pictures and touch areas
+constexpr uint32_t kLayoutEntries = 0x24u;    // 48 entries of 0x4C bytes
+constexpr uint32_t kLayoutStride = 0x4Cu;
+constexpr int kLayoutCount = 48;
+constexpr uint32_t kRoster = 0x08B1E390u;
+constexpr uint32_t kBall = 0x08B442E0u;
+constexpr uint32_t kCameraX = 0x08B1E3E4u;    // world units at the left and top of the touch screen
+constexpr uint32_t kCameraZ = 0x08B1E3E8u;
+constexpr uint32_t kManagerMain = 0x2Cu, kManagerSub = 0x30u, kManagerWhich = 0x34u;
+constexpr uint32_t kSceneState = 0x0Cu, kSceneStep = 0x0Du;
+
+constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassPenalty = 0x00F3CA20u, kClassPlacement = 0x00F3F250u;
+constexpr uint32_t kStatePlay = 4;
+
+constexpr int kAreaTimeout = 0x14, kAreaShoot = 0x15, kAreaTactics = 0x16;
+
+// The button that shows a player's techniques, or goes back to the commands (a lightning, then an
+// arrow, at the same place): in a duel, and before a shot (one id a side).
+constexpr int kTechniques[] = {0x04, 0x26, 0x27};
+// In a duel, the two commands; with neither, the techniques are shown.
+constexpr int kDuelFirst = 0x2D, kDuelSecond = 0x2E;
+
+// Outside open play the game also waits for a place of the field: where to kick a loose ball, and
+// which player takes the ball.
+constexpr uint32_t kStatePlayer = 0x13, kStatePlace = 0x17;
+
+constexpr int kPlayers = 32;
+// The game's touch coordinates are the DS's 256 x 192, stretched to 320 x 240.
+constexpr double kScale = 1.25;
+
+struct Player {
+    bool on = false, ours = false, keeper = false;
+    double x = 0, z = 0;
+};
+
+struct Field {
+    Player p[kPlayers];
+    double bx = 0, bz = 0;
+    int holder = -1, receiver = -1;
+    double cx = 0, cz = 0;
+};
+
+bool heap(const Memory &m, uint32_t p, uint32_t size) {
+    return p >= 0x08000000u && p < 0x20000000u && m.readable(p, size);
+}
+
+double units(uint32_t v) { return double(int32_t(v)) / 4096.0; }
+int32_t fixed(double v) { return int32_t(std::lround(v * 4096.0)); }
+
+bool read_field(const Memory &m, Field &f) {
+    if (!m.readable(kRoster, 4) || !m.readable(kBall, 0x50) || !m.readable(kCameraX, 8)) return false;
+    const uint32_t roster = m.u32(kRoster);
+    if (!heap(m, roster, 0x24)) return false;
+    const int count = std::min<int>(m.u16(roster + 0x18), kPlayers);
+    const uint32_t list = m.u32(roster + 0x08);
+    if (count <= 0 || !heap(m, list, uint32_t(count) * 4)) return false;
+    for (int i = 0; i < count; i++) {
+        const uint32_t e = m.u32(list + 4 * uint32_t(i));
+        if (!heap(m, e, 0x98)) continue;
+        const uint32_t record = m.u32(e + 0x68), place = m.u32(e + 0x84);
+        if (!heap(m, record, 0x6C) || !heap(m, place, 0x20) || !heap(m, m.u32(e + 0x88), 0x90)) continue;
+        Player &p = f.p[i];
+        p.x = units(m.u32(place));
+        p.z = units(m.u32(place + 4));
+        p.ours = i < kPlayers / 2;
+        p.keeper = m.u8(record + 0x57) == 1;
+        p.on = p.x != 0 || p.z != 0;
+    }
+    f.bx = units(m.u32(kBall));
+    f.bz = units(m.u32(kBall + 4));
+    const auto id = [&](uint32_t at) {
+        const int i = int(int32_t(m.u32(at)));
+        return i >= 0 && i < kPlayers && f.p[i].on ? i : -1;
+    };
+    f.holder = id(kBall + 0x48);
+    f.receiver = f.holder < 0 ? id(kBall + 0x4C) : -1;
+    f.cx = int32_t(m.u32(kCameraX));
+    f.cz = int32_t(m.u32(kCameraZ));
+    return true;
+}
+
+bool ours(const Field &f, int i) { return i >= 0 && f.p[i].on && f.p[i].ours; }
+
+int nearest_ours(const Field &f, double x, double z, int skip) {
+    int best = -1;
+    double d = 1e9;
+    for (int i = 0; i < kPlayers; i++) {
+        if (i == skip || !ours(f, i) || f.p[i].keeper) continue;
+        const double e = std::hypot(f.p[i].x - x, f.p[i].z - z);
+        if (e < d) d = e, best = i;
+    }
+    return best;
+}
+
+// The goal we attack: behind their keeper, or their player farthest from our keeper.
+bool goal(const Field &f, double &gx, double &gz) {
+    int mine = -1, far = -1;
+    double best = -1;
+    for (int i = 0; i < kPlayers; i++)
+        if (ours(f, i) && f.p[i].keeper) mine = i;
+    if (mine < 0) return false;
+    for (int i = 0; i < kPlayers; i++) {
+        if (!f.p[i].on || f.p[i].ours) continue;
+        const double d = std::fabs(f.p[i].z - f.p[mine].z) + (f.p[i].keeper ? 1000 : 0);
+        if (d > best) best = d, far = i;
+    }
+    if (far < 0) return false;
+    gx = f.p[far].x;
+    gz = f.p[far].z + (f.p[far].z < f.p[mine].z ? -14 : 14);
+    return true;
+}
+
+// The direction asked: the circle pad when pushed, else the directional buttons (eight ways).
+bool direction(const Pad &pad, double &dx, double &dz) {
+    const double n = std::hypot(double(pad.x), double(pad.y));
+    if (n > 0.2) {
+        dx = pad.x / n;
+        dz = pad.y / n;
+        return true;
+    }
+    dx = (pad.held & kRight ? 1 : 0) - (pad.held & kLeft ? 1 : 0);
+    dz = (pad.held & kDown ? 1 : 0) - (pad.held & kUp ? 1 : 0);
+    if (dx != 0 && dz != 0) dx *= 0.70710678, dz *= 0.70710678;
+    return dx != 0 || dz != 0;
+}
+
+void kick(Result &out, double x, double z) {
+    out.action = {};
+    out.action.kind = Action::Kick;
+    out.action.world_x = fixed(x);
+    out.action.world_z = fixed(z);
+}
+
+void run(Result &out, int player, double x, double z) {
+    out.action = {};
+    out.action.kind = Action::Run;
+    out.action.player = player;
+    out.action.world_x = fixed(x);
+    out.action.world_z = fixed(z);
+}
+
+void press(Result &out, const Area &a) {
+    out.action = {};
+    out.action.kind = Action::Press;
+    out.action.x = std::clamp(a.cx(), 0, 319);
+    out.action.y = std::clamp(a.cy(), 0, 239);
+}
+
+// The team-mate a pass goes to: the one in the direction held, else the one nearest to their goal.
+int pass_target(const Field &f, int from, bool aimed, double dx, double dz) {
+    double gx = 0, gz = 0, best = -1e9;
+    const bool has_goal = goal(f, gx, gz);
+    int to = -1;
+    for (int i = 0; i < kPlayers; i++) {
+        if (i == from || !ours(f, i)) continue;
+        const double vx = f.p[i].x - f.p[from].x, vz = f.p[i].z - f.p[from].z, d = std::hypot(vx, vz);
+        if (d < 16) continue;
+        double score = -d;
+        if (aimed) {
+            const double cosine = (vx * dx + vz * dz) / d;
+            if (cosine < 0.5) continue;
+            score = cosine * 400 - d;
+        } else if (has_goal) {
+            score = (std::hypot(f.p[from].x - gx, f.p[from].z - gz) - std::hypot(f.p[i].x - gx, f.p[i].z - gz)) * 2 - d;
+        }
+        if (score > best) best = score, to = i;
+    }
+    return to;
+}
+
+const Area *find(const std::vector<Area> &list, int id) {
+    for (const Area &a : list)
+        if (a.id == id) return &a;
+    return nullptr;
+}
+
+template <class... Args>
+std::string text(const char *format, Args... args) {
+    char buffer[96];
+    std::snprintf(buffer, sizeof buffer, format, args...);
+    return buffer;
+}
+
+} // namespace
+
+std::vector<Area> read_areas(const Memory &m) {
+    std::vector<Area> out;
+    if (!m.readable(kLayout, kLayoutEntries + kLayoutStride * kLayoutCount)) return out;
+    for (int i = 0; i < kLayoutCount; i++) {
+        const uint32_t e = kLayout + kLayoutEntries + kLayoutStride * uint32_t(i);
+        const int id = m.u8(e + 1);
+        const auto word = [&](uint32_t at) { return int(int32_t(m.u32(e + at))); };
+        // screen 0, a layer the game's hit test looks at, a size, not hidden
+        if (!id || m.u8(e) != 0 || m.u8(e + 3) >= 3 || word(0x2C) <= 0 || word(0x34) > 0) continue;
+        const int px = word(0x0C) * 10, py = word(0x10) * 10; // tiles of 8 DS pixels
+        const Area a{id, px + word(0x24), py + word(0x28), px + word(0x2C), py + word(0x30)};
+        if (a.x1 - a.x0 < 8 || a.y1 - a.y0 < 8 || a.cx() < 0 || a.cx() > 319 || a.cy() < 0 || a.cy() > 239) continue;
+        const auto same = std::find_if(out.begin(), out.end(), [&](const Area &o) { return o.id == id; });
+        if (same == out.end()) out.push_back(a);
+        else if ((a.x1 - a.x0) * (a.y1 - a.y0) > (same->x1 - same->x0) * (same->y1 - same->y0)) *same = a;
+    }
+    return out;
+}
+
+// The direction moves a choice over the areas, A presses the one chosen, B the one that goes back.
+bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action) {
+    if (areas.empty()) return false;
+    for (const Area &a : areas) key = key * 31 + uint32_t(a.id);
+    // The small button of the corner (the menu) and the one of the techniques are never the first choice.
+    const auto corner = [](const Area &a) { return a.x1 - a.x0 <= 40 && a.y1 - a.y0 <= 40 && a.x0 >= 280 && a.y0 < 40; };
+    const Area *techniques = nullptr;
+    for (const int id : kTechniques)
+        if (const Area *a = in_action ? find(areas, id) : nullptr) techniques = a;
+    const bool shown = techniques && techniques->id == kTechniques[0] && !find(areas, kDuelFirst) && !find(areas, kDuelSecond);
+    const Area *chosen = key == choices_ ? find(areas, choice_) : nullptr;
+    if (!chosen) {
+        double best = 1e9;
+        for (const Area &a : areas) {
+            const double d = a.cx() + 4.0 * a.cy() + (corner(a) || &a == techniques ? 4000 : 0);
+            if (d < best) best = d, chosen = &a;
+        }
+    }
+    choices_ = key;
+    double dx = 0, dz = 0;
+    const bool aimed = direction(pad, dx, dz);
+    if (aimed && !steered_) {
+        const Area *next = nullptr;
+        double best = 1e9;
+        for (const Area &a : areas) {
+            const double vx = a.cx() - chosen->cx(), vz = a.cy() - chosen->cy();
+            const double along = vx * dx + vz * dz, across = std::fabs(vx * dz - vz * dx);
+            if (a.id == chosen->id || along < 4 || across > along * 2.5) continue;
+            if (along + 2 * across < best) best = along + 2 * across, next = &a;
+        }
+        if (next) chosen = next;
+    }
+    steered_ = aimed;
+    choice_ = chosen->id;
+    out.view.screen = Screen::Choice;
+    out.view.choice = true;
+    out.view.area = *chosen;
+    out.view.hints.push_back({"A", "Choose"});
+    if (shown) out.view.hints.push_back({"B", "Back"});
+    else if (techniques) out.view.hints.push_back({"X", "Techniques"});
+    const Area *take = pad.down & kA                ? chosen
+                       : pad.down & kX              ? techniques
+                       : shown && (pad.down & kB) ? techniques
+                                                    : nullptr;
+    if (take) {
+        press(out, *take);
+        out.log = text("command %02x", unsigned(take->id));
+    }
+    return true;
+}
+
+// The game waits for a place of the field, or a player: A gives a team-mate (the one in the direction
+// held), B their goal.
+void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
+    Field f;
+    if (!read_field(m, f)) return;
+    int from = ours(f, f.holder) ? f.holder : nearest_ours(f, f.bx, f.bz, -1);
+    if (from < 0) return;
+    out.view.screen = Screen::Choice;
+    out.view.hints.push_back({"A", "Pass"});
+    out.view.hints.push_back({"B", "Shoot"});
+    if (!(pad.down & (kA | kB))) return;
+    double dx = 0, dz = 0, x = 0, z = 0;
+    const bool aimed = direction(pad, dx, dz);
+    if (pad.down & kA) {
+        const int to = pass_target(f, from, aimed, dx, dz);
+        if (to < 0) return;
+        x = f.p[to].x, z = f.p[to].z;
+    } else if (!goal(f, x, z)) {
+        return;
+    }
+    // the point must be on the screen: towards a place out of it, the last point of the picture
+    x = std::clamp((x - f.cx) * kScale, 4.0, 315.0);
+    z = std::clamp((z - f.cz) * kScale, 4.0, 235.0);
+    press(out, {0, int(x), int(z), int(x), int(z)});
+    out.log = text("place %d,%d", int(x), int(z));
+}
+
+Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
+    Result out;
+    if (!heap(m, manager, 0x38)) return reset(), out;
+    const bool second = m.u8(manager + kManagerWhich) != 0;
+    const uint32_t scene = m.u32(manager + (second ? kManagerSub : kManagerMain));
+    if (!heap(m, scene, 0x50)) return reset(), out;
+    const uint32_t type = m.u32(scene);
+    const uint32_t state = m.u8(scene + kSceneState);
+    const bool action = type == kClassAction || type == kClassPenalty;
+    if (!action && type != kClassPlacement) return reset(), out;
+
+    const bool look = (pad.held & (action ? kY : kL)) != 0; // the directions move the view, as on the console
+    const uint32_t directions = look ? 0 : uint32_t(kDirections);
+    std::vector<Area> areas = read_areas(m);
+
+    if (!action || state != kStatePlay) {
+        chase_ = 0;
+        if (action)
+            std::erase_if(areas, [](const Area &a) { return a.id >= kAreaTimeout && a.id <= kAreaTactics; });
+        Pad p = pad;
+        if (look) p.held &= ~uint32_t(kDirections), p.x = p.y = 0;
+        if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action)) {
+            out.taken = kA | kB | directions | (action ? kX | kY : kL);
+        } else if (choices_ = 0; action && (state == kStatePlace || state == kStatePlayer)) {
+            field_choice(m, p, out);
+            out.taken = kA | kB | kX | kY | directions;
+        }
+        return out;
+    }
+
+    choices_ = 0;
+    Field f;
+    if (!read_field(m, f)) return out;
+    out.taken = kA | kB | kX | kY | directions;
+    out.view.screen = Screen::Play;
+    uint64_t places = uint64_t(fixed(f.bx)) * 31 + uint64_t(fixed(f.bz));
+    for (const Player &p : f.p)
+        if (p.on) places = places * 1000003u + uint64_t(fixed(p.x)) * 31 + uint64_t(fixed(p.z));
+    still_ = places == places_ ? std::min(still_ + 1, 1000) : 0;
+    places_ = places;
+
+    const bool holding = ours(f, f.holder);
+    // Our player with the ball, or about to get it: the game takes his next kick before the ball is there.
+    const int kicker = holding ? f.holder : ours(f, f.receiver) ? f.receiver : -1;
+    if (holding) selected_ = f.holder;
+    if (!ours(f, selected_) || (f.p[selected_].keeper && !holding)) selected_ = nearest_ours(f, f.bx, f.bz, -1);
+    const int me = selected_;
+    if (me >= 0) {
+        out.view.marker = true;
+        out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
+        out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
+    }
+    const Area *timeout = find(areas, kAreaTimeout);
+    if (timeout) out.taken |= kSelect;
+    if (kicker >= 0) {
+        out.view.hints.push_back({"A", "Pass"});
+        out.view.hints.push_back({"B", "Shoot"});
+    } else {
+        out.view.hints.push_back({"A", "Go for the ball"});
+        out.view.hints.push_back({"X", "Switch player"});
+    }
+    if (timeout) out.view.hints.push_back({"SELECT", "Time-out"});
+
+    double dx = 0, dz = 0;
+    const bool aimed = !look && direction(pad, dx, dz);
+    steered_ = aimed;
+    if (kicker >= 0 && (pad.down & kA)) {
+        const int to = pass_target(f, kicker, aimed, dx, dz);
+        if (to >= 0) {
+            kick(out, f.p[to].x, f.p[to].z);
+            out.log = text("pass %d to %d", kicker, to);
+        }
+        chase_ = 0;
+        return out;
+    }
+    if (kicker >= 0 && (pad.down & kB)) {
+        double gx = 0, gz = 0;
+        if (const Area *t = find(areas, kAreaShoot)) { // the game's own button
+            press(out, *t);
+            out.log = "shot (the game's button)";
+        } else if (goal(f, gx, gz)) {
+            kick(out, gx, gz);
+            out.log = text("shot by %d", kicker);
+        }
+        return out;
+    }
+    if (timeout && (pad.down & kSelect)) {
+        press(out, *timeout);
+        out.log = "time-out";
+        return out;
+    }
+    if (!holding && (pad.down & kX)) {
+        selected_ = nearest_ours(f, f.bx, f.bz, me);
+        chase_ = 0;
+        out.log = text("player %d", selected_);
+        return out;
+    }
+    if (kicker < 0 && (pad.down & kA) && me >= 0) {
+        chase_ = 45;
+        out.log = text("%d goes for the ball", me);
+    }
+    // The run, on every frame the direction is held; while a set piece waits for its kick, the
+    // direction only aims.
+    if (me < 0 || still_ >= 4) return out;
+    if (aimed) {
+        run(out, me, f.p[me].x + dx * 48, f.p[me].z + dz * 48);
+        chase_ = 0;
+    } else if (chase_ > 0) {
+        run(out, me, f.bx, f.bz);
+        chase_--;
+    }
+    return out;
+}
+
+} // namespace game::button_play

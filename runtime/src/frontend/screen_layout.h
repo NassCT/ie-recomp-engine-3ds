@@ -248,6 +248,48 @@ struct ScreenLayoutResult {
     int first = 0;
 };
 
+// Where the window has room for a line of help without covering the game: the largest free band beside,
+// above or under the screens, or beside the touch screen's own 320 columns when its picture is widened
+// (the game keeps its buttons in the middle). `window` and `rects` in the same units; empty (w = 0)
+// when there is no such place.
+inline Rect free_band(const Rect &window, const ScreenLayoutResult &l, const Rect (&rects)[2]) {
+    Rect busy[2], bands[6];
+    int shown = 0, n = 0;
+    float x0 = window.x + window.w, y0 = window.y + window.h, x1 = window.x, y1 = window.y;
+    for (int i = 0; i < 2; i++) {
+        const Rect &r = rects[i];
+        if (!l.shown[i] || !(r.w > 0) || !(r.h > 0)) continue;
+        Rect middle = r;
+        if (i == 1 && l.src[1].w > float(BOTTOM_WIDTH)) {
+            const float side = (l.src[1].w - float(BOTTOM_WIDTH)) / 2 * r.w / l.src[1].w;
+            middle = {r.x + side, r.y, r.w - 2 * side, r.h};
+            bands[n++] = {r.x, r.y, side, r.h};
+            bands[n++] = {middle.x + middle.w, r.y, side, r.h};
+        }
+        busy[shown++] = middle;
+        x0 = std::min(x0, r.x), y0 = std::min(y0, r.y);
+        x1 = std::max(x1, r.x + r.w), y1 = std::max(y1, r.y + r.h);
+    }
+    if (!shown) return {};
+    const float wx1 = window.x + window.w, wy1 = window.y + window.h;
+    bands[n++] = {window.x, window.y, window.w, y0 - window.y};
+    bands[n++] = {window.x, y1, window.w, wy1 - y1};
+    bands[n++] = {window.x, window.y, x0 - window.x, window.h};
+    bands[n++] = {x1, window.y, wx1 - x1, window.h};
+    Rect best{};
+    for (int i = 0; i < n; i++) {
+        const Rect &b = bands[i];
+        if (b.w < 40 || b.h < 16 || b.w * b.h <= best.w * best.h) continue;
+        bool free = true;
+        for (int k = 0; k < shown; k++) {
+            const Rect &q = busy[k];
+            free = free && !(b.x < q.x + q.w - 0.5f && q.x < b.x + b.w - 0.5f && b.y < q.y + q.h - 0.5f && q.y < b.y + b.h - 0.5f);
+        }
+        if (free) best = b;
+    }
+    return best;
+}
+
 inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     ScreenLayoutResult out;
     const float top_w = (in.top_width >= 1.0f && std::isfinite(in.top_width)) ? in.top_width : float(TOP_WIDTH);

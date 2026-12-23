@@ -137,6 +137,9 @@ struct State {
     // the goal replay's notice at the top centre (GOAL! / REPLAY)
     std::string replay_title, replay_body;
     float replay_shown = 0;
+    // what the buttons do in a match (render_hud_overlay)
+    std::vector<std::pair<int, const char *>> button_hints;
+    ImVec2 hints_at{}, hints_size{};
     Action pending_action = Action::None;
 
     // Quick saves
@@ -3828,6 +3831,12 @@ void set_slow_notice(int from, int to, float shown) {
     g_st.notice_shown = std::clamp(shown, 0.0f, 1.0f);
 }
 
+void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h) {
+    g_st.button_hints = std::move(hints);
+    g_st.hints_at = ImVec2(x, y);
+    g_st.hints_size = ImVec2(w, h);
+}
+
 void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
 
 void open_benchmark_results() {
@@ -4651,6 +4660,74 @@ bool hud_speedrun_wanted() {
     return speedrun::timer_on() || card_shown() > 0;
 }
 
+namespace {
+// What the buttons do in a match, as on the DS games: each with the key or the gamepad button bound to it, as
+// the device used last shows it; in a row when it fits, else one under the other, smaller if need be.
+void draw_button_hints(ImDrawList *dl) {
+    struct Item {
+        int code;
+        std::string key;
+        const char *text;
+        float glyph, width;
+    };
+    const Settings &s = settings();
+    const PadFamily family = active_pad_family();
+    const bool pad = active_ui_family() != UiFamily::Keyboard;
+    std::vector<Item> items;
+    for (const auto &[control, text] : g_st.button_hints) {
+        const int code = pad ? s.pad[control] : s.keys[control];
+        if (code == (pad ? int(PAD_NONE) : 0)) continue;
+        items.push_back({code, pad ? std::string() : short_key_label(code), ui::L(text), 0, 0});
+    }
+    const float saved = g_u, base = std::min(g_u, 1.6f * g_ui_scale);
+    const ImVec2 at = g_st.hints_at, size = g_st.hints_size;
+    for (float k = 1.0f; !items.empty(); k -= 0.1f) {
+        if (k < 0.5f) { // too small to read: without the last one
+            items.pop_back();
+            k = 1.1f;
+            continue;
+        }
+        g_u = base * k;
+        const float pad_px = U(8), h = U(28), gap = U(18), n = float(items.size());
+        float row_w = -gap, col_w = 0;
+        for (Item &it : items) {
+            it.glyph = U(22);
+            if (!pad) {
+                ImFont *font = has_arrow_utf8(it.key.c_str()) ? g_st.fonts.label : g_st.fonts.bold;
+                const float px = diagram_font_px(font, 14.5f, U(1) * 0.9f);
+                it.glyph = std::max(U(21), font->CalcTextSizeA(px, FLT_MAX, 0.0f, it.key.c_str()).x + U(17));
+            } else if (const int c = it.code; c != SDL_GAMEPAD_BUTTON_SOUTH && c != SDL_GAMEPAD_BUTTON_EAST &&
+                                              c != SDL_GAMEPAD_BUTTON_WEST && c != SDL_GAMEPAD_BUTTON_NORTH) {
+                it.glyph = pill_width(pad_label_for_family(c, family).c_str());
+            }
+            it.width = it.glyph + U(6) + text_size(g_st.fonts.label, 13, it.text).x;
+            row_w += it.width + gap;
+            col_w = std::max(col_w, it.width);
+        }
+        const bool row = row_w + 2 * pad_px <= size.x && h + 2 * pad_px <= size.y;
+        const float lean = row ? 0 : kSkew * (n - 1) * h / 2;
+        if (!row && (col_w + 2 * (pad_px + lean) > size.x || n * h + 2 * pad_px > size.y)) continue;
+        const float bw = (row ? row_w : col_w) + 2 * (pad_px + lean), bh = (row ? h : n * h) + 2 * pad_px;
+        const ImVec2 lo(std::floor(at.x + (size.x - bw) / 2), std::floor(at.y + size.y - bh - std::min(U(8), (size.y - bh) / 2)));
+        const ImVec2 hi(lo.x + bw, lo.y + bh);
+        fill_slanted(dl, lo, hi, kSkew, rgba(6, 16, 44, 0.78f), rgba(6, 16, 44, 0.78f), -1, U(3));
+        outline_slanted(dl, lo, hi, kSkew, rgba(120, 190, 255, 0.28f), U(1), -1, U(3));
+        float x = lo.x + pad_px + lean, cy = lo.y + pad_px + h / 2;
+        for (const Item &it : items) {
+            if (!pad) draw_keycap_scaled(dl, x, cy, it.glyph, U(21), U(1) * 0.9f, it.key, false);
+            else if (it.glyph == U(22)) draw_pad_glyph_scaled(dl, x, cy, it.glyph, U(22), U(1), it.code, family, false);
+            else draw_pill(dl, x, cy, pad_label_for_family(it.code, family).c_str());
+            const ImVec2 ts = text_size(g_st.fonts.label, 13, it.text);
+            text_at(dl, g_st.fonts.label, 13, ImVec2(x + it.glyph + U(6), cy - ts.y / 2), IM_COL32_WHITE, it.text);
+            if (row) x += it.width + gap;
+            else cy += h;
+        }
+        break;
+    }
+    g_u = saved;
+}
+} // namespace
+
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
@@ -4659,7 +4736,8 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const bool show_timer = speedrun::timer_on();
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
-        (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0))
+        (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 &&
+         g_st.button_hints.empty()))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -4680,6 +4758,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (!g_st.button_hints.empty()) draw_button_hints(dl);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));
     if (card > 0) {

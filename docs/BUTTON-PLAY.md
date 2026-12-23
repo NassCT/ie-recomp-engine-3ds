@@ -1,0 +1,64 @@
+# Playing the matches with the buttons
+
+On a 3DS a match of Inazuma Eleven 3 is played with the stylus: the buttons only move the view, pause, and hold the
+burning phase. Here the keyboard and the gamepad play it, with the same buttons as in the DS games
+(`docs/features/BUTTON-PLAY.md` of the DS engine). It is on by default and has no setting: the stylus and the mouse
+work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLAY=0` turns it off, to compare.
+
+## What the buttons do
+
+| Where | Button | What happens | How |
+|---|---|---|---|
+| Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
+| | L held | the D-pad moves the view | the game's own |
+| Open play | circle pad or D-pad | **the player we control runs that way** (any angle on the stick, 8 ways on the D-pad) | the game's own order of a drawn run |
+| | A (our ball) | pass to the team-mate in the direction held, else the best one towards the goal | the game's kick function |
+| | B (our ball) | shot, with the game's shoot button when it shows one | the game's kick function, or its button |
+| | A (their ball) | the player we control goes for the ball | the game's own order |
+| | X (their ball) | control the next of our players nearest to the ball | (the module's choice) |
+| | Select | time-out, when the game offers it | the screen's own touch handler |
+| | Y held | the D-pad moves the view | the game's own |
+| | L or R held | the burning phase | the game's own |
+| Kick-off, set piece | A | the kick, to the team-mate in the direction held | the game's kick function |
+| Duel, shot, defence, techniques | D-pad, A | a yellow frame on the commands; A takes it | the screen's own touch handler |
+| | X / B | the techniques / back, when the screen has them | the screen's own touch handler |
+
+A yellow arrow marks the player the buttons move. A strip outside the picture says what each button does now, with the
+key or the gamepad button bound to it; a window with no free place shows none rather than cover the game.
+
+Dialogues, yes / no and the menus already answer to the console's buttons: nothing is changed there.
+
+## How it steps in
+
+Every screen of the game belongs to a manager, whose table of functions has one for the buttons (`0x00C9A0EC`) and one
+for the stylus (`0x00C9A23C`), called one after the other on each frame. The runtime watches these two calls
+(`kernel::set_call_hook`):
+
+- before the first, `button_play.cpp` reads the match in memory, decides, and the buttons it took are removed from what
+  the game receives;
+- before the second, `button_play_hook.cpp` does what was decided with the game's functions, at the moment the game
+  itself acts on a stylus.
+
+Nothing is sent to the console's touch panel. A button of the picture is still given to the screen's handler as a point
+(three frames, the length of a quick tap): that part remains an imitation of the stylus, inside the game.
+
+## Addresses
+
+`ina_main3ogre.cro` is always loaded at `0x00C6B000`, and is the same file in the six European cartridges. The match itself: [`IE3-MATCH.md`](IE3-MATCH.md).
+
+| What | Address |
+|---|---|
+| Play manager, its scene for the buttons: placement, action | classes `0x00F3CCA4`; `0x00F3F250`, `0x00F3DEF8` |
+| State and step of a scene | +0x0C, +0x0D |
+| Kick (scene, screen x, y, field x, z, from the shoot button) | `0x00D312D8` |
+| Start of a drawn run (match, player) | `0x00EED184`; the path at +0x34 of the player's motion, index +0x84, count +0x85 |
+| Touch areas: 48 entries of 0x4C bytes | `0x08B2A6D8` + 0x24 |
+| View (field = screen + view) | `0x08B1E3E4` (x), `0x08B1E3E8` (z) |
+
+An area: +1 id, +3 layer (under 3: a button), +0x0C and +0x10 its place in tiles of 10 px, +0x24 to +0x30 its rectangle,
++0x34 hidden. A touch reaches a scene in the DS's 256 × 192 units, not in the 320 × 240 of the panel.
+
+## Tests
+
+`test_button_play` (Linux and Windows, no dump): a made-up match in memory for each line of the table above, and the
+place of the strip in the window. In the game, `NTR_BUTTON_LOG=1` writes a `buttons:` line for each thing a button did.

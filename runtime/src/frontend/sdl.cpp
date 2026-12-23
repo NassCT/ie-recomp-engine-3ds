@@ -13,6 +13,7 @@
 #include "discord.h"
 #include "dump.h"
 #include "frontend.h"
+#include "game/button_play_hook.h"
 #include "game/save_store.h"
 #include "goal_replay.h"
 #include "photo_look.h"
@@ -373,6 +374,7 @@ void start_session(uint64_t program_id, bool is_headless) {
     o.version = session::build_version(exe_dir);
 #endif
     game::install_save_store(o.version);
+    game::button_play::install();
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
         session::info("game", stem ? stem : "ie3");
@@ -1430,6 +1432,42 @@ void draw_stylus_cursor(SDL_Renderer *r, const StylusCursor &st, bool mouse_touc
     SDL_SetRenderDrawBlendMode(r, prev_blend);
 }
 
+// What the buttons of a match act on (game/button_play.h), over the bottom screen drawn at `dst`: an
+// arrow over the player they move, a frame around the button they would press.
+void draw_button_play(SDL_Renderer *r, const game::button_play::View &v, const SDL_FRect &dst, float src_x, float src_w) {
+    if (!r || (!v.marker && !v.choice) || !(dst.h > 0) || !(src_w > 0)) return;
+    const float kx = dst.w / src_w, ky = dst.h / float(SCREEN_HEIGHT);
+    const float left = dst.x + ((src_w - float(BOTTOM_WIDTH)) / 2 - src_x) * kx;
+    SDL_BlendMode prev_blend = SDL_BLENDMODE_NONE;
+    SDL_GetRenderDrawBlendMode(r, &prev_blend);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    const SDL_FColor dark = {0.024f, 0.055f, 0.157f, 1}, yellow = {1, 0.83f, 0.23f, 1};
+    if (v.marker && v.marker_x >= -8 && v.marker_x < BOTTOM_WIDTH + 8 && v.marker_y >= 0 && v.marker_y < SCREEN_HEIGHT + 30) {
+        const float x = left + float(v.marker_x) * kx, y = dst.y + (float(v.marker_y) - 42) * ky, w = 6 * ky;
+        const auto arrow = [&](float grow, SDL_FColor c) {
+            const SDL_Vertex t[3] = {{{x - w - grow, y - w * 1.6f - grow * 0.7f}, c, {}},
+                                     {{x + w + grow, y - w * 1.6f - grow * 0.7f}, c, {}},
+                                     {{x, y + grow * 1.6f}, c, {}}};
+            SDL_RenderGeometry(r, nullptr, t, 3, nullptr, 0);
+        };
+        if (y - w * 1.6f >= dst.y) arrow(1.5f * ky, dark), arrow(0, yellow);
+    }
+    if (v.choice) {
+        const auto frame = [&](float inset, float thick, SDL_FColor c) {
+            const float x0 = left + float(std::max(v.area.x0, 0)) * kx + inset, y0 = dst.y + float(std::max(v.area.y0, 0)) * ky + inset;
+            const float x1 = left + float(std::min(v.area.x1 + 1, BOTTOM_WIDTH)) * kx - inset;
+            const float y1 = dst.y + float(std::min(v.area.y1 + 1, SCREEN_HEIGHT)) * ky - inset;
+            SDL_SetRenderDrawColorFloat(r, c.r, c.g, c.b, c.a);
+            const SDL_FRect sides[4] = {{x0, y0, x1 - x0, thick}, {x0, y1 - thick, x1 - x0, thick},
+                                        {x0, y0, thick, y1 - y0}, {x1 - thick, y0, thick, y1 - y0}};
+            SDL_RenderFillRects(r, sides, 4);
+        };
+        frame(0, 4 * ky, dark);
+        frame(ky, 2 * ky, yellow);
+    }
+    SDL_SetRenderDrawBlendMode(r, prev_blend);
+}
+
 const char *sdl_renderer_driver_for_api(const std::string &api) {
     if (api == "d3d11") return "direct3d11";
     if (api == "d3d12") return "direct3d12";
@@ -1908,6 +1946,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // the controller's stylus cursor ([gamepad] cursor_stick, cursor_speed, cursor_acceleration)
     StylusCursor stylus;
     bool mouse_touching = false; // the mouse is the stylus this frame: the cursor hides
+    game::button_play::View button_view; // what the buttons act on in a match, this frame
     auto configure_stylus = [&] {
         stylus.stick = StylusCursor::stick_from_name(s.cursor_stick.c_str());
         stylus.speed = float(std::clamp(s.cursor_speed, 1, 10));
@@ -2490,6 +2529,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             }
             if (s.filter == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
+            if (sec == 1 && !mouse_touching) draw_button_play(sub.renderer, button_view, dst, 0.0f, sub.logical_w);
             if (sec == 1) draw_stylus_cursor(sub.renderer, stylus, mouse_touching, dst, 0.0f, sub.logical_w);
         }
         if (dim) {
@@ -4273,6 +4313,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (photo_st.tex[i]) SDL_UpdateTexture(photo_st.tex[i], nullptr, pic.rgba.data(), pic.w * 4);
             }
         }
+        button_view = photo_st.active || goal_replay::active() ? game::button_play::View{} : game::button_play::shown();
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i]) continue;
             if (photo_st.active) { // the frozen picture with its look; the touch screen when asked
@@ -4296,6 +4337,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
             if (i == 1) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
@@ -4517,8 +4559,32 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 hud_badge = ff_state.hud_badge();
             }
             const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
+            // what the buttons do in a match, where the window shows nothing of the game
+            std::vector<std::pair<int, const char *>> button_hints;
+            Rect hints_area{};
+            if (!button_view.hints.empty()) {
+                const auto to_window = [&](float lx, float ly, float &wx, float &wy) {
+                    SDL_RenderCoordinatesToWindow(renderer, lx, ly, &wx, &wy);
+                };
+                Rect on_window[2]{};
+                for (int i = 0; i < 2; i++) {
+                    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                    to_window(layout.rect[i].x, layout.rect[i].y, x0, y0);
+                    to_window(layout.rect[i].x + layout.rect[i].w, layout.rect[i].y + layout.rect[i].h, x1, y1);
+                    on_window[i] = {x0, y0, x1 - x0, y1 - y0};
+                }
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(window, &ww, &wh);
+                hints_area = free_band({0, 0, float(ww), float(wh)}, layout.as_result(), on_window);
+                if (hints_area.w > 0)
+                    for (const auto &h : button_view.hints)
+                        for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"SELECT", C_SELECT}})
+                            if (std::strcmp(h.button, name) == 0) button_hints.emplace_back(control, h.text);
+            }
+            const bool hints_shown = !button_hints.empty();
+            pause_menu::set_button_hints(std::move(button_hints), hints_area.x, hints_area.y, hints_area.w, hints_area.h);
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
