@@ -85,7 +85,7 @@ std::mutex done_lock;
 std::unique_ptr<Tape> done;
 
 // the screen a transfer shows, or -1
-int shown_screen(const uint32_t c[8]) {
+int shown_screen(const uint32_t *c) {
     if ((c[0] & 0xFF) != kDisplayTransfer) return -1;
     const uint32_t height = c[4] >> 16;
     return height == 400 ? 0 : height == 320 ? 1 : -1;
@@ -148,7 +148,7 @@ void fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
 
 } // namespace
 
-void before(const uint32_t c[8]) {
+void before(const uint32_t *c) {
     if (!recording) {
         if (frame_over && wanted.exchange(false)) start("", 60);
         else look_for_go();
@@ -163,7 +163,7 @@ void before(const uint32_t c[8]) {
     recording->pages.changed(to, !reads_heap && recording->tape.commands.size() > 1);
 }
 
-void after(const uint32_t c[8]) {
+void after(const uint32_t *c) {
     const int screen = shown_screen(c);
     frame_over = screen >= 0;
     if (!recording) return;
@@ -203,7 +203,7 @@ bool take(Tape &out) {
     return true;
 }
 
-void play(const uint32_t c[8]) {
+void play(const uint32_t *c) {
     switch (c[0] & 0xFF) {
     case 0:
         gpu::before_cpu_read(c[1], c[3]);

@@ -41,8 +41,8 @@ struct Tape {
 extern std::mutex gx_lock;
 
 // Around each GX command, gx_lock held. Nothing unless something is asked.
-void before(const uint32_t c[8]);
-void after(const uint32_t c[8]);
+void before(const uint32_t *c);
+void after(const uint32_t *c);
 
 // One frame of both screens, from the next one on (any thread); take: true once, when it is there.
 void request();
@@ -50,7 +50,7 @@ void cancel();
 bool take(Tape &out);
 
 // Does a command (gx_lock held or no game running): what gsp::Gpu does, without its interrupts.
-void play(const uint32_t c[8]);
+void play(const uint32_t *c);
 void put_pages(const Command &c);
 
 // A tape drawn again while the game is stopped. Holds gx_lock from open to close.
