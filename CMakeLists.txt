@@ -842,6 +842,29 @@ else()
 endif()
 add_test(NAME test_gsp_irq COMMAND test_gsp_irq)
 
+# two guest threads at the GPU's door, on the real kernel
+add_executable(test_gx_threads
+    runtime/tests/test_gx_threads.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    ${FIBER_SOURCES}
+    runtime/src/kernel/kernel.cpp
+    runtime/src/kernel/svc.cpp
+    runtime/src/hle/gsp.cpp
+    runtime/src/hle/task.cpp
+)
+target_include_directories(test_gx_threads PRIVATE runtime/src runtime/include)
+target_link_libraries(test_gx_threads PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_gx_threads PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_gx_threads PRIVATE /W4)
+else()
+    target_compile_options(test_gx_threads PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gx_threads COMMAND test_gx_threads)
+
 # the speedrun timer and the match statistics (pure parts), as on the DS games
 add_executable(test_speedrun
     runtime/tests/test_speedrun.cpp

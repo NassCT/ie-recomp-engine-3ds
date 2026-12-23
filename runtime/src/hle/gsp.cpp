@@ -457,11 +457,16 @@ struct Gsp : Service {
         std::unique_lock gx(pica::gx_capture::gx_lock, std::defer_lock);
         if (!gx.try_lock()) {
             if (lk && lk->owns_lock()) {
-                kernel::note_stopped(true); // at the door: photo mode may hold it for long
+                // At the door. The thread inside may be done and wait for the CPU, still holding the lock
+                // (run_unlocked): this one gives the CPU up, or both would wait for each other for good.
+                kernel::Thread *self = kernel::fixed_clock() ? nullptr : kernel::current_thread();
+                if (self) kernel::release_cpu();
+                else kernel::note_stopped(true); // photo mode may hold it for long
                 lk->unlock();
                 gx.lock();
                 lk->lock();
-                kernel::note_stopped(false);
+                if (self) kernel::reacquire_cpu(*lk, self);
+                else kernel::note_stopped(false);
             } else {
                 gx.lock();
             }
