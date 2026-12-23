@@ -10,6 +10,7 @@
 #include "button_play_hook.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -270,9 +271,27 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     return false;
 }
 
+// The manager of the events (dialogues), always there once the game's module is; the manager of the screen
+// shown, and in the towns the class of its second scene while the field's menu is open.
+constexpr uint32_t kEvents = 0x08B2BC0Cu, kEventsClass = 0x00F3CE30u, kDialogueOpen = 0x02u;
+constexpr uint32_t kManager = 0x08B48980u, kTownClass = 0x00F3E8A8u, kFieldMenuClass = 0x00F40434u;
+std::atomic<bool> installed{false};
+
 } // namespace
 
+bool reading() { // from the window's thread: a value read in the middle of a change is right on the next picture
+    if (!installed.load(std::memory_order_acquire)) return false;
+    if (shown().choice) return true;
+    if (!memory.readable(kEvents, 0x2700) || memory.u32(kEvents) != kEventsClass) return false;
+    if (memory.u32(kEvents + text_speed::kFlags) & kDialogueOpen) return true;
+    const uint32_t manager = memory.readable(kManager, 4) ? memory.u32(kManager) : 0;
+    if (!manager || !memory.readable(manager, 0x34) || memory.u32(manager) != kTownClass) return false;
+    const uint32_t scene = memory.u32(manager + 0x30);
+    return scene && memory.readable(scene, 4) && memory.u32(scene) == kFieldMenuClass;
+}
+
 void install() {
+    installed.store(true, std::memory_order_release);
     const char *off = std::getenv("NTR_BUTTON_PLAY");
     enabled = !(off && std::strcmp(off, "0") == 0);
     kernel::set_call_hook({kPadDispatch, kTouchDispatch, kEventPad}, on_call);

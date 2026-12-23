@@ -1129,6 +1129,7 @@ struct Layout {
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
+    float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -1243,6 +1244,7 @@ struct Layout {
         in.pip_x = s.pip_x;
         in.pip_y = s.pip_y;
         in.pip_size = s.pip_size;
+        in.pip_up = pip_up;
         apply_result(compute_screen_layout(in));
     }
 
@@ -2582,10 +2584,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Texture *lcd_mask = nullptr;
     uint64_t next_present_ns = 0;
     uint64_t last_present_ns = 0;
-    bool pip_dragging = false;
+    bool pip_dragging = false, pip_moved = false;
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
     uint64_t pip_edit_hold_until = 0;
     BlankPipTracker blank_pip_tracker;
+    SmallScreenLift small_lift;
+    uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
     int last_blank_game_frames = 0;
@@ -2949,6 +2953,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (sub.lcd_mask) SDL_DestroyTexture(sub.lcd_mask), sub.lcd_mask = nullptr;
         }
         blank_pip_tracker.reset();
+        small_lift.restart();
+        layout.pip_up = 0.0f;
         layout.hide_blank_pip = false;
         apply_layout();
         s.save();
@@ -3604,10 +3610,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 LOG("pip: small screen back at its default place and size");
                 return true;
             }
-            if (!pip_has_custom_placement(s)) {
+            if (!pip_has_custom_placement(s) && layout.first == 0) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
             }
             pip_dragging = true;
+            pip_moved = false;
             pip_grab_x = lx - small.x;
             pip_grab_y = ly - small.y;
             return true;
@@ -3615,6 +3622,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         case SDL_EVENT_MOUSE_MOTION:
             if (!pip_dragging) return false;
             SDL_RenderCoordinatesFromWindow(renderer, ev.motion.x, ev.motion.y, &lx, &ly);
+            pip_moved = true;
             s.pip_spot = "custom";
             s.pip_x = std::clamp((lx - pip_grab_x) / std::max(1.0f, layout.w) * 100.0f, 0.0f, 100.0f);
             s.pip_y = std::clamp((ly - pip_grab_y) / std::max(1.0f, layout.h) * 100.0f, 0.0f, 100.0f);
@@ -3624,6 +3632,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!pip_dragging) return false;
             if (ev.button.button != SDL_BUTTON_RIGHT && ev.button.button != SDL_BUTTON_LEFT) return true;
             pip_dragging = false;
+            if (!pip_moved) return true; // a click: its place does not change
             const SDL_FRect cur = layout.rect[small_idx];
             const float reach = std::min(layout.w, layout.h) * 0.06f;
             s.pip_spot = "custom";
@@ -3647,7 +3656,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_RenderCoordinatesFromWindow(renderer, ev.wheel.mouse_x, ev.wheel.mouse_y, &lx, &ly);
             if (!point_in_sdl_rect(small, lx, ly) || ev.wheel.y == 0.0f) return false;
             pip_edit_hold_until = SDL_GetTicks() + 600;
-            if (!pip_has_custom_placement(s)) {
+            if (!pip_has_custom_placement(s) && layout.first == 0) {
                 s.pip_size = std::clamp(int(std::lround(small.h / std::max(1.0f, layout.h) * 100.0f)), 10, 60);
                 s.pip_spot = (small.y < layout.h * 0.4f) ? "top-right" : "bottom-right";
             }
@@ -4433,6 +4442,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (log_cfg::diagnostic)
                         LOG("layout: secondary pip %s", layout.hide_blank_pip ? "auto-hidden (blank)" : "shown");
                 }
+            }
+        }
+        if (!paused) {
+            const uint64_t now = SDL_GetTicksNS();
+            const float dt = small_lift_at ? float(double(now - small_lift_at) / 1e9) : 0.0f;
+            small_lift_at = now;
+            // not under the mouse that holds it, and no touch that changes place while the stylus is down
+            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game::button_play::reading())) {
+                layout.pip_up = small_lift.up();
+                layout.update();
             }
         }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
