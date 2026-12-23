@@ -13,6 +13,7 @@
 #include "discord.h"
 #include "dump.h"
 #include "frontend.h"
+#include "game/save_store.h"
 #include "goal_replay.h"
 #include "photo_look.h"
 #include "savestate.h"
@@ -371,6 +372,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 #else
     o.version = session::build_version(exe_dir);
 #endif
+    game::install_save_store(o.version);
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
         session::info("game", stem ? stem : "ie3");

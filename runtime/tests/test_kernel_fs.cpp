@@ -1,6 +1,8 @@
 #include "dump.h"
 #include "game_code.h"
 #include "hle/cro.h"
+#include "game/save_file.h"
+#include "game/save_store.h"
 #include "hle/fs.h"
 #include "hle/service.h"
 #include "kernel/kernel.h"
@@ -1433,6 +1435,99 @@ void test_save_archive_nonzero_write_callback() {
     std::filesystem::remove_all(g_test_state_dir, ec);
 }
 
+// The game's save goes through the project's own file (game/save_store.h): the same requests as the
+// game's, on the real files.
+void test_save_store() {
+    namespace stdfs = std::filesystem;
+    auto fs_svc = hle::get_service("fs:USER");
+    auto run = [&](hle::Service &s, const std::vector<uint32_t> &words, uint32_t *out = nullptr) {
+        uint32_t cmd[64]{};
+        for (size_t i = 0; i < words.size() && i < 64; i++) cmd[i] = words[i];
+        hle::Request req{};
+        req.cmd = cmd;
+        std::memcpy(req.in, cmd, sizeof cmd);
+        s.handle(req);
+        if (out) std::memcpy(out, cmd, sizeof cmd);
+        return cmd[1];
+    };
+    const auto file = [](const stdfs::path &p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    std::error_code ec;
+    g_test_state_dir = stdfs::temp_directory_path() / "ie3_test_kernel_fs_save_zero" /* the runtime reads it once */;
+    stdfs::remove_all(g_test_state_dir, ec);
+    game::install_save_store("test");
+
+    uint32_t out[64]{};
+    const std::vector<uint32_t> format = {(0x084Cu << 16) | (1u << 6), 4u};
+    CHECK(run(*fs_svc, format) == kernel::RESULT_OK);
+    CHECK(run(*fs_svc, {(0x080Cu << 16) | (3u << 6) | 2u, 4u, 1u, 0u, 0u, 0u}, out) == kernel::RESULT_OK);
+    const uint32_t lo = out[2], hi = out[3];
+    constexpr uint32_t PATH = GUEST_SCRATCH_BASE + 0x600u, BUF = GUEST_SCRATCH_BASE + 0x1000u;
+    const std::string name = "/ina3O_save.dat";
+    std::memcpy(mem::ptr(PATH), name.c_str(), name.size() + 1);
+    const auto open = [&] {
+        CHECK(run(*fs_svc, {(0x0802u << 16) | (7u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 3u, 0u, 0u, PATH},
+                  out) == kernel::RESULT_OK);
+        return kernel::get<kernel::Session>(out[3])->service;
+    };
+    // CreateFile, then the image in parts
+    CHECK(run(*fs_svc, {(0x0808u << 16) | (8u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 0u, 65536u, 0u, 0u,
+                        PATH}) == kernel::RESULT_OK);
+    stdfs::path dat;
+    for (const auto &e : stdfs::recursive_directory_iterator(g_test_state_dir)) {
+        if (e.path().filename() == "ina3O_save.dat") dat = e.path();
+    }
+    CHECK(!dat.empty());
+    const stdfs::path ours = dat.parent_path() / "ina3O_save.iesave";
+    const auto same = [&](char first) {
+        const std::string bytes = file(dat);
+        const game::Decoded d = game::decode(file(ours));
+        CHECK(bytes.size() == 65536 && bytes[0] == first);
+        CHECK(d.status == game::DecodeStatus::Ok && std::string(d.image.begin(), d.image.end()) == bytes);
+    };
+    auto f = open();
+    CHECK(run(*f, {(0x0804u << 16)}, out) == kernel::RESULT_OK && out[2] == 65536);
+    std::memset(mem::ptr(BUF), 'a', 4096);
+    for (uint32_t at = 0; at < 65536; at += 4096) {
+        CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, at, 0u, 4096u, 0u, 0u, BUF}) == kernel::RESULT_OK);
+    }
+    CHECK(file(dat)[0] == 0); // half a save never reaches the disk
+    CHECK(run(*f, {(0x0808u << 16)}) == kernel::RESULT_OK);
+    same('a');
+
+    // past the end: refused, nothing changes
+    f = open();
+    CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 65535u, 0u, 2u, 0u, 0u, BUF}) != kernel::RESULT_OK);
+    std::memset(mem::ptr(BUF), 'b', 4096);
+    CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 4096u, 0u, 0u, BUF}) == kernel::RESULT_OK);
+    hle::fs::flush_all(); // the game window closes
+    same('b');
+    CHECK(run(*f, {(0x0808u << 16)}) == kernel::RESULT_OK);
+    f = nullptr;
+
+    // the launcher changed the file: the next open has its bytes
+    std::ofstream(dat, std::ios::binary) << std::string(65536, 'c');
+    f = open();
+    CHECK(run(*f, {(0x0802u << 16) | (3u << 6) | 2u, 65530u, 0u, 4096u, 0u, BUF}, out) == kernel::RESULT_OK);
+    CHECK(out[2] == 6 && *mem::ptr(BUF) == 'c');
+    CHECK(run(*f, {(0x0808u << 16)}) == kernel::RESULT_OK);
+    f = nullptr;
+    same('c');
+
+    // the game formats its save: a new folder, the last save in the history
+    CHECK(run(*fs_svc, format) == kernel::RESULT_OK);
+    CHECK(!stdfs::exists(dat) && !stdfs::exists(ours));
+    bool kept = false;
+    for (const auto &e : stdfs::directory_iterator(dat.parent_path() / "history" / "ina3O_save.dat")) {
+        kept = kept || e.path().filename().string().starts_with("removed-");
+    }
+    CHECK(kept);
+    hle::fs::set_save_store(nullptr);
+    stdfs::remove_all(g_test_state_dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1446,6 +1541,7 @@ int main() {
     test_cro_lookup_cache_and_invalidation();
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
+    test_save_store();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

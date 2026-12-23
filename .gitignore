@@ -28,6 +28,7 @@ exheader.bin
 cro_lookup.c
 # Saves, savestates, frame dumps
 *.sav
+*.iesave
 *.state
 *.savestate
 saves/

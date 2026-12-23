@@ -61,6 +61,9 @@ add_library(runtime OBJECT
     runtime/src/frontend/handoff.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/frontend/ie3_save.cpp
+    runtime/src/game/save_file.cpp
+    runtime/src/game/save_store.cpp
+    runtime/src/game/save_vault.cpp
     runtime/src/frontend/launcher.cpp
     runtime/src/frontend/menu_music.cpp
     runtime/src/frontend/pause_menu.cpp
@@ -288,6 +291,10 @@ add_executable(test_kernel_fs
     runtime/src/kernel/svc.cpp
     runtime/src/hle/fs.cpp
     runtime/src/hle/task.cpp
+    runtime/src/frontend/ie3_save.cpp
+    runtime/src/game/save_file.cpp
+    runtime/src/game/save_store.cpp
+    runtime/src/game/save_vault.cpp
 )
 target_include_directories(test_kernel_fs PRIVATE runtime/src runtime/include)
 target_link_libraries(test_kernel_fs PRIVATE Threads::Threads)
@@ -295,7 +302,7 @@ if(WIN32)
     target_compile_definitions(test_kernel_fs PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 if(MSVC)
-    target_compile_options(test_kernel_fs PRIVATE /W4)
+    target_compile_options(test_kernel_fs PRIVATE /W4 /utf-8)
 else()
     target_compile_options(test_kernel_fs PRIVATE -Wall -Wextra)
 endif()
@@ -662,6 +669,24 @@ else()
     target_compile_options(test_ie3_save PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_ie3_save COMMAND test_ie3_save)
+
+# the project's own save file (.iesave) and the two files kept on the disk
+add_executable(test_save_file
+    runtime/tests/test_save_file.cpp
+    runtime/src/frontend/ie3_save.cpp
+    runtime/src/game/save_file.cpp
+    runtime/src/game/save_vault.cpp
+)
+target_include_directories(test_save_file PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_save_file PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_save_file PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_save_file PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_save_file COMMAND test_save_file ${CMAKE_BINARY_DIR}/test-save-file)
 
 add_executable(test_dsp_hle
     runtime/tests/test_dsp_hle.cpp

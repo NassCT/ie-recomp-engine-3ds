@@ -181,6 +181,61 @@ struct File;
 std::mutex host_files_lock;
 std::set<File *> open_host_files;
 std::atomic<fs::SaveWriteCallback> save_write_cb{nullptr};
+std::atomic<fs::SaveStore *> save_store{nullptr};
+
+// A save file kept by the store: the same bytes for every session open on it (host_files_lock).
+struct StoredSave {
+    stdfs::path path;
+    std::vector<uint8_t> bytes;
+    uint64_t version = 0, committed = 0; // of the bytes: written by the game, and safely on the disk
+    std::mutex commit_lock;              // one commit at a time, never taken with host_files_lock held
+};
+std::map<stdfs::path, std::weak_ptr<StoredSave>> stored_saves;
+
+// Hands what the game wrote to the store. True when nothing is left to write.
+bool commit_stored(StoredSave &save) {
+    std::lock_guard one(save.commit_lock);
+    std::vector<uint8_t> bytes;
+    uint64_t version = 0;
+    {
+        std::lock_guard lk(host_files_lock);
+        if (save.version == save.committed) return true;
+        bytes = save.bytes;
+        version = save.version;
+    }
+    fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+    if (!store || !store->commit(save.path, bytes)) return false;
+    std::lock_guard lk(host_files_lock);
+    save.committed = version;
+    return true;
+}
+
+// The save at `path` when the store keeps it; null: the plain file serves.
+std::shared_ptr<StoredSave> open_stored(const stdfs::path &path) {
+    fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+    if (!store || !store->owns(path)) return nullptr;
+    {
+        std::lock_guard lk(host_files_lock);
+        if (auto open = stored_saves[path].lock()) return open;
+    }
+    auto save = std::make_shared<StoredSave>();
+    save->path = path;
+    if (!store->open(path, save->bytes)) return nullptr;
+    std::lock_guard lk(host_files_lock);
+    stored_saves[path] = save;
+    return save;
+}
+
+// Leaves the kernel lock for a while (the disk can take its time), for the timers and the sound.
+struct WithoutKernelLock {
+    std::unique_lock<std::mutex> *lk;
+    explicit WithoutKernelLock(std::unique_lock<std::mutex> *l) : lk(l && l->owns_lock() ? l : nullptr) {
+        if (lk) lk->unlock();
+    }
+    ~WithoutKernelLock() {
+        if (lk) lk->lock();
+    }
+};
 
 struct File : Service {
     // RomFS-backed (read-only: the game's, or its update's) or a host file
@@ -191,6 +246,7 @@ struct File : Service {
     bool writable = false;
     std::fstream host;
     stdfs::path host_path;
+    std::shared_ptr<StoredSave> stored; // in place of `host`
 
     File() : Service("fs file") {}
 
@@ -208,14 +264,18 @@ struct File : Service {
         io.string(path);
         if (!io.loading() || !io.ok() || romfs) return;
         host_path = path_from(path);
+        if (stored) commit_stored(*stored);
+        stored = is_save_archive ? open_stored(host_path) : nullptr;
         std::lock_guard lk(host_files_lock);
         if (host.is_open()) host.close();
+        if (stored) return;
         std::error_code ec;
         if (!stdfs::exists(host_path, ec)) std::ofstream(host_path, std::ios::binary);
         host.open(host_path, std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
         open_host_files.insert(this);
     }
     ~File() override {
+        if (stored) commit_stored(*stored); // a write the game never closed
         std::lock_guard lk(host_files_lock);
         open_host_files.erase(this);
         if (host.is_open()) {
@@ -228,9 +288,17 @@ struct File : Service {
         if (host.is_open()) host.flush();
     }
 
+    // what the game wrote in several times
+    void commit_open(Request &req) {
+        if (!stored) return;
+        WithoutKernelLock unlocked(req.lock);
+        commit_stored(*stored);
+    }
+
     uint64_t size() {
         if (romfs) return update ? dump().update_romfs_size() : dump().romfs_size();
         std::lock_guard lk(host_files_lock);
+        if (stored) return stored->bytes.size();
         flush_locked();
         std::error_code ec;
         auto sz = stdfs::file_size(host_path, ec);
@@ -293,10 +361,16 @@ struct File : Service {
                     }
                 } else {
                     std::lock_guard lk(host_files_lock);
-                    host.clear();
-                    host.seekg(std::streamoff(offset));
-                    host.read(reinterpret_cast<char *>(mem::ptr(dest)), len);
-                    got = uint64_t(host.gcount());
+                    if (stored) {
+                        const uint64_t end = stored->bytes.size();
+                        got = offset < end ? std::min<uint64_t>(len, end - offset) : 0;
+                        if (got) std::memcpy(mem::ptr(dest), stored->bytes.data() + offset, size_t(got));
+                    } else {
+                        host.clear();
+                        host.seekg(std::streamoff(offset));
+                        host.read(reinterpret_cast<char *>(mem::ptr(dest)), len);
+                        got = uint64_t(host.gcount());
+                    }
                 }
             }
             LOG_IPC("fs Read %s %#llx+%#x -> %#llx", romfs ? (update ? "update-romfs" : "romfs") : "file", (unsigned long long)offset, len,
@@ -331,7 +405,21 @@ struct File : Service {
             bool ok = false;
             bool fire_save_cb = false;
             uint64_t total_written = 0;
-            {
+            bool whole = false; // the whole save in one write, as the game does: safe before it goes on
+            if (stored) {
+                std::lock_guard lk(host_files_lock);
+                const uint64_t end = stored->bytes.size();
+                ok = writable && offset <= end && len <= end - offset;
+                if (ok && len > 0) {
+                    std::memcpy(stored->bytes.data() + offset, src_ptr, len);
+                    stored->version++;
+                    bytes_written += len;
+                    if (chunk_nonzero) has_nonzero_write = true;
+                    total_written = bytes_written;
+                    whole = offset == 0 && len == end;
+                    fire_save_cb = whole && has_nonzero_write;
+                }
+            } else {
                 std::lock_guard lk(host_files_lock);
                 host.clear();
                 host.seekp(std::streamoff(offset));
@@ -344,6 +432,10 @@ struct File : Service {
                     total_written = bytes_written;
                     fire_save_cb = is_save_archive && has_nonzero_write;
                 }
+            }
+            if (whole) {
+                WithoutKernelLock unlocked(req.lock);
+                ok = commit_stored(*stored);
             }
             if (!ok) {
                 LOG("fs: write to %s did not complete", host_path.string().c_str());
@@ -370,10 +462,16 @@ struct File : Service {
         case 0x0805: { // SetSize(size)
             uint64_t n = uint64_t(req.arg(0)) | (uint64_t(req.arg(1)) << 32);
             if (!romfs) {
+                if (stored && n != stored->bytes.size()) { // not a save the store knows: the plain file
+                    commit_stored(*stored);
+                    std::lock_guard lk(host_files_lock);
+                    stored.reset();
+                    host.open(host_path, std::ios::binary | std::ios::in | std::ios::out);
+                }
                 std::lock_guard lk(host_files_lock);
                 flush_locked();
                 std::error_code ec;
-                stdfs::resize_file(host_path, n, ec);
+                if (!stored) stdfs::resize_file(host_path, n, ec);
             }
             req.reply(1, 0);
             break;
@@ -381,6 +479,7 @@ struct File : Service {
         case 0x0808: { // Close
             uint64_t total_written = 0;
             bool fire_save_cb = false;
+            commit_open(req);
             {
                 std::lock_guard lk(host_files_lock);
                 open_host_files.erase(this);
@@ -388,6 +487,7 @@ struct File : Service {
                     host.flush();
                     host.close();
                 }
+                stored.reset(); // the next open reads the disk again
                 total_written = bytes_written;
                 fire_save_cb = is_save_archive && has_nonzero_write && total_written > 0;
             }
@@ -400,6 +500,7 @@ struct File : Service {
         case 0x0809: { // Flush
             uint64_t total_written = 0;
             bool fire_save_cb = false;
+            commit_open(req);
             {
                 std::lock_guard lk(host_files_lock);
                 flush_locked();
@@ -587,6 +688,28 @@ struct FsUser : Service {
         return game_root() / ("save_secure_value_" + std::to_string(slot) + ".bin");
     }
 
+    // The console's format erases everything. A save the store keeps goes to its history first, and
+    // the history stays.
+    void clear_save_folder() const {
+        std::error_code ec;
+        fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+        if (!store) {
+            stdfs::remove_all(save_root(), ec);
+            return;
+        }
+        std::vector<stdfs::path> all;
+        for (auto it = stdfs::directory_iterator(save_root(), ec), end = stdfs::directory_iterator();
+             !ec && it != end; it.increment(ec)) {
+            all.push_back(it->path());
+        }
+        for (const stdfs::path &p : all) {
+            if (store->owns(p)) store->removed(p);
+        }
+        for (const stdfs::path &p : all) {
+            if (p.filename() != "history") stdfs::remove_all(p, ec);
+        }
+    }
+
     // opens archive `id`; result code on failure
     uint32_t open_archive(uint32_t id, const Path &path, Archive *out) {
         std::error_code ec;
@@ -670,6 +793,7 @@ struct FsUser : Service {
         if (!p || !is_safe_archive_child(a.root, *p)) return ERR_PATH_NOT_FOUND;
         std::error_code ec;
         bool write = flags & 2, create = flags & 4;
+        if (a.id == SAVE_DATA) f->stored = open_stored(*p);
         if (!stdfs::exists(*p, ec) || ec) {
             if (!create) return ERR_FILE_NOT_FOUND;
             std::ofstream(*p, std::ios::binary);
@@ -679,8 +803,10 @@ struct FsUser : Service {
         f->host_path = *p;
         {
             std::lock_guard lk(host_files_lock);
-            f->host.open(*p, std::ios::binary | std::ios::in | (write ? std::ios::out : std::ios::openmode{}));
-            if (!f->host) return ERR_FILE_NOT_FOUND;
+            if (!f->stored) {
+                f->host.open(*p, std::ios::binary | std::ios::in | (write ? std::ios::out : std::ios::openmode{}));
+                if (!f->host) return ERR_FILE_NOT_FOUND;
+            }
             open_host_files.insert(f.get());
         }
         *out = f;
@@ -769,7 +895,9 @@ struct FsUser : Service {
             if (!p || !is_safe_archive_child(a->root, *p) || !stdfs::exists(*p, ec) || ec) {
                 result = req.id() == 0x0804 ? ERR_FILE_NOT_FOUND : ERR_PATH_NOT_FOUND;
             } else {
-                if (req.id() == 0x0807) stdfs::remove_all(*p, ec);
+                fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+                if (store && a->id == SAVE_DATA && store->owns(*p)) store->removed(*p);
+                else if (req.id() == 0x0807) stdfs::remove_all(*p, ec);
                 else stdfs::remove(*p, ec);
                 result = ec ? ERR_PATH_NOT_FOUND : kernel::RESULT_OK;
             }
@@ -857,6 +985,8 @@ struct FsUser : Service {
                 break;
             }
             for (auto end = stdfs::directory_iterator(); !ec && it != end; it.increment(ec)) {
+                fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+                if (store && a->id == SAVE_DATA && store->hidden(it->path().filename().string())) continue;
                 std::error_code eec;
                 bool is_dir = it->is_directory(eec);
                 if (eec) continue;
@@ -938,7 +1068,7 @@ struct FsUser : Service {
             if (req.arg(0) == SAVE_DATA) {
                 fs::flush_all();
                 std::error_code ec;
-                stdfs::remove_all(save_root(), ec);
+                clear_save_folder();
                 ec.clear();
                 for (auto it = stdfs::directory_iterator(game_root(), ec), end = stdfs::directory_iterator();
                      !ec && it != end; it.increment(ec)) {
@@ -963,9 +1093,18 @@ struct FsUser : Service {
 
 namespace fs {
 void flush_all() {
-    std::lock_guard lk(host_files_lock);
-    for (File *f : open_host_files) f->flush_locked();
+    std::vector<std::shared_ptr<StoredSave>> saves;
+    {
+        std::lock_guard lk(host_files_lock);
+        for (File *f : open_host_files) f->flush_locked();
+        for (auto &[path, save] : stored_saves) {
+            if (auto open = save.lock()) saves.push_back(std::move(open));
+        }
+    }
+    for (const auto &save : saves) commit_stored(*save);
 }
+
+void set_save_store(SaveStore *store) { save_store.store(store, std::memory_order_release); }
 
 void set_save_write_callback(SaveWriteCallback cb) {
     save_write_cb.store(cb, std::memory_order_release);

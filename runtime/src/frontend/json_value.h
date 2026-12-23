@@ -39,6 +39,29 @@ struct JVal {
     bool is_number() const { return kind == Kind::Number; }
     bool is_bool() const { return kind == Kind::Bool; }
 
+    // building a document
+    static JVal object() { return of_kind(Kind::Object); }
+    static JVal array() { return of_kind(Kind::Array); }
+    static JVal of(bool v) {
+        JVal j = of_kind(Kind::Bool);
+        j.b = v;
+        return j;
+    }
+    static JVal of(double v) {
+        JVal j = of_kind(Kind::Number);
+        j.n = v;
+        return j;
+    }
+    static JVal of(std::string v) {
+        JVal j = of_kind(Kind::String);
+        j.s = std::move(v);
+        return j;
+    }
+    static JVal of(const char *v) { return of(std::string(v)); }
+    void push(JVal v) { arr.push_back(std::move(v)); }
+    // replaces the member of that name, or adds one at the end
+    void set(const std::string &key, JVal v);
+
     const JVal *find(const char *key) const {
         if (kind != Kind::Object) return nullptr;
         for (const auto &kv : obj) {
@@ -55,6 +78,9 @@ struct JVal {
         if (kind != Kind::Number || !std::isfinite(n)) return fallback;
         return static_cast<int>(std::llround(n));
     }
+
+private:
+    static JVal of_kind(Kind k);
 };
 
 inline JVal::JVal(const JVal &) = default;
@@ -62,6 +88,21 @@ inline JVal::JVal(JVal &&) noexcept = default;
 inline JVal &JVal::operator=(const JVal &) = default;
 inline JVal &JVal::operator=(JVal &&) noexcept = default;
 inline JVal::~JVal() = default;
+
+inline JVal JVal::of_kind(Kind k) {
+    JVal j;
+    j.kind = k;
+    return j;
+}
+
+inline void JVal::set(const std::string &key, JVal v) {
+    for (auto &[name, member] : obj) {
+        if (name != key) continue;
+        member = std::move(v);
+        return;
+    }
+    obj.emplace_back(key, std::move(v));
+}
 
 inline std::string json_escape(const std::string &text) {
     std::string out;

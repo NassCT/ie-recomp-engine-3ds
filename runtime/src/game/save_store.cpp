@@ -1,0 +1,118 @@
+// See save_store.h.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "save_store.h"
+
+#include "hle/fs.h"
+#include "log.h"
+#include "save_vault.h"
+
+#include <cstdlib>
+#include <ctime>
+#include <map>
+#include <mutex>
+#include <string_view>
+
+namespace game {
+namespace {
+
+std::tm utc_now() {
+    const std::time_t when = std::time(nullptr);
+    std::tm t{};
+#ifdef _WIN32
+    gmtime_s(&t, &when);
+#else
+    gmtime_r(&when, &t);
+#endif
+    return t;
+}
+
+std::string time_text(const char *format) {
+    const std::tm t = utc_now();
+    char text[40];
+    std::strftime(text, sizeof text, format, &t);
+    return text;
+}
+
+size_t history_keep() {
+    const char *env = std::getenv("NTR_SAVE_HISTORY");
+    if (!env || !*env) return 3;
+    const long n = std::strtol(env, nullptr, 10);
+    return n < 0 ? 0 : n > 1000 ? 1000 : size_t(n);
+}
+
+class Store : public hle::fs::SaveStore {
+public:
+    explicit Store(std::string engine) : engine_(std::move(engine)) {}
+
+    // ina3O_save.dat, ina3B_save.dat, ina3S_save.dat
+    bool owns(const std::filesystem::path &path) const override {
+        const std::u8string name = path.filename().u8string();
+        return name == u8"ina3O_save.dat" || name == u8"ina3B_save.dat" || name == u8"ina3S_save.dat";
+    }
+
+    bool open(const std::filesystem::path &path, std::vector<uint8_t> &bytes) override {
+        std::lock_guard lk(lock_);
+        SaveVault::Opened opened = vault(path).open();
+        for (const std::string &note : opened.notes) LOG("[save] %s", note.c_str());
+        // The game opens its save several times: only what changes is worth a line.
+        if (opened.source != SaveVault::Source::Ours && opened.source != SaveVault::Source::None) {
+            LOG("[save] %s: %s", path.filename().string().c_str(), source_name(opened.source));
+        }
+        if (opened.image.size() != kImageSize) return false;
+        bytes = std::move(opened.image);
+        return true;
+    }
+
+    bool commit(const std::filesystem::path &path, const std::vector<uint8_t> &bytes) override {
+        std::lock_guard lk(lock_);
+        SaveVault &v = vault(path);
+        std::string error;
+        const bool ok = v.commit(bytes, {time_text("%Y-%m-%dT%H:%M:%SZ"), "game", engine_}, error);
+        if (!error.empty()) LOG("[save] %s", error.c_str());
+        if (!ok || image_blank(bytes)) return ok;
+        // "20261222-143005", with a number when two saves share a second
+        const std::string stamp = time_text("%Y%m%d-%H%M%S");
+        same_second_ = stamp == last_stamp_ ? same_second_ + 1 : 1;
+        last_stamp_ = stamp;
+        error.clear();
+        v.keep_copy(same_second_ > 1 ? stamp + "-" + std::to_string(same_second_) : stamp, history_keep(), error);
+        if (!error.empty()) LOG("[save] history: %s", error.c_str());
+        return true;
+    }
+
+    void removed(const std::filesystem::path &path) override {
+        std::lock_guard lk(lock_);
+        std::vector<std::string> notes;
+        vault(path).removed(notes);
+        for (const std::string &note : notes) LOG("[save] %s", note.c_str());
+    }
+
+    bool hidden(const std::string &name) const override { return SaveVault::companion(name); }
+
+private:
+    SaveVault &vault(const std::filesystem::path &path) {
+        return vaults_.try_emplace(path, path, engine_).first->second;
+    }
+
+    std::mutex lock_;
+    std::map<std::filesystem::path, SaveVault> vaults_;
+    std::string engine_, last_stamp_;
+    int same_second_ = 1;
+};
+
+} // namespace
+
+void install_save_store(const std::string &engine) {
+    const char *format = std::getenv("NTR_SAVE_FORMAT");
+    if (format && (std::string_view(format) == "console" || std::string_view(format) == "chip")) {
+        LOG("[save] the console's file alone (NTR_SAVE_FORMAT)");
+        return;
+    }
+    static Store *store = nullptr; // never freed: a guest thread may still save while the process ends
+    if (!store) store = new Store(engine);
+    hle::fs::set_save_store(store);
+}
+
+} // namespace game
