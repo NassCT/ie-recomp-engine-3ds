@@ -769,7 +769,9 @@ GuestCpu *cpu_at(int index) { return index >= 0 && index < MAX_GUEST_CPUS ? &cpu
 int busy_threads() {
     int n = 0;
     for (auto &t : k().threads)
-        if (t->state != ThreadState::Dead && (t->phase == Phase::Busy || t->phase == Phase::Guest)) n++;
+        if (t->state != ThreadState::Dead &&
+            (t->phase == Phase::Busy || t->phase == Phase::Guest || t->cpu->host_frames > 0))
+            n++;
     return n;
 }
 
@@ -1302,8 +1304,11 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
               ctx->r[14]);
     if (kernel::call_hook && (target == kernel::hooked_calls[0] || target == kernel::hooked_calls[1] ||
                               target == kernel::hooked_calls[2])) {
-        kernel::call_hook(ctx, target, fn);
-        return;
+        kernel::GuestCpu *cpu = kernel::cpu_of(ctx);
+        if (cpu) cpu->host_frames++;
+        const bool ran = kernel::call_hook(ctx, target, fn);
+        if (cpu) cpu->host_frames--;
+        if (ran) return;
     }
     fn(ctx);
 }

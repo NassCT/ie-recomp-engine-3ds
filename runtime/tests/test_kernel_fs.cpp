@@ -170,6 +170,8 @@ constexpr uint32_t GUEST_WORKER_SVC_EXIT = 0x00101000u;
 constexpr uint32_t GUEST_WORKER_RETURN_EXIT = 0x00101010u;
 constexpr uint32_t GUEST_WORKER_HOLD_MUTEX = 0x00101020u;
 constexpr uint32_t GUEST_WORKER_WAIT_EVENT_EXIT = 0x00101030u;
+constexpr uint32_t GUEST_WORKER_HOOKED = 0x00101040u;
+constexpr uint32_t GUEST_HOOKED = 0x00101050u;
 
 std::atomic<uint32_t> g_worker_runs{0};
 std::atomic<uint32_t> g_last_worker_tls{0};
@@ -215,11 +217,50 @@ void guest_worker_wait_event_then_exit(Ctx *ctx) {
     std::abort();
 }
 
+// A game function that calls another through a pointer the runtime hooks (kernel::set_call_hook), and
+// what each part of it waits for: r0 = an event, signalled once per step.
+std::atomic<int> g_hook_step{0};
+
+void wait_step(Ctx *ctx, uint32_t event, int step) {
+    g_hook_step.store(step, std::memory_order_release);
+    ctx->r[0] = event;
+    ctx->r[2] = 0xFFFFFFFFu;
+    ctx->r[3] = 0xFFFFFFFFu;
+    recomp_svc(ctx, 0x24, GUEST_WORKER_HOOKED + 4);
+    CHECK(ctx->r[0] == kernel::RESULT_OK);
+    ctx->r[0] = event;
+}
+
+void guest_hooked(Ctx *ctx) { wait_step(ctx, ctx->r[0], 2); }
+
+void guest_worker_hooked(Ctx *ctx) {
+    const uint32_t event = ctx->r[0];
+    recomp_call_indirect(ctx, GUEST_HOOKED); // the hook waits itself, then leaves the function to the caller
+    ctx->r[0] = event;
+    recomp_call_indirect(ctx, GUEST_HOOKED); // the hook runs the function
+    wait_step(ctx, event, 3);
+    recomp_svc(ctx, 0x09, GUEST_WORKER_HOOKED + 8);
+    std::abort();
+}
+
+bool test_call_hook(Ctx *ctx, uint32_t target, RecompFn fn) {
+    static int calls = 0;
+    CHECK(target == GUEST_HOOKED && fn == guest_hooked);
+    if (++calls == 1) {
+        wait_step(ctx, ctx->r[0], 1);
+        return false;
+    }
+    fn(ctx);
+    return true;
+}
+
 const RecompEntry g_test_functions[] = {
     {GUEST_WORKER_SVC_EXIT, guest_worker_svc_exit},
     {GUEST_WORKER_RETURN_EXIT, guest_worker_return_exit},
     {GUEST_WORKER_HOLD_MUTEX, guest_worker_hold_mutex_and_exit},
     {GUEST_WORKER_WAIT_EVENT_EXIT, guest_worker_wait_event_then_exit},
+    {GUEST_WORKER_HOOKED, guest_worker_hooked},
+    {GUEST_HOOKED, guest_hooked},
 };
 
 } // namespace
@@ -1096,6 +1137,56 @@ static void test_cro_lookup_cache_and_invalidation() {
     g_mock_cro_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
+// No savestate while a hook of the runtime is on a guest thread's stack: the state would hold pointers
+// to this process's memory and the compiler's stack guard, and stop the program when loaded.
+static void test_no_state_inside_a_call_hook() {
+    kernel::Thread *cur = kernel::current_thread();
+    CHECK(cur != nullptr);
+    Ctx &ctx = cur->ctx;
+    ctx.r[1] = 0; // one shot
+    recomp_svc(&ctx, 0x17, 0x100000); // CreateEvent
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    const kernel::Handle event = ctx.r[1];
+    kernel::set_call_hook({GUEST_HOOKED, 0, 0}, test_call_hook);
+    ctx.r[0] = 0x28u;
+    ctx.r[1] = GUEST_WORKER_HOOKED;
+    ctx.r[2] = event;
+    ctx.r[3] = GUEST_SCRATCH_BASE + 0x3000u;
+    ctx.r[4] = 0u;
+    recomp_svc(&ctx, 0x08, 0x100000); // CreateThread
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    const kernel::Handle worker = ctx.r[1];
+
+    // busy threads seen each time the worker waits: in the hook, in the function the hook left to its
+    // caller, in the function the hook runs, and outside
+    const auto next = [&](int step) {
+        while (g_hook_step.load(std::memory_order_acquire) != step) {
+            ctx.r[0] = 1000000u, ctx.r[1] = 0u;
+            recomp_svc(&ctx, 0x0A, 0x100000); // SleepThread
+        }
+        const int busy = kernel::busy_threads();
+        g_hook_step.store(0, std::memory_order_release);
+        ctx.r[0] = event;
+        recomp_svc(&ctx, 0x18, 0x100000); // SignalEvent
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        return busy;
+    };
+    const int in_hook = next(1), after_hook = next(2), run_by_hook = next(2), outside = next(3);
+    CHECK(in_hook == outside + 1);
+    CHECK(after_hook == outside);
+    CHECK(run_by_hook == outside + 1);
+
+    ctx.r[0] = worker, ctx.r[2] = 0xFFFFFFFFu, ctx.r[3] = 0xFFFFFFFFu;
+    recomp_svc(&ctx, 0x24, 0x100000);
+    CHECK(ctx.r[0] == kernel::RESULT_OK);
+    for (kernel::Handle h : {worker, event}) {
+        ctx.r[0] = h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+    }
+    kernel::set_call_hook({}, nullptr);
+}
+
 static void test_shared_memory_reclaim_new_svcs_and_bounds() {
     kernel::Thread *cur = kernel::current_thread();
     CHECK(cur != nullptr);
@@ -1539,6 +1630,7 @@ int main() {
     test_datetime_computation();
     test_recomp_fpscr_and_exclusive_monitor();
     test_cro_lookup_cache_and_invalidation();
+    test_no_state_inside_a_call_hook();
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();

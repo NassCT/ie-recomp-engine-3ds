@@ -288,6 +288,10 @@ struct GuestCpu {
     uint32_t svc = 0, svc_addr = 0;
     bool on_fiber = false; // its host thread runs it on its fiber (tests call SVCs directly)
     bool used = false;
+    // Call hooks under way on its fibers (set_call_hook). Their frames hold what a savestate can't bring
+    // back: pointers to host memory, the compiler's stack guard. No state is saved or loaded, and none
+    // is kept for the rewind, until they return (busy_threads).
+    int host_frames = 0;
 };
 GuestCpu *cpu_of(const Ctx *ctx);
 int cpu_index(const GuestCpu *cpu);
@@ -406,8 +410,9 @@ RecompFn lookup(uint32_t addr);
 
 // A function of the runtime run in place of two of the game's, when the game calls them through a
 // pointer (a C++ virtual function): it gets the address called and the recompiled code there, which
-// it runs itself or not. Set before the game starts (game/button_play_hook.cpp).
-using CallHook = void (*)(Ctx *ctx, uint32_t target, RecompFn fn);
+// it may run itself. False: it did not, and the game's function runs once the hook has returned (better,
+// as no state can be saved while a hook is under way). Set before the game starts (game/button_play_hook.cpp).
+using CallHook = bool (*)(Ctx *ctx, uint32_t target, RecompFn fn);
 void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook);
 
 void set_paused(bool paused);

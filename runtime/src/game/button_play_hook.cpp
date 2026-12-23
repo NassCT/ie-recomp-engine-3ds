@@ -163,14 +163,15 @@ void on_pad(Ctx *ctx) {
     publish(std::move(r.view));
 }
 
-void on_touch(Ctx *ctx, RecompFn fn) {
+// True: the game's function ran here, with a stylus of ours.
+bool on_touch(Ctx *ctx, RecompFn fn) {
     const uint32_t manager = ctx->r[0], touch = ctx->r[1];
     const Action a = pending;
     pending = {};
-    if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return fn(ctx);
+    if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return false;
     if (memory.u16(touch + 4)) { // the player's own stylus wins
         press_left = 0;
-        return fn(ctx);
+        return false;
     }
     const uint32_t scene = scene_of(manager);
     const bool busy = !scene || memory.u8(kDialogue) || memory.u8(kFade) || memory.u8(kSceneBusy);
@@ -195,9 +196,9 @@ void on_touch(Ctx *ctx, RecompFn fn) {
         write16(touch + 6, 0);
         fn(ctx);
         for (uint32_t i = 0; i < 4; i++) write16(touch + 2 * i, was[i]);
-        return;
+        return true;
     }
-    fn(ctx);
+    return false;
 }
 
 bool enabled = true; // the matches with the buttons
@@ -255,18 +256,18 @@ void play_harder(uint32_t manager) {
     }
 }
 
-void on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == kPadDispatch) play_harder(ctx->r[0]);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_controls(ctx, ctx->r[0]);
         write_text(ctx->r[0]);
-        return fn(ctx);
+        return false;
     }
-    if (!enabled) return fn(ctx);
+    if (!enabled) return false;
     if (target == kTouchDispatch) return on_touch(ctx, fn);
     on_pad(ctx);
-    fn(ctx);
+    return false;
 }
 
 } // namespace
