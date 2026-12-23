@@ -1,11 +1,16 @@
 // Standalone unit tests for the savestate coders (runtime/src/savestate_codec.h): the LZ coder of
-// the files, the XOR deltas of rewind, and the page deltas of guest memory.
+// the files, the XOR deltas of rewind, and the page deltas of guest memory; and for the order of the
+// files being written (state_writes.h).
 #include "savestate_codec.h"
 #include "state_io.h"
+#include "state_writes.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <thread>
 #include <vector>
 
 #define CHECK(cond)                                                                                \
@@ -132,6 +137,38 @@ void test_state_io() {
     CHECK(!wrong.ok());
 }
 
+// The writes of a slot end in any order: the file is the last save's, two are never written at once,
+// and a load finds the last one.
+void test_slot_writes() {
+    savestate::SlotWrites writes;
+    writes.wait(7); // nothing under way
+
+    const uint64_t first = writes.begin(1), second = writes.begin(1);
+    int file = 0;
+    writes.end(1, second, [&] { file = 2; });
+    writes.end(1, first, [&] { file = 1; }); // late: the slot has a newer state
+    CHECK(file == 2);
+
+    std::atomic<int> writing{0};
+    std::vector<std::thread> threads;
+    for (int n = 0; n < 200; n++) {
+        const uint64_t order = writes.begin(1);
+        threads.emplace_back([&, n, order] {
+            std::this_thread::sleep_for(std::chrono::microseconds((n * 7919) % 500));
+            writes.end(1, order, [&] {
+                CHECK(writing.fetch_add(1) == 0);
+                file = n;
+                writing.fetch_sub(1);
+            });
+        });
+        if (n % 20 == 19) {
+            writes.wait(1);
+            CHECK(file == n);
+        }
+    }
+    for (std::thread &t : threads) t.join();
+}
+
 } // namespace
 
 int main() {
@@ -139,6 +176,7 @@ int main() {
     test_xor_deltas();
     test_page_deltas();
     test_state_io();
+    test_slot_writes();
     std::printf("test_savestate_codec: all checks passed\n");
     return 0;
 }

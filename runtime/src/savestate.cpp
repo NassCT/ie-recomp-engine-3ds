@@ -50,6 +50,7 @@
 #include "savestate_codec.h"
 #include "pool.h"
 #include "state_io.h"
+#include "state_writes.h"
 #include "video/pica.h"
 
 #include <algorithm>
@@ -64,6 +65,9 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace savestate {
 namespace {
@@ -340,7 +344,9 @@ std::string utf8(const stdfs::path &p) {
     return std::string(u.begin(), u.end());
 }
 
-void write_file(const stdfs::path &path, std::vector<uint8_t> payload, int slot) {
+SlotWrites &g_writes = *new SlotWrites; // never destroyed: a write may be under way when the game closes
+
+void write_file(const stdfs::path &path, std::vector<uint8_t> payload, int slot, uint64_t order) {
     const uint64_t hash = payload_hash(payload);
     const std::vector<uint8_t> packed = lz_compress(payload);
     uint8_t header[HEADER_BYTES] = {};
@@ -352,25 +358,27 @@ void write_file(const stdfs::path &path, std::vector<uint8_t> payload, int slot)
     put64(header + HDR_SIZE, payload.size());
     put64(header + HDR_HASH, hash);
     put64(header + HDR_STORED, packed.size());
-    std::error_code ec;
-    stdfs::create_directories(path.parent_path(), ec);
-    stdfs::path partial = path;
-    partial += ".tmp";
-    bool ok = false;
-    if (std::FILE *out = open_file(partial, "wb")) {
-        ok = std::fwrite(header, 1, sizeof header, out) == sizeof header &&
-             std::fwrite(packed.data(), 1, packed.size(), out) == packed.size();
-        ok = std::fclose(out) == 0 && ok;
-    }
-    if (ok) stdfs::rename(partial, path, ec);
-    if (!ok || ec) {
-        stdfs::remove(partial, ec);
-        LOG("state: slot %d not saved (the file could not be written)", slot);
-        say(L("Error saving slot ") + std::to_string(slot));
-        return;
-    }
-    LOG("state: slot %d saved (%zu KiB, %zu KiB in the file)", slot, payload.size() >> 10, packed.size() >> 10);
-    notify(Event::Saved, slot);
+    g_writes.end(slot, order, [&] {
+        std::error_code ec;
+        stdfs::create_directories(path.parent_path(), ec);
+        stdfs::path partial = path;
+        partial += ".tmp";
+        bool ok = false;
+        if (std::FILE *out = open_file(partial, "wb")) {
+            ok = std::fwrite(header, 1, sizeof header, out) == sizeof header &&
+                 std::fwrite(packed.data(), 1, packed.size(), out) == packed.size();
+            ok = std::fclose(out) == 0 && ok;
+        }
+        if (ok) stdfs::rename(partial, path, ec);
+        if (!ok || ec) {
+            stdfs::remove(partial, ec);
+            LOG("state: slot %d not saved (the file could not be written)", slot);
+            say(L("Error saving slot ") + std::to_string(slot));
+            return;
+        }
+        LOG("state: slot %d saved (%zu KiB, %zu KiB in the file)", slot, payload.size() >> 10, packed.size() >> 10);
+        notify(Event::Saved, slot);
+    });
 }
 
 enum class SlotStatus { Ok, Empty, Damaged, OtherBuild };
@@ -427,7 +435,10 @@ void save_slot(int slot) {
     const stdfs::path path = slot_file(slot);
     std::error_code ec;
     stdfs::create_directories(path.parent_path(), ec);
-    std::thread([path, slot, p = std::move(payload)]() mutable { write_file(path, std::move(p), slot); }).detach();
+    const uint64_t order = g_writes.begin(slot);
+    std::thread([path, slot, order, p = std::move(payload)]() mutable {
+        write_file(path, std::move(p), slot, order);
+    }).detach();
     // its picture and place, for the pause menu's cards
     frontend::save_screen_picture(utf8(path) + ".png");
     if (std::FILE *f = open_file(from_utf8(utf8(path) + ".txt"), "wb")) {
@@ -450,6 +461,7 @@ bool load_slot(int slot) {
     const std::string label = "Slot " + std::to_string(slot);
     uint64_t saved_at = 0;
     std::vector<uint8_t> payload;
+    g_writes.wait(slot); // saved a moment ago: that state, not the one before
     switch (read_file(slot, saved_at, &payload)) {
     case SlotStatus::Empty: say(label + L(" empty")); return false;
     case SlotStatus::Damaged:
@@ -844,6 +856,11 @@ void rewind_drop() {
 void rewind_clear() {
     std::lock_guard lk(g_rw_lock);
     rewind_drop();
+#ifdef __GLIBC__
+    // Up to 256 MB were freed in small pieces, in the heap of whichever guest thread took each state; the
+    // next states go to other heaps (a load makes new threads). The C library would keep it all.
+    malloc_trim(0);
+#endif
 }
 
 void rewind_take() {

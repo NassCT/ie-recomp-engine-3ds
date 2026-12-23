@@ -502,6 +502,7 @@ add_executable(test_savestate_codec
     runtime/tests/test_savestate_codec.cpp
 )
 target_include_directories(test_savestate_codec PRIVATE runtime/src)
+target_link_libraries(test_savestate_codec PRIVATE Threads::Threads)
 if(MSVC)
     target_compile_options(test_savestate_codec PRIVATE /W4)
 else()

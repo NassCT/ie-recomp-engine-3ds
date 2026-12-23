@@ -20,7 +20,7 @@ namespace pica::gpu {
 // GPU that keeps up never reaches the limit, one that doesn't is two or three frames late at most.
 inline constexpr size_t kInFlight = 16;
 // Vulkan on the CPU: nothing is gained by running ahead of it, and each one costs thousands of mappings.
-inline constexpr size_t kInFlightSoftware = 3;
+inline constexpr size_t kInFlightSoftware = 2;
 
 inline size_t in_flight_limit(const char *device_name) {
     return device_name && std::strstr(device_name, "llvmpipe") ? kInFlightSoftware : kInFlight;
