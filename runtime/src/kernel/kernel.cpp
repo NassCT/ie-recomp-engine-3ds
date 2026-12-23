@@ -704,6 +704,17 @@ void dump_threads(std::FILE *to) {
         if (t->arbiter) std::fprintf(to, " | arbiter address %08x", t->arbiter_addr);
         std::fputc('\n', to);
     }
+    // what else can keep every thread waiting
+    if (!lk.owns_lock()) return;
+    const uint64_t now = ticks();
+    std::fprintf(to, "scheduler: %s, %d in host work, DSP mixing %d, state asked %d, %zu timers", k().paused.load() ? "paused" : "running",
+                 k().released, k().host_work.load(), int(savestate_pending.load()), k().timers.size());
+    if (!k().timers.empty()) {
+        const uint64_t due = k().timers.begin()->first;
+        std::fprintf(to, ", the next %s %.1f ms", due < now ? "late by" : "in",
+                     double(ticks_to_ns(due < now ? now - due : due - now)) / 1e6);
+    }
+    std::fputc('\n', to);
 }
 
 // ---- threads ----

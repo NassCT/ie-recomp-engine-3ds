@@ -378,7 +378,8 @@ void start_session(uint64_t program_id, bool is_headless) {
     o.logs = session::logs_dir(platform::data_dir());
     o.tracked = player;
     o.record = player || (record_env && *record_env && std::strcmp(record_env, "0") != 0);
-    o.watchdog = !is_headless;
+    o.watchdog = true;
+    if (is_headless) o.stall_ms = 30000; // a script on a busy machine: only a real stop is worth its lines
     std::filesystem::path exe_dir;
     if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
 #ifdef CLOCKWORK_VERSION
