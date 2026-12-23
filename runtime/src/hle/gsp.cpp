@@ -448,29 +448,31 @@ struct Gsp : Service {
         }
     }
 
+    // One thread at a time drives the GPU. Waiting for it never holds the kernel lock: the
+    // thread rendering (run_unlocked) runs without it and needs it back when done.
+    void enter_gpu(std::unique_lock<std::mutex> &gx, std::unique_lock<std::mutex> *lk) {
+        if (gx.try_lock()) return;
+        if (!lk || !lk->owns_lock()) {
+            gx.lock();
+            return;
+        }
+        // At the door. The thread inside may be done and wait for the CPU, still holding the lock
+        // (run_unlocked): this one gives the CPU up, or both would wait for each other for good.
+        kernel::Thread *self = kernel::fixed_clock() ? nullptr : kernel::current_thread();
+        if (self) kernel::release_cpu();
+        else kernel::note_stopped(true); // photo mode may hold it for long
+        lk->unlock();
+        gx.lock();
+        lk->lock();
+        if (self) kernel::reacquire_cpu(*lk, self);
+        else kernel::note_stopped(false);
+    }
+
     // GPU work runs with the kernel lock released, as the real GPU runs alongside the CPU:
     // timers (audio frames, VBlank, input sampling) and other guest threads keep their pace
     // while command lists, display transfers, texture copies, and heavy fills/DMAs execute.
+    // The caller holds gx_lock (enter_gpu).
     void run_command(const uint32_t *c, std::unique_lock<std::mutex> *lk) {
-        // One thread at a time drives the GPU. Waiting for it never holds the kernel lock: the
-        // thread rendering below runs without it and needs it back when done.
-        std::unique_lock gx(pica::gx_capture::gx_lock, std::defer_lock);
-        if (!gx.try_lock()) {
-            if (lk && lk->owns_lock()) {
-                // At the door. The thread inside may be done and wait for the CPU, still holding the lock
-                // (run_unlocked): this one gives the CPU up, or both would wait for each other for good.
-                kernel::Thread *self = kernel::fixed_clock() ? nullptr : kernel::current_thread();
-                if (self) kernel::release_cpu();
-                else kernel::note_stopped(true); // photo mode may hold it for long
-                lk->unlock();
-                gx.lock();
-                lk->lock();
-                if (self) kernel::reacquire_cpu(*lk, self);
-                else kernel::note_stopped(false);
-            } else {
-                gx.lock();
-            }
-        }
         pica::gx_capture::before(c);
         struct Captured {
             const uint32_t *c;
@@ -570,6 +572,12 @@ struct Gsp : Service {
     void process_queue(uint32_t thread, std::unique_lock<std::mutex> *lk) {
         if (thread >= 4 || !shared->mapped) return;
         for (int guard = 0; guard < 256; guard++) {
+            if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
+            if (!shm(0x800 + thread * 0x200)[1]) break;
+            // The GPU first, the command after: another thread may empty this queue meanwhile, and a
+            // command taken before the wait would run after the ones that follow it.
+            std::unique_lock gx(pica::gx_capture::gx_lock, std::defer_lock);
+            enter_gpu(gx, lk);
             if (!shared->mapped || !range_committed(shared->address, SHARED_SIZE)) return;
             uint8_t *q = shm(0x800 + thread * 0x200);
             uint8_t count = q[1];

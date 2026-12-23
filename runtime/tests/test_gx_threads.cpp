@@ -1,5 +1,6 @@
 // Two guest threads that send GPU commands at once, on the real kernel and the real gsp::Gpu: neither may
-// keep the CPU while it waits for the other's command, or the game stops for good.
+// keep the CPU while it waits for the other's command, or the game stops for good; and the commands of a queue
+// run in the order they were sent, whichever thread runs them.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -40,9 +41,9 @@ void register_gsp();
 namespace {
 using namespace std::chrono_literals;
 
-constexpr uint32_t SHM_VA = 0x10040000u, BUF_VA = 0x14400000u, STACKS = 0x08000000u;
+constexpr uint32_t SHM_VA = 0x10040000u, STACKS = 0x08000000u;
 constexpr uint32_t WORKER = 0x00101000u;
-constexpr int WORKERS = 2, ROUNDS = 20;
+constexpr int WORKERS = 2, ROUNDS = 20, EACH = 3; // commands sent at once
 
 std::map<std::string, std::shared_ptr<hle::Service>> g_services;
 kernel::Handle g_session = 0;
@@ -50,15 +51,18 @@ std::atomic<int> g_sending{0};   // workers between the start of a command and i
 std::atomic<int> g_commands{0};  // command lists run
 std::atomic<int> g_inside{0};    // ... at this moment: never two
 std::atomic<int> g_finished{0};  // workers done
+uint32_t g_sent[WORKERS], g_ran[WORKERS]; // commands of each queue
 
 // r0: the worker's number, which is its queue's
 void guest_worker(Ctx *ctx) {
     const uint32_t queue = ctx->r[0];
     for (int i = 0; i < ROUNDS; i++) {
         uint8_t *q = mem::ptr(SHM_VA + 0x800u + queue * 0x200u);
-        const uint32_t c[8] = {0x01, BUF_VA, 0x100u, 0, 0, 0, 0, 0};
-        std::memcpy(q + 0x20u + ((q[0] + q[1]) % 15) * 0x20u, c, sizeof c);
-        q[1] = uint8_t(q[1] + 1);
+        for (int n = 0; n < EACH; n++) {
+            const uint32_t c[8] = {0x01, queue, g_sent[queue]++, 0, 0, 0, 0, 0}; // "address" and "size": who, which
+            std::memcpy(q + 0x20u + ((q[0] + q[1]) % 15) * 0x20u, c, sizeof c);
+            q[1] = uint8_t(q[1] + 1);
+        }
         g_sending++;
         ctx->r[0] = g_session;
         recomp_svc(ctx, 0x32, WORKER + 4); // SendSyncRequest: TriggerCmdReqQueue
@@ -134,8 +138,9 @@ SceneInfo scene_info() { return {}; }
 void register_lcd_buffers(uint32_t, uint32_t, uint32_t) {}
 bool is_right_eye_lcd(uint32_t) { return false; }
 // a command list: long enough for the other worker to come to the door
-void run_command_list(uint32_t, uint32_t) {
+void run_command_list(uint32_t queue, uint32_t number) {
     CHECK(g_inside.fetch_add(1) == 0);
+    CHECK(g_ran[queue]++ == number);
     for (int i = 0; i < 20 && g_sending.load() < WORKERS; i++) std::this_thread::sleep_for(1ms);
     std::this_thread::sleep_for(2ms);
     g_commands++;
@@ -176,7 +181,6 @@ void register_queue(hle::Service &gsp, uint32_t *shared) {
 int main() {
     mem::init();
     mem::commit(SHM_VA, mem::PAGE);
-    mem::commit(BUF_VA, mem::PAGE);
     mem::commit(STACKS, 4 * mem::PAGE);
     hle::register_gsp();
     auto gsp = hle::get_service("gsp::Gpu");
@@ -195,9 +199,9 @@ int main() {
     const auto until = std::chrono::steady_clock::now() + 10s;
     while (g_finished.load() < WORKERS && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(5ms);
     if (g_finished.load() < WORKERS)
-        std::fprintf(stderr, "stopped after %d commands of %d\n", g_commands.load(), WORKERS * ROUNDS);
+        std::fprintf(stderr, "stopped after %d commands of %d\n", g_commands.load(), WORKERS * ROUNDS * EACH);
     CHECK(g_finished.load() == WORKERS);
-    CHECK(g_commands.load() == WORKERS * ROUNDS);
+    CHECK(g_commands.load() == WORKERS * ROUNDS * EACH);
     std::printf("test_gx_threads: ok\n");
     std::fflush(nullptr);
     std::_Exit(0); // the kernel's threads are still there
