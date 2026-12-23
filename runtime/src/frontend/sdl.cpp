@@ -441,6 +441,8 @@ void start_session(uint64_t program_id, bool is_headless) {
 // "wshot <name>" saves the window as shown, our overlays included.
 // "menu <page> <name>" opens the pause menu on a page (NTR_UI_PAGE's names) and saves the window as <name>.png.
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
+// "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
+// a few game frames before a "shot".
 // "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
 // game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
@@ -634,6 +636,8 @@ struct Control {
                 }
             } else if (w == "scale" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_resolution_scale(a);
+            } else if (w == "draw" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+                pica::set_draws(a != 0);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
             }

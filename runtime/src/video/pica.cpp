@@ -548,7 +548,10 @@ struct Assembler {
     }
 } assembler;
 
+std::atomic<bool> draws_off{false};
+
 void draw(bool indexed) {
+    if (draws_off.load(std::memory_order_relaxed)) return;
     auto t_setup = std::chrono::steady_clock::now();
     begin_draw();
     start_deferring();
@@ -820,6 +823,8 @@ std::atomic<int64_t> time_commands{0}, time_raster{0}, time_transfer{0}, time_se
 // a burst: the next `frames` top frames, one after another, as <dir>/000_draws.txt and on
 std::string draw_burst_dir;
 int draw_burst_left = 0, draw_burst_at = 0;
+
+void set_draws(bool on) { draws_off.store(!on, std::memory_order_relaxed); }
 
 void request_draw_log(const std::string &path) {
     std::lock_guard lk(draw_log_lock);
