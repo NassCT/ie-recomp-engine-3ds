@@ -126,6 +126,7 @@ struct PhotoPanel {
     bool camera = false; // the scene is 3D: the free camera
     float zoom = 1, roll_deg = 0;
     bool hide_flat = true; // only the 3D scene
+    int row = -1;          // the setting a gamepad's D-pad changes, from the top (-1: none yet)
 };
 enum class PhotoAction { None, Save, Reset, Close };
 // feeds an event to the panel; true when the panel takes it (the mouse over it)

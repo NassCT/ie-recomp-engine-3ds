@@ -5023,25 +5023,58 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
         ImGui::SameLine(0, U(8));
         if (sk(ui::L("Back to the game"), nullptr, Tone::Red, SkSize::Md, half)) action = PhotoAction::Close;
 
+        // A gamepad's D-pad: up and down choose a setting, left and right change it.
+        const int rows = (d.camera ? 3 : 0) + 7;
+        const bool pad = kit().pad;
+        if (!pad) d.row = -1;
+        else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)) d.row = (d.row + 1) % rows;
+        else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp)) d.row = (std::max(d.row, 0) + rows - 1) % rows;
+        const int step = !pad ? 0 : int(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight)) - int(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft));
+        int at_row = 0;
+        // `change(direction)`: what left (-1) and right (1) do to the setting drawn by `draw`
+        auto setting = [&](const std::function<void()> &draw, const std::function<void(int)> &change) {
+            const bool chosen = at_row++ == d.row;
+            if (chosen && step) change(step);
+            const ImVec2 lo = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x;
+            draw();
+            if (!chosen) return;
+            const ImVec2 hi(lo.x + width, ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y);
+            dl->AddRect(ImVec2(lo.x - U(6), lo.y), ImVec2(hi.x + U(6), hi.y), kYellow, U(3), 0, U(1.6f));
+            if (lo.y < pos.y + U(8)) ImGui::SetScrollY(ImGui::GetScrollY() - (pos.y + U(8) - lo.y));
+            else if (hi.y > pos.y + size.y - U(8)) ImGui::SetScrollY(ImGui::GetScrollY() + hi.y - (pos.y + size.y - U(8)));
+        };
+        const auto turn = [](int &value, int by, int lo, int hi) { value = std::clamp(value + by, lo, hi); };
         if (d.camera) {
             section_header(ui::L("CAMERA"));
-            opt(ui::L("Zoom"), nullptr, U(kSliderW), U(20), [&] {
-                int v = int(std::lround(d.zoom * 100));
-                if (slider("##ph_zoom", v, 35, 600, 5, " %")) d.zoom = float(v) / 100;
-            });
-            opt(ui::L("Tilt"), nullptr, U(kSliderW), U(20), [&] {
-                int v = int(std::lround(d.roll_deg));
-                if (slider("##ph_roll", v, -45, 45, 1, "°")) d.roll_deg = float(v);
-            });
-            opt(ui::L("2D elements drawn in 3D"), ui::L("Off: only the 3D scene, without the flat marks and menus."),
-                U(kToggleW), U(kToggleH), [&] {
-                    bool shown = !d.hide_flat;
-                    if (toggle("##ph_flat", shown)) d.hide_flat = !shown;
+            setting([&] {
+                opt(ui::L("Zoom"), nullptr, U(kSliderW), U(20), [&] {
+                    int v = int(std::lround(d.zoom * 100));
+                    if (slider("##ph_zoom", v, 35, 600, 5, " %")) d.zoom = float(v) / 100;
                 });
+            }, [&](int by) {
+                int v = int(std::lround(d.zoom * 100));
+                turn(v, by * 5, 35, 600);
+                d.zoom = float(v) / 100;
+            });
+            setting([&] {
+                opt(ui::L("Tilt"), nullptr, U(kSliderW), U(20), [&] {
+                    int v = int(std::lround(d.roll_deg));
+                    if (slider("##ph_roll", v, -45, 45, 1, "°")) d.roll_deg = float(v);
+                });
+            }, [&](int by) { d.roll_deg = float(std::clamp(int(std::lround(d.roll_deg)) + by, -45, 45)); });
+            setting([&] {
+                opt(ui::L("2D elements drawn in 3D"), ui::L("Off: only the 3D scene, without the flat marks and menus."),
+                    U(kToggleW), U(kToggleH), [&] {
+                        bool shown = !d.hide_flat;
+                        if (toggle("##ph_flat", shown)) d.hide_flat = !shown;
+                    });
+            }, [&](int by) { d.hide_flat = by < 0; });
         }
         section_header(ui::L("LOOK"));
-        auto row = [](const char *name, const char *id, int &value, int lo, int hi, int step, const char *suffix) {
-            opt(name, nullptr, U(kSliderW), U(20), [&] { slider(id, value, lo, hi, step, suffix); });
+        auto row = [&](const char *name, const char *id, int &value, int lo, int hi, int by, const char *suffix) {
+            setting([&] { opt(name, nullptr, U(kSliderW), U(20), [&] { slider(id, value, lo, hi, by, suffix); }); },
+                    [&](int way) { turn(value, way * by, lo, hi); });
         };
         row(ui::L("Contrast"), "##ph_contrast", d.contrast, 50, 200, 5, " %");
         row(ui::L("Saturation"), "##ph_saturation", d.saturation, 0, 200, 5, " %");
@@ -5051,23 +5084,29 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
             const std::vector<std::string> tones = {ui::L("None"), ui::L("Black & white"), ui::L("Sepia"), ui::L("Warm"),
                                                     ui::L("Cold")};
             const ImVec2 box = seg_box(tones);
-            opt(ui::L("Tone"), nullptr, box.x, box.y, [&] {
-                const int pressed = seg("##ph_tone", tones, d.tone);
-                if (pressed >= 0) d.tone = pressed;
-            });
+            setting([&] {
+                opt(ui::L("Tone"), nullptr, box.x, box.y, [&] {
+                    const int pressed = seg("##ph_tone", tones, d.tone);
+                    if (pressed >= 0) d.tone = pressed;
+                });
+            }, [&](int by) { turn(d.tone, by, 0, int(tones.size()) - 1); });
         }
         section_header(ui::L("PHOTO"));
-        opt(ui::L("Touch screen"), ui::L("The bottom screen under the photo."), U(kToggleW), U(kToggleH),
-            [&] { toggle("##ph_bottom", d.show_bottom); });
+        setting([&] {
+            opt(ui::L("Touch screen"), ui::L("The bottom screen under the photo."), U(kToggleW), U(kToggleH),
+                [&] { toggle("##ph_bottom", d.show_bottom); });
+        }, [&](int by) { d.show_bottom = by > 0; });
         {
             const std::vector<std::string> sizes = {"×1", "×2", "×3", "×4"};
             char desc[96];
             std::snprintf(desc, sizeof desc, ui::L("%d × %d pixels"), d.out_w, d.out_h);
             const ImVec2 box = seg_box(sizes);
-            opt(ui::L("Size"), desc, box.x, box.y, [&] {
-                const int pressed = seg("##ph_size", sizes, d.size - 1);
-                if (pressed >= 0) d.size = pressed + 1;
-            });
+            setting([&] {
+                opt(ui::L("Size"), desc, box.x, box.y, [&] {
+                    const int pressed = seg("##ph_size", sizes, d.size - 1);
+                    if (pressed >= 0) d.size = pressed + 1;
+                });
+            }, [&](int by) { turn(d.size, by, 1, int(sizes.size())); });
         }
         note_box(d.keys.c_str());
         ImGui::End();
