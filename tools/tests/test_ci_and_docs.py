@@ -488,7 +488,10 @@ class WorkflowPolicyTest(unittest.TestCase):
         runs = "\n".join(s.get("run", "") for s in job["steps"])
         self.assertIn("cargo test --workspace", runs)
         self.assertIn("CLOCKWORK_TESTS_ONLY=ON", runs)
-        self.assertIn("ctest --test-dir build-tests", runs)
+        # a limit per test, well under the job's: a test that hangs is named, not the whole job stopped
+        limit = re.search(r"ctest --test-dir build-tests .*--timeout (\d+)", runs)
+        self.assertIsNotNone(limit)
+        self.assertLessEqual(int(limit.group(1)), 180)
         self.assertIn("unittest discover -s tools/tests -t tools", runs)
         self.assertIn("tools/check_package.py --git", runs)
 

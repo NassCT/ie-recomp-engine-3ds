@@ -265,6 +265,7 @@ void timer_loop() {
 void host_main(std::shared_ptr<Thread> t) {
     GuestCpu *cpu = t->cpu;
     tls_host_thread = t.get();
+    if (host_thread_started) host_thread_started();
     try {
         std::unique_lock lk(k().lock);
         wait_until_current(t.get(), lk);
@@ -775,6 +776,7 @@ int busy_threads() {
     return n;
 }
 
+void (*host_thread_started)() = nullptr;
 std::atomic<bool> savestate_pending{false};
 void (*savestate_safe_point)(std::unique_lock<std::mutex> &lk, Thread *self) = nullptr;
 std::atomic<bool> restart_on_exit{false};

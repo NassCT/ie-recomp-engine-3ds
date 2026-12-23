@@ -53,6 +53,7 @@ add_library(runtime OBJECT
     runtime/src/audio/dsp_hle.cpp
     runtime/src/audio/sad.cpp
     runtime/src/dump.cpp
+    runtime/src/fault_report.cpp
     runtime/src/frontend/achievements.cpp
     runtime/src/frontend/autobuild.cpp
     runtime/src/game_code.cpp
@@ -452,6 +453,26 @@ else()
     target_compile_options(test_session PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_session COMMAND test_session)
+
+# crashes itself in every way, in child processes, and reads what the session log kept
+add_executable(test_fault_report
+    runtime/tests/test_fault_report.cpp
+    runtime/src/fault_report.cpp
+    runtime/src/frontend/proc_exec.cpp
+    runtime/src/frontend/session.cpp
+    runtime/src/log.cpp
+)
+target_include_directories(test_fault_report PRIVATE runtime/src runtime/include)
+target_link_libraries(test_fault_report PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_compile_definitions(test_fault_report PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_fault_report PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_fault_report PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_fault_report COMMAND test_fault_report)
 
 add_executable(test_controls_diagram
     runtime/tests/test_controls_diagram.cpp

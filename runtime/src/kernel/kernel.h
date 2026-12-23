@@ -509,6 +509,8 @@ void objects_end(state::Io &io);
 void retire_all();
 // after a load: starts the host threads of the loaded guest threads and gives the CPU back
 void resume_loaded();
+// called first by each guest thread's host thread (the crash report's stack, fault_report.h)
+extern void (*host_thread_started)();
 // a save or load is waiting for a safe point (set from any thread)
 extern std::atomic<bool> savestate_pending;
 // called by the current thread's host thread right before it resumes guest code
