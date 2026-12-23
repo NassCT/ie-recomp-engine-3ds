@@ -196,7 +196,7 @@ int main() {
             CHECK(kernel::create_thread(WORKER, i, STACKS + (i + 1) * mem::PAGE, 0x30 + int32_t(i)) != nullptr);
         kernel::make_ready(kernel::k().threads.front().get()); // no thread runs yet: the scheduler starts
     }
-    const auto until = std::chrono::steady_clock::now() + 10s;
+    const auto until = std::chrono::steady_clock::now() + 60s; // Windows sleeps in steps of 15 ms
     while (g_finished.load() < WORKERS && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(5ms);
     if (g_finished.load() < WORKERS)
         std::fprintf(stderr, "stopped after %d commands of %d\n", g_commands.load(), WORKERS * ROUNDS * EACH);
