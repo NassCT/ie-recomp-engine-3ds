@@ -5023,6 +5023,19 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
         ImGui::SameLine(0, U(8));
         if (sk(ui::L("Back to the game"), nullptr, Tone::Red, SkSize::Md, half)) action = PhotoAction::Close;
 
+        // The settings scroll; the keys or the gamepad's buttons stay under them, always in sight.
+        static float keys_h = 0;
+        ImGui::Dummy(ImVec2(1, U(2)));
+        const ImVec2 room = ImGui::GetContentRegionAvail(), from = ImGui::GetCursorScreenPos();
+        const float list_h = std::max(U(60), room.y - keys_h - U(6));
+        ImGui::SetCursorScreenPos(ImVec2(from.x - U(8), from.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(U(8), 0));
+        ImGui::BeginChild("##ph_settings", ImVec2(room.x + U(16), list_h), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus);
+        ImGui::PopStyleVar();
+        ImDrawList *list = ImGui::GetWindowDrawList();
+        const float list_top = from.y, list_end = from.y + list_h;
+
         // A gamepad's D-pad: up and down choose a setting, left and right change it.
         const int rows = (d.camera ? 3 : 0) + 7;
         const bool pad = kit().pad;
@@ -5040,9 +5053,11 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
             draw();
             if (!chosen) return;
             const ImVec2 hi(lo.x + width, ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y);
-            dl->AddRect(ImVec2(lo.x - U(6), lo.y), ImVec2(hi.x + U(6), hi.y), kYellow, U(3), 0, U(1.6f));
-            if (lo.y < pos.y + U(8)) ImGui::SetScrollY(ImGui::GetScrollY() - (pos.y + U(8) - lo.y));
-            else if (hi.y > pos.y + size.y - U(8)) ImGui::SetScrollY(ImGui::GetScrollY() + hi.y - (pos.y + size.y - U(8)));
+            list->AddRect(ImVec2(lo.x - U(6), lo.y), ImVec2(hi.x + U(6), hi.y), kYellow, U(3), 0, U(1.6f));
+            // the first setting shows its section's name too
+            if (d.row == 0) ImGui::SetScrollY(0);
+            else if (lo.y < list_top + U(4)) ImGui::SetScrollY(ImGui::GetScrollY() - (list_top + U(4) - lo.y));
+            else if (hi.y > list_end - U(4)) ImGui::SetScrollY(ImGui::GetScrollY() + hi.y - (list_end - U(4)));
         };
         const auto turn = [](int &value, int by, int lo, int hi) { value = std::clamp(value + by, lo, hi); };
         if (d.camera) {
@@ -5108,7 +5123,11 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
                 });
             }, [&](int by) { turn(d.size, by, 1, int(sizes.size())); });
         }
+        ImGui::EndChild();
+        ImGui::SetCursorScreenPos(ImVec2(from.x, list_end + U(6)));
+        const float keys_y = ImGui::GetCursorScreenPos().y;
         note_box(d.keys.c_str());
+        keys_h = ImGui::GetCursorScreenPos().y - keys_y;
         ImGui::End();
     }
     if (!toast.empty()) {
