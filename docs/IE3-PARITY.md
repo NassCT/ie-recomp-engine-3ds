@@ -78,7 +78,9 @@ only draws what its own camera sees.
 |---|---|---|---|---|
 | Volume, Mute, Mute in the background | yes | yes | same | volume 35 by default |
 | Sound smoothing (Off (DS), Linear, Cubic) | yes | no | 3DS | the 3DS DSP chooses its own interpolation per voice; the DS option emulates the DS mixer's lack of it |
-| Mono audio, Audio buffering | no | yes | IE3 only | |
+| Native sound (test), Music reverb | yes | no | 3DS | they belong to the DS sound engine being rewritten |
+| Mono audio | no | yes | IE3 only | worth adding to the DS engine: useful to who hears with one ear |
+| Audio buffering | no | yes | IE3 only | |
 
 ## Controls
 
@@ -102,6 +104,7 @@ only draws what its own camera sees.
 |---|---|---|---|---|
 | PORT FEATURES: fast-forward speed, rewind, rewind length | ×4, on, 30 s | same | same | |
 | Language (menu) | 6 languages, own names | same | same | |
+| Languages translated by players (Polish, Brazilian Portuguese), « i » to their credits | yes | no | left | IE3 has no catalogue for them |
 | Language help | « the game's own text stays in the cartridge's language » | same sentence | fixed | wrong on IE3, where the game's language is chosen: « The game's own text follows Game language » |
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
@@ -111,6 +114,14 @@ only draws what its own camera sees.
 | ACCESSIBILITY: menu size 75–200 %, high contrast | yes | yes | fixed | same rules: below 100 % the frame shrinks, above it fills the window (side menu as icons when it no longer fits); the notices follow; plain black frame, brighter text, thicker outline |
 | ACCESSIBILITY: reduce flashes | yes | yes | fixed | a rise of the mean brightness of more than 0.06 per frame is held to 0.06 per new frame of the screen; GPU: `a11y_luma.frag` keeps the state in a 1×1 target (no read-back); checked on the opening: largest rise per frame 0.212 → 0.064 |
 | ACCESSIBILITY: press instead of hold | yes | yes | fixed | fast-forward and Auto-A keys and buttons switch on a press |
+
+## The launcher's Settings
+
+One page for the three games (`src/pages/settings/Display.tsx`, `Advanced.tsx`), read on 2026-12-23. *Advanced* there
+is about the launcher (make the game again, logs, diagnostic mode, warning for another version's save) and is the same
+for every game. The picture options most players never need are in *Display*, folded under « More picture settings ».
+To follow the new Display page, in the launcher: FXAA, FSR 1, Soft and Sharp go (a file that still has them loads), the
+fold takes the name *Advanced* and holds VSync, Frame rate and Renderer, and for IE3 the small screen's switch and side go.
 
 ## Mods, quick saves, achievements
 
