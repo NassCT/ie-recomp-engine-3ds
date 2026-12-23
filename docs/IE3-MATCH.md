@@ -54,6 +54,8 @@ rival).
 | +0x00 | 16 | Name in ASCII (Europe), e.g. `Mark Evans` |
 | +0x68 | 4 | His **match record** (0x6C bytes) |
 | +0x6C | 2 × 2 | FP and TP at kick-off |
+| +0x74 | 7 × 1 | The stats this match uses: kick, body, control, guard, speed, stamina, guts |
+| +0x7B | 7 × 1 | The same seven, their own (before gear and effects) |
 | +0x84 | 4 | His **position record** |
 | +0x88 | 4 | His **order record** |
 
@@ -80,10 +82,19 @@ z 48); the 4v4 pitch about x 125-400, z 25-375. Kick-off spot: (307, 384) in 11v
 
 ### Order record (0x90 bytes)
 
-As on IE2: +0x00 and +0x04 the place he runs to (20.12), +0x1C the state of his order (low byte: `0x2D`, `0x2F`,
-`0x0B`, `0x10`, `0x11`, `0x09`... ; the high half counts down during some), +0x20 its countdown, +0x88 a counter
-that grows while he keeps the ball. Which codes are ordinary runs was not measured yet (the IE2 difficulty only
-moves those).
+As on IE2: +0x00 and +0x04 the place he runs to (20.12), +0x1C the state of his order (low byte below; the high half
+counts down during some), +0x20 its countdown, +0x88 a counter that grows while he keeps the ball.
+
+Codes seen in 420 s of open play, compared with the way each player really moved:
+
+| Code | What the player does |
+|---|---|
+| `0x0B` | runs to the order's place: by far the most frequent (2030 samples, direction right at 0.95) |
+| `0x02`, `0x0E`, `0x2F` | runs to the order's place |
+| `0x2D` | stands at the order's place |
+| `0x18`, `0x19`, `0x1A` | has the ball |
+| `0x10`, `0x11`, `0x33` | other moves: left alone |
+| `0x2B` | set piece: the place is not one |
 
 ### Ball (`0x08B442E0`, 203 loads)
 
@@ -133,25 +144,27 @@ the rival's goal counted with its shot (0-1, shots 0-1), techniques 1-2, possess
 about 20 000 frames. The shot-scene rule (`shot_team`) came after that run: it is covered by `test_speedrun`, not
 yet seen in game.
 
-## The match difficulty: where to start
+## The match difficulty
 
-Not done yet (IE1 and IE2 come first). The DS engine's `runtime/src/match_ai.cpp` and its `MATCH-AI.md` give the
-design; on IE3:
+`game/match_ai.{h,cpp}`, the design of the DS engine's `match_ai.cpp`. `[game] match_difficulty` = `normal`, `hard`,
+`expert` (`NTR_MATCH_DIFFICULTY` for a test), Pause › General. On each frame of open play of a match of 11, on the
+game's thread, the place of some orders is written, only for rivals who are not the keeper and only in an ordinary run
+(`0x0B`, `0x02`, `0x0E`, `0x2D`, `0x2F`):
 
-1. Measure which order codes (order record +0x1C, low byte) are ordinary runs: sample every rival's code, his place
-   and his order's place (+0x00, +0x04) during open play with `match_state.py`-style reads, as `MATCH-AI.md` did
-   on IE2 (`0x2D`, `0x2F`, `0x0E`, `0x02` there). `NTR_WATCH` on one rival's order record (`*(player+0x88)`, 0x90
-   bytes, `:w`) gives the AI function that rewrites it.
-2. Check with a `poke` loop that a rival's order place set every frame brings him there at his own speed.
-3. Write the orders from the game thread (a hook at a VBlank, not the frontend thread that reads the statistics),
-   only for rivals (team 1, place ≠ 1) in an ordinary run and only in open play (`open_play()` here).
-4. Plumbing as on DS: `[game] match_difficulty`, `NTR_MATCH_DIFFICULTY`, the General page, the 6 languages;
-   Normal must stay byte for byte the game.
+| | Hard | Expert |
+|---|---|---|
+| Rivals sent onto our ball holder | 1 | 2 |
+| Our forwards marked, goal-side | 3, at 26 units | 4, at 18 units |
+| Rivals sent to a loose ball | 1 | 2 |
+| Forwards running into space with their ball | 1 | 2 |
+| Stats (+0x74), at least, of their own (+0x7B) | 110 % | 120 % |
+
+They run at their own speed; the game's AI keeps its decisions (pass, shot, duel). Nothing is kept from a frame to the
+next, and *Normal* writes nothing. One difference with the DS: a rival whose gear already gives more than the
+percentage gets nothing on top.
 
 ## Still to find
 
-- The order codes that are ordinary runs, then IE3's **match difficulty** (IE2: rivals pressing, marking, running
-  into space through their orders; `MATCH-AI.md` of the DS engine).
-- The players' match stats (kick, body, control...) during a match, the decisions (pass, shot, duel command,
+- The decisions (pass, shot, duel command,
   technique), the half-time side change in the map (the keepers are read live, so the statistics follow it).
 - *Bomb Blast* / *Lightning Bolt* (`inazuma3` tree) and the Japanese cartridges: not measured.

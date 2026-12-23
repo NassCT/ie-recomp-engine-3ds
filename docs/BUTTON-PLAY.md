@@ -12,6 +12,9 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | « Get your stylus ready! » and the other pictures of an event | A | goes on | the game's own: a stylus lifted is one more button there (`0x4000`), A gives it too |
 | The teams before a match | D-pad, A | a yellow frame on Next, Info; A presses it | the screen's own touch handler |
 | Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
+| | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
+| | R held + X | the next player, from left to right | (the module's choice) |
+| | X / Y | our player nearest to the ball goes next to it / steps back from it | the same function |
 | | L held | the D-pad moves the view | the game's own |
 | Open play | circle pad or D-pad | **the player we control runs that way** (any angle on the stick, 8 ways on the D-pad) | the game's own order of a drawn run |
 | | A (our ball) | pass to the team-mate in the direction held, else the best one towards the goal | the game's kick function |
@@ -68,6 +71,7 @@ Nothing is sent to the console's touch panel. A button of the picture is still g
 | Play manager, its scene for the buttons: placement, action | classes `0x00F3CCA4`; `0x00F3F250`, `0x00F3DEF8` |
 | State and step of a scene | +0x0C, +0x0D |
 | Kick (scene, screen x, y, field x, z, from the shoot button) | `0x00D312D8` |
+| Placement: a player held by the stylus (scene, x, y in 256 x 192) | `0x00E1E4D0`; free in state 0x0E, closed while +0x31 is not 0; +0x0F touching, +0x10 the player held, +0x1C moved, +0x20 and +0x24 first point, +0x28 what is held |
 | Start of a drawn run (match, player) | `0x00EED184`; the path at +0x34 of the player's motion, index +0x84, count +0x85 |
 | Touch areas: 48 entries of 0x4C bytes | `0x08B2A6D8` + 0x24 |
 | View (field = screen + view) | `0x08B1E3E4` (x), `0x08B1E3E8` (z) |

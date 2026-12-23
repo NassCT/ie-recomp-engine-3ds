@@ -117,8 +117,8 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 | Pause › Photo page (« Photo & replays »): open photo mode, photo size, the replay's entry and settings | yes | yes | fixed | same place (GAME, after Quick saves), same texts in the 6 languages; `[photo]` keys as on DS (`size`, `replay_offer`, `replay_seconds`, `replay_speed`) |
 | Shortcuts `photo_mode` (F10) and `goal_replay` (G), rebindable in Controls | yes | yes | fixed | |
 | Photo mode: frozen picture, our overlays hidden, panel (look, touch screen, size), PNG in the screenshots folder | yes | yes | fixed | `<stem>-photo-<date>-<time>.png`; looks with the DS's maths (`frontend/photo_look.h`) |
-| Photo size ×1–×4 | 3D drawn again at ×N (up to ×16) | the frame drawn again at ×N | fixed | the 3DS renderer goes up to ×4 (1600 × 960): ×N of the Display page's resolution, at most that. The frame is drawn again from the kept rewind state just before it, with the input of then (below); without rewind, the photo stays at the resolution on screen |
-| Photo mode: free camera | yes | no | left | needs the frame's command lists played again with a moved camera (below) |
+| Photo size ×1–×4 | 3D drawn again at ×N (up to ×16) | the frame drawn again at ×N | fixed | the 3DS renderer goes up to ×4 (1600 × 960): ×N of the Display page's resolution, at most that. The frame's GPU work, kept when photo mode opens, is played again at that size (below) |
+| Photo mode: free camera (turn, pan, move, tilt, zoom; mouse, keys, gamepad), « 2D elements drawn in 3D » | yes | yes | fixed | same CAMERA section, keys and texts. Where the picture is 3D: the towns and the technique films. The field of a match, the duels and the dialogues are flat pictures on the 3DS: there the panel keeps the look alone |
 | Goal replay: offer after a goal (5 s, G), menu entry, 6 / 10 / 15 s before, 100 / 50 / 25 %, Space pause, Up / Down speed, Esc / B back, the match then goes on as it was | yes | yes | fixed | goal = the live score `0x08B40AE8` / `0x08B40AE9` adding up to one more in the Play scene (11v11 matches, and the 4v4 battles that count their goals there); replays are silent on IE3 (a state comes back every 4 frames) |
 
 How IE3 does it (`frontend/goal_replay.{h,cpp}`, `savestate.cpp`, `sdl.cpp`):
@@ -134,21 +134,16 @@ How IE3 does it (`frontend/goal_replay.{h,cpp}`, `savestate.cpp`, `sdl.cpp`):
   is loaded: on the real clock a replay can drift (threads, DSP), but at most for 4 frames. At the
   end the state from before is loaded back. Rewind captures pause meanwhile.
 - Slow motion: the kernel's clock at 1/2 or 1/4 of real time (`kernel::set_slow`).
-- The larger photo uses the same path: the replay from the newest state before the frozen frame,
-  at the asked 3D resolution, stopped on that frame (`Held`), read back, then the state from before.
 
-Still left — the free camera. The DS engine keeps, while armed, each 3D polygon of the frame before
-  culling (clip-space vertices, texture, palette, projection matrix), and draws them again with a moved
-  camera (`gpu3d_photo_render`). The DS 3D engine receives the projection matrix as such
-  (`gx.proj`), so eye space can be rebuilt from it. On the 3DS the game's own vertex shaders turn the
-  model into clip space (PICA200 shader units, run on the CPU in `video/shader.cpp`): `pica::gpu::triangle`
-  only sees clip-space vertices, the projection is one of 96 float uniforms the game chooses, and a frame is
-  many render passes (shadow maps, off-screen targets, display transfers) whose textures the game may
-  rewrite at the next frame. What is needed: (1) the frame drawn again on demand — now possible with the
-  replay path above (the kept state before the frame, the input of then); (2) a camera hook in
-  `gpu::triangle` for perspective draws (`w` not 1), re-projecting clip space with the focal scales read
-  from the vertices themselves, as `widescreen.cpp`'s camera zoom already moves clip space; (3) the
-  game's targets left as they were (the state from before is loaded back, as for the larger photo).
+The free camera and the larger photo (`video/gx_capture.{h,cpp}`, `video/photo_camera.h`):
+
+- Photo mode keeps the GPU work of the next frame: the GPU's registers, each command, and the memory pages the game
+  changed before it (`Tape`). Then the game stops, and `Scene` plays that frame again as often as asked, at any 3D
+  resolution, with either renderer. The game's memory and GPU registers are put back when photo mode closes.
+- A town's vertex programs keep the projection in the float uniforms c86 to c89, after the view. For a draw in
+  perspective (last row 0, 0, -1, 0) the projection becomes P x T, T being the camera's move around the point at the
+  middle of the screen (its depth is measured on the frame as the game drew it). Flat draws are hidden or left alone.
+- What the game did not draw (behind the camera, past the edge of the map) is not there: the picture shows black.
 
 ## Speedrun timer and match statistics (DS: 2026-12-22, `docs/features/SPEEDRUN-STATS.md` of the DS engine)
 
@@ -167,7 +162,7 @@ Still left — the free camera. The DS engine keeps, while armed, each 3D polygo
 | Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
 | Statistics: goals | yes | yes | fixed | the live score |
 | Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | yes | fixed | read every frame of an 11v11 match from IE3's match memory (`docs/IE3-MATCH.md`, `frontend/ie3_match_memory.h`): the ball's holder (ball +0x48), the players' teams, places, keepers (formation place 1) and TP; shots also from the game's shot scenes |
-| Match difficulty (`[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | no | left | the orders of the players are found (0x90 bytes each, as on IE2); which order codes are ordinary runs is not measured yet (`docs/IE3-MATCH.md`) |
+| Match difficulty (General › « Match difficulty »: Normal, Hard, Expert; `[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | yes | fixed | same place, texts and levels; the rivals' orders and stats (`docs/IE3-MATCH.md`) |
 
 Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
 leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter
@@ -187,11 +182,10 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 
 ## Count
 
-- Gaps found on the IE3 side: 44 (41 fixed, 3 left; the data tools and the randomizer, then the four
+- Gaps found on the IE3 side: 44 (43 fixed, 1 left; the data tools and the randomizer, then the four
   accessibility settings, then photo mode and goal replays, then the speedrun timer and the match
-  statistics, added on 2026-12-22).
-- Left: no Direct3D 12 choice; photo mode's free camera (what it needs: section above); the detailed
-  match statistics (the match's memory is not mapped yet: section above).
+  statistics, added on 2026-12-22; the free camera and the match difficulty on 2026-12-23).
+- Left: no Direct3D 12 choice.
 - Not applicable to the 3DS: sound smoothing, Android touch controls and phone layout, online
   shortcuts and menu (IE1 multiplayer).
 

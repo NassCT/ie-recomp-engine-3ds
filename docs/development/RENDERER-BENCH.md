@@ -14,6 +14,8 @@ bench_gx match.gxcap [--scale N] [--margin N] [--smooth 0|1] [--threads N] [--re
 
 It prints the time of each run (vertices, commands, raster, transfers). `--sums` writes a sum of all the GPU's memory after every command, and of the enlarged picture when there is one: two versions of the renderer draw the same thing when their files are the same. One thread by default, for steadier numbers.
 
+`bench_gx <recording> --photo yaw,pitch,roll,right,up,forward,zoom,hide <picture>` draws it through photo mode's free camera and writes each screen as a PPM file.
+
 A recording holds pictures and models of the game: keep it out of the repository.
 
 ## How it draws
