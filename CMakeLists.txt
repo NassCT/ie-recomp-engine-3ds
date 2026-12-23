@@ -540,6 +540,15 @@ else()
 endif()
 add_test(NAME test_gpu_shader_select COMMAND test_gpu_shader_select)
 
+add_executable(test_gpu_in_flight runtime/tests/test_gpu_in_flight.cpp)
+target_include_directories(test_gpu_in_flight PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_gpu_in_flight PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_in_flight PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
+
 add_executable(test_pica_padded_targets
     runtime/tests/test_pica_padded_targets.cpp
     runtime/src/log.cpp

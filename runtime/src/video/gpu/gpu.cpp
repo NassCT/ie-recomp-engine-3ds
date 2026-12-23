@@ -17,6 +17,7 @@
 // make an in-between frame shown one VBlank before the game's own (through a short queue).
 #include "gpu.h"
 #include "blend_const.h"
+#include "in_flight.h"
 #include "shader_select.h"
 
 #include "game/control_words.h"
@@ -565,6 +566,17 @@ SDL_GPUBuffer *ensure_vertex_buf(uint32_t needed) {
     }
     if (vertex_buf) vertex_buf_cap = cap;
     return vertex_buf;
+}
+
+// The GX thread's command buffers go through here: past the limit, it waits for the oldest (in_flight.h).
+InFlight<SDL_GPUFence *> in_flight;
+
+void wait_fence(SDL_GPUFence *f) { SDL_WaitForGPUFences(dev, true, &f, 1); }
+void release_fence(SDL_GPUFence *f) { SDL_ReleaseGPUFence(dev, f); }
+
+void submit(SDL_GPUCommandBuffer *cmd) {
+    in_flight.add(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
+                  wait_fence, release_fence);
 }
 
 SDL_GPUTexture *acquire_staging_tex(uint32_t w, uint32_t h) {
@@ -1689,6 +1701,8 @@ bool init(SDL_GPUDevice *device) {
         return false;
     }
     std::memset(fog_done, 0xFF, sizeof fog_done);
+    in_flight.limit = in_flight_limit(
+        SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr));
     ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),
         sel.backend == ShaderBackend::Msl ? "MSL" : "SPIR-V");
@@ -1701,6 +1715,7 @@ void shutdown() {
     ok.store(false, std::memory_order_release);
     if (!dev) return;
 
+    in_flight.drain(0, wait_fence, release_fence);
     if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
     upload_tb_cap = 0;
     if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
@@ -2581,7 +2596,7 @@ void flush() {
         }
         if (pass) SDL_EndGPURenderPass(pass);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
     replaced_textures.clear();
     batch.clear();
@@ -2634,7 +2649,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             if (twin_live(s.get())) ct.texture = s->twin, SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
         }
     }
-    if (cmd) SDL_SubmitGPUCommandBuffer(cmd);
+    if (cmd) submit(cmd);
     (void)end;
     return hit;
 }
@@ -2824,7 +2839,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     blit(shown, lcd_target);
     if (mid && q_mid_tex) blit(src->twin, q_mid_tex);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
