@@ -94,7 +94,7 @@ void menu_fade(ImDrawList *dl, int from, float light) {
 
 // Over the whole window, the game's picture darker behind it. The list of the chosen line shows before it is open, and
 // a click beside the lines goes back.
-int draw_field_menu(const FieldMenuView &v, const PageMouse &mouse, float W, float H) {
+int draw_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const PageMouse &mouse, float W, float H) {
     KitFrame f(W, H, mouse, false);
     ImDrawList *const dl = f.dl;
     const int from = dl->VtxBuffer.Size;
@@ -121,6 +121,23 @@ int draw_field_menu(const FieldMenuView &v, const PageMouse &mouse, float W, flo
         lines = &of.lines;
     }
     const float inner = right - column - U(44);
+    if (v.team.shown) { // in the place of the two others
+        const float high = std::min(U(150), bottom + U(8) - y), k = high / U(150), side = high * 0.78f, x = column + U(20) + side + U(20), room = right - U(22) - x;
+        theme_panel(dl, ImVec2(column, y), ImVec2(right, y + high));
+        if (!v.team.emblem.picture) // not chosen yet
+            dl->AddRectFilled(ImVec2(column + U(20), y + (high - side) / 2), ImVec2(column + U(20) + side, y + (high + side) / 2), kTheme.band, U(kTheme.round_button));
+        page_emblem(dl, renderer, v.team.emblem, ImVec2(column + U(20) + side / 2, y + high / 2), side);
+        kit_text(dl, g_st.fonts.heavy, 26 * k, x, y + high * 0.21f, kTheme.title, v.team.name.c_str(), room);
+        kit_text(dl, g_st.fonts.text, std::max(20 * k, 17.0f), x, y + high * 0.45f, kTheme.ink, v.team.title.c_str(), room);
+        const char *const names[2] = {ui::L("Level"), ui::L("Wins")};
+        const int values[2] = {v.team.level, v.team.wins};
+        for (int i = 0; i < 2; i++) {
+            const float at = x + room / 2 * float(i);
+            const float w = kit_text(dl, g_st.fonts.label, std::max(18 * k, 15.0f), at, y + high * 0.77f, kTheme.accent, names[i], room * 0.3f) + U(10);
+            kit_text(dl, g_st.fonts.heavy, 28 * k, at + w, y + high * 0.76f, kTheme.title, std::to_string(values[i]).c_str(), room / 2 - w - U(8));
+        }
+        y = bottom;
+    }
     if (!v.objective.empty() && y + U(80) <= bottom) {
         theme_panel(dl, ImVec2(column, y), ImVec2(right, y + U(80)));
         kit_text(dl, g_st.fonts.label, 17, column + U(22), y + U(24), kTheme.accent, ui::L("Objective"), inner);
@@ -138,7 +155,7 @@ int draw_field_menu(const FieldMenuView &v, const PageMouse &mouse, float W, flo
     }
     f.right = right;
     f.action(C_B, ui::L("Back"), menu_area({}), true);
-    f.action(C_A, ui::L("Open"), menu_area(v.cursor), true);
+    if (!v.team.shown) f.action(C_A, ui::L("Open"), menu_area(v.cursor), true);
     menu_fade(dl, from, v.light);
     return f.end(0);
 }

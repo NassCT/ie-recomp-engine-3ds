@@ -34,6 +34,14 @@ struct Theme {
     ImU32 more = rgba(109, 255, 140), less = rgba(255, 156, 146), more_ground = rgba(17, 129, 60), less_ground = rgba(192, 42, 36);
     ImU32 same = rgba(70, 86, 128);
     ImU32 grass[2] = {rgba(10, 98, 50), rgba(8, 86, 44)}, chalk = rgba(255, 255, 255, 0.55f), rule = rgba(58, 208, 255, 0.55f);
+    ImU32 dark = rgba(8, 18, 46); // ink on a light colour
+    ImU32 position[5] = {rgba(120, 140, 180), rgba(255, 181, 46), rgba(79, 208, 106), rgba(58, 176, 255), rgba(255, 98, 112)}; // none, GK, DF, MF, FW
+    ImU32 kind[6] = {rgba(120, 140, 180), rgba(58, 176, 255), rgba(79, 208, 106), rgba(255, 98, 112), rgba(255, 181, 46), rgba(190, 150, 255)}; // of a technique
+    ImU32 unknown = rgba(90, 108, 150), track = rgba(255, 255, 255, 0.1f), tp_sheet = rgba(110, 224, 130);
+    ImU32 field = rgba(5, 12, 34, 0.8f), line = rgba(120, 190, 255); // where one types, its edge and the scroll bar
+    ImU32 fresh = rgba(180, 230, 255, 0.75f); // over a player who has just moved
+    ImU32 lift = rgba(0, 0, 0, 0.55f), outline = rgba(0, 0, 0, 0.6f), net = rgba(255, 255, 255, 0.16f), post = rgba(228, 236, 250); // around the pitch
+    ImU32 shirts[4] = {rgba(255, 211, 77), rgba(42, 110, 220), rgba(220, 230, 250), rgba(200, 70, 60)};
     float round_player = 5;
     float round_dialogue = 14, round_panel = 12, round_line = 10, round_button = 8;
     float lean = 0; // of plates and lines

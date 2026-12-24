@@ -60,7 +60,7 @@ void form_card(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, c
     }
     if (v.fp[place] < v.fp_max[place]) { // only of who is tired
         const float high = U(3), w = (hi.y - lo.y) * 1.2f - U(4), left = lo.x + U(2), low = hi.y - U(1);
-        dl->AddRectFilled(ImVec2(left, low - high - U(1)), ImVec2(left + w, low), rgba(0, 0, 0, 0.6f));
+        dl->AddRectFilled(ImVec2(left, low - high - U(1)), ImVec2(left + w, low), kTheme.outline);
         dl->AddRectFilled(ImVec2(left, low - high), ImVec2(left + w * float(v.fp[place]) / float(v.fp_max[place]), low), kTheme.fp);
     }
     const bool held = p.locked && p.captain; // the plate shows the padlock of the others
@@ -107,7 +107,7 @@ void form_drag(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, f
     TeamView held;
     held.team[0] = v.players[v.carried];
     held.place = -1;
-    glow(dl, lo, hi, 0, rgba(0, 0, 0, 0.55f), U(18), U(8));
+    glow(dl, lo, hi, 0, kTheme.lift, U(18), U(8));
     team_plate(dl, renderer, held, 0, lo, hi, false);
     team_outline(dl, lo, hi, kOrange, 3);
 }
@@ -129,7 +129,7 @@ void form_tactics(ImDrawList *dl, const FormationView &v, ImVec2 center, float m
         const bool hover = kit_zone(a, b, kFormTactic + first + i);
         theme_plate(dl, a, b, on ? Plate::Chosen : hover ? Plate::Hover : Plate::Normal, 6);
         const float cy = (a.y + b.y) / 2, tag = U(78);
-        constexpr ImU32 kKind[5] = {0, 0, rgba(255, 98, 112), rgba(58, 176, 255), rgba(255, 181, 46)};
+        constexpr ImU32 kKind[5] = {0, 0, kTheme.position[4], kTheme.position[3], kTheme.position[1]};
         if (t.kind == 1) { // both
             kit_tag(dl, a.x + U(10), cy, tag / 2 - U(1), 13, kKind[2], ui::L("Attack"));
             kit_tag(dl, a.x + U(10) + tag / 2 + U(1), cy, tag / 2 - U(1), 13, kKind[3], ui::L("Defense"));

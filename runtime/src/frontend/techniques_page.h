@@ -11,7 +11,7 @@ namespace {
 // The kind and the element of a technique, by their pictures, from the left; where its name starts.
 float tech_marks(ImDrawList *dl, const TeamTechnique &t, float x, float cy, bool on, bool off) {
     const int kind = std::clamp(t.kind, 0, 5);
-    const ImU32 ink = on ? kTheme.on_ink : off ? kTheme.off_ink : kKitKind[kind];
+    const ImU32 ink = on ? kTheme.on_ink : off ? kTheme.off_ink : kTheme.kind[kind];
     draw_icon(dl, kTeamKindIcons[kind], ImVec2(x + U(13), cy), U(24), ink, on ? kTheme.on : kTheme.plate_bottom, 0);
     if (t.element >= 1 && t.element <= 4)
         team_element_icon(dl, t.element, ImVec2(x + U(41), cy), U(20), on ? kTheme.on_ink : faded(kTheme.element[t.element], off ? 0.5f : 1), on ? kTheme.on : kTheme.plate_bottom);

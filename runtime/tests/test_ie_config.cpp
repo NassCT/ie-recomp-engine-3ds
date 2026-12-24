@@ -298,7 +298,7 @@ static void test_preserves_comments_and_unknown_keys() {
         "fullscreen = false\n"
         "resolution_3d = auto\n"
         "smart_layout = false\n"
-        "native_screens = true\n"
+        "native_screens = false\n"
         "post_aa = smaa\n"
         "\n"
         "[custom_section]\n"
@@ -321,7 +321,15 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.resolution_3d_auto == true);
     CHECK(v.resolution_3d == 2);
     CHECK(v.smart_layout == false);
-    CHECK(v.native_screens && !load_ie_values(IniFile{}, 16.0f / 9.0f, 60.0f).native_screens); // off by default
+    CHECK(v.screens == "new"); // the old switch of a test is not followed
+    for (const char *asked : {"original", "original_hd", "new"}) {
+        ini.set("video", "interface", asked);
+        CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == asked);
+    }
+    ini.set("video", "interface", "Original");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
+    ini.set("video", "interface", "other");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "new");
     CHECK(v.keys_by_position == false);
     CHECK(v.ui_language == "fr");
     CHECK(v.ctr_language == 2);

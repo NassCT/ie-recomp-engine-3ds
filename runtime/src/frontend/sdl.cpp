@@ -130,11 +130,13 @@ void set_match_difficulty(const std::string &chosen) {
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
-// NTR_NATIVE_SCREENS=1/0 (as on the DS engine) wins over the setting.
-void set_native_screens(bool chosen) {
-    static const char *const forced = std::getenv("NTR_NATIVE_SCREENS");
-    const bool on = forced ? std::strcmp(forced, "0") != 0 : chosen;
+// Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
+void set_screens(const std::string &chosen) {
+    static const char *const forced = std::getenv("NTR_INTERFACE");
+    const std::string shown = forced ? forced : chosen;
+    const bool on = shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
+    pica::set_redrawn_textures(shown == "original_hd");
 }
 
 void set_current_place(const std::string &place) {
@@ -1377,6 +1379,7 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 }
 
 SDL_ScaleMode scale_mode() {
+    if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
@@ -1396,6 +1399,34 @@ float output_pixels_per_unit(SDL_Renderer *r) {
     SDL_FRect rect{};
     if (!SDL_GetRenderLogicalPresentationRect(r, &rect) || !(rect.w > 0.0f)) return 1.0f;
     return rect.w / float(lw);
+}
+
+// A screen drawn less than half its size (the inset): a linear filter alone would skip some of its pixels, and the small
+// letters with them. Halved first, as many times as needed; `t` otherwise. The pictures are kept for the next frame.
+SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float shown_h) {
+    static SDL_Texture *kept[3] = {};
+    for (SDL_Texture *&to : kept) {
+        if (shown_w <= 0 || shown_h <= 0 || float(t->w) < shown_w * 2 || float(t->h) < shown_h * 2) break;
+        const int w = t->w / 2, h = t->h / 2;
+        if (!to || to->w != w || to->h != h) {
+            if (to) SDL_DestroyTexture(to);
+            to = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+            if (!to) break;
+        }
+        SDL_Texture *was = SDL_GetRenderTarget(renderer);
+        SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+        SDL_GetTextureBlendMode(t, &blend);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+        SDL_SetTextureAlphaModFloat(t, 1);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        SDL_SetRenderTarget(renderer, to);
+        SDL_RenderTexture(renderer, t, nullptr, nullptr);
+        SDL_SetRenderTarget(renderer, was);
+        SDL_SetTextureBlendMode(t, blend);
+        SDL_SetTextureBlendMode(to, blend);
+        t = to;
+    }
+    return t;
 }
 
 // The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
@@ -1825,7 +1856,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
-                set_native_screens(hs.native_screens);
+                set_screens(hs.screens);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1947,6 +1978,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        s.screens = "original"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -4693,7 +4725,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        set_native_screens(s.native_screens);
+        set_screens(s.screens);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -5002,9 +5034,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
@@ -5012,6 +5044,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
+            if (layout.framed && i != layout.first && layout.src[i].h > 0) {
+                const float whole = float(SCREEN_HEIGHT) / layout.src[i].h * layout.rect[i].h * px_per_unit; // all of its rows
+                t = halved(renderer, t, whole * float(t->w) / float(t->h), whole);
+            }
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
@@ -5313,6 +5349,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
                 if (surface) SDL_DestroySurface(surface);
             }
+        }
+        if (game::pages::settings_asked()) {
+            pause_menu::open_general_page();
+            open_menu();
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;

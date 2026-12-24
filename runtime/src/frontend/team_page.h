@@ -100,7 +100,7 @@ void team_marks(ImDrawList *dl, const TeamView &v, const TeamPlayer &p, int plac
     else if (chosen) team_outline(dl, lo, hi, kTheme.on_edge, g_high_contrast ? 4.0f : 3.0f);
     else if (hover && v.dragged && !p.refuses) team_outline(dl, lo, hi, kCyan, 3);
     if (v.fresh > 0 && (v.swapped[0] == place || v.swapped[1] == place))
-        dl->AddRectFilled(lo, hi, rgba(180, 230, 255, 0.75f * v.fresh), U(kTheme.round_player));
+        dl->AddRectFilled(lo, hi, faded(kTheme.fresh, v.fresh), U(kTheme.round_player));
 }
 
 // A player of the match's team: on the pitch or on the bench.
@@ -177,7 +177,7 @@ void team_card(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, const 
     const float nw = text_size(g_st.fonts.heavy, 14, number).x + U(7);
     dl->AddRectFilled(ImVec2(hi.x - nw - U(1), lo.y + U(1)), ImVec2(hi.x - U(1), lo.y + mark + U(1)), kTheme.plate_bottom, U(4));
     kit_text(dl, g_st.fonts.heavy, 14, hi.x - nw - U(1), lo.y + U(1) + mark / 2, sorted ? kTheme.accent : IM_COL32_WHITE, number, nw, 0.5f);
-    dl->AddRectFilled(ImVec2(lo.x, hi.y - strip - U(2)), ImVec2(hi.x, hi.y - strip), faded(kKitPosition[std::clamp(p.position, 0, 4)], fade));
+    dl->AddRectFilled(ImVec2(lo.x, hi.y - strip - U(2)), ImVec2(hi.x, hi.y - strip), faded(kTheme.position[std::clamp(p.position, 0, 4)], fade));
     if (p.locked) draw_icon(dl, "lock", ImVec2(hi.x - U(9), hi.y - strip - U(12)), U(14), faded(IM_COL32_WHITE, fade), kTheme.plate_bottom, 0);
     team_marks(dl, v, p, place, lo, hi, hover);
     if (p.rated && !carried) team_gain(dl, hi.x - U(1), hi.y - strip - U(11), p.gain, 14);
@@ -213,8 +213,8 @@ void team_search(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi, bool f
     const ImVec2 cross(hi.x - h / 2, cy);
     const bool clear = !v.search.empty() && free && kit_zone(ImVec2(hi.x - h, lo.y), hi, kTeamSearchClear);
     const bool hover = !clear && free && kit_zone(lo, hi, kTeamSearch);
-    dl->AddRectFilled(lo, hi, rgba(5, 12, 34, 0.8f), U(4));
-    dl->AddRect(lo, hi, typing ? kYellow : rgba(120, 190, 255, hover ? 0.7f : 0.3f), U(4), 0, U(typing ? 2 : 1));
+    dl->AddRectFilled(lo, hi, kTheme.field, U(4));
+    dl->AddRect(lo, hi, typing ? kYellow : faded(kTheme.line, hover ? 0.7f : 0.3f), U(4), 0, U(typing ? 2 : 1));
     const ImVec2 glass(lo.x + U(16), cy - U(1));
     dl->AddCircle(glass, U(5), kIconBlue, 0, U(2));
     dl->AddLine(ImVec2(glass.x + U(4), glass.y + U(4)), ImVec2(glass.x + U(8), glass.y + U(8)), kIconBlue, U(2));
@@ -243,7 +243,7 @@ void team_arrange(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi) {
         for (int i = 0; i < count; i++) {
             const ImVec2 a(lo.x + float(i % 4) * (w + gap), y + float(i / 4) * (h + gap)), b(a.x + w, a.y + h);
             team_chip(dl, a, b, label(i), 14, on(i), v.line == first + i, colour(i), kTeamArrangeItem + first + i, elements ? i + 1 : 0);
-            if (first == 0 && i && on(i)) team_arrow(dl, b.x - U(9), a.y + U(9), team_up(v), kKitDark);
+            if (first == 0 && i && on(i)) team_arrow(dl, b.x - U(9), a.y + U(9), team_up(v), kTheme.dark);
         }
         y += float((count + 3) / 4) * (h + gap) + U(12);
     };
@@ -252,7 +252,7 @@ void team_arrange(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi) {
     title(ui::L("Position"));
     chips(
         kTeamArrangePosition, 4, [](int i) { return kit_position(i + 1, true); }, [&](int i) { return v.position == i + 1; },
-        [](int i) { return kKitPosition[i + 1]; });
+        [](int i) { return kTheme.position[i + 1]; });
     title(ui::L("Element"));
     chips(
         kTeamArrangeElement, 4, [](int i) { return team_element(i + 1); }, [&](int i) { return v.element_shown == i + 1; },
@@ -282,11 +282,11 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
     float at = x;
     const char *position = kit_position(p.position, true);
     const float tag = std::min(room * 0.42f, text_size(g_st.fonts.label, 14, position).x + U(16));
-    kit_tag(dl, at, y, tag, 14, kKitPosition[std::clamp(p.position, 0, 4)], position);
+    kit_tag(dl, at, y, tag, 14, kTheme.position[std::clamp(p.position, 0, 4)], position);
     at += tag + U(12);
     const int element = v.element >= 1 && v.element <= 4 ? v.element : 0;
     if (element) { // its name too where there is room
-        team_element_icon(dl, element, ImVec2(at + U(10), y), U(20), kTeamElement[element], kKitDark);
+        team_element_icon(dl, element, ImVec2(at + U(10), y), U(20), kTeamElement[element], kTheme.dark);
         at += U(25);
         if (hi.x - at > U(170)) at += kit_text(dl, g_st.fonts.label, 15.5f, at, y, kTeamElement[element], team_element(element), room * 0.24f);
         at += U(10);
@@ -301,7 +301,7 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
     }
     const float gauge = (room - U(18)) / 2;
     kit_gauge(dl, x, lo.y + face * 0.62f, gauge, ui::L("FP"), v.fp, v.fp_max, kYellow);
-    kit_gauge(dl, x + gauge + U(18), lo.y + face * 0.62f, gauge, ui::L("TP"), v.tp, v.tp_max, rgba(110, 224, 130));
+    kit_gauge(dl, x + gauge + U(18), lo.y + face * 0.62f, gauge, ui::L("TP"), v.tp, v.tp_max, kTheme.tp_sheet);
 
     // Stats beside techniques, then what the player wears and the profile.
     const float foot = h * 0.215f, top = lo.y + face + U(14), step = (hi.y - foot - top) / 7;
@@ -329,7 +329,7 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
         }
         if (!wide) continue;
         const ImVec2 b(lo.x + U(152), cy - U(3));
-        fill_slanted(dl, b, ImVec2(lo.x + left, cy + U(3)), kSkew, rgba(255, 255, 255, 0.10f), rgba(255, 255, 255, 0.10f));
+        fill_slanted(dl, b, ImVec2(lo.x + left, cy + U(3)), kSkew, kTheme.track, kTheme.track);
         fill_slanted(dl, b, ImVec2(b.x + (lo.x + left - b.x) * std::clamp(float(v.stats[i]) / 99.0f, 0.02f, 1.0f), cy + U(3)), kSkew, kBlue, kCyan);
     }
     const char *const kinds[6] = {"", ui::L("DRIBBLE"), ui::L("BLOCK"), ui::L("SHOT"), ui::L("CATCH"), ui::L("SKILL")};
@@ -341,12 +341,12 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
     for (int i = 0; i < std::min(lines, 6); i++) {
         const float cy = top + line * (float(i) + 0.5f), name_x = tx + kind_w + U(12);
         if (i >= int(v.techniques.size())) { // still to learn
-            kit_tag(dl, tx, cy, kind_w, 11.5f, rgba(90, 108, 150), "?");
+            kit_tag(dl, tx, cy, kind_w, 11.5f, kTheme.unknown, "?");
             kit_text(dl, g_st.fonts.bold, 17, name_x, cy, faded(kMute, 0.6f), ui::L("To learn"), hi.x - name_x);
             continue;
         }
         const TeamTechnique &t = v.techniques[size_t(i)];
-        kit_tag(dl, tx, cy, kind_w, 11.5f, kKitKind[std::clamp(t.kind, 0, 5)], kinds[std::clamp(t.kind, 0, 5)]);
+        kit_tag(dl, tx, cy, kind_w, 11.5f, kTheme.kind[std::clamp(t.kind, 0, 5)], kinds[std::clamp(t.kind, 0, 5)]);
         char cost[32] = "";
         const char *const grown = t.grown.c_str();
         if (t.kind != 5 && t.cost > 0) std::snprintf(cost, sizeof cost, "%s %d", ui::L("TP"), t.cost);
@@ -395,8 +395,8 @@ void team_bar(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi, bool free
         if (row != (asked < 0 ? v.scroll : asked)) g_kit.clicked = kTeamScroll + (asked = row);
     }
     const float y = lo.y + room * float(v.scroll) / float(hidden);
-    dl->AddRectFilled(lo, hi, rgba(120, 190, 255, 0.10f), U(3));
-    dl->AddRectFilled(ImVec2(lo.x, y), ImVec2(hi.x, y + size), rgba(120, 190, 255, hover || g_team_drag.bar ? 0.9f : 0.5f), U(3));
+    dl->AddRectFilled(lo, hi, kTheme.band, U(3));
+    dl->AddRectFilled(ImVec2(lo.x, y), ImVec2(hi.x, y + size), faded(kTheme.line, hover || g_team_drag.bar ? 0.9f : 0.5f), U(3));
 }
 
 // What the mouse does with a card between two pictures, and the card that follows it.
@@ -452,7 +452,7 @@ void team_drag(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, bool f
     held.team[0] = d.face;
     held.team[0].rated = held.team[0].refuses = held.team[0].walking = false;
     held.place = -1;
-    glow(dl, lo, hi, 0, rgba(0, 0, 0, 0.55f), U(18), U(8));
+    glow(dl, lo, hi, 0, kTheme.lift, U(18), U(8));
     team_plate(dl, renderer, held, 0, lo, hi, false);
     team_outline(dl, lo, hi, kOrange, 3);
 }
@@ -462,7 +462,6 @@ void team_stadium(ImDrawList *dl, float W, float top, float bottom, float fit) {
     if (g_high_contrast) return;
     const ImU32 clear = faded(kTheme.ground, 0), stand = team_shade(kTheme.ground, kTheme.plate_top, 0.8f);
     dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W, top), kTheme.ground, kTheme.ground, stand, stand);
-    constexpr ImU32 kShirts[4] = {rgba(255, 211, 77), rgba(42, 110, 220), rgba(220, 230, 250), rgba(200, 70, 60)};
     uint32_t seed = 7;
     const float step = 11 * fit;
     for (int row = 0; float(row) * step < top - 26 * fit; row++) { // who is watching, far back
@@ -470,7 +469,7 @@ void team_stadium(ImDrawList *dl, float W, float top, float bottom, float fit) {
             seed = seed * 1664525u + 1013904223u;
             if ((seed >> 28) < 4) continue;
             const float size = 5 * fit, y = float(row) * step + float(seed >> 20 & 3) * fit;
-            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + size, y + size), faded(kShirts[seed >> 24 & 3], 0.05f + 0.11f * y / top), 2 * fit);
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + size, y + size), faded(kTheme.shirts[seed >> 24 & 3], 0.05f + 0.11f * y / top), 2 * fit);
         }
     }
     const float board = top - 17 * fit;
@@ -511,7 +510,7 @@ void team_stadium(ImDrawList *dl, float W, float top, float bottom, float fit) {
     // Our goal and its net.
     const ImVec2 a = on(0, 0.40f), b = on(0, 0.62f);
     const float high = 62 * fit, deep = 34 * fit;
-    const ImU32 net = rgba(255, 255, 255, 0.16f), post = rgba(228, 236, 250);
+    const ImU32 net = kTheme.net, post = kTheme.post;
     for (int i = 0; i <= 8; i++) {
         const float t = float(i) / 8;
         const ImVec2 foot(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
@@ -594,7 +593,7 @@ void team_technique(ImDrawList *dl, const TeamTechnique &t, float x, float cy, f
     char cost[16] = "";
     if (t.kind != 5 && t.cost > 0) std::snprintf(cost, sizeof cost, "%d", t.cost);
     const float cost_w = *cost ? text_size(g_st.fonts.heavy, css, cost).x + U(6) : 0, mark = U(css + 2);
-    draw_icon(dl, kTeamKindIcons[std::clamp(t.kind, 0, 5)], ImVec2(x + mark / 2, cy), mark, kKitKind[std::clamp(t.kind, 0, 5)], kTheme.plate_bottom,
+    draw_icon(dl, kTeamKindIcons[std::clamp(t.kind, 0, 5)], ImVec2(x + mark / 2, cy), mark, kTheme.kind[std::clamp(t.kind, 0, 5)], kTheme.plate_bottom,
               0);
     kit_text(dl, g_st.fonts.bold, css, x + mark + U(6), cy, kTheme.ink, t.name.c_str(), room - mark - U(6) - cost_w);
     if (*cost) kit_text(dl, g_st.fonts.heavy, css, x + room - cost_w, cy, kTheme.accent, cost, cost_w, 1);
@@ -619,7 +618,7 @@ void team_top(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec2 
     const float level_w = text_size(g_st.fonts.heavy, 18, text).x;
     kit_text(dl, g_st.fonts.heavy, 18, right - level_w, up, IM_COL32_WHITE, text, level_w), right -= level_w + U(10);
     const float where_w = std::min(text_size(g_st.fonts.label, 16, where).x, w * 0.14f);
-    kit_text(dl, g_st.fonts.label, 16, right - where_w, up, kKitPosition[std::clamp(p.position, 0, 4)], where, where_w), right -= where_w + U(8);
+    kit_text(dl, g_st.fonts.label, 16, right - where_w, up, kTheme.position[std::clamp(p.position, 0, 4)], where, where_w), right -= where_w + U(8);
     team_element_icon(dl, p.element, ImVec2(right - U(12), up), U(24), kTheme.element[std::clamp(p.element, 0, 4)], kTheme.plate_bottom),
         right -= U(32);
     kit_text(dl, g_st.fonts.heavy, 28, x, up, IM_COL32_WHITE, v.full_name.empty() ? p.name.c_str() : v.full_name.c_str(), right - x);
