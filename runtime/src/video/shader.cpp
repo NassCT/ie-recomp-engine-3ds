@@ -25,6 +25,11 @@ inline float mul(float a, float b) {
     return r;
 }
 
+// LITP's limits. std::fmax(-0.0f, 0.0f) may give either zero, and compilers do not give the same one in run_shader and
+// run_shader4: here it is always +0. A NaN gives the lower limit, as std::fmax does.
+inline float positive(float x) { return x > 0.0f ? x : 0.0f; }
+inline float exponent(float x) { return x > -127.9961f ? (x < 127.9961f ? x : 127.9961f) : -127.9961f; }
+
 inline bool compare(float a, float b, uint32_t op) {
     switch (op) {
     case 0: return a == b;
@@ -300,8 +305,7 @@ void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 ou
                 break;
             case 0x07: // LITP: clamp inputs for a lighting power computation
                 if (mask)
-                    write_vec({{std::fmax(a[0], 0.0f), std::fmin(std::fmax(a[1], -127.9961f), 127.9961f), 0.0f,
-                                std::fmax(a[3], 0.0f)}});
+                    write_vec({{positive(a[0]), exponent(a[1]), 0.0f, positive(a[3])}});
                 cond[0] = a[0] >= 0.0f, cond[1] = a[3] >= 0.0f;
                 break;
             case 0x08: // MUL
@@ -571,9 +575,8 @@ bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4],
                 float x[4], w[4];
                 store(x, a[0]), store(w, a[3]);
                 for (int k = 0; k < 4; k++) cond[0][k] = x[k] >= 0.0f, cond[1][k] = w[k] >= 0.0f;
-                const auto positive = [](float v) { return std::fmax(v, 0.0f); };
                 r[0] = each(a[0], positive);
-                r[1] = each(a[1], [](float v) { return std::fmin(std::fmax(v, -127.9961f), 127.9961f); });
+                r[1] = each(a[1], exponent);
                 r[2] = splat(0.0f), r[3] = each(a[3], positive);
                 break;
             }
