@@ -1299,12 +1299,33 @@ void resume_loaded() {
     kk.timer_cv.notify_all();
 }
 
-static std::array<uint32_t, 3> hooked_calls{};
-static CallHook call_hook = nullptr;
+struct HookedCall {
+    uint32_t address;
+    CallHook hook;
+};
+static std::vector<HookedCall> hooked_calls;
+// One bit for every address hooked, by its low bits: every call through a pointer looks at it, and only those
+// that find their bit look at the list.
+static uint64_t hooked_bits = 0;
+static constexpr uint64_t hook_bit(uint32_t address) { return uint64_t(1) << ((address >> 2) & 63); }
 
-void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook) {
-    hooked_calls = addresses;
-    call_hook = hook;
+void add_call_hook(std::initializer_list<uint32_t> addresses, CallHook hook) {
+    for (uint32_t address : addresses) {
+        hooked_calls.push_back({address, hook});
+        hooked_bits |= hook_bit(address);
+    }
+}
+
+static bool run_call_hooks(Ctx *ctx, uint32_t target, RecompFn fn) {
+    bool ran = false;
+    for (size_t i = 0; i < hooked_calls.size() && !ran; i++) {
+        if (hooked_calls[i].address != target) continue;
+        GuestCpu *cpu = cpu_of(ctx);
+        if (cpu) cpu->host_frames++;
+        ran = hooked_calls[i].hook(ctx, target, fn);
+        if (cpu) cpu->host_frames--;
+    }
+    return ran;
 }
 } // namespace kernel
 
@@ -1315,14 +1336,7 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
     if (!fn)
         fatal("jump to %08x, which was not recompiled (lr=%08x). Add it as a manual entry point.", target,
               ctx->r[14]);
-    if (kernel::call_hook && (target == kernel::hooked_calls[0] || target == kernel::hooked_calls[1] ||
-                              target == kernel::hooked_calls[2])) {
-        kernel::GuestCpu *cpu = kernel::cpu_of(ctx);
-        if (cpu) cpu->host_frames++;
-        const bool ran = kernel::call_hook(ctx, target, fn);
-        if (cpu) cpu->host_frames--;
-        if (ran) return;
-    }
+    if ((kernel::hooked_bits & kernel::hook_bit(target)) && kernel::run_call_hooks(ctx, target, fn)) return;
     fn(ctx);
 }
 
