@@ -575,14 +575,15 @@ bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, 
     }
     if (t.minx > t.maxx || t.miny > t.maxy) return false;
 
-    // edge i is opposite vertex i; a top-left style tie rule so shared edges are drawn once
+    // edge i is opposite vertex i; the tie rule draws shared edges once. A pixel centre exactly on an edge goes to the
+    // side the console gives it: compared with captures of the console
     for (int i = 0; i < 3; i++) {
         int j = (i + 1) % 3, k = (i + 2) % 3;
         int64_t dx = x[k] - x[j], dy = y[k] - y[j];
         t.e_a[i] = -dy;
         t.e_b[i] = dx;
         t.e_c[i] = dy * x[j] - dx * y[j];
-        t.e_bias[i] = (dy > 0 || (dy == 0 && dx < 0)) ? 0 : -1;
+        t.e_bias[i] = (dy < 0 || (dy == 0 && dx > 0)) ? 0 : -1;
         t.e_a16[i] = t.e_a[i] * 16;
         t.e_b16[i] = t.e_b[i] * 16;
     }
@@ -693,7 +694,7 @@ void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int k
     constexpr int32_t NOWHERE = INT32_MIN; // a coordinate that is not finite: transparent black
     Lane<int32_t> x, y, fx, fy;
     const F4 width = splat(float(t.width)), height = splat(float(t.height));
-    const F4 low = splat(-1e6f), high = splat(1e6f), half = splat(0.5f), sixteen = splat(16.0f);
+    const F4 low = splat(-1e6f), high = splat(1e6f), half = splat(TEXEL_CENTRE), steps = splat(256.0f);
     if (!t.decoded || kq >= 0) { // rare: a texture outside the cache, or projected
         Lane<float> u, v, q;
         px.attribute(ku, u), px.attribute(kv, v);
@@ -713,8 +714,8 @@ void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int k
         store(&x.v[i], if_finite2(s0, r0, xi, splat(NOWHERE)));
         store(&y.v[i], yi);
         if (linear) {
-            store(&fx.v[i], truncate((s - to_float(xi)) * sixteen));
-            store(&fy.v[i], truncate((r - to_float(yi)) * sixteen));
+            store(&fx.v[i], truncate((s - to_float(xi)) * steps));
+            store(&fy.v[i], truncate((r - to_float(yi)) * steps));
         }
     }
     if (!linear) {
@@ -736,11 +737,11 @@ void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int k
             c01 = texel(t, x[i], y[i] + 1), c11 = texel(t, x[i] + 1, y[i] + 1);
         }
         const int wx = fx[i], wy = fy[i];
-        const int w00 = (16 - wx) * (16 - wy), w10 = wx * (16 - wy), w01 = (16 - wx) * wy, w11 = wx * wy;
-        out[i] = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
-                  uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
-                  uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
-                  uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
+        const int w00 = (256 - wx) * (256 - wy), w10 = wx * (256 - wy), w01 = (256 - wx) * wy, w11 = wx * wy;
+        out[i] = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 32768) >> 16),
+                  uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 32768) >> 16),
+                  uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 32768) >> 16),
+                  uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 32768) >> 16)};
     }
 }
 
