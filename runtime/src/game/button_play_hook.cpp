@@ -95,6 +95,7 @@ match_view::Match shown_match; // under view_lock, as the next two
 int shown_line = 0;
 std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
+match_view::LineUps line_ups;
 int clicked_before = 0; // Input::command, the last frame
 
 bool faces_made = false; // for this match; let go after it
@@ -106,15 +107,18 @@ void add_faces(match_view::Match &match) {
     if (!list || !memory.readable(list, 4 * match_view::kPlayers)) return;
     const roster::Shirt worn[2] = {roster::shirt(memory, 0), roster::shirt(memory, 1)};
     bool made = false;
-    const auto add = [&](int id) {
-        if (id < 0 || id >= match_view::kPlayers || !match.player[id].on || match.player[id].face) return;
+    const auto add = [&](int id, bool named = true) {
+        if (id < 0 || id >= match_view::kPlayers || !(match.player[id].on || named) || match.player[id].face) return;
         const auto who = roster::person(memory, memory.u32(list + 4 * uint32_t(id)));
         Portrait p;
         if (who) made |= portrait(memory, *who, worn[id < match_view::kPlayers / 2 ? 0 : 1], !made, p);
         match.player[id].face_id = p.id, match.player[id].face = p.picture;
     };
     add(match.choice.us), add(match.choice.them);
-    for (int id = 0; id < match_view::kPlayers; id++) add(id);
+    for (const auto &c : match.changes) add(c.out), add(c.in);
+    for (const auto &team : match.figures)
+        for (const auto &goal : team.goals) add(goal.player);
+    for (int id = 0; id < match_view::kPlayers; id++) add(id, false);
     faces_made |= made;
 }
 
@@ -192,7 +196,7 @@ void on_pad(Ctx *ctx) {
         press_left = 0;
         publish({});
         if (faces_made) forget_portraits(), faces_made = false;
-        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false);
+        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false), line_ups = {};
         return;
     }
     const frontend::Input in = frontend::input();
@@ -223,6 +227,13 @@ void on_pad(Ctx *ctx) {
             else if (match_view::button_of(memory, choice.take, button)) r.action.kind = Action::Press, r.action.x = button.cx(), r.action.y = button.cy();
             r.log = "command " + std::to_string(choice.take) + (r.action.kind == Action::Press ? ", its button" : " of the list");
         }
+        line_ups.frame(match);
+        using match_view::Stage;
+        const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
+        match_hide::placing(placing);
+        if (ours && placing && r.view.choice)
+            for (const Area &b : match.buttons)
+                if (b.id == r.view.area.id) match.button = b.id, r.view.choice = false; // ours shows it, not the frame
         log_match(match);
         add_faces(match);
         match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());

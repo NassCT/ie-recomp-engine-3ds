@@ -36,6 +36,7 @@ constexpr int kAreaReturn = 0x1B;
 constexpr uint32_t kStatePlay = 4, kStateReplay = 0x3D;
 // The placement waits for the player: only then does the game let the stylus take one of ours. +0x31: not yet.
 constexpr uint32_t kStateFree = 0x0E, kSceneClosed = 0x31u;
+constexpr uint32_t kStateTap = 0x0C; // it waits for a tap anywhere (docs/BUTTON-PLAY.md)
 
 constexpr int kAreaTimeout = 0x14, kAreaShoot = 0x15, kAreaTactics = 0x16;
 
@@ -444,7 +445,12 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         if (look) p.held &= ~uint32_t(kDirections), p.x = p.y = 0;
         if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action, first)) {
             out.taken = kA | kB | directions | (action ? kX | kY : kL);
-        } else if (choices_ = 0; action && (state == kStatePlace || state == kStatePlayer)) {
+        } else if (choices_ = 0; type == kClassPlacement && (shows_change(state) || state == kStateTap)) {
+            out.taken = kA;
+            out.view.screen = Screen::Choice;
+            out.view.hints.push_back({"A", "Continue"});
+            if (pad.down & kA) press(out, {0, 160, 120, 160, 120}), out.log = "tap";
+        } else if (action && (state == kStatePlace || state == kStatePlayer)) {
             field_choice(m, p, out);
             out.taken = kA | kB | kX | kY | directions;
         }

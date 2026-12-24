@@ -107,6 +107,9 @@ struct Result {
 // The areas shown now on the bottom screen, one an id (the largest).
 std::vector<Area> read_areas(const Memory &m);
 
+// The placement shows the rival's substitutions, and goes on with a tap anywhere once they have been up for a moment.
+constexpr bool shows_change(uint32_t state) { return state == 8 || state == 9; }
+
 class Logic {
 public:
     // One frame of the game, on its input. `scene` is the play manager.

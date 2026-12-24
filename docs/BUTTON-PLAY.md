@@ -12,7 +12,8 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | « Get your stylus ready! » and the other pictures of an event | A | goes on | the game's own: a stylus lifted is one more button there (`0x4000`), A gives it too |
 | The teams before a match | D-pad, A | a yellow frame on Next, Info; A presses it | the screen's own touch handler |
 | Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
-| | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
+| Rivals' substitution | A | goes on (the console wants a touch there, and says nothing of A) | a touch in the middle, through the screen's own handler |
+| Placement | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
 | | R held + X | the next player, from left to right | (the module's choice) |
 | | X / Y | our player nearest to the ball goes next to it / steps back from it | the same function |
 | | L held | the D-pad moves the view | the game's own |
