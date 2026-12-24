@@ -7,8 +7,7 @@ is `archive_bp.fa` in Bomb Blast and `archive_sp.fa` in Lightning Bolt. The Euro
 of these two hold **the same files, byte for byte** (19,489 of the 19,501 in the archive), except their opening and
 story videos, the music of the opening and of the credits, and an icon: the program tells them apart, by its version
 number (4 and 3, see `EDITIONS-IE3.md`). Read from either one, the places, players, chests, items and shops are
-therefore the same: 224 places, 2,352 players, 283 chests, 50 shops. What the program keeps for only one of the two
-versions is not known.
+therefore the same: 224 places, 2,352 players, 283 chests, 50 shops. What changes is in "The two versions" below.
 
 The formats are those of the DS games (the DS engine's `docs/modding/WORLD.md`), with these differences.
 
@@ -90,6 +89,28 @@ when the match before it is marked as won.
 | 3, 4, 5 | David Evans (`mr28b01`), Inspector Smith (`mr19i07`), Julia Blaze (`mr19b03`) |
 | 6 | the robots hidden in twelve places, one match each; the results are in `mr19i01` |
 | 7, 8, 9 | Sonny Raimon (`mr19i04`), Lina Schiller (`mr16i07`), Lacey (`mr21i08`) |
+
+### The two versions
+
+Bomb Blast reads `PracticeGame<board>B.dat` and `BinderData_B.dat`, Lightning Bolt the same names with `F` (the byte at
+0x08B444C0, 1 in Bomb Blast and 0 in Lightning Bolt, read in both games running). The boards 0, 3 and 4 are the same;
+elsewhere (`inazuma3` tree, French names):
+
+| Board, square | Bomb Blast | Lightning Bolt |
+|---|---|---|
+| 1, 16 | chest: Voile d'eau (item 782) | Voile de feu (781) |
+| 2, 11 | match: Diamond Dust (team 48) | Prominence (47) |
+| 2, 13 | chest: Maillot Diamond Dust (554) | Maillot Prominence (553) |
+| 2, 14 | second reward: Impact nordique (748) | Éruption solaire (747) |
+| 5, 24 | second reward: Grand Fenrir (199) | Feu tout-puissant (235) |
+| 6, 4 | match: Armée des démons Z (team 63) | Messagers du ciel (62) |
+| 6, 6 | chest: Pandémonium (508) | Panthéon (507) |
+| 6, 7 | second reward: Tonnerre obscur (896) | Sainte lumière (895) |
+| 7, 9 | second reward: Rayon X (249) | Mâchoires doubles (239) |
+| 8, 11 | second reward: Blizzard enflammé (751) | Blizzard enflammé (749) |
+
+The team index lists the opponent of 6, 4 in the same way (its line 67). No condition on the version was found in the
+story scripts; board 9 has no `B` file in this tree.
 
 The number of shops is 50. 42 have a counter (the script 350704NN); the 8 others are sold by a character: his script
 36MMMMNN (model, number) calls `0x307E` with 10, then the shop, and the map's script 3502xxxx places him. All 50 were
