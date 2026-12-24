@@ -169,14 +169,17 @@ void test_duel() {
 
 void test_shot() {
     Fake f;
-    f.w8(kScene + 0x0C, 23), f.w8(kScene + 0x0D, 36);
+    f.w8(kScene + 0x0C, 13), f.w8(kScene + 0x0D, 33);
     f.w8(kMatch + 0x19F, 0);
-    f.w8(kShots + 12, 17), f.w8(kShots + 13, 0), f.w8(kShots + 15, 0x20); // the rival shoots at our keeper
+    f.w8(kShots + 12, 17), f.w8(kShots + 13, 0), f.w8(kShots + 15, 0x20), f.w8(kShots + 21, 26), f.w8(kShots + 22, 20); // the rival shoots at our keeper
     f.list[0] = 30;
     const Match v = read(f, f, kManager);
-    CHECK(v.choice.face == Face::Shot && v.choice.defending && v.choice.us == 0 && v.choice.them == 17 && v.choice.form[0] == -1);
+    CHECK(v.choice.face == Face::Shot && v.choice.defending && v.choice.us == 0 && v.choice.them == 17 && v.choice.form[0] == 20 && v.choice.form[1] == 26);
     CHECK(f.asked_face == 1 && f.asked_side == 1 && f.asked_far == 1 && v.choice.commands.size() == 1);
     CHECK(take_command(f, f, kManager, 0) && f.taken_at == 0x00D2DA34 && f.taken == 0x2D);
+    f.w8(kScene + 0x0D, 36); // chosen, or the other questions of a shot
+    CHECK(read(f, f, kManager).choice.face == Face::None);
+    f.w8(kScene + 0x0D, 33);
     // no record in use: nothing to ask
     f.w8(kMatch + 0x19F, 0xFF);
     CHECK(read(f, f, kManager).choice.face == Face::None);
@@ -184,7 +187,7 @@ void test_shot() {
 
 void test_block() {
     Fake f;
-    f.w8(kScene + 0x0D, 59);
+    f.w8(kScene + 0x0C, 19), f.w8(kScene + 0x0D, 59);
     f.w8(kMatch + 0x1A3, 1);
     const uint32_t r = kBlocks + 48;
     f.w8(r + 0x20, 2), f.w8(r + 0x24, 17), f.w8(r + 0x28, 0xFF);

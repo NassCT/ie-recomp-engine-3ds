@@ -4381,15 +4381,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
             }
-            // the commands of a match are ours: a click takes one, and never reaches the game's buttons under them
+            // the commands of a match are ours: a click takes one, and never reaches the game's buttons under them;
+            // elsewhere it stays the stylus (to aim, to send a player)
             if (match_scene.shown() && !match_scene.match.choice.commands.empty()) {
                 if (ldown && !hud_pressed && mf == window) {
-                    const int line = match_hud::command_at(
-                        match_hud::plan(float(mw), float(mh), pause_menu::interface_scale(), match_scene.match.choice.commands.size()), mx, my);
+                    const match_hud::Plan plan =
+                        match_hud::plan(float(mw), float(mh), pause_menu::interface_scale(), match_scene.match.choice.commands.size());
+                    hud_pressed = !mouse_touching && my >= plan.bar.y;
+                    const int line = hud_pressed ? match_hud::command_at(plan, mx, my) : -1;
                     if (line >= 0) game::button_play::click_command(line);
                 }
-                hud_pressed = ldown;
-            } else if (!ldown) {
+            }
+            if (!ldown) {
                 hud_pressed = false;
             }
             if (hud_pressed) in.touching = false;

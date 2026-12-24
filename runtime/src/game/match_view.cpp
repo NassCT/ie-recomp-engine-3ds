@@ -31,13 +31,14 @@ constexpr uint32_t kFirstButton = 0x2D;        // the touch area of the first co
 constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u, kClassScene3D = 0x00F3E58Cu;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
 constexpr uint8_t kStatePlay = 4;
-// The step of the main scene while the player chooses, and the state it belongs to.
+// The state of the main scene and its step while it waits for a command (its touch handler, +0xD0E68).
 struct Wait {
     Face face;
-    uint8_t step;
+    uint8_t state, step;
     uint32_t take;
 };
-constexpr Wait kWaits[] = {{Face::Duel, 12, kTakeDuel}, {Face::Shot, 36, kTakeShot}, {Face::Shot, 73, kTakeShot}, {Face::Block, 59, kTakeBlock}};
+constexpr Wait kWaits[] = {{Face::Duel, 11, 12, kTakeDuel}, {Face::Shot, 13, 33, kTakeShot}, {Face::Shot, 23, 73, kTakeShot}, {Face::Block, 19, 59, kTakeBlock}};
+constexpr uint32_t kBlockBusy = 0x2AC; // the main scene of a block: not yet
 
 bool heap(const Memory &m, uint32_t p, uint32_t size) {
     return p >= 0x08000000u && p < 0x20000000u && m.readable(p, size);
@@ -117,11 +118,11 @@ bool is_ours(int id) { return id >= 0 && id < kPlayers / 2; }
 Asked asked(const Memory &m, uint32_t match, uint32_t scene) {
     Asked a;
     if (m.u32(scene) != kClassAction) return a;
-    const uint8_t step = m.u8(scene + kSceneStep);
+    const uint8_t state = m.u8(scene + kSceneState), step = m.u8(scene + kSceneStep);
     const Wait *wait = nullptr;
     for (const Wait &w : kWaits)
-        if (w.step == step) wait = &w;
-    if (!wait) return a;
+        if (w.state == state && w.step == step) wait = &w;
+    if (!wait || (wait->face == Face::Block && m.u8(scene + kBlockBusy))) return a;
     int with = -1, against = -1; // the ball's side, the other
     if (wait->face == Face::Duel) {
         with = int(int32_t(m.u32(kDuelIds))), against = int(int32_t(m.u32(kDuelIds + 4)));
@@ -141,6 +142,8 @@ Asked asked(const Memory &m, uint32_t match, uint32_t scene) {
         if (!r) return a;
         with = int8_t(m.u8(r + 0x0C)), against = int8_t(m.u8(r + 0x0D));
         a.far = m.u8(r + 0x0F) & 0x20 ? 1 : 0;
+        a.form[is_ours(with) ? 0 : 1] = m.u8(r + 0x15);
+        a.form[is_ours(with) ? 1 : 0] = m.u8(r + 0x16);
     } else {
         // Someone on the way of a shot: ours blocks theirs, or ours sends his team-mate's shot on.
         const uint32_t r = record_of(m, match, kIndexBlock, kBlocks, 48);
@@ -198,7 +201,7 @@ void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r
 uint32_t main_scene(const Memory &m, uint32_t manager) {
     if (!heap(m, manager, 0x38) || m.u32(manager) != kClassManager) return 0;
     const uint32_t scene = m.u32(manager + 0x2C);
-    return heap(m, scene, 0x100) ? scene : 0;
+    return heap(m, scene, 0x2B0) ? scene : 0;
 }
 uint32_t match_object(const Memory &m) {
     const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
