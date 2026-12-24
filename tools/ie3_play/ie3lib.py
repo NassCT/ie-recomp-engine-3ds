@@ -178,6 +178,11 @@ def log_state(tag, st=None):
     return st
 
 
+def ball_holder():
+    """Who has the ball in a match: 0-15 ours, 16-31 theirs, -1 nobody (docs/IE3-MATCH.md)."""
+    return struct.unpack("<i", read_bytes(0x08B442E0 + 0x48, 4))[0]
+
+
 def set_score(home, away):
     """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
     pid, base = proc()

@@ -11,6 +11,7 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
   --game2           second game of a story match (project match rule): in the second half, while Raimon is level
                     or behind, the score is put one goal ahead (ie3lib.force_home_plus1), only once the match clock
                     runs again after half-time. Never in game 1.
+  --stylus          plays with the stylus alone, as this bot did at first
   --second-half     the match is already in its second half (a session that resumes after half-time)
 """
 import argparse
@@ -24,6 +25,7 @@ def main():
     ap.add_argument("seconds", nargs="?", type=float, default=900)
     ap.add_argument("--swap")
     ap.add_argument("--game2", action="store_true")
+    ap.add_argument("--stylus", action="store_true")
     ap.add_argument("--second-half", action="store_true")
     args = ap.parse_args()
     if args.swap:
@@ -114,6 +116,11 @@ def main():
                     "wait 8g"])
             m.log_state("UNSTALL", st)
             stall = 0
+        elif not args.stylus:  # the buttons do better (docs/BUTTON-PLAY.md): run up and shoot, or tackle
+            if 0 <= m.ball_holder() < 16:
+                m.send(["hold up 18g", "hold b 2g", "wait 2g"])
+            else:
+                m.send(["hold a 2g", "wait 8g"])
         else:  # open play: pass along one wing, then shoot
             x = (95, 225)[lane % 2]
             lane += 1
