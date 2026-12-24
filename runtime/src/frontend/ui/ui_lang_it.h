@@ -1162,7 +1162,7 @@ inline constexpr UiText kUiItalian[] = {
     {"Saves",
      "Parate"},
     {"Saving...",
-     "Salvataggio in corso..."},
+     "Salvataggio in corso…"},
     {"Saving… Do not close the game.",
      "Salvataggio… Non chiudere il gioco."},
     {"Screen arrangement",
