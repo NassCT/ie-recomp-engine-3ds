@@ -24,7 +24,7 @@ namespace letters {
 enum class Look { Game, Sharp };
 enum class Face { Text, Bold, Game };
 
-// The game's letter as Unicode has it: its European letters are narrow katakana, its sharp s is {, some are in wide form.
+// The game's letter as Unicode has it: its European letters are narrow katakana, its sharp s is {, its Ÿ is |, some are in wide form.
 uint32_t plain(uint32_t code);
 
 // A letter of the game's font: what it is, and its ink inside its cell, in pixels.
@@ -35,6 +35,7 @@ struct Glyph {
     // foot from the baseline, its width and height for one of the font's size.
     float pen = 0, foot = 0, wide = 1, tall = 1;
     bool traced = false;
+    float before = 0, advance = 0; // the game's: from the pen to its cell, and to the next letter
 };
 
 struct Font {
@@ -42,6 +43,7 @@ struct Font {
     int sheet_w = 0, sheet_h = 0, sheets = 0;
     float capital = 0;  // the height of a capital, in pixels
     float baseline = 0; // from the top of a cell
+    float apart = 0;    // how much farther the game moves its pen than our outlines do, in pixels
     std::vector<Glyph> glyphs;
 };
 

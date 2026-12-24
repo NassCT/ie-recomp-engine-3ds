@@ -140,12 +140,13 @@ public:
         float all = 0;
         for (float v : ink) all += v * v;
         if (all <= 0) return;
-        const bool letter = (g.code >= '0' && g.code <= '9') || (g.code | 32) - 'a' < 26u || g.code >= 0xC0;
+        const bool letter = (g.code >= '0' && g.code <= '9') || (g.code | 32) - 'a' < 26u ||
+                            (g.code >= 0xC0 && g.code <= 0x178 && g.code != 0xD7 && g.code != 0xF7);
         const bool small = (g.code >= 'a' && g.code <= 'z') || (g.code >= 0xDF && g.code <= 0xFF) || g.code == 0x153;
         float at[4] = {0, -0.1f, 1, small ? 0.975f : 1.01f}; // pen, foot, wide, tall
         float best = 1e9f;
-        for (float pen = -3; pen <= 4; pen += 0.5f)
-            for (float foot = letter ? 0.0f : -4.0f; foot <= (letter ? 0.0f : 4.0f); foot += 0.5f) {
+        for (float pen = -3; pen <= (letter ? 4.0f : 9.0f); pen += 0.5f)
+            for (float foot = letter ? 0.0f : -7.0f; foot <= (letter ? 0.0f : 4.0f); foot += 0.5f) {
                 const float to[4] = {pen, at[1] + foot, 1, at[3]};
                 if (const float e = far(ink, to); e < best) best = e, start_[0] = pen, start_[1] = to[1];
             }
@@ -159,19 +160,18 @@ public:
                         if (way == 0) continue;
                         float to[4] = {at[0], at[1], at[2], at[3]};
                         to[i] += way;
-                        if (to[2] < 0.85f || to[2] > 1.2f || to[3] < 0.75f || to[3] > 1.25f) continue;
+                        if (to[2] < (letter ? 0.85f : 0.6f) || to[2] > (letter ? 1.2f : 1.6f) || to[3] < 0.75f || to[3] > 1.25f) continue;
                         if (const float e = far(ink, to); e < best - 1e-5f) best = e, at[i] = to[i], better = true;
                     }
             }
             for (float &s : step) s /= 2;
         }
         g.pen = at[0], g.foot = at[1], g.wide = at[2], g.tall = at[3];
-        g.traced = best < kFar * all; // else it is not the same letter: it stays the game's
+        g.traced = best < (letter && g.code < 0x80 ? 0.3f : 0.5f) * all; // else it is not the same letter: it stays the game's
     }
 
 private:
     static constexpr int kFine = 8;       // our outline is drawn so many times finer
-    static constexpr float kFar = 0.3f;   // of the picture: the share that may differ
     int w_, h_, sw_ = 0, sh_ = 0;
     float capital_, baseline_, left_ = 0, top_ = 0, start_[2] = {};
     std::vector<float> sums_;
@@ -234,6 +234,9 @@ void name(Font &font, uint32_t code, uint32_t glyph) {
 
 uint32_t plain(uint32_t code) {
     if (code == '{') return 0xDF;
+    if (code == '|') return 0x178;
+    if (code == '}') return 0xAA;
+    if (code == '~') return 0xBA;
     if (code >= 0xFF61 && code <= 0xFF9F) {
         const char *s = game::kEuCharsetHigh[code - 0xFF61];
         if (!s) return code;
@@ -250,6 +253,9 @@ bool sheets_of(const uint8_t *file, size_t size, uint32_t &pixels, uint32_t &she
     sheet_bytes = f.u32(p.sheets + 12), count = f.u16(p.sheets + 16), pixels = f.u32(p.sheets + 28) - p.base;
     return sheet_bytes && count && pixels < 0x01000000u;
 }
+
+// How far the pen goes after an outline, in pixels of the font.
+static float moves(const Font &font, const Glyph &g) { return shape(g.code, Face::Game).advance * font.capital / kGameCapital * g.wide; }
 
 std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     const File f{file, size};
@@ -305,6 +311,22 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
         read_ink(f, *font, pixels + i / size_t(each) * sheet_bytes, int(i), same, cover);
         tracer.trace(cover, g);
     }
+    // how far the game moves its pen, in whole pixels: over the small letters, a little more or less than the outlines do
+    const size_t widths = f.u32(p.info + 0x14) - p.base - 8;
+    float more = 0;
+    int counted = 0;
+    if (f.is(widths, "CWDH")) {
+        const uint32_t first = f.u16(widths + 8), last = f.u16(widths + 10);
+        for (uint32_t i = first; i <= last && i < font->glyphs.size(); i++) {
+            Glyph &g = font->glyphs[i];
+            const size_t of = widths + 16 + 3 * size_t(i - first);
+            if (!f.has(of, 3)) break;
+            g.before = float(int8_t(f.u8(of))), g.advance = float(f.u8(of + 2));
+            if (g.code < 'a' || g.code > 'z' || !g.traced) continue;
+            more += g.advance - moves(*font, g), counted++;
+        }
+    }
+    if (counted) font->apart = std::clamp(more / float(counted), -1.0f, 2.0f);
     return font;
 }
 
@@ -368,6 +390,7 @@ struct Word {
     float start, end;        // of the ink, along `along`
 };
 
+constexpr float kEven = 0.8f;                      // of a pixel of the font
 constexpr float kGap = 0.34f;                      // of a capital: farther apart, another word
 constexpr float kTightest = 0.8f, kWidest = 1.12f; // how much a word is squeezed or stretched to keep its place
 
@@ -415,17 +438,6 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
         o.u0 = float(p->x) / Atlas::kSide, o.u1 = float(p->x + p->w) / Atlas::kSide;
         o.v0 = float(p->y) / Atlas::kSide, o.v1 = float(p->y + p->h) / Atlas::kSide;
     };
-    if (look == Look::Game) { // each letter where it is
-        for (const Found &one : found) {
-            const Letter &l = letters[one.letter];
-            const Glyph &g = l.font->glyphs[size_t(l.glyph)];
-            const Word &w = one.word;
-            if (!g.traced) continue;
-            const float em = l.font->capital * w.tall * g.tall / kGameCapital, stretch = g.wide * w.wide / (g.tall * w.tall);
-            place(one.letter, w, Face::Game, em, stretch, dot(l.at, w.along) + g.pen * w.wide, std::round(w.line + g.foot * w.tall));
-        }
-        return out;
-    }
     // The words, from left to right: the game draws the letters of a sheet together, not in the order of the text.
     std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.word.start < b.word.start; });
     std::vector<Word> words;
@@ -443,6 +455,35 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
         }
         if (on) on->letters.push_back(f.letter), on->end = w.end;
         else words.push_back(std::move(w));
+    }
+    if (look == Look::Game) { // each letter where it is
+        for (const Word &w : words) {
+            const Font &font = *letters[w.letters[0]].font;
+            float off = 0; // how far the last letter was moved from the game's place, in pixels of the font
+            const Glyph *last = nullptr;
+            float was = 0;
+            for (size_t k = 0; k < w.letters.size(); k++) {
+                const Letter &l = letters[w.letters[k]];
+                const Glyph &g = font.glyphs[size_t(l.glyph)];
+                const float cell = dot(l.at, w.along) / w.wide;
+                if (!g.traced) {
+                    last = nullptr;
+                    continue;
+                }
+                // The game moves its pen by whole pixels, which leaves uneven holes in a word: here they are even, and a
+                // letter less than a pixel away. Only what comes before counts: nothing moves while a text appears.
+                if (last) {
+                    const float added = (cell - g.before) - (was - last->before) - last->advance; // by the text, to all of them
+                    const float even = was + last->pen + off + moves(font, *last) + font.apart + added;
+                    off = std::clamp(even - (cell + g.pen), -kEven, kEven);
+                } else off = 0;
+                last = &g, was = cell;
+                const float pen = (cell + g.pen + off) * w.wide;
+                const float em = font.capital * w.tall * g.tall / kGameCapital, stretch = g.wide * w.wide / (g.tall * w.tall);
+                place(w.letters[k], w, Face::Game, em, stretch, pen, std::round(w.line + g.foot * w.tall));
+            }
+        }
+        return out;
     }
     constexpr Face kFace = Face::Text;
     for (const Word &w : words) {

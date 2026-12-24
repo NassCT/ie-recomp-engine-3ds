@@ -43,7 +43,9 @@ static void test_defaults_and_mapping() {
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
     CHECK(v.pip_size == 30);
     CHECK(v.resolution_3d_auto == true);
-    CHECK(v.screens == "original_hd");
+    CHECK(v.screens == "original");
+    CHECK(v.text_font == "game_hd");
+    CHECK(v.hd_textures == false);
     CHECK(v.filter == "nearest");
     CHECK(v.smooth_textures == false);
     CHECK(v.interpolate_3d == false);
@@ -321,10 +323,26 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.resolution_3d_auto == true);
     CHECK(v.resolution_3d == 2);
     CHECK(v.smart_layout == false);
-    CHECK(v.screens == "original_hd"); // the old switch of a test is not followed
-    for (const char *asked : {"original", "original_hd", "new"}) {
-        ini.set("video", "interface", asked);
-        CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == asked);
+    CHECK(v.screens == "original"); // the old switch of a test is not followed
+    struct Asked {
+        const char *interface_, *screens, *text_font;
+    };
+    // original_hd and new: the names of older files; the console's own screens came with its own letters
+    for (const Asked &a : {Asked{"original", "original", "ds"}, Asked{"original_hd", "original", "game_hd"},
+                           Asked{"new", "native", "game_hd"}, Asked{"native", "native", "game_hd"}}) {
+        ini.set("video", "interface", a.interface_);
+        const IeConfigValues read = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+        CHECK(read.screens == a.screens);
+        CHECK(read.text_font == a.text_font);
+        CHECK(!read.hd_textures);
+    }
+    {
+        IniFile letters;
+        letters.parse("[video]\ninterface = original\ntext_font = sharp\nhd_textures = true\n");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "sharp");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures);
+        letters.set("video", "text_font", "other");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "game_hd");
     }
     { // an older file, with the size that came with it, then with a chosen one
         IniFile older;
@@ -338,7 +356,7 @@ static void test_preserves_comments_and_unknown_keys() {
     ini.set("video", "interface", "Original");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
     ini.set("video", "interface", "other");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original_hd");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
     CHECK(v.keys_by_position == false);
     CHECK(v.ui_language == "fr");
     CHECK(v.ctr_language == 2);
