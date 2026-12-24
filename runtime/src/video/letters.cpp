@@ -274,10 +274,12 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
 
     // which letter each picture is
     size_t at = f.u32(p.info + 0x18) - p.base - 8;
+    size_t codes = 0; // seen so far: a broken file must not take long
     for (int guard = 0; guard < 256 && f.is(at, "CMAP"); guard++) {
         const uint32_t first = f.u16(at + 8), last = f.u16(at + 10), how = f.u16(at + 12), next = f.u32(at + 16);
         const size_t list = at + 20;
         if (last < first || !f.has(list, how == 1 ? 2 * size_t(last - first + 1) : 2)) break;
+        if (how != 2 && (codes += last - first + 1) > 0x10000) break; // there are no more
         if (how == 0) {
             for (uint32_t c = first; c <= last; c++) name(*font, c, f.u16(list) + c - first);
         } else if (how == 1) {
