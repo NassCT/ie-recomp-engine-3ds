@@ -28,8 +28,6 @@ View shown();
 inline std::atomic<bool> native_match{false};
 // The match read last, `line` the command chosen; not `on` outside a match or while the game does not run.
 match_view::Match match_shown(int &line);
-// The mouse took the command of this line.
-void click_command(int line);
 
 // Something the player reads is in the lower part of the bottom screen: a dialogue, the field's menu with its
 // totals, the commands of a match. For the small screen of the widescreen layout, which leaves it free.

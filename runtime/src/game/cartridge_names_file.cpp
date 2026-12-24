@@ -5,7 +5,7 @@
 #include "cartridge_names.h"
 
 #include "dump.h"
-#include "frontend/settings.h"
+#include "hle/service.h"
 #include "level5.h"
 #include "log.h"
 
@@ -22,7 +22,7 @@ std::atomic<bool> asked{false}, ready{false};
 
 void load() {
     const char *const languages[] = {"en", "fr", "de", "it", "es"}; // the console's numbers, from 1
-    const int language = frontend::settings().language;
+    const int language = int(hle::console_identity().language); // the one the game runs in
     const std::string folder = std::string(language >= 1 && language <= 5 ? languages[language - 1] : "en") +
                                "/inazuma3_ogre/data_iz/logic/";
     const auto file = dump().current_file("archive_op.fa");

@@ -22,6 +22,7 @@ struct Input {
     int16_t circle_x = 0, circle_y = 0; // about +-156 at full tilt
     bool touching = false;
     uint16_t touch_x = 0, touch_y = 0; // bottom-screen pixels
+    uint8_t command = 0; // the mouse is down on a command of our display of a match: its line, from 1 (match_hud.h)
 };
 
 // latest input; callable from any thread

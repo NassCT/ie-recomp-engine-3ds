@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "match_hide.h"
 
+#include <algorithm>
+
 #include "game_memory.h"
 #include "hidden_sprites.h"
 #include "kernel/kernel.h"
@@ -17,8 +19,10 @@ constexpr uint32_t kField = 0; // the screen a match is played on
 constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kFieldClass = 0x00F3DEF8u;
 
 const GameMemory memory;
-uint32_t choice = 0; // the second scene whose choice is ours
-bool asked = false;  // our display has it now
+uint32_t choice = 0, choice_class = 0; // the second scene whose choice is ours
+bool asked = false; // our display has it now
+int left = 0;       // frames still without its windows once a command was taken: the game closes its menu
+constexpr int kClosing = 30; // then they are back, as the scene may ask something else
 
 uint32_t scene(uint32_t at) { // the main scene (0x2C) and the second one (0x30) of a match
     const uint32_t manager = memory.readable(kManager, 4) ? memory.u32(kManager) : 0;
@@ -48,8 +52,9 @@ void band(std::vector<int> &out) {
 bool on_window(Ctx *ctx, uint32_t, RecompFn) {
     if (!on.load(std::memory_order_relaxed) || ctx->r[1] != kField || !on_field()) return false;
     const uint32_t second = scene(0x30);
-    if (asked) choice = second;
-    if (!second || second != choice) return false; // the frames after a command was taken are ours too: the game closes its menu
+    if (!second || (!asked && left <= 0)) return false;
+    if (asked) choice = second, choice_class = memory.u32(second);
+    if (second != choice || memory.u32(second) != choice_class) return false;
     ctx->r[0] = 0;
     return true;
 }
@@ -58,7 +63,7 @@ bool on_window(Ctx *ctx, uint32_t, RecompFn) {
 
 void waiting(bool now) {
     asked = now;
-    if (!now && choice && choice != scene(0x30)) choice = 0;
+    left = now ? kClosing : std::max(0, left - 1);
 }
 
 void install() {

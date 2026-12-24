@@ -1,14 +1,20 @@
 // The match our own display reads (game/match_view.h), over a made-up memory laid out as the game's, with the game's
 // functions played by the test: who faces whom, the commands with their cost and why one is refused, the choice between
-// them. And the names of the commands out of the two files (cartridge_names.h).
+// them, where the display puts it in windows of every size. And the names of the commands out of the two files (cartridge_names.h).
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "game/match_view.h"
+#include "frontend/match_hud.h"
 #include "game/cartridge_names.h"
 
 #include <cstdio>
 #include <map>
+
+namespace game::cartridge_names { // from the game's files, not needed here
+std::string command(int) { return {}; }
+std::string team(int) { return {}; }
+} // namespace game::cartridge_names
 
 using namespace game::match_view;
 namespace bp = game::button_play;
@@ -198,6 +204,9 @@ void test_block() {
     f.w8(r + 0x24, 1), f.w8(r + 0x28, 16); // our own shot, to send on: the keeper is the one faced
     v = read(f, f, kManager);
     CHECK(!v.choice.defending && v.choice.them == 16);
+    f.w8(r + 0x28, 0xFF); // no rival: the game takes none too
+    v = read(f, f, kManager);
+    CHECK(v.choice.waiting && v.choice.them == -1 && !v.choice.commands.empty() && v.choice.theirs.empty());
     f.w8(r + 0x20, 17); // the rival's choice
     CHECK(read(f, f, kManager).choice.face == Face::None);
 }
@@ -237,8 +246,28 @@ void test_chooser() {
     CHECK(press(a).take == 2 && c.frame(v, a, -1).take == -1); // once, while the game closes its menu
     for (int i = 0; i < 20; i++) c.frame(v, none, -1);
     CHECK(c.frame(v, none, 4).take == 5 && c.line() == 4); // the mouse
+    for (int i = 0; i < 20; i++) c.frame(v, none, -1);
+    CHECK(c.frame(v, none, 0).take == 0 && c.frame(v, none, 1).take == 1); // after a refusal the next one is not held back
     v.choice.waiting = false;
     CHECK(c.frame(v, a, -1).taken == 0 && c.frame(v, a, 2).take == -1);
+}
+
+void test_places() {
+    using namespace frontend::match_hud;
+    const float sizes[][2] = {{1280, 720}, {1920, 1080}, {3840, 2160}, {1280, 960}, {720, 1280}, {870, 487}, {640, 480}, {3440, 1440}, {400, 240}};
+    for (const auto &size : sizes)
+        for (const float scale : {0.75f, 1.0f, 1.25f, 1.5f, 2.0f})
+            for (const size_t count : {size_t(1), size_t(2), size_t(5), size_t(8)}) {
+                const Plan p = plan(size[0], size[1], scale, count);
+                CHECK(p.commands.size() == count && p.fit > 0 && p.bar.y > p.score.y + p.score.h);
+                CHECK(p.side[0].w > 280 * p.fit && p.side[1].x + p.side[1].w <= size[0] + 0.5f); // the names and the gauges need it
+                for (size_t i = 0; i < count; i++) {
+                    const Box &b = p.commands[i];
+                    CHECK(b.x >= p.side[0].x + p.side[0].w && b.x + b.w <= p.side[1].x && b.y >= p.band.y && b.y + b.h <= size[1]);
+                    CHECK(command_at(p, b.x + b.w / 2, b.y + b.h / 2) == int(i));
+                }
+                CHECK(command_at(p, p.side[0].x + 1, p.band.y + 1) == -1 && command_at(p, size[0] / 2, p.bar.y - 1) == -1);
+            }
 }
 
 void test_names() {
@@ -264,6 +293,7 @@ int main() {
     test_shot();
     test_block();
     test_chooser();
+    test_places();
     test_names();
     if (!failures) std::printf("test_match_view: ok\n");
     return failures ? 1 : 0;

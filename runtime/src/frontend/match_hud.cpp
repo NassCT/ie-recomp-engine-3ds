@@ -109,7 +109,7 @@ struct Draw {
         dl->AddRectFilled(lo, hi, kStyle.gauge, h / 2);
         if (now > 0 && most > 0) {
             const float part = std::clamp(float(now) / float(most), 0.0f, 1.0f);
-            dl->AddRectFilled(lo, ImVec2(std::max(lo.x + h, lo.x + (hi.x - lo.x) * part), hi.y), col, h / 2);
+            dl->AddRectFilled(lo, ImVec2(std::min(hi.x, std::max(lo.x + h, lo.x + (hi.x - lo.x) * part)), hi.y), col, h / 2);
         }
         text(pen.label, kStyle.body, hi.x + 6 * u, cy, kStyle.ink, number, digits - 6 * u);
     }
@@ -324,6 +324,7 @@ Plan plan(float w, float h, float scale, size_t commands) {
     Plan p;
     p.fit = std::min(std::min(h / 720.0f, w / 960.0f) * scale, w / 1240.0f * std::max(1.0f, scale));
     p.fit = std::min(p.fit, std::min(w / 960.0f, h / 480.0f));
+    if (commands) p.fit = std::min(p.fit, w / (s.commands_w + 2 * s.side_w)); // room for the two sides
     const float u = p.fit;
     p.score = {(w - s.score_w * u) / 2, 0, s.score_w * u, s.score_h * u};
     p.map = {s.margin * u, s.margin * u, s.map_w * u, s.map_h * u};
@@ -334,8 +335,7 @@ Plan plan(float w, float h, float scale, size_t commands) {
     const float inner = std::max(s.band_h * u, float(rows) * row + float(rows - 1) * gap + 2 * pad);
     p.band = {0, h - inner, w, inner};
     p.bar = {0, h - inner - s.bar_h * u, w, s.bar_h * u};
-    const float middle = std::min(s.commands_w * u, w - 2 * 230 * u);
-    const float side = std::min(std::max(s.side_w * u, 0.0f), (w - middle) / 2);
+    const float middle = s.commands_w * u, side = s.side_w * u;
     p.side[0] = {0, h - inner, side, inner};
     p.side[1] = {w - side, h - inner, side, inner};
     const float each = (middle - 2 * pad - gap) / 2, x0 = (w - middle) / 2 + pad;

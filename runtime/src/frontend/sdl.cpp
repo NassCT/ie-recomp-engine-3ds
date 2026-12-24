@@ -1591,11 +1591,13 @@ Input input() {
         in = {};
         in.buttons = p.buttons, in.circle_x = p.circle_x, in.circle_y = p.circle_y;
         in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y;
+        in.command = p.command;
     } else if (session::recording()) {
         session::Pad p;
         p.buttons = in.buttons & 0xCFFFu, p.circle_x = in.circle_x, p.circle_y = in.circle_y;
         p.touching = in.touching;
         if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
+        p.command = in.command;
         session::replay_record(sample, p);
     }
     goal_replay::log_input(in);
@@ -1985,7 +1987,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     game::button_play::View button_view; // what the buttons act on in a match, this frame
     match_hud::Scene match_scene;        // the match for our own display, this frame
     uint64_t field_alone_until = 0;      // a moment more than the match says: a 3D scene takes a while to load
-    bool hud_pressed = false;            // the mouse's button is down since a command of ours, or beside
+    bool hud_pressed = false;            // the mouse's button is down since our commands were shown
+    int hud_command = 0;                 // Input::command
     auto configure_stylus = [&] {
         stylus.stick = StylusCursor::stick_from_name(s.cursor_stick.c_str());
         stylus.speed = float(std::clamp(s.cursor_speed, 1, 10));
@@ -4424,20 +4427,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
             }
-            // the commands of a match are ours: a click takes one, and never reaches the game's buttons under them;
-            // elsewhere it stays the stylus (to aim, to send a player)
-            if (match_scene.shown() && !match_scene.match.choice.commands.empty()) {
-                if (ldown && !hud_pressed && mf == window) {
+            // The commands of a match are ours: a click takes one. The game's buttons are not drawn, so no stylus reaches
+            // them until it is up again (below, the pad's too).
+            const bool our_commands = match_scene.shown() && !match_scene.match.choice.commands.empty();
+            if (our_commands && ldown && !hud_pressed) {
+                hud_pressed = true;
+                if (!mouse_touching && mf == window) {
                     const match_hud::Plan plan =
                         match_hud::plan(float(mw), float(mh), pause_menu::interface_scale(), match_scene.match.choice.commands.size());
-                    hud_pressed = !mouse_touching && my >= plan.bar.y;
-                    const int line = hud_pressed ? match_hud::command_at(plan, mx, my) : -1;
-                    if (line >= 0) game::button_play::click_command(line);
+                    hud_command = match_hud::command_at(plan, mx, my) + 1;
                 }
             }
-            if (!ldown) {
-                hud_pressed = false;
-            }
+            if (!ldown) hud_pressed = false, hud_command = 0;
+            in.command = uint8_t(hud_command);
             if (hud_pressed) in.touching = false;
             mouse_touching = in.touching;
             {
@@ -4470,6 +4472,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (!was_down && log_cfg::diagnostic)
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
+                if (our_commands) in.touching = false;
             }
             // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
             // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse

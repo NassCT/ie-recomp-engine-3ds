@@ -176,7 +176,7 @@ The commands come from the game's own functions (Team Ogre Attacks!, Europe), so
 | Function | Arguments | Gives |
 |---|---|---|
 | `0x00DB2C40` | match, player, face, side, high, `u32 out[8]` | The commands in the order of the game's buttons, 0 for none |
-| `0x00DB1BAC` | match, player, rival, command, face, side, byte match+0x2D4+team, `u32 *why`, long shot | Can it be taken; else why: 4 not enough TP, 5 the keeper is out of his box, 8 partners missing |
+| `0x00DB1BAC` | match, player, rival, command, face, side, byte match+0x2D4+team, `u32 *why`, long shot | Can it be taken; else why: 4 not enough TP, 5 a dribble or a tackle technique against a keeper in his box, 8 partners missing |
 | `0x00DD9738` | technique record, player | Its cost in TP |
 | `0x00DDF9F0` | `0x08B3D6C0`, player, command | How far the technique has evolved |
 

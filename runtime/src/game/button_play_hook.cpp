@@ -115,7 +115,7 @@ match_view::Match shown_match; // under view_lock, as the next two
 int shown_line = 0;
 std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
-std::atomic<int> clicked_line{-1};
+int clicked_before = 0; // Input::command, the last frame
 
 void publish_match(match_view::Match v, int line) {
     std::lock_guard lk(view_lock);
@@ -174,7 +174,7 @@ void log_match(const match_view::Match &v) {
     if (key == last) return;
     last = key;
     if (!v.choice.waiting) return;
-    const auto who = [&](int id) { return id >= 0 ? v.player[id].name : std::string("nobody"); };
+    const auto who = [&](int id) { return id >= 0 && id < match_view::kPlayers ? v.player[id].name : std::string("nobody"); };
     LOG("match: %02d:%02d %d-%d face %d%s, %s against %s, form %d-%d", v.seconds / 60, v.seconds % 60, v.score[0], v.score[1],
         int(v.choice.face), v.choice.defending ? " (defending)" : "", who(v.choice.us).c_str(), who(v.choice.them).c_str(), v.choice.form[0],
         v.choice.form[1]);
@@ -201,10 +201,15 @@ void on_pad(Ctx *ctx) {
     pad.x = float(in.circle_x) / 156.0f;
     pad.y = -float(in.circle_y) / 156.0f;
     Result r = logic.frame(memory, manager, pad);
+    const int clicked = in.command != clicked_before ? int(in.command) - 1 : -1;
+    clicked_before = in.command;
     if (native_match.load(std::memory_order_relaxed)) {
         GuestCalls game(ctx);
         match_view::Match match = match_view::read(memory, game, manager);
-        const auto choice = chooser.frame(match, pad, clicked_line.exchange(-1, std::memory_order_relaxed));
+        // only when the window draws it: else the game's own buttons are the ones to use (the field in another window)
+        const bool drawn = match_hide::on.load(std::memory_order_relaxed);
+        const auto choice = drawn ? chooser.frame(match, pad, clicked) : match_view::Chooser::Result{};
+        if (!drawn) chooser = {};
         if (choice.taken) { // ours, instead of the frame around the game's own buttons
             r.taken = choice.taken, r.action = {}, r.log.clear();
             r.view.choice = false;
@@ -371,7 +376,6 @@ match_view::Match match_shown(int &line) {
     return shown_match;
 }
 
-void click_command(int line) { clicked_line.store(line, std::memory_order_relaxed); }
 
 View shown() {
     std::lock_guard lk(view_lock);

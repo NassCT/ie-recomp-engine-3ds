@@ -125,6 +125,7 @@ Asked asked(const Memory &m, uint32_t match, uint32_t scene) {
     if (!wait || (wait->face == Face::Block && m.u8(scene + kBlockBusy))) return a;
     int with = -1, against = -1; // the ball's side, the other
     if (wait->face == Face::Duel) {
+        if (!m.readable(kDuelIds, 8)) return a;
         with = int(int32_t(m.u32(kDuelIds))), against = int(int32_t(m.u32(kDuelIds + 4)));
         if (const uint32_t r = record_of(m, match, kIndexDuel, kDuels, 24)) {
             a.high = m.u8(r + 0x12) & 8 ? 0 : 1;
@@ -173,7 +174,7 @@ Refusal refusal(uint32_t why) {
 }
 
 void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r, const Asked &a, Choice &out) {
-    const uint32_t us = player_at(m, r, a.us), them = player_at(m, r, a.them);
+    const uint32_t us = player_at(m, r, a.us), them = player_at(m, r, a.them); // no rival: 0, as the game itself does
     const uint32_t table = m.readable(kRules + kTechniques, 4) ? m.u32(kRules + kTechniques) : 0;
     if (!us || !heap(m, table, kTechniqueSize * kTechniqueCount)) return;
     const uint32_t face = uint32_t(a.face) - 1, list = game.scratch(), why = list + 0x20;
@@ -294,7 +295,7 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
     if (clicked >= 0 && clicked < n) line_ = clicked;
     if (rest_ == 0 && ((pad.down & kA) || (clicked >= 0 && clicked < n))) {
         out.take = c.commands[size_t(line_)].place;
-        rest_ = 15;
+        if (c.commands[size_t(line_)].refusal == Refusal::None) rest_ = 15;
     }
     return out;
 }
