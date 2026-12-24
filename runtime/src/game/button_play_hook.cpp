@@ -207,10 +207,10 @@ void on_pad(Ctx *ctx) {
     if (native_match.load(std::memory_order_relaxed)) {
         GuestCalls game(ctx);
         match_view::Match match = match_view::read(memory, game, manager);
-        // only when the window draws it: else the game's own buttons are the ones to use (the field in another window)
-        const bool drawn = match_hide::on.load(std::memory_order_relaxed);
-        const auto choice = drawn ? chooser.frame(match, pad, clicked) : match_view::Chooser::Result{};
-        if (!drawn) chooser = {};
+        // not asked of the drawing itself: a recording plays the same without a window, and in a goal's replay
+        const bool ours = !field_elsewhere.load(std::memory_order_relaxed);
+        const auto choice = ours ? chooser.frame(match, pad, clicked) : match_view::Chooser::Result{};
+        if (!ours) chooser = {};
         if (choice.taken) { // ours, instead of the frame around the game's own buttons
             r.taken = choice.taken, r.action = {}, r.log.clear();
             r.view.choice = false;

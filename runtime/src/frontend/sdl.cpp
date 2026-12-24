@@ -1989,6 +1989,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t field_alone_until = 0;      // a moment more than the match says: a 3D scene takes a while to load
     bool hud_pressed = false;            // the mouse's button is down since our commands were shown
     int hud_command = 0;                 // Input::command
+    uint64_t hud_command_until = 0;      // at least until then
+    bool pen_blocked = false;            // the pad's stylus is down since our commands were shown
     auto configure_stylus = [&] {
         stylus.stick = StylusCursor::stick_from_name(s.cursor_stick.c_str());
         stylus.speed = float(std::clamp(s.cursor_speed, 1, 10));
@@ -4439,9 +4441,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     const match_hud::Plan plan =
                         match_hud::plan(float(mw), float(mh), pause_menu::interface_scale(), match_scene.match.choice.commands.size());
                     hud_command = match_hud::command_at(plan, mx, my) + 1;
+                    hud_command_until = SDL_GetTicks() + 100;
                 }
             }
-            if (!ldown) hud_pressed = false, hud_command = 0;
+            if (!ldown) hud_pressed = false;
+            if (!ldown && SDL_GetTicks() >= hud_command_until) hud_command = 0; // a tap may be shorter than a frame of the game
             in.command = uint8_t(hud_command);
             if (hud_pressed) in.touching = false;
             mouse_touching = in.touching;
@@ -4475,7 +4479,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (!was_down && log_cfg::diagnostic)
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
-                if (our_commands) in.touching = false;
+                pen_blocked = stylus.pen && (our_commands || pen_blocked);
+                if (our_commands || pen_blocked) in.touching = false;
             }
             // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
             // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse
@@ -5065,7 +5070,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 hud_badge = ff_state.hud_badge();
             }
             // over the field alone: not on the 3D scene, nor with the touch screen in another window
-            if (!layout.shown[1] || layout.first != 1) match_scene = {};
+            const bool field_elsewhere = !layout.shown[1] || layout.first != 1;
+            game::button_play::field_elsewhere.store(field_elsewhere, std::memory_order_relaxed);
+            if (field_elsewhere) match_scene = {};
             match_scene.mover = button_view.player;
             match_scene.view_w = layout.src[1].w / 1.25f;
             const bool match_drawn = match_scene.shown();

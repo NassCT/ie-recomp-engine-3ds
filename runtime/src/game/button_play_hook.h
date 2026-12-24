@@ -26,6 +26,8 @@ View shown();
 // Our own display of the matches (match_view.h) is on: the match is read once a frame, and the commands are chosen on
 // our lines instead of the game's buttons.
 inline std::atomic<bool> native_match{false};
+// The field is in another window than our display: the game's own buttons are shown, and used.
+inline std::atomic<bool> field_elsewhere{false};
 // The match read last, `line` the command chosen; not `on` outside a match or while the game does not run.
 match_view::Match match_shown(int &line);
 

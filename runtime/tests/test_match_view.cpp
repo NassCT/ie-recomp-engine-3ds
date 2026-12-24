@@ -259,6 +259,7 @@ void test_places() {
         for (const float scale : {0.75f, 1.0f, 1.25f, 1.5f, 2.0f})
             for (const size_t count : {size_t(1), size_t(2), size_t(5), size_t(8)}) {
                 const Plan p = plan(size[0], size[1], scale, count);
+                CHECK(p.score.w == plan(size[0], size[1], scale, 0).score.w); // still, when a choice comes
                 CHECK(p.commands.size() == count && p.fit > 0 && p.bar.y > p.score.y + p.score.h);
                 CHECK(p.side[0].w > 280 * p.fit && p.side[1].x + p.side[1].w <= size[0] + 0.5f); // the names and the gauges need it
                 for (size_t i = 0; i < count; i++) {

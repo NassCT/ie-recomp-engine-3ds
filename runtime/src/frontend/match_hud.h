@@ -44,6 +44,7 @@ struct Pen {
 // Where the parts go in a window of w x h; `scale`: the interface's size, 1 by default. Pure.
 struct Plan {
     float fit = 1; // window pixels for one of the 1280x720 design
+    float score_fit = 1; // the same for the score, which stays as it is during a choice
     Box score, map, card, band, bar;
     Box side[2];                // ours, the rival's
     std::vector<Box> commands;  // as Choice::commands

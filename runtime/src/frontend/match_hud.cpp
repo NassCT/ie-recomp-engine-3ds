@@ -324,9 +324,10 @@ Plan plan(float w, float h, float scale, size_t commands) {
     Plan p;
     p.fit = std::min(std::min(h / 720.0f, w / 960.0f) * scale, w / 1240.0f * std::max(1.0f, scale));
     p.fit = std::min(p.fit, std::min(w / 960.0f, h / 480.0f));
+    p.score_fit = p.fit;
+    p.score = {(w - s.score_w * p.fit) / 2, 0, s.score_w * p.fit, s.score_h * p.fit};
     if (commands) p.fit = std::min(p.fit, w / (s.commands_w + 2 * s.side_w)); // room for the two sides
     const float u = p.fit;
-    p.score = {(w - s.score_w * u) / 2, 0, s.score_w * u, s.score_h * u};
     p.map = {s.margin * u, s.margin * u, s.map_w * u, s.map_h * u};
     p.card = {s.margin * u, h - (s.margin + s.card_h) * u, s.card_w * u, s.card_h * u};
     if (!commands) return p;
@@ -359,7 +360,7 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     const Choice &c = m.choice;
     const Plan p = plan(w, h, scale, c.waiting ? c.commands.size() : 0);
     const Draw d{pen, p.fit};
-    draw_score(d, p, m);
+    draw_score({pen, p.score_fit}, p, m);
     if (p.commands.empty()) {
         if (!m.play) return;
         draw_map(d, p, scene);
