@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 
 #include "cartridge_names.h"
@@ -23,6 +24,7 @@
 #include "kernel/kernel.h"
 #include "log.h"
 #include "match_ai.h"
+#include "match_duel.h"
 #include "match_hide.h"
 #include "match_view.h"
 #include "memory.h"
@@ -88,9 +90,8 @@ uint32_t call_game(Ctx *ctx, uint32_t address, const uint32_t *args, size_t coun
     return result;
 }
 
-template <size_t N>
-uint32_t call_game(Ctx *ctx, uint32_t address, const uint32_t (&args)[N]) {
-    return call_game(ctx, address, args, N);
+uint32_t call_game(Ctx *ctx, uint32_t address, std::initializer_list<uint32_t> args) {
+    return call_game(ctx, address, args.begin(), args.size());
 }
 
 // The same for match_view.h, with room on the game's stack for what a function writes.
@@ -320,14 +321,38 @@ void write_controls(Ctx *ctx, uint32_t manager) {
     LOG("controls: a line of dialogue with the player's controls (%016llx)", static_cast<unsigned long long>(original));
 }
 
+// The game's functions for match_duel: called below what the running one keeps on its stack.
+struct DuelCalls final : match_duel::Calls {
+    explicit DuelCalls(Ctx *c) : ctx(c), stack(c->r[13]) { ctx->r[13] -= 0x40; }
+    ~DuelCalls() override { ctx->r[13] = stack; }
+    DuelCalls(const DuelCalls &) = delete;
+    DuelCalls &operator=(const DuelCalls &) = delete;
+    uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) override { return call_game(ctx, address, args); }
+    uint32_t scratch() override { return stack - 0x40; }
+    void write16(uint32_t address, uint16_t v) override { button_play::write16(address, v); }
+    Ctx *ctx;
+    uint32_t stack;
+};
+
 // The match difficulty, once a frame of a match, before the game moves its players.
-void play_harder(uint32_t manager) {
+void play_harder(Ctx *ctx) {
+    const uint32_t manager = ctx->r[0];
     const int level = match_ai::level.load(std::memory_order_relaxed);
     if (level == match_ai::kNormal || !memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
     for (const match_ai::Write &w : match_ai::frame(memory, manager, level)) {
         if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
         else mem::write32(w.address, w.value);
     }
+    static const bool duels = [] { // 0: the game's own choice, to compare
+        const char *v = std::getenv("NTR_MATCH_DUELS");
+        return !(v && v[0] == '0');
+    }();
+    if (!duels) return;
+    DuelCalls game(ctx);
+    const match_duel::Change c = match_duel::frame(memory, game, manager, level);
+    static const bool logged = std::getenv("NTR_MATCH_LOG") != nullptr;
+    static constexpr const char *kRoles[] = {"attack", "defence", "shot", "save"};
+    if (logged && c.made) LOG("match: %s, player %d against %d, command %u -> %u", kRoles[int(c.role)], c.player, c.opponent, c.from, c.to);
 }
 
 // A volume for a music that has no voice yet, stored in place of the game's function, which stops the game there.
@@ -345,7 +370,7 @@ bool on_volume(Ctx *ctx) {
 
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == music_volume::kSetVolume) return on_volume(ctx);
-    if (target == kPadDispatch) play_harder(ctx->r[0]);
+    if (target == kPadDispatch) play_harder(ctx);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_controls(ctx, ctx->r[0]);
