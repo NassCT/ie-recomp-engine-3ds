@@ -16,6 +16,7 @@
 #include "game/button_play_hook.h"
 #include "game/dialogue_view_hook.h"
 #include "game/match_ai.h"
+#include "game/team_page.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
 #include "goal_replay.h"
@@ -390,6 +391,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 #endif
     game::install_save_store(o.version);
     game::dialogue_view::install();
+    game::team_page::install();
     game::button_play::install();
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
@@ -3940,6 +3942,102 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (dialogue_kept) SDL_RenderTexture(renderer, dialogue_kept, nullptr, &at);
     };
+    // A page of the port in the place of one of the game's screens (game/team_page.h), over the whole window: it has the
+    // mouse, and the keyboard while a name is typed in its search. A picture of it stands while the game is stopped, as
+    // for the dialogue box.
+    struct {
+        bool shown = false, live = false;
+        bool typing = false;
+        bool keys_out = false; // the keys held when the search closed are not the game's until they are let go
+        game::TeamView view;
+        pause_menu::PageMouse mouse;
+        SDL_Texture *kept = nullptr;
+    } page;
+    auto lose_page_mouse = [&] { // let go where the window does not see it: a player held is not put down
+        page.mouse.clicked = page.mouse.menu = page.mouse.held = false;
+        page.mouse.lost = true;
+    };
+    auto page_event = [&](const SDL_Event &ev) { // true: the page's alone
+        using namespace game;
+        if (!page.shown || paused) return false;
+        switch (ev.type) {
+        case SDL_EVENT_TEXT_INPUT: {
+            const char *text = ev.text.text;
+            while (const uint32_t letter = page.typing ? SDL_StepUTF8(&text, nullptr) : 0)
+                if (letter <= 0xFFFF && letter != SDL_INVALID_UNICODE_CODEPOINT) team_page::press(kTeamType + int(letter));
+            return page.typing;
+        }
+        case SDL_EVENT_KEY_DOWN:
+            if (!page.typing) {
+                if (ev.key.key != SDLK_F || !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) return false;
+                if (!ev.key.repeat) team_page::press(kTeamSearch);
+                return true;
+            }
+            switch (ev.key.key) {
+            case SDLK_BACKSPACE: team_page::press(kTeamErase); break;
+            case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_ESCAPE: case SDLK_DOWN: team_page::press(kTeamSearchEnd); break;
+            default: break;
+            }
+            return true;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (ev.wheel.windowID != main_win_id) return false;
+            if (ev.wheel.y != 0) team_page::press(ev.wheel.y > 0 ? kTeamPrevious : kTeamNext);
+            return true;
+        case SDL_EVENT_MOUSE_MOTION:
+            if (ev.motion.windowID != main_win_id) return false;
+            page.mouse.x = ev.motion.x, page.mouse.y = ev.motion.y, page.mouse.inside = true;
+            return true;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+            if (ev.button.windowID != main_win_id) return false;
+            const bool down = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            page.mouse.x = ev.button.x, page.mouse.y = ev.button.y, page.mouse.inside = true;
+            if (ev.button.button == SDL_BUTTON_LEFT) {
+                page.mouse.held = down;
+                page.mouse.clicked = page.mouse.clicked || down;
+            } else if (ev.button.button == SDL_BUTTON_RIGHT && down) {
+                page.mouse.menu = true;
+            }
+            if (!down) pip_dragging = false; // begun before the page
+            return true;
+        }
+        default: return false;
+        }
+    };
+    // Drawn over everything the game shows; the picture is taken as the game stops, before the menu needs the interface.
+    auto draw_page = [&](bool live) {
+        const bool stopped = page.live && !live;
+        page.live = live;
+        if (live) {
+            page.shown = !photo_st.active && !goal_replay::active() && game::team_page::shown(page.view);
+            if (!page.shown) page.mouse = {};
+        }
+        const bool typing = live && page.shown && page.view.mode == game::TeamMode::Typing;
+        if (typing != page.typing) {
+            if (typing) SDL_StartTextInput(window);
+            else SDL_StopTextInput(window);
+            page.keys_out = true;
+        }
+        page.typing = typing;
+        if ((live || stopped) && page.kept) SDL_DestroyTexture(std::exchange(page.kept, nullptr));
+        if (!page.shown || photo_st.active) return;
+        int w = 0, h = 0;
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        if (live) {
+            const int area = pause_menu::render_team_page(window, renderer, page.view, page.mouse);
+            page.mouse.clicked = page.mouse.menu = page.mouse.lost = false;
+            if (area >= 0) game::team_page::press(area);
+        } else if (stopped && SDL_GetCurrentRenderOutputSize(renderer, &w, &h) &&
+                   (page.kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h))) {
+            lose_page_mouse();
+            SDL_Texture *was = SDL_GetRenderTarget(renderer);
+            SDL_SetRenderTarget(renderer, page.kept);
+            pause_menu::render_team_page(window, renderer, page.view, {});
+            SDL_SetRenderTarget(renderer, was);
+            SDL_SetTextureBlendMode(page.kept, SDL_BLENDMODE_NONE);
+        }
+        if (page.kept) SDL_RenderTexture(renderer, page.kept, nullptr, nullptr);
+        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+    };
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
@@ -4000,7 +4098,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 if (sub.window && e.window.windowID == sub.id) focus.set_secondary(false);
-                else if (e.window.windowID == main_win_id) focus.set_primary(false);
+                else if (e.window.windowID == main_win_id) focus.set_primary(false), lose_page_mouse();
                 if (!focus.any()) {
                     pip_dragging = false;
                     touch_router.reset();
@@ -4032,6 +4130,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
 
+            if (page_event(e)) continue;
             // photo mode: its panel and keys take every input
             if (photo_st.active) {
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) photo_st.turning = photo_st.panning = false;
@@ -4348,6 +4447,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!paused) {
             Input in;
             in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
+            if (page.typing || page.keys_out) { // what is typed in a page is not for the game
+                int count = 0;
+                const bool *keys = SDL_GetKeyboardState(&count);
+                page.keys_out = page.typing || std::find(keys, keys + count, true) != keys + count;
+                in = {};
+            }
             for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
             // Auto-A (as on DS): A down for 3 of the game's frames, up for 3, while the shortcut is
             // held or switched on
@@ -4800,7 +4905,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (layout.shown[1] && !photo_st.active) {
+        if (live) game::team_page::set_on(s.native_screens && !photo_st.active && !goal_replay::active());
+        draw_page(live);
+        if (layout.shown[1] && !photo_st.active && !page.shown) {
             draw_dialogue(layout.rect[1], live);
             draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }

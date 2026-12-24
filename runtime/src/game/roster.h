@@ -1,0 +1,77 @@
+// The players of the team as the game keeps them in its memory, and what its tables say of a technique, an item, a
+// formation. For the port's own pages: only read here.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "button_play.h"
+#include "team_pitch.h"
+
+namespace game::roster {
+
+using Memory = button_play::Memory;
+
+constexpr uint32_t kMatch = 0x08B3D6C0u; // the team and its library
+constexpr uint32_t kTeams = kMatch + 0x24u, kTeamSize = 0x4Cu;
+constexpr uint32_t kTeamName = 0, kTeamFormation = 0x22, kTeamCaptain = 0x2E; // of one of the two teams, the first ours
+
+// A player as their sheet shows them.
+struct Person {
+    uint32_t entry = 0;
+    uint16_t uid = 0;
+    uint8_t position = 0; // 1 goalkeeper, 2 defender, 3 midfielder, 4 forward
+    uint8_t element = 0; // 1 wind, 2 wood, 3 fire, 4 earth
+    uint8_t number = 0, level = 0;
+    bool girl = false;
+    uint32_t xp = 0;
+    uint16_t fp = 0, fp_max = 0, tp = 0, tp_max = 0;
+    uint16_t boots = 0, accessories[2] = {}; // items
+    uint16_t profile = 0; // the line of unitbase.STR
+    uint16_t techniques[6] = {};
+    uint8_t uses[6] = {}; // how often each was used: it grows by them
+    uint16_t head = 0; // the pictures of the portrait (face2d)
+    uint8_t build = 0, neck = 0;
+    bool other_shirt = false, keeps_goal = false; // either: the second of the two pictures a shirt has
+};
+
+// The entries of all our players, by their uid; entry_of looks one up, 0: not one of ours.
+std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m);
+uint32_t entry_of(const Memory &m, uint32_t uid);
+std::optional<Person> person(const Memory &m, uint32_t entry);
+std::string name(const Memory &m, uint32_t entry); // "Mark Evans"
+std::string nickname(const Memory &m, uint32_t entry); // "Mark"
+
+std::string team_name(const Memory &m, int team = 0);
+
+// A technique of the game's table, by its number.
+struct Technique {
+    uint8_t kind = 0; // 1 dribble, 2 block, 3 shot, 4 save, 5 skill; 0 a plain command
+    uint8_t element = 0;
+    uint8_t growth = 0; // its group in lvup_command.dat, 0: it does not grow
+    bool blocks = false; // it can stop a shot on its way
+    uint16_t cost = 0; // TP
+    uint16_t line = 0; // of command.STR
+};
+std::optional<Technique> technique(const Memory &m, uint32_t id);
+std::string technique_name(const Technique &t);
+int technique_level(const Technique &t, int uses); // 1 to 5; 0 when none is shown
+
+std::string item_name(uint32_t item);
+
+std::optional<team::Formation> formation(uint32_t number); // from 1
+
+// The shirt a team wears: its line in the game's list, and which of its looks.
+struct Shirt {
+    uint16_t line = 0;
+    bool home = false;
+};
+Shirt shirt(const Memory &m, int team = 0);
+
+} // namespace game::roster

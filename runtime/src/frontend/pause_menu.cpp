@@ -20,6 +20,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace frontend::pause_menu {
@@ -1314,6 +1316,9 @@ bool advanced_rows() {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
+    changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
+                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the team's Friends screen."));
+
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
                    ui::L("How many pictures per second the window shows. 30 fps shows every second frame while the game, its sound and its controls keep running at full speed: useful with frame generation tools (such as Lossless Scaling) to double 30 to 60 fps."))) {
@@ -3686,6 +3691,7 @@ void restore_page() {
         s.resolution = d.resolution_3d;
         s.filter_mode = d.filter;
         s.smooth_textures = d.smooth_textures;
+        s.native_screens = d.native_screens;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;
@@ -3946,11 +3952,13 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
 
 namespace {
 void forget_dialogue_faces(); // dialogue_box.h
+void forget_page_pictures();  // page_kit.h
 }
 
 void shutdown() {
     if (!g_st.initialized) return;
     forget_dialogue_faces();
+    forget_page_pictures();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -5335,3 +5343,6 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "theme.h"
 // after it
 #include "dialogue_box.h"
+
+#include "page_kit.h"
+#include "team_page.h"

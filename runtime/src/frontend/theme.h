@@ -9,16 +9,27 @@ namespace frontend::pause_menu {
 namespace {
 
 struct Theme {
+    ImU32 ground = rgba(5, 11, 30);
+    float veil[3] = {0.93f, 0.70f, 0.80f}; // the ground over the game's picture: on the left, at 60 %, on the right
     ImU32 panel_top = rgba(12, 28, 72, 0.95f), panel_bottom = rgba(6, 14, 40, 0.97f);
     ImU32 plate_top = rgba(21, 44, 105), plate_bottom = rgba(10, 24, 62), edge = rgba(120, 190, 255, 0.3f);
-    ImU32 on = rgba(255, 211, 77), on_edge = IM_COL32_WHITE, on_ink = rgba(10, 26, 66);
+    ImU32 on = rgba(255, 211, 77), on_edge = IM_COL32_WHITE, on_ink = rgba(10, 26, 66), on_soft = rgba(77, 58, 0);
     ImU32 off = rgba(10, 18, 48), off_ink = rgba(116, 134, 179);
-    ImU32 title = IM_COL32_WHITE, ink = rgba(234, 241, 255), accent = rgba(255, 211, 77);
+    ImU32 title = IM_COL32_WHITE, ink = rgba(234, 241, 255), soft = rgba(159, 180, 220), accent = rgba(255, 211, 77);
     ImU32 action_top = rgba(255, 174, 46), action_bottom = rgba(255, 122, 20), action_side = rgba(184, 74, 0);
     ImU32 face_top = rgba(236, 153, 30), face_bottom = rgba(168, 92, 12); // behind the face of who speaks
+    ImU32 band = rgba(120, 190, 255, 0.1f), on_band = rgba(10, 26, 66), hover = rgba(120, 190, 255, 0.18f);
     ImU32 shadow = rgba(0, 0, 0, 0.4f);
+    ImU32 light = rgba(20, 52, 140, 0.55f); // far back on the ground, where nothing of the game shows
+    ImU32 element[5] = {rgba(60, 76, 120), rgba(30, 167, 236), rgba(47, 174, 75), rgba(241, 81, 44),
+                        rgba(217, 148, 42)}; // none, wind, wood, fire, earth
+    ImU32 fp = rgba(255, 210, 30), tp = rgba(61, 220, 106), gauge = rgba(255, 255, 255, 0.2f);
+    ImU32 more = rgba(109, 255, 140), less = rgba(255, 156, 146), more_ground = rgba(17, 129, 60), less_ground = rgba(192, 42, 36);
+    ImU32 same = rgba(70, 86, 128);
+    ImU32 grass[2] = {rgba(10, 98, 50), rgba(8, 86, 44)}, chalk = rgba(255, 255, 255, 0.55f), rule = rgba(58, 208, 255, 0.55f);
+    float round_player = 5;
     float round_dialogue = 14, round_panel = 12, round_line = 10, round_button = 8;
-    float lean = 0;      // of plates and lines
+    float lean = 0; // of plates and lines
     float tab_lean = 12; // of the right side of a name's tab
 };
 constexpr Theme kTheme;
@@ -46,7 +57,7 @@ void theme_panel(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float round = kTheme.roun
     glow(dl, lo, hi, kTheme.lean, kTheme.shadow, U(14), U(4), U(round));
     theme_box(dl, lo, hi, round, kTheme.panel_top, kTheme.panel_bottom, kTheme.edge, 1);
 }
-enum class Plate { Normal, Off, Chosen };
+enum class Plate { Normal, Hover, Off, Chosen };
 void theme_plate(ImDrawList *dl, ImVec2 lo, ImVec2 hi, Plate state, float round = kTheme.round_line) {
     if (state == Plate::Chosen) {
         const float out = U(1.5f);
@@ -54,6 +65,7 @@ void theme_plate(ImDrawList *dl, ImVec2 lo, ImVec2 hi, Plate state, float round 
     } else {
         const bool off = state == Plate::Off;
         theme_box(dl, lo, hi, round, off ? kTheme.off : kTheme.plate_top, off ? kTheme.off : kTheme.plate_bottom, kTheme.edge, 1);
+        if (state == Plate::Hover) fill_slanted(dl, lo, hi, kTheme.lean, kTheme.hover, kTheme.hover, -1, U(round));
     }
 }
 

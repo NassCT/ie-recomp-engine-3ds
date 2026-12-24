@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "game/dialogue_view.h"
+#include "game/team_pitch.h"
+#include "game/team_view.h"
 
 namespace frontend::pause_menu {
 
@@ -130,6 +132,17 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
 // coordinates; adds where each answer is. Takes a frame of the interface: never while the menu is open.
 void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
                      std::vector<SDL_FRect> &answers);
+
+// The mouse for a page that covers the window, in its units.
+struct PageMouse {
+    float x = 0, y = 0;
+    bool inside = false;                // it has moved over the window
+    bool clicked = false, menu = false; // the left button, the right one, just pressed
+    bool held = false;                  // the left one is down
+    bool lost = false;                  // it was let go where the window could not see it
+};
+// The team's page (game/team_page.h) over the whole window. Returns the area the mouse did something on, -1: none.
+int render_team_page(SDL_Window *window, SDL_Renderer *renderer, const game::TeamView &view, const PageMouse &mouse);
 
 // Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
 // photo's size. Values in percent (brightness -50..50), tone 0 none, 1 black and white, 2 sepia,

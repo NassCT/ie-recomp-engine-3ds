@@ -69,6 +69,12 @@ add_library(runtime OBJECT
     runtime/src/game/button_play_hook.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/cartridge_files.cpp
+    runtime/src/game/packed_files.cpp
+    runtime/src/game/roster.cpp
+    runtime/src/game/outlines.cpp
+    runtime/src/game/portrait.cpp
+    runtime/src/game/team_page.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
