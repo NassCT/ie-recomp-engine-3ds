@@ -18,5 +18,5 @@ Una sección por versión, la más reciente primero. Mismas versiones y mismas e
 - **Modo foto y repetición de goles, como en DS**: F10 para una cámara libre con filtros, G para ver de nuevo el último gol a cámara lenta.
 - **Accesibilidad, como en DS**: filtros de color para el daltonismo, tamaño del menú de pausa, alto contraste, menos destellos y "Pulsar en vez de mantener".
 - **Cronómetro de speedrun y estadísticas del partido, como en DS**.
-- **Logros y Discord**: 32 logros de la historia en seis idiomas, y una presencia de Discord que muestra dónde estás y el marcador de un partido.
+- **Logros y Discord**: 32 logros en seis idiomas, y una presencia de Discord que muestra dónde estás y el marcador de un partido.
 - **Mods**: mods de datos y paquetes de texturas HD, mods de música (un archivo WAV se convierte para el juego) y opciones de los mods en el menú de pausa; el Editor y el Randomizer del lanzador crean mods a partir de tu propio cartucho.

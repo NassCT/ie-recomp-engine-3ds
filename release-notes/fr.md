@@ -19,5 +19,5 @@ Une section par version, la plus récente en premier : `## X.Y.Z`, puis `### Ajo
 - **Mode photo et ralenti des buts, comme sur DS** : F10 pour une caméra libre avec des filtres, G pour revoir le dernier but au ralenti.
 - **Accessibilité, comme sur DS** : filtres de couleurs pour le daltonisme, taille du menu pause, contraste élevé, moins d'éclairs et « Appuyer au lieu de maintenir ».
 - **Chrono de speedrun et statistiques de match, comme sur DS**.
-- **Succès et Discord** : 32 succès d'histoire dans les six langues, et une présence Discord qui montre où tu en es et le score d'un match.
+- **Succès et Discord** : 32 succès dans les six langues, et une présence Discord qui montre où tu en es et le score d'un match.
 - **Mods** : mods de données et packs de textures HD, mods de musique (un fichier WAV est converti pour le jeu) et options des mods dans le menu pause ; l'Éditeur et le Randomizer du launcher fabriquent des mods à partir de ta propre cartouche.

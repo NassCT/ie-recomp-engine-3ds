@@ -20,5 +20,5 @@ and entries in each language file (fr.md…). tools/release_notes.py puts them i
 - **Photo mode and goal replay, as on DS**: F10 for a free camera with filters, G to watch the last goal again in slow motion.
 - **Accessibility, as on DS**: colour filters for colour blindness, pause menu size, high contrast, fewer flashes and "Press instead of hold".
 - **Speedrun timer and match statistics, as on DS**.
-- **Achievements and Discord**: 32 story achievements in six languages, and a Discord presence that shows where you are and the score of a match.
+- **Achievements and Discord**: 32 achievements in six languages, and a Discord presence that shows where you are and the score of a match.
 - **Mods**: data mods and HD texture packs, music mods (a WAV file is converted for the game) and mod options in the pause menu; the launcher's Editor and Randomizer make mods from your own cartridge.

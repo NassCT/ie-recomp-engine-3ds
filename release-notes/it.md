@@ -18,5 +18,5 @@ Una sezione per versione, la più recente per prima. Stesse versioni e stesse vo
 - **Modalità foto e replay dei gol, come su DS**: F10 per una telecamera libera con filtri, G per rivedere l'ultimo gol al rallentatore.
 - **Accessibilità, come su DS**: filtri colore per il daltonismo, dimensione del menu di pausa, contrasto elevato, meno lampi e "Premi invece di tenere premuto".
 - **Timer per speedrun e statistiche della partita, come su DS**.
-- **Obiettivi e Discord**: 32 obiettivi della storia in sei lingue, e una presenza Discord che mostra dove sei e il punteggio di una partita.
+- **Obiettivi e Discord**: 32 obiettivi in sei lingue, e una presenza Discord che mostra dove sei e il punteggio di una partita.
 - **Mod**: mod di dati e pacchetti di texture HD, mod musicali (un file WAV viene convertito per il gioco) e opzioni delle mod nel menu di pausa; l'Editor e il Randomizer del launcher creano mod dalla tua cartuccia.

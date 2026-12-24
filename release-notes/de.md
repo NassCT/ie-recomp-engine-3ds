@@ -18,5 +18,5 @@ Ein Abschnitt pro Version, die neueste zuerst. Dieselben Versionen und Einträge
 - **Fotomodus und Torwiederholung wie auf dem DS**: F10 für eine freie Kamera mit Filtern, G, um das letzte Tor in Zeitlupe nochmal anzusehen.
 - **Barrierefreiheit wie auf dem DS**: Farbfilter bei Farbenblindheit, Größe des Pausenmenüs, hoher Kontrast, weniger Blitze und „Drücken statt halten“.
 - **Speedrun-Timer und Spielstatistiken wie auf DS**.
-- **Erfolge und Discord**: 32 Story-Erfolge in sechs Sprachen und ein Discord-Status, der zeigt, wo du bist und wie ein Spiel steht.
+- **Erfolge und Discord**: 32 Erfolge in sechs Sprachen und ein Discord-Status, der zeigt, wo du bist und wie ein Spiel steht.
 - **Mods**: Daten-Mods und HD-Texturpakete, Musik-Mods (eine WAV-Datei wird für das Spiel umgewandelt) und Mod-Optionen im Pausenmenü; Editor und Randomizer des Launchers erstellen Mods aus deinem eigenen Modul.
