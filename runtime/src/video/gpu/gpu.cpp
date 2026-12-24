@@ -27,6 +27,7 @@
 #include "video/upscale.h"
 #include "platform.h"
 #include "video/pica.h"
+#include "video/letters.h"
 #include "video/redraw.h"
 
 #include <SDL3/SDL.h>
@@ -829,11 +830,28 @@ int redraw_scale(const Texture &t) {
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
 
+// The game's font around a texture that is one of its sheets of letters (letters.h).
+bool sheet_of_letters(const Texture &t, letters::Sheet &out) {
+    if (!letters::may_be_sheet(t.format, t.width, t.height)) return false;
+    for (uint32_t i = 0; i < uint32_t(letters::kMostSheets); i++) {
+        const uint32_t before = i * t.bytes + uint32_t(letters::kHeaderSize);
+        if (t.addr < before) return false;
+        const uint8_t *font = phys(t.addr - before, uint32_t(letters::kHeaderSize));
+        if (!font) return false;
+        const size_t size = letters::font_size(font);
+        if (!size) continue;
+        font = phys(t.addr - before, uint32_t(size));
+        return font && letters::read_sheet(font, size, int(i), t.width, t.height, out);
+    }
+    return false;
+}
+
 const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, const std::vector<uint8_t> &rgba) {
     Redrawn &r = redrawn[h ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
     if (r.rgba.empty()) {
         r.rgba = redraw::enlarge(rgba.data(), t.width, t.height, scale);
+        if (letters::Sheet sheet; sheet_of_letters(t, sheet)) letters::write(sheet, rgba.data(), t.width, t.height, scale, r.rgba.data());
         redrawn_bytes += r.rgba.size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
             const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });

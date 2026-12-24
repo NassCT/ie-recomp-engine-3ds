@@ -1158,6 +1158,8 @@ struct Layout {
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
+    bool whole = false;       // the console's pixels as plain squares of one size (whole_pixels, "Original")
+    float px_per_unit = 1.0f; // of the window it is drawn in
 
     // logical canvas size and where each screen goes; computed by update()
     float w = 0, h = 0;
@@ -1272,7 +1274,9 @@ struct Layout {
         in.pip_size = s.pip_size;
         in.pip_up = pip_up;
         if (field_alone && !in.second_window) in.layout = "single", in.pip = false, in.swap_screens = false;
-        apply_result(compute_screen_layout(in));
+        ScreenLayoutResult result = compute_screen_layout(in);
+        if (whole) whole_pixels(result, px_per_unit);
+        apply_result(result);
     }
 
     // a logical canvas point to bottom-screen coordinates; false if it isn't on the bottom screen
@@ -1435,8 +1439,9 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
     if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
     const SDL_ScaleMode mode = scale_mode();
-    // the same squares, all of one size
-    if (mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
+    // The same squares, all of one size, their edge shared between two window pixels. Not in "Original": plain squares,
+    // whose layout makes them of one size when it can (whole_pixels).
+    if (settings().screens != "original" && mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
     return mode;
 }
 
@@ -3021,7 +3026,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const int w = std::clamp(int(std::lround(double(h) * from->w / from->h)), 1, 8192);
             if (w != preview_st.w || h != preview_st.h) drop_preview_pictures(); // nothing to compare with
             const std::string look = preview_st.drawn + " filter " + std::to_string(int(s.filter)) + " edges " + s.post_aa +
-                                     " screen " + std::to_string(screen);
+                                     " screen " + std::to_string(screen) + " in " + s.screens;
             if (look != preview_st.look) {
                 SDL_Texture *made = draw_preview_picture(screen, from, w, h);
                 if (preview_st.now && !preview_st.before) preview_st.before = preview_st.now;
@@ -4994,6 +4999,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             layout.field_alone = alone;
             apply_layout();
         }
+        const float px_per_unit = output_pixels_per_unit(renderer);
+        if (const bool whole = s.screens == "original"; whole != layout.whole || px_per_unit != layout.px_per_unit) {
+            layout.whole = whole, layout.px_per_unit = px_per_unit;
+            layout.update();
+        }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
@@ -5001,7 +5011,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const float a1 = layout.shown[1] ? layout.rect[1].w * layout.rect[1].h : 0.0f;
             big_screen.store(a1 > a0 ? 1 : 0, std::memory_order_release);
         }
-        const float px_per_unit = output_pixels_per_unit(renderer);
         if (photo_st.active) photo_tick(), photo_refresh();
         if (photo_st.active && photo_st.dirty) { // the look on copies of the frozen screens
             photo_st.dirty = false;

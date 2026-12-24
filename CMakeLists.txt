@@ -159,6 +159,7 @@ add_library(runtime OBJECT
     runtime/src/video/texture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/redraw.cpp
+    runtime/src/video/letters.cpp
     runtime/src/video/upscale.cpp
     runtime/src/video/widescreen.cpp
     runtime/src/video/post/post.cpp
@@ -857,6 +858,16 @@ else()
     target_compile_options(test_redraw PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_redraw COMMAND test_redraw)
+
+# the game's letters written again with a real font
+add_executable(test_letters runtime/tests/test_letters.cpp runtime/src/video/letters.cpp)
+target_include_directories(test_letters PRIVATE runtime/src runtime/third_party/imgui)
+if(MSVC)
+    target_compile_options(test_letters PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_letters PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_letters COMMAND test_letters)
 
 # the match as our own display reads it, over a made-up memory
 add_executable(test_match_view

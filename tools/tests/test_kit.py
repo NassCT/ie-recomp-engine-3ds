@@ -145,6 +145,7 @@ class KitTest(unittest.TestCase):
                 "LICENSE-imgui.txt",
                 "OFL-BarlowSemiCondensed.txt",
                 "OFL-Kanit.txt",
+                "OFL-Inter.txt",
                 "OFL-NotoSansJP.txt",
             ):
                 self.assertTrue((stage / "licenses" / lic).is_file(), f"licenses/{lic}")

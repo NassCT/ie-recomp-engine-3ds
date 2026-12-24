@@ -607,6 +607,27 @@ static void test_present_needs_even() {
     CHECK(!present_needs_even(240.0f, 0.0f));
 }
 
+static void test_whole_pixels() {
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    ScreenLayoutResult r; // stacked in 1920 x 1080: x2.25 becomes x2, the two screens still touch
+    r.w = 400, r.h = 480;
+    r.rect[0] = {0, 0, 400, 240}, r.rect[1] = {40, 240, 320, 240};
+    r.src[0] = {0, 0, 400, 240}, r.src[1] = {0, 0, 320, 240};
+    ScreenLayoutResult a = r;
+    whole_pixels(a, 2.25f);
+    CHECK(near(a.rect[0].h * 2.25f, 480) && near(a.rect[1].w * 2.25f, 640));
+    CHECK(near(a.rect[0].y + a.rect[0].h, a.rect[1].y) && near(a.rect[1].x + a.rect[1].w / 2, 200));
+    a = r, whole_pixels(a, 3.0f); // whole already
+    CHECK(near(a.rect[0].h, 240) && near(a.rect[1].y, 240));
+    a = r, whole_pixels(a, 1.6f); // the margin would be too large
+    CHECK(near(a.rect[0].h, 240));
+    a = r, a.framed = true, a.rect[1] = {300, 160, 100, 75}; // the inset keeps its size and place
+    whole_pixels(a, 4.5f);
+    CHECK(near(a.rect[0].h * 4.5f, 960) && near(a.rect[1].w, 100) && near(a.rect[1].x, 300));
+    a = r, whole_pixels(a, 0.0f);
+    CHECK(near(a.rect[0].h, 240));
+}
+
 static void test_present_minifies() {
     // The inset: the 400x240 top screen drawn in about 340x200 window pixels.
     CHECK(present_minifies(400.0f, 240.0f, 340.0f, 200.0f));
@@ -761,6 +782,7 @@ int main() {
     test_small_screen_beside_a_page();
     test_small_screen_leaves_the_text();
     test_present_needs_even();
+    test_whole_pixels();
     test_present_minifies();
     test_present_needs_linear();
     std::printf("test_screen_layout: all checks passed\n");
