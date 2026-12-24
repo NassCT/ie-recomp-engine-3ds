@@ -47,7 +47,7 @@ VA_AWAY = 0x08B40AE9
 # position (20.12 fixed point), the ball and its holder's id (-1: nobody).
 VA_ROSTER_PTR = 0x08B1E390
 VA_BALL = 0x08B442E0
-VA_MATCH_MINUTES = 0x08B3D6C4
+VA_PLAY_FRAMES = 0x08B40A60  # the clock: 30 for a second of the scoreboard's
 
 
 def wait_pid_and_base():
@@ -329,7 +329,7 @@ def is_half_time(vt2c, clock):
 
 
 def read_match():
-    """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "minutes": n,
+    """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "seconds": n,
     "players": {id: {"name", "team", "place", "fp", "tp", "x", "z"}}}; None outside a match."""
     pid, base = proc()
     with open(f"/proc/{pid}/mem", "rb") as f:
@@ -361,4 +361,4 @@ def read_match():
         bx, bz, bh = struct.unpack("<iii", rd(VA_BALL, 12))
         holder, last = struct.unpack("<ii", rd(VA_BALL + 0x48, 8))
         return {"ball": (bx / 4096, bz / 4096, bh / 4096), "holder": holder, "last": last,
-                "minutes": u32(VA_MATCH_MINUTES), "players": players}
+                "seconds": u32(VA_PLAY_FRAMES) // 30, "players": players}

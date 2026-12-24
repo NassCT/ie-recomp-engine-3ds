@@ -17,7 +17,7 @@ def show():
         return
     bx, bz, bh = st["ball"]
     holder = st["players"].get(st["holder"], {}).get("name", "-")
-    print(f"minute {st['minutes']}  ball {bx:.1f},{bz:.1f} h{bh:.1f}  holder {st['holder']} ({holder})  "
+    print(f"clock {st['seconds'] // 60}:{st['seconds'] % 60:02d}  ball {bx:.1f},{bz:.1f} h{bh:.1f}  holder {st['holder']} ({holder})  "
           f"last touch {st['last']}", flush=True)
     for pid, p in sorted(st["players"].items()):
         print(f"  {pid:2d} {'us ' if p['team'] == 0 else 'rv '} place {p['place']:2d}  FP {p['fp']:3d} TP {p['tp']:3d}  "

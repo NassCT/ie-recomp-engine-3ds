@@ -110,6 +110,7 @@ struct IeConfigValues {
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
+    bool native_screens = false;               // our own pages and display of the matches (as on DS)
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int camera_zoom = 90;                      // 60..120

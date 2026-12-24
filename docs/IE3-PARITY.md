@@ -55,6 +55,7 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
 | Small screen out of the way: up during a dialogue, the field's menu, a match's commands; 4:3 menus beside it | yes (2026-12-23) | yes | fixed | `SmallScreenLift`, `raised_pip`, `beside_pip` (`screen_layout.h`); what is open is read in the game's memory (`button_play::reading`). IE3 hides an empty small screen at once, the DS fades it |
+| Match display drawn by the port | yes, being finished (`[video] native_screens`) | yes, a test (« New screens (test) », Advanced, off by default) | fixed | score, map, card, face to face, commands and their cost; see `IE3-MATCH.md` |
 | **ADVANCED** VSync, Frame rate, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
 | 3D test | yes | none | 3DS | compares the DS's two ways of drawing the 3D |
 | Performance benchmark | removed from the menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it; Auto makes it useless otherwise |
@@ -188,7 +189,7 @@ The free camera and the larger photo (`video/gx_capture.{h,cpp}`, `video/photo_c
 | Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
 | Statistics: goals | yes | yes | fixed | the live score |
 | Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | yes | fixed | read every frame of an 11v11 match from IE3's match memory (`docs/IE3-MATCH.md`, `frontend/ie3_match_memory.h`): the ball's holder (ball +0x48), the players' teams, places, keepers (formation place 1) and TP; shots also from the game's shot scenes |
-| Match difficulty (General › « Match difficulty »: Normal, Hard, Expert; `[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | yes | fixed | same place, texts and levels; the rivals' orders and stats (`docs/IE3-MATCH.md`) |
+| Match difficulty (General › « Match difficulty »: Normal, Hard, Expert; `[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | yes | fixed | same place, texts and levels; the rivals' orders, stats and commands in duels, shots and saves (`docs/IE3-MATCH.md`) |
 
 Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
 leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter
@@ -206,6 +207,7 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 | FPS in the window title, [<< rewinding], [>> fast forward], [A turbo] | yes | yes | same |
 | Window icon from the cartridge | yes | yes | same |
 | The story's dialogue box drawn by the port (name, face, text, answers), dark theme | yes | yes | fixed: `docs/DIALOGUE-BOX.md` |
+| The port's own pages for the players, the items, the equipment and the formation, off by default (Display › Advanced › « New screens (test) »; `[video] native_screens`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
 
 ## Count
 
