@@ -158,7 +158,7 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `+0x38` | 12 | `u16[6]` | `special_moves` | 6 Hissatsu / special move IDs (`0` = empty) |
 | `+0x44` | 6 | `u8[6]` | `move_evolution_uses` | How many times each of the 6 special moves was used (stops at 255); the move evolves at the counts of `lvup_command.dat` ([IE3-DATA.md](IE3-DATA.md)) |
 | `+0x4A` | 1 | `u8` | `level` | Current player level (`1..99`); changing this requires recomputing `summary.team_level` (`0x0055`) |
-| `+0x4B` | 1 | `u8` | `join_level` | Level when the player originally joined the roster |
+| `+0x4B` | 1 | `u8` | `school` | Number of the player's school or team, as in `usearch.dat` `+0x2A` (equal for the 100 players of a full save). Not the level he joined at: the save does not keep it |
 | `+0x4F` | 1 | `u8` | `trained_kick` | Trained Kick bonus |
 | `+0x50` | 1 | `u8` | `trained_body` | Trained Body bonus |
 | `+0x51` | 1 | `u8` | `trained_guard` | **Trained Guard bonus (NOT Control!)** |
