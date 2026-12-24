@@ -511,6 +511,7 @@ bool load_slot(int slot) {
 std::vector<uint8_t> g_boot;      // the boot state (kernel lock)
 bool g_boot_wanted = false;       // taken at the next safe point (kernel lock)
 std::atomic<bool> g_restart{false}; // the game restarts at the next safe point
+std::atomic<uint32_t> g_restarts{0}; // restart_now() so far
 
 // kernel lock held, at a safe point (nothing runs guest code)
 void take_boot_state() {
@@ -537,6 +538,7 @@ void restart_now() {
     apply(g_boot, nullptr, error, nullptr, "the boot state");
     kernel::write_datetime(); // the console's clock goes on
     rewind_clear();            // going back across the restart would bring the old run back
+    g_restarts.fetch_add(1, std::memory_order_release);
     LOG("state: the game restarted from its boot state");
 }
 
@@ -1100,6 +1102,8 @@ void request_load(int slot) {
 }
 
 bool pending() { return kernel::savestate_pending.load(std::memory_order_acquire); }
+
+uint32_t restarts() { return g_restarts.load(std::memory_order_acquire); }
 
 bool delete_slot(int slot) {
     bool ok = true;

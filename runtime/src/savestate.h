@@ -66,4 +66,7 @@ bool take_loaded();
 // true when a save or load waits for its safe point
 bool pending();
 
+// How many times the game started again from its boot state (it does after a story match lost).
+uint32_t restarts();
+
 } // namespace savestate
