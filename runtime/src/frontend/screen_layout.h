@@ -314,32 +314,6 @@ struct ScreenLayoutResult {
     int first = 0;
 };
 
-// The screens drawn in whole multiples of their own pixels, with a small margin around them, so that every pixel is a
-// plain square and all are of one size: 240 rows in 540 make rows of two and of three. Only when the margin stays small
-// (kLeastFill): else the screens keep their size, and their pixels are not all the same. The inset is left as it is.
-// `px_per_unit`: window pixels in a unit of the layout.
-inline constexpr float kLeastFill = 0.85f;
-
-inline float whole_pixels_ratio(const Rect &rect, const Rect &src, float px_per_unit) {
-    if (!(src.h > 0.0f) || !(rect.h > 0.0f) || !(px_per_unit > 0.0f)) return 1.0f;
-    const float times = rect.h * px_per_unit / src.h, whole = std::floor(times + 0.001f);
-    return whole >= 1.0f && whole / times >= kLeastFill ? whole / times : 1.0f;
-}
-
-inline void whole_pixels(ScreenLayoutResult &r, float px_per_unit) {
-    const auto shrink = [](Rect &q, float k, float cx, float cy) {
-        q = {cx + (q.x - cx) * k, cy + (q.y - cy) * k, q.w * k, q.h * k};
-    };
-    const float k0 = whole_pixels_ratio(r.rect[0], r.src[0], px_per_unit), k1 = whole_pixels_ratio(r.rect[1], r.src[1], px_per_unit);
-    if (r.shown[0] && r.shown[1] && !r.framed && std::fabs(k0 - k1) < 0.0001f) { // of one size: they stay side by side
-        for (Rect &q : r.rect) shrink(q, k0, r.w / 2.0f, r.h / 2.0f);
-        return;
-    }
-    for (int i = 0; i < 2; ++i)
-        if (r.shown[i] && !(r.framed && i != r.first))
-            shrink(r.rect[i], i ? k1 : k0, r.rect[i].x + r.rect[i].w / 2.0f, r.rect[i].y + r.rect[i].h / 2.0f);
-}
-
 // Where the window has room for a line of help without covering the game: the largest free band beside,
 // above or under the screens, or beside the touch screen's own 320 columns when its picture is widened
 // (the game keeps its buttons in the middle). `window` and `rects` in the same units; empty (w = 0)
