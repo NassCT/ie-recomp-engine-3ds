@@ -15,11 +15,15 @@ namespace {
 // The game's windows (buttons, plates, gauges, text over the field) are pictures of the main program, drawn one by one by
 // this function: (all of them, screen, table, number), called from the game's module for each one shown.
 constexpr uint32_t kDrawWindow = 0x0016B864u;
+// The letters written over them, layer by layer: (all of them, screen, layer).
+constexpr uint32_t kDrawLetters = 0x00164604u;
 constexpr uint32_t kField = 0; // the screen a match is played on
 constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kFieldClass = 0x00F3DEF8u;
+constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
 
 const GameMemory memory;
 uint32_t choice = 0, choice_class = 0; // the second scene whose choice is ours
+bool placed = false; // a placement is ours
 bool asked = false; // our display has it now
 int left = 0;       // frames still without its windows once a command was taken: the game closes its menu
 constexpr int kClosing = 30; // then they are back, as the scene may ask something else
@@ -31,9 +35,13 @@ uint32_t scene(uint32_t at) { // the main scene (0x2C) and the second one (0x30)
     return found && memory.readable(found, 0x10) ? found : 0;
 }
 
+bool on_placement() {
+    const uint32_t main = scene(0x2C), type = main ? memory.u32(main) : 0;
+    return type == kPlacementClass || type == kTimeOutClass;
+}
 bool on_field() {
     const uint32_t main = scene(0x2C);
-    return main && memory.u32(main) == kFieldClass;
+    return main && (memory.u32(main) == kFieldClass || (placed && on_placement()));
 }
 
 // The band is one sprite: a plate over the whole width, then the two crests at its ends. Its number changes with the match.
@@ -49,12 +57,17 @@ void band(std::vector<int> &out) {
     }
 }
 
-bool on_window(Ctx *ctx, uint32_t, RecompFn) {
+bool leave_out(Ctx *ctx, uint32_t target) {
     if (!on.load(std::memory_order_relaxed) || ctx->r[1] != kField || !on_field()) return false;
-    const uint32_t second = scene(0x30);
+    if (placed && on_placement()) return true;
+    const uint32_t second = target == kDrawWindow ? scene(0x30) : 0;
     if (!second || (!asked && left <= 0)) return false;
     if (asked) choice = second, choice_class = memory.u32(second);
-    if (second != choice || memory.u32(second) != choice_class) return false;
+    return second == choice && memory.u32(second) == choice_class;
+}
+
+bool on_window(Ctx *ctx, uint32_t target, RecompFn) {
+    if (!leave_out(ctx, target)) return false;
     ctx->r[0] = 0;
     return true;
 }
@@ -66,9 +79,11 @@ void waiting(bool now) {
     left = now ? kClosing : std::max(0, left - 1);
 }
 
+void placing(bool now) { placed = now; }
+
 void install() {
     hidden_sprites::add_source(band);
-    kernel::add_call_hook({kDrawWindow}, on_window);
+    kernel::add_call_hook({kDrawWindow, kDrawLetters}, on_window);
 }
 
 } // namespace game::match_hide

@@ -33,6 +33,19 @@ class MatchRuleTest(unittest.TestCase):
         self.assertFalse(ie3lib.should_force(True, False, 0, 3))   # first half
         self.assertFalse(ie3lib.should_force(False, True, 0, 3))   # game 1: never
 
+    def test_feed(self):
+        players = {3: {"name": "Nathan Swift", "place": 4, "x": 300, "z": 600},
+                   9: {"name": "Axel Blaze", "place": 10, "x": 310, "z": 400}}
+        self.assertEqual(ie3lib.feed_command({"players": players, "holder": 3}, "Axel"), "up")
+        self.assertEqual(ie3lib.feed_command({"players": players, "holder": 9}, "Axel"), "")
+        self.assertIsNone(ie3lib.feed_command({"players": players, "holder": 20}, "Axel"))
+        self.assertIsNone(ie3lib.feed_command({"players": players, "holder": 3}, "Mark"))
+
+    def test_half_time(self):
+        self.assertTrue(ie3lib.is_half_time("HalfTimeResults", 0x3A))
+        self.assertTrue(ie3lib.is_half_time("HalfTimeFormation", 0x3A))
+        self.assertFalse(ie3lib.is_half_time("HalfTimeFormation", 0))   # the formation screen before kick-off
+
 
 class AddressTest(unittest.TestCase):
     def test_score_is_the_real_one(self):

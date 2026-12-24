@@ -259,6 +259,9 @@ void test_choice() {
     m.no_areas();
     r = l.frame(m, kManager, press(kA));
     CHECK(r.taken == 0 && r.action.kind == Action::None && r.view.screen == Screen::None);
+    m.scene(kPlacement, 8); // the rival's substitutions: a tap goes on
+    r = l.frame(m, kManager, press(kA));
+    CHECK(r.taken == kA && r.action.kind == Action::Press && r.action.x == 160 && r.action.y == 120);
     m.scene(kAction, 0x17); // a place of the field: a team-mate, as a point of the picture
     r = l.frame(m, kManager, press(kA, kRight));
     CHECK(r.action.kind == Action::Press && r.action.x == int((330 - 100) * 1.25) && r.action.y == int((220 - 100) * 1.25));

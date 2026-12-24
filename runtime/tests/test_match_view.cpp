@@ -323,7 +323,68 @@ void test_names() {
 
 } // namespace
 
+void test_stages() {
+    Fake f;
+    f.w32(kScene, 0x00F3F250), f.w8(kScene + 0x0C, 0x0E); // the placement
+    f.area(0, 1, 50, 200), f.area(1, 2, 190, 200), f.area(2, 0x0F, 290, 30);
+    f.w32(0x08B442E0, 310u << 12), f.w32(0x08B442E4, 383u << 12);
+    Match v = read(f, f, kManager);
+    CHECK(v.on && v.scene && !v.play && v.stage == Stage::Placement && v.kick_off && v.buttons.size() == 2 && v.choice.face == Face::None);
+    f.area(2, 0x15, 290, 30); // a button we don't know: the game's own screen stays
+    CHECK(!read(f, f, kManager).on);
+    f.area(2, 0x0F, 290, 30);
+    f.w32(kScene, 0x00F3EAE0), f.w32(0x08B442E4, 100u << 12);
+    v = read(f, f, kManager);
+    CHECK(v.on && v.stage == Stage::TimeOut && !v.kick_off);
+
+    // the rival's substitution: Joe's place goes to Zed, who was on the bench
+    LineUps ups;
+    f.w32(kScene, 0x00F3DEF8), f.w8(kScene + 0x0C, 4);
+    f.player(16, "Joe", 3, 5, 1), f.player(17, "Zed", 3, 13, 4);
+    v = read(f, f, kManager), ups.frame(v);
+    CHECK(v.play && v.changes.empty());
+    f.w32(kScene, 0x00F3F250), f.w8(kScene + 0x0C, 5);
+    f.player(16, "Joe", 3, 13, 1), f.player(17, "Zed", 3, 5, 4);
+    v = read(f, f, kManager), ups.frame(v); // changed before its screen is there
+    CHECK(v.on && v.changes.empty());
+    f.w8(kScene + 0x0C, 8);
+    v = read(f, f, kManager), ups.frame(v);
+    CHECK(v.on && v.stage == Stage::Change && v.changes.size() == 1 && v.changes[0].out == 16 && v.changes[0].in == 17);
+    LineUps late; // a state loaded there: nothing is known, the game's own screen stays
+    v = read(f, f, kManager), late.frame(v);
+    CHECK(!v.on && v.scene && v.changes.empty());
+}
+
+void test_figures() {
+    Fake f;
+    f.w32(kScene, 0x00F4066C), f.w8(kScene + 0x0C, 6), f.w8(kMatch + 0x19C, 8);
+    constexpr uint32_t kFigures = 0x08B3D6C4, kGoals = 0x15300000;
+    f.w32(kFigures, 200), f.w32(kFigures + 16, 100);
+    f.w16(kFigures + 4, 2), f.w16(kFigures + 6, 3), f.w8(kFigures + 0x0B, 7), f.w8(kFigures + 16 + 0x0B, 120);
+    f.w32(kMatch + 0x1C4, kGoals);
+    f.w32(kMatch + 0x1C8, 31), f.w32(kMatch + 0x1D8, 1);           // ours: the records 31, 0 and 1
+    f.w32(kMatch + 0x1CC, 0xFFFFFFFF), f.w32(kMatch + 0x1DC, 0xFFFFFFFF); // none
+    const auto goal = [&](uint32_t i, uint32_t frames, uint32_t who, uint32_t kind) {
+        f.w32(kGoals + 16 * i, frames), f.w16(kGoals + 16 * i + 4, who), f.w8(kGoals + 16 * i + 8, kind);
+    };
+    goal(31, 4968, 1, 1), goal(0, 600, 2, 12), goal(1, 900, 2, 4); // the middle one is not a goal
+    f.area(0, 0x11, 0, 130), f.area(1, 0x12, 190, 130), f.area(2, 1, 120, 200); // the lists of goals, and Continue
+    Match v = read(f, f, kManager);
+    CHECK(v.buttons.size() == 1);
+    const Figures &a = v.figures[0], &b = v.figures[1];
+    CHECK(v.on && v.stage == Stage::Stats && !v.over && a.shots == 7 && b.shots == 99 && a.techniques == 5 && b.techniques == 0);
+    CHECK(a.possession == 67 && b.possession == 33 && b.goals.empty() && a.goals.size() == 2);
+    CHECK(a.goals.size() == 2 && a.goals[0].player == 1 && a.goals[0].half == 1 && a.goals[0].seconds == 165 && a.goals[1].half == 2);
+    f.w8(kMatch + 0x19C, 12), f.w32(kFigures, 0), f.w32(kFigures + 16, 0);
+    v = read(f, f, kManager);
+    CHECK(v.over && v.figures[0].possession == 0 && v.figures[1].possession == 0);
+    f.w8(kScene + 0x0C, 9);
+    CHECK(!read(f, f, kManager).on);
+}
+
 int main() {
+    test_stages();
+    test_figures();
     test_play();
     test_duel();
     test_shot();

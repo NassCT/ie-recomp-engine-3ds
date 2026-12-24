@@ -5225,6 +5225,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (field_elsewhere) match_scene = {};
             match_scene.mover = button_view.player;
             match_scene.view_w = layout.src[1].w / 1.25f;
+            if (match_scene.shown() && layout.src[1].w > 0) { // the console's own 320x240 of a picture that may show more, as draw_button_play
+                const SDL_FRect &to = layout.rect[1], &from = layout.src[1];
+                const float k = to.w / from.w, left = to.x + ((from.w - float(BOTTOM_WIDTH)) / 2 - from.x) * k;
+                float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                SDL_RenderCoordinatesToWindow(renderer, left, to.y, &x0, &y0);
+                SDL_RenderCoordinatesToWindow(renderer, left + float(BOTTOM_WIDTH) * k, to.y + to.h, &x1, &y1);
+                match_scene.touch = {x0, y0, x1 - x0, y1 - y0};
+            }
             const bool match_drawn = match_scene.shown();
             if (!paused) game::match_hide::on.store(match_drawn, std::memory_order_relaxed);
             pause_menu::set_match(match_scene);
@@ -5245,7 +5253,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 int ww = 0, wh = 0;
                 SDL_GetWindowSize(window, &ww, &wh);
-                hints_area = free_band({0, 0, float(ww), float(wh)}, layout.as_result(), on_window);
+                const float score = match_drawn ? match_hud::plan(float(ww), float(wh), pause_menu::interface_scale(), 0).score.h : 0; // ours
+                hints_area = free_band({0, score, float(ww), float(wh) - score}, layout.as_result(), on_window);
                 if (hints_area.w > 0)
                     for (const auto &h : button_view.hints)
                         for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"R", C_R}, {"SELECT", C_SELECT}})

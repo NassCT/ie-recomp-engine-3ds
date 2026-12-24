@@ -35,6 +35,7 @@ constexpr int kPlayers = 32; // ids: 0-15 ours, 16-31 the rival's
 
 struct Player {
     bool on = false;    // on the field
+    int place = 0;      // of the formation, 1 to 11; the bench from 12
     bool keeper = false;
     int shirt = 0;
     int element = 0;    // 1 wind, 2 wood, 3 fire, 4 earth
@@ -67,6 +68,30 @@ struct Command {
 
 enum class Face { None, Duel, Shot, Block }; // as the game asks: 0, 1 and 2 of its own functions
 
+// What the match waits for, when the ball is not in play.
+enum class Stage {
+    Other,
+    Placement, // the kick-off or a set piece: our players may be moved
+    TimeOut,
+    Change,    // the rival's substitutions, until the player goes on
+    Stats,     // the figures, at half-time and at the end
+};
+
+struct Change {
+    int out = -1, in = -1; // roster ids
+};
+
+struct Goal {
+    int player = -1;  // a roster id
+    int half = 0;     // 1 and 2, then 3 and 4 in extra time
+    int seconds = 0;  // of that half
+};
+
+struct Figures {
+    int shots = 0, techniques = 0, possession = 0; // possession: out of a hundred
+    std::vector<Goal> goals;
+};
+
 constexpr int kMostCommands = 10; // 8 of the game's list and the two extra ones
 
 struct Choice {
@@ -87,12 +112,23 @@ struct Match {
     int seconds = 0;
     std::string team[2];     // in the game's bytes
     int team_number[2] = {0, 0}; // of team.pkb (cartridge_names.h): what the game's scoreboard shows
+    Stage stage = Stage::Other;
+    std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu
+    int button = 0;                         // the one the buttons would press, 0 for none
+    bool tap = false;                       // no button: the game goes on with a tap anywhere, or A
+    bool kick_off = false;                  // the ball is on the middle of the field
+    bool over = false;                      // Stats: of the whole match
+    std::vector<Change> changes;
+    Figures figures[2];
     int holder = -1;
     float ball_x = 0, ball_z = 0;
     float view_x = 0, view_z = 0; // world units at the left and top of the touch screen
     Player player[kPlayers];
     Choice choice;
 };
+
+// The touch areas of the two buttons of a placement, a time-out and the figures.
+constexpr int kButtonGo = 0x01, kButtonMenu = 0x02;
 
 // Everything above. `manager`: the play manager. Outside a match, a Match that is not `on`.
 Match read(const button_play::Memory &m, Calls &game, uint32_t manager);
@@ -104,6 +140,18 @@ bool take_command(const button_play::Memory &m, Calls &game, uint32_t manager, i
 
 // The game's button of a command of a shot on its way, by its `place`; false when it is not on screen.
 bool button_of(const button_play::Memory &m, int place, button_play::Area &out);
+
+// Who came in for whom since the ball was last in play: the game's screen says it with words of its own.
+class LineUps {
+public:
+    // Once a frame. At a Change it fills `changes`; without any (a state loaded there) the game's own screen is left on.
+    void frame(Match &v);
+
+private:
+    int place_[kPlayers] = {};
+    bool known_ = false;
+    std::vector<Change> found_;
+};
 
 // The choice between the commands, two a row: the directions, A, B to let a shot go, and a click on one of ours.
 class Chooser {

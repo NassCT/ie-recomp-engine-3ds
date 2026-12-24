@@ -63,7 +63,12 @@ uint32_t replay_loads();     // counts the loads (begin, steps, end, a failed be
 std::string take_message();
 // true once after a state was loaded (savestate or rewind): the frontend restarts its sound
 bool take_loaded();
+// counts the states loaded, rewind and replays too: what a hook learned before one may not hold after it
+uint32_t loads();
 // true when a save or load waits for its safe point
 bool pending();
+
+// How many times the game started again from its boot state (it does after a story match lost).
+uint32_t restarts();
 
 } // namespace savestate

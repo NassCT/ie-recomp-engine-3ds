@@ -92,6 +92,7 @@ struct View {
     int player = -1; // the one they move on the field, a roster id
     int marker_x = 0, marker_y = 0;
     bool choice = false;
+    bool tap = false; // the game waits for a tap anywhere, which A gives
     Area area{};
     std::vector<Hint> hints{};
 };
@@ -106,6 +107,9 @@ struct Result {
 
 // The areas shown now on the bottom screen, one an id (the largest).
 std::vector<Area> read_areas(const Memory &m);
+
+// The placement shows the rival's substitutions, and goes on with a tap anywhere once they have been up for a moment.
+constexpr bool shows_change(uint32_t state) { return state == 8 || state == 9; }
 
 class Logic {
 public:

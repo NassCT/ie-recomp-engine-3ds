@@ -18,6 +18,7 @@
 #include "log.h"
 #include "memory.h"
 #include "platform.h"
+#include "savestate.h"
 #include "session.h"
 #include "ui/ui_lang.h"
 
@@ -32,6 +33,7 @@ struct Game {
     std::filesystem::path file;
     bool loaded = false;
     long long frame = 0;
+    uint32_t restarts = 0; // savestate::restarts() seen
     // assist() comes from the game's thread too (a quick load), while the window's thread draws the
     // timer: the reasons wait here for the window's thread
     std::mutex assist_lock;
@@ -109,6 +111,10 @@ void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, boo
     take_assists();
     if (timer_on && !g.run.timer_on()) load_file();
     g.run.set_enabled(timer_on, stats_on);
+    if (const uint32_t restarts = savestate::restarts(); restarts != g.restarts) {
+        g.restarts = restarts;
+        g.run.game_restarted();
+    }
     g.run.clock(kernel::ticks(), counting, replay);
     if (new_state) g.run.state(st);
     g.run.buttons(buttons_held, uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(

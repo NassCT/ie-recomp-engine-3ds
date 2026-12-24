@@ -1,6 +1,7 @@
 // Our own display of a match over the field ([video] native_screens), drawn at the window's resolution from
 // game/match_view.h: the score and the clock, a map of the pitch and the player being moved while the ball is in play;
-// in a duel or a shot, the two players face to face with their FP and TP, the totals the game gives, and every command
+// the placement, the time-out and the
+// substitutions; the figures at half-time and at the end; in a duel or a shot, the two players face to face with their FP and TP, the totals the game gives, and every command
 // with its cost or the reason it cannot be taken. docs/IE3-MATCH.md, "The match shown by the port".
 //
 // The look is kStyle alone (match_hud.cpp): its colours, sizes and roundings are changed there, never in the drawing.
@@ -28,6 +29,7 @@ struct Scene {
     game::match_view::Match match;
     int line = 0;  // the command chosen, in Choice::commands
     int mover = -1; // the player the buttons move, a roster id
+    Box touch;        // the touch screen's 320x240 in the window (w is 0: not shown): our buttons stand on the game's
     float view_w = 0; // width of the field on screen, world units: the frame on the map (0: none)
     bool shown() const { return match.on; }
 };

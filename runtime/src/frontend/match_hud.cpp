@@ -24,6 +24,7 @@ using game::match_view::Face;
 using game::match_view::Match;
 using game::match_view::Player;
 using game::match_view::Refusal;
+using game::match_view::Stage;
 
 constexpr ImU32 rgba(int r, int g, int b, float a = 1.0f) { return IM_COL32(r, g, b, int(a * 255.0f + 0.5f)); }
 struct Two { // from the top (or the outer edge) to the bottom
@@ -41,6 +42,7 @@ constexpr struct {
     Two ours = {rgba(20, 52, 140), rgba(12, 30, 92)}, theirs = {rgba(120, 32, 40), rgba(66, 16, 26)};
     ImU32 us_bar = rgba(23, 92, 230), them_bar = rgba(222, 52, 34);
     ImU32 digits = rgba(4, 10, 30);
+    Two page = {rgba(10, 24, 62), rgba(5, 11, 30)};
     ImU32 fp = rgba(255, 210, 30), tp = rgba(61, 220, 106), gauge = rgba(255, 255, 255, 0.20f);
     ImU32 element[5] = {rgba(120, 134, 176), rgba(30, 167, 236), rgba(47, 174, 75), rgba(241, 81, 44), rgba(217, 146, 42)};
     float element_dark = 0.42f; // the far end of a side's colour, a part of it
@@ -125,6 +127,11 @@ std::string decoded(const std::string &bytes) {
 }
 const Player *player(const Match &m, int id) { return id >= 0 && id < game::match_view::kPlayers ? &m.player[id] : nullptr; }
 
+std::string team_name(const Match &m, int t) {
+    std::string name = game::cartridge_names::team(m.team_number[t]);
+    return name.empty() ? decoded(m.team[t]) : name;
+}
+
 void draw_score(const Draw &d, const Plan &p, const Match &m) {
     const auto &s = kStyle;
     const Box &b = p.score;
@@ -137,8 +144,7 @@ void draw_score(const Draw &d, const Plan &p, const Match &m) {
     d.dl->AddRectFilled({cx - in, b.y}, {cx + in, y1}, s.digits);
     d.box({cx - clock / 2, b.y, clock, b.h}, s.panel, 0);
     for (int t = 0; t < 2; t++) {
-        std::string name = game::cartridge_names::team(m.team_number[t]);
-        if (name.empty()) name = decoded(m.team[t]);
+        const std::string name = team_name(m, t);
         const float room = half - in - 2 * slant - 6 * u, x = t ? cx + in + slant : cx - in - slant - room;
         d.text(d.pen.heavy, 19, x, b.y + b.h / 2, s.ink, name.c_str(), room, 0.5f);
         char score[8];
@@ -342,6 +348,178 @@ void draw_command(const Draw &d, const Box &b, const Command &c, const Player *u
     d.text(d.pen.text, s.body, x, b.y + b.h * 0.72f, soft, line, room);
 }
 
+// One of the game's buttons, drawn on its own touch area so a click is still the game's.
+void draw_button(const Draw &d, const Box &b, const char *words, bool chosen) {
+    const auto &s = kStyle;
+    const float u = d.u;
+    if (chosen) d.dl->AddRectFilled({b.x - 3 * u, b.y - 3 * u}, {b.x + b.w + 3 * u, b.y + b.h + 3 * u}, IM_COL32_WHITE, (s.round_plate + 3) * u);
+    d.box(b, chosen ? Two{s.chosen, s.chosen} : s.plate, s.round_plate, chosen ? 0 : s.edge);
+    const float key = chosen && d.pen.take_button ? 40 * u : 0, pad = 16 * u;
+    d.text(d.pen.heavy, s.title, b.x + pad, b.y + b.h / 2, chosen ? s.chosen_ink : s.ink, words, b.w - 2 * pad - key, key > 0 ? 0 : 0.5f);
+    if (key > 0) d.pen.take_button(b.x + b.w - pad - 12 * u, b.y + b.h / 2, 26 * u, false);
+}
+
+Box on_window(const Box &touch, const game::button_play::Area &a) {
+    const float k = touch.w / 320, ky = touch.h / 240, in = 3 * k;
+    return {touch.x + float(a.x0) * k + in, touch.y + float(a.y0) * ky + in, float(a.x1 + 1 - a.x0) * k - 2 * in,
+            float(a.y1 + 1 - a.y0) * ky - 2 * in};
+}
+
+void draw_buttons(const Draw &d, const Scene &scene) {
+    const Match &m = scene.match;
+    if (scene.touch.w <= 0) return;
+    for (const auto &a : m.buttons) {
+        const bool go = a.id == game::match_view::kButtonGo;
+        const char *words = !go ? ui::L("Menu") : m.stage == Stage::Placement ? (m.kick_off ? ui::L("Kick off") : ui::L("Continue")) : m.stage == Stage::TimeOut ? ui::L("Resume") : ui::L("Continue");
+        Box b = on_window(scene.touch, a);
+        if (const float tall = 64 * d.u; b.h > tall) b.y += (b.h - tall) / 2, b.h = tall;
+        draw_button(d, b, words, m.stage == Stage::Stats || m.button == a.id);
+    }
+}
+
+// A title and what it means, under the score.
+void draw_title(const Draw &d, const Plan &p, const char *title, const char *words) {
+    const auto &s = kStyle;
+    const float u = d.u, w = std::min(p.score.w * 0.94f, std::max(d.width(d.pen.heavy, 28, title), d.width(d.pen.text, 18, words)) + 48 * u);
+    const Box b = {p.score.x + (p.score.w - w) / 2, p.score.y + p.score.h + 14 * u, w, 78 * u};
+    d.box(b, s.panel, s.round_panel, s.edge);
+    d.text(d.pen.heavy, 28, b.x + 18 * u, b.y + 27 * u, IM_COL32_WHITE, title, b.w - 36 * u, 0.5f);
+    d.text(d.pen.text, 18, b.x + 18 * u, b.y + 56 * u, s.soft, words, b.w - 36 * u, 0.5f);
+}
+
+void draw_face(const Draw &d, const Box &at, const Player &who) {
+    const auto &s = kStyle;
+    const int e = element_of(who.element);
+    d.box(at, {s.element[e], darker(s.element[e], s.element_dark)}, s.round_small);
+    if (!d.pen.face || !d.pen.face(who, at.x, at.y, at.w))
+        d.icon(kElementIcon[e], at.x + at.w / 2, at.y + at.h / 2, at.w * 0.66f, IM_COL32_WHITE, s.element[e]);
+}
+
+// The game goes on with a tap anywhere, so a click on this one too.
+void draw_tap(const Draw &d, float middle, float y) {
+    const float u = d.u, w = 210 * u;
+    draw_button(d, {middle - w / 2, y, w, 56 * u}, ui::L("Continue"), true);
+}
+
+// Who leaves on the left, who comes in on the right, one pair a line.
+void draw_changes(const Draw &d, const Match &m, float w, float h) {
+    const auto &s = kStyle;
+    const float u = d.u, row = 76 * u, head = 92 * u, wide = 620 * u, tall = head + row * float(m.changes.size()) + 84 * u;
+    const Box b = {(w - wide) / 2, (h - tall) / 2, wide, tall};
+    d.box(b, s.panel, s.round_panel, s.edge);
+    d.text(d.pen.heavy, 30, b.x + 20 * u, b.y + 30 * u, s.accent, ui::L("Substitution"), wide - 40 * u, 0.5f);
+    d.text(d.pen.heavy, s.name, b.x + 20 * u, b.y + 64 * u, s.ink, team_name(m, 1).c_str(), wide - 40 * u, 0.5f);
+    float y = b.y + head;
+    for (const auto &c : m.changes) {
+        const float middle = 44 * u, side = (wide - 32 * u - middle) / 2;
+        for (int i = 0; i < 2; i++) {
+            const Player *who = player(m, i ? c.in : c.out);
+            if (!who) continue;
+            const Box at = {b.x + 16 * u + (i ? side + middle : 0), y, side, row - 10 * u};
+            d.box(at, i ? s.plate : Two{s.off, s.off}, s.round_plate, s.edge);
+            const float square = at.h - 10 * u;
+            draw_face(d, {at.x + 5 * u, at.y + 5 * u, square, square}, *who);
+            char number[8];
+            std::snprintf(number, sizeof number, "%d", who->shirt);
+            const float x = at.x + square + 16 * u;
+            d.text(d.pen.heavy, s.title, x, at.y + at.h / 2, i ? s.accent : s.off_ink, number, 36 * u);
+            d.text(d.pen.heavy, s.title, x + 42 * u, at.y + at.h / 2, i ? s.ink : s.off_ink, decoded(who->name).c_str(), at.x + at.w - x - 52 * u);
+        }
+        const float cx = b.x + wide / 2, cy = y + (row - 10 * u) / 2, r = 9 * u;
+        d.dl->AddTriangleFilled({cx - r, cy - r}, {cx + r, cy}, {cx - r, cy + r}, s.accent);
+        y += row;
+    }
+    if (m.tap) draw_tap(d, b.x + wide / 2, b.y + tall - 70 * u);
+}
+
+// The figures at half-time and at the end: a page of the whole window, in the 1280x720 of the design.
+void draw_figures(const Draw &d, const Scene &scene, float w, float h) {
+    const auto &s = kStyle;
+    const Match &m = scene.match;
+    const float u = d.u, cw = std::min(w - 56 * u, 1.72f * h), x0 = (w - cw) / 2, y0 = std::max(0.0f, (h - 720 * u) / 2), gap = 16 * u;
+    d.box({0, 0, w, h}, s.page, 0);
+    d.text(d.pen.heavy, 40, x0, y0 + 40 * u, IM_COL32_WHITE, m.over ? ui::L("Full time") : ui::L("Half-time"), cw);
+
+    const Box top = {x0, y0 + 76 * u, cw, 96 * u};
+    const float in = 190 * u, cx = w / 2, slant = 24 * u, y1 = top.y + top.h;
+    d.shape({top.x, top.y}, {cx - in + slant, top.y}, {cx - in, y1}, {top.x, y1}, s.ours, false);
+    d.shape({cx + in, top.y}, {top.x + cw, top.y}, {top.x + cw, y1}, {cx + in - slant, y1}, s.theirs, false);
+    d.shape({cx - in + slant, top.y}, {cx + in, top.y}, {cx + in - slant, y1}, {cx - in, y1}, {s.digits, s.digits}, false);
+    d.text(d.pen.heavy, 48, cx - 20 * u, top.y + top.h / 2, s.soft, "-", 40 * u, 0.5f);
+    for (int t = 0; t < 2; t++) {
+        char score[8];
+        std::snprintf(score, sizeof score, "%d", m.score[t]);
+        d.text(d.pen.heavy, 56, t ? cx + 30 * u : cx - 150 * u, top.y + top.h / 2, IM_COL32_WHITE, score, 120 * u, 0.5f);
+        const float room = cw / 2 - in - 48 * u;
+        d.text(d.pen.heavy, 30, t ? cx + in + 24 * u : top.x + 24 * u, top.y + top.h / 2, IM_COL32_WHITE, team_name(m, t).c_str(), room, t ? 1.0f : 0.0f);
+    }
+
+    const float half = (cw - gap) / 2, y2 = y1 + gap, tall = 262 * u;
+    const Box left = {x0, y2, half, tall}, right = {x0 + half + gap, y2, half, tall};
+    for (const Box *b : {&left, &right}) d.box(*b, s.panel, s.round_panel, s.edge);
+    d.text(d.pen.heavy, 20, left.x + 20 * u, left.y + 26 * u, s.accent, ui::L("The match"), half - 40 * u);
+    const struct {
+        const char *name;
+        int of[2];
+        bool part;
+    } rows[] = {{ui::L("Shots"), {m.figures[0].shots, m.figures[1].shots}, false},
+                {ui::L("Techniques"), {m.figures[0].techniques, m.figures[1].techniques}, false},
+                {ui::L("Possession"), {m.figures[0].possession, m.figures[1].possession}, true}};
+    float y = left.y + 66 * u;
+    for (const auto &r : rows) {
+        const float bx = left.x + 20 * u, bw = half - 40 * u;
+        d.text(d.pen.text, 20, bx, y, s.ink, r.name, bw, 0.5f);
+        for (int t = 0; t < 2; t++) {
+            char n[12];
+            std::snprintf(n, sizeof n, r.part ? "%d %%" : "%d", r.of[t]);
+            d.text(d.pen.heavy, 24, t ? bx + bw - 90 * u : bx, y, IM_COL32_WHITE, n, 90 * u, t ? 1.0f : 0.0f);
+        }
+        const int all = r.of[0] + r.of[1];
+        const float by = y + 20 * u, bh = 9 * u, cut = bx + bw * (all ? std::clamp(float(r.of[0]) / float(all), 0.0f, 1.0f) : 0.5f);
+        d.dl->AddRectFilled({bx, by}, {bx + bw, by + bh}, all ? s.them_bar : s.gauge, bh / 2);
+        if (all && cut > bx + bh) d.dl->AddRectFilled({bx, by}, {cut, by + bh}, s.us_bar, bh / 2);
+        if (all && cut > bx + bh && cut < bx + bw - bh) d.dl->AddRectFilled({cut - 1.5f * u, by - 2 * u}, {cut + 1.5f * u, by + bh + 2 * u}, IM_COL32_WHITE);
+        y += 66 * u;
+    }
+
+    d.text(d.pen.heavy, 20, right.x + 20 * u, right.y + 26 * u, s.accent, ui::L("Goals"), half - 40 * u);
+    for (int t = 0; t < 2; t++) {
+        const auto &goals = m.figures[t].goals;
+        const float gw = (half - 40 * u - gap) / 2, gx = right.x + 20 * u + (t ? gw + gap : 0), line = 50 * u;
+        d.dl->AddRectFilled({gx, right.y + 48 * u}, {gx + gw, right.y + 52 * u}, t ? s.them_bar : s.us_bar, 2 * u);
+        if (goals.empty()) d.text(d.pen.text, 17, gx, right.y + 78 * u, s.soft, ui::L("No goal yet"), gw);
+        const size_t most = 4, from = goals.size() > most ? goals.size() - most : 0; // the last ones
+        for (size_t i = from; i < goals.size(); i++) {
+            const Player *who = player(m, goals[i].player);
+            const float gy = right.y + 60 * u + float(i - from) * line, square = 42 * u;
+            if (who) draw_face(d, {gx, gy, square, square}, *who);
+            const char *when = goals[i].half == 1 ? ui::L("1st half") : goals[i].half == 2 ? ui::L("2nd half") : ui::L("Extra time");
+            char time[64];
+            std::snprintf(time, sizeof time, "%s \xC2\xB7 %02d:%02d", when, goals[i].seconds / 60, goals[i].seconds % 60);
+            const float tx = gx + square + 10 * u, room = gw - square - 10 * u;
+            d.text(d.pen.heavy, s.name, tx, gy + 13 * u, s.ink, who ? decoded(who->name).c_str() : "?", room);
+            d.text(d.pen.text, s.small, tx, gy + 32 * u, s.soft, time, room);
+        }
+    }
+
+    std::vector<const Player *> tired; // ours on the field, the least FP left first
+    for (int i = 0; i < game::match_view::kPlayers / 2; i++)
+        if (const Player &one = m.player[i]; one.place >= 1 && one.place <= 11 && one.fp < one.fp_max) tired.push_back(&one);
+    std::stable_sort(tired.begin(), tired.end(), [](const Player *a, const Player *b) { return a->fp * b->fp_max < b->fp * a->fp_max; });
+    const float y3 = y2 + tall + 30 * u;
+    if (!tired.empty()) d.text(d.pen.heavy, 20, x0, y3, s.accent, ui::L("Most tired"), cw);
+    const float each = (cw - 3 * gap) / 4;
+    for (size_t i = 0; i < tired.size() && i < 4; i++) {
+        const Box b = {x0 + float(i) * (each + gap), y3 + 20 * u, each, 66 * u};
+        d.box(b, s.plate, s.round_plate, s.edge);
+        const float square = 56 * u, tx = b.x + square + 16 * u;
+        draw_face(d, {b.x + 5 * u, b.y + 5 * u, square, square}, *tired[i]);
+        d.text(d.pen.heavy, s.name, tx, b.y + 21 * u, s.ink, decoded(tired[i]->name).c_str(), b.x + b.w - tx - 10 * u);
+        d.gauge(tx, b.y + 46 * u, b.x + b.w - tx - 6 * u, ui::L("FP"), tired[i]->fp, tired[i]->fp_max, s.fp);
+    }
+    draw_buttons(d, scene);
+}
+
 } // namespace
 
 Plan plan(float w, float h, float scale, size_t commands) {
@@ -385,7 +563,17 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     const Choice &c = m.choice;
     const Plan p = plan(w, h, scale, c.waiting ? c.commands.size() : 0);
     const Draw d{pen, p.fit};
+    if (m.stage == Stage::Stats) return draw_figures({pen, std::min(p.fit, h / 720)}, scene, w, h); // all of the page is on the window
     draw_score({pen, p.score_fit}, p, m);
+    if (m.stage != Stage::Other) {
+        if (m.stage == Stage::Change) return draw_changes(d, m, w, h);
+        draw_map(d, p, scene);
+        if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
+        if (m.buttons.empty()) return; // the game is not waiting yet
+        if (m.stage == Stage::TimeOut) draw_title(d, p, ui::L("Time-out"), ui::L("The match is waiting. Give your orders."));
+        else draw_title(d, p, ui::L("Place your players"), ui::L("You can move them before the ball is in play."));
+        return draw_buttons(d, scene);
+    }
     if (p.commands.empty()) {
         if (!m.play) return;
         draw_map(d, p, scene);
