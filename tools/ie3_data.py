@@ -2,7 +2,8 @@
 """Read and change Inazuma Eleven 3's game tables (roadmap 7.6, 4.1, 4.3: what ie1_data and
 ie2_data do for the DS games, IE3 gets).
 
-The tables live in the cartridge's RomFS, inside `archive_op.fa` (a Level-5 `B123` archive),
+The tables live in the cartridge's RomFS, inside `archive_op.fa` (a Level-5 `B123` archive;
+`archive_bp.fa`, `archive_sp.fa`… in the other editions),
 per language and per game tree: `<lang>/<tree>/data_iz/logic/<table>`. This tool reads them
 straight from the player's own `.3ds` dump (decrypted, "NoCrypto"), without unpacking the
 1 GB archive, and writes a mod the 3DS engine loads (`include/<archive path>`, docs/MODS.md):
@@ -159,11 +160,17 @@ def sszl_decompress(d: bytes) -> bytes:
     return bytes(out)
 
 
+def archive_name(rom: RomFs) -> str:
+    """The archive at the root of the RomFS: each edition calls its own `archive_<edition><languages>.fa`."""
+    return next((n for n in sorted(rom.files) if n.startswith("archive_") and n.endswith(".fa")), ARCHIVE)
+
+
 class B123:
     """The file index of a `B123` archive stored in the RomFS at `base`."""
 
-    def __init__(self, rom: RomFs, path: str = ARCHIVE):
+    def __init__(self, rom: RomFs, path: str | None = None):
         self.rom = rom
+        self.path = path = path or archive_name(rom)
         self.base, self.size = rom.open(path)
         h = rom._read(self.base, 0x48)
         if h[:4] != b"B123":
@@ -190,7 +197,7 @@ class B123:
 
     def read(self, path: str) -> bytes:
         if path not in self.files:
-            raise KeyError(f"{path}: not in {ARCHIVE}")
+            raise KeyError(f"{path}: not in {self.path}")
         off, size = self.files[path]
         raw = self.rom._read(self.base + self.data + off, size)
         return sszl_decompress(raw) if raw[:4] == b"SSZL" else raw
