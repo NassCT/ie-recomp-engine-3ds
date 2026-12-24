@@ -19,4 +19,7 @@ struct Portrait {
 // as it is. From the game's thread.
 bool portrait(const roster::Memory &m, const roster::Person &who, const roster::Shirt &worn, bool unpack, Portrait &out);
 
+// The pictures kept to be shown again are dropped. On the game's thread, as portrait().
+void forget_portraits();
+
 } // namespace game

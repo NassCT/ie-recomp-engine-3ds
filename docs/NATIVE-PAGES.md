@@ -13,8 +13,14 @@ finished it will be on for everyone, without a setting.
 Unlike on DS, **the game's screen still runs** and the page stands in front of it. `game/team_page.cpp` hooks five of its
 methods (opening, frame, closing, buttons, stylus): the screen gets neither the buttons nor the stylus, and the page
 writes the places into the list the screen keeps in memory. When it closes, the game itself puts that list back in the
-team: the walkers, the spots of the formation, a free number for who comes in. So nothing is written in the roster but the
-number of the shirt and the player excluded, both by the game's own functions.
+team: the walkers and the spots of the formation; a spot left free on the pitch gets the first of the bench there. So
+nothing is written in the roster but the number of the shirts (a player who comes in gets one that nobody wears) and the
+player excluded, both by the game's own functions. The closing puts back only as many lines as the team had when the screen
+opened, and nobody on the bench without a spot: the page raises that count (`kTeamLines`) and gives the spot when a free
+place is filled.
+
+The page steps aside while the game's screen is in one of its own menus (sub-state not 0): the setting was turned on
+there, or a savestate was taken there. A sort of the game's screen is undone first, or the closing would bring the list of before back.
 
 | File | What |
 |---|---|
@@ -51,5 +57,6 @@ English and French Team Ogre Attacks!, a chapter 5 save, 2026-12-24: the names, 
 the formation beside those of the game's own screens; a swap on the pitch, one with the reserve, the best team and a
 line-up of our own, each still there in the game's Formation screen or when the page is opened again; the walkers; two
 numbers swapped; Equipment, Techniques and Items opened from the page and back; drag, search and filters with the mouse; savestates taken on
-the page and on the field; the pause menu over it; Japanese, high contrast, 4:3 and wide windows. Not seen: excluding a player (this
-save has nobody who may be), a reserve of more than one row, a gamepad, Windows.
+the page and on the field; the pause menu over it; Japanese, high contrast, 4:3 and wide windows; a player excluded, then one of the reserve put in the
+free place, still there with a number of their own when the page is opened again; savestates taken in the game's own menu
+and in its sort, page off, loaded with it on. Not seen: a reserve of more than one row, a gamepad, Windows.

@@ -617,6 +617,20 @@ inline int wears(const Page& p, int number) {  // their place, -1: nobody of the
     return who == p.at + kTeamSize ? -1 : int(who - p.at);
 }
 
+// The number for who has just come into the team: their own, or the lowest that nobody wears.
+inline int number_for(const Page& p, int place) {
+    const auto taken = [&](int number) {
+        for (int i = 0; i < kTeamSize; i++)
+            if (i != place && p.at[i].uid && p.at[i].number == number) return true;
+        return false;
+    };
+    const int own = p.at[place].number;
+    if (own >= 1 && own <= kNumbers && !taken(own)) return own;
+    int free = 1;
+    while (taken(free)) free++;
+    return free;
+}
+
 inline Result wear_number(Page& p, int number) {
     if (mode_of(p) != TeamMode::Number || number < 1 || number > kNumbers) return {};
     Result r{Sound::Ok};

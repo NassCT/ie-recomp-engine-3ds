@@ -33,7 +33,7 @@ const Archive &archive() {
         Dump &d = dump();
         for (const std::string &path : d.romfs_paths()) {
             if (!path.ends_with(".fa")) continue;
-            const auto file = d.romfs_file(path);
+            const auto file = d.current_file(path);
             if (!file) continue;
             const auto read = [&](uint64_t offset, void *to, uint64_t size) {
                 return offset + size <= file->size && d.read_romfs(file->offset + offset, to, size) == size;

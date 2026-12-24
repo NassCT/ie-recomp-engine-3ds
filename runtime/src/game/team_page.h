@@ -15,7 +15,7 @@ namespace game::team_page {
 // Before the game starts, when its cartridge is the one the addresses belong to.
 void install();
 
-// Whether the page takes the place of the game's screen, from the next time it opens on.
+// Whether the page takes the place of the game's screen: from the next time it opens, or once it is back in its plain list.
 void set_on(bool value);
 
 // From the window's thread. False: the page is not open.

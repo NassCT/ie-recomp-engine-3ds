@@ -3956,6 +3956,8 @@ void forget_dialogue_faces(); // dialogue_box.h
 void forget_page_pictures();  // page_kit.h
 }
 
+void forget_page() { forget_page_pictures(); }
+
 void shutdown() {
     if (!g_st.initialized) return;
     forget_dialogue_faces();

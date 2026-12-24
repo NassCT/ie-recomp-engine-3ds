@@ -295,6 +295,20 @@ int main() {
         CHECK(p.at[2].number == 20 && p.at[11].number == 3);
         CHECK(click(p, kTeamWear + 4, info).sound == Sound::None && p.at[2].number == 20);  // the list is closed
     }
+    {  // who comes into the team: their number if nobody wears it, else the lowest free one
+        Page p = team_of(16, 4);
+        for (int i = 0; i < kTeamSize; i++) p.at[i].number = uint8_t(i + 1);
+        p.at[5].number = 0;
+        CHECK(number_for(p, 5) == 6);
+        p.at[5].number = 19;
+        CHECK(number_for(p, 5) == 19);
+        p.at[5].number = 3, p.at[7].number = 20;
+        CHECK(number_for(p, 5) == 6);
+        p.at[7].number = 2, p.at[1].number = 6;
+        CHECK(number_for(p, 5) == 8);
+        p.at[5].number = 21;
+        CHECK(number_for(p, 5) == 8);
+    }
     {  // a spot of the pitch that nobody has, after an exclusion: from the bench, from the reserve
         Page p = team_of(16, 4);
         for (int i = kEleven; i < kTeamSize; i++) p.at[i].spot = uint8_t(i + 1);
