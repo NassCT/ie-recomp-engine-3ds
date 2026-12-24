@@ -268,6 +268,13 @@ void test_lines() {
     for (int i = 0; i < 200 * 60; i++)
         if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
     check(std::abs(from - 20) <= 2 && std::abs(to - 180) <= 2, "a spaced word fills its place");
+
+    std::fill(cover.begin(), cover.end(), uint8_t(0));
+    letters::draw_word("Card", 40, 30, 150, 50, cover, 200, 60, true);
+    from = 200, to = 0;
+    for (int i = 0; i < 200 * 60; i++)
+        if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
+    check(std::abs(from - 30) <= 2 && std::abs(to - 150) <= 2, "a heavy word fills its place when asked to");
 }
 
 void test_labels() {
@@ -281,12 +288,12 @@ void test_labels() {
         const auto lines = picture_labels::find(p.hash);
         found &= lines.size() == p.lines && !lines.empty();
         for (const picture_labels::Line &l : lines) {
-            placed &= l.words > 0 && l.inks > 0 && l.stroke > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
+            placed &= l.words > 0 && l.inks > 0 && (l.stroke > 0 || l.reach > 4) && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
             for (const picture_labels::Word &w : picture_labels::words(l)) {
                 placed &= w.start < w.end;
                 written &= letters::can_write(w.text);
             }
-            if (!plain && l.around == 0xFF && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
+            if (!plain && l.around == 0xFF && l.reach == 4 && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
                 std::strlen(picture_labels::words(l)[0].text) > 4)
                 plain = &l;
         }
@@ -335,6 +342,25 @@ void test_labels() {
     check(inked > 100, "the word is written in its colour");
     check(!outside, "nothing is written around it");
     check(std::abs(first - word.start * kScale) <= kScale && std::abs(last - word.end * kScale) <= kScale, "from its start to its end");
+
+    // the big names of the techniques: heavier letters, a wide outline, here with a shadow of its own
+    picture_labels::Line big = *plain;
+    big.stroke = 0, big.reach = 8, big.drop = 0x0000FF;
+    game[size_t(plain->bottom * width + word.start) * 4 + 2] = 255, game[size_t(plain->bottom * width + word.start) * 4 + 1] = 0; // the game's shadow
+    fill(large);
+    picture_labels::write({&big, 1}, game.data(), large.data(), width, height, kScale);
+    int names = 0, shadows = 0, far = 0;
+    for (int y = 0; y < height * kScale; y++)
+        for (int x = 0; x < width * kScale; x++) {
+            const uint8_t *p = &large[size_t(y * width * kScale + x) * 4];
+            const uint32_t c = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+            names += c == ink, shadows += c == big.drop;
+            far += c != 0x005A00 && (y < (plain->top - 3) * kScale || y >= (plain->bottom + 4) * kScale || x < (word.start - 3) * kScale || x >= (word.end + 4) * kScale);
+        }
+    check(names > 100 && shadows > 20 && !far, "a wide outline and its shadow are drawn around the word only");
+    const std::vector<uint8_t> none = picture_labels::without({&big, 1}, game, width, height);
+    const uint8_t *shade = &none[size_t(plain->bottom * width + word.start) * 4];
+    check(shade[1] == 90 && shade[2] == 0, "the game's shadow is taken out too");
 }
 
 } // namespace

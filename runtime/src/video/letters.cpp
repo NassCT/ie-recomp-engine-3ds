@@ -633,11 +633,15 @@ float word_width(const std::string &text, float capital) {
     return std::max(0.0f, pen.last - pen.first) * capital / kCapital;
 }
 
-void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
+void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height, bool fill) {
     if (!face(Face::Bold).ok) return;
     const float em = capital / kCapital, natural = word_width(text, capital);
     if (natural <= 0) return;
-    draw(text, Face::Bold, em, start, std::clamp((end - start) / natural, 0.55f, 1.25f), 0, foot, cover, width, height);
+    const float stretch = std::clamp((end - start) / natural, 0.55f, fill ? 1.35f : 1.25f), left = end - start - natural * stretch;
+    const size_t letters = pen_of(text, Face::Bold).at.size();
+    const float apart = fill && left > 0 && letters > 1 ? std::min(left / float(letters - 1), 0.1f * capital) : 0;
+    if (fill) start += std::max(0.0f, left - apart * float(letters - 1)) / 2;
+    draw(text, Face::Bold, em, start, stretch, apart, foot, cover, width, height);
 }
 
 void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
