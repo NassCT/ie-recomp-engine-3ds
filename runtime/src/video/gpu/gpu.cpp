@@ -278,7 +278,7 @@ struct CachedTexture {
     uint32_t words = 0;
     std::shared_ptr<const game::control_words::Image> ours;
     int redrawn = 1; // so many times larger than the game's (redraw.h)
-    bool again = false; // redrawn_textures() then
+    bool again = false; // the pictures were drawn again then
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -820,9 +820,9 @@ struct Redrawn {
 std::unordered_map<uint64_t, Redrawn> redrawn;
 size_t redrawn_bytes = 0;
 uint64_t redrawn_clock = 0;
+bool redrawn_too_big = false; // no memory for one: the originals from then on
 
 int redraw_scale(const Texture &t) {
-    if (!redrawn_textures()) return 1;
     const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
@@ -865,14 +865,15 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     auto it = textures.find(key);
     namespace words = game::control_words;
     const uint32_t words_version = words::version();
+    const bool again = redrawn_textures() && !redrawn_too_big; // read once: it can change at any time
+    if (!again && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
     const auto with_controls = [&] {
         const uint32_t texels = t.width * t.height, scale = texels <= 32768 ? 4 : texels <= 131072 ? 3 : 2;
-        return words::drawn(h, t.width, t.height, scale, redrawn_textures(), [&](uint8_t *rgba) { decode_texture(t, rgba); });
+        return words::drawn(h, t.width, t.height, scale, again, [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
-    int larger = redraw_scale(t);
     if (it != textures.end() && it->second.hash == h) {
         CachedTexture &c = it->second;
-        const bool same = (c.is_hd || c.again == redrawn_textures()) && (!c.controls || c.words == words_version || with_controls() == c.ours);
+        const bool same = (c.is_hd || c.again == again) && (!c.controls || c.words == words_version || with_controls() == c.ours);
         if (same) {
             c.words = words_version;
             c.last_used = use_clock;
@@ -887,7 +888,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
     const auto ours = controls ? with_controls() : nullptr;
     if (ours) hd = nullptr;
-    if (hd || ours) larger = 1;
+    int larger = again && !hd && !ours ? redraw_scale(t) : 1;
     uint32_t w = hd ? hd->w : ours ? ours->w : t.width * uint32_t(larger), th = hd ? hd->h : ours ? ours->h : t.height * uint32_t(larger);
     uint32_t changes = it != textures.end() && it->second.hash != 0 && it->second.hash != h ? it->second.changes + 1 : 0;
     if (it != textures.end() && (it->second.w != w || it->second.h != th)) { // an HD texture came or went
@@ -895,11 +896,16 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         textures.erase(it);
         it = textures.end();
     }
-    if (it == textures.end())
-        it = textures.emplace(key, CachedTexture{make_texture(w, th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                                              SDL_GPU_TEXTUREUSAGE_SAMPLER),
-                                                 h, use_clock, w, th, 0, hd != nullptr, false, 0, nullptr})
-                 .first;
+    if (it == textures.end()) {
+        SDL_GPUTexture *made = nullptr;
+        if (larger > 1 && !(made = try_make_texture(w, th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER))) {
+            LOG("gpu: no memory for a redrawn picture of %ux%u, the originals from now on", w, th);
+            redrawn_too_big = true;
+            larger = 1, w = t.width, th = t.height;
+        }
+        if (!made) made = make_texture(w, th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        it = textures.emplace(key, CachedTexture{made, h, use_clock, w, th, 0, hd != nullptr, false, 0, nullptr}).first;
+    }
     it->second.last_used = use_clock;
     it->second.hash = h;
     it->second.changes = std::max(it->second.changes, changes);
@@ -908,7 +914,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     it->second.words = words_version;
     it->second.ours = ours;
     it->second.redrawn = larger;
-    it->second.again = redrawn_textures();
+    it->second.again = again && !redrawn_too_big;
     if (is_hd_out) *is_hd_out = it->second.is_hd;
     if (controls_out) *controls_out = ours != nullptr || larger > 1;
     TextureUpload u{it->second.tex, {}, w, th};
@@ -1818,6 +1824,7 @@ void shutdown() {
     hd_lru.clear();
     redrawn.clear();
     redrawn_bytes = 0;
+    redrawn_too_big = false;
     dumped.clear();
     reset_hud_state();
     hd_loaded_bytes = 0;

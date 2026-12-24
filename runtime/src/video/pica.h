@@ -75,7 +75,7 @@ int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
-// The game's own pictures drawn again four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
+// The game's own pictures drawn again, up to four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
 // Can change at any time. NTR_REDRAWN=1 or 0 wins.
 void set_redrawn_textures(bool on);
 bool redrawn_textures();

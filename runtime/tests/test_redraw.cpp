@@ -88,14 +88,20 @@ int main() {
         check(std::abs(white - before) < before / 20, "a redrawn line stays where it was", scale);
 
         const Picture sprite = larger(picture(kSprite), scale);
-        bool red = false, partly = false;
+        bool red = false, partly = false, beside = false;
         for (int y = 0; y < sprite.h; y++)
             for (int x = 0; x < sprite.w; x++) {
                 const uint8_t *c = sprite.at(x, y);
                 if (c[3] && (c[0] != 255 || c[1] != 255 || c[2] != 255)) red = true;
                 if (c[3] && c[3] != 255) partly = true;
+                // hidden, but next to a visible one: a linear filter would show it
+                for (int k = 0; k < 9 && !c[3]; k++) {
+                    const int nx = x + k % 3 - 1, ny = y + k / 3 - 1;
+                    if (nx >= 0 && ny >= 0 && nx < sprite.w && ny < sprite.h && sprite.at(nx, ny)[3] && !c[1]) beside = true;
+                }
             }
         check(!red, "a transparent pixel gives no colour to the edge of a sprite", scale);
+        check(!beside, "nor through a linear filter", scale);
         check(partly, "the edge of a sprite is smooth", scale);
     }
 

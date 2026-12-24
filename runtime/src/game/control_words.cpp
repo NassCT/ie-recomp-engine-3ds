@@ -183,6 +183,8 @@ std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32
         requests.push_back(std::move(r));
     }
     std::shared_ptr<const Image> image = e.image; // the one of the words before, until the new one is there
+    if (!image) // or the other drawing of it, just after a change of interface
+        if (const auto other = entries.find({hash, scale, !smooth}); other != entries.end()) image = other->second.image;
     while (entries.size() > kKept) {
         auto oldest = std::min_element(entries.begin(), entries.end(),
                                        [](const auto &a, const auto &b) { return a.second.used < b.second.used; });

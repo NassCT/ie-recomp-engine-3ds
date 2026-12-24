@@ -81,6 +81,8 @@ void exchange() {
     CHECK(version() != v);
     const auto image = drawn(hash, 2, 2, 1, false, decode);
     CHECK(image && image->rgba[0] == 9);
+    CHECK(drawn(hash, 2, 2, 1, true, decode) == image); // drawn the other way: this one until it is ready
+    CHECK(take_requests().size() == 1);
     // another key: the old picture until the new one, and an answer for the old words is thrown away
     names[0][kA] = "E";
     set_words(true, names, "en");

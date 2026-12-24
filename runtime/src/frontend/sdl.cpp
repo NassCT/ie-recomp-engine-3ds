@@ -1369,7 +1369,7 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 }
 
 SDL_ScaleMode scale_mode() {
-    if (pica::redrawn_textures()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
+    if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;

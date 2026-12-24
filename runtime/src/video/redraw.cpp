@@ -79,6 +79,24 @@ Cut corner(const Picture &pic, int x, int y, int dx, int dy, bool &beside) {
     return flat && steep ? kBoth : flat ? kFlat : steep ? kSteep : kSlant;
 }
 
+// A transparent pixel takes the colour of a visible one beside it: a linear filter mixes the hidden colours in.
+std::vector<uint8_t> with_edges(const Picture &pic) {
+    std::vector<uint8_t> out(pic.rgba, pic.rgba + size_t(pic.w) * size_t(pic.h) * 4);
+    for (int y = 0; y < pic.h; y++)
+        for (int x = 0; x < pic.w; x++) {
+            uint8_t *to = &out[(size_t(y) * size_t(pic.w) + size_t(x)) * 4];
+            if (to[3]) continue;
+            static constexpr int kNear[8][2] = {{0, -1}, {-1, 0}, {1, 0}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+            for (const auto &n : kNear) {
+                const Pixel p = pic.at(x + n[0], y + n[1]);
+                if (!p.a) continue;
+                to[0] = uint8_t(p.r), to[1] = uint8_t(p.g), to[2] = uint8_t(p.b);
+                break;
+            }
+        }
+    return out;
+}
+
 // `in` over a part of `out`. A transparent side gives no colour of its own.
 void mix(uint8_t *out, const Pixel &in, int part) {
     const int a = out[3] * (256 - part), b = in.a * part, all = a + b;
@@ -98,6 +116,8 @@ int scale_for(uint32_t width, uint32_t height) {
 }
 
 std::vector<uint8_t> enlarge(const uint8_t *rgba, uint32_t width, uint32_t height, int scale) {
+    const std::vector<uint8_t> edges = with_edges({rgba, int(width), int(height)});
+    rgba = edges.data();
     const Picture pic{rgba, int(width), int(height)};
     const Cover &cover = kCover[scale - 2];
     const size_t line = size_t(width) * size_t(scale) * 4;
