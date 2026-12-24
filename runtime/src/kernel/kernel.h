@@ -408,12 +408,12 @@ Kernel &k();
 // Resolves a guest code address (static .code or loaded CRO) using a per-thread cache.
 RecompFn lookup(uint32_t addr);
 
-// A function of the runtime run in place of two of the game's, when the game calls them through a
-// pointer (a C++ virtual function): it gets the address called and the recompiled code there, which
+// A function of the runtime run in place of a few of the game's, when the game calls them through a
+// pointer (a C++ virtual function, or one of the program called by its module): it gets the address called and the recompiled code there, which
 // it may run itself. False: it did not, and the game's function runs once the hook has returned (better,
 // as no state can be saved while a hook is under way). Set before the game starts (game/button_play_hook.cpp).
 using CallHook = bool (*)(Ctx *ctx, uint32_t target, RecompFn fn);
-void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook);
+void set_call_hook(const std::array<uint32_t, 4> &addresses, CallHook hook);
 
 void set_paused(bool paused);
 bool is_paused();

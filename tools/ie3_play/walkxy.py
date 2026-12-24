@@ -35,7 +35,7 @@ def step_command(dx, dz, tol):
     return f"hold {'+'.join(k for k in (v, h) if k)} {frames}g"
 
 
-def walk(tx, tz, tol=0.6, steps=80):
+def walk(tx, tz, tol=0.6, steps=80, flee=True):
     map0 = m.get_state()["map"]
     stuck, last = 0, None
     for _ in range(steps):
@@ -43,6 +43,8 @@ def walk(tx, tz, tol=0.6, steps=80):
         if st["map"] != map0:
             return "MAP_CHANGED " + st["map"]
         if st["mgr"] != "Adventure":
+            if not flee:
+                return "MATCH"
             subprocess.run([sys.executable, str(Path(__file__).with_name("flee.py"))], check=False)
             m.send(["hold a 2g", "wait 20g"])
             last = None
