@@ -377,7 +377,7 @@ void Settings::load() {
         else if (k == "vsync") vsync = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
         else if (k == "smooth_textures") smooth_textures = b;
-        else if (k == "interface") screens = v == "original" || v == "original_hd" ? v : "new";
+        else if (k == "interface") screens = v == "original" || v == "new" ? v : "original_hd";
         else if (k == "resolution_auto") resolution_auto = b;
         else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
