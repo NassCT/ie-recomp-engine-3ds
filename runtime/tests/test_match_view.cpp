@@ -81,6 +81,10 @@ struct Fake final : bp::Memory, Calls {
         w8(p + 0x157, uint32_t(place));
         w32(p + 0x200, uint32_t(100 + id) << 12), w32(p + 0x204, 200u << 12);
     }
+    void area(int entry, int id, int x, int y) { // a touch area of the game's picture, 40 by 20
+        const uint32_t e = 0x08B2A6D8 + 0x24 + 0x4C * uint32_t(entry);
+        w8(e + 1, uint32_t(id)), w32(e + 0x0C, uint32_t(x / 10)), w32(e + 0x10, uint32_t(y / 10)), w32(e + 0x2C, 40), w32(e + 0x30, 20);
+    }
     void technique(int id, int kind, int tp, int element, int partners, int group) {
         const uint32_t r = kTable + 36 * uint32_t(id);
         w8(r, uint32_t(kind)), w16(r + 4, uint32_t(tp)), w8(r + 8, uint32_t(element)), w8(r + 0x0A, uint32_t(partners)), w8(r + 0x14, uint32_t(group));
@@ -198,9 +202,38 @@ void test_block() {
     const uint32_t r = kBlocks + 48;
     f.w8(r + 0x20, 2), f.w8(r + 0x24, 17), f.w8(r + 0x28, 0xFF);
     f.list[2] = 200;
+    CHECK(!read(f, f, kManager).choice.waiting); // its buttons are not there yet
+    f.area(0, 0x2F, 10, 200), f.area(1, 0x03, 270, 150);
+    f.w8(kMatch + 0x19F, 0), f.w8(kShots + 12, 17), f.w8(kShots + 21, 26), f.w8(kShots + 22, 20);
     Match v = read(f, f, kManager);
+    CHECK(v.choice.waiting && v.choice.form[0] == 20 && v.choice.form[1] == 26);
+    CHECK(v.choice.commands.size() == 2 && v.choice.commands[0].place == 0x2F && v.choice.commands[1].extra == Extra::LetGo);
+    bp::Area button;
+    CHECK(button_of(f, 0x2F, button) && button.cx() == 30 && button.cy() == 210 && !button_of(f, 0x2C, button));
+    Chooser chooser;
+    bp::Pad none, b;
+    b.down = b.held = bp::kB;
+    chooser.frame(v, none, -1);
+    CHECK(chooser.frame(v, b, -1).take == 0x03);
+    f.area(2, 0x2C, 100, 100);
+    CHECK(read(f, f, kManager).choice.commands.back().extra == Extra::NextPlayer);
     CHECK(v.choice.face == Face::Block && v.choice.defending && v.choice.us == 2 && v.choice.them == 17 && f.asked_face == 2 && f.asked_side == 0);
-    CHECK(take_command(f, f, kManager, 2) && f.taken_at == 0x00D32EB0 && f.taken == 0x2F);
+    CHECK(!take_command(f, f, kManager, 2) && f.taken_at == 0);
+    // "next player", then the same button again: nothing is taken while the game changes its menu, then the next one
+    Match w = v = read(f, f, kManager);
+    for (int i = 0; i < 20; i++) chooser.frame(v, none, -1);
+    bp::Pad a;
+    a.down = a.held = bp::kA;
+    CHECK(chooser.frame(v, none, 2).take == 0x2C);
+    w.choice.us = 3;
+    CHECK(chooser.frame(w, a, -1).take == -1 && chooser.line() == 2);
+    for (int i = 0; i < 20; i++) chooser.frame(w, none, -1);
+    CHECK(chooser.frame(w, a, -1).take == 0x2C);
+    f.why[200] = 8; // refused: still where the choice starts, A never lets the shot go by itself
+    Chooser other;
+    v = read(f, f, kManager);
+    CHECK(other.frame(v, none, -1).take == -1 && other.line() == 0 && v.choice.commands[0].refusal == Refusal::Partners);
+    f.why.clear();
     f.w8(r + 0x24, 1), f.w8(r + 0x28, 16); // our own shot, to send on: the keeper is the one faced
     v = read(f, f, kManager);
     CHECK(!v.choice.defending && v.choice.them == 16);
@@ -257,7 +290,7 @@ void test_places() {
     const float sizes[][2] = {{1280, 720}, {1920, 1080}, {3840, 2160}, {1280, 960}, {720, 1280}, {870, 487}, {640, 480}, {3440, 1440}, {400, 240}};
     for (const auto &size : sizes)
         for (const float scale : {0.75f, 1.0f, 1.25f, 1.5f, 2.0f})
-            for (const size_t count : {size_t(1), size_t(2), size_t(5), size_t(8)}) {
+            for (const size_t count : {size_t(1), size_t(2), size_t(5), size_t(8), size_t(kMostCommands)}) {
                 const Plan p = plan(size[0], size[1], scale, count);
                 CHECK(p.score.w == plan(size[0], size[1], scale, 0).score.w); // still, when a choice comes
                 CHECK(p.commands.size() == count && p.fit > 0 && p.bar.y > p.score.y + p.score.h);

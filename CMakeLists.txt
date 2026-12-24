@@ -833,6 +833,8 @@ add_test(NAME test_control_words COMMAND test_control_words)
 # the match as our own display reads it, over a made-up memory
 add_executable(test_match_view
     runtime/tests/test_match_view.cpp
+    runtime/src/game/button_play.cpp
+    runtime/src/game/match_ai.cpp
     runtime/src/game/match_view.cpp
     runtime/src/game/cartridge_names.cpp
     runtime/src/frontend/match_hud.cpp

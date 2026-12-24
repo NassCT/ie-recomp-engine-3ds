@@ -37,8 +37,10 @@ struct Pen {
     ImFont *text = nullptr, *bold = nullptr, *label = nullptr, *heavy = nullptr;
     // an icon of ui/icons_embedded.h, in the menu's drawing
     std::function<void(const char *name, float x, float y, float size, unsigned main, unsigned cut)> icon;
-    // the button that takes a command, as the device used last writes it, centred there
-    std::function<void(float x, float y, float height)> take_button;
+    // the portrait of a player in a square, false when there is none yet
+    std::function<bool(const game::match_view::Player &who, float x, float y, float side)> face;
+    // the button that takes a command, or that lets a shot go, as the device used last writes it, centred there
+    std::function<void(float x, float y, float height, bool let_go)> take_button;
 };
 
 // Where the parts go in a window of w x h; `scale`: the interface's size, 1 by default. Pure.

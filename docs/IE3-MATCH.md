@@ -194,7 +194,14 @@ The match is `*0x08B1E0C0`. A signed byte says which record is in use:
 
 The game waits for the player at these states and steps of the main scene (+0x0C, +0x0D; its touch handler, `0x00D3BE68`):
 duel 11, 12; shot 13, 33 and 23, 73; shot on its way 19, 59. A command is taken with the game's own handler of its button,
-`0x00D2FE28` (duel), `0x00D2DA34` (shot), `0x00D32EB0` (on its way): (scene, 0x2D + place in the list).
+`0x00D2FE28` (duel), `0x00D2DA34` (shot): (scene, 0x2D + place in the list). That of a shot on its way (`0x00D32EB0`) is the
+end of another function, which the recompiled code has no entry for: there the button itself is pressed, its touch area
+0x2D + place in the list, 0x03 to let the shot go, 0x2C for the next player who could act (`button_play::read_areas`).
+
+A shot stops at a player on its way (`0x00D70AC4`, at the kick) when he is near its line, has the TP and a technique whose
+`command.dat` byte 0x13 has 2 or 4 (he blocks a rival's shot) or 8 (he sends a team-mate's on).
+
+The portraits are the game's own pictures, head and shirt (`game/portrait.h`), one made a frame at most, let go after the match.
 
 The game's own frames under ours are left out (`game/match_hide.{h,cpp}`), only while ours are drawn. The band of the
 score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The buttons of a choice, their plates and their text
