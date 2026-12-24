@@ -69,8 +69,6 @@ techniques::Page g_page;
 int g_frames = 0, g_leaving = 0;
 techniques::Leave g_leave = techniques::Leave::No;
 
-uint32_t line_of(uint32_t id) { return memory.u32(kMatch + 2004) + id * 36; } // of the techniques
-
 techniques::Facts look(uint32_t screen, const techniques::Page &p) {
     techniques::Facts f;
     f.no_learning = memory.u8(kBattle);
@@ -111,7 +109,7 @@ void ask(const Game &game, uint32_t screen, techniques::Page &p, const technique
             const uint16_t id = f.lines[i].id;
             const bool known = std::any_of(std::begin(f.known), std::end(f.known), [&](const techniques::Known &k) { return k.id == id; }) ||
                                (who && who->element && id == kElements + who->element - 1);
-            p.can[i] = uint8_t(known ? TechCan::Known : !f.no_learning && game(code::kCanLearn, {kMatch, entry, line_of(id), 1}) ? TechCan::Yes : TechCan::No);
+            p.can[i] = uint8_t(known ? TechCan::Known : !f.no_learning && game(code::kCanLearn, {kMatch, entry, technique_at(memory, id), 1}) ? TechCan::Yes : TechCan::No);
         }
         for (uint32_t i = 0; i < uint32_t(kTechSlots); i++) {
             p.mates[i][0] = p.mates[i][1] = 0;
@@ -238,15 +236,6 @@ private:
     uint32_t asked_ = 0;
 } screen;
 
-TeamTechnique sheet_line(const Technique &t, int uses) {
-    TeamTechnique out;
-    out.name = technique_name(t);
-    out.kind = t.kind, out.cost = t.cost, out.element = t.element;
-    out.sign = t.sign;
-    out.grown = technique_grown(t, uses);
-    return out;
-}
-
 void TechniquesScreen::describe(TechView &v) {
     const techniques::Page &p = g_page;
     const techniques::Facts &f = facts_;
@@ -307,6 +296,15 @@ void TechniquesScreen::describe(TechView &v) {
 }
 
 } // namespace
+
+TeamTechnique sheet_line(const Technique &t, int uses) {
+    TeamTechnique out;
+    out.name = technique_name(t);
+    out.kind = t.kind, out.cost = t.cost, out.element = t.element;
+    out.sign = t.sign;
+    out.grown = technique_grown(t, uses);
+    return out;
+}
 
 void install() { screen.install(); }
 bool shown(TechView &out) { return screen.shown(out); }

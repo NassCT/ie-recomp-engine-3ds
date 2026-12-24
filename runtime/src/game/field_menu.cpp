@@ -70,7 +70,6 @@ bool given(const Line &line) { return !line.bit || (memory.u32(kProgress) >> lin
 constexpr uint32_t kFieldKeys = kModule + 0xF7F00u; // (the field, the buttons just pressed): gives them to its menu
 constexpr uint32_t kOpenList = kModule + 0x173220u; // (kind)
 constexpr uint32_t kChooseLine = kModule + 0x27C2BCu; // (window, line, 0, 1)
-constexpr uint32_t kWord = 0x0017AF84u; // (number): the text, in the language of the game
 
 // kMenu: how many lists are open, their kinds from +4, the dark veil's sprite at +0x24, then what it is about to do:
 // close lists (+0x128, how many after it), open one (+0x12A). kWindows: the window of each list.
@@ -190,24 +189,12 @@ bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
 
 // --- What it shows -------------------------------------------------------------------------------------------------
 
-// The game's text of a number, the `line`th of those that follow it, each ended by a 0.
-std::string word(const native::Game &game, uint16_t number, int line = 0) {
-    uint32_t at = game(kWord, {number});
-    std::vector<uint8_t> letters;
-    for (; at && memory.readable(at, 1) && letters.size() < 64; at++) {
-        const uint8_t c = memory.u8(at);
-        if (c && !line) letters.push_back(c);
-        if (!c && !line--) break;
-    }
-    return file_text(letters, 0, letters.size());
-}
-
 std::vector<MenuLine> read_lines(const native::Game &game, uint32_t kind) {
     std::vector<MenuLine> out;
     const List *const list = list_of(kind);
     for (int i = 0; list && i < list->count; i++) {
         const Line &line = list->lines[i];
-        out.push_back({line.item, line.word ? word(game, line.word) : word(game, list->words, i), given(line),
+        out.push_back({line.item, line.word ? native::text(game, line.word) : native::text(game, list->words, i), given(line),
                        line.list ? read_lines(game, line.list) : std::vector<MenuLine>()});
         if (!given(line)) out.back().label = "????"; // as the game writes it
     }
@@ -223,8 +210,8 @@ void read(Ctx *ctx) {
     if (open) {
         if (g_loaded.exchange(false) || !was_open) {
             now.lines = read_lines(game, kMainList);
-            now.title = word(game, list_of(kMainList)->title);
-            for (int i = 0; i < 2; i++) now.points[i] = word(game, kPointWords[i]);
+            now.title = native::text(game, list_of(kMainList)->title);
+            for (int i = 0; i < 2; i++) now.points[i] = native::text(game, kPointWords[i]);
             std::vector<uint8_t> letters(kObjectiveSize);
             for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
             now.objective = file_text(letters, 0, letters.size());

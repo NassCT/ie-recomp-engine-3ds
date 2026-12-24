@@ -93,6 +93,8 @@ std::optional<Technique> technique(const Memory &m, uint32_t id) {
     return t;
 }
 
+uint32_t technique_at(const Memory &m, uint32_t id) { return m.u32(kCommands) + id * kCommandSize; }
+
 std::string technique_name(const Technique &t) { return file_text(translated_file("logic/command.STR"), size_t(t.line) * kLine, kLine); }
 
 std::string technique_words(const Technique &t) { // what it is on a line, what it is for under it
