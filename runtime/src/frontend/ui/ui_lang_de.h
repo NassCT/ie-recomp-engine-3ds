@@ -1639,6 +1639,8 @@ inline constexpr UiText kUiGerman[] = {
      "Die 3DS-Tasten und Kurzbefehle des Ports"},
     {"The DS buttons and the port's shortcuts",
      "Die DS-Tasten und die Tastenkürzel des Ports"},
+    {"The Original interface keeps the console's own smoothing.",
+     "Die Oberfläche Original behält die Glättung der Konsole."},
     {"The PC is not keeping up at ×%d",
      "Der PC kommt bei ×%d nicht mit"},
     {"The T sign",

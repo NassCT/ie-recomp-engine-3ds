@@ -1639,6 +1639,8 @@ inline constexpr UiText kUiFrench[] = {
      "Les boutons de la 3DS et les raccourcis du portage"},
     {"The DS buttons and the port's shortcuts",
      "Les boutons de la DS et les raccourcis du portage"},
+    {"The Original interface keeps the console's own smoothing.",
+     "L'interface Originale garde le lissage de la console."},
     {"The PC is not keeping up at ×%d",
      "Le PC ne suit pas en ×%d"},
     {"The T sign",

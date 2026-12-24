@@ -1639,6 +1639,8 @@ inline constexpr UiText kUiJapanese[] = {
      "3DS のボタンと移植版のショートカット"},
     {"The DS buttons and the port's shortcuts",
      "DS のボタンと移植版のショートカット"},
+    {"The Original interface keeps the console's own smoothing.",
+     "オリジナルの画面では、3DS本体と同じなめらかさになります。"},
     {"The PC is not keeping up at ×%d",
      "PCの処理が×%dに追いついていません"},
     {"The T sign",
