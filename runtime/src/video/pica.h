@@ -75,6 +75,10 @@ int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
+// The game's own pictures drawn again four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
+// Can change at any time. NTR_REDRAWN=1 or 0 wins.
+void set_redrawn_textures(bool on);
+bool redrawn_textures();
 // the size of the 2D HUD (dialogue boxes etc.), 0.4-1.2 (GPU renderer)
 void set_hud_scale(float scale);
 // widescreen: the 3D camera's zoom, 0.6-1.2 (1: the game's own; less pulls back to show more of the

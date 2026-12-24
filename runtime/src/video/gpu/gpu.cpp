@@ -27,6 +27,7 @@
 #include "video/upscale.h"
 #include "platform.h"
 #include "video/pica.h"
+#include "video/redraw.h"
 
 #include <SDL3/SDL.h>
 
@@ -276,6 +277,8 @@ struct CachedTexture {
     bool controls = false;
     uint32_t words = 0;
     std::shared_ptr<const game::control_words::Image> ours;
+    int redrawn = 1; // so many times larger than the game's (redraw.h)
+    bool again = false; // redrawn_textures() then
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -808,8 +811,39 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
     if (s) SDL_SavePNG(s, (dir / name).string().c_str()), SDL_DestroySurface(s);
 }
 
+// The pictures drawn again lately: the steps of a character follow each other at one address.
+constexpr size_t REDRAWN_MAX_BYTES = 64u << 20;
+struct Redrawn {
+    std::vector<uint8_t> rgba;
+    uint64_t last_used = 0;
+};
+std::unordered_map<uint64_t, Redrawn> redrawn;
+size_t redrawn_bytes = 0;
+uint64_t redrawn_clock = 0;
+
+int redraw_scale(const Texture &t) {
+    if (!redrawn_textures()) return 1;
+    const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
+    return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
+}
+
+const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, const std::vector<uint8_t> &rgba) {
+    Redrawn &r = redrawn[h ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
+    r.last_used = ++redrawn_clock;
+    if (r.rgba.empty()) {
+        r.rgba = redraw::enlarge(rgba.data(), t.width, t.height, scale);
+        redrawn_bytes += r.rgba.size();
+        while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
+            const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });
+            redrawn_bytes -= old->second.rgba.size();
+            redrawn.erase(old);
+        }
+    }
+    return r.rgba;
+}
+
 SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
-                            uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr) {
+                            uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr) { // controls_out: ours, or redrawn
     if (is_hd_out) *is_hd_out = false;
     if (controls_out) *controls_out = false;
     if (rtt_margin_out) *rtt_margin_out = 0;
@@ -833,16 +867,17 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const uint32_t words_version = words::version();
     const auto with_controls = [&] {
         const uint32_t texels = t.width * t.height, scale = texels <= 32768 ? 4 : texels <= 131072 ? 3 : 2;
-        return words::drawn(h, t.width, t.height, scale, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+        return words::drawn(h, t.width, t.height, scale, redrawn_textures(), [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
+    int larger = redraw_scale(t);
     if (it != textures.end() && it->second.hash == h) {
         CachedTexture &c = it->second;
-        const bool same = !c.controls || c.words == words_version || with_controls() == c.ours;
+        const bool same = (c.is_hd || c.again == redrawn_textures()) && (!c.controls || c.words == words_version || with_controls() == c.ours);
         if (same) {
             c.words = words_version;
             c.last_used = use_clock;
             if (is_hd_out) *is_hd_out = c.is_hd;
-            if (controls_out) *controls_out = c.ours != nullptr;
+            if (controls_out) *controls_out = c.ours != nullptr || c.redrawn > 1;
             return c.tex;
         }
     }
@@ -852,7 +887,8 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
     const auto ours = controls ? with_controls() : nullptr;
     if (ours) hd = nullptr;
-    uint32_t w = hd ? hd->w : ours ? ours->w : t.width, th = hd ? hd->h : ours ? ours->h : t.height;
+    if (hd || ours) larger = 1;
+    uint32_t w = hd ? hd->w : ours ? ours->w : t.width * uint32_t(larger), th = hd ? hd->h : ours ? ours->h : t.height * uint32_t(larger);
     uint32_t changes = it != textures.end() && it->second.hash != 0 && it->second.hash != h ? it->second.changes + 1 : 0;
     if (it != textures.end() && (it->second.w != w || it->second.h != th)) { // an HD texture came or went
         replaced_textures.push_back(it->second.tex);
@@ -871,8 +907,10 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     it->second.controls = controls;
     it->second.words = words_version;
     it->second.ours = ours;
+    it->second.redrawn = larger;
+    it->second.again = redrawn_textures();
     if (is_hd_out) *is_hd_out = it->second.is_hd;
-    if (controls_out) *controls_out = ours != nullptr;
+    if (controls_out) *controls_out = ours != nullptr || larger > 1;
     TextureUpload u{it->second.tex, {}, w, th};
     if (hd) {
         u.rgba = hd->rgba;
@@ -884,6 +922,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
+        if (larger > 1) u.rgba = draw_again(t, h, larger, u.rgba);
     }
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1777,6 +1816,8 @@ void shutdown() {
     hd_files.clear();
     hd_loaded.clear();
     hd_lru.clear();
+    redrawn.clear();
+    redrawn_bytes = 0;
     dumped.clear();
     reset_hud_state();
     hd_loaded_bytes = 0;

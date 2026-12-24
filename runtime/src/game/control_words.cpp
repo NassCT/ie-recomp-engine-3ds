@@ -6,6 +6,7 @@
 #include <atomic>
 #include <list>
 #include <map>
+#include <tuple>
 #include <mutex>
 #include <utility>
 
@@ -30,7 +31,7 @@ std::array<Words, 3> words_now;
 std::string look_now;
 uint32_t words_count = 1; // one more at each change of the words
 std::atomic<uint32_t> version_now{1};
-std::map<std::pair<uint64_t, uint32_t>, Entry> entries; // by hash and scale
+std::map<std::tuple<uint64_t, uint32_t, bool>, Entry> entries; // by hash, scale, and drawn again or not
 std::vector<Request> requests;
 uint64_t clock_now = 0;
 
@@ -168,16 +169,16 @@ bool words(Language language, Words &out) {
 
 uint32_t version() { return version_now.load(std::memory_order_acquire); }
 
-std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale,
+std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, bool smooth,
                                    const std::function<void(uint8_t *)> &decode) {
     if (spots(hash).empty()) return nullptr;
     std::lock_guard lk(lock);
     if (!words_on) return nullptr;
-    Entry &e = entries[{hash, scale}];
+    Entry &e = entries[{hash, scale, smooth}];
     e.used = ++clock_now;
     if (e.words != words_count) {
         e.words = words_count;
-        Request r{hash, w, h, scale, words_count, std::vector<uint8_t>(size_t(w) * h * 4)};
+        Request r{hash, w, h, scale, words_count, smooth, std::vector<uint8_t>(size_t(w) * h * 4)};
         decode(r.original.data());
         requests.push_back(std::move(r));
     }
@@ -197,7 +198,7 @@ std::vector<Request> take_requests() {
 
 void finish(const Request &r, Image image) {
     std::lock_guard lk(lock);
-    const auto it = entries.find({r.hash, r.scale});
+    const auto it = entries.find({r.hash, r.scale, r.smooth});
     if (it == entries.end() || r.words != words_count) return; // the words changed meanwhile
     it->second.image = std::make_shared<const Image>(std::move(image));
     version_now.fetch_add(1, std::memory_order_release);

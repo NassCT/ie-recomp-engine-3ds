@@ -19,6 +19,7 @@
 #include "pause_menu_kit.h"
 #include "settings.h"
 #include "ui/ui_lang.h"
+#include "video/redraw.h"
 
 namespace frontend::control_art {
 namespace {
@@ -535,9 +536,10 @@ void letter(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float px, What what, bool pale
 
 // ---- A texture with the player's controls ----
 
-// Each pixel of the original as a square of `scale`: they stay sharp, as the game draws them.
+// Each pixel of the original as a square of `scale`: they stay sharp, as the game draws them; or drawn again.
 words::Image enlarged(const words::Request &r) {
     words::Image out{r.w * r.scale, r.h * r.scale, r.scale, {}};
+    if (r.smooth && r.scale > 1) return out.rgba = redraw::enlarge(r.original.data(), r.w, r.h, int(r.scale)), out;
     out.rgba.resize(size_t(out.w) * out.h * 4);
     const size_t row = size_t(out.w) * 4;
     for (uint32_t y = 0; y < r.h; y++) {

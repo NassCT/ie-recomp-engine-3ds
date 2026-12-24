@@ -66,30 +66,30 @@ void exchange() {
     int decoded = 0;
     const auto decode = [&](uint8_t *to) { decoded++, to[0] = 7; };
     std::array<Words, 3> names;
-    CHECK(!drawn(hash, 2, 2, 1, decode) && take_requests().empty()); // the stylus: the original
+    CHECK(!drawn(hash, 2, 2, 1, false, decode) && take_requests().empty()); // the stylus: the original
     names[0][kA] = "Space";
     set_words(true, names, "en");
     Words now;
     CHECK(words(Language::English, now) && now[kA] == "Space");
-    CHECK(!drawn(1, 2, 2, 1, decode)); // not a picture of the table
-    CHECK(!drawn(hash, 2, 2, 1, decode));
-    CHECK(!drawn(hash, 2, 2, 1, decode));
+    CHECK(!drawn(1, 2, 2, 1, false, decode)); // not a picture of the table
+    CHECK(!drawn(hash, 2, 2, 1, false, decode));
+    CHECK(!drawn(hash, 2, 2, 1, false, decode));
     auto asked = take_requests();
     CHECK(asked.size() == 1 && decoded == 1 && asked[0].original[0] == 7);
     const uint32_t v = version();
     finish(asked[0], {2, 2, 1, std::vector<uint8_t>(16, 9)});
     CHECK(version() != v);
-    const auto image = drawn(hash, 2, 2, 1, decode);
+    const auto image = drawn(hash, 2, 2, 1, false, decode);
     CHECK(image && image->rgba[0] == 9);
     // another key: the old picture until the new one, and an answer for the old words is thrown away
     names[0][kA] = "E";
     set_words(true, names, "en");
-    CHECK(drawn(hash, 2, 2, 1, decode) == image);
+    CHECK(drawn(hash, 2, 2, 1, false, decode) == image);
     finish(asked[0], {2, 2, 1, std::vector<uint8_t>(16, 1)});
-    CHECK(drawn(hash, 2, 2, 1, decode) == image);
+    CHECK(drawn(hash, 2, 2, 1, false, decode) == image);
     CHECK(take_requests().size() == 1);
     set_words(false, names, "en"); // a click
-    CHECK(!drawn(hash, 2, 2, 1, decode));
+    CHECK(!drawn(hash, 2, 2, 1, false, decode));
     reset();
 }
 
