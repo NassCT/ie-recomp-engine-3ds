@@ -87,7 +87,7 @@ void test_words() {
     // « Hon on », not in order: a letter of 4 pixels and 1 between two; then a Japanese letter
     const std::vector<letters::Letter> text = {place(*font, 2, 60, 10, kSize), place(*font, 0, 10, 10, kSize), place(*font, 1, 35, 10, kSize),
                                                place(*font, 1, 120, 10, kSize), place(*font, 2, 145, 10, kSize), place(*font, 4, 200, 10, kSize)};
-    const std::vector<letters::Placed> out = letters::write(text, atlas);
+    const std::vector<letters::Placed> out = letters::write(text, atlas, letters::Look::Sharp);
     check(out.size() == text.size(), "a place for each letter");
     for (size_t i = 0; i < 5; i++) check(out[i].ours, "each letter is written");
     check(!out[5].ours, "one our font lacks stays the game's");
@@ -99,18 +99,18 @@ void test_words() {
     for (const letters::Placed &p : out) check(!p.ours || (p.at[0] == std::floor(p.at[0]) && p.at[1] == std::floor(p.at[1])), "on whole pixels");
     // the same text a second time draws nothing new
     atlas.uploads.clear();
-    letters::write(text, atlas);
+    letters::write(text, atlas, letters::Look::Sharp);
     check(atlas.uploads.empty(), "a picture is drawn once");
     // the large screen is turned: the text goes up the target, its foot to the right
     letters::Letter up = place(*font, 0, 0, 0, 1);
     up.at[0] = 10, up.at[1] = 300, up.across[0] = 0, up.across[1] = -kSize, up.down[0] = kSize, up.down[1] = 0;
-    const letters::Placed turned = letters::write({up}, atlas)[0];
+    const letters::Placed turned = letters::write({up}, atlas, letters::Look::Sharp)[0];
     check(turned.ours && turned.across[1] < 0 && turned.down[0] > 0 && std::fabs(turned.at[0] + 1 - 20) <= 1.5f, "a turned text is written turned");
     up.across[0] = 3; // leaning
-    check(!letters::write({up}, atlas)[0].ours, "a leaning letter stays the game's");
+    check(!letters::write({up}, atlas, letters::Look::Sharp)[0].ours, "a leaning letter stays the game's");
     // a full atlas starts again
-    for (int i = 0; i < 400; i++) letters::write({place(*font, 0, 0, 0, 5 + float(i % 40) * 0.4f), place(*font, 3, 0, 100, 5 + float(i) * 0.04f)}, atlas), atlas.begin();
-    check(letters::write({place(*font, 0, 0, 0, kSize)}, atlas)[0].ours, "a full atlas starts again");
+    for (int i = 0; i < 400; i++) letters::write({place(*font, 0, 0, 0, 5 + float(i % 40) * 0.4f), place(*font, 3, 0, 100, 5 + float(i) * 0.04f)}, atlas, letters::Look::Sharp), atlas.begin();
+    check(letters::write({place(*font, 0, 0, 0, kSize)}, atlas, letters::Look::Sharp)[0].ours, "a full atlas starts again");
 }
 
 void test_pictures() {

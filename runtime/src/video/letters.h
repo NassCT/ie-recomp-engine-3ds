@@ -19,6 +19,11 @@
 
 namespace letters {
 
+// Which letters: the game's own, drawn as clean outlines (each one placed, sized and spaced as on the cartridge), or
+// those of the menus.
+enum class Look { Game, Sharp };
+enum class Face { Text, Bold, Game };
+
 // The game's letter as Unicode has it: its European letters are narrow katakana, its sharp s is {, some are in wide form.
 uint32_t plain(uint32_t code);
 
@@ -26,6 +31,10 @@ uint32_t plain(uint32_t code);
 struct Glyph {
     uint32_t code = 0; // 0: not one we can write
     float left = 0, right = 0, top = 0, bottom = 0;
+    // The outline that gives this picture when it is drawn on the cell's pixels: its pen from the cell's left side, its
+    // foot from the baseline, its width and height for one of the font's size.
+    float pen = 0, foot = 0, wide = 1, tall = 1;
+    bool traced = false;
 };
 
 struct Font {
@@ -77,21 +86,21 @@ public:
     };
 
     // Null when the atlas is full: it starts again empty at the next begin().
-    const Picture *picture(uint32_t code, bool bold, float em, float stretch, int phase);
+    const Picture *picture(uint32_t code, Face face, float em, float stretch, int phase);
     void begin();
     void clear();
     bool full() const { return full_; }
     std::vector<Upload> uploads; // the new ones: the caller takes them
 
 private:
-    using Key = std::tuple<uint32_t, bool, int, int, int>;
+    using Key = std::tuple<uint32_t, Face, int, int, int>;
     std::map<Key, Picture> pictures_;
     int x_ = 0, y_ = 0, row_ = 0;
     bool full_ = false;
 };
 
 // The letters of a frame, in any order.
-std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas);
+std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look look);
 
 // How wide the ink of a word in the heavy one is, with capitals that high.
 float word_width(const std::string &text, float capital);
