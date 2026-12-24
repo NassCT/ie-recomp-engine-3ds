@@ -11,6 +11,8 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
   --game2           second game of a story match (project match rule): in the second half, while Raimon is level
                     or behind, the score is put one goal ahead (ie3lib.force_home_plus1), only once the match clock
                     runs again after half-time. Never in game 1.
+  --feed NAME       passes to that player, who shoots (matches where the story waits for his shot)
+  --watch           draws the match (without it the pictures are not drawn until the end)
   --stylus          plays with the stylus alone, as this bot did at first
   --second-half     the match is already in its second half (a session that resumes after half-time)
 """
@@ -20,17 +22,24 @@ import time
 import ie3lib as m
 
 
+SHOT_Z = 330  # the rival's goal line is near z 40, the middle of the pitch near 390; a kick from 328 was a shot
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("seconds", nargs="?", type=float, default=900)
     ap.add_argument("--swap")
     ap.add_argument("--game2", action="store_true")
+    ap.add_argument("--feed")
+    ap.add_argument("--watch", action="store_true")
     ap.add_argument("--stylus", action="store_true")
     ap.add_argument("--second-half", action="store_true")
     args = ap.parse_args()
     if args.swap:
         m.parse_swap(args.swap)  # checked before the match
 
+    fast = [] if args.watch else ["draw 0"]  # many times faster without a graphics card
+    m.send(fast)
     t0 = time.monotonic()
     lane = k = forced = half_tries = stall = 0
     second_half = args.second_half
@@ -70,6 +79,8 @@ def main():
             forced += 1
             m.log_state("FORCED")
             m.send(["wait 10g", "shot match_forced"])
+        elif vt2c == "HalfTimeFormation" and not m.is_half_time(vt2c, st["lt_timer"]):  # before kick-off
+            m.send(["hold b 3g", "wait 40g", "hold a 2g", "wait 20g", "hold a 2g", "wait 20g"])
         elif vt2c == "HalfTimeFormation":
             if not second_half:
                 second_half = True
@@ -93,9 +104,9 @@ def main():
             resume_timer = None
             m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
         elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4 before kick-off
-            m.send(["wait 10g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
+            m.send(["draw 1", "wait 14g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
             x, y = m.mini_start_touch(m.CTL / "match_mini.png")
-            m.send([f"tap {x} {y} 4g", "wait 12g"])
+            m.send([f"tap {x} {y} 4g", "wait 12g"] + fast)
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
         elif vt2c == "PlayDialogue":
@@ -111,11 +122,19 @@ def main():
             m.send(["tap 60 218 3g", "wait 10g"])
         elif vt2c == "MainPlayEvent3D":
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
-        elif stall >= 12:  # the clock stands still in open play: a window the bot doesn't know
+        elif stall >= (12 if args.stylus else 6):  # the clock stands still in open play: a window the bot doesn't know
             m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
                     "wait 8g"])
             m.log_state("UNSTALL", st)
             stall = 0
+        elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},
+                                                  args.feed)) is not None:
+            if way:
+                m.send([f"hold {way}+a 3g", "wait 8g"])
+            elif live["ball"][1] > SHOT_Z:
+                m.send(["hold up 10g"])  # he runs first: from afar, B is only a pass
+            else:
+                m.send(["hold b 2g", "wait 4g"])
         elif not args.stylus:  # the buttons do better (docs/BUTTON-PLAY.md): run up and shoot, or tackle
             if 0 <= m.ball_holder() < 16:
                 m.send(["hold up 18g", "hold b 2g", "wait 2g"])
@@ -129,7 +148,7 @@ def main():
         k += 1
         if k % 40 == 0:
             m.log_state("MATCH")
-    m.send(["wait 20g", "shot match_end"])
+    m.send(["draw 1", "wait 20g", "shot match_end"])
     m.log_state("MATCH_END")
     print("secs", int(time.monotonic() - t0), "forced", forced, "second_half", second_half, flush=True)
 

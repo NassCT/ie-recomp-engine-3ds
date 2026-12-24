@@ -2,9 +2,15 @@
 // IE Recomp-styled in-game pause menu rendered over SDL_Renderer using Dear ImGui.
 #include <SDL3/SDL.h>
 
+#include "match_hud.h"
+
 #include <functional>
 #include <string>
 #include <vector>
+
+#include "game/dialogue_view.h"
+#include "game/team_pitch.h"
+#include "game/pages.h"
 
 namespace frontend::pause_menu {
 
@@ -77,6 +83,9 @@ void set_slow_notice(int from, int to, float shown);
 // What the buttons do on the screen of the match shown now (game/button_play.h): each a control
 // (settings.h) and its English text, in a free place of the window (pixels). None: nothing drawn.
 void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h);
+// Our own display of the match (match_hud.h), under the notices. Not shown(): nothing drawn.
+void set_match(match_hud::Scene scene);
+float interface_scale(); // [accessibility] ui_scale, 1 by default
 // Switches to Display and opens the Performance Benchmark result modal.
 void open_benchmark_results();
 bool is_modal_open();
@@ -123,6 +132,23 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
 // The goal replay's notice ("GOAL!" offering it, "REPLAY" while it plays), drawn by
 // render_hud_overlay at the top centre: shown 0 (hidden) to 1.
 void set_replay_notice(const std::string &title, const std::string &body, float shown);
+
+// The story's dialogue box, over the touch screen drawn in `area` (window coordinates), with the renderer's own
+// coordinates; adds where each answer is. Takes a frame of the interface: never while the menu is open.
+void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
+                     std::vector<SDL_FRect> &answers);
+
+// The mouse for a page that covers the window, in its units.
+struct PageMouse {
+    float x = 0, y = 0;
+    bool inside = false;                // it has moved over the window
+    bool clicked = false, menu = false; // the left button, the right one, just pressed
+    bool held = false;                  // the left one is down
+    bool lost = false;                  // it was let go where the window could not see it
+};
+// One of the port's own pages (game/pages.h) over the whole window. Returns the area the mouse did something on, -1: none.
+int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse);
+void forget_page(); // it has closed: its pictures leave the graphics card
 
 // Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
 // photo's size. Values in percent (brightness -50..50), tone 0 none, 1 black and white, 2 sepia,

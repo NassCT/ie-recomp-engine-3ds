@@ -66,9 +66,10 @@ void Ie3Run::match_started() {
     in_match_ = true;
     have_match_ = true;
     stats_.reset();
-    goals_[0] = goals_[1] = 0;
+    goals_[0] = goals_[1] = state_goals_[0] = state_goals_[1] = 0;
     away_.clear();
-    match_samples_ = 0;
+    match_samples_ = state_samples_ = 0;
+    state_stats_.reset();
     card_pending_ = false;
     log("[stats] match started");
 }
@@ -94,6 +95,16 @@ void Ie3Run::match_ended() {
     }
 }
 
+void Ie3Run::game_restarted() {
+    if (!in_match_) return;
+    // The samples since may come from another module's memory, or from after the clock went back.
+    goals_[0] = state_goals_[0];
+    goals_[1] = state_goals_[1];
+    stats_ = state_stats_;
+    match_samples_ = state_samples_;
+    match_ended();
+}
+
 void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
     if (!st.valid) return;
     // The match: from the Play scene of an 11v11 match to the next scene.
@@ -102,11 +113,13 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
     if (in_match_) {
         if (st.scene_id == ie3_save::kScenePlay) {
             if (st.home_score < 100 && st.away_score < 100) {
-                goals_[0] = st.home_score;
-                goals_[1] = st.away_score;
+                goals_[0] = state_goals_[0] = st.home_score;
+                goals_[1] = state_goals_[1] = st.away_score;
             }
             if (!st.opponent_team_name.empty() && st.opponent_team_name.find_first_not_of('?') != std::string::npos)
                 away_ = st.opponent_team_name;
+            state_stats_ = stats_;
+            state_samples_ = match_samples_;
         } else if (last_ticks_ < jump_until_) { // a state loaded, or a rewind to before the match: not its end
             in_match_ = have_match_ = false;
             log("[stats] match left");

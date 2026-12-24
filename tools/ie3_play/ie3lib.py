@@ -47,7 +47,7 @@ VA_AWAY = 0x08B40AE9
 # position (20.12 fixed point), the ball and its holder's id (-1: nobody).
 VA_ROSTER_PTR = 0x08B1E390
 VA_BALL = 0x08B442E0
-VA_MATCH_MINUTES = 0x08B3D6C4
+VA_PLAY_FRAMES = 0x08B40A60  # the clock: 30 for a second of the scoreboard's
 
 
 def wait_pid_and_base():
@@ -183,6 +183,21 @@ def ball_holder():
     return struct.unpack("<i", read_bytes(0x08B442E0 + 0x48, 4))[0]
 
 
+def feed_command(match, name):
+    """The d-pad direction from our ball holder towards the player whose name starts with `name`: "" when he has the
+    ball himself, None when the ball is not ours or he is not on the pitch. Up (smaller z) is the rival's goal."""
+    players, holder = match["players"], match["holder"]
+    target = next((i for i, p in players.items() if i < 16 and p["place"] <= 11 and p["name"].startswith(name)), None)
+    if target is None or not 0 <= holder < 16 or holder not in players:
+        return None
+    if holder == target:
+        return ""
+    dx, dz = (players[target][k] - players[holder][k] for k in ("x", "z"))
+    ways = [w for w, on in (("up", dz < 0), ("down", dz > 0)) if on and abs(dz) * 2.4 > abs(dx)]
+    ways += [w for w, on in (("left", dx < 0), ("right", dx > 0)) if on and abs(dx) * 2.4 > abs(dz)]
+    return "+".join(ways)
+
+
 def set_score(home, away):
     """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
     pid, base = proc()
@@ -307,8 +322,14 @@ def should_force(game2, second_half, home, away):
     return bool(game2 and second_half and home <= away)
 
 
+def is_half_time(vt2c, clock):
+    """True on the screens of the interval. The same formation screen also comes before some kick-offs (Team D,
+    step 61700): the match clock is then still at 0."""
+    return vt2c == "HalfTimeResults" or (vt2c == "HalfTimeFormation" and clock > 0)
+
+
 def read_match():
-    """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "minutes": n,
+    """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "seconds": n,
     "players": {id: {"name", "team", "place", "fp", "tp", "x", "z"}}}; None outside a match."""
     pid, base = proc()
     with open(f"/proc/{pid}/mem", "rb") as f:
@@ -340,4 +361,4 @@ def read_match():
         bx, bz, bh = struct.unpack("<iii", rd(VA_BALL, 12))
         holder, last = struct.unpack("<ii", rd(VA_BALL + 0x48, 8))
         return {"ball": (bx / 4096, bz / 4096, bh / 4096), "holder": holder, "last": last,
-                "minutes": u32(VA_MATCH_MINUTES), "players": players}
+                "seconds": u32(VA_PLAY_FRAMES) // 30, "players": players}

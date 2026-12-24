@@ -87,6 +87,7 @@ struct Pad {
     int16_t circle_x = 0, circle_y = 0;
     bool touching = false;
     uint16_t touch_x = 0, touch_y = 0;
+    uint8_t command = 0; // frontend::Input::command
     bool operator==(const Pad &) const = default;
 };
 // the save the session began with (copied as <session>.sav), or none for a new game
@@ -96,7 +97,7 @@ void replay_record(uint64_t sample, const Pad &pad);
 // ends the recording (a savestate load or a rewind: what follows cannot be replayed from the start)
 void replay_finish(const char *why);
 bool recording();
-// "<from>-<to>:A+B+CIRCLE@x,y+TOUCH@x,y" lines; false if the file cannot be read
+// "<from>-<to>:A+B+CIRCLE@x,y+TOUCH@x,y+COMMAND@n" lines; false if the file cannot be read
 bool load_recording(const std::filesystem::path &path);
 bool playing();
 // the recorded input at HID update `sample` (nothing held outside the ranges)

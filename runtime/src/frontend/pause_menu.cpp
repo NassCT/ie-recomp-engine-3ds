@@ -20,6 +20,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace frontend::pause_menu {
@@ -146,6 +148,7 @@ struct State {
     // what the buttons do in a match (render_hud_overlay)
     std::vector<std::pair<int, const char *>> button_hints;
     ImVec2 hints_at{}, hints_size{};
+    match_hud::Scene match; // our own display of a match (render_hud_overlay)
     Action pending_action = Action::None;
 
     // Quick saves
@@ -1314,6 +1317,9 @@ bool advanced_rows() {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
+    changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
+                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the Friends screen and the matches."));
+
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
                    ui::L("How many pictures per second the window shows. 30 fps shows every second frame while the game, its sound and its controls keep running at full speed: useful with frame generation tools (such as Lossless Scaling) to double 30 to 60 fps."))) {
@@ -3686,6 +3692,7 @@ void restore_page() {
         s.resolution = d.resolution_3d;
         s.filter_mode = d.filter;
         s.smooth_textures = d.smooth_textures;
+        s.native_screens = d.native_screens;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;
@@ -3944,8 +3951,19 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
     g_st.initialized = true;
 }
 
+namespace {
+void forget_dialogue_faces(); // dialogue_box.h
+void forget_page_pictures();  // page_kit.h
+void trim_page_pictures();
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture);
+}
+
+void forget_page() { forget_page_pictures(); }
+
 void shutdown() {
     if (!g_st.initialized) return;
+    forget_dialogue_faces();
+    forget_page_pictures();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -3981,6 +3999,10 @@ void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, 
     g_st.hints_at = ImVec2(x, y);
     g_st.hints_size = ImVec2(w, h);
 }
+
+float interface_scale() { return std::clamp(float(settings().ui_scale) / 100.0f, 0.75f, 2.0f); }
+
+void set_match(match_hud::Scene scene) { g_st.match = std::move(scene); }
 
 void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
 
@@ -4936,6 +4958,35 @@ void draw_button_hints(ImDrawList *dl) {
 }
 } // namespace
 
+namespace {
+// The button of the device used last that takes a command of a match, or lets a shot go: A or B, wherever it is bound.
+void draw_take_button(ImDrawList *dl, float cx, float cy, float h, bool let_go) {
+    const Settings &s = settings();
+    const bool pad = active_ui_family() != UiFamily::Keyboard;
+    const int button = let_go ? C_B : C_A, code = pad ? s.pad[button] : s.keys[button];
+    if (code == (pad ? int(PAD_NONE) : 0)) return;
+    if (pad) return draw_pad_glyph_scaled(dl, cx - h / 2, cy, h, h, h / 22, code, active_pad_family(), false);
+    draw_keycap_scaled(dl, cx - h / 2, cy, h * 1.3f, h, h / 24, short_key_label(code), false);
+}
+
+void draw_match(ImDrawList *dl, SDL_Renderer *renderer, ImVec2 screen) {
+    trim_page_pictures();
+    match_hud::Pen pen;
+    pen.list = dl;
+    pen.text = g_st.fonts.text, pen.bold = g_st.fonts.bold, pen.label = g_st.fonts.label, pen.heavy = g_st.fonts.heavy;
+    pen.icon = [dl](const char *name, float x, float y, float size, unsigned main, unsigned cut) {
+        draw_icon(dl, name, ImVec2(x, y), size, main, cut, 0);
+    };
+    pen.face = [dl, renderer](const game::match_view::Player &who, float x, float y, float side) {
+        SDL_Texture *t = page_picture(renderer, who.face_id, who.face);
+        if (t) dl->AddImage(ImTextureRef(t), ImVec2(x, y), ImVec2(x + side, y + side));
+        return t != nullptr;
+    };
+    pen.take_button = [dl](float x, float y, float h, bool let_go) { draw_take_button(dl, x, y, h, let_go); };
+    match_hud::draw(pen, g_st.match, screen.x, screen.y, g_ui_scale);
+}
+} // namespace
+
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
@@ -4945,7 +4996,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
         (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 &&
-         g_st.button_hints.empty()))
+         g_st.button_hints.empty() && !g_st.match.shown()))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -4966,6 +5017,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (g_st.match.shown()) draw_match(dl, renderer, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));
@@ -5327,3 +5379,40 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 
 } // namespace frontend::pause_menu
 
+#include "theme.h"
+// after it
+#include "dialogue_box.h"
+
+#include "page_kit.h"
+#include "team_page.h"
+#include "page_parts.h"
+#include "items_page.h"
+#include "equipment_page.h"
+#include "formation_page.h"
+
+namespace frontend::pause_menu {
+
+int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse) {
+    using game::pages::Kind;
+    if (!g_st.initialized || view.kind == Kind::None) return -1;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    if (w <= 0 || h <= 0) return -1;
+    sync_accessibility();
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    int area = -1;
+    switch (view.kind) {
+        case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
+        case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
+        case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
+        case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::None: break;
+    }
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    return area;
+}
+
+} // namespace frontend::pause_menu

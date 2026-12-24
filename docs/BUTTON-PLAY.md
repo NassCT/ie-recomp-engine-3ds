@@ -12,7 +12,9 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | « Get your stylus ready! » and the other pictures of an event | A | goes on | the game's own: a stylus lifted is one more button there (`0x4000`), A gives it too |
 | The teams before a match | D-pad, A | a yellow frame on Next, Info; A presses it | the screen's own touch handler |
 | Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
-| | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
+| Rivals' substitution | A | goes on (the console wants a touch there, and says nothing of A) | a touch in the middle, through the screen's own handler |
+| Our players shown one by one, before the kick-off | A | goes on | the same |
+| Placement | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
 | | R held + X | the next player, from left to right | (the module's choice) |
 | | X / Y | our player nearest to the ball goes next to it / steps back from it | the same function |
 | | L held | the D-pad moves the view | the game's own |
@@ -61,7 +63,7 @@ buttons: Select asks for the time-out, Start stays the game's.
 
 Every screen of the game belongs to a manager, whose table of functions has one for the buttons (`0x00C9A0EC`) and one
 for the stylus (`0x00C9A23C`), called one after the other on each frame. The runtime watches these two calls
-(`kernel::set_call_hook`):
+(`kernel::add_call_hook`):
 
 - before the first, `button_play.cpp` reads the match in memory, decides, and the buttons it took are removed from what
   the game receives;

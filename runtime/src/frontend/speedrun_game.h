@@ -59,6 +59,8 @@ public:
     // The game's clock (kernel ticks); `counting` false while the time must not count (the pause menu).
     // `replay`: a goal replay shows another moment, then the game is back at this one.
     void clock(uint64_t ticks, bool counting = true, bool replay = false);
+    // The game started again from its boot state (a story match lost): that ends the match, at the score read last.
+    void game_restarted();
     // The 3DS buttons held (frontend.h BTN_*) and the host's time in ms: L + R + Select for a new run.
     void buttons(uint32_t held, uint64_t now_ms);
     // One frame of a match's memory (the detailed statistics); `detailed` false: only the goals.
@@ -114,6 +116,10 @@ private:
     MatchStatsTracker stats_;
     std::string away_;
     int goals_[2] = {0, 0};
+    // The match as state() saw it last, its memory still there: what a restart of the game ends with.
+    int state_goals_[2] = {0, 0};
+    MatchStatsTracker state_stats_;
+    int64_t state_samples_ = 0;
     int64_t match_samples_ = 0;
     bool card_pending_ = false;
     // The statistics twice a second, by the game's clock.

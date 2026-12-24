@@ -65,7 +65,27 @@ add_library(runtime OBJECT
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
     runtime/src/game/music_volume.cpp
+    runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/match_hide.cpp
+    runtime/src/game/cartridge_names.cpp
+    runtime/src/game/cartridge_names_file.cpp
+    runtime/src/frontend/match_hud.cpp
+    runtime/src/game/dialogue_view.cpp
+    runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/cartridge_files.cpp
+    runtime/src/game/packed_files.cpp
+    runtime/src/game/roster.cpp
+    runtime/src/game/outlines.cpp
+    runtime/src/game/portrait.cpp
+    runtime/src/game/native_page.cpp
+    runtime/src/game/team_page.cpp
+    runtime/src/game/items_page.cpp
+    runtime/src/game/equipment_page.cpp
+    runtime/src/game/formation_page.cpp
+    runtime/src/game/pages.cpp
+    runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
@@ -812,12 +832,39 @@ else()
 endif()
 add_test(NAME test_control_words COMMAND test_control_words)
 
+# the match as our own display reads it, over a made-up memory
+add_executable(test_match_view
+    runtime/tests/test_match_view.cpp
+    runtime/src/game/button_play.cpp
+    runtime/src/game/match_ai.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/cartridge_names.cpp
+    runtime/src/frontend/match_hud.cpp
+    runtime/src/frontend/ie3_save.cpp
+    runtime/src/frontend/ui/ui_lang.cpp
+    runtime/third_party/imgui/imgui.cpp
+    runtime/third_party/imgui/imgui_draw.cpp
+    runtime/third_party/imgui/imgui_tables.cpp
+    runtime/third_party/imgui/imgui_widgets.cpp
+)
+target_include_directories(test_match_view PRIVATE runtime/src runtime/third_party/imgui)
+if(WIN32)
+    target_compile_definitions(test_match_view PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_match_view PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_match_view PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_match_view COMMAND test_match_view)
+
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
     runtime/src/game/music_volume.cpp
+    runtime/src/game/match_duel.cpp
 )
 target_include_directories(test_button_play PRIVATE runtime/src)
 if(WIN32)
@@ -829,6 +876,99 @@ else()
     target_compile_options(test_button_play PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_button_play COMMAND test_button_play)
+
+# the rivals' commands on Hard and Expert
+add_executable(test_match_duel
+    runtime/tests/test_match_duel.cpp
+    runtime/src/game/match_duel.cpp
+)
+target_include_directories(test_match_duel PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_match_duel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_match_duel PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_match_duel PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_match_duel COMMAND test_match_duel)
+
+# the Players page: its rules, and the packed files its pictures come from
+add_executable(test_team_rules
+    runtime/tests/test_team_rules.cpp
+    runtime/src/game/packed_files.cpp
+)
+target_include_directories(test_team_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_team_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_team_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_team_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_team_rules COMMAND test_team_rules)
+
+# the Items page: its rules
+add_executable(test_items_rules
+    runtime/tests/test_items_rules.cpp
+)
+target_include_directories(test_items_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_items_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_items_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_items_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_items_rules COMMAND test_items_rules)
+
+# the Equipment page: its rules
+add_executable(test_equipment_rules
+    runtime/tests/test_equipment_rules.cpp
+)
+target_include_directories(test_equipment_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_equipment_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_equipment_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_equipment_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_equipment_rules COMMAND test_equipment_rules)
+
+# the Formation page: its rules
+add_executable(test_formation_rules
+    runtime/tests/test_formation_rules.cpp
+)
+target_include_directories(test_formation_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_formation_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_formation_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_formation_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_formation_rules COMMAND test_formation_rules)
+
+# the story's dialogue box: what is read of it, over a made-up memory
+add_executable(test_dialogue_view
+    runtime/tests/test_dialogue_view.cpp
+    runtime/src/game/dialogue_view.cpp
+)
+target_include_directories(test_dialogue_view PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_dialogue_view PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_dialogue_view PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_dialogue_view PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_dialogue_view COMMAND test_dialogue_view)
 
 add_executable(test_dsp_hle
     runtime/tests/test_dsp_hle.cpp

@@ -156,7 +156,9 @@ when a use reaches the next stage (`+0x144C2C`).
 
 Checked on the game's Special Moves screen, at the limits: Fist of Justice L5 at 90, Super Sumo Stomp V3
 at 21, Meteor Blade V3 at 27 and Eternal Blizzard still V2 at 26, The Wall +2 at 33, Fire Tornado +2 at
-21, Flurry Dash nothing at 5. The power added is read in the code, not measured in a match.
+21, Flurry Dash nothing at 5. The power added goes to the technique's own (its byte 0x06) before the statistics are mixed in
+(`+0x111F14`). Measured on one shot loaded again and again: Fire Tornado of the same player at the same place is worth 75
+with no use, 76 with 6 and 86 with 21, against 149 for the keeper.
 
 ## `team.pkb`: teams (352 bytes)
 

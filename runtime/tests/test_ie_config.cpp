@@ -298,6 +298,7 @@ static void test_preserves_comments_and_unknown_keys() {
         "fullscreen = false\n"
         "resolution_3d = auto\n"
         "smart_layout = false\n"
+        "native_screens = true\n"
         "post_aa = smaa\n"
         "\n"
         "[custom_section]\n"
@@ -320,6 +321,7 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.resolution_3d_auto == true);
     CHECK(v.resolution_3d == 2);
     CHECK(v.smart_layout == false);
+    CHECK(v.native_screens && !load_ie_values(IniFile{}, 16.0f / 9.0f, 60.0f).native_screens); // off by default
     CHECK(v.keys_by_position == false);
     CHECK(v.ui_language == "fr");
     CHECK(v.ctr_language == 2);

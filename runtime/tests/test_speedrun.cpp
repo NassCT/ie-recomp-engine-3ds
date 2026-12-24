@@ -485,6 +485,24 @@ void test_ie3_run(const std::string &dir) {
     r.state(scene(ie3::kSceneAdventure));
     expect(r.timer().splits().size() == 1, "a match lost is no split");
 
+    // A story match lost: the game starts again, and the title screen's module lies where the score was read.
+    r.state(play);
+    for (int i = 0; i < 700; ++i) {
+        frontend::MatchSample s;
+        s.goals[0] = i < 650 ? 0 : 2; // no longer the score
+        s.goals[1] = 1;
+        if (i == 650) r.state(play); // the last time its memory is there
+        r.match_sample(s);
+    }
+    logs.clear();
+    r.game_restarted();
+    expect(r.match_view(v) && v.stats->team(0).goals == 0 && v.stats->team(1).goals == 1, "the card's goals too");
+    expect(!r.in_match() && r.take_card(), "a restart of the game ends the match, with its card");
+    expect(!logs.empty() && logs.back().find("match over 0-1") != std::string::npos, "at the score of the match");
+    expect(r.timer().splits().size() == 1, "and it is no win");
+    r.game_restarted();
+    expect(!r.take_card(), "a restart outside a match ends nothing");
+
     // The next chapter: a split; the same chapter again, none.
     r.state(scene(ie3::kSceneAdventure, 4, 40100));
     r.state(scene(ie3::kSceneAdventure, 4, 40200));
