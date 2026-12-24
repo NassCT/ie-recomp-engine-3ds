@@ -101,3 +101,18 @@ The first number of a map (`mrNN…`) and its line of `BinderData_AREA.dat`, fro
 wait there: 02, 19 → 1; 20 → 2; 09 to 15 → 3 to 9; 21 → 11; 22 → 12; 23 → 13; 25 → 14; 26 → 15; 24 → 16;
 27 → 17; 28 → 18; 29 to 33 → 21 to 25. From the names of the places: 01, 07 → 1; 16 → 27 (Fuji); 34 → 28
 (Mount Magnitude). The others (03, 08, 17, 35, 88, 99) have none that is known.
+
+## Places of the travel maps
+
+Each place of the travel maps has a number (22 to 31 for the north of Tokyo; 31 is the secret hill, `mr02b15`). The
+story opens one with `0x4054` (place, place, chapter's script), in a small function of each script; the script
+35010100 says on which map and where the player lands. In the save, place *n* is open when bit (*n* − 2) is set, eight
+places a byte, one byte every eight from 0x4948 (place 31: bit 5 of 0x4960). Checked for places 22 to 31 in two saves,
+and by opening place 31 in a copy: the hill showed on the map and could be reached. The story opens it at step 20800;
+the 100 % save used for the tests had it closed, those of chapters 5 and 6 had it open.
+
+## Characters who ask for a password
+
+Their scripts 36MMMMNN compare the word typed with a string of the script (`0x7011`), one word a language, lower case.
+Variable 65588 keeps who has been told (bits 0 to 3, 6 to 9, 11 and 12) and which team has been beaten. All ten words of
+the French game were typed on the game's keyboard and accepted.
