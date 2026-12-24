@@ -332,6 +332,7 @@ void step(const Game &game, uint32_t screen, team::Page &p, const Input &in) {
     number_newcomers(game, screen, p);
     if (r.numbers) write_numbers(game, screen, p);
     if (r.leave != team::Leave::No && r.leave != team::Leave::Menu && memory.u8(kNoScreens)) r = {team::Sound::No};
+    if (r.leave == team::Leave::Equipment && !equipment_opens()) r = {team::Sound::No};
     sound(game, uint32_t(r.sound));
     if (r.leave == team::Leave::No) return;
     p.leave = uint8_t(r.leave);

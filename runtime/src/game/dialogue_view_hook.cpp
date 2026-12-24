@@ -47,7 +47,7 @@ void update() {
     if (ours) { // in a match the game may leave the face half out of its screen: it is not sliding in, show it
         static float last = 1;
         static int still = 0;
-        still = now.face_in < 1 && now.face_in == last ? std::min(still + 1, kStill) : 0;
+        still = now.face_in > 0 && now.face_in < 1 && now.face_in == last ? std::min(still + 1, kStill) : 0;
         last = now.face_in;
         if (still == kStill) now.face_in = 1;
     }

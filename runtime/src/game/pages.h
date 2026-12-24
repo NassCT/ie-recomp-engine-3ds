@@ -6,18 +6,20 @@
 #pragma once
 
 #include "equipment_view.h"
+#include "formation_view.h"
 #include "items_view.h"
 #include "team_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment };
+enum class Kind { None, Team, Items, Equipment, Formation };
 
 struct View {
     Kind kind = Kind::None;
     TeamView team;
     ItemsView items;
     EquipView equipment;
+    FormationView formation;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }
 };

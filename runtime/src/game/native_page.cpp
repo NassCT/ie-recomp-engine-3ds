@@ -13,7 +13,6 @@
 namespace game::native {
 namespace {
 
-constexpr uint32_t kState = 0x10, kSubState = 0x14; // of every screen
 constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
 
@@ -61,11 +60,16 @@ bool Screen::on_call(Ctx *ctx, uint32_t address, RecompFn) {
             return false;
         }
         if (address != where.keys && address != where.touch) continue;
-        if (!ours || memory.u32(screen + kState) == where.aside) return false;
+        if (!ours || page->state(screen) == where.aside) return false;
         if (address == where.keys) page->pressed_ |= ctx->r[1] & kStart ? ctx->r[1] | kSelect : ctx->r[1];
         return true;
     }
     return false;
+}
+
+uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its state
+    const uint32_t at = screen + where_.state + which * where_.state_size;
+    return where_.state_size == 1 ? memory.u8(at) : memory.u32(at);
 }
 
 bool Screen::asks(uint32_t screen) const {
@@ -91,28 +95,28 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         areas_.clear();
     }
     if (!screen_) return false;
-    const uint32_t state = memory.u32(screen + kState);
-    aside_ = state == where_.aside;
+    const uint32_t now_in = state(screen);
+    aside_ = now_in == where_.aside;
     if (aside_) {
         std::lock_guard lk(lock_);
         areas_.clear();
         if (shown_) now_shown();
         return false;
     }
-    if (state == where_.ready && memory.u32(screen + kSubState)) { // in one of the game's own menus: it ends there first
+    if (now_in == where_.ready && state(screen, 1)) { // in one of the game's own menus: it ends there first
         screen_ = 0;
         hide();
         return false;
     }
-    if (state != where_.ready) open_ = false;
-    if (state == where_.ready) {
+    if (now_in != where_.ready) open_ = false;
+    if (now_in == where_.ready) {
         const uint16_t pressed = uint16_t(std::exchange(pressed_, 0));
         frame({ctx}, screen, !open_ ? News::Opened : reload ? News::Loaded : News::None, {pressed, memory.u16(kRepeated), next_area()});
         open_ = true;
     }
-    const uint32_t then = memory.u32(screen + kState);
+    const uint32_t then = state(screen);
     show(then != where_.ready && then != where_.aside); // opening, or closed: black, as before and after
-    return state == where_.ready && then == where_.aside;
+    return now_in == where_.ready && then == where_.aside;
 }
 
 void Screen::hide() {

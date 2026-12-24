@@ -34,6 +34,9 @@ inline void write16(uint32_t at, uint32_t v) {
 }
 inline void write8(uint32_t at, uint32_t v) { *mem::ptr(at) = uint8_t(v); }
 
+// In one of the game's modes, where the first is set, Equipment opens only with the second.
+inline bool equipment_opens() { return !memory.u8(0x08B40A7Au) || memory.u8(0x08B40ADFu); }
+
 struct Game {
     Ctx *ctx;
     uint32_t operator()(uint32_t address, std::initializer_list<uint32_t> args) const { return call_game(ctx, address, args); }
@@ -63,6 +66,7 @@ public:
         uint32_t size; // what the page reads of it
         uint32_t ready; // its state once its lists are filled
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
+        uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -89,6 +93,7 @@ protected:
 private:
     static bool on_call(Ctx *ctx, uint32_t address, RecompFn);
     bool asks(uint32_t screen) const;
+    uint32_t state(uint32_t screen, uint32_t which = 0) const;
     void hide();
     bool run(Ctx *ctx, uint32_t screen, bool opening);
     int next_area();

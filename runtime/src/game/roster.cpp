@@ -26,7 +26,7 @@ std::string letters(const Memory &m, uint32_t at, size_t size) {
 
 } // namespace
 
-std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m) {
+std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone) {
     std::vector<std::pair<uint16_t, uint32_t>> out;
     const uint32_t roster = m.readable(kRoster, 4) ? m.u32(kRoster) : 0;
     if (!roster || !m.readable(roster, 0x1C)) return out;
@@ -34,7 +34,7 @@ std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m) {
     if (!list || count > 256 || !m.readable(list, 4 * count)) return out;
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t e = m.u32(list + 4 * i);
-        if (e && m.readable(e, kEntrySize) && (m.u16(e + 0x8E) & 1)) out.emplace_back(m.u16(e + 0x4E), e);
+        if (e && m.readable(e, kEntrySize) && (gone || (m.u16(e + 0x8E) & 1))) out.emplace_back(m.u16(e + 0x4E), e);
     }
     return out;
 }
@@ -128,6 +128,14 @@ Bonus item_bonus(const Memory &m, const Item &item) {
     for (int i = 0; i < 7; i++) out.stats[i] = int8_t(m.u8(at + kOrder[i]));
     out.fp = int16_t(m.u16(at)), out.tp = int16_t(m.u16(at + 2));
     return out;
+}
+
+Tactic tactic(const Memory &m, uint32_t number) {
+    constexpr uint32_t kSize = 20, kCount = 64;
+    const uint32_t table = m.u32(kMatch + 2060), at = table + kSize * number;
+    if (!number || number >= kCount || !table || !m.readable(at, kSize)) return {};
+    const std::vector<uint8_t> &text = translated_file("logic/tacticscmd.STR");
+    return {m.u8(at), m.u8(at + 4), file_text(text, m.u16(at + 12) * kLine, kLine), file_text(text, m.u16(at + 14) * kLine, 5 * kLine)};
 }
 
 namespace {

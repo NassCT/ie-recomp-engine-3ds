@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items** and **Equipment**. To do: Formation.
+(the game's "Friends" screen), **Items**, **Equipment** and **Formation**.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -32,10 +32,11 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/team_page.cpp` | Players: the list read and written, the view for the window |
 | `game/items_page.cpp`, `items_rules.h` | Items: the bag, giving, throwing away; its rules: `test_items_rules` |
 | `game/equipment_page.cpp`, `equipment_rules.h` | Equipment: what is worn, what the bag has; its rules: `test_equipment_rules` |
+| `game/formation_page.cpp`, `formation_rules.h` | Formation: the places, the formations, the special tactics; its rules: `test_formation_rules` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -98,6 +99,30 @@ never of the same kind. What an item adds is 16 bytes of a table (`*(0x08B3D6C0 
 in `item.dat`: FP, TP, kick, body, guard, control, speed, guts, stamina. The bag counts what is worn too: the page shows
 what is left. Changing is the game's `0x158478` (+ module), the gloves its `0x15B00C`.
 
+## Formation
+
+The menu's Formation > Story. The team in its real places on the pitch, the bench, and the club's formations, each with
+its own small pitch.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| swap two players | drag one onto the other, or click both | A, the arrows, A |
+| see a formation on the pitch, with the way each player would go | the mouse over it | X, then the arrows |
+| take it | click | A |
+| the special tactics (read only: they are used in a match), the key player, Equipment, Techniques, Items | the menu, or a right click | Y |
+
+The gains and the strength of each line are the port's own reckoning, that of the Players page. The rest is the game's.
+
+What the game's code says: this screen keeps its state in bytes (+34, 6 when ready; +35 what is open on it), not where the
+others have theirs. The places are the team's list (`0x08B3D6C0 + 0x40C`), swapped by `0x13591C` (+ module). The formations
+are the items of kind 14 (the screen's list, +1652), taken by `0x135608`; the special tactics those of kind 18 (+4064), a
+record of 20 bytes each (`*(0x08B3D6C0 + 2060)`: kind, cost at +4, name and words in `logic/tacticscmd.STR` at +12 and +14).
+The key player is a flag of the player's record (+0x5A, 0x2000). Who may go where is in the same flags: 0x20 not in the
+eleven, 0x100 not on the bench, 0x200 nowhere else, 1 not in goal. The game checks the team before it closes (`0x1A8690`):
+the page asks it and says so when it refuses.
+
+Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
+
 ## Seen in the game
 
 English and French Team Ogre Attacks!, a chapter 5 save, 2026-12-24: the names, stats, FP and TP, techniques, faces and
@@ -111,6 +136,9 @@ and in its sort, page off, loaded with it on. Not seen: a reserve of more than o
 Items, same save with a bag filled in memory, 2026-12-24: a drink and a meal given, one thrown away, three maps used (the
 first one of a session too), both tabs, Equipment opened from it, Items opened from Players and back, the menu and
 the message with the mouse. Not seen: every ticket, a gamepad, Windows.
+
+Formation, same save: a formation looked at then taken, two players swapped with the buttons and with the mouse, the key player named, the two tactics,
+a team without a goalkeeper refused, Equipment and back on the same player. Not seen: a gamepad, Windows, more than one row of formations.
 
 Equipment, same save: boots, a bracelet, a pendant and the gloves put on, the stats after them the ones announced, the
 announced ones those of the game's own words; boots taken off; one of the reserve from Players; Techniques opened on the

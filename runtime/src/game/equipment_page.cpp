@@ -92,7 +92,7 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
 
     // The bag counts what is worn too.
     std::vector<uint16_t> worn = {memory.u16(team + kTeamGloves)};
-    for (const auto &[uid, entry] : entries(memory))
+    for (const auto &[uid, entry] : entries(memory, true)) // as the game counts
         if (const uint32_t record = memory.u32(entry + 0x68); record && memory.readable(record, 0x18))
             for (uint32_t i = 0; i < 4; i++) worn.push_back(memory.u16(record + kRecordWorn + 2 * i));
     const uint32_t order = memory.u32(screen + kOrder), count = memory.u16(screen + kOrderCount);

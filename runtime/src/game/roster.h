@@ -42,7 +42,7 @@ struct Person {
 };
 
 // The entries of all our players, by their uid; entry_of looks one up, 0: not one of ours.
-std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m);
+std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone = false); // gone: those who left too
 uint32_t entry_of(const Memory &m, uint32_t uid);
 std::optional<Person> person(const Memory &m, uint32_t entry);
 std::string name(const Memory &m, uint32_t entry); // "Mark Evans"
@@ -76,6 +76,12 @@ struct Bonus { // what a worn item adds
     int16_t stats[7] = {}; // in the sheet's order
     int16_t fp = 0, tp = 0;
 };
+struct Tactic { // a special tactic, by the number of its item
+    uint8_t kind = 0; // 1 attack and defense, 2 attack, 3 defense, 4 a kick
+    uint8_t cost = 0; // of the team's TP
+    std::string name, words;
+};
+Tactic tactic(const Memory &m, uint32_t number);
 Bonus item_bonus(const Memory &m, const Item &item);
 std::string item_name(uint32_t item);
 std::string item_words(uint32_t item); // what the game says of it
