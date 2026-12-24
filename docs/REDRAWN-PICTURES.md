@@ -1,11 +1,12 @@
 # The game's texts and pictures drawn sharper
 
-Two settings of Pause › Display, whatever the interface:
+The game font is a setting of Pause › Display. The HD textures left the menu on 2026-12-24 (owner): off, code kept,
+`NTR_REDRAWN=1` shows them.
 
 | Setting | `[video]` | What |
 |---|---|---|
 | Game font | `text_font = ds`, `game_hd` (at the start), `sharp` | The letters of the game's texts: the console's pixels, the game's own letters as clean outlines, or the font of the menus |
-| HD textures | `hd_textures = false` (at the start) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
+| HD textures | none (`NTR_REDRAWN=1`) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
 
 The keys and their values are those of the DS games. `NTR_TEXT_FONT=ds|game_hd|sharp` and `NTR_REDRAWN=1|0` win over them, to
 compare. A file from before, with `interface = original` and no `text_font`, keeps the console's letters.
@@ -42,8 +43,13 @@ Texts that are pictures are written again too, with either font other than the c
 unless HD textures are on. The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
 of a duel show them. `picture_words` reads one letter by letter, by the hash of each shape (`picture_letters.inc`), and
 writes it again in Barlow Semi Condensed Bold, the nearest to these letters, with its colours, its shadow and its outline; a badge after it stays. On Team
-Ogre Attacks! (English, French, German) 2363 of 2406 are read; the others (words that touch, « Up a tree! ») are only
+Ogre Attacks! (English, French, German) 2363 of 2406 are read, and those of nearly all special tactics; the others (words that touch, « Up a tree! ») are only
 redrawn. Spanish and Italian: the accents they alone have are not known yet.
+
+The names of the teams are pictures as well, in five sizes: before a match, over a formation, at the foot of the screen, on the
+scoreboard and in a penalty shoot-out. They have one outline, of one or two pixels, and no shadow under the letters; over a
+formation the outline has a shadow itself. The same code reads them: 3088 of 3098 in the same three languages (four of the
+others are empty). `Name::drop` and `Name::reach` say how they are drawn.
 
 Whole sentences are pictures too: the order over the buttons of a duel (a sheet of 19 lines) and « Oui » / « Non ».
 `picture_lines` knows such a sheet by its hash and holds the text of its lines; their width, colours and shading are read in

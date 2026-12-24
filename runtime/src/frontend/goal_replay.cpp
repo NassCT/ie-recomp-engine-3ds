@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -53,6 +55,14 @@ Input logged_input(int frame) {
 }
 
 } // namespace
+
+bool switched_on() {
+    static const bool on = [] {
+        const char *v = std::getenv("NTR_PHOTO_REPLAY");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return on;
+}
 
 void on_game_frame(bool rewinding) {
     std::lock_guard lk(g_lock);

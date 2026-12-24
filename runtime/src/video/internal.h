@@ -296,6 +296,7 @@ void decode_texture(const Texture &t, uint8_t *rgba);
 
 // the widescreen margin and resolution scale the user asked for
 void requested_enhancement(int *margin, int *scale);
+void limit_resolution_scale(int scale); // the graphics card has no memory for more, until another size is asked for
 // the HUD size the user asked for (1 = the game's own; GPU renderer only)
 float hud_scale();
 // widescreen: the factor 3D (perspective) triangles are drawn at (see set_camera_zoom)

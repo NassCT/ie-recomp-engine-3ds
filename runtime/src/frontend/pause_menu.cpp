@@ -6,6 +6,7 @@
 #include "display_preview.h"
 #include "game/game_settings.h"
 #include "goal_replay.h"
+#include "video/pica.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -101,8 +102,8 @@ enum class ConfirmModal { None, Restart, Quit, Restore };
 // The pages, in the side menu's order: GAME (Quick saves, Photo, Achievements, and as on the DS games
 // Match once a match was played and Speedrun with the timer on), then SETTINGS.
 enum Page : int {
-    kPageStates, kPagePhoto, kPageAchievements, kPageMatch, kPageSpeedrun,
-    kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods, kPageCount
+    kPageStates, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods,
+    kPageAchievements, kPageMatch, kPageSpeedrun, kPagePhoto, kPageCount
 };
 
 struct State {
@@ -479,6 +480,18 @@ float sk_width(const char *label, const char *icon_name, SkSize size) {
     return w;
 }
 
+// A label with its small note, from x, centred on y.
+void draw_label(ImDrawList *dl, float x, float y, float font, ImU32 ink, const char *label) {
+    const char *sub = std::strchr(label, kSubLabel);
+    const std::string main_text = sub ? std::string(label, sub) : std::string(label);
+    const ImVec2 ts = text_size(g_st.fonts.label, font, main_text.c_str());
+    text_at(dl, g_st.fonts.label, font, ImVec2(x, y - ts.y / 2), ink, main_text.c_str());
+    if (!sub) return;
+    const float small = font * 0.8f;
+    const ImVec2 ss = text_size(g_st.fonts.text, small, sub + 1);
+    text_at(dl, g_st.fonts.text, small, ImVec2(x + ts.x + U(4), y - ss.y / 2 + U(1)), faded(ink, 0.65f), sub + 1);
+}
+
 // The launcher's .sk: a slanted glass shape (Tone::Glass), the chosen one in blue with its
 // yellow notch (Tone::On) or the red one. `width` 0 fits the content, a negative one takes the
 // rest of the line; the content is centred or, with `left`, starts at the padding.
@@ -551,16 +564,7 @@ bool sk_custom(const char *label, const char *icon_name, Tone tone, SkMetrics m,
         x += U(16) + (label && *label ? gap : 0);
     }
     if (label && *label) {
-        const char *sub = std::strchr(label, kSubLabel);
-        const std::string main_text = sub ? std::string(label, sub) : std::string(label);
-        const ImVec2 ts = text_size(g_st.fonts.label, font, main_text.c_str());
-        text_at(dl, g_st.fonts.label, font, ImVec2(x, cy - ts.y / 2), faded(ink, alpha), main_text.c_str());
-        if (sub) {
-            const float small = font * 0.8f;
-            const ImVec2 ss = text_size(g_st.fonts.text, small, sub + 1);
-            text_at(dl, g_st.fonts.text, small, ImVec2(x + ts.x + U(4), cy - ss.y / 2 + U(1)), faded(ink, alpha * 0.65f),
-                    sub + 1);
-        }
+        draw_label(dl, x, cy, font, faded(ink, alpha), label);
     }
     return pressed && !disabled;
 }
@@ -694,18 +698,90 @@ int seg(const char *id, const std::vector<std::string> &items, int chosen) {
     return pressed;
 }
 
-// A round "i" beside a choice; true when pressed.
-constexpr float kInfoDot = 20; // CSS pixels
-bool info_dot(const char *id) {
-    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + U(kInfoDot), lo.y + U(30));
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(U(kInfoDot), U(30)), kNavButton);
-    const ImU32 ink = ImGui::IsItemHovered() || ImGui::IsItemFocused() ? kInk : kMute;
-    const ImVec2 c((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddCircle(c, U(8), ink, 0, U(1.2f));
-    const ImVec2 size = text_size(g_st.fonts.label, 11.5f, "i");
-    text_at(dl, g_st.fonts.label, 11.5f, ImVec2(c.x - size.x / 2, c.y - size.y / 2), ink, "i");
+// A list to choose from, closed: the choice in use and an arrow. Pressed, it opens under it (over it when there is no
+// room) with every choice; A, Enter or a click takes one, B, Escape or a click beside closes it.
+struct OpenList {
+    int frame = -1;      // the last one that drew an open list
+    bool close = false;  // asked from outside: the key of the menu
+};
+OpenList g_open_list;
+bool list_open() { return g_open_list.frame >= 0 && g_open_list.frame == ImGui::GetFrameCount(); }
+constexpr float kListFont = 13, kListPad = 14, kListArrow = 24;
+
+float list_width(const std::vector<std::string> &items) {
+    float w = U(150);
+    for (const std::string &item : items) w = std::max(w, label_width(item.c_str(), kListFont) + U(kListPad * 2 + kListArrow));
+    return std::min(w, (ImGui::GetContentRegionAvail().x - U(6)));
+}
+
+// Returns the choice pressed, or -1. `other`: what the closed list says when none of them is chosen.
+int list_box(const char *id, const std::vector<std::string> &items, int chosen, const char *other = "") {
+    ImGui::PushID(id);
+    const bool disabled = item_disabled();
+    const float width = list_width(items);
+    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + width, lo.y + U(30));
+    if (ImGui::InvisibleButton("##list", ImVec2(width, U(30)), kNavButton) && !disabled) ImGui::OpenPopup("##choices");
+    const bool open = ImGui::IsPopupOpen("##choices"), lit = open || (ImGui::IsItemHovered() && !disabled);
+    ImDrawList*dl = ImGui::GetWindowDrawList();
+    const float a = disabled ? 0.45f : 1, cy = (lo.y + hi.y) / 2;
+    fill_slanted(dl, lo, hi, kSkew, rgba(6, 16, 44, open ? 0.9f : 0.72f), rgba(6, 16, 44, open ? 0.9f : 0.72f), -1, U(3));
+    outline_slanted(dl, lo, hi, kSkew, lit ? rgba(159, 211, 255, 0.6f) : rgba(120, 190, 255, 0.28f), U(1), -1, U(3));
+    // A long choice is drawn smaller rather than over the arrow.
+    const auto choice = [&](ImDrawList*on, float x, float y, float room, ImU32 ink, const char*text) {
+        const float w = label_width(text, kListFont);
+        draw_label(on, x, y, kListFont * (w > room ? std::max(0.7f, room / w) : 1), ink, text);
+    };
+    choice(dl, lo.x + U(kListPad), cy, width - U(kListPad * 2 + kListArrow), faded(kInk, a), chosen >= 0 ? items[size_t(chosen)].c_str() : other);
+    const ImVec2 c(hi.x - U(18), cy);
+    const float r = U(4.5f), up = open ? -1.0f : 1.0f;
+    const ImVec2 arrow[3] = {ImVec2(c.x - r, c.y - r * 0.5f * up), ImVec2(c.x, c.y + r * 0.6f * up), ImVec2(c.x + r, c.y - r * 0.5f * up)};
+    dl->AddPolyline(arrow, 3, faded(kIconBlue, a), 0, U(2));
     focus_ring(dl, lo, hi, kSkew);
+
+    int pressed = -1;
+    if (open) {
+        const float row = U(32), pad = U(5), edge = U(8);
+        const ImGuiViewport *vp = ImGui::GetMainViewport();
+        const float under = vp->Pos.y + vp->Size.y - hi.y - U(3) - edge, over = lo.y - vp->Pos.y - U(3) - edge;
+        const float wanted = row * float(items.size()) + 2 * pad;
+        const bool below = under >= wanted || under >= over;
+        const float height = std::min(wanted, below ? under : over);
+        ImGui::SetNextWindowPos(ImVec2(lo.x, below ? hi.y + U(3) : lo.y - U(3) - height));
+        ImGui::SetNextWindowSize(ImVec2(width, height));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, U(4));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, g_high_contrast ? rgba(0, 0, 0) : rgba(9, 21, 54, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border, g_high_contrast ? rgba(255, 255, 255, 0.85f) : rgba(120, 190, 255, 0.5f));
+        if (ImGui::BeginPopupEx(ImGui::GetID("##choices"), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+            if (ImGui::IsWindowAppearing()) g_open_list.close = false; // asked of the list before
+            g_open_list.frame = ImGui::GetFrameCount();
+            ImDrawList*pl = ImGui::GetWindowDrawList();
+            const float room = ImGui::GetContentRegionAvail().x;
+            for (size_t i = 0; i < items.size(); i++) {
+                const ImVec2 at = ImGui::GetCursorScreenPos(), end(at.x + room, at.y + row);
+                const bool now = int(i) == chosen;
+                ImGui::PushID(int(i));
+                if (ImGui::InvisibleButton("##choice", ImVec2(room, row), kNavButton)) pressed = int(i);
+                ImGui::PopID();
+                if (ImGui::IsWindowAppearing() && (now || (chosen < 0 && i == 0))) {
+                    ImGui::SetItemDefaultFocus();
+                    ImGui::SetScrollHereY();
+                }
+                if (now) pl->AddRectFilledMultiColor(at, end, kOnLeft, kOnRight, kOnRight, kOnLeft);
+                else if (ImGui::IsItemHovered()) pl->AddRectFilled(at, end, rgba(120, 190, 255, 0.16f), U(3));
+                if (nav_focused()) pl->AddRect(ImVec2(at.x + U(1), at.y + U(1)), ImVec2(end.x - U(1), end.y - U(1)), kYellow, U(3), 0, U(2));
+                choice(pl, at.x + U(kListPad) - pad, (at.y + end.y) / 2, room - U(kListPad), now ? IM_COL32_WHITE : kSkInk, items[i].c_str());
+            }
+            if (pressed >= 0 || g_open_list.close) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        g_open_list.close = false;
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(4);
+    }
+    ImGui::PopID();
     return pressed;
 }
 
@@ -1013,20 +1089,40 @@ void tip_box(const char *text) {
 void opt(const char *name, const char *desc, float cw, float ch, const std::function<void()> &control, bool dim = false) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
+    constexpr float name_css = 14.5f, desc_css = 12.0f;
     const float width = ImGui::GetContentRegionAvail().x;
-    const bool stacked = cw > width * 0.6f;
-    const float text_w = std::max(U(40), stacked ? width : width - cw - U(24));
-    const ImVec2 ns = text_size(g_st.fonts.label, 14.5f, name, text_w);
-    const ImVec2 ds = desc && *desc ? text_size(g_st.fonts.text, 12, desc, text_w) : ImVec2(0, 0);
-    const float text_h = ns.y + (ds.y > 0 ? ds.y : 0);
+    bool stacked = cw > width * 0.6f;
+    float text_w = 0, text_h = 0;
+    ImVec2 ns, ds;
+    auto measure = [&] {
+        text_w = std::max(U(40), stacked ? width : width - cw - U(24));
+        ns = text_size(g_st.fonts.label, name_css, name, text_w);
+        ds = desc && *desc ? text_size(g_st.fonts.text, desc_css, desc, text_w) : ImVec2(0, 0);
+        text_h = ns.y + ds.y;
+    };
+    measure();
+    // Too wide to have the whole text beside it, it still goes on the line of the name when that is short.
+    const auto headed = [&] { return stacked && text_size(g_st.fonts.label, name_css, name).x + U(24) + cw <= width; };
+    const auto stacked_h = [&] { return headed() ? std::max(ns.y, ch) + U(4) + ds.y : text_h + U(8) + ch; };
+    if (!stacked && text_h > ch) {
+        const float beside = text_h;
+        stacked = true;
+        measure();
+        if (stacked_h() >= beside) {
+            stacked = false;
+            measure();
+        }
+    }
     const float pad = U(8);
-    const float height = stacked ? pad + text_h + U(8) + ch + pad : pad + std::max(text_h, ch) + pad;
+    const float height = stacked ? pad + stacked_h() + pad : pad + std::max(text_h, ch) + pad;
     const float a = dim ? 0.55f : 1;
-    const float text_y = stacked ? p.y + pad : p.y + (height - text_h) / 2;
-    text_at(dl, g_st.fonts.label, 14.5f, ImVec2(p.x, text_y), faded(kInk, a), name, text_w);
-    if (ds.y > 0) text_at(dl, g_st.fonts.text, 12, ImVec2(p.x, text_y + ns.y), faded(kMute, a), desc, text_w);
-    const ImVec2 at = stacked ? ImVec2(p.x + U(6), p.y + pad + text_h + U(8))
-                              : ImVec2(p.x + width - cw - U(4), p.y + (height - ch) / 2);
+    const bool on_line = headed();
+    const float line = std::max(ns.y, ch);  // the name's and the control's, when they share it
+    const float text_y = on_line ? p.y + pad + (line - ns.y) / 2 : stacked ? p.y + pad : p.y + (height - text_h) / 2;
+    const float desc_y = on_line ? p.y + pad + line + U(4) : text_y + ns.y;
+    text_at(dl, g_st.fonts.label, name_css, ImVec2(p.x, text_y), faded(kInk, a), name, text_w);
+    if (ds.y > 0) text_at(dl, g_st.fonts.text, desc_css, ImVec2(p.x, desc_y), faded(kMute, a), desc, text_w);
+    const ImVec2 at = on_line ? ImVec2(p.x + width - cw - U(4), p.y + pad + (line - ch) / 2) : stacked ? ImVec2(p.x + U(6), p.y + pad + text_h + U(8)) : ImVec2(p.x + width - cw - U(4), p.y + (height - ch) / 2);
     ImGui::SetCursorScreenPos(at);
     control();
     dl->AddLine(ImVec2(p.x, p.y + height - 0.5f), ImVec2(p.x + width, p.y + height - 0.5f), kLine, 1);
@@ -1045,21 +1141,18 @@ bool toggle_row(const char *id, const char *label, bool &value, const char *hint
     return changed;
 }
 
-// A row with a .seg over a setting's values (`selected` -1 chooses none).
+// A row with a list over a setting's values (`selected` -1 chooses none).
 bool choice_row(const char *id, const char *label, int &selected, const std::vector<std::string> &options,
                 const char *hint = nullptr, bool disabled = false) {
-    bool changed = false;
-    const ImVec2 box = seg_box(options);
-    opt(label, hint, box.x, box.y, [&] {
+    int pressed = -1;
+    opt(label, hint, list_width(options), U(30), [&] {
         ImGui::BeginDisabled(disabled);
-        const int pressed = seg(id, options, disabled ? -1 : selected);
+        pressed = list_box(id, options, selected);
         ImGui::EndDisabled();
-        if (pressed >= 0 && pressed != selected) {
-            selected = pressed;
-            changed = true;
-        }
     }, disabled);
-    return changed;
+    if (pressed < 0 || pressed == selected) return false;
+    selected = pressed;
+    return true;
 }
 
 // A slider row; `unit` follows the value after a space ("35 %").
@@ -1104,84 +1197,67 @@ const char *times(int n) {
 // The 3D resolution's choices, named by the size they draw the top screen at (a whole multiple
 // of the 3DS's 400 x 240), with the multiple in small text (kSubLabel), as on the DS menu.
 // Auto first, with the scale it has chosen in small when it is the one in use.
-std::vector<std::string> resolution_names(int auto_scale) {
+std::vector<std::string> resolution_names(int auto_scale, const std::vector<int> &steps) {
     auto named = [](const std::string &name, int n) { return name + kSubLabel + times(n); };
     auto size = [](int n) { return std::to_string(400 * n) + " × " + std::to_string(240 * n); };
     std::vector<std::string> out{auto_scale > 0 ? named(ui::L("Auto"), auto_scale) : std::string(ui::L("Auto")),
                                  named(ui::L("Original 3DS"), 1)};
-    for (int n : {2, 3, 4}) out.push_back(named(size(n), n));
+    for (int n : steps)
+        if (n > 1) out.push_back(named(size(n), n));
     return out;
 }
 
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
-// and with their words.
-
-// Whose screens the game shows.
-bool interface_row() {
-    Settings &s = settings();
-    section_header(ui::L("INTERFACE"), true);
-    int index = s.screens == "native" ? 1 : 0;
-    bool changed = choice_row("disp_interface", ui::L("Game interface"), index, {ui::L("Original"), ui::L("New interface")},
-                              ui::L("Original: the console's screens. New: our own screens. Change at any time, your game stays the same."));
-    if (changed) s.screens = index == 1 ? "native" : "original";
-    static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
-    int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
-    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original HD"), ui::L("Sharp")},
-                   ui::L("Original: the 3DS's letters. Original HD: the same ones, sharp at your screen's resolution. Sharp: another font, simpler.")))
-        s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
-    return changed;
-}
+// and with their words. Whose screens the game shows, the HD textures, the screen filter, the second window and the
+// swapped screens have no row any more (owner, 2026-12-24); F4 still swaps, NTR_INTERFACE=native still shows ours.
 
 // What changes the picture itself.
 bool picture_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("PICTURE"));
+    section_header(ui::L("PICTURE"), true);
 
-    int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
-    const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
-    if (choice_row("disp_res", ui::L("3D resolution"), res_idx, resolution_names(auto_scale),
+    // The same sizes as the DS games, and the one in use (5 and 7 only come from the file).
+    std::vector<int> steps;
+    for (int n = 1; n <= pica::kMaxResolutionScale; n++)
+        if ((n != 5 && n != 7) || (!s.resolution_auto && s.resolution == n)) steps.push_back(n);
+    int res_idx = 0;
+    for (size_t i = 0; i < steps.size(); i++)
+        if (!s.resolution_auto && steps[i] == s.resolution) res_idx = int(i) + 1;
+    if (choice_row("disp_res", ui::L("3D resolution"), res_idx, resolution_names(s.resolution_auto ? g_st.auto_res_scale : 0, steps),
                    ui::L("How sharp the 3D is. A larger size asks more of your PC; Auto takes the largest one it keeps at full speed."))) {
         s.resolution_auto = res_idx == 0;
-        if (res_idx > 0) s.resolution = res_idx;
+        if (res_idx > 0) s.resolution = steps[size_t(res_idx) - 1];
         changed = true;
     }
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
-    int edges = s.post_aa == "smaa" ? 1 : 0;
-    if (choice_row("disp_aa", ui::L("Edge smoothing"), edges, {ui::L("Off"), ui::L("On")},
-                   on_gpu ? ui::L("Softens the jagged edges of the 3D.")
+    bool edges = on_gpu && s.post_aa == "smaa";
+    if (toggle_row("disp_aa", ui::L("Edge smoothing"), edges,
+                   on_gpu ? ui::L("Softens the jagged outlines of the 3D. The textures are always smoothed, as on the 3DS.")
                           : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
-        s.post_aa = edges == 1 ? "smaa" : "off";
+        s.post_aa = edges ? "smaa" : "off";
         changed = true;
     }
 
-    const bool as_console = s.screens == "original"; // the console's picture, its smoothing with it
-    bool smooth = s.smooths_textures();
-    if (toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), smooth,
-                   as_console ? ui::L("The Original interface keeps the console's own smoothing.")
-                              : ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."),
-                   as_console))
-        s.smooth_textures = smooth, changed = true;
-
-    changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
-                          ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels."));
-
-    int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
-    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
-                   ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
-        s.filter_mode = flt_idx == 1 ? "lcd" : "nearest";
+    // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
+    std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
+    if (s.gpu_renderer) rates.insert(rates.begin() + 1, ui::L("Smooth"));
+    const int cap = int(rates.size()) - 1;
+    int rate = s.fps_cap == 30 ? cap : s.gpu_renderer && s.frame_interpolation ? 1 : 0;
+    if (choice_row("disp_rate", ui::L("Pictures per second"), rate, rates,
+                   ui::L("Smooth: the 3D moves 60 times a second instead of 30, one picture later. 30 at most: for tools such as Lossless Scaling."))) {
+        s.fps_cap = rate == cap ? 30 : 60;
+        s.frame_interpolation = rate != cap && rate == 1;
         changed = true;
     }
 
-    // The DS games' sentence, true to IE3: its in-between frames are made by the graphics card renderer, at any
-    // 3D resolution.
-    const bool cap_30 = (s.fps_cap == 30);
-    changed |= toggle_row("disp_interp", ui::L("3D at 60 fps"), s.frame_interpolation,
-                          cap_30 ? ui::L("Not used while Frame rate is set to 30 fps.")
-                                 : ui::L("Adds in-between frames so the 3D moves at 60 frames per second instead of 30, one frame later. Needs the graphics card renderer (Vulkan or Metal)."),
-                          cap_30 || !s.gpu_renderer);
+    static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
+    int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
+    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original HD"), ui::L("Sharp")},
+                   ui::L("Original: the 3DS's letters. Original HD: the same ones, sharp at your screen's resolution. Sharp: another font, simpler.")))
+        s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
     changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
                           ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
     return changed;
@@ -1218,9 +1294,6 @@ bool screens_rows() {
     // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
     if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
 
-    changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
-                          ui::L("Opens the secondary screen in a separate window you can move to another monitor; closing it goes back to one window."));
-
     // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
     if (!s.second_window && !wide) {
         int lay_idx = (s.screen_layout == "side-by-side") ? 1
@@ -1235,8 +1308,6 @@ bool screens_rows() {
             changed = true;
         }
     }
-    changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
-                          ui::L("The top and bottom screens trade places (F4 during the game)."));
     // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
     // multiples of them, and the picture enlarged by whole multiples only.
     const std::string layout = s.layout_in_use();
@@ -1302,7 +1373,7 @@ bool benchmark_row() {
                     if (sk(apply_label, "check", already_applied ? Tone::Glass : Tone::On, SkSize::Sm, 0, false,
                            "##bench_apply")) {
                         s.resolution_auto = false;
-                        s.resolution = std::clamp(bench.recommended_scale, 1, 4);
+                        s.resolution = std::clamp(bench.recommended_scale, 1, pica::kMaxResolutionScale);
                         changed = true;
                         if (g_st.cb.benchmark_applied) g_st.cb.benchmark_applied(s.resolution);
                     }
@@ -1344,12 +1415,6 @@ bool advanced_rows() {
         changed = true;
     }
 
-    int cap_idx = (s.fps_cap == 30) ? 1 : 0;
-    if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
-                   ui::L("How many pictures per second the window shows. 30 fps shows every second frame while the game, its sound and its controls keep running at full speed: useful with frame generation tools (such as Lossless Scaling) to double 30 to 60 fps."))) {
-        s.fps_cap = (cap_idx == 1) ? 30 : 60;
-        changed = true;
-    }
     struct ApiOption {
         const char *value;
         std::string label;
@@ -1381,13 +1446,35 @@ bool advanced_rows() {
 }
 
 void draw_display_page() {
-    bool changed = interface_row();
-    changed |= picture_rows();
+    bool changed = picture_rows();
     changed |= screens_rows();
     changed |= advanced_rows();
     if (!changed) return;
     if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
     else settings().save();
+}
+
+// The volume, with the button that cuts the sound beside it.
+bool volume_row() {
+    Settings &s = settings();
+    bool changed = false;
+    const float button = U(38), gap = U(12);
+    opt(ui::L("Volume"), s.mute ? ui::L("The sound is muted.") : ui::L("The game's volume, from 0 (silent) to 100."),
+        button + gap + U(kSliderW), U(30), [&] {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const bool muted = s.mute;
+            if (sk("", "speaker", muted ? Tone::Red : Tone::Glass, SkSize::Sm, button, false, "##mute")) s.mute = !muted, changed = true;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", muted ? ui::L("Turn the sound back on") : ui::L("Mute"));
+            if (muted) { // struck out
+                const ImVec2 c(at.x + button / 2, at.y + U(15));
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(c.x - U(9), c.y - U(9)), ImVec2(c.x + U(9), c.y + U(9)), IM_COL32_WHITE, U(2));
+            }
+            ImGui::SetCursorScreenPos(ImVec2(at.x + button + gap, at.y + U(5)));
+            ImGui::BeginDisabled(muted);
+            changed |= slider("##snd_vol", s.volume, 0, 100, 5, " %");
+            ImGui::EndDisabled();
+        });
+    return changed;
 }
 
 void draw_sound_page() {
@@ -1396,9 +1483,7 @@ void draw_sound_page() {
 
     section_header(ui::L("SOUND"), true);
 
-    changed |= slider_row("snd_vol", ui::L("Volume"), s.volume, 0, 100, 5, "%",
-                          s.mute ? ui::L("The sound is muted.") : ui::L("The game's volume, from 0 (silent) to 100."), s.mute);
-    changed |= toggle_row("snd_mute", ui::L("Mute"), s.mute, ui::L("No sound at all; the volume stays as it is."));
+    changed |= volume_row();
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
     changed |= toggle_row("snd_mono", ui::L("Mono audio"), s.mono, ui::L("Mixes left and right sound channels into mono."));
@@ -2546,15 +2631,10 @@ void draw_controls_page() {
     }
     const std::string device_desc =
         pad_name.empty() ? std::string(ui::L("No controller connected")) : std::string(ui::L("Controller detected: ")) + pad_name;
-    const std::vector<std::string> devices = {ui::L("Keyboard"), ui::L("Controller")};
-    opt(ui::L("Device to set up"), device_desc.c_str(), seg_width(devices), U(30), [&] {
-        const int pressed = seg("ctrl_device", devices, g_st.controls_tab);
-        if (pressed >= 0) {
-            g_st.controls_tab = pressed;
-            g_st.controls_tab_chosen = true;
-            g_st.capturing = false;
-        }
-    });
+    if (choice_row("ctrl_device", ui::L("Device to set up"), g_st.controls_tab, {ui::L("Keyboard"), ui::L("Controller")}, device_desc.c_str())) {
+        g_st.controls_tab_chosen = true;
+        g_st.capturing = false;
+    }
 
     if (g_st.controls_tab == 0) {
         if (toggle_row("ctrl_by_pos", ui::L("Keys by their place"), s.keys_by_position,
@@ -2562,6 +2642,10 @@ void draw_controls_page() {
             s.save();
         }
     }
+
+    if (toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
+                   ui::L("On: the buttons do what the stylus does, matches included (move, pass, shoot). Off: as on the 3DS, a match is played with the stylus or the mouse.")))
+        s.save();
 
     const bool is_pad = g_st.controls_tab == 1;
     section_header(ui::L("3DS BUTTONS"));
@@ -2600,7 +2684,6 @@ void draw_controls_page() {
     note_box(is_pad ? ui::L("Touch: the stylus stays down at the cursor while held; moving the cursor meanwhile draws a line (passes, runs, shots in a match). Tap: a short touch at the cursor.")
                     : ui::L("Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too."));
 
-    section_header(ui::L("SHORTCUTS"));
     static const char *const kShortcutLabels[SHORTCUT_COUNT] = {
         "Pause menu",
         "Fullscreen",
@@ -2643,18 +2726,19 @@ void draw_controls_page() {
         "Stops the game: move the camera around the 3D scene and save the picture.",
         "In a match, plays the last goal again in slow motion, then goes back to the match.",
     };
-    // in the DS engine's order: the menu, fast-forward, rewind and quick saves, then the rest
-    static constexpr int kShortcutOrder[] = {
-        SC_MENU,         SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO,           SC_TURBO_TOGGLE,
-        SC_REWIND,       SC_SAVE_STATE,   SC_LOAD_STATE,          SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT,
-        SC_SCREENSHOT,   SC_FULLSCREEN,   SC_PAUSE,               SC_PHOTO_MODE,       SC_GOAL_REPLAY,
-        SC_SWAP_SCREENS, SC_DEBUG_DUMP,
+    const auto shortcuts = [&](const char *title, std::initializer_list<int> list) {
+        section_header(title);
+        for (int i : list) {
+            std::string bid = std::string("bind_s_") + std::to_string(i);
+            draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad,
+                             kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr);
+        }
     };
-    for (int i : kShortcutOrder) {
-        std::string bid = std::string("bind_s_") + std::to_string(i);
-        draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad,
-                         kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr);
-    }
+    // the DS engine's groups, in its order
+    shortcuts(ui::L("SHORTCUTS"), {SC_MENU, SC_PAUSE, SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO, SC_TURBO_TOGGLE, SC_REWIND});
+    shortcuts(ui::L("QUICK SAVES"), {SC_SAVE_STATE, SC_LOAD_STATE, SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT});
+    shortcuts(ui::L("SCREEN AND PICTURES"), {SC_FULLSCREEN, SC_SWAP_SCREENS, SC_SCREENSHOT, SC_DEBUG_DUMP});
+    if (goal_replay::switched_on()) shortcuts(ui::L("PHOTO MODE"), {SC_PHOTO_MODE, SC_GOAL_REPLAY});
     note_box(ui::L("Click an input to change it, + to add one. Right click, Delete or the controller's X removes the chosen one."));
 }
 
@@ -3035,58 +3119,19 @@ void draw_match_page() {
 bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
                 const char *no = nullptr, bool *declined = nullptr);
 
-// The menu's languages (the DS engine's language_row), each named in its own words, a community one with an "i" that
-// opens the credits. The one in use is shown, even when the file has another way to say it ("pt"). Returns the code of
-// the one just chosen, or null.
+// The menu's languages (the DS engine's language_row), each named in its own words. The one in use is shown, even when
+// the file has another way to say it ("pt"). Returns the code of the one just chosen, or null.
 const char *language_row() {
-    const auto community = [](const ntr::UiLanguage &l) { return *l.authors != 0; };
-    const auto width = [&](const ntr::UiLanguage &l) {
-        return sk_width(l.name, nullptr, SkSize::Sm) + (community(l) ? U(kInfoDot + 2) : 0);
-    };
-    const float room = ImGui::GetContentRegionAvail().x - U(6);
-    float natural = 0, x = 0;
-    int rows = 1;
+    std::vector<std::string> names;
+    std::vector<const char *> codes;
+    int now = -1;
     for (const ntr::UiLanguage &l : ui::languages()) {
-        natural += width(l) + U(4);
-        if (x > 0 && x + width(l) > room) {
-            rows++;
-            x = 0;
-        }
-        x += width(l) + U(4);
+        if (std::strcmp(l.code, ui::language_code()) == 0) now = int(codes.size());
+        names.emplace_back(l.name);
+        codes.push_back(l.code);
     }
-    const char *chosen = nullptr;
-    bool credits = false;
-    opt(ui::L("Language"), ui::L("The pause menu's language. The game's own text follows Game language."),
-        rows > 1 ? room : natural - U(4), U(30) * float(rows) + U(4) * float(rows - 1), [&] {
-            ImGui::PushID("language");
-            const ImVec2 start = ImGui::GetCursorScreenPos();
-            float at_x = start.x, at_y = start.y;
-            for (const ntr::UiLanguage &l : ui::languages()) {
-                if (rows > 1 && at_x > start.x && at_x + width(l) > start.x + room) {
-                    at_x = start.x;
-                    at_y += U(30) + U(4);
-                }
-                ImGui::SetCursorScreenPos(ImVec2(at_x, at_y));
-                ImGui::PushID(l.code);
-                const bool on = std::strcmp(l.code, ui::language_code()) == 0;
-                if (sk(l.name, nullptr, on ? Tone::On : Tone::Glass, SkSize::Sm, 0, false, "##item") && !on)
-                    chosen = l.code;
-                if (community(l)) {
-                    ImGui::SetCursorScreenPos(ImVec2(at_x + sk_width(l.name, nullptr, SkSize::Sm) + U(2), at_y));
-                    credits = info_dot("##credits") || credits;
-                }
-                ImGui::PopID();
-                at_x += width(l) + U(4);
-            }
-            ImGui::PopID();
-        });
-    if (credits) ImGui::OpenPopup("##translators");
-    std::string text = ui::L("Languages translated by players. What they lack shows in English.");
-    text += '\n';
-    for (const ntr::UiLanguage &l : ui::languages())
-        if (community(l)) text += std::string("\n") + l.name + " — " + l.authors;
-    ask_dialog("##translators", ui::L("Translations"), text.c_str(), nullptr, false, ui::L("Close"));
-    return chosen;
+    return choice_row("language", ui::L("Language"), now, names, ui::L("The pause menu's language. The game's own text follows Game language."))
+               ? codes[size_t(now)] : nullptr;
 }
 
 // The game's own settings, which its menu has in "Paramètres". True when there are.
@@ -3656,14 +3701,17 @@ struct NavEntry {
     const char *icon;
 };
 constexpr NavEntry kNavEntries[kPageCount] = {
-    {kPageStates, "Quick saves", "save"},          {kPagePhoto, "Photo", "play"},
-    {kPageAchievements, "Achievements", "trophy"},
-    {kPageMatch, "Match", "info"},                 {kPageSpeedrun, "Speedrun", "refresh"},
+    {kPageStates, "Quick saves", "save"},
     {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
     {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
-    {kPageMods, "Mods", "mods"},
+    {kPageMods, "Mods", "mods"},                   {kPageAchievements, "Achievements", "trophy"},
+    {kPageMatch, "Match", "info"},                 {kPageSpeedrun, "Speedrun", "refresh"},
+    {kPagePhoto, "Photo", "play"},
 };
-constexpr int kSettingsStart = 5; // the first entry under SETTINGS
+// The title over a page, the first of its group; null inside one. The first page of each group is always shown.
+const char *group_title(int page) {
+    return page == kPageStates ? ui::L("GAME") : page == kPageDisplay ? ui::L("SETTINGS") : page == kPageAchievements ? ui::L("EXTRAS") : nullptr;
+}
 
 // Match: once a match was played since the game started; Speedrun: with the timer on (Solo only).
 bool page_shown(int page) {
@@ -3672,7 +3720,13 @@ bool page_shown(int page) {
         return speedrun::match_view(v);
     }
     if (page == kPageSpeedrun) return settings().speedrun_timer;
+    if (page == kPagePhoto) return goal_replay::switched_on();
     return true;
+}
+int pages_shown() {
+    int n = 0;
+    for (int page = 0; page < kPageCount; page++) n += page_shown(page);
+    return n;
 }
 
 // The next page shown from `page`, one way or the other (L1 / R1).
@@ -3765,6 +3819,7 @@ void restore_page() {
         s.cursor_stick = d.cursor_stick;
         s.cursor_speed = d.cursor_speed;
         s.cursor_acceleration = d.cursor_acceleration;
+        s.button_play = d.button_play;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();
@@ -4050,7 +4105,7 @@ float interface_scale() { return std::clamp(float(settings().ui_scale) / 100.0f,
 
 void set_match(match_hud::Scene scene) { g_st.match = std::move(scene); }
 
-void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
+void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= pica::kMaxResolutionScale) ? scale : 0; }
 
 void open_benchmark_results() {
     g_st.page = kPageDisplay;
@@ -4058,10 +4113,14 @@ void open_benchmark_results() {
 }
 
 bool is_modal_open() {
-    return g_st.open && (g_st.ask_open || g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None);
+    return g_st.open && (list_open() || g_st.ask_open || g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None);
 }
 
 void dismiss_modal() {
+    if (list_open()) { // the menu's key closes only the list
+        g_open_list.close = true;
+        return;
+    }
     if (g_st.ask_open) {
         g_st.ask_dismiss = true;
         return;
@@ -4315,7 +4374,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     {
         // The left column must fit above Restart and Quit: a fixed part (title, Resume, group
         // names, bottom row, footer) plus 44 per page.
-        const float column = (rail ? 280.0f : 360.0f) + 44.0f * float(kPageCount);
+        const float column = (rail ? 294.0f : 390.0f) + 44.0f * float(pages_shown());
         g_u = std::min(g_u, std::max(0.5f, size.y / column));
     }
     static const float forced_unit = [] { // tests: NTR_UI_UNIT fixes the scale (1 = the launcher's pixels)
@@ -4350,7 +4409,8 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     if (g_st.just_opened || ImGui::IsWindowAppearing()) g_st.focus_page = false;
     ImGuiContext &g = *GImGui;
     const bool popup_open = g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None || g_st.open_confirm_popup ||
-                            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+                            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
+                            g_open_list.frame == ImGui::GetFrameCount() - 1; // one that B just closed: that press does not leave the page too
     const float split_x = area_lo.x + left_w + gap / 2;
     bool nav_in_left = true;
     ImRect cur_nav_rect;
@@ -4439,7 +4499,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     // is a plain window over the menu.
     ImGui::BeginDisabled(g_st.show_bench_modal);
 
-    // --- the left column: Pause, Resume, the pages under GAME and SETTINGS, Restart and Quit ---
+    // --- the left column: Pause, Resume, the pages in their groups, Restart and Quit ---
     ImGui::SetCursorScreenPos(area_lo);
     ImGui::BeginChild("nav", ImVec2(left_w + U(24), area_hi.y - area_lo.y + std::ceil(U(8))), ImGuiChildFlags_NavFlattened,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -4455,7 +4515,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             at.y += ts.y - U(8);
             // The game, when there is room for it above the rest of the column.
             const float group_h = U(12) + text_size(g_st.fonts.heavy, 11, "X").y + U(4);
-            const float rest = U(18) + U(60) + 2 * group_h + float(kPageCount) * U(44) + U(12) + U(36);
+            const float rest = U(18) + U(60) + 3 * group_h + float(pages_shown()) * U(44) + U(12) + U(36);
             const float sub_w = std::max(U(40), left_w);
             // "<title> · <place>", as on the DS games
             std::string subtitle = g_st.game_title;
@@ -4488,13 +4548,13 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         at.y += U(rail ? 46 : 52) + U(8);
         for (int i = 0; i < kPageCount; i++) {
             if (!page_shown(i)) continue;
-            if ((i == 0 || i == kSettingsStart) && !rail) {
-                const char *group = i == 0 ? ui::L("GAME") : ui::L("SETTINGS");
+            const char *group = group_title(i);
+            if (group && !rail) {
                 at.y += U(12);
                 const ImVec2 gs = text_size(g_st.fonts.heavy, 11, group);
                 text_at(nl, g_st.fonts.heavy, 11, ImVec2(at.x + U(2), at.y), kYellow, group);
                 at.y += gs.y + U(4);
-            } else if (i == 0 || i == kSettingsStart) {
+            } else if (group) {
                 at.y += U(14);
             }
             ImGui::SetCursorScreenPos(ImVec2(at.x + U(4), at.y));
@@ -4805,7 +4865,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             if (slanted_button("modal_bench_apply", apply_lbl, "check", apply_w, 36.0f, Tone::On)) {
                 Settings &s = settings();
                 s.resolution_auto = false;
-                s.resolution = std::clamp(bench.recommended_scale, 1, 4);
+                s.resolution = std::clamp(bench.recommended_scale, 1, pica::kMaxResolutionScale);
                 if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
                 else s.save();
                 if (g_st.cb.benchmark_applied) g_st.cb.benchmark_applied(s.resolution);

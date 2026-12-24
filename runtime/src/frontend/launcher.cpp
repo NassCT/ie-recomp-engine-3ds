@@ -1175,10 +1175,12 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 ImGui::Checkbox("Prefer the integrated GPU (laptops with two GPUs)", &s.prefer_integrated_gpu);
                 ImGui::TextDisabled("Takes effect the next time the game starts.");
                 static const char *RESOLUTIONS[] = {"1x native (400x240)", "2x (800x480)", "3x (1200x720)",
-                                                    "4x (1600x960)"};
-                int res = std::clamp(s.resolution, 1, 4) - 1;
+                                                    "4x (1600x960)", "6x (2400x1440)", "8x (3200x1920)"};
+                static const int SCALES[] = {1, 2, 3, 4, 6, 8};
+                int res = 5;
+                while (res > 0 && SCALES[res] > s.resolution) res--;
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
-                if (ImGui::Combo("Internal resolution", &res, RESOLUTIONS, 4)) s.resolution = res + 1;
+                if (ImGui::Combo("Internal resolution", &res, RESOLUTIONS, 6)) s.resolution = SCALES[res];
                 ImGui::TextDisabled("Renders sharper; with the software renderer, above 1x is slow.");
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
                 ImGui::SliderInt("HUD size", &s.hud_size, 50, 100, "%d%%");

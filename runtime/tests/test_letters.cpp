@@ -192,6 +192,28 @@ void test_pictures() {
     for (size_t i = 0; i < noise.size() / 4; i++) noise[4 * i] = uint8_t(i * 7 % 5 * 50), noise[4 * i + 3] = 255;
     check(!picture_words::read(noise.data(), 128, 16, name), "nor is a drawing");
 
+    // a name with only an outline, that has its own shadow: three bars, a word
+    std::vector<uint8_t> bars(64 * 32 * 4);
+    const auto put = [&](int x0, int y0, int x1, int y1, uint8_t v) {
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) std::fill_n(&bars[size_t(y * 64 + x) * 4], 3, v), bars[size_t(y * 64 + x) * 4 + 3] = 255;
+    };
+    for (const uint8_t v : {16, 57, 255})
+        for (int i = 0; i < 3; i++) {
+            const int x = 10 + 5 * i, out = v == 255 ? 0 : 2, drop = v == 16;
+            put(x - out + drop, 7 - out + drop, x + 4 + out + drop, 25 + out + drop, v);
+        }
+    check(picture_words::read(bars.data(), 64, 32, name), "the name of a team is read");
+    check(name.words.size() == 1 && name.words[0].text == "III", "its letters");
+    check(name.top == 7 && name.foot == 25 && name.reach == 2, "where they are, and how wide their outline is");
+    check(name.outline[0] == 57 && name.drop[0] == 16 && !name.shadow[3], "its outline has a shadow, its letters have none");
+    std::vector<uint8_t> plate = bars;
+    for (size_t i = 0; i < plate.size(); i += 4)
+        if (plate[i] != 255) std::fill_n(&plate[i], 3, uint8_t(57)), plate[i + 3] = 255;
+    check(!picture_words::read(plate.data(), 64, 32, name), "letters on a plate are left alone");
+    put(40, 10, 48, 18, 16);
+    check(!picture_words::read(bars.data(), 64, 32, name), "so are letters beside a drawing");
+
     picture_words::Name made;
     made.words = {{"Tir", 6, 30}, {"\xC3\xA9", 40, 48}};
     made.top = 4, made.foot = 12, made.left = 3, made.right = 52;

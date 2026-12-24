@@ -1083,7 +1083,7 @@ void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d) {
     published_timing.cmd_ns = std::min(kCapNs, published_timing.cmd_ns + cmd);
     published_timing.scaled_ns = std::min(kCapNs, published_timing.scaled_ns + raster + xfer);
     published_timing.work_ns = std::min(kCapNs, published_timing.work_ns + cmd + raster + xfer);
-    published_timing.scale = std::clamp(scale, 1, 4);
+    published_timing.scale = std::clamp(scale, 1, kMaxResolutionScale);
     published_timing.drew_3d = drew_3d;
 }
 

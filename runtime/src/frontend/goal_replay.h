@@ -18,6 +18,11 @@ namespace frontend::goal_replay {
 constexpr int kInputLogFrames = 7200; // two minutes of input
 constexpr int kAfterGoalFrames = 150; // the replay ends 2.5 s after the goal
 
+// Photo mode and the goal replays are off (owner, 2026-12-24: « désactive-le mais supprime pas le code »): no shortcut, no
+// menu page, no notice, no input kept. The states a replay starts from are the rewind's own: none is taken for it.
+// NTR_PHOTO_REPLAY=1 turns both on, for the tests.
+bool switched_on();
+
 // The vblank thread, once per game frame (frontend::game_frame): counts the frame, or moves the
 // replay on (asks for the next kept state, or the end).
 void on_game_frame(bool rewinding);
