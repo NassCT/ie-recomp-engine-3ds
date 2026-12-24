@@ -1,0 +1,54 @@
+# The dialogue box
+
+The story's dialogues in a box of ours, drawn over the window at its real resolution, the same as in IE1 and IE2: who
+speaks, their face, the text and the answers. There is no setting: it is how the dialogues look.
+
+## What it is
+
+The game still runs its own box: the speed of the letters, the pages, the cursor, the sounds and the script are the
+cartridge's. Only the drawing changes.
+
+- **Read.** `game/dialogue_view.cpp` reads the window's object each time the game draws its sprites: the name, the page
+  (rows, colours, letters shown so far), the answers and the one chosen, the pixels of the face.
+- **Left out of the picture.** `game/hidden_sprites.cpp` passes over the sprites of the box in the game's own drawing
+  functions, only when all of it was read. The game's memory is as it was after each call, so quick saves and the
+  rewind know nothing of it. Any other part of the display the port draws itself can add its sprites
+  (`hidden_sprites::add_source`).
+- **Drawn.** `frontend/dialogue_box.h`, in the colours, corners and slant of `frontend/theme.h`, over the touch screen
+  (the one the towns are on). While the game is stopped (pause, menu) a picture of the box taken then is shown: drawing
+  it again would take the menu's clicks and keys.
+- **The badge.** A key with a bolt on the bottom right corner, always there: blue while the letters come or an answer is
+  asked, orange and blinking when a button goes on, with that button above it. Its brightness is that of the game's arrow.
+- **Answers.** In the game they are only pictures, seven in all; their words are in `dialogue_view.cpp`, known by the
+  content of the texture. A plate each, the chosen one yellow with its button. A click or the stylus on one is that
+  answer; the places of the game's own answers are not clickable.
+
+`NTR_DIALOGUE_BOX=0` keeps the game's box, to compare.
+
+## Where the game's box stays
+
+- An answer picture or a face that is not known (a mod's, for the answers).
+- The touch screen in the second window or not shown, the photo mode, a goal replay.
+- A run without a window, the pictures of the quick saves and the control folder's `shot` (`wshot` has the box).
+
+## In memory
+
+Addresses of the running game (`ina_main3ogre.cro` at `0x00C6B000`). Window = events manager `0x08B2BC0C` + `0x26B4`.
+
+| What | Where |
+|---|---|
+| Flags | window +0x08: 1 there, 2 open, 4 waits for a button, 0x10 and 0x40 opening, 0x100 choosing |
+| Texture of "Yes / No" | +0x24 |
+| Sprites: name, arrow, faces and answers; box; ruby; text | +0x2E, +0x30, +0x34F8, +0x34FC (s16) |
+| Textures of the name and of the text | +0x32, +0x3500 (s16) |
+| The whole line, UTF-8 or Shift-JIS as the game holds it | +0x3508 |
+| Step of the printer | +0x370D: 1 starts, 3 writes, 4 has written |
+| Letters of the page, letters shown | +0x3712, +0x3714 (s16) |
+| Answers: texture, how many, chosen | +0x6724, +0x6728, +0x6729 |
+| List of the sprites (`game/sprites.h`) | `*0x08B1E220`: textures at +8 (60 bytes each), sprites at +0x20 (32 bytes, parts of 0xAC) |
+| Parts of the main sprite | 1 name, 2 tab, 3 arrow, 6-9 first face, 10-13 second face, 14 answers |
+| Letters | `*0x002B24E0` +0x18 is the start of what stands for the DS's video memory; there, at the texture's place, 32 bytes a letter: "GTSH", x, y, +0x10 the letter in UTF-8, +0x14 its colour |
+| Drawing functions, called through pointers | `0x0016F654` the sprites' pictures (a layer of its own), `0x00163DFC` the letters of a part (r4), `0x0016330C` the colour under a part (r4) |
+
+Of two faces the brightest is who speaks. The face is 16 colours, a picture and what is put over it (eyes, mouth), with
+colours in its own file or in a texture of their own.

@@ -3948,8 +3948,13 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
     g_st.initialized = true;
 }
 
+namespace {
+void forget_dialogue_faces(); // dialogue_box.h
+}
+
 void shutdown() {
     if (!g_st.initialized) return;
+    forget_dialogue_faces();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -5359,3 +5364,6 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 
 } // namespace frontend::pause_menu
 
+#include "theme.h"
+// after it
+#include "dialogue_box.h"
