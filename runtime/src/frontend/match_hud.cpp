@@ -19,6 +19,7 @@ namespace {
 
 using game::match_view::Choice;
 using game::match_view::Command;
+using game::match_view::Extra;
 using game::match_view::Face;
 using game::match_view::Match;
 using game::match_view::Player;
@@ -50,7 +51,7 @@ constexpr struct {
     float score_w = 580, score_h = 62;
     float map_w = 128, map_h = 186, margin = 18;
     float card_w = 300, card_h = 92;
-    float bar_h = 34, side_w = 300, band_h = 142, row_h = 58, row_low_h = 52, gap = 6, commands_w = 624;
+    float face = 138, bar_h = 34, side_w = 300, band_h = 142, row_h = 58, row_low_h = 52, gap = 6, commands_w = 624;
 } kStyle;
 
 const char *const kElementIcon[5] = {"", "wind", "wood", "fire", "earth"};
@@ -190,15 +191,24 @@ void draw_map(const Draw &d, const Plan &p, const Scene &scene) {
     d.dl->AddCircleFilled(ball, 1.9f * u, IM_COL32_WHITE);
 }
 
+// The element of a player at the foot of the portrait.
+void draw_element(const Draw &d, int e, float x, float y, float r) {
+    const ImU32 col = kStyle.element[e];
+    d.dl->AddCircleFilled({x, y}, r, col);
+    d.dl->AddCircle({x, y}, r, IM_COL32_WHITE, 0, 1.5f * d.u);
+    d.icon(kElementIcon[e], x, y, r * 1.35f, IM_COL32_WHITE, col);
+}
+
 void draw_card(const Draw &d, const Plan &p, const Player &who) {
     const auto &s = kStyle;
     const Box &b = p.card;
-    const float u = d.u, square = 44 * u, x = b.x + 14 * u + square + 14 * u, room = b.x + b.w - 14 * u - x;
+    const float u = d.u, square = 72 * u, x = b.x + 10 * u + square + 12 * u, room = b.x + b.w - 14 * u - x;
     const int e = element_of(who.element);
     d.box(b, s.panel, s.round_panel, s.edge);
-    const Box at = {b.x + 14 * u, b.y + (b.h - square) / 2, square, square};
-    d.box(at, {s.element[e], darker(s.element[e], 0.8f)}, s.round_plate);
-    d.icon(kElementIcon[e], at.x + square / 2, at.y + square / 2, square * 0.68f, IM_COL32_WHITE, s.element[e]);
+    const Box at = {b.x + 10 * u, b.y + (b.h - square) / 2, square, square};
+    d.box(at, {s.element[e], darker(s.element[e], s.element_dark)}, s.round_plate);
+    if (d.pen.face && d.pen.face(who, at.x, at.y, square)) draw_element(d, e, at.x + square - 6 * u, at.y + square - 6 * u, 11 * u);
+    else d.icon(kElementIcon[e], at.x + square / 2, at.y + square / 2, square * 0.68f, IM_COL32_WHITE, s.element[e]);
     d.text(d.pen.heavy, 20, x, b.y + 21 * u, s.ink, decoded(who.name).c_str(), room);
     d.gauges(x, b.y + 48 * u, room, who);
 }
@@ -209,12 +219,20 @@ void draw_side(const Draw &d, const Box &b, const Player &who, bool rival) {
     const ImU32 col = s.element[element_of(who.element)], far = darker(col, s.element_dark);
     if (rival) d.shape({b.x, b.y}, {b.x + b.w, b.y}, {b.x + b.w, b.y + b.h}, {b.x + slant, b.y + b.h}, {far, col}, true);
     else d.shape({b.x, b.y}, {b.x + b.w, b.y}, {b.x + b.w - slant, b.y + b.h}, {b.x, b.y + b.h}, {col, far}, true);
-    const float square = std::min(84 * u, b.h - 30 * u), margin = 20 * u;
-    const float ix = rival ? b.x + b.w - margin - square / 2 : b.x + margin + square / 2, cy = b.y + b.h / 2;
-    d.dl->AddCircleFilled({ix, cy}, square / 2, rgba(0, 0, 0, 0.22f));
-    d.icon(kElementIcon[element_of(who.element)], ix, cy, square * 0.66f, IM_COL32_WHITE, col);
-    const float x = rival ? b.x + slant + 16 * u : b.x + margin + square + 16 * u;
-    const float room = (rival ? b.x + b.w - margin - square - 12 * u : b.x + b.w - slant - 12 * u) - x;
+    // The portrait stands on the lower edge of the window with the element at its foot; without it, the element alone.
+    const float side = std::min(s.face * u, b.h - 4 * u), cy = b.y + b.h / 2, out = 10 * u; // the picture's own margin
+    const float fx = rival ? b.x + b.w - side + out : b.x - out;
+    const float taken = side - out;
+    if (d.pen.face && d.pen.face(who, fx, b.y + b.h - side, side)) {
+        const float r = 15 * u, ex = rival ? b.x + b.w - r - 8 * u : b.x + r + 8 * u, ey = b.y + b.h - r - 8 * u;
+        draw_element(d, element_of(who.element), ex, ey, r);
+    } else {
+        const float disc = std::min(84 * u, b.h - 30 * u), ix = rival ? b.x + b.w - taken / 2 : b.x + taken / 2;
+        d.dl->AddCircleFilled({ix, cy}, disc / 2, rgba(0, 0, 0, 0.22f));
+        d.icon(kElementIcon[element_of(who.element)], ix, cy, disc * 0.66f, IM_COL32_WHITE, col);
+    }
+    const float x = rival ? b.x + slant + 12 * u : b.x + taken + 8 * u;
+    const float room = (rival ? b.x + b.w - taken - 8 * u : b.x + b.w - slant - 8 * u) - x;
     d.text(d.pen.heavy, s.title, x, cy - 30 * u, IM_COL32_WHITE, decoded(who.name).c_str(), room);
     d.gauges(x, cy + 6 * u, room, who);
 }
@@ -296,12 +314,20 @@ void draw_command(const Draw &d, const Box &b, const Command &c, const Player *u
     const ImU32 own = can ? s.element[e] : darker(s.element[e], 0.6f);
     d.dl->AddRectFilled({b.x, b.y}, {b.x + square, b.y + b.h}, own, s.round_plate * u, ImDrawFlags_RoundCornersLeft);
     static const char *const kPlain[9] = {"", "speed", "shield", "boot", "glove", "speed", "shield", "boot", "glove"};
-    d.icon(e ? kElementIcon[e] : kPlain[c.kind >= 0 && c.kind <= 8 ? c.kind : 0], b.x + square / 2, b.y + b.h / 2, 26 * u, IM_COL32_WHITE, own);
-    std::string name = game::cartridge_names::command(c.id);
+    const bool let_go = c.extra == Extra::LetGo, plain = c.extra != Extra::None;
+    d.icon(plain ? (let_go ? "" : "swap") : e ? kElementIcon[e] : kPlain[c.kind >= 0 && c.kind <= 8 ? c.kind : 0], b.x + square / 2, b.y + b.h / 2, 26 * u, IM_COL32_WHITE, own);
+    if (let_go) {
+        const float cx = b.x + square / 2, cy = b.y + b.h / 2, r = 7 * u;
+        d.dl->AddLine({cx - r, cy - r}, {cx + r, cy + r}, IM_COL32_WHITE, 3 * u);
+        d.dl->AddLine({cx - r, cy + r}, {cx + r, cy - r}, IM_COL32_WHITE, 3 * u);
+    }
+    std::string name = plain ? ui::L(let_go ? "Cancel" : "Switch player") : game::cartridge_names::command(c.id);
     if (const std::string mark = stage_mark(c); !mark.empty()) name += " " + mark;
-    const float x = b.x + square + 10 * u, button = chosen ? 34 * u : 0, room = b.x + b.w - 10 * u - button - x;
+    const float x = b.x + square + 10 * u, button = chosen || let_go ? 34 * u : 0, room = b.x + b.w - 10 * u - button - x;
     const ImU32 ink = chosen ? s.chosen_ink : can ? s.ink : s.off_ink, soft = chosen ? s.chosen_soft : can ? s.soft : s.reason;
-    d.text(d.pen.heavy, s.name, x, b.y + b.h * 0.32f, ink, name.c_str(), room);
+    d.text(d.pen.heavy, s.name, x, b.y + b.h * (plain ? 0.5f : 0.32f), ink, name.c_str(), room);
+    if (d.pen.take_button && (chosen || let_go)) d.pen.take_button(b.x + b.w - 22 * u, b.y + b.h / 2, 24 * u, let_go);
+    if (plain) return;
     char line[96];
     const int tp = us ? us->tp : 0;
     switch (c.refusal) {
@@ -314,7 +340,6 @@ void draw_command(const Draw &d, const Box &b, const Command &c, const Player *u
             else std::snprintf(line, sizeof line, "%s", ui::L("Free"));
     }
     d.text(d.pen.text, s.body, x, b.y + b.h * 0.72f, soft, line, room);
-    if (chosen && d.pen.take_button) d.pen.take_button(b.x + b.w - 22 * u, b.y + b.h / 2, 24 * u);
 }
 
 } // namespace

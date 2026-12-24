@@ -3954,6 +3954,8 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
 namespace {
 void forget_dialogue_faces(); // dialogue_box.h
 void forget_page_pictures();  // page_kit.h
+void trim_page_pictures();
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture);
 }
 
 void shutdown() {
@@ -4955,24 +4957,30 @@ void draw_button_hints(ImDrawList *dl) {
 } // namespace
 
 namespace {
-// The button of the device used last that takes a command of a match: A, wherever it is bound.
-void draw_take_button(ImDrawList *dl, float cx, float cy, float h) {
+// The button of the device used last that takes a command of a match, or lets a shot go: A or B, wherever it is bound.
+void draw_take_button(ImDrawList *dl, float cx, float cy, float h, bool let_go) {
     const Settings &s = settings();
     const bool pad = active_ui_family() != UiFamily::Keyboard;
-    const int code = pad ? s.pad[C_A] : s.keys[C_A];
+    const int button = let_go ? C_B : C_A, code = pad ? s.pad[button] : s.keys[button];
     if (code == (pad ? int(PAD_NONE) : 0)) return;
     if (pad) return draw_pad_glyph_scaled(dl, cx - h / 2, cy, h, h, h / 22, code, active_pad_family(), false);
     draw_keycap_scaled(dl, cx - h / 2, cy, h * 1.3f, h, h / 24, short_key_label(code), false);
 }
 
-void draw_match(ImDrawList *dl, ImVec2 screen) {
+void draw_match(ImDrawList *dl, SDL_Renderer *renderer, ImVec2 screen) {
+    trim_page_pictures();
     match_hud::Pen pen;
     pen.list = dl;
     pen.text = g_st.fonts.text, pen.bold = g_st.fonts.bold, pen.label = g_st.fonts.label, pen.heavy = g_st.fonts.heavy;
     pen.icon = [dl](const char *name, float x, float y, float size, unsigned main, unsigned cut) {
         draw_icon(dl, name, ImVec2(x, y), size, main, cut, 0);
     };
-    pen.take_button = [dl](float x, float y, float h) { draw_take_button(dl, x, y, h); };
+    pen.face = [dl, renderer](const game::match_view::Player &who, float x, float y, float side) {
+        SDL_Texture *t = page_picture(renderer, who.face_id, who.face);
+        if (t) dl->AddImage(ImTextureRef(t), ImVec2(x, y), ImVec2(x + side, y + side));
+        return t != nullptr;
+    };
+    pen.take_button = [dl](float x, float y, float h, bool let_go) { draw_take_button(dl, x, y, h, let_go); };
     match_hud::draw(pen, g_st.match, screen.x, screen.y, g_ui_scale);
 }
 } // namespace
@@ -5007,7 +5015,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (g_st.match.shown()) draw_match(dl, screen);
+    if (g_st.match.shown()) draw_match(dl, renderer, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));

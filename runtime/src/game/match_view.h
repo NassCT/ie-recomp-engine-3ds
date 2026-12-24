@@ -13,6 +13,7 @@
 #pragma once
 
 #include "button_play.h"
+#include "team_view.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -39,15 +40,21 @@ struct Player {
     int element = 0;    // 1 wind, 2 wood, 3 fire, 4 earth
     int fp = 0, fp_max = 0, tp = 0, tp_max = 0;
     float x = 0, z = 0; // world units
+    uint32_t face_id = 0; // changes with the picture; 0: none yet. Put there by button_play_hook.cpp
+    TeamPicture face;     // his portrait, in the shirt of the match
     std::string name;   // as the game's small screen writes it, in its own bytes (frontend::ie3_save::decode_ie3_text)
 };
 
 // Why a command cannot be taken.
 enum class Refusal { None, Energy, Partners, Keeper, NotNow };
 
+// The two other buttons of a shot on its way: to let it go, and the next of ours who could stop it or send it on.
+enum class Extra { None, LetGo, NextPlayer };
+
 struct Command {
+    Extra extra = Extra::None; // then only `place` counts
     int id = 0;      // record of command.dat, its name too (cartridge_names.h)
-    int place = 0;   // in the game's list: what take_command wants
+    int place = 0;   // in the game's list: what take_command wants; for a shot on its way, the touch area of its button
     int kind = 0;    // 1-4 the plain ones, then dribble 5, block 6, shoot 7, catch 8
     int element = 0;
     int cost = 0;    // TP
@@ -89,10 +96,14 @@ struct Match {
 Match read(const button_play::Memory &m, Calls &game, uint32_t manager);
 
 // Takes the command at `place` of the list, with the game's own handler of its button: it refuses with its own sound
-// what it refuses. False when the game does not wait for one.
+// what it refuses. False when the game does not wait for one, or for a shot on its way: that handler is not a function
+// of its own, so the button is pressed (button_of).
 bool take_command(const button_play::Memory &m, Calls &game, uint32_t manager, int place);
 
-// The choice between the commands, two a row: the directions, A, and a click on one of ours.
+// The game's button of a command of a shot on its way, by its `place`; false when it is not on screen.
+bool button_of(const button_play::Memory &m, int place, button_play::Area &out);
+
+// The choice between the commands, two a row: the directions, A, B to let a shot go, and a click on one of ours.
 class Chooser {
 public:
     struct Result {

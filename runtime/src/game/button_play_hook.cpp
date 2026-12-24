@@ -30,6 +30,8 @@
 #include "match_view.h"
 #include "memory.h"
 #include "music_volume.h"
+#include "portrait.h"
+#include "roster.h"
 #include "text_speed.h"
 
 namespace game::button_play {
@@ -94,6 +96,24 @@ int shown_line = 0;
 std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
 int clicked_before = 0; // Input::command, the last frame
+
+// The portraits of who is on the field, those of a choice first. Making one takes a moment: one a frame, then it is kept.
+void add_faces(match_view::Match &match) {
+    const uint32_t roster = match.on && memory.readable(kRoster, 4) ? memory.u32(kRoster) : 0;
+    const uint32_t list = roster && memory.readable(roster, 0x1C) ? memory.u32(roster + 8) : 0;
+    if (!list || !memory.readable(list, 4 * match_view::kPlayers)) return;
+    const roster::Shirt worn[2] = {roster::shirt(memory, 0), roster::shirt(memory, 1)};
+    bool made = false;
+    const auto add = [&](int id) {
+        if (id < 0 || id >= match_view::kPlayers || !match.player[id].on || match.player[id].face) return;
+        const auto who = roster::person(memory, memory.u32(list + 4 * uint32_t(id)));
+        Portrait p;
+        if (who) made |= portrait(memory, *who, worn[id < match_view::kPlayers / 2 ? 0 : 1], !made, p);
+        match.player[id].face_id = p.id, match.player[id].face = p.picture;
+    };
+    add(match.choice.us), add(match.choice.them);
+    for (int id = 0; id < match_view::kPlayers; id++) add(id);
+}
 
 void publish_match(match_view::Match v, int line) {
     std::lock_guard lk(view_lock);
@@ -194,10 +214,13 @@ void on_pad(Ctx *ctx) {
             r.view.hints.clear();
         }
         if (choice.take >= 0) {
-            r.action.kind = Action::Command, r.action.place = choice.take;
+            Area button;
+            if (match.choice.face != match_view::Face::Block) r.action.kind = Action::Command, r.action.place = choice.take;
+            else if (match_view::button_of(memory, choice.take, button)) r.action.kind = Action::Press, r.action.x = button.cx(), r.action.y = button.cy();
             r.log = "command " + std::to_string(choice.take) + " of the list";
         }
         log_match(match);
+        add_faces(match);
         match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());
         publish_match(std::move(match), chooser.line());
     }

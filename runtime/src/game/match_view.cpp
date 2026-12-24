@@ -25,8 +25,10 @@ constexpr uint32_t kList = 0x00DB2C40u;        // (match, player, face, side, hi
 constexpr uint32_t kCheck = 0x00DB1BACu;       // (match, player, rival, command, face, side, cheaper, u32 *why, far)
 constexpr uint32_t kCost = 0x00DD9738u;        // (technique record, player)
 constexpr uint32_t kStage = 0x00DDF9F0u;       // (rules, player, command)
-constexpr uint32_t kTakeDuel = 0x00D2FE28u, kTakeShot = 0x00D2DA34u, kTakeBlock = 0x00D32EB0u; // (scene, button)
+constexpr uint32_t kTakeDuel = 0x00D2FE28u, kTakeShot = 0x00D2DA34u; // (scene, button)
 constexpr uint32_t kFirstButton = 0x2D;        // the touch area of the first command of the list
+
+constexpr int kAreaLetGo = 0x03, kAreaNextPlayer = 0x2C; // of a shot on its way
 
 constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u, kClassScene3D = 0x00F3E58Cu;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
@@ -37,7 +39,7 @@ struct Wait {
     uint8_t state, step;
     uint32_t take;
 };
-constexpr Wait kWaits[] = {{Face::Duel, 11, 12, kTakeDuel}, {Face::Shot, 13, 33, kTakeShot}, {Face::Shot, 23, 73, kTakeShot}, {Face::Block, 19, 59, kTakeBlock}};
+constexpr Wait kWaits[] = {{Face::Duel, 11, 12, kTakeDuel}, {Face::Shot, 13, 33, kTakeShot}, {Face::Shot, 23, 73, kTakeShot}, {Face::Block, 19, 59, 0}};
 constexpr uint32_t kBlockBusy = 0x2AC; // the main scene of a block: not yet
 
 bool heap(const Memory &m, uint32_t p, uint32_t size) {
@@ -153,8 +155,13 @@ Asked asked(const Memory &m, uint32_t match, uint32_t scene) {
         if (!is_ours(a.us)) return Asked{};
         a.defending = !is_ours(a.them);
         if (!a.defending) a.them = int8_t(m.u8(r + 0x28));
+        if (const uint32_t shot = record_of(m, match, kIndexShot, kShots, 24)) { // still the totals of the shot
+            const bool shot_ours = is_ours(int8_t(m.u8(shot + 0x0C)));
+            a.form[shot_ours ? 0 : 1] = m.u8(shot + 0x15);
+            a.form[shot_ours ? 1 : 0] = m.u8(shot + 0x16);
+        }
         a.side = 0;
-        a.face = Face::Block, a.take = wait->take;
+        a.face = Face::Block;
         return a;
     }
     a.side = is_ours(with) ? 0 : 1, a.defending = a.side != 0;
@@ -179,6 +186,7 @@ void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r
     if (!us || !heap(m, table, kTechniqueSize * kTechniqueCount)) return;
     const uint32_t face = uint32_t(a.face) - 1, list = game.scratch(), why = list + 0x20;
     game.call(kList, {match, us, face, a.side, a.high, list});
+    button_play::Area button;
     uint32_t ids[8];
     for (uint32_t i = 0; i < 8; i++) ids[i] = m.u32(list + 4 * i);
     for (int i = 0; i < 8; i++) {
@@ -187,6 +195,7 @@ void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r
         const uint32_t record = table + kTechniqueSize * id;
         Command c;
         c.id = int(id), c.place = i;
+        if (a.face == Face::Block && !button_of(m, c.place = int(kFirstButton) + i, button)) continue;
         c.kind = m.u8(record), c.element = m.u8(record + 8), c.partners = m.u8(record + 0x0A);
         c.cost = int(game.call(kCost, {record, us}));
         if (const uint8_t group = m.u8(record + 0x14)) {
@@ -195,6 +204,13 @@ void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r
         }
         const bool can = game.call(kCheck, {match, us, them, id, face, a.side, m.u8(match + kCheaper), why, a.far}) != 0;
         if (!can) c.refusal = refusal(m.u32(why));
+        out.commands.push_back(c);
+    }
+    if (a.face != Face::Block || out.commands.empty()) return;
+    for (const auto &[extra, area] : {std::pair{Extra::LetGo, kAreaLetGo}, std::pair{Extra::NextPlayer, kAreaNextPlayer}}) {
+        if (!button_of(m, area, button)) continue;
+        Command c;
+        c.extra = extra, c.place = area;
         out.commands.push_back(c);
     }
 }
@@ -248,8 +264,8 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         return all;
     };
     c.ours = crew(a.us, a.ours), c.theirs = crew(a.them, a.theirs);
-    c.waiting = true;
     read_commands(m, game, match, r, a, c);
+    c.waiting = a.face != Face::Block || !c.commands.empty(); // the buttons of a block come a moment later
     return out;
 }
 
@@ -257,9 +273,15 @@ bool take_command(const Memory &m, Calls &game, uint32_t manager, int place) {
     const uint32_t scene = main_scene(m, manager), match = match_object(m);
     if (!scene || !match || place < 0 || place >= 8) return false;
     const Asked a = asked(m, match, scene);
-    if (a.face == Face::None) return false;
+    if (!a.take) return false;
     game.call(a.take, {scene, kFirstButton + uint32_t(place)});
     return true;
+}
+
+bool button_of(const Memory &m, int place, button_play::Area &out) {
+    for (const button_play::Area &a : button_play::read_areas(m))
+        if (a.id == place) return out = a, true;
+    return false;
 }
 
 Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int clicked) {
@@ -272,7 +294,7 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
         return out;
     }
     uint32_t key = uint32_t(c.face) * 64 + uint32_t(c.us) + 1;
-    for (const Command &one : c.commands) key = key * 1000003u + uint32_t(one.id);
+    for (const Command &one : c.commands) key = key * 1000003u + uint32_t(one.id + 512 * int(one.extra));
     if (key != shown_) {
         *this = Chooser{};
         shown_ = key;
@@ -297,6 +319,9 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
         out.take = c.commands[size_t(line_)].place;
         if (c.commands[size_t(line_)].refusal == Refusal::None) rest_ = 15;
     }
+    if (rest_ == 0 && out.take < 0 && (pad.down & kB))
+        for (const Command &one : c.commands)
+            if (one.extra == Extra::LetGo) out.take = one.place, rest_ = 15;
     return out;
 }
 
