@@ -128,7 +128,7 @@ def main():
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
         elif stall >= (12 if args.stylus else 6):  # the clock stands still in open play: a window the bot doesn't know
             m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
-                    "wait 8g"])
+                    "wait 8g", "hold left 4g", "wait 8g", "hold a 3g", "wait 8g"])  # left, A: a penalty of ours
             m.log_state("UNSTALL", st)
             stall = 0
         elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},

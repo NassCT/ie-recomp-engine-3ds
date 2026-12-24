@@ -105,8 +105,9 @@ story after them. Seen: the kick-off, passes, duels, the technique lists, shots 
 keeper's choices, fouls and set pieces, the time-out, half-time and its formation screen, the goals of both teams,
 « Watch again » / « Return to the match », the full-time results. The script's team scored twice, in one match (2-2),
 the first time after quick loads of the same attack. Menu, before the kick-off: two players change places with the
-D-pad and A (the game's own screen; no one was on the bench in that match). Not seen: a penalty, the T of the team
-tactics (this team has none), « Get your stylus ready! ».
+D-pad and A (the game's own screen; no one was on the bench in that match). A penalty of
+ours (2026-12-24): a direction picks one of the zones of the goal, A shoots; without a direction A does nothing. Not
+seen: a penalty of the rivals, the T of the team tactics (this team has none), « Get your stylus ready! ».
 
 Without any quick load, that weak script took 1.4 goals a match in Normal (5 matches) and 2.8 in Expert (4); shots of
 the rival, by our statistics: 5.8 and 8 a match.
