@@ -5213,7 +5213,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 int ww = 0, wh = 0;
                 SDL_GetWindowSize(window, &ww, &wh);
-                hints_area = free_band({0, 0, float(ww), float(wh)}, layout.as_result(), on_window);
+                const float score = match_drawn ? match_hud::plan(float(ww), float(wh), pause_menu::interface_scale(), 0).score.h : 0; // ours
+                hints_area = free_band({0, score, float(ww), float(wh) - score}, layout.as_result(), on_window);
                 if (hints_area.w > 0)
                     for (const auto &h : button_view.hints)
                         for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"R", C_R}, {"SELECT", C_SELECT}})
