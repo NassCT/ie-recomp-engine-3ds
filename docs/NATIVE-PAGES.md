@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -34,11 +34,12 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/equipment_page.cpp`, `equipment_rules.h` | Equipment: what is worn, what the bag has; its rules: `test_equipment_rules` |
 | `game/formation_page.cpp`, `formation_rules.h` | Formation: the places, the formations, the special tactics; its rules: `test_formation_rules` |
 | `game/techniques_page.cpp`, `techniques_rules.h` | Special Moves: what a player knows, the manuals, the partners; its rules: `test_techniques_rules` |
+| `game/save_page.cpp`, `save_rules.h` | Save: this game, the last save, writing it; its rules: `test_save_rules` |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -160,6 +161,20 @@ of kind 15, whose points are the technique. Who can learn it is the game's `0x18
 partners are read by `0x184040`, kept by `0x1051C` in the player's record (+0x1C, two for each place), and `0x2311C0` says who
 can be one: a player of the eleven.
 
+## Save
+
+This game on the left, what is in the save on the right with the time played since, and one button. A saves, B leaves. A
+second question comes only when the save is further than this game or another player's, and a double click does not answer it.
+A save under way cannot be left.
+
+What the game's code says: this screen keeps its state in bytes (+12, 4 when ready; +13 what it does then, 1 for its card). It
+stays there for as long as the page is open: the page calls the two routines of the screen itself, `0x2EA4C` (+ module) to put the save
+together and start writing it, `0x15F13C` until it answers 0. The game writes from a thread of its own, and is not told when
+the file of the computer could not be written; the page asks `save_failures()` (`game/save_store.h`), says so, and puts back
+what the game knows of its save. That summary is at `0x08B41C74`, as in the file from 0x40 ([`IE3-SAVE.md`](IE3-SAVE.md)), all
+zeros when there is none. The screen is also the title's, the story's and the exchanges'
+(`0x08B41D18` + 276 is not 0): there it stays the game's own.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -211,6 +226,10 @@ Techniques, same save with manuals put in memory, 2026-12-24: techniques learnt 
 one partner chosen, then one of two, still there when the page is opened again; one of the reserve from Players; Equipment
 from it and back; the mouse for all of it; the techniques, their letters, their growth, the manuals and the free partner beside
 those of the game's own screen. English and French. Not seen: a gamepad, Windows.
+
+Save, same save, 2026-12-24: saved with the buttons and with the mouse, the file written each time and the game started again from it;
+left without saving; a save further than the game, another player's and none, put in memory; a write that fails, then the same one that works; a
+savestate loaded on the page. French. Not seen: a gamepad, Windows, a new game with no save yet.
 
 The field's menu, same save: every list, a screen opened from each of the first four and back on the same line, a line not given
 yet refused, Left and Right, the button, a click on a line of a list open and of one that is not, a click beside. Not seen: a

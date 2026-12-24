@@ -8,6 +8,7 @@
 #include "log.h"
 #include "save_vault.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <ctime>
 #include <map>
@@ -16,6 +17,8 @@
 
 namespace game {
 namespace {
+
+std::atomic<uint64_t> failures{0};
 
 std::tm utc_now() {
     const std::time_t when = std::time(nullptr);
@@ -71,6 +74,7 @@ public:
         std::string error;
         const bool ok = v.commit(bytes, {time_text("%Y-%m-%dT%H:%M:%SZ"), "game", engine_}, error);
         if (!error.empty()) LOG("[save] %s", error.c_str());
+        if (!ok) failures.fetch_add(1, std::memory_order_acq_rel);
         if (!ok || image_blank(bytes)) return ok;
         // "20261222-143005", with a number when two saves share a second
         const std::string stamp = time_text("%Y%m%d-%H%M%S");
@@ -103,6 +107,8 @@ private:
 };
 
 } // namespace
+
+uint64_t save_failures() { return failures.load(std::memory_order_acquire); }
 
 void install_save_store(const std::string &engine) {
     const char *format = std::getenv("NTR_SAVE_FORMAT");
