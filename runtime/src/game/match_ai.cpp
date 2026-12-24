@@ -35,21 +35,40 @@ double units(uint32_t v) { return double(int32_t(v)) / 4096.0; }
 int level_from_text(const std::string &text) { return text == "hard" ? kHard : text == "expert" ? kExpert : kNormal; }
 
 const Tuning &tuning(int level) { // the DS engine's, measured there (MATCH-AI.md)
-    static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100}, {1, 3, 26, 1, 1, 110}, {2, 4, 18, 2, 2, 120}};
+    static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100, 0}, {1, 3, 26, 1, 1, 110, 90}, {2, 4, 18, 2, 2, 140, 120}};
     return kTuning[std::clamp(level, 0, 2)];
+}
+
+int rival_stat(int own, const Tuning &t, int ours, int theirs) {
+    int v = (own * t.stat_percent + 50) / 100;
+    if (t.share > 0 && ours > 0 && theirs > 0) v = std::max(v, (own * ours * t.share + 50 * theirs) / (100 * theirs));
+    return std::min(v, 255);
 }
 
 bool ordinary_run(uint8_t code) { return code == 0x0B || code == 0x0E || code == 0x2D || code == 0x2F || code == 0x02; }
 
-std::vector<Write> frame(const Memory &m, uint32_t manager, int level) {
+std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &given) {
     std::vector<Write> out;
-    if (level <= kNormal || !heap(m, manager, 0x38) || !m.readable(kRoster, 4) || !m.readable(kBall, 0x50)) return out;
+    if (!heap(m, manager, 0x38) || !m.readable(kRoster, 4) || !m.readable(kBall, 0x50)) return out;
     const Tuning &t = tuning(level);
     const uint32_t main = m.u32(manager + 0x2C), sub = m.u32(manager + 0x30);
     const uint32_t roster = m.u32(kRoster);
     if (!heap(m, main, 0x50) || !heap(m, sub, 4) || !heap(m, roster, 0x24) || m.u16(roster + 0x18) != kPlayers) return out;
     const uint32_t list = m.u32(roster + 0x08);
     if (!heap(m, list, kPlayers * 4)) return out;
+
+    // The means of the own stats of the eleven who start, ours and theirs.
+    int mean[2][kStatCount] = {};
+    for (int side = 0; side < 2; side++) {
+        int n = 0;
+        for (int i = 0; i < 11; i++) {
+            const uint32_t e = m.u32(list + 4 * uint32_t(side * kPlayers / 2 + i));
+            if (!heap(m, e, 0x98) || !m.u8(e + kOwnStats)) continue;
+            for (uint32_t k = 0; k < kStatCount; k++) mean[side][k] += m.u8(e + kOwnStats + k);
+            n++;
+        }
+        for (int &sum : mean[side]) sum = n ? sum / n : 0;
+    }
 
     Player p[kPlayers];
     int keepers[2] = {-1, -1}; // ours, theirs
@@ -65,15 +84,35 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level) {
         p[i].on = p[i].x != 0 || p[i].z != 0;
         p[i].keeper = m.u8(record + 0x57) == 1;
         if (p[i].on && p[i].keeper) keepers[p[i].rival] = i;
-        // The game copies a player's own stats over the ones the match uses, then adds the bonuses of his gear:
-        // the largest of the two gives the same bytes however often it is done.
-        if (p[i].rival)
-            for (uint32_t k = 0; k < kStatCount; k++) {
-                const int own = m.u8(e + kOwnStats + k), least = std::min((own * t.stat_percent + 50) / 100, 255);
-                if (own && m.u8(e + kStats + k) < least) out.push_back({e + kStats + k, uint32_t(least), 1});
+        // The game copies a player's own stats over the ones the match uses, then adds the bonuses of his gear: he
+        // plays with the largest of the two, always from the ones he had, whatever the levels chosen since.
+        if (!p[i].rival) continue;
+        Given::One &g = given.rival[i - kPlayers / 2];
+        std::array<uint8_t, kStatCount> used{}, before{}, made{};
+        for (uint32_t k = 0; k < kStatCount; k++) used[k] = m.u8(e + kStats + k);
+        before = used;
+        if (g.player == e && g.made == used) before = g.before;
+        else
+            // A savestate made at a higher level, in another run of the port: what he had is not known, his own do.
+            for (int higher = std::max(level, 0) + 1; higher <= kExpert; higher++) {
+                int same = 0;
+                std::array<uint8_t, kStatCount> back = used;
+                for (uint32_t k = 0; k < kStatCount; k++) {
+                    const int own = m.u8(e + kOwnStats + k), least = rival_stat(own, tuning(higher), mean[0][k], mean[1][k]);
+                    if (least > own && used[k] == least) back[k] = uint8_t(own), same++;
+                }
+                if (same < 5) continue;
+                before = back;
+                break;
             }
+        for (uint32_t k = 0; k < kStatCount; k++) {
+            const int own = m.u8(e + kOwnStats + k);
+            made[k] = level > kNormal && own ? uint8_t(std::max<int>(before[k], rival_stat(own, t, mean[0][k], mean[1][k]))) : before[k];
+            if (made[k] != used[k]) out.push_back({e + kStats + k, made[k], 1});
+        }
+        g = level > kNormal ? Given::One{e, before, made} : Given::One{};
     }
-    if (m.u8(manager + 0x34) || m.u32(main) != kClassAction || m.u32(sub) != kClassOpenPlay ||
+    if (level <= kNormal || m.u8(manager + 0x34) || m.u32(main) != kClassAction || m.u32(sub) != kClassOpenPlay ||
         m.u8(main + 0x0C) != kStatePlay || keepers[0] < 0 || keepers[1] < 0)
         return out;
 
