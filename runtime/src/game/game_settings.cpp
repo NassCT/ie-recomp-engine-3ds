@@ -76,6 +76,6 @@ void change(const GameSettings &wanted) {
     g_levels = true;
 }
 
-void state_loaded() { g_levels = true; } // one made between a change and the next frame
+void state_loaded() { g_levels = g_stereo = true; } // one made between a change and the next frame
 
 } // namespace game::game_settings
