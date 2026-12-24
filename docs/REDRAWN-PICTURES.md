@@ -50,7 +50,7 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. Only the French ones for now.
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 4,500 lines in 950 pictures, French, English and German) says for each picture, by its hash,
+(`picture_labels.inc`, about 4,750 lines in 1,010 pictures, French, English and German) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. Left in pixels:
 the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, the small capitals over a duel ("Avantage"), titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
