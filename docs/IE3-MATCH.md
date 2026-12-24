@@ -119,7 +119,7 @@ action started): the statistics count only open play.
 | `0x08B40AE0` | Where the match is: 0 before the first half, 1 in it, 2 after it, then 3 to 5, 6 to 8 and 9 to 11 for the next three; 12 and 13 the shoot-out. |
 | `0x08B3D9B2` | Flags of this match: 2 a second half, 4 and 8 an extra time in two halves, 0x10 a shoot-out, 0x4000 four a side |
 | `0x08B3D9B4`, `0x08B3D9CC` | The length of a half in seconds (1800; 900 in a match of four), the line that says how to win |
-| match +0x1A8, +0x1A9 | The restart waited for: 1 kick-off, 2 and 3 free kicks, 4 penalty, 5 throw-in, 6 goal kick, 7 corner, 0 in play; the team that takes it (**not** the half) |
+| match +0x1A8, +0x1A9 | The restart waited for: 1 kick-off, 2 and 3 free kicks, 4 penalty, 5 throw-in, 6 goal kick, 7 corner, 8 a shoot-out, 0 in play; the team that takes it (**not** the half) |
 | match +0x329, +0x32A, +0x32E | A foul to give: who made it, on whom (-1 none), 2 or 3 another restart (3 the penalty) |
 | `0x08B3D9B0` | u16 of the match's setup: 1 while the second half plays as a scene of its own, after a story scene at half-time (Unicorn, step 71200); 0 in the first half, after the match and in The Empire's. The clock starts at 0 in each half |
 | `0x08B3D6E4`, `0x08B3D730` | The names of the two teams, ours first (16 bytes, the game's letters); +0x20 the team's number in `team.pkb`. A save can say `???` for ours: the scoreboard shows the number's picture |
@@ -228,7 +228,7 @@ ours until the game leaves it. The letters of a substitution are on layers of th
 | Rival's substitution | the same class, 8 and 9; waits for a touch once +0x34 is down to 0 | The rivals' places (match record +0x57) against those before it: who went out, who came in |
 | Time-out | `0x00F3EAE0`, state 7 | As the placement |
 | Match of four: who comes | the placement's class, 7 | +0x40 how many, +0x50 their ids (a player's +0x4E); the order, and « new face », by the game's own windows: portraits 0x25 on, new 0x31 on |
-| Shoot-out | `0x00F3CA20`, with a second scene `0x00F3C89C` | Of the second scene: +0x10 and +0x14 the goals, +0x18 the round, +0x1C ours and +0x21 theirs, five bytes each: 1 scored, 2 missed |
+| Shoot-out | `0x00F3CA20`, with a second scene `0x00F3C89C` | Of the second scene: +0x10 and +0x14 the goals, +0x18 the round, +0x1C ours and +0x21 theirs, five bytes each: 1 scored, 2 missed. Past the fifth round the five move on: they are the last ones |
 | Figures at half-time and at the end | `0x00F4066C`, up to state 8, waits in 6 | The table below |
 
 | Figures | Address |
@@ -236,7 +236,7 @@ ours until the game leaves it. The letters of a substitution are on layers of th
 | A team's, 16 bytes each | `0x08B3D6C4`: +0 frames with the ball, +4 and +6 its techniques, +0x0B its shots |
 | Goals, 32 records of 16 bytes a team | match +0x1C4: +0 frame of the half (30 a second), +4 the scorer, +8 1, 4, 7 or 10 for a goal of half 1 to 4 |
 | First and last goal of a team | match +0x1C8 + 4 x team, +0x1D8 + 4 x team (-1 none) |
-| Which screen it is | match +0x19C: 8 half-time, 12 the end |
+| Which screen it is | match +0x19C: 8 half-time, 9 a draw after two halves, 10 between the two of the extra time, 11 a draw after it, 12 the end. The byte `0x08B40AE0` already says the next half while the page closes |
 
 The buttons drawn by the port lie where the game has its own, so a click stays the game's. A substitution whose players
 are not known (a match resumed there) keeps the game's screen, and so does a placement or a time-out with a button that is

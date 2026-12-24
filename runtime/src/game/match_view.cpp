@@ -37,11 +37,11 @@ constexpr int kIconFirst = 0x0E, kIconLast = 0x10; // the hand, T and TS, which 
 constexpr uint32_t kStatsLast = 8;             // the steps after it show something else
 constexpr uint32_t kFigures = 0x08B3D6C4u;     // 16 bytes a team: frames with the ball, +4 and +6 techniques, +0x0B shots
 constexpr uint32_t kGoals = 0x1C4u, kGoalFirst = 0x1C8u, kGoalLast = 0x1D8u; // of the match: a ring of 32 records a team
-constexpr uint32_t kPeriod = 0x19Cu;           // 8 at half-time, 12 at the end
+constexpr uint32_t kPeriod = 0x19Cu;           // 8 at half-time, 9 a draw after two halves, 10 between those of the extra time, 11 a draw after it, 12 the end
 constexpr uint32_t kPhase = 0x08B40AE0u;       // before, in and after each of the four halves, then 12 and 13: penalties
 constexpr uint32_t kLength = 0x2F4u, kAim = 0x30Cu, kAimSize = 0x80u; // of the rules: seconds, a line of text
 constexpr uint32_t kFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16
-constexpr uint32_t kHasPenalties = 0x10u;      // of the same: a draw ends with a shoot-out
+constexpr uint32_t kHasExtraTime = 0x0Cu, kHasPenalties = 0x10u; // of the same: what follows a draw
 constexpr uint32_t kTurn = 0x1A9u;             // of the match: the team that restarts the play, or that kicks
 // The second scene of a shoot-out: the goals of each team, then five kicks each, 1 scored and 2 missed.
 constexpr uint32_t kClassPenalties = 0x00F3CA20u, kClassKicks = 0x00F3C89Cu;
@@ -301,9 +301,10 @@ void read_figures(const Memory &m, uint32_t match, Match &out) {
         out.figures[0].possession = int((uint64_t(ball[0]) * 100 + all / 2) / all);
         out.figures[1].possession = 100 - out.figures[0].possession;
     }
-    out.over = m.u8(match + kPeriod) >= 11;
-    if (!out.over && out.half == 2) out.next = Next::ExtraTime;
-    if (out.over && out.score[0] == out.score[1] && (m.u16(kFlags) & kHasPenalties)) out.next = Next::Penalties;
+    const int period = m.u8(match + kPeriod), flags = m.u16(kFlags);
+    if (period == 9 && (flags & kHasExtraTime)) out.next = Next::ExtraTime;
+    else if ((period == 9 || period == 11) && (flags & kHasPenalties)) out.next = Next::Penalties;
+    out.over = out.next == Next::Other && (period == 9 || period >= 11);
 }
 
 bool read_shoot_out(const Memory &m, uint32_t manager, uint32_t match, ShootOut &out) {

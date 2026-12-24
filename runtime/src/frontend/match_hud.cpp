@@ -451,10 +451,10 @@ void draw_changes(const Draw &d, const Match &m, float w, float h) {
 }
 
 // Who comes to play a match of four: over the game's own portraits, which are left out.
-void draw_challenge(const Draw &d, const Match &m, float w, float h) {
+void draw_challenge(const Draw &d, const Plan &p, const Match &m, float w, float h) {
     const auto &s = kStyle;
     const float u = d.u, wide = std::min(1000 * u, w - 32 * u), tall = (m.aim.empty() ? 330 : 390) * u, pad = 24 * u, gap = 14 * u;
-    const Box b = {(w - wide) / 2, (h - tall) / 2, wide, tall};
+    const Box b = {(w - wide) / 2, std::min(h - tall, std::max((h - tall) / 2, p.score.y + p.score.h + 10 * u)), wide, tall};
     d.box(b, s.page, s.round_panel, s.edge);
     d.text(d.pen.heavy, 40, b.x + pad, b.y + 42 * u, s.accent, ui::L("Challenge"), wide - 2 * pad, 0.5f);
     d.text(d.pen.heavy, 24, b.x + pad, b.y + 84 * u, IM_COL32_WHITE, team_name(m, 1).c_str(), wide - 2 * pad, 0.5f);
@@ -647,7 +647,7 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     draw_score({pen, p.score_fit}, p, m);
     if (m.stage != Stage::Other) {
         if (m.stage == Stage::Change) return draw_changes(d, m, w, h);
-        if (m.stage == Stage::Challenge) return draw_challenge(d, m, w, h);
+        if (m.stage == Stage::Challenge) return draw_challenge(d, p, m, w, h);
         draw_map(d, p, scene);
         if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
         if (m.buttons.empty()) return; // the game is not waiting yet

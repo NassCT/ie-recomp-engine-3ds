@@ -390,14 +390,19 @@ void test_halves() {
         f.w8(0x08B40AE0, phase);
         CHECK(read(f, f, kManager).half == half);
     }
-    // what follows the figures
+    // what follows the figures, by how the last half ended
     f.w32(kScene, 0x00F4066C), f.w8(kScene + 0x0C, 6);
-    const auto next = [&](uint32_t phase, uint32_t period, uint32_t theirs, uint32_t flags) {
-        f.w8(0x08B40AE0, phase), f.w8(kMatch + 0x19C, period), f.w8(0x08B40AE9, theirs), f.w16(0x08B3D9B2, flags);
-        return read(f, f, kManager).next;
+    const auto after = [&](uint32_t period, uint32_t flags, Next next, bool over) {
+        f.w8(kMatch + 0x19C, period), f.w16(0x08B3D9B2, flags);
+        for (uint32_t phase = 0; phase < 14; phase++) { // it moves on while the page is still there
+            f.w8(0x08B40AE0, phase);
+            const Match v = read(f, f, kManager);
+            CHECK(v.next == next && v.over == over);
+        }
     };
-    CHECK(next(2, 8, 2, 0x3F) == Next::Other && next(5, 8, 2, 0x3F) == Next::ExtraTime && next(8, 8, 2, 0x3F) == Next::Other);
-    CHECK(next(11, 12, 2, 0x3F) == Next::Penalties && next(11, 12, 1, 0x3F) == Next::Other && next(5, 12, 2, 0x2F) == Next::Other);
+    after(8, 0x3F, Next::Other, false), after(10, 0x3F, Next::Other, false);
+    after(9, 0x3F, Next::ExtraTime, false), after(9, 0x12, Next::Penalties, false), after(9, 0x02, Next::Other, true);
+    after(11, 0x3F, Next::Penalties, false), after(11, 0x0E, Next::Other, true), after(12, 0x3F, Next::Other, true);
 }
 
 void test_mini() {
