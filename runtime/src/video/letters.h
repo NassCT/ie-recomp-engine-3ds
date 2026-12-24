@@ -114,5 +114,11 @@ float word_width(const std::string &text, float capital);
 void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
 // The same in the game's own letters, moved apart to fill the place.
 void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
+// Whether the font of these has every letter of a text.
+bool can_write(const std::string &text);
+// How wide a stroke of these is, with capitals that high.
+float stroke(float capital);
+// Letters and what is around them up to `reach`, with a smooth edge.
+std::vector<uint8_t> widened(const std::vector<uint8_t> &cover, int width, int height, float reach);
 
 } // namespace letters

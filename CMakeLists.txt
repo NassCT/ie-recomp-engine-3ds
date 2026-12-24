@@ -154,6 +154,7 @@ add_library(runtime OBJECT
     runtime/src/video/letters.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/picture_labels.cpp
     runtime/src/video/picture_lines.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
@@ -861,7 +862,7 @@ else()
 endif()
 add_test(NAME test_redraw COMMAND test_redraw)
 add_executable(test_letters runtime/tests/test_letters.cpp runtime/src/video/letters.cpp runtime/src/video/picture_words.cpp
-    runtime/src/video/picture_lines.cpp)
+    runtime/src/video/picture_lines.cpp runtime/src/video/picture_labels.cpp)
 target_include_directories(test_letters PRIVATE runtime/src runtime/third_party/imgui)
 if(MSVC)
     target_compile_options(test_letters PRIVATE /W4 /utf-8)
