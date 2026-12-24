@@ -37,7 +37,20 @@ constexpr int kIconFirst = 0x0E, kIconLast = 0x10; // the hand, T and TS, which 
 constexpr uint32_t kStatsLast = 8;             // the steps after it show something else
 constexpr uint32_t kFigures = 0x08B3D6C4u;     // 16 bytes a team: frames with the ball, +4 and +6 techniques, +0x0B shots
 constexpr uint32_t kGoals = 0x1C4u, kGoalFirst = 0x1C8u, kGoalLast = 0x1D8u; // of the match: a ring of 32 records a team
-constexpr uint32_t kPeriod = 0x19Cu;           // 8 at half-time, 12 at the end
+constexpr uint32_t kPeriod = 0x19Cu;           // 8 at half-time, 9 a draw after two halves, 10 between those of the extra time, 11 a draw after it, 12 the end
+constexpr uint32_t kPhase = 0x08B40AE0u;       // before, in and after each of the four halves, then 12 and 13: penalties
+constexpr uint32_t kLength = 0x2F4u, kAim = 0x30Cu, kAimSize = 0x80u; // of the rules: seconds, a line of text
+constexpr uint32_t kFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16
+constexpr uint32_t kHasExtraTime = 0x0Cu, kHasPenalties = 0x10u; // of the same: what follows a draw
+constexpr uint32_t kTurn = 0x1A9u;             // of the match: the team that restarts the play, or that kicks
+// The second scene of a shoot-out: the goals of each team, then five kicks each, 1 scored and 2 missed.
+constexpr uint32_t kClassPenalties = 0x00F3CA20u, kClassKicks = 0x00F3C89Cu;
+constexpr uint32_t kSecond = 0x30u, kKickGoals = 0x10u, kKicksAt = 0x1Cu;
+// The rivals of a match of four, shown one by one: who, how many, and the windows of the module, of which one a new face.
+constexpr uint8_t kStateChallenge = 7;
+constexpr uint32_t kShownCount = 0x40u, kShown = 0x50u;
+constexpr uint32_t kWindows = 0x08B2A6FCu, kWindowCount = 0x30, kWindow = 0x4C;
+constexpr uint32_t kPortraitWindow = 0x25, kNewWindow = 0x31, kWindowX = 0x0C;
 constexpr float kMiddleX = 310, kMiddleZ = 383;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
 constexpr uint8_t kStatePlay = 4;
@@ -238,8 +251,30 @@ Stage stage_of(const Memory &m, uint32_t scene) {
     const uint32_t type = m.u32(scene), state = m.u8(scene + kSceneState);
     if (type == kClassTimeOut) return Stage::TimeOut;
     if (type == kClassStats) return state <= kStatsLast ? Stage::Stats : Stage::Other;
+    if (type == kClassPenalties) return Stage::Penalties;
     if (type != kClassPlacement) return Stage::Other;
+    if (state == kStateChallenge && m.u32(scene + kShownCount) > 0) return Stage::Challenge;
     return button_play::shows_change(state) ? Stage::Change : Stage::Placement;
+}
+
+void read_rivals(const Memory &m, const Roster &r, uint32_t scene, Match &out) {
+    const uint32_t count = std::min(m.u32(scene + kShownCount), 4u);
+    std::vector<std::pair<int, Rival>> found; // by the column of its window
+    for (uint32_t i = 0; i < count; i++) {
+        Rival one;
+        const uint16_t who = m.u16(scene + kShown + 2 * i);
+        for (int id = kPlayers / 2; id < r.count && one.player < 0; id++)
+            if (const uint32_t p = m.u32(r.list + 4 * uint32_t(id)); heap(m, p, 0x98) && m.u16(p + 0x4E) == who) one.player = id;
+        int column = int(i);
+        for (uint32_t w = 0; w < kWindowCount; w++) {
+            const uint32_t at = kWindows + kWindow * w, id = m.u8(at + 1);
+            if (id == kPortraitWindow + i) column = int(m.u32(at + kWindowX));
+            else if (id == kNewWindow + i) one.fresh = true;
+        }
+        if (one.player >= 0) found.push_back({column, one});
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    for (const auto &f : found) out.rivals.push_back(f.second);
 }
 
 void read_figures(const Memory &m, uint32_t match, Match &out) {
@@ -266,7 +301,25 @@ void read_figures(const Memory &m, uint32_t match, Match &out) {
         out.figures[0].possession = int((uint64_t(ball[0]) * 100 + all / 2) / all);
         out.figures[1].possession = 100 - out.figures[0].possession;
     }
-    out.over = m.u8(match + kPeriod) >= 11;
+    const int period = m.u8(match + kPeriod), flags = m.u16(kFlags);
+    if (period == 9 && (flags & kHasExtraTime)) out.next = Next::ExtraTime;
+    else if ((period == 9 || period == 11) && (flags & kHasPenalties)) out.next = Next::Penalties;
+    out.over = out.next == Next::Other && (period == 9 || period >= 11);
+}
+
+bool read_shoot_out(const Memory &m, uint32_t manager, uint32_t match, ShootOut &out) {
+    const uint32_t second = m.u32(manager + kSecond);
+    if (!heap(m, second, 0x28) || m.u32(second) != kClassKicks) return false;
+    int taken[2] = {0, 0};
+    for (uint32_t t = 0; t < 2; t++) {
+        out.goals[t] = int(std::min(m.u32(second + kKickGoals + 4 * t), 99u));
+        for (uint32_t i = 0; i < ShootOut::kKicks; i++) {
+            const uint8_t kick = m.u8(second + kKicksAt + ShootOut::kKicks * t + i);
+            if (kick == 1 || kick == 2) out.kicks[t][i] = kick == 1 ? ShootOut::Kick::Goal : ShootOut::Kick::Miss, taken[t]++;
+        }
+    }
+    out.turn = taken[0] != taken[1] ? taken[0] > taken[1] : m.u8(match + kTurn) == 1; // the match changes sides a moment later
+    return true;
 }
 
 } // namespace
@@ -274,7 +327,7 @@ void read_figures(const Memory &m, uint32_t match, Match &out) {
 Match read(const Memory &m, Calls &game, uint32_t manager) {
     Match out;
     const uint32_t scene = main_scene(m, manager), match = match_object(m);
-    if (!scene || !match || !m.readable(kBall, 0x50) || !m.readable(kFrames, 4) || !m.readable(kScore, 2) || !m.readable(kCameraX, 8) ||
+    if (!scene || !match || !m.readable(kBall, 0x50) || !m.readable(kFrames, 4) || !m.readable(kPhase, kScore + 2 - kPhase) || !m.readable(kCameraX, 8) ||
         !m.readable(kRules, kTeams + 2 * kTeamSize))
         return out;
     const Roster r = roster(m);
@@ -290,18 +343,27 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         out.team_number[t] = m.u16(kRules + kTeams + t * kTeamSize + kTeamNumber);
     }
     out.seconds = int(m.u32(kFrames) / 30);
+    out.half = std::min(m.u8(kPhase) / 3, 4) + 1;
+    out.mini = m.u16(kFlags) & kMini;
+    out.aim = bytes(m, kRules + kAim, kAimSize);
+    if (out.mini) out.seconds = std::max(0, m.u16(kRules + kLength) - out.seconds);
     out.holder = int(int32_t(m.u32(kBall + 0x48)));
     if (out.holder >= r.count) out.holder = -1;
     out.ball_x = units(m.u32(kBall)), out.ball_z = units(m.u32(kBall + 4));
     out.view_x = float(int32_t(m.u32(kCameraX))), out.view_z = float(int32_t(m.u32(kCameraX + 4)));
 
-    out.kick_off = std::abs(out.ball_x - kMiddleX) < 8 && std::abs(out.ball_z - kMiddleZ) < 8;
+    out.kick_off = out.mini || (std::abs(out.ball_x - kMiddleX) < 8 && std::abs(out.ball_z - kMiddleZ) < 8);
+    if (out.stage == Stage::Penalties) {
+        out.on = read_shoot_out(m, manager, match, out.shoot_out);
+        return out;
+    }
     if (out.stage != Stage::Other) {
         for (const button_play::Area &b : button_play::read_areas(m)) {
-            if (b.id == kButtonGo || b.id == kButtonMenu) out.buttons.push_back(b);
+            if (b.id == kButtonGo || b.id == kButtonMenu || b.id == kButtonRun) out.buttons.push_back(b);
             else if (out.stage != Stage::Stats && (b.id < kIconFirst || b.id > kIconLast)) out.on = false; // a button we don't know: the game's screen
         }
         if (out.stage == Stage::Stats) read_figures(m, match, out);
+        if (out.stage == Stage::Challenge) read_rivals(m, r, scene, out);
         return out;
     }
 

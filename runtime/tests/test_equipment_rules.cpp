@@ -108,6 +108,31 @@ int main() {
         set(p, EquipMode::Slots);
         CHECK(press(p, g, kB, 0).leave == Leave::Back);
     }
+    {  // the best of the bag: against what is worn, the accessories each in the place of its kind
+        Facts g = f;
+        g.position = 4;  // a forward: the kick counts most, the guard nothing
+        g.worn[kBoots].gives[0] = 2;
+        offer(g, {170, kBootsKind, 1, {1}});
+        CHECK(!better(g));
+        offer(g, {171, kBootsKind, 1, {6}}), offer(g, {172, kBootsKind, 1, {5}}), offer(g, {173, kBootsKind, 1, {0, 0, 0, 30}});
+        CHECK(better(g) && g.best[kBoots].item == 171);
+        offer(g, {265, kPendant, 1, {1}}), offer(g, {242, kBracelet, 1, {-1}});
+        CHECK(g.best[kSecond].item == 265 && !g.best[kFirst].item);
+        offer(g, {243, kBracelet, 1, {1}}), offer(g, {203, kGlovesKind, 1, {0, 3}});
+        CHECK(g.best[kFirst].item == 243 && g.best[kGloves].item == 203);
+        Facts bare = f;
+        bare.position = 1, bare.keeper = false, bare.worn[kFirst] = {}, bare.worn[kSecond] = {265, kPendant, 1, {0, 9}};
+        offer(bare, {243, kBracelet, 1, {0, 1}}), offer(bare, {203, kGlovesKind, 1, {0, 3}}), offer(bare, {266, kPendant, 1, {0, 2}});
+        CHECK(bare.best[kFirst].item == 243 && !bare.best[kSecond].item && !bare.best[kGloves].item);
+        Page p;
+        keep_in_range(p, g);
+        CHECK(press(p, f, kX, 0).sound == kSoundNo && press(p, g, kX, 0).sound == kSoundOk && mode_of(p) == EquipMode::Best);
+        CHECK(!press(p, g, kR, 0).sound && !press(p, g, kDown, 0).sound && !click(p, g, kEquipWear).wear && !click(p, g, kEquipOption).take_off && mode_of(p) == EquipMode::Best);
+        press(p, g, kRight, 0);
+        CHECK(!press(p, g, kA, 0).best && mode_of(p) == EquipMode::Slots);
+        press(p, g, kX, 0);
+        CHECK(press(p, g, kA, 0).best && mode_of(p) == EquipMode::Slots && !click(p, g, kEquipYes).best);
+    }
     if (!g_failed) std::printf("ok\n");
     return g_failed != 0;
 }

@@ -159,6 +159,7 @@ std::string decode_ie3_text(const uint8_t *bytes, size_t max_len) {
                 case 0x7B: out.push_back('+'); break;
                 case 0x7E: out += "\xC3\x97"; break; // ×
                 case 0x81: out.push_back('='); break;
+                case 0x8B: out += "\xC2\xB0"; break; // °
                 case 0x93: out.push_back('%'); break;
                 case 0x94: out.push_back('#'); break;
                 case 0x95: out.push_back('&'); break;
@@ -280,6 +281,8 @@ Ie3MemoryState parse_memory_window(const uint8_t *base_08b1e000, size_t size) {
     st.matches_11v11_won = read_u16le(base_08b1e000 + (kVaMatches11v11Won - kVaDataBase));
     const uint16_t match_flags = read_u16le(base_08b1e000 + (kVaMatchFlags - kVaDataBase));
     st.is_4v4 = (match_flags & kMatchFlag4v4Bit) != 0;
+    st.second_half_scene = read_u16le(base_08b1e000 + (kVaMatchSecondHalf - kVaDataBase)) == 1;
+    st.match_clock = read_u32le(base_08b1e000 + (kVaMatchClock - kVaDataBase));
     st.home_score = base_08b1e000[kVaHomeScore - kVaDataBase];
     st.away_score = base_08b1e000[kVaAwayScore - kVaDataBase];
     st.location_name = decode_ie3_text(base_08b1e000 + (kVaLocationName - kVaDataBase), kVaLocationNameMaxLen);

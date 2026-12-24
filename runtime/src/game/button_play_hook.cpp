@@ -117,6 +117,7 @@ void add_faces(match_view::Match &match) {
         match.player[id].face_id = p.id, match.player[id].face = p.picture;
     };
     add(match.choice.us), add(match.choice.them);
+    for (const auto &r : match.rivals) add(r.player);
     for (const auto &c : match.changes) add(c.out), add(c.in);
     for (const auto &team : match.figures)
         for (const auto &goal : team.goals) add(goal.player);
@@ -233,7 +234,7 @@ void on_pad(Ctx *ctx) {
         if (const uint32_t loads = savestate::loads(); loads != loads_before) loads_before = loads, line_ups = {};
         line_ups.frame(match);
         using match_view::Stage;
-        const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
+        const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Challenge || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
         match_hide::placing(placing);
         if (ours && placing && r.view.choice)
             for (const Area &b : match.buttons)

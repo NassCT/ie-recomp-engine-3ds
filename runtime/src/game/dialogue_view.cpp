@@ -119,7 +119,7 @@ bool put(const Memory &m, const Sprites &s, const Sprites::Part &p, Picture &out
 }
 
 // Who speaks: of two faces, the brightest, the game dims the other one. A face is a picture and what is put over it
-// (its eyes, its mouth), at the same place. False when one of its pieces could not be read.
+// (its eyes, its mouth), or a body and a head, at the same place: the farthest first. False when one of its pieces could not be read.
 bool read_face(const Memory &m, const Sprites &s, int sprite, Picture &out, float &in) {
     constexpr int kFace = 4; // parts
     constexpr float kScreen = 256;
@@ -131,9 +131,13 @@ bool read_face(const Memory &m, const Sprites &s, int sprite, Picture &out, floa
         }
     }
     if (!first) return true;
-    for (int i = first; i < first + kFace; i++) {
-        Sprites::Part p;
-        if (!s.part(sprite, i, p) || !p.visible || !p.picture) continue;
+    std::array<Sprites::Part, kFace> parts;
+    int count = 0;
+    for (int i = first; i < first + kFace; i++)
+        if (Sprites::Part p; s.part(sprite, i, p) && p.visible && p.picture) parts[size_t(count++)] = p;
+    std::stable_sort(parts.begin(), parts.begin() + count, [](const auto &a, const auto &b) { return a.depth < b.depth; });
+    for (int i = 0; i < count; i++) {
+        const Sprites::Part &p = parts[size_t(i)];
         if (!put(m, s, p, out)) return false;
         in = std::clamp(std::min(p.x + float(p.w), kScreen - p.x) / float(p.w), 0.0f, 1.0f);
     }

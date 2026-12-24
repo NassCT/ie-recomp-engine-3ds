@@ -1,6 +1,7 @@
 // The speedrun timer and the match statistics (runtime/src/frontend/speedrun.h, match_stats.h, speedrun_game.h
 // Ie3Run), the DS engine's speedrun_test.cpp on the 3DS's frame rate, plus IE3's milestones read from its
 // memory state. Prints one line per failed check and "ok" at the end; exits with 1 if any failed.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -409,6 +410,139 @@ void test_stats_back_in_time() {
     expect(r.take_card(), "the card at the end of the match");
 }
 
+// A story scene between the halves (Unicorn, step 71200): the Play scene ends and a second one plays the rest.
+void test_half_time_scene() {
+    namespace ie3 = frontend::ie3_save;
+    frontend::speedrun::Ie3Run r;
+    std::vector<std::string> logs;
+    r.on_log = [&](const std::string &line) { logs.push_back(line); };
+    uint64_t ticks = 100 * kSecond;
+    ie3::Ie3MemoryState play = scene(ie3::kScenePlay, 7, 71200), town = scene(ie3::kSceneAdventure, 7, 71200);
+    play.opponent_team_name = "Unicorn";
+    const auto frames = [&](int n, int home, int away) {
+        for (int i = 0; i < n; ++i) {
+            r.clock(ticks += frontend::speedrun::kTicksPerFrame);
+            frontend::MatchSample s;
+            s.goals[0] = home;
+            s.goals[1] = away;
+            r.match_sample(s);
+        }
+        play.home_score = uint8_t(home);
+        play.away_score = uint8_t(away);
+        play.match_clock += uint32_t(n);
+        r.state(play);
+    };
+    const auto first_half = [&](int home, int away) {
+        play.second_half_scene = false;
+        play.match_clock = 0;
+        frames(1, 0, 0);
+        frames(700, home, away);
+        r.state(town);
+    };
+    const auto count = [&](const char *what) {
+        return std::count_if(logs.begin(), logs.end(),
+                             [&](const std::string &l) { return l.find(what) != std::string::npos; });
+    };
+    r.clock(ticks);
+    r.set_enabled(true, true);
+    r.restart();
+    first_half(2, 1);
+    expect(!r.in_match() && !r.take_card(), "a scene at half-time: no card yet");
+    expect(r.timer().splits().empty(), "and leading at half-time is no win");
+    r.state(town);
+    play.second_half_scene = true;
+    play.match_clock = 0;
+    frames(5, 0, 0); // the game clears the score, then puts it back
+    frontend::speedrun::MatchView v;
+    expect(r.match_view(v) && v.live && v.stats->team(0).goals == 2 && v.stats->team(1).goals == 1,
+           "the same match goes on, with its score");
+    frames(5, 2, 1);
+    frames(700, 2, 3);
+    r.state(town);
+    expect(r.take_card() && count("match over 2-3") == 1 && count("match over") == 1, "one match, over once");
+    expect(r.timer().splits().empty(), "a match lost in the second half is no split");
+
+    // The same match won: one split.
+    first_half(0, 2);
+    play.second_half_scene = true;
+    play.match_clock = 0;
+    frames(5, 0, 0);
+    frames(5, 0, 2);
+    frames(700, 3, 2);
+    r.state(town);
+    expect(r.timer().splits().size() == 1 && count("match over 3-2") == 1, "a match won is one split");
+    r.take_card();
+
+    // A match the story ends in its first half (The Empire): over once the story goes on.
+    first_half(1, 1);
+    expect(!r.take_card(), "not known yet");
+    town.story_step = 71300;
+    r.state(town);
+    expect(r.take_card() && count("match over 1-1") == 1, "the next step of the story says it was the end");
+
+    // An ordinary half-time stays in the Play scene, the clock starts again from 0: over with its scene.
+    play.second_half_scene = false;
+    play.match_clock = 0;
+    frames(1, 0, 0);
+    frames(700, 1, 0);
+    play.match_clock = 0;
+    frames(700, 1, 0);
+    r.state(town);
+    expect(r.take_card() && count("match over 1-0") == 1, "a match with both halves ends at once");
+
+    // Left at half-time for another match, or for a state loaded.
+    first_half(0, 3);
+    first_half(0, 1);
+    expect(count("match over 0-3") == 1, "another match: the one before is over");
+    r.take_card();
+    r.clock(ticks -= 5000 * frontend::speedrun::kTicksPerFrame);
+    r.state(town);
+    r.clock(ticks += 3 * kSecond);
+    town.story_step = 71400;
+    r.state(town);
+    expect(!r.take_card() && count("match over 0-1") == 0, "a state loaded leaves the match, with no card");
+
+    // That jump is over: the next match still waits at half-time. A goal replay there says nothing of its half.
+    play.story_step = 71400;
+    play.second_half_scene = false;
+    play.match_clock = 0;
+    frames(1, 0, 0);
+    frames(700, 1, 0);
+    r.clock(ticks, false, true);
+    ie3::Ie3MemoryState before = play;
+    before.match_clock -= 200;
+    before.home_score = 0;
+    r.state(before);
+    frames(60, 1, 0);
+    r.state(town);
+    expect(!r.take_card() && r.match_view(v) && v.live, "a goal replay does not end the match at half-time");
+    r.clock(ticks, false, true); // offered just before half-time, watched in the scene
+    r.state(before);
+    r.clock(ticks);
+    expect(!r.take_card() && count("match over 1-0") == 1, "nor in the scene");
+
+    // A rewind in the scene, and from the second half back into it: still one match.
+    r.clock(ticks -= 100 * frontend::speedrun::kTicksPerFrame);
+    r.state(town);
+    const auto second_half = [&](int n, int home, int away) {
+        play.second_half_scene = true;
+        play.match_clock = 0;
+        play.home_score = play.away_score = 0;
+        r.clock(ticks += frontend::speedrun::kTicksPerFrame);
+        r.state(play); // cleared
+        frames(n, home, away);
+    };
+    second_half(200, 1, 1);
+    r.clock(ticks -= 400 * frontend::speedrun::kTicksPerFrame);
+    r.state(town);
+    expect(!r.in_match() && !r.take_card(), "back in the scene");
+    expect(r.match_view(v) && v.stats->team(0).goals == 1 && v.stats->team(1).goals == 0, "as at half-time");
+    r.clock(ticks += 3 * kSecond);
+    second_half(700, 1, 4);
+    r.state(town);
+    expect(r.take_card() && count("match over 1-4") == 1, "the second half ends it, once");
+}
+
 void test_ie3_run(const std::string &dir) {
     namespace ie3 = frontend::ie3_save;
     using frontend::speedrun::Ie3Run;
@@ -579,6 +713,7 @@ int main(int argc, char **argv) {
     test_ie3_match_memory();
     test_ie3_run(work.string());
     test_stats_back_in_time();
+    test_half_time_scene();
     std::filesystem::remove_all(work);
     if (g_failures) return 1;
     std::printf("ok\n");

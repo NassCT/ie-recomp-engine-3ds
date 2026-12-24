@@ -38,6 +38,7 @@ struct Person {
     uint8_t uses[6] = {}; // how often each was used: it grows by them
     uint16_t head = 0; // the pictures of the portrait (face2d)
     uint8_t build = 0, neck = 0;
+    uint8_t expression = 0; // of the face, 0 the usual one
     bool other_shirt = false, keeps_goal = false; // either: the second of the two pictures a shirt has
 };
 
@@ -55,19 +56,24 @@ struct Technique {
     uint8_t kind = 0; // 1 dribble, 2 block, 3 shot, 4 save, 5 skill; 0 a plain command
     uint8_t element = 0;
     uint8_t growth = 0; // its group in lvup_command.dat, 0: it does not grow
-    bool blocks = false; // it can stop a shot on its way
+    char sign = 0; // the game's letter after its name: B stops a shot on its way, C adds to one, L goes from afar
     uint16_t cost = 0; // TP
-    uint16_t line = 0; // of command.STR
+    uint16_t line = 0, words = 0; // of command.STR
+    uint8_t partners = 0; // who do it with them, 2 at most
+    uint8_t asks = 0; // of the first of them: an element, a place..., 0x51: to be one player, always the same
 };
 std::optional<Technique> technique(const Memory &m, uint32_t id);
+uint32_t technique_at(const Memory &m, uint32_t id); // where the game has it
 std::string technique_name(const Technique &t);
-int technique_level(const Technique &t, int uses); // 1 to 5; 0 when none is shown
+std::string technique_words(const Technique &t); // what the game says of it
+std::string technique_grown(const Technique &t, int uses); // as the game shows it: "L2", "+1", "V3"; nothing at first
 
 // An item of the game's table, by its number.
 struct Item {
     uint8_t kind = 0; // 1 drink, 2 food, 3 meal, 9 a map, 11 and 12 the story's things, 21 kit, 22 boots, 23 gloves, 24, 25...
     uint16_t points = 0; // what it gives back; over 0x4000, the number of what it adds to who wears it
     uint16_t price = 0, number = 0;
+    uint8_t tag = 0; // what a post of the blog calls it by
     bool worn() const { return points >= 0x4000; }
 };
 std::optional<Item> item(const Memory &m, uint32_t id);

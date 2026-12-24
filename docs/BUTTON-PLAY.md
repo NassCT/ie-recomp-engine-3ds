@@ -105,12 +105,13 @@ story after them. Seen: the kick-off, passes, duels, the technique lists, shots 
 keeper's choices, fouls and set pieces, the time-out, half-time and its formation screen, the goals of both teams,
 « Watch again » / « Return to the match », the full-time results. The script's team scored twice, in one match (2-2),
 the first time after quick loads of the same attack. Menu, before the kick-off: two players change places with the
-D-pad and A (the game's own screen; no one was on the bench in that match). A penalty of
-ours (2026-12-24): a direction picks one of the zones of the goal, A shoots; without a direction A does nothing.
-While a penalty is set up (match + 0x1A8 is 4, the match is at `*0x08B1E0C0`) every player has the
-action 0x2D and the game waits for the taker to stand still: our run (0x19) must not replace it, or the match never
-goes on. The game's own kick (0x00D312D8) refuses in 4 and in 8, so we keep still in both; 8 was not seen. The other
-values seen, 0 in play, 1 before a kick-off, 3 and 7 for other set pieces, change nothing here. Not seen: a penalty of the rivals, the T of the team tactics (this team has none), « Get your stylus ready! ».
+D-pad and A (the game's own screen; no one was on the bench in that match). Not seen: the T of the team
+tactics (this team has none), « Get your stylus ready! ». Seen later, asked for by hand in the match's memory: a throw-in, a
+corner, a free kick, a penalty (A or B, then a corner of the goal), an extra time and a shoot-out to its end.
+
+While a penalty of ours is set up (match + 0x1A8 is 4, the match is at `*0x08B1E0C0`) every player has the action 0x2D and
+the game waits for the taker to stand still. Our run (0x19) must not replace it, even once he is on the ball, or the match
+never goes on. The game's own kick (0x00D312D8) refuses in 4 and in 8, so nobody runs in either; 8 was not seen.
 
 Without any quick load, that weak script took 1.4 goals a match in Normal (5 matches) and 2.8 in Expert (4); shots of
 the rival, by our statistics: 5.8 and 8 a match.

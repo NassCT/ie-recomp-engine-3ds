@@ -56,13 +56,13 @@ void kit_tag(ImDrawList *dl, float x, float cy, float w, float css, ImU32 col, c
     kit_text(dl, g_st.fonts.label, css, x + U(3), cy, kKitDark, text, w - U(6), 0.5f);
 }
 
-SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture &picture) {
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture &picture, int w, int h) {
     if (!picture) return nullptr;
     SDL_Texture *&t = g_kit.pictures[id];
     if (!t) {
-        t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, kTeamPictureSize, kTeamPictureSize);
+        t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
         if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, picture->data(), kTeamPictureSize * 4);
+        SDL_UpdateTexture(t, nullptr, picture->data(), w * 4);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     }
@@ -149,13 +149,14 @@ struct KitFrame {
     const bool gamepad = active_ui_family() != UiFamily::Keyboard;
     float right = x1, action_y = H - 30 * fit; // where the next action ends, and the middle of their line
 
-    KitFrame(float width, float height, const PageMouse &mouse) : W(width), H(height) {
+    // `ground`: of its own, else the page is over the game's picture.
+    KitFrame(float width, float height, const PageMouse &mouse, bool ground = true) : W(width), H(height) {
         g_kit.mouse = mouse;
         g_kit.clicked = -1;
         // Many players seen: their pictures are made again when shown. Before drawing, never between that and the frame.
         if (g_kit.pictures.size() > 160) forget_page_pictures();
         g_u = fit * std::clamp(g_ui_scale, 0.85f, 1.25f);
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), g_high_contrast ? IM_COL32_BLACK : kTheme.ground);
+        if (ground) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), g_high_contrast ? IM_COL32_BLACK : kTheme.ground);
     }
 
     // The player's own key for a control; its width.
@@ -196,6 +197,14 @@ private:
 constexpr ImU32 kKitPosition[5] = {rgba(120, 140, 180), rgba(255, 181, 46), rgba(79, 208, 106), rgba(58, 176, 255), rgba(255, 98, 112)};
 constexpr ImU32 kKitKind[6] = {rgba(120, 140, 180), rgba(58, 176, 255), rgba(79, 208, 106),
                                rgba(255, 98, 112),  rgba(255, 181, 46), rgba(190, 150, 255)};
+
+// The game's letter after a technique's name (TeamTechnique::sign), and the room it takes.
+float kit_sign(ImDrawList *dl, char sign, float x, float cy, float css) {
+    if (!sign) return 0;
+    const char text[2] = {sign, 0};
+    kit_text(dl, g_st.fonts.heavy, css, x + U(4), cy - U(6), kKitKind[sign == 'C' ? 1 : sign == 'L' ? 2 : 3], text, U(14));
+    return U(16);
+}
 const char *kit_position(int position, bool whole) {
     switch (position) {
         case 1: return whole ? ui::L("Goalkeeper") : ui::L("GK");

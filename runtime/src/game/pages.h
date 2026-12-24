@@ -5,14 +5,23 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "binder_view.h"
+#include "blog_view.h"
 #include "equipment_view.h"
+#include "field_menu_view.h"
 #include "formation_view.h"
+#include "help_view.h"
+#include "index_view.h"
 #include "items_view.h"
+#include "records_view.h"
+#include "save_view.h"
+#include "shop_view.h"
 #include "team_view.h"
+#include "techniques_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -20,8 +29,17 @@ struct View {
     ItemsView items;
     EquipView equipment;
     FormationView formation;
+    TechView techniques;
+    SaveView save;
+    ShopView shop;
+    BinderView binder;
+    IndexView index;
+    BlogView blog;
+    RecordsView records;
+    HelpView help;
+    FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
-    bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }
+    bool typing() const { return (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }
 };
 
 // Before the game starts, when its cartridge is the one the addresses belong to. NTR_NATIVE_SCREENS=0 keeps the game's
@@ -29,7 +47,8 @@ struct View {
 void install();
 
 // Whether they take the place of the game's screens.
-void set_on(bool value);
+// `touch`: the window shows the touch screen.
+void set_on(bool value, bool touch);
 // Another state of the game was loaded.
 void state_loaded();
 
@@ -37,5 +56,7 @@ void state_loaded();
 bool shown(View &out);
 // The mouse on one of the areas of the page in `view`, or a letter typed.
 void press(const View &view, int area);
+// The light of the button that takes the place of the field's bag; 0: there is none.
+float menu_button();
 
 } // namespace game::pages

@@ -380,9 +380,9 @@ void read_sheet(uint32_t entry, TeamView &v) {
         TeamTechnique t;
         t.name = technique_name(*known);
         t.kind = known->kind;
-        t.cost = known->cost;
-        t.blocks = known->blocks;
-        if (known->growth <= 3) t.level = technique_level(*known, who->uses[i]);
+        t.cost = known->cost, t.element = known->element;
+        t.sign = known->sign;
+        t.grown = technique_grown(*known, who->uses[i]);
         v.techniques.push_back(std::move(t));
     }
 }
@@ -538,7 +538,7 @@ public:
     FriendsScreen() : PageScreen(kFriends) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kFromFormation); } // a player to choose: the game's screen
+    bool wanted(uint32_t) const override { return !memory.u8(kFromFormation); } // a player to choose: the game's screen
     void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
         g_entries.clear();
         for (const auto &[uid, entry] : entries(memory)) g_entries.emplace(uid, entry);

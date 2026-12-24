@@ -37,6 +37,22 @@ void page_face(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, ImVe
                         ImVec2(0.5f + w / side / 2, (side > h ? 0.06f : 0) + h / side), faded(IM_COL32_WHITE, light), round, corners);
 }
 
+// The team, all on one line from `top`, the chosen one framed, between the keys that turn to the one before and after:
+// a click on `area` + place. The side of a face.
+float page_team(const KitFrame &f, SDL_Renderer *renderer, const TeamPlayer *players, int count, int chosen, bool alone, bool free, int area, float top) {
+    constexpr int kMost = 16;
+    const float keys = U(30), each = (f.x1 - f.x0 - 2 * keys) / kMost, side = std::min(each - 8 * f.fit, 62 * f.fit);
+    if (!alone) f.key(C_L, f.x0, top + side / 2);
+    if (!alone) f.key(C_R, f.x0 + keys + each * float(count) + U(4), top + side / 2);
+    for (int i = 0; i < count; i++) {
+        const ImVec2 lo(f.x0 + keys + each * float(i) + (each - side) / 2, top), hi(lo.x + side, lo.y + side);
+        const bool on = i == chosen, hover = free && !on && kit_zone(lo, hi, area + i);
+        page_face(f.dl, renderer, players[i], lo, hi, U(kTheme.round_button), on || hover ? 1.0f : 0.6f, ImDrawFlags_RoundCornersAll);
+        if (on) outline_slanted(f.dl, ImVec2(lo.x - 2, lo.y - 2), ImVec2(hi.x + 2, hi.y + 2), kTheme.lean, kTheme.on, U(3), -1, U(kTheme.round_button));
+    }
+    return side;
+}
+
 // The large portrait of a sheet: on a shade of their element's colour, its right side slanted.
 void page_portrait(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, ImVec2 lo, ImVec2 hi, float lean, float round) {
     const ImU32 col = kTheme.element[p.element >= 1 && p.element <= 4 ? p.element : 0];

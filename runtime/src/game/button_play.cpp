@@ -15,6 +15,9 @@ constexpr uint32_t kLayoutEntries = 0x24u;    // 48 entries of 0x4C bytes
 constexpr uint32_t kLayoutStride = 0x4Cu;
 constexpr int kLayoutCount = 48;
 constexpr uint32_t kRoster = 0x08B1E390u;
+constexpr uint32_t kMatch = 0x08B1E0C0u, kRestart = 0x1A8u; // a pointer to the match; which restart is waited for, 0 in play
+// The two restarts for which the game refuses every kick; 4 was seen before a penalty of ours, 8 was not seen.
+constexpr uint32_t kPenalty = 4, kPenaltyOther = 8;
 constexpr uint32_t kBall = 0x08B442E0u;
 constexpr uint32_t kCameraX = 0x08B1E3E4u;    // world units at the left and top of the touch screen
 constexpr uint32_t kCameraZ = 0x08B1E3E8u;
@@ -23,11 +26,6 @@ constexpr uint32_t kCameraZ = 0x08B1E3E8u;
 constexpr uint32_t kPitch = 0x08B44340u, kPitchRange = 0xC8u;
 constexpr uint32_t kGoalTop = 0xECu, kGoalBottom = 0xFCu;
 constexpr uint32_t kPlayerFlags = 0x8Eu, kShortKick = 0x40u; // 0.8 of that range
-// A penalty is being set up: the game refuses every kick, and goes on once the taker stands still. A run given
-// to him there keeps him busy for ever, and the match with him.
-constexpr uint32_t kMatch = 0x08B1E0C0u, kSetPiece = 0x1A8u; // a pointer to the match
-// The two set pieces for which the game itself refuses every kick; 4 was seen before a penalty of ours.
-constexpr uint32_t kPenalty = 4, kPenaltyOther = 8;
 constexpr uint32_t kManagerMain = 0x2Cu, kManagerSub = 0x30u, kManagerWhich = 0x34u;
 constexpr uint32_t kSceneState = 0x0Cu, kSceneStep = 0x0Du;
 
@@ -77,14 +75,6 @@ bool heap(const Memory &m, uint32_t p, uint32_t size) {
 
 double units(uint32_t v) { return double(int32_t(v)) / 4096.0; }
 int32_t fixed(double v) { return int32_t(std::lround(v * 4096.0)); }
-
-bool penalty_set_up(const Memory &m) {
-    if (!m.readable(kMatch, 4)) return false;
-    const uint32_t match = m.u32(kMatch);
-    if (!heap(m, match, kSetPiece + 1)) return false;
-    const uint32_t piece = m.u8(match + kSetPiece);
-    return piece == kPenalty || piece == kPenaltyOther;
-}
 
 bool read_field(const Memory &m, Field &f) {
     if (!m.readable(kRoster, 4) || !m.readable(kBall, 0x50) || !m.readable(kCameraX, 8)) return false;
@@ -261,6 +251,8 @@ std::vector<Area> read_areas(const Memory &m) {
         const auto word = [&](uint32_t at) { return int(int32_t(m.u32(e + at))); };
         // screen 0, a layer the game's hit test looks at, a size, not hidden
         if (!id || m.u8(e) != 0 || m.u8(e + 3) >= 3 || word(0x2C) <= 0 || word(0x34) > 0) continue;
+        // Technique or plain shot, in a penalty shoot-out; at a penalty the game leaves it there, not drawn and dead.
+        if ((id == kTechniques[1] || id == kTechniques[2]) && !m.u8(e + 5)) continue;
         const int px = word(0x0C) * 10, py = word(0x10) * 10; // tiles of 8 DS pixels
         const Area a{id, px + word(0x24), py + word(0x28), px + word(0x2C), py + word(0x30)};
         if (a.x1 - a.x0 < 8 || a.y1 - a.y0 < 8 || a.cx() < 0 || a.cx() > 319 || a.cy() < 0 || a.cy() > 239) continue;
@@ -507,12 +499,6 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     double dx = 0, dz = 0;
     const bool aimed = !look && direction(pad, dx, dz);
     steered_ = aimed;
-    if (penalty_set_up(m)) {
-        chase_ = 0;
-        if (timeout) out.view.hints.push_back({"SELECT", "Time-out"});
-        if (timeout && (pad.down & kSelect)) press(out, *timeout), out.log = "time-out";
-        return out;
-    }
     Goal there;
     const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
     if (kicker >= 0) {
@@ -558,6 +544,14 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         selected_ = nearest_ours(f, f.bx, f.bz, me);
         chase_ = 0;
         out.log = text("player %d", selected_);
+        return out;
+    }
+    // A restart, and its kicker is not at the ball yet: a run asked now would take him away, and a penalty waits for
+    // ever. In a penalty that holds once he is on the ball too, until the game asks where to shoot.
+    const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
+    const uint32_t restart = match && m.readable(match + kRestart, 1) ? m.u8(match + kRestart) : 0;
+    if (restart && (f.holder < 0 || restart == kPenalty || restart == kPenaltyOther)) {
+        chase_ = 0;
         return out;
     }
     if (kicker < 0 && (pad.down & kA) && me >= 0) {

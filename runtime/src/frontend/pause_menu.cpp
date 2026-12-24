@@ -1318,7 +1318,7 @@ bool advanced_rows() {
         changed = true;
     }
     changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
-                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the Friends screen and the matches."));
+                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the menu, the team's screens and the matches."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
@@ -3955,7 +3955,7 @@ namespace {
 void forget_dialogue_faces(); // dialogue_box.h
 void forget_page_pictures();  // page_kit.h
 void trim_page_pictures();
-SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture);
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture, int w = game::kTeamPictureSize, int h = game::kTeamPictureSize);
 }
 
 void forget_page() { forget_page_pictures(); }
@@ -5389,6 +5389,15 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "items_page.h"
 #include "equipment_page.h"
 #include "formation_page.h"
+#include "techniques_page.h"
+#include "save_page.h"
+#include "shop_page.h"
+#include "binder_page.h"
+#include "index_page.h"
+#include "blog_page.h"
+#include "records_page.h"
+#include "help_page.h"
+#include "field_menu.h"
 
 namespace frontend::pause_menu {
 
@@ -5408,6 +5417,15 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
         case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
         case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::Techniques: area = draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
+        case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
+        case Kind::Shop: area = draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
+        case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
+        case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
+        case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
+        case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
+        case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
+        case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
     ImGui::Render();

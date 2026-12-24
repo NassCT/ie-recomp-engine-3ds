@@ -208,9 +208,30 @@ void test_set_piece() {
     CHECK(r.action.kind == Action::None); // nobody moves until the kick: the direction only aims
     r = l.frame(m, kManager, press(kA, kRight));
     CHECK(r.action.kind == Action::Kick && r.action.world_x == 330 << 12);
+
+    // a penalty, its kicker still on his way: A does not send him anywhere, then it kicks
+    m.w32(0x08B1E0C0, 0x15005000), m.w8(0x15005000 + 0x1A8, 4);
+    m.ball(256, 240, -1);
+    Logic other;
+    r = live(other, m, press(kA));
+    CHECK(r.action.kind == Action::None && r.taken & kA);
+    CHECK(live(other, m, press(0)).action.kind == Action::None && live(other, m, press(0, kUp)).action.kind == Action::None);
+    m.ball(256, 240, 1);
+    CHECK(live(other, m, press(kA)).action.kind == Action::Kick);
+    m.w8(0x15005000 + 0x1A8, 0), m.ball(300, 240, -1);
+    CHECK(live(other, m, press(kA)).action.kind != Action::None);
+
+    // where to shoot: the button of the shoot-outs counts only when the game draws it
+    m.scene(kAction, 15);
+    m.area(0, 0x23, 8, 18, 48, 45), m.area(1, 0x24, 14, 18, 48, 45), m.area(2, 0x26, 26, 0, 60, 40), m.area(3, 0x27, 26, 0, 60, 40);
+    r = other.frame(m, kManager, press(0));
+    CHECK(r.view.choice && r.view.area.id == 0x23 && r.view.hints.size() == 1);
+    m.w8(kLayout + 0x24 + 0x4C * 2 + 5, 1);
+    r = other.frame(m, kManager, press(0));
+    CHECK(r.view.choice && r.view.area.id == 0x23 && r.view.hints.size() == 2);
 }
 
-// While a penalty is set up nobody runs, whatever is held: the game waits for the taker to stand still.
+// While a penalty is set up nobody runs, even with its kicker on the ball: the game waits for him to stand still.
 void test_penalty() {
     for (const uint32_t piece : {4u, 8u}) {
         Fake m;
@@ -218,15 +239,8 @@ void test_penalty() {
         m.w32(0x08B1E0C0, 0x15004000);
         CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
         m.w8(0x15004000 + 0x1A8, piece);
-        Result r = live(l, m, press(0, kUp));
-        CHECK(r.action.kind == Action::None && r.view.hints.empty());
-        CHECK((r.taken & (kA | kB)) == (kA | kB));
-        CHECK(live(l, m, press(kA)).action.kind == Action::None);
-        CHECK(live(l, m, press(kB)).action.kind == Action::None);
-        m.area(0, 0x14, 1, 1, 32, 16); // the time-out, if the game shows it
-        r = live(l, m, press(kSelect));
-        CHECK(r.action.kind == Action::Press && (r.taken & kSelect));
-        m.no_areas();
+        const Result r = live(l, m, press(0, kUp));
+        CHECK(r.action.kind == Action::None && (r.taken & (kA | kB)) == (kA | kB));
         m.w8(0x15004000 + 0x1A8, 0);
         CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
     }

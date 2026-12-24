@@ -91,8 +91,10 @@ struct TeamPlayer {
 struct TeamTechnique {
     std::string name;
     int kind = 0;  // 1 dribble, 2 block, 3 shot, 4 save, 5 skill
-    int cost = 0, level = 0;  // level 0: one that does not grow
-    bool blocks = false;      // the game's "B": it can stop a shot on its way
+    int cost = 0;
+    int element = 0;          // as a player's
+    std::string grown;        // how far it has, as the game writes it; empty at first
+    char sign = 0;            // the game's letter after its name: B, C or L
 };
 
 struct TeamView {

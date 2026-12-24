@@ -12,13 +12,17 @@
 #include <cstdint>
 #include <vector>
 
+#include "recomp.h"
+
 namespace game::hidden_sprites {
 
 // Adds the sprites (their number in the game's list, from 1) to leave out now. Asked several times a frame, on the
 // game's thread.
 using Source = void (*)(std::vector<int> &sprites);
 
-// Before the game starts, when its cartridge is the one the addresses belong to.
-void add_source(Source source);
+// Before the game starts, when its cartridge is the one the addresses belong to. `read`: called first, once a picture of
+// each screen, for what is drawn in their place to be read from the same picture.
+using Reader = void (*)(Ctx *ctx);
+void add_source(Source source, Reader read = nullptr);
 
 } // namespace game::hidden_sprites

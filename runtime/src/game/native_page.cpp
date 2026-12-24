@@ -8,16 +8,18 @@
 #include <atomic>
 #include <vector>
 
+#include "cartridge_files.h"
 #include "frontend/frontend.h"
+#include "savestate.h"
 
 namespace game::native {
 namespace {
 
 constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
+constexpr uint32_t kText = 0x0017AF84u; // (number)
 
 std::atomic<bool> on{false};
-std::atomic<uint32_t> loads{0};
 
 std::vector<Screen *> &screens() {
     static std::vector<Screen *> all;
@@ -30,13 +32,24 @@ void sound(const Game &game, uint32_t number) {
     if (number) game(kPlaySound, {kSounds, number});
 }
 
+std::string text(const Game &game, uint16_t number, int line) {
+    uint32_t at = game(kText, {number});
+    std::vector<uint8_t> letters;
+    for (; at && memory.readable(at, 1) && letters.size() < 64; at++) {
+        const uint8_t c = memory.u8(at);
+        if (c && !line) letters.push_back(c);
+        if (!c && !line--) break;
+    }
+    return file_text(letters, 0, letters.size());
+}
+
 float darkness(int frames, int leaving) {
     if (leaving) return 1 - float(leaving) / float(kFadeFrames);
     return frames >= kFadeFrames ? 0.0f : 1 - float(frames) / float(kFadeFrames);
 }
 
 void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
-void state_loaded() { loads.fetch_add(1, std::memory_order_acq_rel); }
+bool is_on() { return on.load(std::memory_order_relaxed); }
 
 void Screen::install() {
     screens().push_back(this);
@@ -73,7 +86,7 @@ uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its
 }
 
 bool Screen::asks(uint32_t screen) const {
-    return on.load(std::memory_order_relaxed) && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted();
+    return is_on() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted(screen);
 }
 
 // Once a frame of the game, before its screen's: the page's own. True: the screen skips this one. It enters its other
@@ -87,7 +100,8 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
-    const uint32_t now = loads.load(std::memory_order_acquire);
+    if (opening && screen_) opens();
+    const uint32_t now = savestate::loads();
     const bool reload = std::exchange(loads_, now) != now;
     if (reload) {
         loaded();
@@ -103,7 +117,8 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         if (shown_) now_shown();
         return false;
     }
-    if (now_in == where_.ready && state(screen, 1)) { // in one of the game's own menus: it ends there first
+    const bool plain = (where_.plain == ~0u || state(screen, 1) == where_.plain) && in_plain(screen);
+    if ((now_in == where_.ready && !plain) || (now_in < 32 && where_.others >> now_in & 1)) { // in one of the game's own menus: it ends there first
         screen_ = 0;
         hide();
         return false;

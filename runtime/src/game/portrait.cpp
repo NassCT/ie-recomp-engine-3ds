@@ -94,7 +94,7 @@ bool portrait(const roster::Memory &m, const roster::Person &who, const roster::
         }
     const uint32_t look = shirts + line * kShirtSize;
     if (!m.readable(look, kShirtSize)) return false;
-    const uint32_t head = who.head * 100u, colours = m.u16(look + 2);
+    const uint32_t head = who.head * 100u + who.expression, colours = m.u16(look + 2);
     const uint32_t body = m.u8(look) * 1000000u + m.u8(look + 1) * 10000u + who.neck * 100u + who.build;
     const uint64_t key = uint64_t(head) << 40 ^ uint64_t(body) << 12 ^ colours;
     auto kept = made.find(key);
@@ -104,7 +104,7 @@ bool portrait(const roster::Memory &m, const roster::Person &who, const roster::
         if (made.size() >= 128) made.clear(); // 75 MB at most; what is shown is made again
         std::vector<uint16_t> picture(size_t(kSide) * kSide);
         lay(picture, packed_file("face2d/fab", body), packed_file("face2d/ppu", colours));
-        const bool face = lay(picture, packed_file("face2d/fac", head), {}); // without one: no picture, and not asked again
+        const bool face = lay(picture, packed_file("face2d/fac", head), {}) || lay(picture, packed_file("face2d/fac", who.head * 100u), {}); // without one: no picture, and not asked again
         static uint32_t ids = 0;
         kept = made.emplace(key, Portrait{++ids, face ? enlarge(picture) : TeamPicture{}}).first;
     }
