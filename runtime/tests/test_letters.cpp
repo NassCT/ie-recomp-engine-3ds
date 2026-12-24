@@ -343,6 +343,27 @@ void test_labels() {
     check(!outside, "nothing is written around it");
     check(std::abs(first - word.start * kScale) <= kScale && std::abs(last - word.end * kScale) <= kScale, "from its start to its end");
 
+    // the help: smoothed letters on a ground that changes from left to right
+    picture_labels::Line smooth = *plain;
+    smooth.around = 0, smooth.soft = true, smooth.ground = 0x005A00;
+    std::vector<uint8_t> slope(game.size());
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            uint8_t *p = &slope[size_t(y * width + x) * 4];
+            p[1] = uint8_t(70 + 40 * x / width), p[3] = 255;
+        }
+    std::vector<uint8_t> text = slope;
+    for (int y = smooth.top; y < smooth.bottom; y++)
+        for (int x = word.start; x < word.end; x++) { // one column in full, the next one half
+            uint8_t *p = &text[size_t(y * width + x) * 4];
+            const int part = (x - word.start) % 4 == 0 ? 2 : (x - word.start) % 4 == 1 ? 1 : 0;
+            for (int c = 0; c < 3; c++) p[c] = uint8_t((p[c] * (2 - part) + int(ink >> (16 - 8 * c) & 255) * part) / 2);
+        }
+    const std::vector<uint8_t> back = picture_labels::without({&smooth, 1}, text, width, height);
+    int off = 0;
+    for (size_t i = 0; i < back.size(); i++) off = std::max(off, std::abs(int(back[i]) - int(slope[i])));
+    check(text != slope && off <= 6, "smoothed letters leave what was behind them");
+
     // the big names of the techniques: heavier letters, a wide outline, here with a shadow of its own
     picture_labels::Line big = *plain;
     big.stroke = 0, big.reach = 8, big.drop = 0x0000FF;
