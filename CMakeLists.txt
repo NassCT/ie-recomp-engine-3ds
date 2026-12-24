@@ -88,6 +88,7 @@ add_library(runtime OBJECT
     runtime/src/game/blog_page.cpp
     runtime/src/game/records_page.cpp
     runtime/src/game/help_page.cpp
+    runtime/src/game/shirts_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp

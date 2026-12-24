@@ -4064,9 +4064,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if ((live || stopped) && page.kept) SDL_DestroyTexture(std::exchange(page.kept, nullptr));
         if (!page.shown || photo_st.active) return;
         int w = 0, h = 0;
+        SDL_Texture *const small_screen = shown_gpu[1] ? shown_gpu[1] : textures[1];
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         if (live) {
-            const int area = pause_menu::render_page(window, renderer, page.view, page.mouse);
+            const int area = pause_menu::render_page(window, renderer, page.view, page.mouse, small_screen);
             page.mouse.clicked = page.mouse.menu = page.mouse.lost = false;
             if (area >= 0) game::pages::press(page.view, area);
         } else if (stopped && SDL_GetCurrentRenderOutputSize(renderer, &w, &h) &&
@@ -4074,7 +4075,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             lose_page_mouse();
             SDL_Texture *was = SDL_GetRenderTarget(renderer);
             SDL_SetRenderTarget(renderer, page.kept);
-            pause_menu::render_page(window, renderer, page.view, {});
+            pause_menu::render_page(window, renderer, page.view, {}, small_screen);
             SDL_SetRenderTarget(renderer, was);
             SDL_SetTextureBlendMode(page.kept, SDL_BLENDMODE_NONE);
         }

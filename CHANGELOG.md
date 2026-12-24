@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Ajouté
+- **La nouvelle page Maillots, comme sur IE1 et IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : la liste à gauche, le joueur qui essaie le maillot en 3D à droite ; on change de joueur, on passe au gardien, et le maillot porté est marqué. Détails : `docs/NATIVE-PAGES.md`.
 - **La nouvelle page Aide, comme sur IE1 et IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : les sujets à gauche, leurs pages à droite sans rien ouvrir. Les fiches qui parlent du stylet montrent tes touches, et le tableau des éléments est redessiné. Détails : `docs/NATIVE-PAGES.md`. Test `test_help_rules`.
 - **La nouvelle page Records, comme sur IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : le temps de jeu, les matchs, les collections, les dix meilleurs buteurs et les dix joueurs les plus utilisés, sur une seule page. En plus d'IE2 : la part d'affrontements gagnés. Détails : `docs/NATIVE-PAGES.md`.
 - **La nouvelle page du blog, comme sur IE1 et IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : les articles à gauche, celui qu'on lit à droite avec son commentaire et les visages. Elle s'ouvre sur le premier article non lu, et un bouton va au suivant. Détails : `docs/NATIVE-PAGES.md`. Test `test_blog_rules`.

@@ -5397,11 +5397,12 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "blog_page.h"
 #include "records_page.h"
 #include "help_page.h"
+#include "shirts_page.h"
 #include "field_menu.h"
 
 namespace frontend::pause_menu {
 
-int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse) {
+int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene) {
     using game::pages::Kind;
     if (!g_st.initialized || view.kind == Kind::None) return -1;
     int w = 0, h = 0;
@@ -5425,6 +5426,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
         case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
         case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
+        case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
