@@ -19,7 +19,8 @@ NAME_AT = 0x22
 
 
 def doors():
-    """[(destination map id, X, Z)] of the loaded map. The list ends with the name of the map itself."""
+    """[(destination map id, X, Z)] of the loaded map. The list ends with the name of the map itself.
+    X and Z are 0 for a door that opens with A in front of it (the airport): its point is not in the list."""
     here = m.get_state()["map"][:7]
     pid, base = m.proc()
     with open(f"/proc/{pid}/mem", "rb") as f:
@@ -33,15 +34,14 @@ def doors():
         if o < NAME_AT:
             continue
         x, _, z = struct.unpack_from("<3i", block, o - NAME_AT)
-        if x or z:  # an entry at the origin is a leftover, not a door
-            found.append((name, x / 4096, z / 4096))
+        found.append((name, x / 4096, z / 4096))
     return found
 
 
 def main():
     print("map", m.get_state()["map"])
     for name, x, z in doors():
-        print(f"{name}  ({x:.1f}, {z:.1f})")
+        print(f"{name}  ({x:.1f}, {z:.1f})" if x or z else f"{name}  (point unknown)")
 
 
 if __name__ == "__main__":
