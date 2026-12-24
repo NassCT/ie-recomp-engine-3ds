@@ -11,6 +11,7 @@
 #include "equipment_page.h"
 #include "field_menu.h"
 #include "formation_page.h"
+#include "index_page.h"
 #include "items_page.h"
 #include "native_page.h"
 #include "save_page.h"
@@ -30,6 +31,7 @@ void install() {
     save_page::install();
     shop_page::install();
     binder_page::install();
+    index_page::install();
     field_menu::install();
 }
 
@@ -49,6 +51,7 @@ bool shown(View &out) {
                : save_page::shown(out.save)           ? Kind::Save
                : shop_page::shown(out.shop)           ? Kind::Shop
                : binder_page::shown(out.binder)        ? Kind::Binder
+               : index_page::shown(out.index)          ? Kind::Index
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -65,6 +68,7 @@ void press(const View &view, int area) {
         case Kind::Save: return save_page::press(area);
         case Kind::Shop: return shop_page::press(area);
         case Kind::Binder: return binder_page::press(area);
+        case Kind::Index: return index_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

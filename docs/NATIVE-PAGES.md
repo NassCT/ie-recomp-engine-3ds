@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -37,11 +37,12 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/save_page.cpp`, `save_rules.h` | Save: this game, the last save, writing it; its rules: `test_save_rules` |
 | `game/shop_page.cpp`, `shop_rules.h`, `worn.h` | the shops: what is sold, buying, selling, putting on; its rules: `test_shop_rules` |
 | `game/binder_page.cpp`, `binder_rules.h`, `list_rules.h` | the techniques index; its rules: `test_binder_rules` |
+| `game/index_page.cpp`, `index_rules.h` | the players index; its rules: `test_index_rules` |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -208,6 +209,26 @@ makes the whole table at +3276, 18 bytes a technique (how many at +242), from `l
 The players are at +246, by uid. While the screen is in one of its own lists (a savestate taken there with the pages off), it
 stays the game's: `Screen::Where::others`.
 
+## Players index
+
+"Infos", "Index" of the menu: the players of the club by letter, the teams played against, the places where players are found. L and R
+turn to another of the three; the column on the left goes to a letter, a team or a place. X (or Ctrl F) searches a name, Y
+shows only those marked new, B leaves. The sheet below says who the chosen one is and, as the game's own, how they join
+the club: by the story, a capsule machine and its coin, a transfer, the place where they are met.
+
+What the game's code says (addresses + module): the screen `0xF3DD0C` keeps its state at +0x1C88 (5: ready) and the list it shows
+at +0x1C54, the first of all being at +0x1568 of the screen itself; bit 2 at +0xB4 of that list leaves, after a fade of both
+screens (`0x18BE34`). The page stands only in front of the first list: in another one (a savestate taken there with the pages off) the
+screen stays the game's until B leads back to it.
+
+- **Who is listed**: `logic/usearch.dat`, 44 bytes a player: uid at +0x24, way to join +0x26, place +0x28, team +0x2A (1: the club),
+  bit 2 of +0x2B: listed. The places are `logic/BinderData_AREA.dat`, the teams `logic/BinderData_O.dat`; the players of a team are
+  the first 32 of its roster in `team.pkb` (the four after them are not of the team), so that some are in several teams.
+- **What is known of them**: in the save (`0x08B40A60`), a bit for each line of `unitbase.dat`: met in a match against their
+  team +0x624, joined +0x76C, new +0x8B4, met by the club +0xA46; the teams played against at +0x4F8. The text of a player is
+  told once they have joined, or once their team was played against. `0xAF7BC` takes "new" away, when the cursor comes on them.
+- **The way to join**: `0xA89F4`, numbers of the game's texts.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -275,3 +296,7 @@ loaded. Not seen: a shop opened by its keeper, a gamepad, Windows.
 
 Techniques index, same save, 2026-12-24, French: the five kinds, the first dribbles beside those of the game's own list, the sort by
 name, left and opened again, buttons and mouse. Not seen: a technique known by more than ten players, a gamepad, Windows.
+
+Players index, same save: the 27 players known out of 1615 and the four teams of the game's own lists, in the same order; the sheets of a
+player met, of one from a capsule machine and of one of another team beside the game's; the new marks, "new only", the search
+typed, both ways to leave a filter, a savestate taken on the page and one taken in the game's own list. Not seen: a gamepad, Windows, every way to join.
