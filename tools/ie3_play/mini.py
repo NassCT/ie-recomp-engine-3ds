@@ -73,7 +73,7 @@ def open_play(match, striker, reach):
     if not (0 <= holder < 16 and holder in players):
         return ["hold a 2g", "wait 6g"]  # tackle
     way = m.feed_command(match, striker)
-    if way == "" and shot_distance(x, z, goal) <= reach:
+    if shot_distance(x, z, goal) <= reach and players[holder]["place"] != 1:  # whoever he is
         return ["hold b 2g", "wait 6g"]
     if way == "" and shot_distance(x, z, goal) <= 2 * reach:  # he plays his duels: a pass seldom arrives so near the goal
         return [f"hold {run_up(x, z, reach, goal)} 5g"]
