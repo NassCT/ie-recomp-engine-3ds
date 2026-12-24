@@ -3777,6 +3777,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             start_replay();
     };
 
+    std::vector<SDL_FRect> dialogue_answers; // a dialogue's answers as drawn, in the window
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
     auto handle_pip_mouse = [&](const SDL_Event &ev) -> bool {
         if (is_second_window_event(ev)) return false;
@@ -3792,6 +3793,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             SDL_RenderCoordinatesFromWindow(renderer, ev.button.x, ev.button.y, &lx, &ly);
             if (!point_in_sdl_rect(small, lx, ly)) return false;
+            if (ev.button.button == SDL_BUTTON_LEFT) // an answer drawn over it is what is clicked
+                for (const SDL_FRect &answer : dialogue_answers)
+                    if (point_in_sdl_rect(answer, ev.button.x, ev.button.y)) return false;
             // Right button always moves/resets PiP; left button also grabs when the small screen is the top screen.
             const bool grab = ev.button.button == SDL_BUTTON_RIGHT ||
                               (ev.button.button == SDL_BUTTON_LEFT && small_idx == 0);
@@ -3900,7 +3904,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // The dialogue box over the touch screen, drawn in `at`. It takes a frame of the interface, which the menu needs for
     // its own clicks and keys: when the game stops, a picture of the box is made, shown until it goes on.
-    std::vector<SDL_FRect> dialogue_answers; // in the window
     SDL_Texture *dialogue_kept = nullptr;
     game::dialogue_view::View dialogue_shown;
     bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
