@@ -11,6 +11,7 @@ Known points (world X, Z):
   until the "!" shows, then A. Game Shop door (5.25, -7.5), Kool Kit doors (15.5, -2.1) and (15.5, 3.0).
 - Raimon Gate (mr07b03): exits to the Raimon Gym area at (20, 6) (purple arrow) and (20, -13)."""
 import math
+import os
 import struct
 import subprocess
 import sys
@@ -60,7 +61,9 @@ def walk(tx, tz, tol=0.6, steps=80, flee=True):
         if st["mgr"] != "Adventure":
             if not flee:
                 return "MATCH"
-            subprocess.run([sys.executable, str(Path(__file__).with_name("flee.py"))], check=False)
+            striker = os.environ.get("IE3_PLAY_STRIKER")  # win the random battles with him instead of fleeing
+            how = ["mini.py", striker] if striker else ["flee.py"]
+            subprocess.run([sys.executable, str(Path(__file__).with_name(how[0])), *how[1:]], check=False)
             m.send(["hold a 2g", "wait 20g"])
             last = None
             continue
