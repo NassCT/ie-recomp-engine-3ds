@@ -170,7 +170,8 @@ const std::vector<ModInfo> &in_use() { return g_in_use; }
 
 const std::string &Text::get(const std::string &language) const {
     static const std::string none;
-    for (const std::string &want : {language, std::string("en"), std::string()})
+    // read_text keeps the file's codes in lower case ("pt-BR")
+    for (const std::string &want : {frontend::to_lower_ascii(language), std::string("en"), std::string()})
         if (auto it = by_language.find(want); it != by_language.end() && !it->second.empty()) return it->second;
     for (const auto &[lang, text] : by_language)
         if (!text.empty()) return text;

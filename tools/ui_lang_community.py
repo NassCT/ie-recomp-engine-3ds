@@ -13,7 +13,7 @@ files and writes, for the texts this engine shows:
 
 The project's own languages (fr, it, ja, es, de) are not read from there: tools/ui_lang_add.py keeps them, complete.
 A community language may be incomplete: what it lacks shows in English. So does a translation that loses a %d or a %s,
-or that has a letter the menu's fonts do not draw.
+or that has a letter the menu's fonts do not draw. A language with nothing to show is left out.
 """
 from __future__ import annotations
 
@@ -113,11 +113,23 @@ def keeps_formats(en: str, tr: str) -> bool:
     return _FORMAT.findall(en) == _FORMAT.findall(tr) and _FORMAT.sub("", en).count("%") == _FORMAT.sub("", tr).count("%")
 
 
+def same_words(en: str, other: str) -> bool:
+    """Whether two English texts differ only by capitals inside ("Team Level 25", "Team level 25"): one translation
+    fits both. "SHORTCUTS" and "Shortcuts" need two."""
+    en, other = en.strip(), other.strip()
+    return en.casefold() == other.casefold() and en[:1] == other[:1] and en.isupper() == other.isupper()
+
+
 def shown(texts: dict[str, str], wanted: list[str], characters: set[int]) -> dict[str, str]:
     """The translations the menu can show, with the spaces of the English around (many are glued to a name)."""
     out = {}
+    folded: dict[str, list[str]] = {}
+    for en in texts:
+        folded.setdefault(en.strip().casefold(), []).append(en)
     for en in wanted:
         tr = texts.get(en, "")
+        if not tr.strip():  # the DS games may write it with other capitals
+            tr = next((texts[o] for o in folded.get(en.strip().casefold(), ()) if same_words(en, o)), "")
         if tr.strip() and keeps_formats(en, tr) and all(ord(c) in characters for c in tr):
             out[en] = en[:len(en) - len(en.lstrip(" "))] + tr.strip(" ") + en[len(en.rstrip(" ")):]
     return out
@@ -132,7 +144,7 @@ def render_language(code: str, texts: dict[str, str]) -> str:
     return (f"// Made by tools/ui_lang_community.py from {code}.tsv of the DS engine: do not edit.\n"
             "// Sorted by the English key in raw UTF-8 byte order (ui_lang.cpp binary-searches it).\n"
             "#pragma once\n\n#include \"ui_text.h\"\n\nnamespace ntr {\n\n"
-            f"inline constexpr UiText {table_name(code)}[] = {{\n" + ("".join(rows) or '    {"", ""},\n')
+            f"inline constexpr UiText {table_name(code)}[] = {{\n" + "".join(rows)
             + "};\n\n} // namespace ntr\n")
 
 
@@ -159,6 +171,9 @@ def render(folder: Path) -> tuple[dict[str, str], list[str]]:
     for path in paths:
         name, authors, texts = read_language(path)
         kept = shown(texts, wanted, characters)
+        if not kept:
+            report.append(f"{path.stem}: left out, nothing the menu can show")
+            continue
         community[path.stem] = (name, authors)
         files[f"ui_lang_{path.stem}.h"] = render_language(path.stem, kept)
         report.append(f"{path.stem}: {len(kept)} of {len(wanted)} texts, by {', '.join(authors)}")

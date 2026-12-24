@@ -130,6 +130,7 @@ struct State {
     bool reset_page_scroll = false;
     ConfirmModal confirm_modal = ConfirmModal::None;
     bool open_confirm_popup = false;
+    bool ask_open = false, ask_dismiss = false; // ask_dialog: shown in the last frame, to close in the next one
 
     bool show_bench_modal = false;
     // The PC did not keep up with the 3D resolution (sdl.cpp, perf_warning.h): asked once.
@@ -187,39 +188,36 @@ void text_at(ImDrawList *dl, ImFont *font, float css, ImVec2 pos, ImU32 col, con
 
 void load_fonts(float scale) {
     ImGuiIO &io = ImGui::GetIO();
-    ImFontConfig embedded;
-    embedded.FontDataOwnedByAtlas = false;
-    auto from_memory = [&](const unsigned char *data, int size) {
-        return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), size, kFontPixels * scale, &embedded);
-    };
-    g_st.fonts.text = from_memory(kTextFont, int(sizeof kTextFont));
-    g_st.fonts.bold = from_memory(kBoldFont, int(sizeof kBoldFont));
-    g_st.fonts.heavy = from_memory(kTitleFont, int(sizeof kTitleFont));
-    g_st.fonts.label = from_memory(kLabelFont, int(sizeof kLabelFont));
-    for (ImFont *target : {g_st.fonts.text, g_st.fonts.bold, g_st.fonts.heavy, g_st.fonts.label}) {
-        ImFontConfig merge = embedded;
-        merge.MergeMode = true;
-        merge.DstFont = target;
-        io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(kJapaneseFont), int(sizeof kJapaneseFont),
-                                       kFontPixels * scale, &merge);
-    }
     static const char *const kSystemFonts[] = {
         "C:/Windows/Fonts/segoeui.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     };
+    const char *system = nullptr;
     for (const char *candidate : kSystemFonts) {
         std::error_code ec;
         if (!std::filesystem::exists(candidate, ec)) continue;
-        for (ImFont *target : {g_st.fonts.text, g_st.fonts.bold, g_st.fonts.heavy, g_st.fonts.label}) {
-            ImFontConfig merge;
-            merge.MergeMode = true;
-            merge.DstFont = target;
-            io.Fonts->AddFontFromFileTTF(candidate, kFontPixels * scale, &merge);
-        }
+        system = candidate;
         break;
     }
+    // Each font, then the ones that complete it: ImGui 1.92.2 merges only into the last font added (it asserts).
+    auto font = [&](const unsigned char *data, int size) {
+        ImFontConfig embedded;
+        embedded.FontDataOwnedByAtlas = false;
+        ImFont *out = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), size, kFontPixels * scale, &embedded);
+        embedded.MergeMode = true;
+        io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(kJapaneseFont), int(sizeof kJapaneseFont),
+                                       kFontPixels * scale, &embedded);
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        if (system) io.Fonts->AddFontFromFileTTF(system, kFontPixels * scale, &merge);
+        return out;
+    };
+    g_st.fonts.text = font(kTextFont, int(sizeof kTextFont));
+    g_st.fonts.bold = font(kBoldFont, int(sizeof kBoldFont));
+    g_st.fonts.heavy = font(kTitleFont, int(sizeof kTitleFont));
+    g_st.fonts.label = font(kLabelFont, int(sizeof kLabelFont));
 }
 
 void apply_style(float scale) {
@@ -3220,6 +3218,7 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (!open) return false;
+    g_st.ask_open = true;
     bool confirmed = false;
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->ChannelsSplit(2);
@@ -3245,8 +3244,11 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
         }
     }
     ImGui::SetItemDefaultFocus();
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    // Escape is also the menu's shortcut: the window then calls dismiss_modal
+    if (g_st.ask_dismiss || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         closed = true;
+    g_st.ask_dismiss = false;
     if (closed && !confirmed) {
         ImGui::CloseCurrentPopup();
         if (declined) *declined = true;
@@ -3987,9 +3989,15 @@ void open_benchmark_results() {
     g_st.show_bench_modal = true;
 }
 
-bool is_modal_open() { return g_st.open && (g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None); }
+bool is_modal_open() {
+    return g_st.open && (g_st.ask_open || g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None);
+}
 
 void dismiss_modal() {
+    if (g_st.ask_open) {
+        g_st.ask_dismiss = true;
+        return;
+    }
     g_st.show_bench_modal = false;
     g_st.confirm_modal = ConfirmModal::None;
     g_st.open_confirm_popup = false;
@@ -4118,6 +4126,7 @@ void set_open(bool open) {
         g_st.show_bench_modal = false;
         g_st.confirm_modal = ConfirmModal::None;
         g_st.open_confirm_popup = false;
+        g_st.ask_open = g_st.ask_dismiss = false;
         g_st.just_opened = false;
         g_st.focus_page = false;
         g_st.reset_page_scroll = false;
@@ -4256,6 +4265,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    g_st.ask_open = false; // until an ask_dialog of this frame is shown
     // The game dimmed behind the menu, as the DS engine draws it before its menu.
     dl->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + full.x, viewport->Pos.y + full.y), rgba(0, 0, 0, 170.0f / 255));
     backdrop(dl, origin, size);

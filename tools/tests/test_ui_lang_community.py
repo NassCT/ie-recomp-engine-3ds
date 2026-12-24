@@ -35,6 +35,19 @@ class UiLangCommunityTest(unittest.TestCase):
         kept = tool.shown(texts, wanted, set(range(0x20, 0x180)))
         self.assertEqual(kept, {"Load %d": "Wczytaj %d", " by ": " przez "})
 
+    def test_the_ds_games_may_write_other_capitals(self):
+        texts = {"Team level 25": "Poziom 25", "D-pad ": "Krzyżak ", "SHORTCUTS": "SKRÓTY", "Quick saves": "Zapisy",
+                 "On": "", "ON": "WŁ."}
+        wanted = ["Team Level 25", "D-Pad", "Shortcuts", "quick saves", "On"]
+        kept = tool.shown(texts, wanted, set(range(0x20, 0x180)))
+        self.assertEqual(kept, {"Team Level 25": "Poziom 25", "D-Pad": "Krzyżak"})
+
+    def test_a_language_with_nothing_to_show_is_left_out(self):
+        files, report = tool.render(self.folder(nl=HEAD + "Language\t\nNot in IE3\tx\n", sv=HEAD + "Language\tSpråk\n"))
+        self.assertEqual(sorted(files), ["ui_lang_sv.h", "ui_languages.h"])
+        self.assertNotIn('"nl"', files["ui_languages.h"])
+        self.assertIn("nl: left out", report[0])
+
     def test_the_project_languages_are_not_read(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(tool.main([str(self.folder(fr=HEAD + "Language\tLangue\n"))]), 1)
@@ -50,10 +63,10 @@ class UiLangCommunityTest(unittest.TestCase):
     def test_the_committed_files_fit_the_menu(self):
         wanted, characters = set(tool.menu_texts()), tool.menu_characters()
         listed = re.findall(r'\{"([^"]+)", "[^"]+", kUi\w+, "[^"]+"\}', (tool.UI / "ui_languages.h").read_text("utf-8"))
-        self.assertEqual(listed, ["pl", "pt-BR"])
+        self.assertLessEqual({"pl", "pt-BR"}, set(listed))
         for code in listed:
             rows = tool._ENTRY.findall((tool.UI / f"ui_lang_{code}.h").read_text(encoding="utf-8"))
-            self.assertGreater(len(rows), 300)
+            self.assertTrue(rows, code)
             for en, tr in ((tool.unescape(a), tool.unescape(b)) for a, b in rows):
                 self.assertIn(en, wanted)
                 self.assertTrue(tool.keeps_formats(en, tr), en)

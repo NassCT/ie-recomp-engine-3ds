@@ -4883,7 +4883,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const uint64_t now_ms = SDL_GetTicks();
             if (!ach_banner_active) {
                 achievements::PopupEvent next_ev;
-                if (achievements::manager().pop_popup(next_ev, s.ui_language)) {
+                if (achievements::manager().pop_popup(next_ev, ui::language_code())) {
                     LOG("achievements: unlocked %s (%d/%d)", next_ev.id.c_str(),
                         achievements::manager().unlocked_count(), achievements::manager().total_count());
                     if (s.achievement_popups && !achievements::manager().rl_quiet_toasts()) {
