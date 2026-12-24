@@ -14,6 +14,7 @@
 #include "dump.h"
 #include "frontend.h"
 #include "game/button_play_hook.h"
+#include "game/dialogue_view_hook.h"
 #include "game/match_ai.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
@@ -388,6 +389,7 @@ void start_session(uint64_t program_id, bool is_headless) {
     o.version = session::build_version(exe_dir);
 #endif
     game::install_save_store(o.version);
+    game::dialogue_view::install();
     game::button_play::install();
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
@@ -3775,6 +3777,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             start_replay();
     };
 
+    std::vector<SDL_FRect> dialogue_answers; // a dialogue's answers as drawn, in the window
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
     auto handle_pip_mouse = [&](const SDL_Event &ev) -> bool {
         if (is_second_window_event(ev)) return false;
@@ -3790,6 +3793,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             SDL_RenderCoordinatesFromWindow(renderer, ev.button.x, ev.button.y, &lx, &ly);
             if (!point_in_sdl_rect(small, lx, ly)) return false;
+            if (ev.button.button == SDL_BUTTON_LEFT) // an answer drawn over it is what is clicked
+                for (const SDL_FRect &answer : dialogue_answers)
+                    if (point_in_sdl_rect(answer, ev.button.x, ev.button.y)) return false;
             // Right button always moves/resets PiP; left button also grabs when the small screen is the top screen.
             const bool grab = ev.button.button == SDL_BUTTON_RIGHT ||
                               (ev.button.button == SDL_BUTTON_LEFT && small_idx == 0);
@@ -3895,6 +3901,44 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             perf_worst_ms = double(took) / 1e6;
             perf_worst_frame = game_frames.load(std::memory_order_relaxed);
         }
+    };
+    // The dialogue box over the touch screen, drawn in `at`. It takes a frame of the interface, which the menu needs for
+    // its own clicks and keys: when the game stops, a picture of the box is made, shown until it goes on.
+    SDL_Texture *dialogue_kept = nullptr;
+    game::dialogue_view::View dialogue_shown;
+    bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
+    int dialogue_pressed = -1;
+    SDL_Point dialogue_press{};
+    bool dialogue_was_live = false;
+    auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
+        const bool stopped = dialogue_was_live && !live;
+        dialogue_was_live = live;
+        if ((live || stopped) && dialogue_kept) SDL_DestroyTexture(std::exchange(dialogue_kept, nullptr));
+        if ((live || stopped) && game::dialogue_view::shown(dialogue_shown)) {
+            SDL_FPoint a{}, b{};
+            SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &a.x, &a.y);
+            SDL_RenderCoordinatesToWindow(renderer, at.x + at.w, at.y + at.h, &b.x, &b.y);
+            const float density = std::max(SDL_GetWindowPixelDensity(window), 1.0f);
+            if (live) {
+                SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+                pause_menu::render_dialogue(window, renderer, dialogue_shown, {a.x, a.y, b.x - a.x, b.y - a.y}, dialogue_answers);
+                SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            } else if (b.x - a.x >= 1 && b.y - a.y >= 1) {
+                dialogue_kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+                                                  int(std::ceil((b.x - a.x) * density)), int(std::ceil((b.y - a.y) * density)));
+                if (dialogue_kept) {
+                    SDL_Texture *was = SDL_GetRenderTarget(renderer);
+                    std::vector<SDL_FRect> none;
+                    SDL_SetRenderTarget(renderer, dialogue_kept);
+                    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+                    SDL_RenderClear(renderer);
+                    pause_menu::render_dialogue(window, renderer, dialogue_shown, {0, 0, b.x - a.x, b.y - a.y}, none);
+                    SDL_SetRenderTarget(renderer, was);
+                    SDL_SetTextureBlendMode(dialogue_kept, SDL_BLENDMODE_BLEND_PREMULTIPLIED); // blended over nothing
+                }
+            }
+        }
+        if (dialogue_kept) SDL_RenderTexture(renderer, dialogue_kept, nullptr, &at);
     };
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
@@ -4400,6 +4444,32 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
             }
+            // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
+            // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse
+            // may be beside the touch screen: in widescreen the plates go further.
+            const bool mouse_down = ldown && ptr_wid == main_win_id;
+            const bool pen_down = mouse_down || in.touching;
+            if (pen_down && !dialogue_touching) {
+                SDL_FPoint at = {mx, my};
+                if (!mouse_down) {
+                    const SDL_FRect &to = layout.rect[1];
+                    stylus_draw_point(float(in.touch_x), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
+                    SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
+                }
+                dialogue_pressed = -1;
+                for (size_t i = 0; i < dialogue_answers.size() && i < dialogue_shown.answers.size(); i++) {
+                    if (!SDL_PointInRectFloat(&at, &dialogue_answers[i])) continue;
+                    dialogue_pressed = int(i);
+                    dialogue_press = {dialogue_shown.answers[i].touch_x, dialogue_shown.answers[i].touch_y};
+                }
+            }
+            dialogue_touching = pen_down;
+            if (pen_down && dialogue_pressed >= 0) {
+                in.touching = true;
+                in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y);
+            } else if (!dialogue_answers.empty()) {
+                in.touching = false;
+            }
             {
                 std::lock_guard lk(input_lock);
                 current_input = in;
@@ -4706,6 +4776,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
+        // the port's dialogue box; a photo and a replay have the game's picture alone
+        const bool live = !paused && !pause_menu::is_open();
+        if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
+        dialogue_answers.clear();
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
@@ -4721,11 +4795,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (i == 1) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
+        }
+        if (layout.shown[1] && !photo_st.active) {
+            draw_dialogue(layout.rect[1], live);
+            draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }
         {
             // a quick save's picture of a screen drawn by the GPU: read through a target
