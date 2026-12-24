@@ -130,9 +130,10 @@ void set_match_difficulty(const std::string &chosen) {
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
-// Whose screens the game shows ([video] interface).
+// Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
 void set_screens(const std::string &chosen) {
-    const bool on = chosen == "new";
+    static const char *const forced = std::getenv("NTR_INTERFACE");
+    const bool on = (forced ? forced : chosen) == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
 }
 
@@ -1935,8 +1936,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
-        const char *const asked = std::getenv("NTR_INTERFACE");
-        s.screens = asked ? asked : "original"; // a scripted run reads the game's own screens
+        s.screens = "original"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -1976,7 +1976,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     s.load();
-    if (const char *asked = std::getenv("NTR_INTERFACE")) s.screens = asked; // as on the DS engine: for a script, a comparison
     if (cli_dump) {
         std::error_code ec;
         auto absolute = std::filesystem::absolute(cli_dump, ec);

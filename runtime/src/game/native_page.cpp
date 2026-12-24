@@ -100,6 +100,11 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
+    if (screen_ && !is_on()) { // the game's own were asked for meanwhile: its screen is behind, and goes on from there
+        hide();
+        closed();
+        screen_ = 0;
+    }
     if (opening && screen_) opens();
     const uint32_t now = savestate::loads();
     const bool reload = std::exchange(loads_, now) != now;

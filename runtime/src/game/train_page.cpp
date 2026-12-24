@@ -226,7 +226,7 @@ private:
         read_player(*who, shirt(memory), true, v.who);
         for (int k = 0; k < kTrainStats; k++) v.before[k] = v.after[k] = stat_of(who->entry, k);
         v.before[v.stat] = int(memory.u32(from_ + kBefore)), v.after[v.stat] = int(memory.u32(from_ + kAfter));
-        if (const uint32_t other = memory.u32(from_ + kLoweredSpot); train::is_spot(other) && memory.u32(from_ + kLoweredBefore))
+        if (const uint32_t other = memory.u32(from_ + kLoweredSpot); train::is_spot(other) && memory.u32(from_ + kLoweredBefore) && memory.u32(from_ + kLoweredAfter))
             v.before[other - 1] = int(memory.u32(from_ + kLoweredBefore)), v.after[other - 1] = int(memory.u32(from_ + kLoweredAfter));
         v.full = memory.u32(from_ + kFull) != 0;
     }
