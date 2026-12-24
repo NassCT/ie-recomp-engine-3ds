@@ -307,6 +307,12 @@ def should_force(game2, second_half, home, away):
     return bool(game2 and second_half and home <= away)
 
 
+def is_half_time(vt2c, clock):
+    """True on the screens of the interval. The same formation screen also comes before some kick-offs (Team D,
+    step 61700): the match clock is then still at 0."""
+    return vt2c == "HalfTimeResults" or (vt2c == "HalfTimeFormation" and clock > 0)
+
+
 def read_match():
     """The match's players and ball: {"ball": (x, z, height), "holder": id, "last": id, "minutes": n,
     "players": {id: {"name", "team", "place", "fp", "tp", "x", "z"}}}; None outside a match."""

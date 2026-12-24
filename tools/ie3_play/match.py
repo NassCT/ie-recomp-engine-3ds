@@ -74,6 +74,8 @@ def main():
             forced += 1
             m.log_state("FORCED")
             m.send(["wait 10g", "shot match_forced"])
+        elif vt2c == "HalfTimeFormation" and not m.is_half_time(vt2c, st["lt_timer"]):  # before kick-off
+            m.send(["hold b 3g", "wait 40g", "hold a 2g", "wait 20g", "hold a 2g", "wait 20g"])
         elif vt2c == "HalfTimeFormation":
             if not second_half:
                 second_half = True
