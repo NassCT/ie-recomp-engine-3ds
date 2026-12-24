@@ -27,7 +27,7 @@ This repository hosts the 3DS engine of the IE Recomp project. **To play, get th
 </p>
 
 > [!NOTE]
-> **Preview (`0.1.0`, not yet released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt* — both `EN / FR / DE` and `EN / ES / IT` editions) are live-verified with DSP audio through the Level-5 logo, localized title screen, New Game, name entry, save initialization, and the opening scenes of Chapter 1, with zero external `shared_font.bin` required (clean-room SIL OFL 1.1 fallback synthesized in memory).
+> **Preview (`0.1.0`, not yet released).** All **6 European cartridges** (*Team Ogre Attacks!*, *Bomb Blast*, and *Lightning Bolt* — both `EN / FR / DE` and `EN / ES / IT` editions) are live-verified with DSP audio through the Level-5 logo, localized title screen, New Game, name entry, save initialization, and the opening scenes of Chapter 1, with zero external `shared_font.bin` required (clean-room SIL OFL 1.1 fallback synthesized in memory). The story of *Team Ogre Attacks!* (`EN / FR / DE`) has been played from the start into chapter 10, the last one, but not to its end.
 >
 > Key features already in place:
 > - **Video & PICA200:** dynamic **Widescreen** (`Auto`, `16:10`, `16:9`, `21:9`, `Off`) targeting the bottom 3D screen during exploration/matches and automatically promoting the top screen in dynamic widescreen for 3D Hissatsu animations and cutscenes (keeping 2D menus centered in 4:3 with exact touch mapping), crisp pixel textures by default (`smooth_textures = false`), Early-Z opaque Vulkan / **Metal MSL 2.3** GPU shaders with persistent buffers, fast block ETC1 and bit-exact software fallback, `×1`–`×4` or dynamic `Auto` **3D resolution**, built-in **3D benchmark** (`--benchmark`), `30`/`60` fps cap, `LCD` filter, movable **Picture-in-picture** that auto-hides when blank in Single-screen layout, and **Second Window Mode**.
@@ -39,7 +39,7 @@ This repository hosts the 3DS engine of the IE Recomp project. **To play, get th
 
 | Cartridge title | Region · Languages | Product code | Title ID | Status |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Preview** (verified through Ch. 1 prologue) |
+| Inazuma Eleven 3: Team Ogre Attacks! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Preview** (story played up to Ch. 10, not to its end) |
 | Inazuma Eleven 3: Team Ogre Attacks! | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Preview** (verified through Ch. 1 prologue) |
 | Inazuma Eleven 3: Bomb Blast | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Preview** (verified through Ch. 1 prologue) |
 | Inazuma Eleven 3: Bomb Blast | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Preview** (verified through Ch. 1 prologue) |

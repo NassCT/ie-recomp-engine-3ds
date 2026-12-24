@@ -27,7 +27,7 @@ Ce dépôt héberge le moteur 3DS du projet IE Recomp. **Pour jouer, récupère 
 </p>
 
 > [!NOTE]
-> **Aperçu (`0.1.0`, non publiée).** Les **6 cartouches européennes** (*Les Ogres attaquent !*, *Feu Explosif* et *Foudre Céleste* — éditions `EN / FR / DE` et `EN / ES / IT`) sont vérifiées en direct avec l'audio DSP à travers le logo Level-5, l'écran titre localisé, Nouvelle partie, la saisie du nom, la création de sauvegarde et les premières scènes du chapitre 1, sans aucun fichier `shared_font.bin` externe requis (police système de secours SIL OFL 1.1 synthétisée en mémoire).
+> **Aperçu (`0.1.0`, non publiée).** Les **6 cartouches européennes** (*Les Ogres attaquent !*, *Feu Explosif* et *Foudre Céleste* — éditions `EN / FR / DE` et `EN / ES / IT`) sont vérifiées en direct avec l'audio DSP à travers le logo Level-5, l'écran titre localisé, Nouvelle partie, la saisie du nom, la création de sauvegarde et les premières scènes du chapitre 1, sans aucun fichier `shared_font.bin` externe requis (police système de secours SIL OFL 1.1 synthétisée en mémoire). L'histoire de *Les Ogres attaquent !* (`EN / FR / DE`) a été jouée du début jusque dans le chapitre 10, le dernier, mais pas jusqu'à la fin.
 >
 > Principales fonctionnalités déjà en place :
 > - **Vidéo et PICA200 :** **Écran large** dynamique (`Auto`, `16:10`, `16:9`, `21:9`, `Désactivé`) ciblant l'écran 3D du bas en exploration/match et promouvant automatiquement l'écran du haut en écran large lors des supertechniques 3D et cinématiques (menus 2D centrés en 4:3 avec tactile exact), textures pixel nettes par défaut (`smooth_textures = false`), shaders GPU opaques Early-Z Vulkan et **Metal MSL 2.3** à tampons persistants, décodeur ETC1 rapide et repli logiciel PICA200 au bit près, **Résolution 3D** fixe (`×1`–`×4`) ou `Auto`, **test de performance 3D** (`--benchmark`), plafond `30`/`60` i/s, filtre `LCD`, **petit écran** déplaçable masqué automatiquement quand il est noir en mode Écran unique, et **mode deuxième fenêtre**.
@@ -39,7 +39,7 @@ Ce dépôt héberge le moteur 3DS du projet IE Recomp. **Pour jouer, récupère 
 
 | Titre de la cartouche | Région · Langues | Code produit | Title ID | État |
 |---|---|---|---|---|
-| Inazuma Eleven 3 : Les Ogres attaquent ! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Aperçu** (vérifié jusqu'au prologue ch. 1) |
+| Inazuma Eleven 3 : Les Ogres attaquent ! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Aperçu** (histoire jouée jusqu'au ch. 10, pas jusqu'à la fin) |
 | Inazuma Eleven 3: Team Ogre Attacks! *(¡La amenaza del Ogro! / Ogre all'attacco!)* | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Aperçu** (vérifié jusqu'au prologue ch. 1) |
 | Inazuma Eleven 3 : Feu Explosif | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Aperçu** (vérifié jusqu'au prologue ch. 1) |
 | Inazuma Eleven 3: Bomb Blast *(Fuego Explosivo / Fuoco Esplosivo)* | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Aperçu** (vérifié jusqu'au prologue ch. 1) |
