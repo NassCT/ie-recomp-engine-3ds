@@ -1,5 +1,5 @@
-"""training.py [seconds]: plays a course of a training centre (rooms with a chest or a match, doors that open once
-the room is done), from any of its rooms, until the course is over. Prints each room.
+"""training.py [seconds] [match.py options]: plays a course of a training centre (rooms with a chest or a match,
+doors that open once the room is done), from any of its rooms, until the course is over. Prints each room.
 Usage (with IE3_PLAY_SESSION set, inside the course): training.py 90"""
 import random
 import subprocess
@@ -58,6 +58,7 @@ def room(im, last=None):
     return (x, y), doors
 
 
+again = sys.argv[2:]  # match.py's options after a lost match: the project's rule for a story match's second game
 saved = []  # the places a savestate was made in front of (slot 5 holds the last one)
 
 
@@ -76,7 +77,7 @@ def page(n=30):
         if m.get_state()["mgr"] == "Play":
             print("match", flush=True)
             m.send(["draw 0"])  # many times faster without a graphics card
-            subprocess.run([sys.executable, str(HERE / "match.py"), "900"], check=False)
+            subprocess.run([sys.executable, str(HERE / "match.py"), "900"] + again, check=False)
             m.send(["draw 1", "wait 60g"])
         im = picture()
         if im.getpixel((20, 60))[0] > 90 or im.getpixel((20, 60))[1] < 40:  # a flash, a black screen: not the plan
@@ -164,6 +165,7 @@ def main():
         if not in_course():
             if saved and m.get_state()["wins"] == wins:  # a match lost: once more, from the last door
                 print("LOST, back to before it", flush=True)
+                again[:] = ["--game2"]  # says FORCED when it does
                 m.send(["state load 5", "wait 30g"])
                 done[:] = kept
                 memory.write_text("".join(repr(t) + "\n" for t in done), encoding="utf-8")
