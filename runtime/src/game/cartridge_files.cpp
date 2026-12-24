@@ -44,7 +44,7 @@ const Archive &archive() {
             out.files = std::move(arc->files);
             break;
         }
-        if (out.files.empty()) LOG("[files] the game's archive was not found");
+        if (out.files.empty()) LOG("[files] no game archive in this cartridge");
         return out;
     }();
     return found;
