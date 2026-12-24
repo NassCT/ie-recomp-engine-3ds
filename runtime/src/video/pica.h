@@ -77,6 +77,9 @@ void set_smooth_textures(bool on);
 bool smooth_textures();
 // The game's own pictures drawn again, up to four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
 // Can change at any time. NTR_REDRAWN=1 or 0 wins.
+enum class TextLook { Console, Game, Sharp }; // [video] text_font: ds, game_hd, sharp
+void set_text_look(TextLook look);
+TextLook text_look();
 void set_redrawn_textures(bool on);
 bool redrawn_textures();
 // the size of the 2D HUD (dialogue boxes etc.), 0.4-1.2 (GPU renderer)

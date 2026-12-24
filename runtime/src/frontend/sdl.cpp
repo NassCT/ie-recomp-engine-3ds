@@ -134,16 +134,26 @@ void set_match_difficulty(const std::string &chosen) {
 void set_screens(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_INTERFACE");
     const std::string shown = forced ? forced : chosen;
-    const bool on = shown == "new";
+    const bool on = shown == "native" || shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
-    pica::set_redrawn_textures(shown == "original_hd");
 }
 
-// Where the automatic 3D resolution starts. The redrawn boxes and letters are drawn with the 3D: they start at the
+// The game's letters: the console's pixels (ds), the same letters as clean outlines (game_hd), or the menus' (sharp).
+// NTR_TEXT_FONT wins, as above.
+std::string text_font(const Settings &s) {
+    static const char *const forced = std::getenv("NTR_TEXT_FONT");
+    return forced && *forced ? forced : s.text_font;
+}
+void set_pictures(const Settings &s) {
+    const std::string font = text_font(s);
+    pica::set_text_look(font == "game_hd" ? pica::TextLook::Game : font == "sharp" ? pica::TextLook::Sharp : pica::TextLook::Console);
+    pica::set_redrawn_textures(s.hd_textures);
+}
+
+// Where the automatic 3D resolution starts. The letters and the HD textures are drawn with the 3D: they start at the
 // largest size, near the window's own, and a PC that does not keep up goes down from there.
 int auto_start_scale(const Settings &s) {
-    static const char *const forced = std::getenv("NTR_INTERFACE");
-    return (forced ? std::string(forced) : s.screens) == "original_hd" ? pica::AutoResolution::kSteps.back() : pica::AutoResolution::kStartScale;
+    return s.hd_textures || text_font(s) != "ds" ? pica::AutoResolution::kSteps.back() : pica::AutoResolution::kStartScale;
 }
 
 void set_current_place(const std::string &place) {
@@ -1387,6 +1397,8 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 
 SDL_ScaleMode scale_mode() {
     if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
+    // squares stay square, and an outline keeps its smooth edge
+    if (pica::text_look() != pica::TextLook::Console && settings().filter == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
@@ -1439,9 +1451,12 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 // The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
 // then linear, so no native texel column or row is skipped (see frontend::present_needs_linear).
 // A x2-x4 frame larger than its area keeps the chosen filter, so 2D sprites and text stay crisp.
-SDL_ScaleMode present_scale_mode(float native_w, float native_h, const SDL_FRect &dst, float px_per_unit) {
-    return present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
-                                                                                           : scale_mode();
+SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
+    if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
+    const SDL_ScaleMode mode = scale_mode();
+    // the same squares, all of one size
+    if (mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
+    return mode;
 }
 
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
@@ -1864,6 +1879,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
                 set_screens(hs.screens);
+                set_pictures(hs);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1985,7 +2001,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
-        s.screens = "original"; // a scripted run reads the game's own screens
+        s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2223,7 +2239,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
-    pica::set_smooth_textures(s.smooth_textures);
+    pica::set_smooth_textures(s.smooths_textures());
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -2618,9 +2634,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (draw_tex) {
             // smoothed edges as in the main window ([video] post_aa)
             const float sub_px = output_pixels_per_unit(sub.renderer);
-            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst, sub_px);
             float tw = 0.0f, th = 0.0f;
             SDL_GetTextureSize(draw_tex, &tw, &th);
+            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), th, dst, sub_px);
             const SDL_FRect src{0.0f, 0.0f, tw, th};
             if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {
                 SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
@@ -2979,7 +2995,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderTarget(renderer, to);
         const SDL_FRect src = {0, 0, float(from->w), float(from->h)}, dst = {0, 0, float(w), float(h)};
         const SDL_ScaleMode mode =
-            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), dst, 1.0f);
+            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), src.h, dst, 1.0f);
         if (!view_post.draw(from, src, dst, 1.0f, mode, 1.0f, screen)) {
             SDL_SetTextureAlphaModFloat(from, 1.0f);
             SDL_SetTextureScaleMode(from, mode);
@@ -3008,7 +3024,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooth_textures),
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
                       s.widescreen_margin, s.camera_zoom);
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
@@ -3186,7 +3202,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         if (!bench.running()) apply_resolution_setting(false);
-        pica::set_smooth_textures(s.smooth_textures);
+        pica::set_smooth_textures(s.smooths_textures());
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -4737,6 +4753,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
         set_screens(s.screens);
+        set_pictures(s);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -5062,7 +5079,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
-            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit);
+            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, src.h, layout.rect[i], px_per_unit);
             if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i, screen_serial[i])) {
                 SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
                 SDL_SetTextureScaleMode(t, mode);

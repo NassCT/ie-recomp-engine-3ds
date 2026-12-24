@@ -2087,9 +2087,10 @@ void begin_draw() {
         uint32_t rtt_height = 0;
         d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height, &controls, &opaque);
         if (unit == 0) tex0_opaque = opaque;
-        if (unit == 0 && !is_hd && redrawn_textures()) d.sheet = font_sheet(t);
-        // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp.
-        const bool world = d.depth != nullptr && (regs[DEPTH_COLOR_MASK] & 1);
+        if (unit == 0 && !is_hd && text_look() != TextLook::Console) d.sheet = font_sheet(t);
+        // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp. At the console's
+        // own size, all is as it draws it.
+        const bool world = resolution_scale() == 1 || (d.depth != nullptr && (regs[DEPTH_COLOR_MASK] & 1));
         const bool allow_linear = (smooth_textures() && world) || is_hd;
         // Ours is larger than the original, whose pixels stay sharp in it.
         d.samp[unit] = sampler(controls || (allow_linear && t.mag_linear), controls || (allow_linear && t.min_linear), t.wrap_s, t.wrap_t);
@@ -2751,10 +2752,11 @@ void write_letters() {
         }
     }
     if (places.empty()) return;
-    std::vector<letters::Placed> a = letters::write(now, atlas), b = letters::write(between, atlas);
+    const letters::Look look = text_look() == TextLook::Sharp ? letters::Look::Sharp : letters::Look::Game;
+    std::vector<letters::Placed> a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
     if (atlas.full()) { // once more in an empty one, not half of a word in each font
         atlas.clear();
-        a = letters::write(now, atlas), b = letters::write(between, atlas);
+        a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
     }
     std::vector<DrawRec> out;
     out.reserve(batch.size() + places.size());
