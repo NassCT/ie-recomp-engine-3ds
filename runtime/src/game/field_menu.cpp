@@ -13,10 +13,11 @@
 #include <iterator>
 #include <mutex>
 
-#include "cartridge_files.h"
+#include "emblem.h"
 #include "frontend/frontend.h"
 #include "hidden_sprites.h"
 #include "native_page.h"
+#include "roster.h"
 
 namespace game::field_menu {
 namespace {
@@ -146,6 +147,43 @@ bool go_to(const native::Game &game, const std::vector<int> &path) {
     return true;
 }
 
+// The team of the wireless games, as the game's own screen of it reads it.
+constexpr uint32_t kSide = kModule + 0x19492Cu, kTeamLevel = kModule + 0x189F18u; // (); (the teams, which): the average
+constexpr uint32_t kWirelessLineUp = 2; // from this menu, its screen looks at the first line-up of the wireless games
+constexpr uint32_t kRecord = 0x08B40A60u + 0x4DC; // matches played, won, all together
+
+// The title of a record, teamtitle.dat: 20 lines of 32 bytes, a name and three conditions (a number, how to compare with
+// it). The first line whose conditions are all met: the matches won as a percentage, how many were played, then the third
+// number for each win.
+std::string team_title(uint32_t played, uint32_t won, uint32_t third) {
+    const auto met = [](int how, uint64_t value, uint64_t limit) {
+        switch (how) {
+            case 1: return value == limit;
+            case 2: return value < limit;
+            case 3: return value <= limit;
+            case 4: return value >= limit;
+            case 5: return value > limit;
+            default: return true;
+        }
+    };
+    const std::vector<uint8_t> &lines = translated_file("logic/teamtitle.dat");
+    for (size_t at = 0; at + 32 <= lines.size(); at += 32) {
+        const uint8_t *const l = &lines[at];
+        if (met(l[0x1B], uint64_t(won) * 100, uint64_t(l[0x1A]) * std::max(played, 1u)) && met(l[0x1D], played, l[0x1C]) &&
+            met(l[0x1F], won ? uint64_t(third) * 100 : 0, uint64_t(l[0x1E]) * std::max(won, 1u)))
+            return file_text(lines, at, 25);
+    }
+    return {};
+}
+
+// The line under the player's hand, given by the story.
+bool on_line(MenuItem item) {
+    const uint32_t level = depth() - 1;
+    const List *const list = list_of(kind_at(level));
+    const int line = chosen_at(level);
+    return line >= 0 && line < list->count && list->lines[line].item == item && given(list->lines[line]);
+}
+
 constexpr uint32_t kSoundChoose = 6;
 constexpr uint32_t kA = 1, kB = 2, kRight = 0x10, kLeft = 0x20, kUpDown = 0xC0;
 
@@ -185,10 +223,8 @@ bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
         if (pressed & kRight && line >= 0 && line < list->count && list->lines[line].list) pressed |= kA;
         if (pressed & kLeft && level > 0) pressed |= kB;
     }
-    const uint32_t level = depth() - 1;
-    const List *const list = list_of(kind_at(level));
-    const int line = chosen_at(level);
-    if (pressed & kA && line >= 0 && line < list->count && list->lines[line].item == Item::Settings && given(list->lines[line])) {
+    if (pressed & kA && on_line(Item::ConnectInfo)) pressed &= ~kA; // the menu shows it all
+    if (pressed & kA && on_line(Item::Settings)) {
         pressed &= ~kA; // the game's screen stays closed
         native::sound({ctx}, kSoundChoose);
         g_settings = true;
@@ -211,6 +247,16 @@ std::vector<MenuLine> read_lines(const native::Game &game, uint32_t kind) {
     return out;
 }
 
+void read_team(const native::Game &game, MenuTeam &out) {
+    out.shown = on_line(Item::ConnectInfo);
+    if (!out.shown) return;
+    const uint32_t side = game(kSide, {}), played = memory.u32(kRecord), won = memory.u32(kRecord + 4);
+    out.name = roster::team_name(memory, int(side)), out.title = team_title(played, won, memory.u32(kRecord + 8));
+    out.level = int(std::min(game(kTeamLevel, {roster::kMatch, kWirelessLineUp}), 99u)), out.wins = int(std::min(won, 999u));
+    const int emblem = memory.u8(roster::kTeams + (side ? roster::kTeamSize : 0) + roster::kTeamEmblem);
+    if (out.emblem.id != kEmblemId + uint32_t(emblem)) out.emblem = team_emblem(emblem), out.emblem.id = kEmblemId + uint32_t(emblem);
+}
+
 void read(Ctx *ctx) {
     static FieldMenuView now;
     static bool was_open = false; // the words are read again each time it opens
@@ -229,6 +275,7 @@ void read(Ctx *ctx) {
         for (uint32_t level = 0; level < depth(); level++) now.cursor.push_back(chosen_at(level));
         now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
         now.light = light();
+        read_team(game, now.team);
     }
     std::lock_guard lk(g_lock);
     if (open) g_view = now;

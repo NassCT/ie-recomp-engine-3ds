@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Ajouté
+- **Le classement du tournoi, une nouvelle page** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : le tableau d'Asie, les deux groupes avec tous les résultats et les points, puis la phase finale, avec les écussons des équipes et le prochain adversaire. Dans le menu, la ligne « Perf. multi. » montre directement l'équipe, son titre, son niveau et ses victoires, comme sur IE1 et IE2. Détails : `docs/NATIVE-PAGES.md`. Test `test_tournament_rules`.
 - **Les paramètres du jeu dans le menu pause, comme sur IE1 et IE2** (feuille de route 7.6) : page Général, en haut : haut-parleurs ou écouteurs, niveau de la musique et des effets, courir ou marcher avec B. Avec les nouveaux écrans, la ligne « Paramètres » du menu du jeu y mène. Ils sont gardés dans la sauvegarde du jeu. Détails : `docs/NATIVE-PAGES.md`.
 - **La nouvelle page Maillots, comme sur IE1 et IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : la liste à gauche, le joueur qui essaie le maillot en 3D à droite ; on change de joueur, on passe au gardien, et le maillot porté est marqué. Détails : `docs/NATIVE-PAGES.md`.
 - **La nouvelle page Aide, comme sur IE1 et IE2** (feuille de route 7.6 ; même réglage d'essai, désactivé par défaut) : les sujets à gauche, leurs pages à droite sans rien ouvrir. Les fiches qui parlent du stylet montrent tes touches, et le tableau des éléments est redessiné. Détails : `docs/NATIVE-PAGES.md`. Test `test_help_rules`.

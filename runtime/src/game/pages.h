@@ -19,10 +19,11 @@
 #include "shop_view.h"
 #include "team_view.h"
 #include "techniques_view.h"
+#include "tournament_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -39,6 +40,7 @@ struct View {
     RecordsView records;
     HelpView help;
     ShirtsView shirts;
+    TournamentView tournament;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }
