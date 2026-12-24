@@ -19,6 +19,7 @@ PITCH = 0x08B44340  # docs/BUTTON-PLAY.md: +0xC8 the shooting range, +0xEC the g
 # A duel or a shot at our keeper: the lightning shows the techniques, two buttons (the right one costs more). Without
 # a technique, or without the TP, the same places are the plain commands, after a second touch of the lightning.
 COMMANDS = ["wait 8g", "tap 160 220 3g", "wait 12g", "tap 245 220 3g", "wait 8g", "tap 75 220 3g", "wait 8g"]
+OK = ["tap 280 218 3g", "wait 8g"]  # a player too tired for a technique chooses the strength of his shot, then OK
 NOTHING = {"players": {}, "holder": -1, "last": -1, "ball": (0.0, 0.0, 0.0)}
 
 
@@ -123,10 +124,12 @@ def play(striker, seconds, reach=0, log=False):
         if log and (scene, sub, match["holder"], score) != last:
             print(f"{time.monotonic() - t0:.1f}", scene, sub, match["holder"], score, flush=True)
         last = (scene, sub, match["holder"], score)
-        if scene == "MainPlayFormation":
-            m.send(["tap 80 220 4g", "wait 70g"])  # Start
+        if scene == "MainPlayFormation":  # random battle: Run away / Start / Menu; story: Start / Menu
+            m.send(["draw 1", "wait 14g", "shot match_mini"])
+            x, y = m.mini_start_touch(m.CTL / "match_mini.png")
+            m.send([f"tap {x} {y} 4g", "wait 12g", "draw 0"])
         elif sub in ("SubPlayShootGK", "SubPlayEncount"):
-            m.send(COMMANDS)
+            m.send(COMMANDS + OK if sub == "SubPlayShootGK" else COMMANDS)
         elif sub == "TechniquePrompt":
             m.send(["tap 60 218 3g", "wait 10g"])
         elif scene == "MainPlayEvent3D":
@@ -135,6 +138,7 @@ def play(striker, seconds, reach=0, log=False):
             m.send(restart(match, striker))
         else:
             m.send(open_play(match, striker, reach))
+    m.send(["draw 1"])
     return last[3] if last else None
 
 
