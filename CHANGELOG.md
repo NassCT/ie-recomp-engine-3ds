@@ -91,6 +91,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Un but n'est plus dévoilé avant d'être marqué** : le jeu compte le but dès que le tir est décidé, près de dix secondes avant la fin de sa scène. Le score affiché sur Discord et dans les statistiques du match attend maintenant l'annonce du jeu, comme la proposition de revoir le but. Test `test_goal_hold`.
 - Sous Linux, chaque retour en arrière laissait de la mémoire occupée (jusqu'à 3 Go après une longue
   partie) : elle est rendue dès que la touche est relâchée (7.6).
 - **Interface « Originale » : des pixels francs, sans bords adoucis, qui remplissent la fenêtre**. Quand la fenêtre n'est pas un multiple exact de l'écran de la console, certains pixels sont un peu plus grands que d'autres. Le petit écran ne dépasse plus derrière le menu Pause.
