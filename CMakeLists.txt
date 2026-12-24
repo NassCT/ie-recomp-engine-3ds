@@ -79,7 +79,12 @@ add_library(runtime OBJECT
     runtime/src/game/roster.cpp
     runtime/src/game/outlines.cpp
     runtime/src/game/portrait.cpp
+    runtime/src/game/native_page.cpp
     runtime/src/game/team_page.cpp
+    runtime/src/game/items_page.cpp
+    runtime/src/game/equipment_page.cpp
+    runtime/src/game/formation_page.cpp
+    runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
@@ -903,6 +908,51 @@ else()
     target_compile_options(test_team_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_team_rules COMMAND test_team_rules)
+
+# the Items page: its rules
+add_executable(test_items_rules
+    runtime/tests/test_items_rules.cpp
+)
+target_include_directories(test_items_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_items_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_items_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_items_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_items_rules COMMAND test_items_rules)
+
+# the Equipment page: its rules
+add_executable(test_equipment_rules
+    runtime/tests/test_equipment_rules.cpp
+)
+target_include_directories(test_equipment_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_equipment_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_equipment_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_equipment_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_equipment_rules COMMAND test_equipment_rules)
+
+# the Formation page: its rules
+add_executable(test_formation_rules
+    runtime/tests/test_formation_rules.cpp
+)
+target_include_directories(test_formation_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_formation_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_formation_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_formation_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_formation_rules COMMAND test_formation_rules)
 
 # the story's dialogue box: what is read of it, over a made-up memory
 add_executable(test_dialogue_view

@@ -960,20 +960,4 @@ int draw_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse &m
 }
 
 } // namespace
-
-int render_team_page(SDL_Window *window, SDL_Renderer *renderer, const TeamView &view, const PageMouse &mouse) {
-    if (!g_st.initialized) return -1;
-    int w = 0, h = 0;
-    SDL_GetWindowSize(window, &w, &h);
-    if (w <= 0 || h <= 0) return -1;
-    sync_accessibility();
-    ImGui_ImplSDLRenderer3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
-    ImGui::NewFrame();
-    const int area = draw_team_page(renderer, view, mouse, float(w), float(h));
-    ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
-    return area;
-}
-
 } // namespace frontend::pause_menu

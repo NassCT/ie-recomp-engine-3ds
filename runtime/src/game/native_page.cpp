@@ -1,0 +1,154 @@
+// The port's own pages over the game's screens (native_page.h).
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "native_page.h"
+
+#include <algorithm>
+#include <atomic>
+#include <vector>
+
+#include "frontend/frontend.h"
+
+namespace game::native {
+namespace {
+
+constexpr uint32_t kSelect = 4, kStart = 8;
+constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
+
+std::atomic<bool> on{false};
+std::atomic<uint32_t> loads{0};
+
+std::vector<Screen *> &screens() {
+    static std::vector<Screen *> all;
+    return all;
+}
+
+} // namespace
+
+void sound(const Game &game, uint32_t number) {
+    if (number) game(kPlaySound, {kSounds, number});
+}
+
+float darkness(int frames, int leaving) {
+    if (leaving) return 1 - float(leaving) / float(kFadeFrames);
+    return frames >= kFadeFrames ? 0.0f : 1 - float(frames) / float(kFadeFrames);
+}
+
+void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
+void state_loaded() { loads.fetch_add(1, std::memory_order_acq_rel); }
+
+void Screen::install() {
+    screens().push_back(this);
+    kernel::add_call_hook({where_.opening, where_.frame, where_.closing, where_.keys, where_.touch}, on_call);
+}
+
+bool Screen::on_call(Ctx *ctx, uint32_t address, RecompFn) {
+    const uint32_t screen = ctx->r[0];
+    for (Screen *const page : screens()) {
+        const Where &where = page->where_;
+        if (address == where.opening || address == where.frame) {
+            return page->run(ctx, screen, address == where.opening);
+        }
+        const bool ours = page->screen_ && page->screen_ == screen;
+        if (address == where.closing) {
+            if (ours) {
+                page->hide();
+                page->closed();
+            }
+            page->screen_ = 0;
+            return false;
+        }
+        if (address != where.keys && address != where.touch) continue;
+        if (!ours || page->state(screen) == where.aside) return false;
+        if (address == where.keys) page->pressed_ |= ctx->r[1] & kStart ? ctx->r[1] | kSelect : ctx->r[1];
+        return true;
+    }
+    return false;
+}
+
+uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its state
+    const uint32_t at = screen + where_.state + which * where_.state_size;
+    return where_.state_size == 1 ? memory.u8(at) : memory.u32(at);
+}
+
+bool Screen::asks(uint32_t screen) const {
+    return on.load(std::memory_order_relaxed) && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted();
+}
+
+// Once a frame of the game, before its screen's: the page's own. True: the screen skips this one. It enters its other
+// state at the end of a frame, and would leave it here before the game has begun what it shows.
+bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
+    if (opening || screen_ != screen) { // on, or not, for as long as it is open; or a savestate or a rewind has brought it
+        screen_ = asks(screen) ? screen : 0;
+        open_ = aside_ = false;
+        pressed_ = 0;
+        back_ = opening && screen_ && memory.u8(kFromFriends); // the Friends screen sets its own as it opens, after this
+        std::lock_guard lk(lock_);
+        areas_.clear();
+    }
+    const uint32_t now = loads.load(std::memory_order_acquire);
+    const bool reload = std::exchange(loads_, now) != now;
+    if (reload) {
+        loaded();
+        std::lock_guard lk(lock_);
+        areas_.clear();
+    }
+    if (!screen_) return false;
+    const uint32_t now_in = state(screen);
+    aside_ = now_in == where_.aside;
+    if (aside_) {
+        std::lock_guard lk(lock_);
+        areas_.clear();
+        if (shown_) now_shown();
+        return false;
+    }
+    if (now_in == where_.ready && state(screen, 1)) { // in one of the game's own menus: it ends there first
+        screen_ = 0;
+        hide();
+        return false;
+    }
+    if (now_in != where_.ready) open_ = false;
+    if (now_in == where_.ready) {
+        const uint16_t pressed = uint16_t(std::exchange(pressed_, 0));
+        frame({ctx}, screen, !open_ ? News::Opened : reload ? News::Loaded : News::None, {pressed, memory.u16(kRepeated), next_area()});
+        open_ = true;
+    }
+    const uint32_t then = state(screen);
+    show(then != where_.ready && then != where_.aside); // opening, or closed: black, as before and after
+    return now_in == where_.ready && then == where_.aside;
+}
+
+void Screen::hide() {
+    std::lock_guard lk(lock_);
+    shown_ = false;
+    areas_.clear();
+}
+
+int Screen::next_area() {
+    std::lock_guard lk(lock_);
+    if (areas_.empty()) return -1;
+    const int area = areas_.front();
+    areas_.pop_front();
+    return area;
+}
+
+void Screen::press(int area) {
+    std::lock_guard lk(lock_);
+    if (areas_.size() < 64) areas_.push_back(area);
+}
+
+bool Screen::behind() {
+    std::lock_guard lk(lock_);
+    return behind_;
+}
+
+void Screen::now_shown() {
+    behind_ = aside_;
+    shown_ = true;
+    shown_at_ = frontend::game_frame_count();
+}
+
+bool Screen::still_shown() const { return shown_ && frontend::game_frame_count() - shown_at_ <= 8; }
+
+} // namespace game::native

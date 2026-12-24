@@ -9,26 +9,18 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
 
-#include "call_game.h"
 #include "cartridge_files.h"
-#include "frontend/frontend.h"
-#include "game_memory.h"
-#include "kernel/kernel.h"
-#include "log.h"
+#include "native_page.h"
 #include "platform.h"
 #include "portrait.h"
 #include "roster.h"
@@ -37,69 +29,50 @@
 namespace game::team_page {
 namespace {
 
+using namespace native;
 using namespace roster;
 
 // --- The game's screen -------------------------------------------------------------------------------------------
 
-constexpr uint32_t kModule = 0x00C6B000u;
-constexpr uint32_t kClass = 0x00F3D5E4u;
-constexpr uint32_t kOpening = kModule + 0x999C8u, kFrame = kModule + 0x99CB0u, kClosing = kModule + 0x9A304u; // (screen)
-constexpr uint32_t kKeys = kModule + 0x9975Cu; // (screen, buttons just pressed)
-constexpr uint32_t kTouch = kModule + 0x9A71Cu; // (screen, the stylus)
-constexpr uint32_t kStart = 8;
-constexpr uint32_t kRepeated = 0x08B1E388u; // the buttons pressed, those that repeat while held too
+constexpr Screen::Where kFriends = {
+    .cls = 0x00F3D5E4u,
+    .opening = kModule + 0x999C8u,
+    .frame = kModule + 0x99CB0u,
+    .closing = kModule + 0x9A304u,
+    .keys = kModule + 0x9975Cu,
+    .touch = kModule + 0x9A71Cu,
+    .size = 0x8B98 + 4,
+    .ready = 7,
+};
 
-// The screen: where it is (kReady once its lists are filled), then its list of players, a hundred bytes each: the
-// team's 16 places, those who walk with the hero first, then the reserve.
-constexpr uint32_t kState = 0x10, kSubState = 0x14, kReady = 7;
+// The screen's list of players, a hundred bytes each: the team's 16 places, those who walk with the hero first, then
+// the reserve.
 constexpr uint32_t kList = 0x84, kLine = 100;
 constexpr uint32_t kUid = 0, kForm = 2, kNumber = 8, kSpot = 9, kWalk = 0xA, kHere = 0xC, kWalking = 0xD, kFlags = 0x10, kStats = 0x44;
 constexpr uint32_t kSorted = 0x8A60, kPageOf16 = 0x8A5C, kInPage = 0x8ABC, kExcluding = 0x8B98; // the screen's sort, and who is chosen
 constexpr uint32_t kTeamLines = 0x887C; // how many of the list's first lines the closing puts back in the team
 constexpr uint32_t kInSort = 0x8894; // a sort is on: the list as it was is kept aside, and the closing brings it back
-constexpr uint32_t kSize = kExcluding + 4;
+static_assert(kExcluding + 4 == kFriends.size);
 
-// How the screen was asked for: by the field's menu, or for another use (a player to choose...), which keeps the game's
-// screen. While kNoScreens is not 0, the game opens none of the player's screens from it.
-constexpr uint32_t kAsked = 0x08B41D18u, kNoScreens = kAsked + 279, kOtherUse = kAsked + 289, kComingBack = kAsked + 290;
 constexpr uint32_t kExcluded = 0x08B40A60u + 148; // who has just left the club
 
-constexpr uint32_t kSounds = 0x08B269CCu;
 constexpr uint32_t kCharacters = 0x08B1E260u, kLooks = 0x08B1E280u; // pointers: who stands on the field, their pictures
 
 namespace code {
 constexpr uint32_t kLeave = kModule + 0x94A40u; // (screen, the next two screens, 0: back to the menu)
 constexpr uint32_t kSortList = kModule + 0x154FDCu; // (screen, the sort, the other way); 0: the list as it was
-constexpr uint32_t kPlaySound = kModule + 0x17D404u, kSetNumber = kModule + 0x1888D8u;
+constexpr uint32_t kSetNumber = kModule + 0x1888D8u;
 constexpr uint32_t kTechniqueId = kModule + 0x193604u, kKnownTechnique = kModule + 0x16CFB4u;
 constexpr uint32_t kForgetWalker = kModule + 0x188824u, kForgetMember = kModule + 0x1887BCu, kLeaveClub = kModule + 0x16C784u;
 constexpr uint32_t kCharacterOf = kModule + 0x183E14u, kStopCharacter = kModule + 0x183D34u, kRemoveCharacter = kModule + 0x183CE4u;
 constexpr uint32_t kLookOf = kModule + 0x183C88u, kDropLook = kModule + 0x183B44u, kLooksDone = kModule + 0x186840u;
 } // namespace code
 
-constexpr int kFadeFrames = 6;
-
-const GameMemory memory;
-
-void write16(uint32_t at, uint32_t v) {
-    const uint16_t half = uint16_t(v);
-    std::memcpy(mem::ptr(at), &half, 2);
-}
-void write8(uint32_t at, uint32_t v) { *mem::ptr(at) = uint8_t(v); }
 uint32_t line_of(uint32_t screen, int place) { return screen + kList + uint32_t(place) * kLine; }
 
 // --- What the page keeps, on the game's thread -------------------------------------------------------------------
 
-std::atomic<bool> on{false};
-bool usable = true; // NTR_NATIVE_SCREENS=0 keeps the game's screens
-
-struct {
-    uint32_t screen = 0; // 0: closed
-    bool open = false; // `page` is this screen's
-    bool back = false; // the game's screen comes back from one of the player's
-    team::Page page;
-    uint32_t pressed = 0;
-} g_page;
+team::Page g_page;
 
 // How the reserve was shown when one of the player's screens was opened: found again on coming back from it.
 struct Shown {
@@ -243,14 +216,14 @@ void settle_walkers(uint32_t screen, team::Page &p) {
     }
 }
 
-void open_page(uint32_t screen, team::Page &p) {
+void open_page(uint32_t screen, team::Page &p, bool back) {
     if (!g_lineups.read) read_lineups();
     g_names.clear();
     p = {};
     read_places(screen, p);
     const uint32_t place = memory.u32(screen + kPageOf16) * 16u + memory.u32(screen + kInPage);
     if (place < uint32_t(team::kPlaces)) p.place = uint8_t(place);
-    if (g_shown.uid && g_page.back) { // back from one of the player's screens
+    if (g_shown.uid && back) { // back from one of the player's screens
         for (int i = 0; i < team::kPlaces; i++) // the reserve has closed up since, if someone left it
             if (p.at[i].uid == g_shown.uid) p.place = uint8_t(i);
         p.sort = g_shown.sort, p.reversed = g_shown.reversed, p.position = g_shown.position, p.element = g_shown.element;
@@ -269,15 +242,6 @@ void open_page(uint32_t screen, team::Page &p) {
 }
 
 // --- What the page does ------------------------------------------------------------------------------------------
-
-struct Game {
-    Ctx *ctx;
-    uint32_t operator()(uint32_t address, std::initializer_list<uint32_t> args) const { return call_game(ctx, address, args); }
-};
-
-void sound(const Game &game, team::Sound number) {
-    if (number != team::Sound::None) game(code::kPlaySound, {kSounds, uint32_t(number)});
-}
 
 // Who has come into the team since the page opened gets a number that nobody wears there. The game would look at the
 // numbers of before the page, and could give one twice.
@@ -343,11 +307,6 @@ void close_page(const Game &game, uint32_t screen, team::Page &p) {
     game(code::kLeave, {screen, next, next});
 }
 
-struct Input {
-    uint16_t pressed = 0, repeated = 0;
-    int area = -1;
-};
-
 void step(const Game &game, uint32_t screen, team::Page &p, const Input &in) {
     p.frames = int16_t(std::min(p.frames + 1, 100));
     if (p.leaving) {
@@ -373,18 +332,14 @@ void step(const Game &game, uint32_t screen, team::Page &p, const Input &in) {
     number_newcomers(game, screen, p);
     if (r.numbers) write_numbers(game, screen, p);
     if (r.leave != team::Leave::No && r.leave != team::Leave::Menu && memory.u8(kNoScreens)) r = {team::Sound::No};
-    sound(game, r.sound);
+    if (r.leave == team::Leave::Equipment && !equipment_opens()) r = {team::Sound::No};
+    sound(game, uint32_t(r.sound));
     if (r.leave == team::Leave::No) return;
     p.leave = uint8_t(r.leave);
     p.leaving = kFadeFrames;
 }
 
 // --- What it shows -----------------------------------------------------------------------------------------------
-
-float darkness(const team::Page &p) {
-    if (p.leaving) return 1 - float(p.leaving) / float(kFadeFrames);
-    return p.frames >= kFadeFrames ? 0.0f : 1 - float(p.frames) / float(kFadeFrames);
-}
 
 // The page with the panel's line-up in place: worked out once, not for every picture.
 int try_on(team::Page &p) {
@@ -435,7 +390,7 @@ void read_sheet(uint32_t entry, TeamView &v) {
 void describe(const team::Page &kept, TeamView &v) {
     v = {};
     v.ready = true;
-    v.dark = darkness(kept);
+    v.dark = darkness(kept.frames, kept.leaving);
     team::Page p = kept;
     v.mode = TeamMode(p.mode);
     v.place = p.place;
@@ -576,128 +531,37 @@ void describe(const team::Page &kept, TeamView &v) {
     v.other_techniques = std::move(sheet.techniques);
 }
 
-// --- The hooks ---------------------------------------------------------------------------------------------------
+// --- The screen --------------------------------------------------------------------------------------------------
 
-std::mutex lock;
-TeamView view;
-bool view_open = false;
-int view_frame = 0;
-std::atomic<bool> loaded{false}; // another state of the game was
-std::deque<int> areas; // the mouse's and the keyboard's, for the page's next frames
+class FriendsScreen final : public PageScreen<TeamView> {
+public:
+    FriendsScreen() : PageScreen(kFriends) {}
 
-void publish(bool open, TeamView &now) {
-    std::lock_guard lk(lock);
-    view_open = open;
-    view_frame = frontend::game_frame_count();
-    if (open) std::swap(view, now);
-    else areas.clear();
-}
-
-int next_area() {
-    std::lock_guard lk(lock);
-    if (areas.empty()) return -1;
-    const int area = areas.front();
-    areas.pop_front();
-    return area;
-}
-
-bool screen_asks(uint32_t screen) { return screen && memory.readable(screen, kSize) && memory.u32(screen) == kClass && !memory.u8(kOtherUse); }
-
-// Once a frame of the game, before its screen's: the page's own.
-void on_frame(Ctx *ctx, uint32_t screen, bool opening) {
-    static TeamView now; // its room is kept from one picture to the next
-    if (opening) { // on, or not, for as long as it is open
-        g_page = {};
-        g_page.screen = on.load(std::memory_order_relaxed) && screen_asks(screen) ? screen : 0;
-        g_page.back = g_page.screen && memory.u8(kComingBack); // the opening sets it, for the screens after
-        std::lock_guard lk(lock);
-        areas.clear();
-    } else if (g_page.screen != screen) { // a savestate or a rewind has brought it, or the page has just been asked for
-        g_page = {};
-        if (on.load(std::memory_order_relaxed) && screen_asks(screen)) g_page.screen = screen;
-    }
-    const bool reload = loaded.exchange(false, std::memory_order_acq_rel);
-    if (reload) g_shown = {};
-    if (!g_page.screen) return;
-    const uint32_t state = memory.u32(screen + kState);
-    if (state == kReady && memory.u32(screen + kSubState)) { // in one of the game's own menus: it ends there first
-        g_page = {};
-        publish(false, now);
-        return;
-    }
-    if (state != kReady) { // opening, or closed: black, as before and after
-        g_page.open = false;
-        now = {};
-        now.dark = 1;
-        publish(true, now);
-        return;
-    }
-    g_entries.clear();
-    for (const auto &[uid, entry] : entries(memory)) g_entries.emplace(uid, entry);
-    team::Page &p = g_page.page;
-    if (memory.u8(screen + kInSort) || memory.u32(screen + kSorted)) call_game(ctx, code::kSortList, {screen, 0, 0});
-    if (!g_page.open || reload || !same_places(screen, p)) {
-        const int16_t frames = g_page.open ? p.frames : int16_t(0); // not dark again
-        open_page(screen, p);
-        p.frames = frames;
-        g_page.open = true;
-    }
-    step({ctx}, screen, p, {uint16_t(std::exchange(g_page.pressed, 0)), memory.u16(kRepeated), next_area()});
-    if (memory.u32(screen + kState) == kReady) {
-        describe(p, now);
-    } else {
-        now = {};
-        now.dark = 1;
-    }
-    publish(true, now);
-}
-
-bool on_call(Ctx *ctx, uint32_t address, RecompFn) {
-    const uint32_t screen = ctx->r[0];
-    switch (address) {
-        case kOpening: on_frame(ctx, screen, true); return false;
-        case kFrame: on_frame(ctx, screen, false); return false;
-        case kClosing: {
-            static TeamView none;
-            if (g_page.screen == screen) publish(false, none);
-            g_page = {};
-            if (!g_shown.uid) forget_portraits(); // not for one of the player's screens, which comes back here
-            return false;
+private:
+    bool wanted() const override { return !memory.u8(kFromFormation); } // a player to choose: the game's screen
+    void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
+        g_entries.clear();
+        for (const auto &[uid, entry] : entries(memory)) g_entries.emplace(uid, entry);
+        if (memory.u8(screen + kInSort) || memory.u32(screen + kSorted)) game(code::kSortList, {screen, 0, 0});
+        if (news != News::None || !same_places(screen, g_page)) {
+            const bool opened = news == News::Opened;
+            const int16_t frames = opened ? int16_t(0) : g_page.frames; // not dark again
+            open_page(screen, g_page, opened && back());
+            g_page.frames = frames;
         }
-        case kKeys:
-            if (g_page.screen != screen) return false;
-            g_page.pressed |= ctx->r[1];
-            if (ctx->r[1] & kStart) g_page.pressed |= team::kSelect; // this game reads SELECT as START
-            return true;
-        default: return g_page.screen == screen; // the stylus
+        step(game, screen, g_page, in);
     }
-}
+    void describe(TeamView &v) override { team_page::describe(g_page, v); }
+    void loaded() override { g_shown = {}; }
+    void closed() override {
+        if (!g_shown.uid) forget_portraits(); // not for one of the player's screens, which comes back here
+    }
+} friends;
 
 } // namespace
 
-void install() {
-    if (const char *asked = std::getenv("NTR_NATIVE_SCREENS")) usable = std::strcmp(asked, "0") != 0;
-    if (usable) kernel::add_call_hook({kOpening, kFrame, kClosing, kKeys, kTouch}, on_call);
-}
-
-void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
-
-bool shown(TeamView &out) {
-    std::lock_guard lk(lock);
-    if (!view_open || frontend::game_frame_count() - view_frame > 8) return false;
-    out = view;
-    return true;
-}
-
-void press(int area) {
-    std::lock_guard lk(lock);
-    if (areas.size() < 64) areas.push_back(area);
-}
-
-void forget() {
-    loaded.store(true, std::memory_order_release);
-    std::lock_guard lk(lock);
-    areas.clear();
-}
+void install() { friends.install(); }
+bool shown(TeamView &out) { return friends.shown(out); }
+void press(int area) { friends.press(area); }
 
 } // namespace game::team_page

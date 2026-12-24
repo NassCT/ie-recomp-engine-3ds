@@ -42,7 +42,7 @@ struct Person {
 };
 
 // The entries of all our players, by their uid; entry_of looks one up, 0: not one of ours.
-std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m);
+std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone = false); // gone: those who left too
 uint32_t entry_of(const Memory &m, uint32_t uid);
 std::optional<Person> person(const Memory &m, uint32_t entry);
 std::string name(const Memory &m, uint32_t entry); // "Mark Evans"
@@ -63,7 +63,33 @@ std::optional<Technique> technique(const Memory &m, uint32_t id);
 std::string technique_name(const Technique &t);
 int technique_level(const Technique &t, int uses); // 1 to 5; 0 when none is shown
 
+// An item of the game's table, by its number.
+struct Item {
+    uint8_t kind = 0; // 1 drink, 2 food, 3 meal, 9 a map, 11 and 12 the story's things, 21 kit, 22 boots, 23 gloves, 24, 25...
+    uint16_t points = 0; // what it gives back; over 0x4000, the number of what it adds to who wears it
+    uint16_t price = 0, number = 0;
+    bool worn() const { return points >= 0x4000; }
+};
+std::optional<Item> item(const Memory &m, uint32_t id);
+int item_count(const Memory &m, uint32_t id); // ours, those worn included
+struct Bonus { // what a worn item adds
+    int16_t stats[7] = {}; // in the sheet's order
+    int16_t fp = 0, tp = 0;
+};
+struct Tactic { // a special tactic, by the number of its item
+    uint8_t kind = 0; // 1 attack and defense, 2 attack, 3 defense, 4 a kick
+    uint8_t cost = 0; // of the team's TP
+    std::string name, words;
+};
+Tactic tactic(const Memory &m, uint32_t number);
+Bonus item_bonus(const Memory &m, const Item &item);
 std::string item_name(uint32_t item);
+std::string item_words(uint32_t item); // what the game says of it
+
+// Which of the game's teams its screens show: 0, unless the game says another.
+uint32_t our_side(const Memory &m);
+// The team that plays: who has each of its 16 spots, the first eleven on the pitch; 0: nobody.
+uint32_t team_uid(const Memory &m, int spot);
 
 std::optional<team::Formation> formation(uint32_t number); // from 1
 

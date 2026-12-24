@@ -5385,3 +5385,34 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 
 #include "page_kit.h"
 #include "team_page.h"
+#include "page_parts.h"
+#include "items_page.h"
+#include "equipment_page.h"
+#include "formation_page.h"
+
+namespace frontend::pause_menu {
+
+int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse) {
+    using game::pages::Kind;
+    if (!g_st.initialized || view.kind == Kind::None) return -1;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    if (w <= 0 || h <= 0) return -1;
+    sync_accessibility();
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    int area = -1;
+    switch (view.kind) {
+        case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
+        case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
+        case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
+        case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::None: break;
+    }
+    ImGui::Render();
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    return area;
+}
+
+} // namespace frontend::pause_menu

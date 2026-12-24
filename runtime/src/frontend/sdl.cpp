@@ -17,7 +17,7 @@
 #include "game/dialogue_view_hook.h"
 #include "game/match_ai.h"
 #include "game/match_hide.h"
-#include "game/team_page.h"
+#include "game/pages.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
 #include "goal_replay.h"
@@ -399,7 +399,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 #endif
     game::install_save_store(o.version);
     game::dialogue_view::install();
-    game::team_page::install();
+    game::pages::install();
     game::button_play::install();
     game::match_hide::install();
     if (o.tracked) {
@@ -3962,16 +3962,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (dialogue_kept) SDL_RenderTexture(renderer, dialogue_kept, nullptr, &at);
     };
-    // A page of the port in the place of one of the game's screens (game/team_page.h), over the whole window: it has the
+    // A page of the port in the place of one of the game's screens (game/pages.h), over the whole window: it has the
     // mouse, and the keyboard while a name is typed in its search. A picture of it stands while the game is stopped, as
     // for the dialogue box.
     struct {
         bool shown = false, live = false;
         bool typing = false;
         bool keys_out = false; // the keys held when the search closed are not the game's until they are let go
-        game::TeamView view;
+        game::pages::View view;
         pause_menu::PageMouse mouse;
         SDL_Texture *kept = nullptr;
+        uint64_t said_at = 0; // the last picture where the page was not alone behind something the game does
     } page;
     auto lose_page_mouse = [&] { // let go where the window does not see it: a player held is not put down
         page.mouse.clicked = page.mouse.menu = page.mouse.held = false;
@@ -3979,29 +3980,29 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     auto page_event = [&](const SDL_Event &ev) { // true: the page's alone
         using namespace game;
-        if (!page.shown || paused) return false;
+        if (!page.shown || page.view.behind || paused) return false;
         switch (ev.type) {
         case SDL_EVENT_TEXT_INPUT: {
             const char *text = ev.text.text;
             while (const uint32_t letter = page.typing ? SDL_StepUTF8(&text, nullptr) : 0)
-                if (letter <= 0xFFFF && letter != SDL_INVALID_UNICODE_CODEPOINT) team_page::press(kTeamType + int(letter));
+                if (letter <= 0xFFFF && letter != SDL_INVALID_UNICODE_CODEPOINT) pages::press(page.view, kTeamType + int(letter));
             return page.typing;
         }
         case SDL_EVENT_KEY_DOWN:
             if (!page.typing) {
                 if (ev.key.key != SDLK_F || !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) return false;
-                if (!ev.key.repeat) team_page::press(kTeamSearch);
+                if (!ev.key.repeat) pages::press(page.view, kTeamSearch);
                 return true;
             }
             switch (ev.key.key) {
-            case SDLK_BACKSPACE: team_page::press(kTeamErase); break;
-            case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_ESCAPE: case SDLK_DOWN: team_page::press(kTeamSearchEnd); break;
+            case SDLK_BACKSPACE: pages::press(page.view, kTeamErase); break;
+            case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_ESCAPE: case SDLK_DOWN: pages::press(page.view, kTeamSearchEnd); break;
             default: break;
             }
             return true;
         case SDL_EVENT_MOUSE_WHEEL:
             if (ev.wheel.windowID != main_win_id) return false;
-            if (ev.wheel.y != 0) team_page::press(ev.wheel.y > 0 ? kTeamPrevious : kTeamNext);
+            if (ev.wheel.y != 0) pages::press(page.view, ev.wheel.y > 0 ? kTeamPrevious : kTeamNext);
             return true;
         case SDL_EVENT_MOUSE_MOTION:
             if (ev.motion.windowID != main_win_id) return false;
@@ -4029,11 +4030,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         page.live = live;
         if (live) {
             const bool was = page.shown;
-            page.shown = !photo_st.active && !goal_replay::active() && game::team_page::shown(page.view);
-            if (!page.shown) page.mouse = {};
+            page.shown = !photo_st.active && !goal_replay::active() && game::pages::shown(page.view);
+            // What the game says over it is the port's dialogue box; what the page would hide is left to the game's screen.
+            if (!page.shown || !page.view.behind || game::dialogue_view::shown(dialogue_shown)) page.said_at = SDL_GetTicks();
+            if (page.shown && ((page.view.behind && !layout.shown[1]) || SDL_GetTicks() - page.said_at > 1500)) page.shown = false;
+            if (!page.shown || page.view.behind) page.mouse = {};
             if (was && !page.shown) pause_menu::forget_page();
         }
-        const bool typing = live && page.shown && page.view.mode == game::TeamMode::Typing;
+        const bool typing = live && page.shown && page.view.typing();
         if (typing != page.typing) {
             if (typing) SDL_StartTextInput(window);
             else SDL_StopTextInput(window);
@@ -4045,15 +4049,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         int w = 0, h = 0;
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         if (live) {
-            const int area = pause_menu::render_team_page(window, renderer, page.view, page.mouse);
+            const int area = pause_menu::render_page(window, renderer, page.view, page.mouse);
             page.mouse.clicked = page.mouse.menu = page.mouse.lost = false;
-            if (area >= 0) game::team_page::press(area);
+            if (area >= 0) game::pages::press(page.view, area);
         } else if (stopped && SDL_GetCurrentRenderOutputSize(renderer, &w, &h) &&
                    (page.kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h))) {
             lose_page_mouse();
             SDL_Texture *was = SDL_GetRenderTarget(renderer);
             SDL_SetRenderTarget(renderer, page.kept);
-            pause_menu::render_team_page(window, renderer, page.view, {});
+            pause_menu::render_page(window, renderer, page.view, {});
             SDL_SetRenderTarget(renderer, was);
             SDL_SetTextureBlendMode(page.kept, SDL_BLENDMODE_NONE);
         }
@@ -4609,6 +4613,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             dialogue_touching = pen_down;
+            // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
+            if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
+                in.touching = true;
+                in.touch_x = 160, in.touch_y = 200;
+            }
             if (pen_down && dialogue_pressed >= 0) {
                 in.touching = true;
                 in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y);
@@ -4665,7 +4674,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
         if (savestate::take_loaded()) {
-            game::team_page::forget();
+            game::pages::state_loaded();
             std::lock_guard lk(audio_lock);
             restart_audio_locked(); // what was queued belongs to the game before the load
         }
@@ -4958,11 +4967,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::team_page::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active());
+        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active());
         draw_page(live);
-        if (layout.shown[1] && !photo_st.active && !page.shown) {
-            draw_dialogue(layout.rect[1], live);
-            draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
+        if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
+            const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
+            draw_dialogue(page.shown ? SDL_FRect{(layout.w - width) / 2, 0, width, layout.h} : layout.rect[1], live);
+            if (!page.shown) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }
         {
             // a quick save's picture of a screen drawn by the GPU: read through a target

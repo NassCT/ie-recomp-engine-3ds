@@ -16,6 +16,7 @@ constexpr uint32_t kRoster = 0x08B1E390u; // a pointer: +8 the list of the playe
 constexpr uint32_t kEntrySize = 0x98u, kRecordSize = 0x6Cu;
 constexpr uint32_t kCommands = kMatch + 0x7D4u, kCommandSize = 36, kCommandCount = 512;
 constexpr size_t kItemSize = 44, kLine = 32;
+constexpr uint32_t kItemCount = 1024, kBag = 0x08B40A60u + 0xB0; // how many of each, a byte
 
 std::string letters(const Memory &m, uint32_t at, size_t size) {
     std::vector<uint8_t> bytes(size);
@@ -25,7 +26,7 @@ std::string letters(const Memory &m, uint32_t at, size_t size) {
 
 } // namespace
 
-std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m) {
+std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone) {
     std::vector<std::pair<uint16_t, uint32_t>> out;
     const uint32_t roster = m.readable(kRoster, 4) ? m.u32(kRoster) : 0;
     if (!roster || !m.readable(roster, 0x1C)) return out;
@@ -33,7 +34,7 @@ std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m) {
     if (!list || count > 256 || !m.readable(list, 4 * count)) return out;
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t e = m.u32(list + 4 * i);
-        if (e && m.readable(e, kEntrySize) && (m.u16(e + 0x8E) & 1)) out.emplace_back(m.u16(e + 0x4E), e);
+        if (e && m.readable(e, kEntrySize) && (gone || (m.u16(e + 0x8E) & 1))) out.emplace_back(m.u16(e + 0x4E), e);
     }
     return out;
 }
@@ -105,14 +106,62 @@ int technique_level(const Technique &t, int uses) {
     return 0;
 }
 
-std::string item_name(uint32_t item) {
+std::optional<Item> item(const Memory &m, uint32_t id) {
+    if (!id || id >= kItemCount || !m.readable(kMatch + 2008, 40)) return std::nullopt;
+    const uint32_t lines = m.u32(kMatch + 2044), records = m.u32(kMatch + 2008);
+    if (!lines || !records || !m.readable(lines + 2 * id, 2)) return std::nullopt;
+    const uint32_t at = records + m.u16(lines + 2 * id) * uint32_t(kItemSize);
+    if (!m.readable(at, kItemSize)) return std::nullopt;
+    uint8_t r[kItemSize]; // hidden in memory as in the file
+    for (uint32_t i = 0; i < kItemSize; i++) r[i] = m.u8(at + i);
+    unhide(r, sizeof(r));
+    return Item{r[0x1D], le16(&r[0x1E]), le16(&r[0x20]), le16(&r[0x26])};
+}
+
+int item_count(const Memory &m, uint32_t id) { return id && id < kItemCount ? m.u8(kBag + id) : 0; }
+
+Bonus item_bonus(const Memory &m, const Item &item) {
+    const uint32_t table = m.u32(kMatch + 2012), at = table + 16 * (item.points & 0x3FFu);
+    if (item.points >> 14 != 1 || !table || !m.readable(at, 16)) return {};
+    constexpr uint32_t kOrder[7] = {4, 5, 7, 6, 8, 10, 9}; // kick, body, control, guard, speed, stamina, guts
+    Bonus out;
+    for (int i = 0; i < 7; i++) out.stats[i] = int8_t(m.u8(at + kOrder[i]));
+    out.fp = int16_t(m.u16(at)), out.tp = int16_t(m.u16(at + 2));
+    return out;
+}
+
+Tactic tactic(const Memory &m, uint32_t number) {
+    constexpr uint32_t kSize = 20, kCount = 64;
+    const uint32_t table = m.u32(kMatch + 2060), at = table + kSize * number;
+    if (!number || number >= kCount || !table || !m.readable(at, kSize)) return {};
+    const std::vector<uint8_t> &text = translated_file("logic/tacticscmd.STR");
+    return {m.u8(at), m.u8(at + 4), file_text(text, m.u16(at + 12) * kLine, kLine), file_text(text, m.u16(at + 14) * kLine, 5 * kLine)};
+}
+
+namespace {
+std::vector<uint8_t> item_record(uint32_t id) { // of the cartridge, in the game's language
     const std::vector<uint8_t> &f = translated_file("logic/item.dat");
-    const size_t at = size_t(item) * kItemSize;
-    if (!item || at + kItemSize > f.size()) return {};
+    const size_t at = size_t(id) * kItemSize;
+    if (!id || at + kItemSize > f.size()) return {};
     std::vector<uint8_t> record(f.begin() + ptrdiff_t(at), f.begin() + ptrdiff_t(at + kItemSize));
     unhide(record.data(), record.size());
-    return file_text(record, 0, 29);
+    return record;
 }
+} // namespace
+
+std::string item_name(uint32_t item) { return file_text(item_record(item), 0, 29); }
+
+std::string item_words(uint32_t item) {
+    const std::vector<uint8_t> record = item_record(item);
+    return record.empty() ? std::string() : file_text(translated_file("logic/item.STR"), size_t(le16(&record[0x2A])) * kLine, 256);
+}
+
+uint32_t our_side(const Memory &m) {
+    if (!m.u8(0x08B40A7Au) && m.u8(0x08B41E37u)) return 2;
+    return std::min<uint32_t>(m.u8(0x08B41E2Eu), 2);
+}
+
+uint32_t team_uid(const Memory &m, int spot) { return m.u16(kMatch + 0x40C + 32 * our_side(m) + 2 * uint32_t(spot)) & 0xFFF; }
 
 std::optional<team::Formation> formation(uint32_t number) {
     using team::kFormationDrawing, team::kFormationRecord;
