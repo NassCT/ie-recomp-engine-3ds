@@ -173,8 +173,7 @@ percentage gets nothing on top.
 
 ## The match shown by the port
 
-`[video] native_screens` (Pause › Display › Advanced › « New screens (test) », off by default; `NTR_NATIVE_SCREENS=1` or
-`0` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
+`[video] interface = new` (Pause › Display › « Game interface », the choice at the start; `NTR_INTERFACE` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
 draws it over the field at the window's resolution; every colour and size is `kStyle` of `frontend/look.h`, the one file of the look (`kTheme` there is that of the pages). While it is on, the
 field has the window alone in a match (a second window keeps the top screen). `NTR_MATCH_LOG=1` writes each choice.
 

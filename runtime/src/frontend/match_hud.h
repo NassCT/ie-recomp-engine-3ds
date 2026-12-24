@@ -1,4 +1,4 @@
-// Our own display of a match over the field ([video] native_screens), drawn at the window's resolution from
+// Our own display of a match over the field ([video] interface = new), drawn at the window's resolution from
 // game/match_view.h: the score and the clock, a map of the pitch and the player being moved while the ball is in play;
 // the placement, the time-out and the
 // substitutions; the figures at half-time and at the end; in a duel or a shot, the two players face to face with their FP and TP, the totals the game gives, and every command

@@ -130,11 +130,13 @@ void set_match_difficulty(const std::string &chosen) {
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
-// NTR_NATIVE_SCREENS=1/0 (as on the DS engine) wins over the setting.
-void set_native_screens(bool chosen) {
-    static const char *const forced = std::getenv("NTR_NATIVE_SCREENS");
-    const bool on = forced ? std::strcmp(forced, "0") != 0 : chosen;
+// Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
+void set_screens(const std::string &chosen) {
+    static const char *const forced = std::getenv("NTR_INTERFACE");
+    const std::string shown = forced ? forced : chosen;
+    const bool on = shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
+    pica::set_redrawn_textures(shown == "original_hd");
 }
 
 void set_current_place(const std::string &place) {
@@ -1844,7 +1846,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
-                set_native_screens(hs.native_screens);
+                set_screens(hs.screens);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1965,6 +1967,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        s.screens = "original"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -4710,7 +4713,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        set_native_screens(s.native_screens);
+        set_screens(s.screens);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -5019,9 +5022,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
@@ -5334,6 +5337,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
                 if (surface) SDL_DestroySurface(surface);
             }
+        }
+        if (game::pages::settings_asked()) {
+            pause_menu::open_general_page();
+            open_menu();
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;
