@@ -87,7 +87,7 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
     f.worn[equipment::kFirst] = thing(who->accessories[0], 1);
     f.worn[equipment::kSecond] = thing(who->accessories[1], 1);
     if (f.keeper) f.worn[equipment::kGloves] = thing(memory.u16(team + kTeamGloves), 1);
-    f.position = who->position;
+    f.position = f.keeper ? uint8_t(1) : who->position; // in goal, whatever their own is
     const int slot = std::min<int>(p.slot, kEquipSlots - 1);
 
     // The bag counts what is worn too.

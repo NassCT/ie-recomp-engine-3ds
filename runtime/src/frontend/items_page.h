@@ -169,7 +169,8 @@ int draw_items_page(SDL_Renderer *renderer, const ItemsView &v, const PageMouse 
             kit_question(dl, text, v.yes, {.yes = kItemsYes, .no = kItemsNo}, ImVec2(f.W / 2, f.H / 2), f.cw * 0.5f);
         } else if (v.mode == ItemsMode::Heal) {
             std::string text = ui::L("Heal the whole team with this?");
-            for (const ItemsLine &item : v.spent) text += "\n" + item.name + "  x" + std::to_string(item.count);
+            const bool many = v.spent.size() > 8; // one after the other, for the question to stay in a small window
+            for (size_t i = 0; i < v.spent.size(); i++) text += (many && i ? ", " : "\n") + v.spent[i].name + (many ? " x" : "  x") + std::to_string(v.spent[i].count);
             kit_question(dl, text, v.yes, {.yes = kItemsYes, .no = kItemsNo}, middle, split - x0);
         }
         if (!free && (mouse.clicked || mouse.menu) && before < 0 && g_kit.clicked < 0) g_kit.clicked = kItemsBack;
