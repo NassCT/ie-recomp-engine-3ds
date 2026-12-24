@@ -134,7 +134,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
         std::vector<uint8_t> cover(size_t(w) * size_t(h));
         // heavier letters than those of our font: drawn a little smaller, then widened
         const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital)) / 2;
-        const float reach = !line.stroke ? 0.35f * float(scale) : more > 0.04f * float(scale) ? std::min(more, capital / 8) : 0;
+        const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / 8) : 0;
         for (const Word &word : texts) {
             const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
             if (line.stroke) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
