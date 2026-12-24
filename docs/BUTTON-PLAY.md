@@ -109,6 +109,10 @@ D-pad and A (the game's own screen; no one was on the bench in that match). Not 
 tactics (this team has none), « Get your stylus ready! ». Seen later, asked for by hand in the match's memory: a throw-in, a
 corner, a free kick, a penalty (A or B, then a corner of the goal), an extra time and a shoot-out to its end.
 
+While a penalty of ours is set up (match + 0x1A8 is 4, the match is at `*0x08B1E0C0`) every player has the action 0x2D and
+the game waits for the taker to stand still. Our run (0x19) must not replace it, even once he is on the ball, or the match
+never goes on. The game's own kick (0x00D312D8) refuses in 4 and in 8, so nobody runs in either; 8 was not seen.
+
 Without any quick load, that weak script took 1.4 goals a match in Normal (5 matches) and 2.8 in Expert (4); shots of
 the rival, by our statistics: 5.8 and 8 a match.
 

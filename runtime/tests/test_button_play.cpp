@@ -231,6 +231,21 @@ void test_set_piece() {
     CHECK(r.view.choice && r.view.area.id == 0x23 && r.view.hints.size() == 2);
 }
 
+// While a penalty is set up nobody runs, even with its kicker on the ball: the game waits for him to stand still.
+void test_penalty() {
+    for (const uint32_t piece : {4u, 8u}) {
+        Fake m;
+        Logic l;
+        m.w32(0x08B1E0C0, 0x15004000);
+        CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
+        m.w8(0x15004000 + 0x1A8, piece);
+        const Result r = live(l, m, press(0, kUp));
+        CHECK(r.action.kind == Action::None && (r.taken & (kA | kB)) == (kA | kB));
+        m.w8(0x15004000 + 0x1A8, 0);
+        CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
+    }
+}
+
 void test_choice() {
     Fake m;
     Logic l;
@@ -518,6 +533,7 @@ int main() {
     test_play();
     test_defence();
     test_set_piece();
+    test_penalty();
     test_choice();
     test_placement();
     test_select();

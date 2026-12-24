@@ -14,7 +14,7 @@ cartridge's. Only the drawing changes.
   functions, only when all of it was read. The game's memory is as it was after each call, so quick saves and the
   rewind know nothing of it. Any other part of the display the port draws itself can add its sprites
   (`hidden_sprites::add_source`).
-- **Drawn.** `frontend/dialogue_box.h`, in the colours, corners and slant of `frontend/theme.h`, over the touch screen
+- **Drawn.** `frontend/dialogue_box.h`, in the colours, corners and slant of `frontend/look.h`, over the touch screen
   (the one the towns are on). While the game is stopped (pause, menu) a picture of the box taken then is shown: drawing
   it again would take the menu's clicks and keys.
 - **The badge.** A key with a bolt on the bottom right corner, always there: blue while the letters come or an answer is

@@ -131,7 +131,7 @@ P_SPECIAL_MOVES = 0x38      # u16[6] (12 B)
 P_SPECIAL_MOVE_COUNT = 6
 P_MOVE_EVO_USES = 0x44      # u8[6] (6 B)
 P_LEVEL = 0x4A              # u8 (1..99)
-P_JOIN_LEVEL = 0x4B         # u8
+P_SCHOOL = 0x4B         # u8
 # Verified trained-stat byte order (NOTE: Guard/Control and Guts/Stamina ordering!)
 P_TRAINED_KICK = 0x4F       # u8
 P_TRAINED_BODY = 0x50       # u8
@@ -195,7 +195,7 @@ PLAYER_FIELD_SPECS: dict[str, tuple[int, str, int, int]] = {
     "current_fp": (P_CURRENT_FP, "<H", 0, 0xFFFF),
     "current_tp": (P_CURRENT_TP, "<H", 0, 0xFFFF),
     "level": (P_LEVEL, "<B", LEVEL_MIN, LEVEL_MAX),
-    "join_level": (P_JOIN_LEVEL, "<B", LEVEL_MIN, LEVEL_MAX),
+    "school": (P_SCHOOL, "<B", 0, 0xFF),
     "trained_kick": (P_TRAINED_KICK, "<B", 0, 255),
     "trained_body": (P_TRAINED_BODY, "<B", 0, 255),
     "trained_guard": (P_TRAINED_GUARD, "<B", 0, 255),
@@ -574,7 +574,7 @@ def read_player(d: bytes | bytearray, slot: int, off: int) -> dict:
         "offset": hex(off),
         "uid": u16(d, off + P_UID),
         "level": u8(d, off + P_LEVEL),
-        "join_level": u8(d, off + P_JOIN_LEVEL),
+        "school": u8(d, off + P_SCHOOL),
         "xp": u32(d, off + P_XP),
         "goals_scored": u16(d, off + P_GOALS),
         "games_played": u16(d, off + P_GAMES),

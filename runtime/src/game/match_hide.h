@@ -1,5 +1,6 @@
 // What our own display of a match (match_view.h) takes the place of, left out of the game's picture: the band with the
-// two crests and the totals, and the buttons, the icons and the text of a choice or of a placement.
+// two crests and the totals, the buttons, the icons and the text of a choice or of a placement, the words written
+// across the screen, and the totals and the score over a film.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -15,6 +16,8 @@ inline std::atomic<bool> on{false};
 void waiting(bool now);
 // The same for the buttons and the words of a placement, a time-out or the rival's substitutions.
 void placing(bool now);
+// The same for the words across the screen; `mini`: in a match of four they are a sprite, not a window.
+void announcing(bool now, bool mini);
 // Before the game starts, when its cartridge is the one the addresses belong to.
 void install();
 

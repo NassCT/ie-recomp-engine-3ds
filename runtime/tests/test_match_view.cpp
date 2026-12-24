@@ -93,6 +93,7 @@ struct Fake final : bp::Memory, Calls {
     // The game's functions.
     uint32_t list[8] = {}, asked_face = 99, asked_side = 99, asked_high = 99, asked_far = 99, asked_cheaper = 99, taken = 0, taken_at = 0;
     uint32_t us = 0, them = 0;
+    bool challenge_won = false;
     std::map<uint32_t, uint32_t> why; // by command: the game's reason
     uint32_t scratch() override { return kScratch; }
     uint32_t call(uint32_t f, std::initializer_list<uint32_t> args) override {
@@ -111,6 +112,7 @@ struct Fake final : bp::Memory, Calls {
         }
         if (f == 0x00DD9738) return u16(a[0] + 4);
         if (f == 0x00DDF9F0) return 2;
+        if (f == 0x00DFF758) return a[1] == 0 && challenge_won;
         taken_at = f, taken = a[1];
         CHECK(a[0] == kScene);
         return 0;
@@ -451,7 +453,132 @@ void test_shoot_out() {
     CHECK(read(f, f, kManager).shoot_out.turn == 1);
 }
 
+// One sprite of the game's list, over a film.
+void sprite(Fake &f, int id, float x, float y) {
+    const uint32_t list = 0x15500000, at = list + 0x1000 + 0x20 * uint32_t(id - 1);
+    f.w32(0x08B1E220, list), f.w32(list + 0x20, list + 0x1000);
+    f.w32(at, list + 0x10000 + 0x1000 * uint32_t(id)), f.w8(at + 4, 3), f.w16(at + 0x16, 5);
+    f.w32(at + 8, uint32_t(int32_t(x * 4096))), f.w32(at + 0xC, uint32_t(int32_t(y * 4096)));
+}
+void part(Fake &f, int id, int number, bool shown, int w, int h, int v = 0) {
+    const uint32_t p = 0x15510000 + 0x1000 * uint32_t(id) + 0xAC * uint32_t(number - 1);
+    f.w16(p + 2, shown ? 2 : 0), f.w16(p + 8, uint32_t(w)), f.w16(p + 0xA, uint32_t(h)), f.w16(p + 0xE, uint32_t(v));
+}
+
+void test_notices() {
+    Fake f;
+    constexpr uint32_t kWords = 0x15600000, kWindow = 0x08B2A6FC + 0x4C * 3;
+    f.w8(kScene + 0x0C, 41);
+    f.w32(kScene + 0x4F8, kWords), f.w32(kWords + 0x0C, 0x40);
+    CHECK(read(f, f, kManager).notice == Notice::None); // not written yet
+    f.w8(kWindow + 1, 1), f.w32(kWindow + 0x1C, 32);
+    const std::pair<uint32_t, Notice> words[] = {{0, Notice::HalfTime}, {1, Notice::FullTime}, {2, Notice::ExtraHalfTime},
+                                                 {3, Notice::None}, {4, Notice::End}, {5, Notice::Penalties}};
+    for (const auto &[at, notice] : words) {
+        f.w32(kWindow + 0x40, kWords + 0x40 + 0x100 * at);
+        CHECK(read(f, f, kManager).notice == notice);
+    }
+    f.w8(kScene + 0x0C, 4);
+    CHECK(read(f, f, kManager).notice == Notice::None);
+    f.w16(0x08B3D9B2, 0x4000), f.w8(kScene + 0x0C, 5); // a match of four: an event, and only once it is over
+    CHECK(read(f, f, kManager).notice == Notice::None);
+    f.w8(kMatch + 0x19C, 12);
+    CHECK(read(f, f, kManager).notice == Notice::ChallengeLost);
+    f.challenge_won = true;
+    CHECK(read(f, f, kManager).notice == Notice::ChallengeWon && !read(f, f, kManager).film());
+}
+
+void test_goal() {
+    Fake f;
+    constexpr uint32_t kRing = 0x15700000;
+    f.w32(kScene, 0x00F3E58C);
+    CHECK(film_sprites(f, kManager).running && !film_sprites(f, kManager).goal());
+    sprite(f, 8, 48, 96), part(f, 8, 3, true, 32, 64);
+    f.w32(0x15518000 + 0xAC * 2 + 0x1C, 64 * 4096); // the dash of the score
+    f.w32(kMatch + 0x1C4, kRing), f.w32(kMatch + 0x1D8, ~0u), f.w32(kMatch + 0x1DC, 0);
+    f.w8(0x08B40AE0, 1), f.w8(kMatch + 0x1A9, 0); // ours kick off: theirs scored
+    Match v = read(f, f, kManager);
+    CHECK(v.on && v.film() && v.notice == Notice::Goal && v.celebration.team == 1 && !v.celebration.counted);
+    f.w32(kRing + 16 * 32, 30 * 213 + 18), f.w16(kRing + 16 * 32 + 4, 17), f.w8(kRing + 16 * 32 + 8, 1);
+    v = read(f, f, kManager);
+    CHECK(v.celebration.counted && v.celebration.player == 17 && v.light == 1);
+    f.w8(0x08B40AE0, 4); // the same time of the other half: an older goal
+    CHECK(!read(f, f, kManager).celebration.counted);
+    f.w8(0x08B40AE0, 13); // a shoot-out: the goal is nobody's, and the score stays
+    CHECK(read(f, f, kManager).celebration.team == -1 && read(f, f, kManager).celebration.counted);
+    f.w8(0x08B40AE0, 1);
+    f.w16(0x08B48922, uint32_t(-128));
+    CHECK(read(f, f, kManager).light == 0.5f);
+}
+
+void test_outcome() {
+    Fake f;
+    constexpr uint32_t kSecond = 0x15400000;
+    f.duel(1, 17);
+    f.w8(kDuels + 24 + 5, 2); // ours with one more
+    f.w32(kScene, 0x00F3E58C), f.w32(kManager + 0x30, kSecond), f.w32(kSecond, 0x00F3E21C);
+    sprite(f, 6, 32, 128), sprite(f, 7, 224, 128);
+    for (const int id : {6, 7}) part(f, id, 1, true, 80, 64);
+    part(f, 6, 2, true, 16, 24, 24 * 4), part(f, 6, 3, true, 16, 24, 24 * 1), part(f, 6, 4, false, 16, 24);
+    part(f, 7, 2, true, 16, 24, 24 * 5), part(f, 7, 3, true, 16, 24, 24 * 1), part(f, 7, 4, true, 16, 24, 24 * 9);
+    Match v = read(f, f, kManager);
+    CHECK(v.on && v.film() && v.outcome.on && v.outcome.value[0] == 14 && v.outcome.value[1] == 915 && v.outcome.winner == -1);
+    CHECK(v.choice.us == 1 && v.choice.them == 17 && v.choice.ours.size() == 2 && !v.choice.waiting && v.choice.face == Face::None);
+    part(f, 7, 2, true, 16, 24, 24 * 15), part(f, 7, 3, true, 16, 24, 24 * 11), part(f, 7, 4, false, 16, 24, 240);
+    v = read(f, f, kManager);
+    CHECK(v.outcome.value[1] == 15 && v.outcome.winner == 1);
+    f.w32(kSecond, 0x00F3D24C); // not a duel: the totals without names
+    CHECK(read(f, f, kManager).outcome.on && read(f, f, kManager).choice.us == -1);
+}
+
+void test_reward() {
+    constexpr uint32_t kSums = 0x15300000, kPageAt = 0x15310000, kGivenAt = 0x15320000, kRules = 0x08B3D6C0, kAll = 0x15400000;
+    Fake f;
+    const auto shown = [&](Rewards &rewards) {
+        Match v = read(f, f, kManager);
+        rewards.frame(f, kManager, v);
+        return v;
+    };
+    f.w32(kScene, 0x00F3F838), f.w32(kScene + 0x0C, kPageAt);
+    f.w32(kManager + 0x30, kSums), f.w32(kSums, 0x00F3F568);
+    Rewards rewards;
+    CHECK(!shown(rewards).on); // the game has not worked it out yet
+    f.w32(kSums + 0x3C, kGivenAt);
+    f.w32(kGivenAt + 0x24, 50), f.w32(kGivenAt + 0x2C, 10), f.w32(kGivenAt + 0x30, 60), f.w32(kGivenAt + 0x34, 214), f.w32(kGivenAt + 0x38, 24);
+    f.w16(kGivenAt + 0x3E, 961), f.w16(kGivenAt + 0x42, 494);
+    f.w32(kGivenAt + 0x44, 3);
+    const auto member = [&](int i, int uid, int xp) { f.w16(kGivenAt + 0x48 + 0x30 * uint32_t(i), uint32_t(uid)), f.w32(kGivenAt + 0x4C + 0x30 * uint32_t(i), uint32_t(xp)); };
+    member(0, 7, 20), member(1, 8, 100), member(2, 99, 5); // the last one is nobody of ours
+    f.w16(Fake::player_at(1) + 0x4E, 7), f.w16(Fake::player_at(2) + 0x4E, 8);
+    f.w8(Fake::player_at(1) + 0x4C, 3), f.w8(Fake::player_at(2) + 0x4C, 200); // no such way of growing: the first one
+    f.w32(kRules + 0x7F0, kAll);
+    for (uint32_t way : {1u, 3u})
+        for (uint32_t i = 0; i < 98; i++) f.w32(kAll + 0x188 * way + 4 * i, (i + 1) * (way == 1 ? 1000 : 40));
+    f.w32(kGivenAt + 0x48 + 8, 0x75), f.w32(kGivenAt + 0x48 + 0x18, 1);
+
+    Match v = shown(rewards);
+    CHECK(v.on && v.stage == Stage::Reward && !v.reward.counted && v.reward.team.size() == 2);
+    CHECK(v.reward.points == 50 && v.reward.fair_play == 10 && v.reward.total == 60 && v.reward.motivation == 214 && v.reward.friendship == 24);
+    CHECK(v.reward.items.size() == 2 && v.reward.items[1].id == 494);
+    CHECK(v.reward.team[0].player == 1 && v.reward.team[0].before == 1 && v.reward.team[0].level == 1 && v.reward.team[0].from == 0.5f && v.reward.team[0].learned.empty());
+    for (int i = 0; i < 200; i++) v = shown(rewards);
+    CHECK(v.reward.team[0].before == 1 && v.reward.team[0].level == 3 && v.reward.team[0].from == 0 && v.reward.team[0].to == 0); // 80: just there
+    CHECK(v.reward.team[1].level == 1 && v.reward.team[1].from == 0.1f && v.reward.team[1].to == 0.16f);
+    Rewards other;
+    f.w8(kPageAt + 0x0D, 1); // the player went on: counted at once
+    v = shown(other);
+    CHECK(v.reward.counted && v.reward.team[0].level == 3 && v.reward.team[0].learned == std::vector<int>{0x75});
+    f.w32(kGivenAt + 0x48 + 0x18, 0); // said by the game, and taken off its list
+    CHECK(shown(other).reward.team[0].learned.size() == 1);
+    f.w32(kGivenAt + 0x44, 4000000000u), f.w32(kGivenAt + 0x48 + 0x18, 4000000000u); // nonsense stays within bounds
+    CHECK(shown(other).reward.team.size() <= 16);
+}
+
 int main() {
+    test_reward();
+    test_notices();
+    test_goal();
+    test_outcome();
     test_halves();
     test_mini();
     test_shoot_out();

@@ -23,7 +23,7 @@ inline constexpr Field kFields_player[] = {
     {"techniques", 0x0038, Type::U16, 6, nullptr},
     {"technique_uses", 0x0044, Type::U8, 6, nullptr},
     {"level", 0x004a, Type::U8, 1, nullptr},
-    {"join_level", 0x004b, Type::U8, 1, nullptr},
+    {"school", 0x004b, Type::U8, 1, nullptr},
     {"kick", 0x004f, Type::U8, 1, nullptr},
     {"body", 0x0050, Type::U8, 1, nullptr},
     {"guard", 0x0051, Type::U8, 1, nullptr},
