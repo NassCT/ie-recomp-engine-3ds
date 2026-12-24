@@ -385,7 +385,7 @@ void Settings::load() {
         else if (k == "text_font") text_font = v == "ds" || v == "sharp" ? v : "game_hd";
         else if (k == "hd_textures") hd_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
-        else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
+        else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 8);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
         else if (k == "camera_zoom") camera_zoom = std::atoi(v.c_str());
         else if (k == "gpu_renderer") gpu_renderer = b;
@@ -400,6 +400,7 @@ void Settings::load() {
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "ui_language") ui_language = v; // one the menu lacks shows English
+        else if (k == "button_play") button_play = b;
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
@@ -503,6 +504,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     game_language = v.game_language;
     language = v.ctr_language;
     text_speed = v.text_speed;
+    button_play = v.button_play;
     match_difficulty = v.match_difficulty;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
@@ -601,6 +603,7 @@ void Settings::save() const {
         v.game_language = game_language;
         v.ctr_language = language;
         v.text_speed = normalize_text_speed(text_speed);
+        v.button_play = button_play;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
@@ -716,6 +719,7 @@ void Settings::save() const {
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
           << "ui_language=" << ui_language << "\n"
+          << "button_play=" << button_play << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"

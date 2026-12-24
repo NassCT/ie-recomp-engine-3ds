@@ -62,15 +62,18 @@ void test_startup_settle_and_step_up() {
     CHECK(ch == 0);
     CHECK(ar.scale() == 3);
 
-    // After cooldown + 10 3D windows with headroom, steps up to x4 and stops at max (4).
+    // After cooldown + 10 3D windows with headroom, steps up to x4.
     ch = drive_windows(ar, now, 15, 2 * kMs, 1 * kMs, true);
     CHECK(ch == 1);
     CHECK(ar.scale() == 4);
 
-    // Cannot go above x4 on 3DS.
+    // Then x6 and x8 one at a time, and never above.
     ch = drive_windows(ar, now, 30, 1 * kMs, 1 * kMs, true);
-    CHECK(ch == 0);
-    CHECK(ar.scale() == 4);
+    CHECK(ch == 1);
+    CHECK(ar.scale() == 6);
+    ch = drive_windows(ar, now, 60, 1 * kMs, 1 * kMs, true);
+    CHECK(ch == 1);
+    CHECK(ar.scale() == 8);
 }
 
 void test_2d_only_windows_never_promote() {

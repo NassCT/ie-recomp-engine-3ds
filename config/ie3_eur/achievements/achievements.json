@@ -599,17 +599,17 @@
         "en": "Dual-Screen Pro",
         "fr": "Pro du double écran",
         "it": "Esperto doppio schermo",
-        "ja": "別ウィンドウの達人",
+        "ja": "2画面の達人",
         "es": "Experto en doble pantalla",
-        "de": "Zweifenster-Profi"
+        "de": "Doppelbildschirm-Profi"
       },
       "description": {
-        "en": "Open the bottom screen in Second window mode.",
-        "fr": "Ouvre l'écran du bas en mode Deuxième fenêtre.",
-        "it": "Apri lo schermo inferiore in Seconda finestra.",
-        "ja": "下画面を別ウィンドウで開く。",
-        "es": "Abre la pantalla inferior en Segunda ventana.",
-        "de": "Öffne den unteren Bildschirm im Modus Zweites Fenster."
+        "en": "In widescreen, move the small screen where you want it (right click).",
+        "fr": "En écran large, place le petit écran où tu veux (clic droit).",
+        "it": "In widescreen, metti lo schermo piccolo dove vuoi (clic destro).",
+        "ja": "ワイド画面で小さい画面を動かす(右クリック)。",
+        "es": "En pantalla ancha, coloca la pantalla pequeña donde quieras (clic derecho).",
+        "de": "Verschiebe im Breitbild den kleinen Bildschirm, wohin du willst (Rechtsklick)."
       }
     },
     {

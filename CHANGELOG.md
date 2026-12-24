@@ -6,6 +6,18 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 ## [Non publié]
 
+### Modifié
+- **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
+  - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
+  - Un bouton coupe le son, à côté du volume.
+  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d'origine, Fluide ou Limité à 30.
+  - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
+  - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
+  - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
+  - Le succès « Pro du double écran » se gagne en plaçant le petit écran où on veut (clic droit).
+- **Éteints, le code est gardé** : le mode photo et les replays (`NTR_PHOTO_REPLAY=1` pour les tests), l'interface « Nouvelle » (`NTR_INTERFACE=native`), les textures HD (`NTR_REDRAWN=1`).
+- **Retirés du menu** : filtre d'écran, deuxième fenêtre, inversion des écrans (F4 marche toujours), lissage des textures (la 3DS le fait elle-même), le « i » à côté des langues de la communauté (il reste dans le launcher).
+
 ### Ajouté
 - **Les mots des menus en net aussi** (feuille de route 4.3 ; « Police du jeu » : *Originale HD* ou *Nette*) : les boutons, les titres, les listes et les bandeaux des matchs (mi-temps, fin du match, défi) qui sont des images dans le jeu sont écrits avec ses lettres, aux mêmes places et couleurs, en français, anglais et allemand. Avec *Originale*, les lettres du jeu restent, même avec les textures HD. Détails : `docs/REDRAWN-PICTURES.md`. Test `test_letters`.
 - **La langue du PC au tout premier démarrage** (feuille de route 7.6) : quand IE3 démarre sans aucun réglage, le menu prend la langue du PC si c'est une des 6, sinon l'anglais, et le jeu la suit si la cartouche l'a. Des réglages déjà faits ne changent pas. Sans le launcher, la langue du menu est maintenant gardée d'un démarrage à l'autre. Test `test_ie_config`.

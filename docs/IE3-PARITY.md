@@ -24,7 +24,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 |---|---|---|---|---|
 | Title « Pause », then the game | title · place (Discord place) | title only | fixed | « Team Ogre Attacks! · Écran titre »: the place in the menu's language, from the same source as Discord (`pause_menu::set_place`) |
 | Resume, GAME / SETTINGS groups | yes | yes | same | |
-| GAME pages | Savestates, Photo, Achievements, Match (after a match), Speedrun (timer on) | Quick saves, Photo, Achievements, Match (after a match), Speedrun (timer on) | same | glossary name « Quick save » (FR « Sauvegardes rapides » in both); Photo, Match and Speedrun added on 2026-12-22 |
+| GAME pages | Quick saves, Match (after a match), Speedrun (timer on) | same | same | Achievements come last, under EXTRAS |
 | SETTINGS pages | Display, Sound, Controls, General, Mods | same order | same | |
 | Restart, Quit, their questions | yes | yes | same | same texts |
 | Rail (narrow window: icons only) | yes | yes | same | |
@@ -36,27 +36,30 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Display
 
+Since 2026-12-24 a choice of three or more is a list that opens, in both engines, and the HD textures, screen filter,
+second window, swap and interface choices left the menu (owner; F4 still swaps the screens).
+
 Since 2026-12-23 the page has the DS page's three parts, in its order and with its words (DS branch
 `night-display`): the picture, the screens, then what most players never need.
 
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
-| **PICTURE** 3D resolution | Auto, DS original, 512 × 384… | Auto, Original 3DS, 800 × 480… up to ×4 | same | same help; the 3DS renderer stops at ×4 |
+| **PICTURE** 3D resolution | Auto, DS original, 512 × 384… up to ×8 | Auto, Original 3DS, 800 × 480… up to ×8 | same | same help and same largest size |
 | 3D drawn by (processor / graphics card) | yes | none | 3DS | IE3's 3D is drawn by the graphics card; Renderer is the only choice |
 | Edge smoothing | Off / On | Off / On | fixed | was Off / FXAA / SMAA; On is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
-| Texture smoothing | yes | yes | same | same help |
-| Screen filter | Pixels, DS grid, Redrawn | Pixels, 3DS grid | fixed | Soft and Sharp went, as on the DS (`linear`, `sharp` read as `nearest`); Redrawn is made for the DS's 2D |
-| 3D at 60 fps | yes | yes | same | on IE3 at any 3D resolution, with the graphics card renderer |
+| Texture smoothing | yes | no choice | 3DS | the 3DS smooths its textures itself; the text under Edge smoothing says so |
+| Screen filter, HD textures | removed | removed | same | the keys leave an older file at its first save |
+| Pictures per second (Original, Smooth, 30 at most) | yes | yes | same | was « 3D at 60 fps » and « Frame rate »; still kept in `interpolate_3d` and `fps_cap` |
 | Camera zoom | none | 60–120 %, 90 by default | IE3 only | see below |
 | HUD size | none | removed | fixed | see below |
 | Upscaling (FSR 1) | removed | removed | fixed | the key leaves an older file at its first save |
 | Live preview of the picture | yes | yes | fixed | the frame the menu opened on, drawn again as photo mode does (`video/gx_capture.h`, `frontend/display_preview.h`); same keys and texts (a match is flat on the 3DS: the page says to open it in a town). Seen in the game on Linux (Vulkan and software renderers); not yet on Windows. No « too much for your PC » remark: the time to replay a frame is not the game's |
-| **SCREENS** Display mode, Widescreen, Second window, Screen layout, Swap, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
+| **SCREENS** Display mode, Widescreen, Screen layout, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
 | Small screen out of the way: up during a dialogue, the field's menu, a match's commands; 4:3 menus beside it | yes (2026-12-23) | yes | fixed | `SmallScreenLift`, `raised_pip`, `beside_pip` (`screen_layout.h`); what is open is read in the game's memory (`button_play::reading`). IE3 hides an empty small screen at once, the DS fades it |
-| Match display drawn by the port | yes, being finished (`[video] interface = new`) | yes, the same choice (Display › « Game interface ») | fixed | score, map, card, face to face, commands and their cost; see `IE3-MATCH.md` |
-| **ADVANCED** VSync, Frame rate, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
+| Match display and pages drawn by the port | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | the console's own screens are the only interface offered; see `IE3-MATCH.md` |
+| **ADVANCED** VSync, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
 | 3D test | yes | none | 3DS | compares the DS's two ways of drawing the 3D |
 | Performance benchmark | removed from the menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it; Auto makes it useless otherwise |
 | Phone layout, touch controls | Android | none | 3DS | no IE3 Android build yet |
@@ -92,12 +95,12 @@ only draws what its own camera sees.
 | Console diagram and buttons | DS BUTTONS | 3DS BUTTONS | same | 3DS buttons (ZL, ZR, Circle Pad) |
 | TOUCH SCREEN: stylus cursor, speed, acceleration, Touch, Tap, notes | yes | yes | same | |
 | The player's keys and buttons in the dialogues, tutorials and menus instead of the stylus | yes | no | fixed | same look and words; [`CONTROL-WORDS.md`](CONTROL-WORDS.md) says what stays |
-| Playing the matches with the buttons (player run, pass, shot, duels, techniques, help strip) | yes | no | fixed | same buttons and texts; [`BUTTON-PLAY.md`](BUTTON-PLAY.md) lists what still needs the stylus |
-| SHORTCUTS order | menu, fast-forward ×2, Auto-A ×2, rewind, quick save / load, slots, screenshot, fullscreen, pause, photo mode, goal replay, swap, report | same | fixed | photo mode and goal replay added on 2026-12-22 |
+| Playing the matches with the buttons (player run, pass, shot, duels, techniques, help strip) | yes | yes | same | « Play with the buttons » (`[game] button_play`) turns it off; [`BUTTON-PLAY.md`](BUTTON-PLAY.md) lists what still needs the stylus |
+| Shortcuts | SHORTCUTS, QUICK SAVES, SCREEN AND PICTURES | same | same | three groups instead of one long list (2026-12-24) |
 | « Report a problem » (F8) | yes | no | fixed | `[dump]` lines in the session log (frame, place, loaded modules, guest threads) and a screenshot, as the DS's `debug_dump` |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | also menu, fullscreen, screenshot, swap | fixed | the four extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
-| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F10, G, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 photo mode and G goal replay added on 2026-12-22 |
+| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 and G do nothing while photo mode and replays are off |
 | ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR: they come from `ir:rst` (Circle Pad Pro, New 3DS), which the game does not open (its `code.bin` names only `hid:USER` and `hid:SPVR`); the triggers are rewind and fast-forward only |
 
 ## General
@@ -137,6 +140,9 @@ fold takes the name *Advanced* and holds VSync, Frame rate and Renderer, and for
 | Achievements page | yes | yes | same | |
 
 ## Photo mode and goal replay (DS: 2026-12-22, `docs/features/PHOTO-REPLAY.md` of the DS engine)
+
+**Off since 2026-12-24 in the three games** (owner): no page, no shortcut, no notice, no input log. The code stays;
+`NTR_PHOTO_REPLAY=1` switches it on for tests. What follows describes it when on.
 
 | Item | DS | IE3 | Status | Note |
 |---|---|---|---|---|

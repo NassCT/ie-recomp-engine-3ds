@@ -252,7 +252,7 @@
     {
       "id": 29,
       "title": "Dual-Screen Pro",
-      "description": "Open the bottom screen in Second window mode.",
+      "description": "In widescreen, move the small screen where you want it (right click).",
       "points": 5,
       "icon": "sparkles:red",
       "event": "second_window_pro"

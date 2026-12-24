@@ -2,7 +2,7 @@
 // Automatic 3D resolution controller ([video] resolution_3d = auto) for the 3DS engine.
 //
 // Modeled after the DS engine's AutoResolution controller: tracks frame rendering work over
-// 0.5 s windows and selects the highest 3D scale in {1, 2, 3, 4} that stays comfortably within
+// 0.5 s windows and selects the highest 3D scale in {1, 2, 3, 4, 6, 8} that stays comfortably within
 // the frame budget without oscillating:
 //   - Startup settle: ignores the first 5 s (boot / initial scene load).
 //   - Step down: 3 consecutive over-budget windows (> 90 % of budget, 1.5 s) step down to the
@@ -56,7 +56,7 @@ inline void effective_auto_work_ns(uint64_t pica_work_ns, uint64_t pica_scaled_n
 
 class AutoResolution {
 public:
-    static constexpr std::array<int, 4> kSteps{1, 2, 3, 4};
+    static constexpr std::array<int, 6> kSteps{1, 2, 3, 4, 6, 8};
     static constexpr int kStartScale = 2; // default starting scale for Auto
     static constexpr uint64_t kSecond = 1'000'000'000ull;
     static constexpr uint64_t kWindowNs = kSecond / 2;       // 0.5 s averaging window

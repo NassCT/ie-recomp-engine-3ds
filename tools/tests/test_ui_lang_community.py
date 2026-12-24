@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import ui_lang_community as tool
 
@@ -54,11 +55,18 @@ class UiLangCommunityTest(unittest.TestCase):
         self.assertIn("no community language", out.getvalue())
 
     def test_a_language_is_generated(self):
-        files, report = tool.render(self.folder(**{"pt-BR": HEAD + "Language\tIdioma\nNot in IE3\tx\n"}))
+        with mock.patch.object(tool, "already", return_value={}):
+            files, report = tool.render(self.folder(**{"pt-BR": HEAD + "Language\tIdioma\nNot in IE3\tx\n"}))
         self.assertEqual(sorted(files), ["ui_lang_pt-BR.h", "ui_languages.h"])
         self.assertIn('kUiPtBr[] = {\n    {"Language",\n     "Idioma"},\n};', files["ui_lang_pt-BR.h"])
         self.assertIn('{"pt-BR", "Polski", kUiPtBr, "one, two"}', files["ui_languages.h"])
         self.assertTrue(report[0].startswith("pt-BR: 1 of "))
+
+    def test_what_the_ds_games_drop_stays_translated(self):
+        with mock.patch.object(tool, "already", return_value={"Language": "Język", "Achievements": "Osiągnięcia"}):
+            files, _ = tool.render(self.folder(pl=HEAD + "Language\tMowa\nAchievements\t\n"))
+        self.assertIn('"Mowa"', files["ui_lang_pl.h"])
+        self.assertIn('"Osiągnięcia"', files["ui_lang_pl.h"])
 
     def test_the_committed_files_fit_the_menu(self):
         wanted, characters = set(tool.menu_texts()), tool.menu_characters()

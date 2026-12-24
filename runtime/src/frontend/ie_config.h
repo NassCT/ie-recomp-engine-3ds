@@ -108,7 +108,7 @@ struct IeConfigValues {
     int pip_size = 30;                         // percent of canvas height (10..60)
     bool smart_layout = true;
     bool resolution_3d_auto = true;
-    int resolution_3d = 2;                     // 1..4
+    int resolution_3d = 2;                     // 1..8
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
@@ -133,6 +133,7 @@ struct IeConfigValues {
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
+    bool button_play = true;         // the matches with the buttons (game/button_play.h)
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;
