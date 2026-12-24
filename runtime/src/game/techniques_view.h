@@ -64,6 +64,7 @@ struct TechView {
     TechMode mode = TechMode::Slots;
     TeamPlayer players[kTechPlayers + 1];
     int count = 0, player = 0;
+    bool no_learning = false;      // the game refuses every manual
     bool alone = false;            // one of the reserve, players[count]: no other player nor screen from here
     int tp = 0, tp_max = 0;
     TechSlot slots[kTechSlots];

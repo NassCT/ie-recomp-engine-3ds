@@ -52,6 +52,17 @@ int main() {
         CHECK(r.learn && r.sound == kSoundLearn && mode_of(p) == TechMode::Slots && !p.asked && chosen(p, f)->item == 300);
         CHECK(!press(p, f, kY, 0).learn && !press(p, f, kB, 0).learn && press(p, f, kB, 0).leave == Leave::Back);
     }
+    { // against another player: nothing is learnt
+        Facts battle = f;
+        battle.no_learning = true;
+        Page p = ready(battle);
+        p.slot = 4;
+        CHECK(press(p, battle, kA, 0).sound == kSoundNo && mode_of(p) == TechMode::Slots);
+        press(p, battle, kY, 0);
+        CHECK(press(p, battle, kA, 0).sound == kSoundNo && mode_of(p) == TechMode::Options);
+        set(p, TechMode::Manuals);
+        CHECK(press(p, battle, kA, 0).sound == kSoundNo && mode_of(p) == TechMode::Manuals);
+    }
     { // known, or not for them: refused
         Page p = ready(f);
         set(p, TechMode::Manuals);

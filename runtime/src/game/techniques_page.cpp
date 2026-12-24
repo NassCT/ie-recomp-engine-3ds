@@ -46,6 +46,8 @@ constexpr uint32_t kOrder = 0x20B0, kOrderCount = 0x20B4; // the order the game 
 constexpr uint32_t kOtherTeam = kAsked + 287, kUse = kAsked + 368; // the screen shows a team that is not the club's; what it is asked for
 constexpr uint32_t kInMatch = kMatch + 0x88C; // the team is in a match
 
+constexpr uint32_t kBattle = 0x08B40A7Au; // a byte: a match against another player
+
 constexpr uint8_t kManual = 15; // the kind of an item
 constexpr uint8_t kSomeone = 0x51; // what a technique asks of its partner: to be one player, always there
 constexpr uint32_t kElements = 78; // the techniques that give an element, from the first: not to one who has it
@@ -71,6 +73,7 @@ uint32_t line_of(uint32_t id) { return memory.u32(kMatch + 2004) + id * 36; } //
 
 techniques::Facts look(uint32_t screen, const techniques::Page &p) {
     techniques::Facts f;
+    f.no_learning = memory.u8(kBattle);
     bool in_team = false;
     for (int i = 0; i < kTechPlayers; i++)
         if (const uint32_t uid = team_uid(memory, i); uid && entry_of(memory, uid)) {
@@ -108,7 +111,7 @@ void ask(const Game &game, uint32_t screen, techniques::Page &p, const technique
             const uint16_t id = f.lines[i].id;
             const bool known = std::any_of(std::begin(f.known), std::end(f.known), [&](const techniques::Known &k) { return k.id == id; }) ||
                                (who && who->element && id == kElements + who->element - 1);
-            p.can[i] = uint8_t(known ? TechCan::Known : game(code::kCanLearn, {kMatch, entry, line_of(id), 1}) ? TechCan::Yes : TechCan::No);
+            p.can[i] = uint8_t(known ? TechCan::Known : !f.no_learning && game(code::kCanLearn, {kMatch, entry, line_of(id), 1}) ? TechCan::Yes : TechCan::No);
         }
         for (uint32_t i = 0; i < uint32_t(kTechSlots); i++) {
             p.mates[i][0] = p.mates[i][1] = 0;
@@ -205,6 +208,7 @@ private:
             g_page.uid = news == News::Opened && asked && entry_of(memory, asked) ? uint16_t(asked) : memory.u16(screen + kShownPlayer);
         }
         read(game, screen);
+        keep_player(screen);
         g_frames = std::min(g_frames + 1, 100);
         if (g_page.fresh) --g_page.fresh;
         if (g_leaving) {
@@ -220,7 +224,11 @@ private:
         act(game, facts_, r);
         if (r.leave != techniques::Leave::No) g_leave = r.leave, g_leaving = kFadeFrames;
         read(game, screen);
+        keep_player(screen);
     }
+
+    // The game's screen does not run meanwhile: a savestate or a rewind finds the player there.
+    static void keep_player(uint32_t screen) { write16(screen + kShownPlayer, g_page.uid); }
 
     void describe(TechView &v) override;
     void opens() override { asked_ = memory.u16(kAskedPlayer); }
@@ -247,7 +255,7 @@ void TechniquesScreen::describe(TechView &v) {
     v.dark = darkness(g_frames, g_leaving);
     v.mode = techniques::mode_of(p);
     v.count = f.count, v.player = techniques::player_line(p, f);
-    v.alone = f.alone;
+    v.alone = f.alone, v.no_learning = f.no_learning;
     v.slot = p.slot, v.lines = f.lines_count, v.scroll = p.scroll, v.line = p.line;
     v.option = p.option, v.place = p.place, v.mate = p.mate, v.yes = p.yes != 0;
     v.fresh = float(p.fresh) / techniques::kFreshFrames;

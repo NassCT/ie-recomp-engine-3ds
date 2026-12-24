@@ -200,7 +200,7 @@ int draw_techniques_page(SDL_Renderer *renderer, const TechView &v, const PageMo
                 const bool empty = v.slot >= kTechOwn && !v.slots[v.slot].known;
                 f.action(C_B, ui::L("Leave"), kTechBack, true);
                 f.action(C_Y, ui::L("Options"), kTechOptionsOpen, true);
-                f.action(C_A, empty ? ui::L("Learn") : ui::L("Partners"), kTechOk, empty ? v.lines > 0 : v.slots[v.slot].needs && v.slots[v.slot].can_set);
+                f.action(C_A, empty ? ui::L("Learn") : ui::L("Partners"), kTechOk, empty ? v.lines > 0 && !v.no_learning : v.slots[v.slot].needs && v.slots[v.slot].can_set);
                 break;
             }
             case TechMode::Manuals:
@@ -227,7 +227,7 @@ int draw_techniques_page(SDL_Renderer *renderer, const TechView &v, const PageMo
             case TechMode::Options: {
                 f.action(C_B, ui::L("Back"), kTechBack, true);
                 const char *const options[kTechOptions] = {ui::L("Learn"), ui::L("Items"), ui::L("Equipment"), ui::L("Formation")};
-                const bool can[kTechOptions] = {v.lines > 0, !v.alone, !v.alone, !v.alone};
+                const bool can[kTechOptions] = {v.lines > 0 && !v.no_learning, !v.alone, !v.alone, !v.alone};
                 const int before = g_kit.clicked;
                 kit_menu(dl, who.name.c_str(), options, kTechOptions, v.option, kTechOption, can, ImVec2(split, (top + bottom) / 2));
                 if ((mouse.clicked || mouse.menu) && before < 0 && g_kit.clicked < 0) g_kit.clicked = kTechBack;

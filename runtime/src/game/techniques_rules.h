@@ -42,6 +42,7 @@ struct Facts {
     Known known[kTechSlots];
     Manual lines[kTechManuals];
     int lines_count = 0;
+    bool no_learning = false; // refused by the game, as in a match against another player
 };
 
 enum class Leave : uint8_t { No, Back, Items, Equipment, Formation };
@@ -138,7 +139,7 @@ inline Result move_line(Page &p, const Facts &f, int by, bool around) {
 }
 
 inline Result to_manuals(Page &p, const Facts &f) {
-    if (!f.lines_count || !p.uid) return {kSoundNo};
+    if (!f.lines_count || !p.uid || f.no_learning) return {kSoundNo};
     set(p, TechMode::Manuals);
     return {kSoundOk};
 }
@@ -146,7 +147,7 @@ inline Result to_manuals(Page &p, const Facts &f) {
 // The chosen manual: in the first free place of the two, else which one goes.
 inline Result learn(Page &p, const Facts &f) {
     const Manual *const manual = chosen(p, f);
-    if (!manual || !manual->id || !p.uid || !p.asked || TechCan(p.can[p.line]) != TechCan::Yes) return {kSoundNo};
+    if (!manual || !manual->id || !p.uid || f.no_learning || !p.asked || TechCan(p.can[p.line]) != TechCan::Yes) return {kSoundNo};
     for (int i = kTechOwn; i < kTechSlots; i++) {
         if (f.known[i].id) continue;
         p.slot = uint8_t(i), p.yes = 1;
