@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 
 #include "control_words.h"
@@ -22,6 +23,7 @@
 #include "kernel/kernel.h"
 #include "log.h"
 #include "match_ai.h"
+#include "match_duel.h"
 #include "memory.h"
 #include "text_speed.h"
 
@@ -64,17 +66,20 @@ void publish(View v) {
 }
 
 // A function of the game, called from inside one of its own: the registers come back as they were.
-uint32_t call_game(Ctx *ctx, uint32_t address, const uint32_t (&args)[6]) {
+uint32_t call_game(Ctx *ctx, uint32_t address, std::initializer_list<uint32_t> args) {
     const RecompFn fn = kernel::lookup(address);
     if (!fn) return 0;
     uint32_t r[16], s[32];
     std::memcpy(r, ctx->r, sizeof r);
     std::memcpy(s, ctx->s, sizeof s);
     const uint32_t flags[6] = {ctx->n, ctx->z, ctx->c, ctx->v, ctx->q, ctx->ge}, fpscr = ctx->fpscr;
-    ctx->r[13] -= 8;
-    mem::write32(ctx->r[13], args[4]);
-    mem::write32(ctx->r[13] + 4, args[5]);
-    for (int i = 0; i < 4; i++) ctx->r[i] = args[i];
+    ctx->r[13] -= 16; // the first four in registers, up to four more on the stack
+    uint32_t n = 0;
+    for (const uint32_t arg : args) {
+        if (n < 4) ctx->r[n] = arg;
+        else if (n < 8) mem::write32(ctx->r[13] + 4 * (n - 4), arg);
+        n++;
+    }
     fn(ctx);
     const uint32_t result = ctx->r[0];
     std::memcpy(ctx->r, r, sizeof r);
@@ -233,18 +238,42 @@ void write_controls(Ctx *ctx, uint32_t manager) {
     LOG("controls: a line of dialogue with the player's controls (%016llx)", static_cast<unsigned long long>(original));
 }
 
+// The game's functions for match_duel: called below what the running one keeps on its stack.
+struct DuelCalls final : match_duel::Calls {
+    explicit DuelCalls(Ctx *c) : ctx(c), stack(c->r[13]) { ctx->r[13] -= 0x40; }
+    ~DuelCalls() override { ctx->r[13] = stack; }
+    DuelCalls(const DuelCalls &) = delete;
+    DuelCalls &operator=(const DuelCalls &) = delete;
+    uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) override { return call_game(ctx, address, args); }
+    uint32_t scratch() override { return stack - 0x40; }
+    void write16(uint32_t address, uint16_t v) override { button_play::write16(address, v); }
+    Ctx *ctx;
+    uint32_t stack;
+};
+
 // The match difficulty, once a frame of a match, before the game moves its players.
-void play_harder(uint32_t manager) {
+void play_harder(Ctx *ctx) {
+    const uint32_t manager = ctx->r[0];
     const int level = match_ai::level.load(std::memory_order_relaxed);
     if (level == match_ai::kNormal || !memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
     for (const match_ai::Write &w : match_ai::frame(memory, manager, level)) {
         if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
         else mem::write32(w.address, w.value);
     }
+    static const bool duels = [] { // 0: the game's own choice, to compare
+        const char *v = std::getenv("NTR_MATCH_DUELS");
+        return !(v && v[0] == '0');
+    }();
+    if (!duels) return;
+    DuelCalls game(ctx);
+    const match_duel::Change c = match_duel::frame(memory, game, manager, level);
+    static const bool logged = std::getenv("NTR_MATCH_LOG") != nullptr;
+    static constexpr const char *kRoles[] = {"attack", "defence", "shot", "save"};
+    if (logged && c.made) LOG("match: %s, player %d against %d, command %u -> %u", kRoles[int(c.role)], c.player, c.opponent, c.from, c.to);
 }
 
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
-    if (target == kPadDispatch) play_harder(ctx->r[0]);
+    if (target == kPadDispatch) play_harder(ctx);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_controls(ctx, ctx->r[0]);

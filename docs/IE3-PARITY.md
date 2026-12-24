@@ -188,7 +188,7 @@ The free camera and the larger photo (`video/gx_capture.{h,cpp}`, `video/photo_c
 | Pause › Match page and the card after the final whistle (12 s) | yes | yes | fixed | 11v11 matches only (the 4v4 battles keep their score elsewhere) |
 | Statistics: goals | yes | yes | fixed | the live score |
 | Statistics: possession, shots, saves, passes, balls won, techniques | yes (French IE2) | yes | fixed | read every frame of an 11v11 match from IE3's match memory (`docs/IE3-MATCH.md`, `frontend/ie3_match_memory.h`): the ball's holder (ball +0x48), the players' teams, places, keepers (formation place 1) and TP; shots also from the game's shot scenes |
-| Match difficulty (General › « Match difficulty »: Normal, Hard, Expert; `[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | yes | fixed | same place, texts and levels; the rivals' orders and stats (`docs/IE3-MATCH.md`) |
+| Match difficulty (General › « Match difficulty »: Normal, Hard, Expert; `[game] match_difficulty`, DS `match_ai.cpp`) | yes (French IE2) | yes | fixed | same place, texts and levels; the rivals' orders, stats and commands in duels, shots and saves (`docs/IE3-MATCH.md`) |
 
 Checked in game (Team Ogre Attacks!, English and French menu, 2026-12-22): the run starts when Continue
 leaves the title screen, the timer shows in the top-left corner, fast forward and a `poke` of the live chapter

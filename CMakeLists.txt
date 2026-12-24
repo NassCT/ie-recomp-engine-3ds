@@ -64,6 +64,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
@@ -819,6 +820,7 @@ add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_duel.cpp
 )
 target_include_directories(test_button_play PRIVATE runtime/src)
 if(WIN32)
@@ -830,6 +832,22 @@ else()
     target_compile_options(test_button_play PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_button_play COMMAND test_button_play)
+
+# the rivals' commands on Hard and Expert
+add_executable(test_match_duel
+    runtime/tests/test_match_duel.cpp
+    runtime/src/game/match_duel.cpp
+)
+target_include_directories(test_match_duel PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_match_duel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_match_duel PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_match_duel PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_match_duel COMMAND test_match_duel)
 
 # the story's dialogue box: what is read of it, over a made-up memory
 add_executable(test_dialogue_view

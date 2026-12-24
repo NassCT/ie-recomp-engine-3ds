@@ -1,0 +1,207 @@
+// The rivals' commands (match_duel.h): the choice alone, then a whole choice over a made-up match.
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "game/match_duel.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <vector>
+
+using namespace game::match_duel;
+
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        if (!(x)) {                                                                                                    \
+            std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x);                                                        \
+            std::exit(1);                                                                                              \
+        }                                                                                                              \
+    } while (0)
+
+static bool near(float a, float b) { return std::fabs(a - b) < 0.02f; }
+
+static void test_beats() {
+    CHECK(beats({10, 0}, {9, 0}) == 1.0f && beats({9, 0}, {10, 0}) == 0.0f && beats({9, 0}, {9, 0}) == 0.5f);
+    CHECK(near(beats({100, 40}, {100, 40}), 0.5f));
+    CHECK(near(beats({120, 0}, {100, 40}), 0.5f));
+    CHECK(near(beats({200, 10}, {100, 40}), 1.0f));
+    CHECK(near(beats({100, 100}, {150, 0}), 0.5f));
+}
+
+static void test_choose() {
+    // two plain commands, a technique
+    Option o[3] = {{false, 0.40f, 0, 0}, {false, 0.60f, 0.05f, 0}, {true, 0.75f, 0, 0.5f}};
+    CHECK(choose(0, o, 3, 0, false, false) == 0);  // the original game
+    CHECK(choose(1, o, 2, 0, false, false) == 1);  // the stronger plain one
+    CHECK(choose(1, o, 3, 0, false, false) == 1);  // hard: 0.75 against 0.57 is not worth the TP
+    CHECK(choose(2, o, 3, 0, false, false) == 2);  // expert: it is
+    CHECK(choose(1, o, 3, 0, true, false) == 2);   // for a shot too
+    CHECK(choose(1, o, 3, 2, false, false) == 2);  // the game asked for one
+    for (int level = 1; level <= 2; level++)       // choosing again changes nothing
+        for (int picked = 0; picked < 3; picked++) {
+            const int first = choose(level, o, 3, picked, false, false);
+            CHECK(choose(level, o, 3, first, false, false) == first);
+        }
+    o[1].risk = 0.15f;
+    CHECK(choose(1, o, 2, 0, false, false) == 1); // 0.51
+    CHECK(choose(1, o, 2, 0, false, true) == 0);  // a penalty: 0.33
+    const Option two[2] = {{true, 0.8f, 0, 0.9f}, {true, 0.79f, 0, 0.1f}};
+    CHECK(choose(2, two, 2, 0, false, false) == 1); // as good, cheaper
+    CHECK(choose(2, two, 0, 7, false, false) == 7);
+}
+
+// --- a match: our player 5 with the ball against the rival 20 -------------------------------------------------------
+namespace {
+constexpr uint32_t kManager = 0x08100000u, kScene = 0x08101000u, kMatch = 0x08102000u, kRosterObject = 0x08103000u, kPlayerList = 0x08103100u;
+constexpr uint32_t kPlayersAt = 0x08104000u, kCommands = 0x08110000u, kPowers = 0x08118000u, kDuels = 0x08119000u, kShots = 0x08119100u;
+constexpr uint32_t kChosen = 0x08B211F6u, kDice = 0x08B21F88u, kScratch = 0x0811A000u;
+
+struct Fake final : game::button_play::Memory, Calls {
+    mutable std::map<uint32_t, uint8_t> bytes;
+    std::map<uint32_t, float> strength; // by command: the power without the dice
+    std::vector<uint32_t> special[2];   // the techniques player 5, player 20 can take
+    bool asked_dice = false, wrong_dice = false;
+
+    bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000u && a < 0x09000000u; }
+    uint8_t u8(uint32_t a) const override {
+        const auto it = bytes.find(a);
+        return it == bytes.end() ? 0 : it->second;
+    }
+    uint16_t u16(uint32_t a) const override { return uint16_t(u8(a) | u8(a + 1) << 8); }
+    uint32_t u32(uint32_t a) const override { return u16(a) | uint32_t(u16(a + 2)) << 16; }
+    void put(uint32_t a, uint32_t v, int size) {
+        for (int i = 0; i < size; i++) bytes[a + uint32_t(i)] = uint8_t(v >> (8 * i));
+    }
+    void write16(uint32_t a, uint16_t v) override { put(a, v, 2); }
+    uint32_t scratch() override { return kScratch; }
+    uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) override {
+        const std::vector<uint32_t> a(args);
+        if (address == 0x00DB2C40u) { // the plain commands
+            put(a[5], a[3] ? 10 : a[4] ? 1 : 3, 4), put(a[5] + 4, a[3] ? 11 : 2, 4);
+        } else if (address == 0x00D78158u) {
+            const auto &list = special[a[1] == player(20)];
+            for (size_t i = 0; i < list.size(); i++) put(a[5] + 4 * uint32_t(i), list[i], 4);
+            return uint32_t(list.size());
+        } else if (address == 0x00DD9738u) {
+            return u16(a[0] + 4);
+        } else if (address == 0x00D7CF14u) {
+            if (a[5] != 3) wrong_dice = true;
+            asked_dice = true;
+            put(kDice, 0x1234, 4); // a skill rolled
+            return uint32_t(int32_t(strength[(a[2] - kCommands) / 36]));
+        } else {
+            CHECK(!"another function of the game");
+        }
+        return 0;
+    }
+    static uint32_t player(int id) { return kPlayersAt + 0x400u * uint32_t(id); }
+
+    Fake() {
+        put(kManager, 0x00F3CCA4u, 4), put(kManager + 0x2C, kScene, 4);
+        put(kScene, 0x00F3DEF8u, 4);
+        put(0x08B1E0C0u, kMatch, 4), put(0x08B1E390u, kRosterObject, 4);
+        put(kRosterObject + 8, kPlayerList, 4), put(kRosterObject + 0x18, 32, 2);
+        for (int i = 0; i < 32; i++) {
+            const uint32_t p = player(i);
+            put(kPlayerList + 4 * uint32_t(i), p, 4);
+            put(p + 0x68, p + 0x100, 4), put(p + 0x84, p + 0x200, 4), put(p + 0x88, p + 0x300, 4);
+            put(p + 0x100 + 0x36, 50, 2);                       // TP
+            put(p + 0x100 + 0x57, uint32_t(i % 16 + 1), 1);     // 1: the keeper
+            put(p + 0x200, 307 * 4096, 4), put(p + 0x204, uint32_t(i < 16 ? 719 : 48) * 4096u, 4);
+        }
+        put(0x08B3D6C0u + 0x7D4u, kCommands, 4), put(0x08B3D6C0u + 0x7E0u, kPowers, 4);
+        for (const int id : {1, 2, 3}) put(kCommands + 36 * uint32_t(id), 1, 1);
+        for (const int id : {10, 11}) put(kCommands + 36 * uint32_t(id), 2, 1);
+        put(kCommands + 36 * 11 + 1, 15, 1); // fouls
+        put(kCommands + 36 * 200, 6, 1), put(kCommands + 36 * 200 + 4, 25, 2);
+        for (uint32_t t = 0; t < 28; t++) put(kPowers + 32 * t + 4, 20, 2);
+        put(kMatch + 0x19E, 0, 1), put(kMatch + 0x19F, 0, 1);
+        put(kMatch + 0x200, kDuels, 4), put(kMatch + 0x1FC, kShots, 4);
+        put(kDuels + 4, 5, 1), put(kDuels + 7, 20, 1), put(kDuels + 0x12, 8, 1);
+        put(kDice, 0xAABBCCDDu, 4), put(kDice + 4, 0x11223344u, 4);
+        strength = {{1, 100.f}, {2, 100.f}, {3, 100.f}, {10, 95.f}, {11, 110.f}, {200, 160.f},
+                    {20, 100.f}, {21, 110.f}, {22, 100.f}, {23, 130.f}, {30, 100.f}, {31, 120.f}};
+        put(player(20) + 0x204, 300 * 4096, 4); // the middle of the field
+        state(11, 12);
+        chose(10);
+    }
+    void state(uint32_t s, uint32_t step) { put(kScene + 0x0C, s, 1), put(kScene + 0x0D, step, 1); }
+    void chose(uint32_t id) { put(kChosen + 2, id, 2); }
+    Change run(int level) { return frame(*this, *this, kManager, level); }
+};
+} // namespace
+
+static void test_duel() {
+    Fake f;
+    CHECK(!f.run(0).made && !f.asked_dice);
+    Change c = f.run(1);
+    CHECK(c.made && c.role == Role::Defend && c.player == 20 && c.opponent == 5 && c.from == 10 && c.to == 11);
+    CHECK(f.u16(kChosen + 2) == 11 && f.u16(kChosen) == 0);
+    CHECK(!f.wrong_dice);
+    CHECK(f.u32(kDice) == 0xAABBCCDDu && f.u32(kDice + 4) == 0x11223344u); // the game's next rolls are untouched
+    CHECK(!f.run(1).made); // and again: the same
+
+    f.chose(10);
+    f.special[1] = {200};
+    c = f.run(2);
+    CHECK(c.made && c.to == 200);
+    CHECK(!f.run(2).made);
+
+    f.special[1].clear();
+    f.chose(200); // a technique he can't take any more, or the game's own surprise: left alone
+    CHECK(!f.run(2).made);
+
+    f.chose(11);
+    f.put(Fake::player(20) + 0x204, 60 * 4096, 4); // before his goal: a foul is a penalty
+    f.strength[10] = f.strength[11] = 100.f;
+    c = f.run(2);
+    CHECK(c.made && c.to == 10);
+
+    Fake story;
+    story.put(Fake::player(20) + 0x300 + 0x32, 200, 2);
+    CHECK(!story.run(2).made);
+
+    Fake moving;
+    for (const uint32_t step : {11u, 13u}) {
+        moving.state(11, step);
+        CHECK(!moving.run(2).made);
+    }
+    Fake attacker; // the rival has the ball
+    attacker.put(kDuels + 4, 20, 1), attacker.put(kDuels + 7, 5, 1);
+    attacker.chose(3);
+    attacker.strength[2] = 130.f;
+    c = attacker.run(2);
+    CHECK(c.made && c.role == Role::Attack && c.to == 2);
+}
+
+static void test_shot() {
+    Fake f;
+    f.state(13, 33);
+    f.put(kShots + 0x0C, 5, 1), f.put(kShots + 0x0D, 16, 1);
+    f.chose(30);
+    Change c = f.run(2);
+    CHECK(c.made && c.role == Role::Save && c.player == 16 && c.to == 31); // stronger, though the ball is let go
+    Fake theirs;
+    theirs.state(23, 73);
+    theirs.put(kShots + 0x0C, 20, 1), theirs.put(kShots + 0x0D, 0, 1);
+    theirs.chose(20);
+    c = theirs.run(1);
+    CHECK(c.made && c.role == Role::Shoot && c.player == 20 && c.opponent == 0 && c.to == 21);
+    theirs.chose(22);
+    theirs.put(0x08B442E0u + 0x5B, 0x80, 1); // a ball in the air
+    c = theirs.run(1);
+    CHECK(c.made && c.to == 23);
+    theirs.chose(22);
+    theirs.put(kMatch + 0x381, 1, 1); // the story's shot
+    CHECK(!theirs.run(1).made);
+}
+
+int main() {
+    test_beats();
+    test_choose();
+    test_duel();
+    test_shot();
+    std::printf("match duel: OK\n");
+}

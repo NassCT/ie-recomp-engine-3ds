@@ -163,8 +163,33 @@ They run at their own speed; the game's AI keeps its decisions (pass, shot, duel
 next, and *Normal* writes nothing. One difference with the DS: a rival whose gear already gives more than the
 percentage gets nothing on top.
 
+## The rivals' commands
+
+`game/match_duel.{h,cpp}`, on *Hard* and *Expert*, as the DS engine's `match_ai_hooks.cpp`. In the game a rival takes a
+technique on a roll, else one of the two plain commands at even odds, though one is 15 or 20 points stronger. The
+routines which choose (module offsets): `28ab8c` duel, `287e70` shot, `282e10` keeper. They are called with a direct
+`bl`, which can't be hooked, so the command is replaced in the table while the game waits for the player's.
+
+| What | Where |
+|---|---|
+| The commands taken, ours then the rival's | `0x08B211F6`, two u16 |
+| When the rival's is chosen and not read yet | main scene state, step (+0x0C, +0x0D): duel 11, 12; shot 13, 33 (23, 73 in the same code, not seen in game) |
+| Duel in progress | match +0x19E (index), +0x200 (records of 24 bytes: +0 and +2 the commands played, +4 with the ball, +7 without, +0x12 flags) |
+| Shot in progress | match +0x19F (index), +0x1FC (24 bytes: +8 and +0x0A the commands played, +0x0C shooter, +0x0D keeper) |
+| Command table | `*(0x08B3D6C0 + 0x7D4)`, 36 bytes: +0 kind (5 to 8 a technique), +1 foul %, +4 TP, +6 power, +0x12 ball not held |
+| Formulas | `*(0x08B3D6C0 + 0x7E0)`, 32 bytes: +4 the part the roll adds, in % |
+| A command the story imposes | order +0x32; match +0x380 + team for a shot: left alone |
+| Plain commands / techniques / TP cost / power | `0x00DB2C40` / `0x00D78158` / `0x00DD9738` / `0x00D7CF14` |
+
+The command which wins most often is taken, against the two plain commands and the strongest technique of the
+opponent (never the one the player is choosing). A technique has to be worth its TP. The state of the random numbers
+(`0x08B21F88`) is put back after the questions.
+
+Seen in two matches against Australia (*Expert*), with `NTR_MATCH_LOG=1`: duel 345 -> 1, then 1 in the duel's record;
+shot 20 -> 249; keeper 433 -> 30 against our 21, then 21 and 30 in the shot's record. `NTR_MATCH_DUELS=0` keeps the
+game's choice, to compare.
+
 ## Still to find
 
-- The decisions (pass, shot, duel command,
-  technique), the half-time side change in the map (the keepers are read live, so the statistics follow it).
+- The other decisions (pass, shot), the half-time side change in the map (the keepers are read live, so the statistics follow it).
 - *Bomb Blast* / *Lightning Bolt* (`inazuma3` tree) and the Japanese cartridges: not measured.
