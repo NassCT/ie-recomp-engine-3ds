@@ -54,6 +54,7 @@ struct Input {
 // Whether the pages take the place of the game's screens: from the next time one opens, or once it is back in its plain
 // list. From any thread.
 void set_on(bool value);
+bool is_on();
 // Another state of the game was loaded: what waited for the pages before is dropped. From any thread.
 void state_loaded();
 

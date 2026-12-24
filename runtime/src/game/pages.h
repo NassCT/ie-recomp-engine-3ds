@@ -6,13 +6,14 @@
 #pragma once
 
 #include "equipment_view.h"
+#include "field_menu_view.h"
 #include "formation_view.h"
 #include "items_view.h"
 #include "team_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation };
+enum class Kind { None, Team, Items, Equipment, Formation, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -20,6 +21,7 @@ struct View {
     ItemsView items;
     EquipView equipment;
     FormationView formation;
+    FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }
 };
@@ -37,5 +39,7 @@ void state_loaded();
 bool shown(View &out);
 // The mouse on one of the areas of the page in `view`, or a letter typed.
 void press(const View &view, int area);
+// The light of the button that takes the place of the field's bag; 0: there is none.
+float menu_button();
 
 } // namespace game::pages

@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "equipment_page.h"
+#include "field_menu.h"
 #include "formation_page.h"
 #include "items_page.h"
 #include "native_page.h"
@@ -21,16 +22,22 @@ void install() {
     items_page::install();
     equipment_page::install();
     formation_page::install();
+    field_menu::install();
 }
 
 void set_on(bool value) { native::set_on(value); }
-void state_loaded() { native::state_loaded(); }
+void state_loaded() {
+    native::state_loaded();
+    field_menu::state_loaded();
+}
+float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {
     out.kind = team_page::shown(out.team)             ? Kind::Team
                : items_page::shown(out.items)         ? Kind::Items
                : equipment_page::shown(out.equipment) ? Kind::Equipment
                : formation_page::shown(out.formation) ? Kind::Formation
+               : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
     return out.kind != Kind::None;
@@ -42,6 +49,7 @@ void press(const View &view, int area) {
         case Kind::Items: return items_page::press(area);
         case Kind::Equipment: return equipment_page::press(area);
         case Kind::Formation: return formation_page::press(area);
+        case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }
 }

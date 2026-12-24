@@ -421,7 +421,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "filter = nearest\n"
       << "; Bilinear filtering of the 3D world's textures (menus, HUD and 2D sprites always stay crisp).\n"
       << "smooth_textures = false\n"
-      << "; New screens (test): some of the game's screens drawn by the port for the whole window (the Friends screen, the matches).\n"
+      << "; New screens (test): some of the game's screens drawn by the port for the whole window (the menu, the team's screens, the matches).\n"
       << "native_screens = false\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"

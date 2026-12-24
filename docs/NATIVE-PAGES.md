@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment** and **Formation**.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -33,10 +33,11 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/items_page.cpp`, `items_rules.h` | Items: the bag, giving, throwing away; its rules: `test_items_rules` |
 | `game/equipment_page.cpp`, `equipment_rules.h` | Equipment: what is worn, what the bag has; its rules: `test_equipment_rules` |
 | `game/formation_page.cpp`, `formation_rules.h` | Formation: the places, the formations, the special tactics; its rules: `test_formation_rules` |
+| `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -123,6 +124,29 @@ the page asks it and says so when it refuses. A place left free is filled on the
 
 Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
 
+## The field's menu
+
+The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
+screen's picture. The same as the DS games' (`FIELD-MENU.md` there).
+
+Here nothing takes the place of the game's screen: **the game runs its own menu**, with its lists, its cursor, its sounds, what the
+story has not given yet, the screen a line opens and the list it comes back to. Only the drawing changes.
+
+- **Left out of the picture**: the bag, the windows and the box of points, sprites of the game's list (`game/hidden_sprites.cpp`).
+- **Read**, as the game draws its sprites: the lists open and the line chosen in each. The words come from the game's own
+  function, in its language; what each line opens and the bit of progress that gives it are in its code, and in the
+  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. A list that is not in the tables leaves
+  the menu to the game (its first page of a player, 2 and 3).
+- **A click** on a line, even of a list that is not open, is played on the game's menu: the lists on the way are opened or
+  closed, the line is chosen, then A is pressed. A click beside the lines is B. The stylus is not given to the game meanwhile: its own lines are elsewhere.
+- **Buttons**: the game's, and two more: Right opens the list of the chosen line, Left leaves it.
+
+What the game's code says: the menu is at `0x08B5C42C` (how many lists are open, their kinds from +4, the veil's sprite at
++0x24, lists to close at +0x128 and how many at +0x129, a list to open at +0x12A), its windows' pointers at `0x08B5C40C` (class `0xF41908`:
+sprites from +0xC, lines at +0xB0, the chosen one at +0xB8). `0x40680` (+ module) runs it, called straight by the field, so the
+hook is on the field's own method for the buttons (`0xF7F00`). `0x173220` opens a list, `0x27C2BC` chooses a line. The bits of
+progress are at `0x08B380A4`, the bag at +0x1AA of the field (`0x08B1E4CC`), the points at `0x08B40F30`, the screen's fade at `0x08B48920`.
+
 ## Seen in the game
 
 English and French Team Ogre Attacks!, a chapter 5 save, 2026-12-24: the names, stats, FP and TP, techniques, faces and
@@ -143,3 +167,7 @@ a team without a goalkeeper refused, Equipment and back on the same player. Not 
 Equipment, same save: boots, a bracelet, a pendant and the gloves put on, the stats after them the ones announced, the
 announced ones those of the game's own words; boots taken off; one of the reserve from Players; Techniques opened on the
 same player. Not seen: a gamepad, Windows.
+
+The field's menu, same save: every list, a screen opened from each of the first four and back on the same line, a line not given
+yet refused, Left and Right, the button, a click on a line of a list open and of one that is not, a click beside. Not seen: a
+gamepad, Windows, the "Organise Team" list, which this save does not have yet.

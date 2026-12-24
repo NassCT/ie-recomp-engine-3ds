@@ -149,13 +149,14 @@ struct KitFrame {
     const bool gamepad = active_ui_family() != UiFamily::Keyboard;
     float right = x1, action_y = H - 30 * fit; // where the next action ends, and the middle of their line
 
-    KitFrame(float width, float height, const PageMouse &mouse) : W(width), H(height) {
+    // `ground`: of its own, else the page is over the game's picture.
+    KitFrame(float width, float height, const PageMouse &mouse, bool ground = true) : W(width), H(height) {
         g_kit.mouse = mouse;
         g_kit.clicked = -1;
         // Many players seen: their pictures are made again when shown. Before drawing, never between that and the frame.
         if (g_kit.pictures.size() > 160) forget_page_pictures();
         g_u = fit * std::clamp(g_ui_scale, 0.85f, 1.25f);
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), g_high_contrast ? IM_COL32_BLACK : kTheme.ground);
+        if (ground) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), g_high_contrast ? IM_COL32_BLACK : kTheme.ground);
     }
 
     // The player's own key for a control; its width.
