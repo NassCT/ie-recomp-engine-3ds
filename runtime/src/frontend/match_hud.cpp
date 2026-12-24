@@ -279,11 +279,10 @@ void draw_bar(const Draw &d, const Plan &p, const Match &m) {
     d.icon(kElementIcon[right], pill.x + w - pad - 8 * u, py, 18 * u, s.element[right], s.digits);
 }
 
-// How the game writes how far a technique has evolved: L2, a "+" more at each stage, V2.
+// How the game writes how far a technique has evolved: L2 to L5, +1 and +2, V2 and V3.
 std::string stage_mark(const Command &c) {
-    if (c.stage < 2) return {};
-    if (c.series == '+') return std::string(size_t(std::min(c.stage - 1, 3)), '+');
-    return std::string(1, c.series) + std::to_string(c.stage);
+    if (c.stage < 2 || !c.series) return {};
+    return c.series + std::to_string(c.series == '+' ? c.stage - 1 : c.stage);
 }
 
 void draw_command(const Draw &d, const Box &b, const Command &c, const Player *us, bool chosen) {

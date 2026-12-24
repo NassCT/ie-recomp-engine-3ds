@@ -196,6 +196,12 @@ The game waits for the player at these states and steps of the main scene (+0x0C
 duel 11, 12; shot 13, 33 and 23, 73; shot on its way 19, 59. A command is taken with the game's own handler of its button,
 `0x00D2FE28` (duel), `0x00D2DA34` (shot), `0x00D32EB0` (on its way): (scene, 0x2D + place in the list).
 
+The game's own frames under ours are left out (`game/match_hide.{h,cpp}`), only while ours are drawn. The band of the
+score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The buttons of a choice, their plates and their text
+are « windows »: pictures of the main program that `ina_main3ogre` (`+0x171570`) asks for one by one, through a pointer, with
+`0x0016B864` (`*0x2B23B0`, screen, table, number); those of the field's screen are left out from the moment the choice is
+ours until the game leaves it.
+
 ## Still to find
 
 - The decisions (pass, shot, duel command,
