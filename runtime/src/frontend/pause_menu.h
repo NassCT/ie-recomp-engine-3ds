@@ -149,8 +149,9 @@ struct PageMouse {
     bool held = false;                  // the left one is down
     bool lost = false;                  // it was let go where the window could not see it
 };
-// One of the port's own pages (game/pages.h) over the whole window. Returns the area the mouse did something on, -1: none.
-int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse);
+// One of the port's own pages (game/pages.h) over the whole window. `scene`: the game's small screen, for a page that
+// shows its 3D. Returns the area the mouse did something on, -1: none.
+int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene);
 void forget_page(); // it has closed: its pictures leave the graphics card
 
 // Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
