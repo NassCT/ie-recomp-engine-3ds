@@ -117,7 +117,8 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         if (shown_) now_shown();
         return false;
     }
-    if (now_in == where_.ready && state(screen, 1) != where_.plain) { // in one of the game's own menus: it ends there first
+    const bool plain = where_.plain == ~0u || state(screen, 1) == where_.plain;
+    if ((now_in == where_.ready && !plain) || (now_in < 32 && where_.others >> now_in & 1)) { // in one of the game's own menus: it ends there first
         screen_ = 0;
         hide();
         return false;

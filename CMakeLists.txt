@@ -82,6 +82,7 @@ add_library(runtime OBJECT
     runtime/src/game/native_page.cpp
     runtime/src/game/team_page.cpp
     runtime/src/game/techniques_page.cpp
+    runtime/src/game/binder_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
@@ -1001,6 +1002,20 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_binder_rules
+    runtime/tests/test_binder_rules.cpp
+)
+target_include_directories(test_binder_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_binder_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_binder_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_binder_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_binder_rules COMMAND test_binder_rules)
 
 # the field's menu: what a click is
 add_executable(test_field_menu

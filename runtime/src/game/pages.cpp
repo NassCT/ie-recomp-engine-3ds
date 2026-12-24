@@ -2,6 +2,7 @@
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
+#include "binder_page.h"
 #include "pages.h"
 
 #include <cstdlib>
@@ -28,6 +29,7 @@ void install() {
     techniques_page::install();
     save_page::install();
     shop_page::install();
+    binder_page::install();
     field_menu::install();
 }
 
@@ -46,6 +48,7 @@ bool shown(View &out) {
                : techniques_page::shown(out.techniques) ? Kind::Techniques
                : save_page::shown(out.save)           ? Kind::Save
                : shop_page::shown(out.shop)           ? Kind::Shop
+               : binder_page::shown(out.binder)        ? Kind::Binder
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -61,6 +64,7 @@ void press(const View &view, int area) {
         case Kind::Techniques: return techniques_page::press(area);
         case Kind::Save: return save_page::press(area);
         case Kind::Shop: return shop_page::press(area);
+        case Kind::Binder: return binder_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

@@ -67,9 +67,10 @@ public:
         uint32_t opening, frame, closing, keys, touch; // of these, those the page looks at
         uint32_t size; // what the page reads of it
         uint32_t ready; // its state once its lists are filled
+        uint32_t others = 0; // a bit for each of its states under 32 where it shows a list of its own: there it stays the game's
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
-        uint32_t plain = 0; // what it does while none of its own menus is open
+        uint32_t plain = 0; // what it does while none of its own menus is open; ~0: whatever is there
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;

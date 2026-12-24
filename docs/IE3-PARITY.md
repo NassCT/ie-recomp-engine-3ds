@@ -207,7 +207,7 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 | FPS in the window title, [<< rewinding], [>> fast forward], [A turbo] | yes | yes | same |
 | Window icon from the cartridge | yes | yes | same |
 | The story's dialogue box drawn by the port (name, face, text, answers), dark theme | yes | yes | fixed: `docs/DIALOGUE-BOX.md` |
-| The port's own pages for the players, the items, the equipment, the techniques, the formation, the save, the shops and the field's menu, off by default (Display › Advanced › « New screens (test) »; `[video] native_screens`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
+| The port's own pages for the players, the items, the equipment, the techniques, the formation, the save, the shops, the techniques index and the field's menu, off by default (Display › Advanced › « New screens (test) »; `[video] native_screens`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
 
 ## Count
 
