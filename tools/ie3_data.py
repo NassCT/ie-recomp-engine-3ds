@@ -307,9 +307,13 @@ STAT_FIELDS: dict[str, int] = {
     "stamina": 41, "stamina99": 42,
     "guts": 37, "guts99": 38,
 }
-# The nine growth curves (1 to 5), one for each of FP, TP and the seven stats; which one is
-# which is not known yet: exported and written back as a list, in this order.
-STAT_CURVES = (7, 11, 17, 21, 23, 31, 33, 39, 43)
+# The growth curve (1 to 5) of each: the row of status_up.dat that says how much of the way from
+# the level 1 value to the level 99 one is done at each level (docs/IE3-DATA.md).
+STAT_CURVES: dict[str, int] = {
+    "fp": 11, "tp": 7, "kick": 17, "body": 21, "control": 31, "guard": 23, "speed": 39, "stamina": 43, "guts": 33,
+}
+# The order of the list an export held before the curves had names; such a file still applies.
+STAT_CURVES_LIST = ("tp", "fp", "kick", "body", "guard", "control", "guts", "speed", "stamina")
 # The 4 special techniques: (id low byte, id high byte, level it is learnt at, flag).
 # Level 1: known from the start; 100: not by level (a manual or the story).
 STAT_TECHS = ((49, 40, 45, 46), (51, 52, 47, 48), (57, 44, 53, 56), (59, 60, 55, 58))
@@ -338,7 +342,7 @@ def read_players(unit: bytes, stat: bytes | None = None) -> list[dict]:
             r = [stat_byte(x) for x in stat[i * STAT : (i + 1) * STAT]]
             for k, o in STAT_FIELDS.items():
                 p[k] = r[o]
-            p["curves"] = [r[o] for o in STAT_CURVES]
+            p["curves"] = {k: r[o] for k, o in STAT_CURVES.items()}
             p["techniques"] = [{"id": r[lo] | r[hi] << 8, "level": r[lv]} for lo, hi, lv, _ in STAT_TECHS]
         out.append(p)
     return out
@@ -397,8 +401,13 @@ def write_player(unit: bytearray, stat: bytearray | None, p: dict) -> None:
         if k in p:
             put(o, p[k], k)
     if "curves" in p:
-        for o, v in zip(STAT_CURVES, p["curves"]):
-            put(o, v, "curve")
+        curves = p["curves"] if isinstance(p["curves"], dict) else dict(zip(STAT_CURVES_LIST, p["curves"]))
+        for k, v in curves.items():
+            if k not in STAT_CURVES:
+                raise ValueError(f"player {i}: no curve {k!r}")
+            if not 0 <= int(v) <= 5:  # the game reads a row of status_up.dat without checking
+                raise ValueError(f"player {i}: {k} curve {v} (1 to 5)")
+            put(STAT_CURVES[k], v, "curve")
     if "techniques" in p:
         for (lo, hi, lv, _), t in zip(STAT_TECHS, p["techniques"]):
             t = {"id": t} if isinstance(t, int) else t

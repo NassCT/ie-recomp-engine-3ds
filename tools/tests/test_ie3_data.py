@@ -153,9 +153,36 @@ class HiddenBytes(unittest.TestCase):
         self.assertEqual(d.stat_raw(0), 0xAD)  # a zero reads 0xAD, as in item.dat
 
     def test_layout_has_no_overlap(self) -> None:
-        offs = list(d.STAT_FIELDS.values()) + list(d.STAT_CURVES) + [o for t in d.STAT_TECHS for o in t]
+        offs = list(d.STAT_FIELDS.values()) + list(d.STAT_CURVES.values()) + [o for t in d.STAT_TECHS for o in t]
         self.assertEqual(len(offs), len(set(offs)))
         self.assertTrue(all(0 <= o < d.STAT for o in offs))
+
+    def test_layout_is_the_games_own_record(self) -> None:
+        """The game shuffles the bytes back before reading: groups of 3, 5 and 7 change ends, then pairs."""
+        at = list(range(d.STAT))
+        for size in (3, 5, 7, 2):
+            for i in range(0, d.STAT // size * size, size):
+                at[i], at[i + size - 1] = at[i + size - 1], at[i]
+        # The record it reads then: level 1, level 99, curve; words for FP and TP, bytes for the others.
+        for k, stat in enumerate(("fp", "tp")):
+            got = (d.STAT_FIELDS[stat], d.STAT_FIELDS[stat + "99"], d.STAT_CURVES[stat])
+            self.assertEqual(got, (at[8 * k], at[8 * k + 2], at[8 * k + 4]), stat)
+        for k, stat in enumerate(("kick", "body", "guard", "control", "speed", "guts", "stamina")):
+            got = (d.STAT_FIELDS[stat], d.STAT_FIELDS[stat + "99"], d.STAT_CURVES[stat])
+            self.assertEqual(got, tuple(at[16 + 4 * k : 19 + 4 * k]), stat)
+        self.assertEqual({tuple(t) for t in d.STAT_TECHS}, {tuple(at[i : i + 4]) for i in range(44, 60, 4)})
+
+    def test_curves_by_name_or_as_the_older_list(self) -> None:
+        unit, stat = bytearray(2 * d.UNIT), bytearray(d.stat_raw(0) for _ in range(2 * d.STAT))
+        curves = lambda: d.read_players(bytes(unit), bytes(stat))[1]["curves"]
+        d.write_player(unit, stat, {"id": 1, "curves": [1, 2, 3, 4, 5, 1, 2, 3, 4]})
+        first = {"fp": 2, "tp": 1, "kick": 3, "body": 4, "control": 1, "guard": 5, "speed": 3, "stamina": 4, "guts": 2}
+        self.assertEqual(curves(), first)
+        d.write_player(unit, stat, {"id": 1, "curves": {"kick": 5}})
+        self.assertEqual(curves(), first | {"kick": 5})
+        for bad in ({"kick": 6}, {"kick": -1}, {"luck": 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                d.write_player(unit, stat, {"id": 1, "curves": bad})
 
 
 class Letters(unittest.TestCase):

@@ -64,7 +64,8 @@ byte (the 22 offsets left out below always read 0: high bytes and padding).
 | 35, 30 | Speed | checked in game |
 | 41, 42 | Stamina | checked in game |
 | 37, 38 | Guts | checked in game |
-| 7, 11, 17, 21, 23, 31, 33, 39, 43 | the nine growth curves (1 to 5) of FP, TP and the seven stats | which is which is not known yet: exported as a list, in this order |
+| 11, 7 | growth curve of FP, of TP (0 to 5) | the game's code, then its screen (below) |
+| 17, 21, 31, 23, 39, 43, 33 | growth curve of Kick, Body, Control, Guard, Speed, Stamina, Guts | same |
 | 49 + 40 × 256 | special technique 1 (`command.dat` id) | the saves: each player's first technique |
 | 51 + 52 × 256 | special technique 2 | |
 | 57 + 44 × 256 | special technique 3 | |
@@ -72,6 +73,30 @@ byte (the 22 offsets left out below always read 0: high bytes and padding).
 | 45, 47, 53, 55 | level each technique is learnt at (1: from the start; 100: not by level) | the saves: every technique with level ≤ the player's level is learnt, none above |
 | 46, 48, 56, 58 | one byte per technique (0, 2, 3 or 5) | not known |
 | 61, 63, 64, 65, 67, 69, 71 | other values | 63, 71, 67, 65 are the 4 bytes a save copies at player offset 0x60 (`unitstat_aux` of `ie3_save.py`) |
+
+**The offsets are scattered because the game shuffles the record.** Reading one, `ina_main3ogre`
+(`+0x18B138`) undoes the hiding of each byte, then swaps the first and last bytes of every group of 3,
+then of 5, then of 7, then of 2. What it reads after that is a plain record, and gives every offset above:
+FP at 0x00 and TP at 0x08 (level 1, level 99: 2 bytes each, then the curve), Kick, Body, Guard, Control,
+Speed, Guts, Stamina from 0x10 (4 bytes each: level 1, level 99, curve, 0), the techniques from 0x2C
+(4 bytes each: id on 2 bytes, level, flag; the game's order is 1, 3, 2, 4 of the table above).
+
+**Growth curves**: `<tree>/data_iz/logic/status_up.dat`, twelve rows of 104 bytes, the last six empty. A
+curve is a row; its byte `level - 1` is a percentage of the way from the level 1 value to the level 99 one:
+
+    value = level1 + (level99 - level1) * row[level - 1] / 100     (rounded down, then the training is added)
+
+| Curve | Level 10 | Level 25 | Level 50 | Level 75 | 100 % at level |
+|---|---|---|---|---|---|
+| 0 and 1 | 12 % | 31 % | 63 % | 95 % | 79 |
+| 2 | 14 % | 36 % | 72 % | 100 % | 69 |
+| 3 (early) | 17 % | 42 % | 85 % | 100 % | 59 |
+| 4 | 11 % | 28 % | 56 % | 84 % | 89 |
+| 5 (late) | 10 % | 25 % | 50 % | 75 % | 99 |
+
+Checked in the game (2026-12-24, headless): eight players of a chapter 3 save put at level 50 (Mark, Nathan,
+Jack, St'berg, Jude, Axel, Xavier, Froste); the 72 values of the Friends screen are those of the formula
+(Mark's Control has 1 point of training more).
 
 **Checked in the game** (2026-12-22, headless, chapter 3 save, Mark Evans at level 10): a mod
 writing the same value at level 1 and 99 — FP 111, TP 99, and 11, 22, 33, 44, 55, 66, 77 at the
