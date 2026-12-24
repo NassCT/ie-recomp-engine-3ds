@@ -18,18 +18,6 @@ written here from its description. A corner that does not go on as a slanted lin
 frames keep their square corners and an « i » keeps its dot (IE3 stretches its DS pictures by 1.25: a cut there shows).
 Transparent counts as a colour; its hidden one is replaced by a neighbour's, as the linear filter would let it show.
 
-## The letters
-
-The text is not a picture cut in pixels any more: it is written with a real font. The game draws its text from sheets of
-small letters (`FONT12`, `FONT8`, `RUBI8` and the outlined `FONT12T`, BCFNT files it keeps whole in memory), at 1.17 times
-their size, so the outlines above still left it soft. When the graphics card gets such a sheet, `video/letters.{h,cpp}`
-finds the font around it in memory (its `CFNT` header is a whole number of sheets before), reads which letter each cell
-holds, and draws it with **Inter Medium** (SIL OFL 1.1, Latin letters only, in `letters_font.h`), whose drawing is close
-to the game's. Each letter takes the exact place and size of the game's one, to a part of a pixel: rows, widths and pages
-do not change. Japanese and symbols keep the outlines above. A mod's own font works the same way. Test: `test_letters`.
-
-Names that the game has as pictures (techniques, the scoreboard, menus' titles) are not text and are only redrawn.
-
 ## What is redrawn
 
 | Texture | Times larger |

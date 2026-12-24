@@ -628,7 +628,6 @@ class DocumentationAndHygieneTest(unittest.TestCase):
             "SDL3",
             "OFL-BarlowSemiCondensed.txt",
             "OFL-Kanit.txt",
-            "OFL-Inter.txt",
             "OFL-NotoSansJP.txt",
         ):
             self.assertIn(required, third_party, f"THIRD_PARTY.md missing {required!r}")
