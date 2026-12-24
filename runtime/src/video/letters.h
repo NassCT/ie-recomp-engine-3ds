@@ -93,6 +93,9 @@ private:
 // The letters of a frame, in any order.
 std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas);
 
+// How wide the ink of a word in the heavy one is, with capitals that high.
+float word_width(const std::string &text, float capital);
+
 // A word in the heavy one, its ink from `start` to `end` when the letters can be squeezed or stretched that much, on the
 // line `foot`: how much of each pixel of `cover` (width x height) it covers.
 void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);

@@ -4,6 +4,7 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "video/letters.h"
+#include "video/picture_lines.h"
 #include "video/picture_words.h"
 
 #include <cmath>
@@ -141,12 +142,41 @@ void test_pictures() {
     check(std::abs(first - 6 * kScale) <= kScale, "where the game's starts");
 }
 
+void test_lines() {
+    check(!picture_lines::find(1), "most pictures have no line of ours");
+    static const char *const text[] = {"Tir", "Non", nullptr};
+    const picture_lines::Sheet sheet{16, 4, 13, true, text};
+    constexpr int kWidth = 64, kHeight = 48, kScale = 4;
+    std::vector<uint8_t> game(size_t(kWidth * kHeight) * 4); // a light block with a dark edge; the second line has nothing
+    for (int y = 3; y < 14; y++)
+        for (int x = 9; x < 41; x++) {
+            uint8_t *p = &game[size_t(y * kWidth + x) * 4];
+            const bool edge = y == 3 || y == 13 || x == 9 || x == 40;
+            p[0] = p[1] = p[2] = edge ? 33 : y < 8 ? 255 : 165, p[3] = 255;
+        }
+    std::vector<uint8_t> large(size_t(kWidth * kHeight * kScale * kScale) * 4);
+    picture_lines::write(sheet, game.data(), large.data(), kWidth, kHeight, kScale);
+    int high = 0, low = 0, dark = 0, after = 0, first = kWidth * kScale, last = 0;
+    for (int y = 0; y < kHeight * kScale; y++)
+        for (int x = 0; x < kWidth * kScale; x++) {
+            const uint8_t *p = &large[size_t(y * kWidth * kScale + x) * 4];
+            if (y >= 16 * kScale) after += p[3] != 0;
+            if (p[3] != 255) continue;
+            high += p[0] == 255, low += p[0] == 165, dark += p[0] == 33;
+            if (p[0] > 160) first = std::min(first, x), last = std::max(last, x + 1);
+        }
+    check(high > 50 && low > 50 && dark > 200, "a line is written with the game's shading and its outline");
+    check(!after, "an empty line stays empty");
+    check(std::abs((first + last) / 2 - 25 * kScale) <= 2, "in the middle of the game's");
+}
+
 } // namespace
 
 int main() {
     test_font();
     test_words();
     test_pictures();
+    test_lines();
     if (!failures) std::printf("letters: ok\n");
     return failures != 0;
 }

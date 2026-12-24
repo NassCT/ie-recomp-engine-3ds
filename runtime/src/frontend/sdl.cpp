@@ -139,6 +139,13 @@ void set_screens(const std::string &chosen) {
     pica::set_redrawn_textures(shown == "original_hd");
 }
 
+// Where the automatic 3D resolution starts. The redrawn boxes and letters are drawn with the 3D: they start at the
+// largest size, near the window's own, and a PC that does not keep up goes down from there.
+int auto_start_scale(const Settings &s) {
+    static const char *const forced = std::getenv("NTR_INTERFACE");
+    return (forced ? std::string(forced) : s.screens) == "original_hd" ? pica::AutoResolution::kSteps.back() : pica::AutoResolution::kStartScale;
+}
+
 void set_current_place(const std::string &place) {
     {
         std::lock_guard lk(place_lock);
@@ -2215,7 +2222,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
+    pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
     pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
@@ -2685,6 +2692,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
+    int auto_res_start = 0; // where it started: another interface can start elsewhere
     uint64_t auto_prev_present_ns = 0;
     // The PC does not keep up with the 3D resolution chosen by hand (perf_warning.h, as on the DS
     // games): the player is told once (a notice over the game, then a question in the pause menu)
@@ -2726,14 +2734,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (s.resolution_auto) {
             if (kernel::fixed_clock()) {
                 auto_res_configured = false;
-                const int fixed_s = pica::AutoResolution::kStartScale;
+                const int fixed_s = auto_start_scale(s);
                 pica::set_resolution_scale(fixed_s);
                 pause_menu::set_auto_resolution_scale(fixed_s);
             } else {
                 const uint64_t now_ns = SDL_GetTicksNS();
                 const uint64_t pica_serial = pica::take_frame_timing().serial;
+                const int wanted = auto_start_scale(s);
+                if (auto_res_start != wanted) auto_res_configured = false;
                 if (!auto_res_configured) {
-                    const int start_s = is_startup ? pica::AutoResolution::kStartScale : pica::resolution_scale();
+                    const int start_s = is_startup || auto_res_start != wanted ? wanted : pica::resolution_scale();
+                    auto_res_start = wanted;
                     auto_res.configure(now_ns, start_s);
                     auto_res_configured = true;
                     auto_res_feeder.reset(pica_serial, top_frames.load(std::memory_order_relaxed));

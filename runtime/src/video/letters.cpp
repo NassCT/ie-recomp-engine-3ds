@@ -351,23 +351,41 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas) {
     return out;
 }
 
-void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
-    const Face &f = face(true);
-    if (!f.ok) return;
-    const float em = capital / kCapital;
-    std::vector<std::pair<uint32_t, float>> pen;
-    float x = 0, first = 0, last = 0;
+namespace {
+// The pen's place at each letter of a word in the heavy one, for an em of 1, and where its ink starts and ends.
+struct Pen {
+    std::vector<std::pair<uint32_t, float>> at;
+    float first = 0, last = 0;
+};
+Pen pen_of(const std::string &text) {
+    Pen pen;
+    float x = 0;
     for (size_t i = 0; i < text.size();) {
         const auto b = [&](size_t k) { return i + k < text.size() ? uint32_t(uint8_t(text[i + k])) : 0u; };
         const size_t n = b(0) < 0x80 ? 1 : b(0) < 0xE0 ? 2 : 3;
         const uint32_t code = n == 1 ? b(0) : n == 2 ? (b(0) & 31) << 6 | (b(1) & 63) : (b(0) & 15) << 12 | (b(1) & 63) << 6 | (b(2) & 63);
         i += n;
         const Shape s = shape(code, true);
-        if (pen.empty()) first = s.left;
-        else x += kern(pen.back().first, code, true);
-        pen.emplace_back(code, x);
-        last = x + s.right, x += s.advance;
+        if (pen.at.empty()) pen.first = s.left;
+        else x += kern(pen.at.back().first, code, true);
+        pen.at.emplace_back(code, x);
+        pen.last = x + s.right, x += s.advance;
     }
+    return pen;
+}
+} // namespace
+
+float word_width(const std::string &text, float capital) {
+    if (!face(true).ok) return 0;
+    const Pen pen = pen_of(text);
+    return std::max(0.0f, pen.last - pen.first) * capital / kCapital;
+}
+
+void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
+    const Face &f = face(true);
+    if (!f.ok) return;
+    const float em = capital / kCapital;
+    const auto [pen, first, last] = pen_of(text);
     if (pen.empty() || last <= first) return;
     const float stretch = std::clamp((end - start) / ((last - first) * em), 0.55f, 1.25f);
     for (const auto &[code, at] : pen) {

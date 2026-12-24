@@ -28,6 +28,7 @@
 #include "platform.h"
 #include "video/pica.h"
 #include "video/letters.h"
+#include "video/picture_lines.h"
 #include "video/picture_words.h"
 #include "video/redraw.h"
 
@@ -839,7 +840,8 @@ size_t redrawn_bytes = 0;
 uint64_t redrawn_clock = 0;
 bool redrawn_too_big = false; // no memory for one: the originals from then on
 
-int redraw_scale(const Texture &t) {
+int redraw_scale(const Texture &t, uint64_t h) {
+    if (picture_lines::find(h)) return t.width * t.height >= 256 * 256 ? 4 : 8;
     const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
@@ -849,7 +851,9 @@ const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, 
     r.last_used = ++redrawn_clock;
     if (r.rgba.empty()) {
         r.rgba = redraw::enlarge(rgba.data(), t.width, t.height, scale);
-        if (picture_words::Name name; picture_words::read(rgba.data(), int(t.width), int(t.height), name))
+        if (const picture_lines::Sheet *lines = picture_lines::find(h))
+            picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+        else if (picture_words::Name name; picture_words::read(rgba.data(), int(t.width), int(t.height), name))
             picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
         redrawn_bytes += r.rgba.size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
@@ -910,7 +914,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
     const auto ours = controls ? with_controls() : nullptr;
     if (ours) hd = nullptr;
-    int larger = again && !hd && !ours ? redraw_scale(t) : 1;
+    int larger = again && !hd && !ours ? redraw_scale(t, h) : 1;
     uint32_t w = hd ? hd->w : ours ? ours->w : t.width * uint32_t(larger), th = hd ? hd->h : ours ? ours->h : t.height * uint32_t(larger);
     uint32_t changes = it != textures.end() && it->second.hash != 0 && it->second.hash != h ? it->second.changes + 1 : 0;
     if (it != textures.end() && (it->second.w != w || it->second.h != th)) { // an HD texture came or went

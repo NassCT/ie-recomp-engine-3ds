@@ -32,6 +32,14 @@ writes it again in Barlow Semi Condensed Bold with its colours, its shadow and i
 Ogre Attacks! (English, French, German) 2363 of 2406 are read; the others (words that touch, « Up a tree! ») are only
 redrawn. Spanish and Italian: the accents they alone have are not known yet.
 
+Whole sentences are pictures too: the order over the buttons of a duel (a sheet of 19 lines) and « Oui » / « Non ».
+`picture_lines` knows such a sheet by its hash and holds the text of its lines; their width, colours and shading are read in
+the picture. Only the French ones for now.
+
+All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it
+looks blurred. In « Original HD » the automatic 3D resolution starts at x4 instead of x2 (`auto_start_scale`, `sdl.cpp`); a PC
+that does not keep up goes down from there.
+
 ## How a picture is redrawn
 
 At each corner of a pixel, the colours along the two diagonals tell which way an outline goes, and whether it is at 45
