@@ -175,7 +175,7 @@ percentage gets nothing on top.
 
 `[video] native_screens` (Pause › Display › Advanced › « New screens (test) », off by default; `NTR_NATIVE_SCREENS=1` or
 `0` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
-draws it over the field at the window's resolution; every colour and size is in its `kStyle`. While it is on, the
+draws it over the field at the window's resolution; every colour and size is `kStyle` of `frontend/look.h`, the one file of the look (`kTheme` there is that of the pages). While it is on, the
 field has the window alone in a match (a second window keeps the top screen). `NTR_MATCH_LOG=1` writes each choice.
 
 The commands come from the game's own functions (Team Ogre Attacks!, Europe), so what a mod changes is shown as it is:
