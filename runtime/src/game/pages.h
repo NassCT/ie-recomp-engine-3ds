@@ -10,6 +10,7 @@
 #include "equipment_view.h"
 #include "field_menu_view.h"
 #include "formation_view.h"
+#include "friendly_view.h"
 #include "help_view.h"
 #include "index_view.h"
 #include "items_view.h"
@@ -24,7 +25,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Train, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Friendly, Train, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -42,6 +43,7 @@ struct View {
     HelpView help;
     ShirtsView shirts;
     TournamentView tournament;
+    FriendlyView friendly;
     TrainView train;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's

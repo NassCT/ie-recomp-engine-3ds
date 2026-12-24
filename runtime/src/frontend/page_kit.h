@@ -112,6 +112,7 @@ void kit_menu(ImDrawList *dl, const char *title, const char *const *items, int n
 // A question (Yes and No) or something said (OK alone): the areas of the answers, -1 for one that is not there.
 struct KitAnswers {
     int yes = -1, no = -1, ok = -1;
+    bool ready = true; // the OK can be chosen
 };
 void kit_question(ImDrawList *dl, const std::string &text, bool yes, KitAnswers areas, ImVec2 center, float most) {
     const float w = std::min(most, U(440)), wrap = w - U(48);
@@ -123,9 +124,9 @@ void kit_question(ImDrawList *dl, const std::string &text, bool yes, KitAnswers 
     const float bw = U(130), by = hi.y - U(58);
     auto button = [&](float x, const char *label, bool on, int area) {
         const ImVec2 a(x, by), b(x + bw, by + U(38));
-        const bool hover = kit_zone(a, b, area);
-        theme_plate(dl, a, b, on ? Plate::Chosen : hover ? Plate::Hover : Plate::Normal, kTheme.round_button);
-        kit_text(dl, g_st.fonts.label, 17, x + U(8), by + U(19), on ? kTheme.on_ink : kTheme.title, label, bw - U(16), 0.5f);
+        const bool hover = areas.ready && kit_zone(a, b, area);
+        theme_plate(dl, a, b, !areas.ready ? Plate::Off : on ? Plate::Chosen : hover ? Plate::Hover : Plate::Normal, kTheme.round_button);
+        kit_text(dl, g_st.fonts.label, 17, x + U(8), by + U(19), !areas.ready ? kTheme.off_ink : on ? kTheme.on_ink : kTheme.title, label, bw - U(16), 0.5f);
     };
     const float mid = (lo.x + hi.x) / 2;
     if (areas.ok < 0) {

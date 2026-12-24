@@ -90,6 +90,7 @@ add_library(runtime OBJECT
     runtime/src/game/help_page.cpp
     runtime/src/game/shirts_page.cpp
     runtime/src/game/tournament_page.cpp
+    runtime/src/game/friendly_page.cpp
     runtime/src/game/train_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
@@ -1050,6 +1051,20 @@ else()
     target_compile_options(test_tournament_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_tournament_rules COMMAND test_tournament_rules)
+
+add_executable(test_friendly_rules
+    runtime/tests/test_friendly_rules.cpp
+)
+target_include_directories(test_friendly_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_friendly_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_friendly_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_friendly_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_friendly_rules COMMAND test_friendly_rules)
 
 add_executable(test_help_rules
     runtime/tests/test_help_rules.cpp

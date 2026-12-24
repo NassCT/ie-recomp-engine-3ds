@@ -5434,6 +5434,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "help_page.h"
 #include "shirts_page.h"
 #include "tournament_page.h"
+#include "friendly_page.h"
 #include "train_page.h"
 #include "field_menu.h"
 
@@ -5465,6 +5466,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
         case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
         case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
+        case Kind::Friendly: area = draw_friendly_page(renderer, view.friendly, mouse, float(w), float(h)); break;
         case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;

@@ -94,7 +94,7 @@ bool Screen::asks(uint32_t screen) const {
 bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
     if (opening || screen_ != screen) { // on, or not, for as long as it is open; or a savestate or a rewind has brought it
         screen_ = asks(screen) ? screen : 0;
-        open_ = aside_ = false;
+        open_ = begun_ = aside_ = false;
         pressed_ = 0;
         back_ = opening && screen_ && memory.u8(kFromFriends); // the Friends screen sets its own as it opens, after this
         std::lock_guard lk(lock_);
@@ -132,10 +132,11 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
     if (now_in == where_.ready) {
         const uint16_t pressed = uint16_t(std::exchange(pressed_, 0));
         frame({ctx}, screen, !open_ ? News::Opened : reload ? News::Loaded : News::None, {pressed, memory.u16(kRepeated), next_area()});
-        open_ = true;
+        open_ = begun_ = true;
     }
     const uint32_t then = state(screen);
-    show(then != where_.ready && then != where_.aside); // opening, or closed: black, as before and after
+    const bool passing = begun_ && then < 32 && where_.passing >> then & 1;
+    show(then != where_.ready && then != where_.aside && !passing); // opening, or closed: black, as before and after
     return now_in == where_.ready && then == where_.aside;
 }
 

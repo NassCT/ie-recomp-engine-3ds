@@ -10,6 +10,7 @@
 #include "field_menu.h"
 #include "game_settings.h"
 #include "formation_page.h"
+#include "friendly_page.h"
 #include "help_page.h"
 #include "index_page.h"
 #include "items_page.h"
@@ -40,6 +41,7 @@ void install() {
     help_page::install();
     shirts_page::install();
     tournament_page::install();
+    friendly_page::install();
     train_page::install();
     field_menu::install();
     game_settings::install();
@@ -68,6 +70,7 @@ bool shown(View &out) {
                : help_page::shown(out.help)            ? Kind::Help
                : shirts_page::shown(out.shirts)        ? Kind::Shirts
                : tournament_page::shown(out.tournament) ? Kind::Tournament
+               : friendly_page::shown(out.friendly)    ? Kind::Friendly
                : train_page::shown(out.train)          ? Kind::Train
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
@@ -91,6 +94,7 @@ void press(const View &view, int area) {
         case Kind::Help: return help_page::press(area);
         case Kind::Shirts: return shirts_page::press(area);
         case Kind::Tournament: return tournament_page::press(area);
+        case Kind::Friendly: return friendly_page::press(area);
         case Kind::Train: return train_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;

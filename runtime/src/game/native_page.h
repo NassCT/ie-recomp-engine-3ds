@@ -71,6 +71,7 @@ public:
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
         uint32_t plain = 0; // what it does while none of its own menus is open; ~0: whatever is there
+        uint32_t passing = 0; // a bit for each state it only goes through, between two questions: the page stays lit there
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -107,6 +108,7 @@ private:
     const Where where_;
     uint32_t screen_ = 0; // 0: closed
     bool open_ = false, back_ = false;
+    bool begun_ = false; // the page has had a frame since the screen opened
     bool aside_ = false; // the page leaves the screen alone for now
     uint32_t pressed_ = 0, loads_ = 0;
     bool shown_ = false, behind_ = false;
