@@ -28,6 +28,7 @@ VTS = {
     0x00F3F4F0: "SubPlayActionMini",
     0x00F3D9C8: "SubPlayAction11v11",
     0x00F3E21C: "SubPlayEncount",
+    0x00F3E298: "SubPlayTactics",     # the list of special tactics (a tap near the ball's edge or a button opens it)
     0x00F3D24C: "SubPlayShootGK",
     0x00F3F04C: "HalfTimeFormation",  # formation screen at half-time; the game may ask for given players
     0x00F4066C: "HalfTimeResults",    # half-time / full-time results screen

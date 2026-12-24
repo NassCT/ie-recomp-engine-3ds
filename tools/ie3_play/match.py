@@ -115,6 +115,8 @@ def main():
             m.send(["tap 272 224 4g", "wait 5g", "tap 160 120 4g", "wait 5g", "hold a 2g", "wait 6g"])
         elif vt30 == "SubPlayEncount":
             m.send(["tap 75 220 3g", "wait 6g", "tap 245 220 3g", "wait 6g"])
+        elif vt30 == "SubPlayTactics":  # the clock stands still until the list is closed: Cancel
+            m.send(["tap 295 223 4g", "wait 14g"])
         elif vt30 == "SubPlayShootGK":
             m.send(["tap 160 220 3g", "wait 6g", "tap 160 145 3g", "wait 5g", "tap 160 180 3g", "wait 5g",
                     "tap 275 215 3g", "wait 5g", "tap 75 220 3g", "wait 10g"])
