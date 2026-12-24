@@ -55,7 +55,7 @@ constexpr uint32_t kCharacters = 24, kCharacter = 212, kCharacterNumber = 92, kC
 constexpr uint32_t kSummary = 0x08B41C74u;
 constexpr uint32_t kSavedFrames = 0x10, kSavedChapter = 0x14, kSavedLevel = 0x15, kSavedMembers = 0x17, kSavedPlayer = 0x1C,
                    kSavedTeam = 0x34, kSavedFaces = 0x60;
-constexpr uint32_t kNameSize = 24, kSummarySize = 136;
+constexpr uint32_t kNameSize = 24;
 
 namespace code {
 constexpr uint32_t kWrite = kModule + 0x02EA4Cu; // (manager, room): 0 started, less an error
@@ -85,6 +85,12 @@ public:
 private:
     bool wanted() const override { return !memory.u8(kUse); }
 
+    // What the game knows of its save, from the disk: a savestate has brought the one of then, or the last one was not
+    // written after all.
+    static void recall() {
+        if (const SaveOnDisk disk = save_on_disk(); disk.known) std::memcpy(mem::ptr(kSummary), disk.summary, sizeof disk.summary);
+    }
+
     void read(const Game &game) {
         level_ = int(game(code::kLevel, {kMatch, 0})), members_ = int(game(code::kMembers, {kMatch, 0}));
         std::fill(std::begin(walking_), std::end(walking_), uint16_t(0));
@@ -106,14 +112,13 @@ private:
                 game(code::kPoll, {kManager});
                 return;
             }
-            refused_ = save_failures();
-            std::memcpy(before_, mem::ptr(kSummary), kSummarySize);
             save::answered(page_, int32_t(game(code::kWrite, {kManager, memory.u32(screen + kImage)})), true);
         } else {
-            save::answered(page_, int32_t(game(code::kPoll, {kManager})), false, save_failures() != refused_);
+            save::answered(page_, int32_t(game(code::kPoll, {kManager})), false, save_on_disk().failed);
         }
-        if (page_.step == SaveStep::Failed) std::memcpy(mem::ptr(kSummary), before_, kSummarySize); // the game took it for written
-        if (page_.step != SaveStep::Writing) sound(game, uint32_t(page_.step == SaveStep::Saved ? save::kSoundSaved : save::kSoundNo));
+        if (page_.step == SaveStep::Writing) return;
+        recall();
+        sound(game, uint32_t(page_.step == SaveStep::Saved ? save::kSoundSaved : save::kSoundNo));
     }
 
     void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
@@ -121,6 +126,7 @@ private:
             page_ = {};
             leaving_ = 0;
             if (news == News::Opened) frames_ = 0;
+            recall();
             read(game);
         }
         frames_ = std::min(frames_ + 1, 100);
@@ -144,8 +150,6 @@ private:
     int frames_ = 0, leaving_ = 0;
     int level_ = 0, members_ = 0;
     uint16_t walking_[kSaveFaces] = {};
-    uint64_t refused_ = 0; // the writes of the file that failed before this one
-    uint8_t before_[kSummarySize] = {}; // the summary then
 } screen;
 
 void SaveScreen::describe(SaveView &v) {

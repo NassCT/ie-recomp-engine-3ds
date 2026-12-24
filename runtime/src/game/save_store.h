@@ -16,7 +16,13 @@ namespace game {
 // Takes the save file over, before the game starts. `engine` is the version written in the files.
 void install_save_store(const std::string &engine);
 
-// How many times since the start the save could not be written, which the game is not told. From any thread.
-uint64_t save_failures();
+// What the save on the disk holds, since it was last opened or written: the game's own memory of it goes back in time with
+// a savestate, and the game is not told when it could not be written. From any thread.
+struct SaveOnDisk {
+    bool known = false;  // this keeps the save, and has read it
+    bool failed = false; // the last time it was written
+    uint8_t summary[136] = {}; // from 0x40 of the file (docs/IE3-SAVE.md); zeros: there is no save
+};
+SaveOnDisk save_on_disk();
 
 } // namespace game

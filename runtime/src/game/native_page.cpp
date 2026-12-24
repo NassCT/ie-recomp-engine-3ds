@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "frontend/frontend.h"
+#include "savestate.h"
 
 namespace game::native {
 namespace {
@@ -17,7 +18,6 @@ constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
 
 std::atomic<bool> on{false};
-std::atomic<uint32_t> loads{0};
 
 std::vector<Screen *> &screens() {
     static std::vector<Screen *> all;
@@ -37,7 +37,6 @@ float darkness(int frames, int leaving) {
 
 void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
 bool is_on() { return on.load(std::memory_order_relaxed); }
-void state_loaded() { loads.fetch_add(1, std::memory_order_acq_rel); }
 
 void Screen::install() {
     screens().push_back(this);
@@ -89,7 +88,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         areas_.clear();
     }
     if (opening && screen_) opens();
-    const uint32_t now = loads.load(std::memory_order_acquire);
+    const uint32_t now = savestate::loads();
     const bool reload = std::exchange(loads_, now) != now;
     if (reload) {
         loaded();

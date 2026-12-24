@@ -33,10 +33,7 @@ void set_on(bool value, bool touch) {
     native::set_on(value);
     field_menu::set_on(touch);
 }
-void state_loaded() {
-    native::state_loaded();
-    field_menu::state_loaded();
-}
+void state_loaded() { field_menu::state_loaded(); } // the pages see it by themselves
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {

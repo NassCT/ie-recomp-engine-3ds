@@ -4,12 +4,13 @@
 // SPDX-License-Identifier: MIT
 #include "save_store.h"
 
+#include "frontend/ie3_save.h"
 #include "hle/fs.h"
 #include "log.h"
 #include "save_vault.h"
 
-#include <atomic>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -17,8 +18,6 @@
 
 namespace game {
 namespace {
-
-std::atomic<uint64_t> failures{0};
 
 std::tm utc_now() {
     const std::time_t when = std::time(nullptr);
@@ -63,6 +62,7 @@ public:
         if (opened.source != SaveVault::Source::Ours && opened.source != SaveVault::Source::None) {
             LOG("[save] %s: %s", path.filename().string().c_str(), source_name(opened.source));
         }
+        keep_summary(opened.image);
         if (opened.image.size() != kImageSize) return false;
         bytes = std::move(opened.image);
         return true;
@@ -74,7 +74,8 @@ public:
         std::string error;
         const bool ok = v.commit(bytes, {time_text("%Y-%m-%dT%H:%M:%SZ"), "game", engine_}, error);
         if (!error.empty()) LOG("[save] %s", error.c_str());
-        if (!ok) failures.fetch_add(1, std::memory_order_acq_rel);
+        disk_.failed = !ok;
+        if (ok) keep_summary(bytes);
         if (!ok || image_blank(bytes)) return ok;
         // "20261222-143005", with a number when two saves share a second
         const std::string stamp = time_text("%Y%m%d-%H%M%S");
@@ -93,6 +94,11 @@ public:
         for (const std::string &note : notes) LOG("[save] %s", note.c_str());
     }
 
+    SaveOnDisk on_disk() {
+        std::lock_guard lk(lock_);
+        return disk_;
+    }
+
     bool hidden(const std::string &name) const override { return SaveVault::companion(name); }
 
 private:
@@ -100,7 +106,15 @@ private:
         return vaults_.try_emplace(path, path, engine_).first->second;
     }
 
+    void keep_summary(const std::vector<uint8_t> &image) {
+        disk_.known = true;
+        std::memset(disk_.summary, 0, sizeof disk_.summary);
+        if (image.size() == kImageSize && !image_blank(image) && frontend::ie3_save::parse(image.data(), image.size()).is_active())
+            std::memcpy(disk_.summary, image.data() + frontend::ie3_save::kSummaryCrcOffset, sizeof disk_.summary);
+    }
+
     std::mutex lock_;
+    SaveOnDisk disk_;
     std::map<std::filesystem::path, SaveVault> vaults_;
     std::string engine_, last_stamp_;
     int same_second_ = 1;
@@ -108,7 +122,11 @@ private:
 
 } // namespace
 
-uint64_t save_failures() { return failures.load(std::memory_order_acquire); }
+namespace {
+Store *store = nullptr; // never freed: a guest thread may still save while the process ends
+}
+
+SaveOnDisk save_on_disk() { return store ? store->on_disk() : SaveOnDisk{}; }
 
 void install_save_store(const std::string &engine) {
     const char *format = std::getenv("NTR_SAVE_FORMAT");
@@ -116,7 +134,6 @@ void install_save_store(const std::string &engine) {
         LOG("[save] the console's file alone (NTR_SAVE_FORMAT)");
         return;
     }
-    static Store *store = nullptr; // never freed: a guest thread may still save while the process ends
     if (!store) store = new Store(engine);
     hle::fs::set_save_store(store);
 }

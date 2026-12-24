@@ -55,8 +55,6 @@ struct Input {
 // list. From any thread.
 void set_on(bool value);
 bool is_on();
-// Another state of the game was loaded: what waited for the pages before is dropped. From any thread.
-void state_loaded();
 
 // A screen of the game with a page in front of it.
 class Screen {
