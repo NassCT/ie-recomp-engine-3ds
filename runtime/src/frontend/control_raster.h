@@ -15,9 +15,11 @@
 namespace frontend::control_raster {
 
 // What a draw list of our own needs from ImGui. NewFrame fills it, and none has run while the game had
-// nothing of ours to show (no message, no menu): a rounded corner then divided by zero.
+// nothing of ours to show (no message, no menu): a rounded corner then divided by zero, and the ground of a key was missing.
 inline ImDrawListSharedData *draw_list_data() {
     ImDrawListSharedData *data = ImGui::GetDrawListSharedData();
+    ImFontAtlas *fonts = ImGui::GetIO().Fonts; // without their white pixel a filled shape is transparent
+    data->FontAtlas = fonts, data->TexUvWhitePixel = fonts->TexUvWhitePixel, data->TexUvLines = fonts->TexUvLines;
     data->CurveTessellationTol = ImGui::GetStyle().CurveTessellationTol;
     data->SetCircleTessellationMaxError(ImGui::GetStyle().CircleTessellationMaxError);
     return data;

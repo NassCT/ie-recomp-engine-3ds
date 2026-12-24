@@ -123,6 +123,7 @@ void raster() {
 void before_first_frame() {
     ImGui::CreateContext();
     CHECK(ImGui::GetFrameCount() == 0);
+    ImGui::GetIO().Fonts->TexUvWhitePixel = {0.25f, 0.5f}; // where the fonts' picture is white
     {
         ImDrawList dl(frontend::control_raster::draw_list_data());
         dl._ResetForNewFrame();
@@ -131,6 +132,7 @@ void before_first_frame() {
         dl.AddRect({2, 2}, {40, 30}, IM_COL32_WHITE, 6);
         dl.AddCircleFilled({20, 20}, 9, IM_COL32_WHITE);
         CHECK(dl.VtxBuffer.Size > 24);
+        CHECK(dl.VtxBuffer[0].uv.x == 0.25f && dl.VtxBuffer[0].uv.y == 0.5f); // or the ground of a key is transparent
         dl.PopClipRect();
     }
     ImGui::DestroyContext();
