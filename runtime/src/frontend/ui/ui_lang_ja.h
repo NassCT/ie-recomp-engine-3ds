@@ -1172,7 +1172,7 @@ inline constexpr UiText kUiJapanese[] = {
     {"Space: pause · Up / Down or + / -: speed · Esc: back to the match",
      "Space：一時停止 · ↑ / ↓ または + / -：速度 · Esc：試合に戻る"},
     {"Special tactics",
-     "必殺タクティクス"},
+     "タクティクス"},
     {"Special techniques",
      "ひっさつワザ"},
     {"Speed",
