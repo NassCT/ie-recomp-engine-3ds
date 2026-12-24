@@ -15,7 +15,7 @@ inline std::atomic<bool> on{false};
 // The game waits for a command our display shows. The game's thread, once a frame.
 void waiting(bool now);
 // The same for the buttons and the words of a placement, a time-out or the rival's substitutions.
-void placing(bool now);
+void placing(bool now, bool after_goal); // `after_goal`: its two buttons are ours
 // The same for the words across the screen; `mini`: in a match of four they are a sprite, not a window.
 void announcing(bool now, bool mini);
 // Before the game starts, when its cartridge is the one the addresses belong to.

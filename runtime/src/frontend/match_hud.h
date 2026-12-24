@@ -4,7 +4,7 @@
 // substitutions; the figures at half-time and at the end; in a duel or a shot, the two players face to face with their FP and TP, the totals the game gives, and every command
 // with its cost or the reason it cannot be taken. docs/IE3-MATCH.md, "The match shown by the port".
 //
-// The look is kStyle alone (match_hud.cpp): its colours, sizes and roundings are changed there, never in the drawing.
+// The look is kStyle alone (look.h): its colours, sizes and roundings are changed there, never in the drawing.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT

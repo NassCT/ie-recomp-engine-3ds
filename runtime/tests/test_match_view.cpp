@@ -488,6 +488,15 @@ void test_notices() {
     CHECK(read(f, f, kManager).notice == Notice::ChallengeWon && !read(f, f, kManager).film());
 }
 
+void test_replay() {
+    Fake f;
+    f.w32(kScene, 0x00F3DEF8), f.w8(kScene + 0x0C, 0x3D);
+    Match v = read(f, f, kManager);
+    CHECK(v.on && v.stage == Stage::Replay && !v.play && v.buttons.empty()); // on their way
+    f.w8(kScene + 0x0C, 5);
+    CHECK(read(f, f, kManager).stage == Stage::Other);
+}
+
 void test_goal() {
     Fake f;
     constexpr uint32_t kRing = 0x15700000;
@@ -575,6 +584,7 @@ void test_reward() {
 }
 
 int main() {
+    test_replay();
     test_reward();
     test_notices();
     test_goal();
