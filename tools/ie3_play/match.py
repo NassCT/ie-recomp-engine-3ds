@@ -11,6 +11,7 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
   --game2           second game of a story match (project match rule): in the second half, while Raimon is level
                     or behind, the score is put one goal ahead (ie3lib.force_home_plus1), only once the match clock
                     runs again after half-time. Never in game 1.
+  --feed NAME       passes to that player, who shoots (matches where the story waits for his shot)
   --watch           draws the match (without it the pictures are not drawn until the end)
   --stylus          plays with the stylus alone, as this bot did at first
   --second-half     the match is already in its second half (a session that resumes after half-time)
@@ -21,11 +22,15 @@ import time
 import ie3lib as m
 
 
+SHOT_Z = 330  # the rival's goal line is near z 40, the middle of the pitch near 390; a kick from 328 was a shot
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("seconds", nargs="?", type=float, default=900)
     ap.add_argument("--swap")
     ap.add_argument("--game2", action="store_true")
+    ap.add_argument("--feed")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--stylus", action="store_true")
     ap.add_argument("--second-half", action="store_true")
@@ -122,6 +127,14 @@ def main():
                     "wait 8g"])
             m.log_state("UNSTALL", st)
             stall = 0
+        elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},
+                                                  args.feed)) is not None:
+            if way:
+                m.send([f"hold {way}+a 3g", "wait 8g"])
+            elif live["ball"][1] > SHOT_Z:
+                m.send(["hold up 10g"])  # he runs first: from afar, B is only a pass
+            else:
+                m.send(["hold b 2g", "wait 4g"])
         elif not args.stylus:  # the buttons do better (docs/BUTTON-PLAY.md): run up and shoot, or tackle
             if 0 <= m.ball_holder() < 16:
                 m.send(["hold up 18g", "hold b 2g", "wait 2g"])

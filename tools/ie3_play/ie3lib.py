@@ -183,6 +183,21 @@ def ball_holder():
     return struct.unpack("<i", read_bytes(0x08B442E0 + 0x48, 4))[0]
 
 
+def feed_command(match, name):
+    """The d-pad direction from our ball holder towards the player whose name starts with `name`: "" when he has the
+    ball himself, None when the ball is not ours or he is not on the pitch. Up (smaller z) is the rival's goal."""
+    players, holder = match["players"], match["holder"]
+    target = next((i for i, p in players.items() if i < 16 and p["place"] <= 11 and p["name"].startswith(name)), None)
+    if target is None or not 0 <= holder < 16 or holder not in players:
+        return None
+    if holder == target:
+        return ""
+    dx, dz = (players[target][k] - players[holder][k] for k in ("x", "z"))
+    ways = [w for w, on in (("up", dz < 0), ("down", dz > 0)) if on and abs(dz) * 2.4 > abs(dx)]
+    ways += [w for w, on in (("left", dx < 0), ("right", dx > 0)) if on and abs(dx) * 2.4 > abs(dz)]
+    return "+".join(ways)
+
+
 def set_score(home, away):
     """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
     pid, base = proc()
