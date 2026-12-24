@@ -37,7 +37,11 @@ struct View {
     float beat = 0;                        // and how bright the arrow is as it blinks, 0 to 1
     Picture face;                          // who speaks
     float face_in = 1;                     // how much of it is on the screen, as it slides in from the side
-    std::vector<std::string> answers;      // empty: nothing to choose
+    struct Answer {
+        std::string text;
+        int touch_x = 0, touch_y = 0; // its place on the game's touch screen (320 x 240), for a click on ours
+    };
+    std::vector<Answer> answers; // empty: nothing to choose
     int chosen = 0;
 };
 
@@ -47,7 +51,6 @@ enum Language : int { kEnglish = 1, kFrench = 2, kGerman = 3, kItalian = 4, kSpa
 
 // The window's object: in the manager of the events (button_play_hook.cpp).
 constexpr uint32_t kEvents = 0x08B2BC0Cu, kEventsClass = 0x00F3CE30u, kWindow = kEvents + 0x26B4u;
-constexpr uint32_t kAnswerChosen = kWindow + 0x6729u;
 
 // The box as it is; false when it is closed, or when something in it is not known (the game's own is then shown).
 // `letters`: where the video memory's letters are (hook), 0 when it is not known yet.

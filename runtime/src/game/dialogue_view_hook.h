@@ -18,7 +18,4 @@ void set_on(bool on);
 // What the box shows now; false when it is closed, or the game's own is there. From the window's thread.
 bool shown(View &out);
 
-// The player's click on an answer: the game takes it as chosen, then as with A.
-void choose(int answer);
-
 } // namespace game::dialogue_view

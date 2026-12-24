@@ -61,7 +61,7 @@ buttons: Select asks for the time-out, Start stays the game's.
 
 Every screen of the game belongs to a manager, whose table of functions has one for the buttons (`0x00C9A0EC`) and one
 for the stylus (`0x00C9A23C`), called one after the other on each frame. The runtime watches these two calls
-(`kernel::set_call_hook`):
+(`kernel::add_call_hook`):
 
 - before the first, `button_play.cpp` reads the match in memory, decides, and the buttons it took are removed from what
   the game receives;

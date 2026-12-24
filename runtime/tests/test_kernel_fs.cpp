@@ -217,7 +217,7 @@ void guest_worker_wait_event_then_exit(Ctx *ctx) {
     std::abort();
 }
 
-// A game function that calls another through a pointer the runtime hooks (kernel::set_call_hook), and
+// A game function that calls another through a pointer the runtime hooks (kernel::add_call_hook), and
 // what each part of it waits for: r0 = an event, signalled once per step.
 std::atomic<int> g_hook_step{0};
 
@@ -1147,7 +1147,7 @@ static void test_no_state_inside_a_call_hook() {
     recomp_svc(&ctx, 0x17, 0x100000); // CreateEvent
     CHECK(ctx.r[0] == kernel::RESULT_OK);
     const kernel::Handle event = ctx.r[1];
-    kernel::set_call_hook({GUEST_HOOKED, 0, 0}, test_call_hook);
+    kernel::add_call_hook({GUEST_HOOKED}, test_call_hook); // stays: no other test calls that function
     ctx.r[0] = 0x28u;
     ctx.r[1] = GUEST_WORKER_HOOKED;
     ctx.r[2] = event;
@@ -1184,7 +1184,6 @@ static void test_no_state_inside_a_call_hook() {
         recomp_svc(&ctx, 0x23, 0x100000);
         CHECK(ctx.r[0] == kernel::RESULT_OK);
     }
-    kernel::set_call_hook({}, nullptr);
 }
 
 static void test_shared_memory_reclaim_new_svcs_and_bounds() {

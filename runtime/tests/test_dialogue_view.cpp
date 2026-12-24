@@ -123,6 +123,11 @@ void page() {
     m.w8(kWindow + 0x370D, 1); // the next line is not ready: the letters are those of before
     CHECK(read(m, kVideo, kEnglish, v) && v.rows.empty() && v.shown == 0);
 
+    m = Fake(); // the European letters, as the game's conversion leaves them
+    const uint32_t name = kVideo + 0x800;
+    m.w32(name + 0x10, 0x89BEEF), m.w32(name + 32 + 0x10, '{'), m.w32(name + 64 + 0x10, 0x81BCEF), m.w32(name + 96 + 0x10, 0x9980E2);
+    CHECK(read(m, kVideo, kFrench, v) && v.name == "\xC3\xB9\xC3\x9F!\xE2\x80\x99"); // ù, sharp s, !, apostrophe
+
     std::vector<int> hidden;
     sprites(m, hidden);
     CHECK((hidden == std::vector<int>{2, 4, 3, 5}));
@@ -189,10 +194,13 @@ void answers() {
     Fake m;
     View v;
     m.w32(kWindow + 8, 0x103);
+    m.w16(m.part(2, 14) + 8, 104), m.w16(m.part(2, 14) + 0xA, 48);
+    m.w32(m.part(2, 14) + 0x1C, 248 * 4096), m.w32(m.part(2, 14) + 0x20, 104 * 4096);
     m.w32(kWindow + 0x6724, 7), m.w8(kWindow + 0x6728, 2), m.w8(kWindow + 0x6729, 1);
-    CHECK(read(m, kVideo, kFrench, v) && (v.answers == std::vector<std::string>{"Oui", "Non"}) && v.chosen == 1 && !v.waiting);
-    CHECK(read(m, kVideo, kGerman, v) && v.answers[0] == "Ja");
-    CHECK(read(m, kVideo, 0, v) && v.answers[0] == "Yes");
+    CHECK(read(m, kVideo, kFrench, v) && v.answers.size() == 2 && v.answers[0].text == "Oui" && v.answers[1].text == "Non" && v.chosen == 1 && !v.waiting);
+    CHECK(v.answers[0].touch_x == 245 && v.answers[0].touch_y == 85 && v.answers[1].touch_y == 115);
+    CHECK(read(m, kVideo, kGerman, v) && v.answers[0].text == "Ja");
+    CHECK(read(m, kVideo, 0, v) && v.answers[0].text == "Yes");
     m.w8(kWindow + 0x6728, 3); // more answers than the picture has
     CHECK(!read(m, kVideo, kFrench, v));
     m.w8(kWindow + 0x6728, 2), m.w32(kWindow + 0x6724, 20); // a picture that is not known: the game's box
