@@ -616,23 +616,23 @@ Rgba sample_texture(const Texture &t, float u, float v) {
     s = std::clamp(s, -1e6f, 1e6f), tt = std::clamp(tt, -1e6f, 1e6f);
     if (!(t.mag_linear && smooth_textures())) return fetch_fallback(t, int(std::floor(s)), int(std::floor(tt)));
 
-    s -= 0.5f, tt -= 0.5f;
+    s -= TEXEL_CENTRE, tt -= TEXEL_CENTRE;
     float fs = std::floor(s), ft = std::floor(tt);
     const int x = int(fs), y = int(ft);
-    const int wx = int((s - fs) * 16.0f), wy = int((tt - ft) * 16.0f);
+    const int wx = int((s - fs) * 256.0f), wy = int((tt - ft) * 256.0f);
     Rgba c00 = fetch_fallback(t, x, y);
     Rgba c10 = fetch_fallback(t, x + 1, y);
     Rgba c01 = fetch_fallback(t, x, y + 1);
     Rgba c11 = fetch_fallback(t, x + 1, y + 1);
     if ((wx | wy) == 0) return c00;
-    const int w00 = (16 - wx) * (16 - wy);
-    const int w10 = wx * (16 - wy);
-    const int w01 = (16 - wx) * wy;
+    const int w00 = (256 - wx) * (256 - wy);
+    const int w10 = wx * (256 - wy);
+    const int w01 = (256 - wx) * wy;
     const int w11 = wx * wy;
-    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
-            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
-            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
-            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
+    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 32768) >> 16),
+            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 32768) >> 16),
+            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 32768) >> 16),
+            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 32768) >> 16)};
 }
 
 } // namespace pica
