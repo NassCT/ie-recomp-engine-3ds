@@ -23,6 +23,7 @@
 #include "control_words.h"
 #include "frontend/frontend.h"
 #include "game_memory.h"
+#include "goal_hold.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "match_ai.h"
@@ -101,6 +102,9 @@ match_view::LineUps line_ups;
 match_view::Rewards rewards;
 std::array<match_view::Player, match_view::kPlayers> met; // as last seen: the rivals who scored have left by the page of the victory
 uint32_t loads_before = 0; // savestate::loads()
+goal_hold::Hold score_known; // the score without a goal whose film has not shown it yet
+uint32_t score_loads = 0;    // savestate::loads(), for it
+constexpr uint32_t kGoals = 0x08B40AE8u; // the live score, a byte for each team
 int clicked_before = 0; // Input::command, the last frame
 
 bool faces_made = false; // for this match; let go after it
@@ -203,6 +207,7 @@ void on_pad(Ctx *ctx) {
         press_left = 0;
         publish({});
         film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
+        score_known.reset(), goal_held.store(false, std::memory_order_relaxed), score_told.store(0, std::memory_order_relaxed);
         if (faces_made) forget_portraits(), faces_made = false;
         line_ups = {}, rewards = {}, met = {};
         if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false, false), match_hide::announcing(false, false);
@@ -221,9 +226,20 @@ void on_pad(Ctx *ctx) {
     const match_view::FilmSprites film = match_view::film_sprites(memory, manager);
     film_running.store(film.running, std::memory_order_relaxed);
     goal_announced.store(film.goal(), std::memory_order_relaxed);
+    if (memory.readable(kGoals, 2)) {
+        const int real[2] = {memory.u8(kGoals), memory.u8(kGoals + 1)};
+        const uint32_t loads = savestate::loads();
+        const bool before = score_known.held();
+        score_known.frame(real, film.running, film.goal(), loads != score_loads);
+        score_loads = loads;
+        if (score_known.held() != before) LOG("[match] %d - %d %s", real[0], real[1], before ? "shown" : "decided, its film first");
+        goal_held.store(score_known.held(), std::memory_order_relaxed);
+        score_told.store(1 + score_known.shown[0] * 256 + score_known.shown[1], std::memory_order_relaxed);
+    }
     if (native_match.load(std::memory_order_relaxed)) {
         GuestCalls game(ctx);
         match_view::Match match = match_view::read(memory, game, manager);
+        if (score_known.held()) match.score[0] = score_known.shown[0], match.score[1] = score_known.shown[1];
         // not asked of the drawing itself: a recording plays the same without a window, and in a goal's replay
         const bool ours = !field_elsewhere.load(std::memory_order_relaxed);
         const auto choice = ours ? chooser.frame(match, pad, clicked) : match_view::Chooser::Result{};

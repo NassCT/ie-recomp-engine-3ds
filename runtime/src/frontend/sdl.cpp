@@ -2908,7 +2908,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (!force && !cro_changed && !poll_due && story_active == last_story_active) return;
         last_story_active = story_active;
-        const std::string place = discord::place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        ie3_save::Ie3MemoryState told = last_ie3_mem; // without a goal its film has not shown yet
+        if (int home = 0, away = 0; told.valid && told.scene_id == ie3_save::kScenePlay && !told.is_4v4 && game::button_play::score_to_tell(home, away))
+            told.home_score = uint8_t(home), told.away_score = uint8_t(away);
+        const std::string place = discord::place_for_ie3_state(told, cached_mods, story_active);
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
@@ -2917,7 +2920,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 LOG("discord: place = %s", place.c_str());
             }
         }
-        const std::string en_place = discord::english_place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        const std::string en_place = discord::english_place_for_ie3_state(told, cached_mods, story_active);
         session::place(en_place);
         if (!en_place.empty() && (force || en_place != last_rl_presence)) {
             last_rl_presence = en_place;
@@ -4445,7 +4448,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const uint64_t waited = SDL_GetTicks() - goal_scored_at;
                 const bool announced = game::button_play::goal_announced.load(std::memory_order_relaxed);
                 if (announced) goal_replay::mark_goal(); // the replay then has the ball going in
-                if (announced || waited > 60000 || (waited > 4000 && !game::button_play::film_running.load(std::memory_order_relaxed))) {
+                const bool held = game::button_play::goal_held.load(std::memory_order_relaxed);
+                if (announced || (waited > (game::button_play::score_told.load(std::memory_order_relaxed) ? 500 : 4000) && !held)) { // a goal with no film: a few seconds later (goal_hold.h)
                     goal_scored_at = 0;
                     replay_offer_until = SDL_GetTicks() + 5000;
                 }
