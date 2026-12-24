@@ -198,6 +198,7 @@ The commands come from the game's own functions (Team Ogre Attacks!, Europe), so
 | `0x00DB1BAC` | match, player, rival, command, face, side, byte match+0x2D4+team, `u32 *why`, long shot | Can it be taken; else why: 4 not enough TP, 5 a dribble or a tackle technique against a keeper in his box, 8 partners missing |
 | `0x00DD9738` | technique record, player | Its cost in TP |
 | `0x00DDF9F0` | `0x08B3D6C0`, player, command | How far the technique has evolved |
+| `0x00DEF040` | `0x08B3D6C0`, player, slot of the technique (0-5), `u16 out[2]`, 1: on the pitch only | Finds the partners of a technique (their ids at +0x4E): the film's script asks for them through `0x00C7BDDC`, by the technique, so a film with partners stays black when its player has not learnt it |
 
 `face`: 0 a duel, 1 a shot, 2 a shot on its way; `side`: 0 with the ball, 1 without; `high`: 1 for a duel in the air. Plain
 commands: 1-3 Feint, Charge, Dodge; 10-12 Tackle, Sliding Tackle, Block; 20-23 Shoot, Chip Shot, Volley, Header; 30, 31
