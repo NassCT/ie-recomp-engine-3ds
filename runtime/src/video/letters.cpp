@@ -279,7 +279,7 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     font->sheet_w = f.u16(p.sheets + 24), font->sheet_h = f.u16(p.sheets + 26), font->sheets = int(count);
     const int each = font->columns * font->rows;
     if (each <= 0 || each > 4096 || count > 256 || font->cell_w < 4 || font->cell_h < 4 || (font->sheet_w | font->sheet_h) & 7) return nullptr;
-    if (uint32_t(font->sheet_w) * uint32_t(font->sheet_h) * (font->outlined ? 4 : 1) / 2 > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
+    if (uint64_t(font->sheet_w) * uint32_t(font->sheet_h) * (font->outlined ? 4 : 1) / 2 > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
     font->glyphs.resize(size_t(each) * count);
 
     // which letter each picture is

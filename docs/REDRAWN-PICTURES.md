@@ -35,9 +35,13 @@ The game writes a text as one small rectangle for each letter, cut out of a shee
 - Colours, order, clipping, speed and pages stay the game's: only the corners and the picture of a rectangle change. A
   letter our font lacks (Japanese, the drawings of buttons) or that leans stays the game's.
 
-With HD textures, texts that are pictures are written again too. The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
+`FONT12T` is the same font with a black edge of one pixel, in 4 bits a colour: its light part is fitted the same way, and the edge
+is drawn around ours.
+
+Texts that are pictures are written again too, with either font other than the console's; the rest of these pictures keeps its pixels
+unless HD textures are on. The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
 of a duel show them. `picture_words` reads one letter by letter, by the hash of each shape (`picture_letters.inc`), and
-writes it again in Barlow Semi Condensed Bold with its colours, its shadow and its outline; a badge after it stays. On Team
+writes it again in Barlow Semi Condensed Bold, the nearest to these letters, with its colours, its shadow and its outline; a badge after it stays. On Team
 Ogre Attacks! (English, French, German) 2363 of 2406 are read; the others (words that touch, « Up a tree! ») are only
 redrawn. Spanish and Italian: the accents they alone have are not known yet.
 
