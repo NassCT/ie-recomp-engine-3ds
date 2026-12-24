@@ -857,8 +857,15 @@ private:
     std::string pending_toast_;
 } screenshot_writer;
 
-// the hash of what a screen shows (frame_lock held)
+// whether frames[screen] holds what the screen shows (frame_lock held)
+bool has_pixels(int screen) {
+    return !gpu_frame[screen] &&
+           second_win::has_frame_pixels(frames[screen].size(), frame_width[screen], frame_height[screen]);
+}
+
+// the hash of what a screen shows (frame_lock held); 0 when only the GPU has it
 uint64_t frame_hash(int screen) {
+    if (!has_pixels(screen)) return 0;
     return screen_hash(frames[screen].data(), size_t(frame_width[screen]) * frame_height[screen] * 4);
 }
 
@@ -868,6 +875,7 @@ void save_screens(const std::string &file) {
     std::vector<uint8_t> rgba(size_t(w) * h * 4, 0);
     for (size_t i = 0; i < size_t(w) * h; i++) rgba[i * 4 + 3] = 255;
     for (int screen = 0; screen < 2; screen++) {
+        if (!has_pixels(screen)) continue;
         int x0 = (w - frame_width[screen]) / 2, y0 = screen ? frame_height[0] : 0;
         for (int y = 0; y < frame_height[screen]; y++)
             std::memcpy(&rgba[(size_t(y0 + y) * w + x0) * 4], &frames[screen][size_t(y) * frame_width[screen] * 4],
@@ -1754,11 +1762,13 @@ void save_screen_picture(const std::string &path) {
         screen = si.top_3d_draws > 0 && si.bottom_3d_draws == 0 ? 0 : 1;
     }
     std::lock_guard lk(frame_lock);
-    if (!gpu_frame[screen]) {
+    if (has_pixels(screen)) {
         write_png_async(frames[screen], frame_width[screen], frame_height[screen], path);
         return;
     }
-    std::lock_guard tl(thumbnail_lock); // drawn by the GPU: the window reads it at its next frame
+    // Drawn by the GPU: the window reads it at its next frame. Also right after a quick load, which takes the GPU's
+    // picture away: its size is still there, with no pixels behind it.
+    std::lock_guard tl(thumbnail_lock);
     pending_thumbnail = path;
     pending_thumbnail_screen = screen;
 }
@@ -1878,6 +1888,7 @@ void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height, boo
     }
     std::lock_guard lk(frame_lock);
     gpu_frame[screen] = texture;
+    frames[screen].clear(); // an older picture, whatever the size
     frame_width[screen] = width, frame_height[screen] = height;
     frame_solid_black[screen] = solid_black;
     frame_dirty[screen] = true;
@@ -2924,6 +2935,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (SDL_GPUTexture *t = pica::gpu::lcd_frame(lcd.address, &gw, &gh, &black)) {
                 std::lock_guard lk(frame_lock);
                 gpu_frame[i] = t;
+                frames[i].clear();
                 frame_width[i] = gw, frame_height[i] = gh;
                 frame_solid_black[i] = black;
                 frame_dirty[i] = true;
