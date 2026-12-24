@@ -34,6 +34,9 @@ steps of a character follow each other in one place. If the graphics card has no
 The small screen shown in a corner is first halved when it is drawn at less than half its size, whatever the choice: a
 linear filter alone skipped some of its pixels, and its small names could not be read.
 
+During the 3D scenes of a match the game hides its small screen with a black rectangle over the last picture: it counts as
+an empty screen (`black_veil`, `gpu.cpp`), so its frame goes away until the scene ends.
+
 ## Measured
 
 60 seconds of the same match, 2026-12-24, on a machine without a graphics card: the same frames per second (24.8 to 30);
