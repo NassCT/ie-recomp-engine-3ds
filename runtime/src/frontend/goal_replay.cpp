@@ -21,6 +21,7 @@ struct Logged {
 struct State {
     int frame = 0;          // the game frame now, without replayed ones
     int goal = -1;          // the game frame of the last goal
+    int counted = -1;       // and the one where the score counted it, a moment before its film
     int goals = -1;         // the two teams' goals at the last look (-1 outside a match)
     std::array<Logged, kInputLogFrames> log{};
     int oldest_logged = -1; // the oldest frame still in the log
@@ -59,6 +60,7 @@ void on_game_frame(bool rewinding) {
         if (rewinding) { // the state of the last step back
             const int tag = savestate::rewind_newest_tag();
             if (tag >= 0) g.frame = tag;
+            if (g.goal > g.frame) g.goal = g.counted; // before the film that showed it
             if (g.goal > g.frame) g.goal = -1;
             g.goals = -1;
         } else {
@@ -137,7 +139,7 @@ bool watch_goals(int home, int away) {
     const int goals = home + away;
     const bool goal = g.goals >= 0 && goals == g.goals + 1;
     if (goal) {
-        g.goal = g.frame;
+        g.goal = g.counted = g.frame;
         LOG("[replay] goal at game frame %d (%d - %d)", g.goal, home, away);
     }
     g.goals = goals;

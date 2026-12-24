@@ -45,6 +45,7 @@ constexpr uint32_t kLength = 0x2F4u, kAim = 0x30Cu, kAimSize = 0x80u; // of the 
 constexpr uint32_t kFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16
 constexpr uint32_t kHasExtraTime = 0x0Cu, kHasPenalties = 0x10u; // of the same: what follows a draw
 constexpr uint32_t kRestart = 0x1A8u;          // of the match
+constexpr uint8_t kShootOutPhase = 12;
 constexpr uint32_t kTurn = 0x1A9u;             // of the match: the team that restarts the play, or that kicks
 // What the field announces: one window, a piece of the picture of all the words (+0x0C its first, 0x100 bytes each).
 constexpr uint32_t kNoticePicture = 0x4F8u, kNoticeSize = 0x100u, kWindowW = 0x1Cu, kWindowPicture = 0x40u;
@@ -391,6 +392,10 @@ Notice read_notice(const Memory &m, Calls &game, uint32_t scene, uint32_t match,
 
 // The record the film of a goal has just made of it: at the time on the clock, in the half being played.
 void read_celebration(const Memory &m, uint32_t match, Celebration &out) {
+    if (m.u8(kPhase) >= kShootOutPhase) { // no goal of the match, and the turn changes sides around here
+        out.team = -1, out.counted = true;
+        return;
+    }
     out.team = m.u8(match + kTurn) == 0 ? 1 : 0; // the other one kicks off
     const uint32_t table = m.u32(match + kGoals), last = m.u32(match + kGoalLast + 4 * uint32_t(out.team));
     if (last >= 32 || !heap(m, table, 16 * 64)) return;

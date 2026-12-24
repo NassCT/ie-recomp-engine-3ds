@@ -274,6 +274,12 @@ Seen in two matches against Australia (*Expert*), with `NTR_MATCH_LOG=1`: duel 3
 shot 20 -> 249; keeper 433 -> 30 against our 21, then 21 and 30 in the shot's record. `NTR_MATCH_DUELS=0` keeps the
 game's choice, to compare.
 
+### The goal's film
+
+A goal's word comes over a 3D scene (`0x00F3E58C`); `0x08B48922` (i16) is how far its light is from its own, -256 all black. The one
+who scored is the last goal of the other team than match +0x1A9, once its record has the time shown. A shoot-out plays the same
+film with no record of a goal: the band then says « Penalties » and the match's score, and names nobody.
+
 ### The victory page
 
 After a match won the main scene is `0x00F3F838`; +0x0C is its page: +0x0C the state (5 and 7: closing), +0x0D the step (0

@@ -504,6 +504,9 @@ void test_goal() {
     CHECK(v.celebration.counted && v.celebration.player == 17 && v.light == 1);
     f.w8(0x08B40AE0, 4); // the same time of the other half: an older goal
     CHECK(!read(f, f, kManager).celebration.counted);
+    f.w8(0x08B40AE0, 13); // a shoot-out: the goal is nobody's, and the score stays
+    CHECK(read(f, f, kManager).celebration.team == -1 && read(f, f, kManager).celebration.counted);
+    f.w8(0x08B40AE0, 1);
     f.w16(0x08B48922, uint32_t(-128));
     CHECK(read(f, f, kManager).light == 0.5f);
 }

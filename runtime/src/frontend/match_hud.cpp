@@ -536,13 +536,13 @@ void draw_notice(const Draw &d, const Match &m, float w, float h) {
     std::string under;
     if (m.notice == Notice::Goal) {
         const Player *who = goal.counted ? player(m, goal.player) : nullptr;
-        under = who ? decoded(who->name) : team_name(m, goal.team);
+        under = who ? decoded(who->name) : goal.team < 0 ? ui::L("Penalties") : team_name(m, goal.team);
         if (who) {
             const float side = tall - 2 * edge - 24 * u;
             draw_face(d, {x, line(x + side / 2, 0.5f) - side / 2, side, side}, *who);
             x += side + 26 * u;
         }
-        if (goal.counted && !m.mini) {
+        if (goal.counted && goal.team >= 0 && !m.mini) {
             char time[32];
             std::snprintf(time, sizeof time, "   %02d:%02d", m.seconds / 60, m.seconds % 60);
             under += time;
@@ -551,7 +551,9 @@ void draw_notice(const Draw &d, const Match &m, float w, float h) {
         under = decoded(m.aim);
     }
     const float room = sx - x - 44 * u, tilt = line(x, 0.5f);
-    d.text(d.pen.heavy, 62, x, under.empty() ? tilt : tilt - 22 * u, s.accent, notice_title(m.notice), room);
+    const char *title = notice_title(m.notice);
+    const float size = 62 * std::min(1.0f, room / std::max(1.0f, d.width(d.pen.heavy, 62, title))); // whole, whatever the interface's size
+    d.text(d.pen.heavy, size, x, under.empty() ? tilt : tilt - 22 * u, s.accent, title, room + 1);
     if (!under.empty()) d.text(d.pen.label, 24, x + 4 * u, tilt + 42 * u, s.ink, under.c_str(), room);
 }
 

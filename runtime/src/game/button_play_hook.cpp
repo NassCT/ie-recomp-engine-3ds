@@ -258,7 +258,9 @@ void on_pad(Ctx *ctx) {
         add_faces(match);
         for (size_t i = size_t(match_view::kPlayers) / 2; i < met.size(); i++) {
             match_view::Player &one = match.player[i];
-            if (match.stage != Stage::Reward) met[i] = one;
+            if (match.stage != Stage::Reward) {
+                if (!one.name.empty()) met[i] = one; // a frame with nothing to read keeps them
+            }
             else if (one.name.empty()) one = met[i];
         }
         match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());
