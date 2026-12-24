@@ -159,6 +159,7 @@ std::string decode_ie3_text(const uint8_t *bytes, size_t max_len) {
                 case 0x7B: out.push_back('+'); break;
                 case 0x7E: out += "\xC3\x97"; break; // ×
                 case 0x81: out.push_back('='); break;
+                case 0x8B: out += "\xC2\xB0"; break; // °
                 case 0x93: out.push_back('%'); break;
                 case 0x94: out.push_back('#'); break;
                 case 0x95: out.push_back('&'); break;

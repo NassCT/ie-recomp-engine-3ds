@@ -138,6 +138,9 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
 void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
                      std::vector<SDL_FRect> &answers);
 
+// The button that opens the field's menu, on the top right corner of the touch screen's picture in `area`. Returns where.
+SDL_FRect render_menu_button(SDL_Renderer *renderer, const SDL_FRect &area, float light);
+
 // The mouse for a page that covers the window, in its units.
 struct PageMouse {
     float x = 0, y = 0;

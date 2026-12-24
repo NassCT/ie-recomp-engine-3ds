@@ -208,7 +208,31 @@ The game's own frames under ours are left out (`game/match_hide.{h,cpp}`), only 
 score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The buttons of a choice, their plates and their text
 are « windows »: pictures of the main program that `ina_main3ogre` (`+0x171570`) asks for one by one, through a pointer, with
 `0x0016B864` (`*0x2B23B0`, screen, table, number); those of the field's screen are left out from the moment the choice is
-ours until the game leaves it.
+ours until the game leaves it. The letters of a substitution are on layers of their own, drawn by `0x00164604`
+(object, screen, layer): the field's are left out during a placement, a time-out and a substitution.
+
+### Placement, time-out, substitution, figures
+
+`Match::stage` says which screen of the main scene is shown:
+
+| Screen | Class, state | What is read |
+|---|---|---|
+| Placement | `0x00F3F250`; `0x0E` free, `0x0C` waits for a touch | The touch areas: 0x01 kick off, 0x02 menu |
+| Rival's substitution | the same class, 8 and 9; waits for a touch once +0x34 is down to 0 | The rivals' places (match record +0x57) against those before it: who went out, who came in |
+| Time-out | `0x00F3EAE0`, state 7 | As the placement |
+| Figures at half-time and at the end | `0x00F4066C`, up to state 8, waits in 6 | The table below |
+
+| Figures | Address |
+|---|---|
+| A team's, 16 bytes each | `0x08B3D6C4`: +0 frames with the ball, +4 and +6 its techniques, +0x0B its shots |
+| Goals, 32 records of 16 bytes a team | match +0x1C4: +0 frame of the half (30 a second), +4 the scorer, +8 1, 4, 7 or 10 for a goal of half 1 to 4 |
+| First and last goal of a team | match +0x1C8 + 4 x team, +0x1D8 + 4 x team (-1 none) |
+| Which screen it is | match +0x19C: 8 half-time, 12 the end |
+
+The buttons drawn by the port lie where the game has its own, so a click stays the game's. A substitution whose players
+are not known (a match resumed there) keeps the game's screen, and so does a placement or a time-out with a button that is
+not one of the two above. The hand, T and TS (0x0E to 0x10) are sprites and stay the game's. The figures have two more
+areas, 0x11 and 0x12, the lists of goals.
 
 ## The rivals' commands
 

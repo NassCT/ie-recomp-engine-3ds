@@ -76,6 +76,14 @@ void theme_ground(ImDrawList *dl, ImVec2 size) {
                                 faded(kTheme.light, 0), faded(kTheme.light, 0));
 }
 
+// Over the game's picture, which is still seen on the right; darker below.
+void theme_veil(ImDrawList *dl, ImVec2 size) {
+    const float middle = std::floor(size.x * 0.6f);
+    const ImU32 a = faded(kTheme.ground, kTheme.veil[0]), b = faded(kTheme.ground, kTheme.veil[1]), c = faded(kTheme.ground, kTheme.veil[2]);
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(middle, size.y), a, b, b, a);
+    dl->AddRectFilledMultiColor(ImVec2(middle, 0), size, b, c, c, b);
+}
+
 // The key or the button bound to a control, for the device used last; nothing when none is bound.
 struct ControlKey {
     int code = 0;

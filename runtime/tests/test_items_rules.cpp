@@ -139,6 +139,32 @@ int main() {
         keep_in_range(p, none);
         CHECK(press(p, none, kA, 0).sound == kSoundNo);
     }
+    {  // the whole team at once: what fits first, the meals after, "all" when nothing smaller is left, never over what there is
+        const auto count = [](const std::vector<Step>& plan, int item) { return std::count_if(plan.begin(), plan.end(), [&](const Step& s) { return s.item == item; }); };
+        std::vector<Step> plan = heal_plan(f);
+        CHECK(plan.size() == 4 && count(plan, 1) == 2 && count(plan, 12) == 1 && count(plan, 21) == 1);
+        CHECK(plan[0].place == 2 && plan[0].item == 1);  // 10 FP out of 80: the most tired
+        Facts g;
+        g.lines[0] = {1, kDrink, 9, 25, 1}, g.lines[1] = {3, kDrink, 1, 999, 1}, g.count = 2;
+        g.team[0] = {10, 20, 80, 50, 50}, g.team[1] = {11, 75, 80, 1, 50};  // nothing for the TP; 75 is enough
+        plan = heal_plan(g);
+        CHECK(plan.size() == 3 && count(plan, 1) == 3);  // 20, 45, 70, then 95: not the one that gives all
+        g.lines[0].count = 1;
+        plan = heal_plan(g);
+        CHECK(plan.size() == 2 && count(plan, 3) == 1);
+        Page p = open(f);
+        CHECK(press(p, f, kX, 0).sound == kSoundOk && mode_of(p) == ItemsMode::Heal && p.yes);
+        CHECK(!click(p, f, kItemsGive).give && !press(p, f, kY, 0).sound && !press(p, f, kL, 0).sound && mode_of(p) == ItemsMode::Heal);
+        press(p, f, kRight, 0);
+        CHECK(!press(p, f, kA, 0).heal && mode_of(p) == ItemsMode::List);
+        press(p, f, kX, 0);
+        CHECK(press(p, f, kA, 0).heal && mode_of(p) == ItemsMode::List);
+        press(p, f, kX, 0);
+        CHECK(click(p, f, kItemsYes).heal);
+        Facts well = f;
+        for (Player& who : well.team) who.fp = who.fp_max, who.tp = who.tp_max;
+        CHECK(heal_plan(well).empty() && press(p, well, kX, 0).sound == kSoundNo && mode_of(p) == ItemsMode::List);
+    }
     if (!g_failed) std::printf("ok\n");
     return g_failed ? 1 : 0;
 }

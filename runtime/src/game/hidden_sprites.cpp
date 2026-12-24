@@ -19,6 +19,7 @@ constexpr uint32_t kShade = 0x0016330Cu;   // draws the colour under a part
 constexpr uint32_t kLayerCount = 1920, kLayerSprites = 1924, kEntry = 164, kEntryShown = 5;
 
 std::vector<Source> sources;
+std::vector<Reader> readers;
 std::vector<int> hidden;
 
 const std::vector<int> &ask() {
@@ -50,6 +51,8 @@ void draw_layer(Ctx *ctx, RecompFn fn, const std::vector<int> &out) {
 }
 
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+    if (target == kLayer)
+        for (Reader read : readers) read(ctx);
     const std::vector<int> &out = ask();
     if (out.empty()) return false;
     if (target == kLayer) {
@@ -69,9 +72,10 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
 
 } // namespace
 
-void add_source(Source source) {
+void add_source(Source source, Reader read) {
     if (sources.empty()) kernel::add_call_hook({kLayer, kLetters, kShade}, on_call);
     sources.push_back(source);
+    if (read) readers.push_back(read);
 }
 
 } // namespace game::hidden_sprites

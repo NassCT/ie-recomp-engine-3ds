@@ -22,7 +22,8 @@ constexpr int kEquipOptions = 4;  // take off, items, techniques, formation
 // The page's areas.
 enum EquipArea {
     kEquipPrevious = 0x0B, kEquipNext = 0x0C, // the wheel
-    kEquipBack = 0x34, kEquipOk = 0x36, kEquipOptionsOpen = 0x37, kEquipPlayerBefore = 0x38, kEquipPlayerAfter = 0x39,
+    kEquipBack = 0x34, kEquipOk = 0x36, kEquipOptionsOpen = 0x37, kEquipPlayerBefore = 0x38, kEquipPlayerAfter = 0x39, kEquipBest = 0x3B,
+    kEquipYes = 0x1A, kEquipNo = 0x1B,
     kEquipOption = 0x40,  // + line of the menu
     kEquipSlot = 0x50,    // + place
     kEquipPlayer = 0x60,  // + player
@@ -30,7 +31,7 @@ enum EquipArea {
     kEquipOver = 0x2200,  // + line: the mouse is over it, what it would change shows
 };
 
-enum class EquipMode { Slots, List, Options };
+enum class EquipMode { Slots, List, Options, Best };
 
 struct EquipItem {
     int item = 0;    // 0: nothing
@@ -54,7 +55,9 @@ struct EquipView {
     int lines = 0, scroll = 0, line = 0;
     std::string about;              // the cartridge's words on the chosen thing
     int stats[kEquipStats] = {};
-    int change[kEquipStats] = {};   // what the chosen line would do
+    int change[kEquipStats] = {};   // what the chosen line would do, or all of `best`
+    EquipItem best[kEquipSlots];    // better than what is worn, 0: nothing is
+    bool can_best = false, yes = false;
     bool can_take_off = false;
     int option = 0;
     float fresh = 0;                // something has just been put on or taken off, 1 to 0

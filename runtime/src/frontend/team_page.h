@@ -347,9 +347,9 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
         }
         const TeamTechnique &t = v.techniques[size_t(i)];
         kit_tag(dl, tx, cy, kind_w, 11.5f, kKitKind[std::clamp(t.kind, 0, 5)], kinds[std::clamp(t.kind, 0, 5)]);
-        char cost[32] = "", grown[32] = "";
+        char cost[32] = "";
+        const char *const grown = t.grown.c_str();
         if (t.kind != 5 && t.cost > 0) std::snprintf(cost, sizeof cost, "%s %d", ui::L("TP"), t.cost);
-        if (t.level > 0) std::snprintf(grown, sizeof grown, "%s%d", ui::L("Lv."), t.level);
         const float cost_w = text_size(g_st.fonts.text, 14, cost).x, grown_w = text_size(g_st.fonts.label, 13, grown).x;
         // What it costs and its level are at the end of the line, or under the name where the sheet is narrow.
         const bool under = hi.x - name_x < U(200) && (*cost || *grown);
@@ -362,8 +362,8 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
             if (*cost) kit_text(dl, g_st.fonts.text, 14, right -= cost_w, cy, kMute, cost, cost_w), right -= U(8);
             if (*grown) kit_text(dl, g_st.fonts.label, 13, right -= grown_w, cy, kYellow, grown, grown_w), right -= U(8);
         }
-        const float used = kit_text(dl, g_st.fonts.bold, 18, name_x, up, IM_COL32_WHITE, t.name.c_str(), right - name_x - (t.blocks ? U(16) : 0));
-        if (t.blocks) kit_text(dl, g_st.fonts.heavy, 12, name_x + used + U(4), up - U(6), kKitKind[2], "B", U(14));
+        const float used = kit_text(dl, g_st.fonts.bold, 18, name_x, up, IM_COL32_WHITE, t.name.c_str(), right - name_x - (t.sign ? U(16) : 0));
+        kit_sign(dl, t.sign, name_x + used, up, 12);
     }
     const float bottom = hi.y - foot + U(8);
     dl->AddLine(ImVec2(lo.x, bottom), ImVec2(hi.x, bottom), kLine, 1);

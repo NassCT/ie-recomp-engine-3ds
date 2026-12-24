@@ -3,6 +3,7 @@
 #include "match_view.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace game::match_view {
 namespace {
@@ -31,6 +32,13 @@ constexpr uint32_t kFirstButton = 0x2D;        // the touch area of the first co
 constexpr int kAreaLetGo = 0x03, kAreaNextPlayer = 0x2C; // of a shot on its way
 
 constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u, kClassScene3D = 0x00F3E58Cu;
+constexpr uint32_t kClassPlacement = 0x00F3F250u, kClassTimeOut = 0x00F3EAE0u, kClassStats = 0x00F4066Cu;
+constexpr int kIconFirst = 0x0E, kIconLast = 0x10; // the hand, T and TS, which stay the game's
+constexpr uint32_t kStatsLast = 8;             // the steps after it show something else
+constexpr uint32_t kFigures = 0x08B3D6C4u;     // 16 bytes a team: frames with the ball, +4 and +6 techniques, +0x0B shots
+constexpr uint32_t kGoals = 0x1C4u, kGoalFirst = 0x1C8u, kGoalLast = 0x1D8u; // of the match: a ring of 32 records a team
+constexpr uint32_t kPeriod = 0x19Cu;           // 8 at half-time, 12 at the end
+constexpr float kMiddleX = 310, kMiddleZ = 383;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
 constexpr uint8_t kStatePlay = 4;
 // The state of the main scene and its step while it waits for a command (its touch handler, +0xD0E68).
@@ -86,7 +94,8 @@ void read_players(const Memory &m, const Roster &r, Match &out) {
         o.name = bytes(m, p + 0x1C, 16);
         o.element = m.u8(p + 0x62);
         o.shirt = m.u16(p + 0x96);
-        o.keeper = m.u8(record + 0x57) == 1;
+        o.place = m.u8(record + 0x57);
+        o.keeper = o.place == 1;
         o.fp = m.u16(record + 0x34), o.fp_max = m.u16(p + 0x6C);
         o.tp = m.u16(record + 0x36), o.tp_max = m.u16(p + 0x6E);
         if (!heap(m, place, 0x20)) continue;
@@ -225,6 +234,41 @@ uint32_t match_object(const Memory &m) {
     return heap(m, match, 0x2D8) ? match : 0;
 }
 
+Stage stage_of(const Memory &m, uint32_t scene) {
+    const uint32_t type = m.u32(scene), state = m.u8(scene + kSceneState);
+    if (type == kClassTimeOut) return Stage::TimeOut;
+    if (type == kClassStats) return state <= kStatsLast ? Stage::Stats : Stage::Other;
+    if (type != kClassPlacement) return Stage::Other;
+    return button_play::shows_change(state) ? Stage::Change : Stage::Placement;
+}
+
+void read_figures(const Memory &m, uint32_t match, Match &out) {
+    const uint32_t table = m.u32(match + kGoals);
+    uint32_t ball[2];
+    for (uint32_t t = 0; t < 2; t++) {
+        const uint32_t at = kFigures + 16 * t;
+        Figures &f = out.figures[t];
+        ball[t] = m.u32(at);
+        f.shots = std::min<int>(m.u8(at + 0x0B), 99);
+        f.techniques = std::min(m.u16(at + 4) + m.u16(at + 6), 99);
+        const int32_t last = int32_t(m.u32(match + kGoalLast + 4 * t));
+        if (last < 0 || last >= 32 || !heap(m, table, 16 * 64)) continue;
+        int32_t i = int32_t(m.u32(match + kGoalFirst + 4 * t));
+        if (i < 0 || i >= 32) i = 0;
+        for (int n = 0; n < 32; n++, i = (i + 1) % 32) {
+            const uint32_t goal = table + 16 * (32 * t + uint32_t(i));
+            const uint8_t kind = m.u8(goal + 8); // 1, 4, 7, 10: a goal of the half 1 to 4
+            if (kind % 3 == 1 && kind <= 10) f.goals.push_back({int(int16_t(m.u16(goal + 4))), kind / 3 + 1, int(m.u32(goal) / 30)});
+            if (i == last) break;
+        }
+    }
+    if (const uint64_t all = uint64_t(ball[0]) + ball[1]) {
+        out.figures[0].possession = int((uint64_t(ball[0]) * 100 + all / 2) / all);
+        out.figures[1].possession = 100 - out.figures[0].possession;
+    }
+    out.over = m.u8(match + kPeriod) >= 11;
+}
+
 } // namespace
 
 Match read(const Memory &m, Calls &game, uint32_t manager) {
@@ -236,7 +280,8 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
     const Roster r = roster(m);
     if (!r.count) return out;
     read_players(m, r, out);
-    out.on = m.u32(scene) == kClassAction;
+    out.stage = stage_of(m, scene);
+    out.on = m.u32(scene) == kClassAction || out.stage != Stage::Other;
     out.scene = out.on || m.u32(scene) == kClassScene3D;
     out.play = out.on && m.u8(scene + kSceneState) == kStatePlay;
     for (uint32_t t = 0; t < 2; t++) {
@@ -249,6 +294,16 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
     if (out.holder >= r.count) out.holder = -1;
     out.ball_x = units(m.u32(kBall)), out.ball_z = units(m.u32(kBall + 4));
     out.view_x = float(int32_t(m.u32(kCameraX))), out.view_z = float(int32_t(m.u32(kCameraX + 4)));
+
+    out.kick_off = std::abs(out.ball_x - kMiddleX) < 8 && std::abs(out.ball_z - kMiddleZ) < 8;
+    if (out.stage != Stage::Other) {
+        for (const button_play::Area &b : button_play::read_areas(m)) {
+            if (b.id == kButtonGo || b.id == kButtonMenu) out.buttons.push_back(b);
+            else if (out.stage != Stage::Stats && (b.id < kIconFirst || b.id > kIconLast)) out.on = false; // a button we don't know: the game's screen
+        }
+        if (out.stage == Stage::Stats) read_figures(m, match, out);
+        return out;
+    }
 
     const Asked a = asked(m, match, scene);
     if (a.face == Face::None) return out;
@@ -282,6 +337,28 @@ bool button_of(const Memory &m, int place, button_play::Area &out) {
     for (const button_play::Area &a : button_play::read_areas(m))
         if (a.id == place) return out = a, true;
     return false;
+}
+
+void LineUps::frame(Match &v) {
+    if (v.stage != Stage::Change) {
+        found_.clear();
+        if (!v.on) return;
+        if (!v.play && known_) return;
+        for (int i = 0; i < kPlayers; i++) place_[i] = v.player[i].place;
+        known_ = true;
+        return;
+    }
+    if (known_) {
+        found_.clear();
+        for (int in = kPlayers / 2; in < kPlayers; in++) {
+            const int place = v.player[in].place;
+            if (place < 1 || place > 11 || (place_[in] >= 1 && place_[in] <= 11)) continue;
+            for (int out = kPlayers / 2; out < kPlayers; out++)
+                if (place_[out] == place && v.player[out].place > 11) found_.push_back({out, in});
+        }
+    }
+    v.changes = found_;
+    if (found_.empty()) v.on = false;
 }
 
 Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int clicked) {
