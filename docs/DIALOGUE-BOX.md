@@ -53,4 +53,5 @@ Addresses of the running game (`ina_main3ogre.cro` at `0x00C6B000`). Window = ev
 | Drawing functions, called through pointers | `0x0016F654` the sprites' pictures (a layer of its own), `0x00163DFC` the letters of a part (r4), `0x0016330C` the colour under a part (r4) |
 
 Of two faces the brightest is who speaks. The face is 16 colours, a picture and what is put over it (eyes, mouth), with
-colours in its own file or in a texture of their own.
+colours in its own file or in a texture of their own. A part's depth is at +0x24 (the greatest in front): the players and
+the managers are a head, then a body behind it.

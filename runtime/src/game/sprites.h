@@ -28,6 +28,7 @@ public:
         uint16_t colour = 0; // 5 bits each: red, green, blue
         int w = 0, h = 0, u = 0, v = 0;
         float x = 0, y = 0;  // on the screen
+        int32_t depth = 0;   // the greatest is in front
         int light() const { return ((colour & 31) + (colour >> 5 & 31) + (colour >> 10 & 31)) * alpha; }
     };
     struct Texture {
@@ -49,6 +50,7 @@ public:
         out.at = p;
         out.y = float(int32_t(m.u32(at + 0xC)) + int32_t(m.u32(p + 0x20))) / 4096;
         out.x = float(int32_t(m.u32(at + 8)) + int32_t(m.u32(p + 0x1C))) / 4096;
+        out.depth = int32_t(m.u32(p + 0x24));
         out.picture = m.u8(p), out.palette = m.u8(p + 1);
         out.visible = m.u16(p + 2) & 2;
         out.alpha = m.u8(p + 4), out.colour = m.u16(p + 6);
