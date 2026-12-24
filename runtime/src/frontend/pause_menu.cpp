@@ -1118,17 +1118,18 @@ std::vector<std::string> resolution_names(int auto_scale) {
 
 // Whose screens the game shows.
 bool interface_row() {
-    static const char *const kValues[] = {"original", "original_hd", "new"};
     Settings &s = settings();
     section_header(ui::L("INTERFACE"), true);
-    int index = s.screens == "original" ? 0 : s.screens == "original_hd" ? 1 : 2;
-    if (!choice_row("disp_interface", ui::L("Game interface"), index, {ui::L("Original"), ui::L("Original HD"), ui::L("New interface")},
-                    ui::L("Original: the console's screens. Original HD: the same ones, smoothed. New: our own screens. Change at any time, your game stays the same.")))
-        return false;
-    s.screens = kValues[std::clamp(index, 0, 2)];
-    // Its boxes, faces and letters are drawn with the 3D: at twice the console's size there is no room for smooth outlines.
-    if (index == 1 && !s.resolution_auto && s.resolution <= 2) s.resolution_auto = true;
-    return true;
+    int index = s.screens == "native" ? 1 : 0;
+    bool changed = choice_row("disp_interface", ui::L("Game interface"), index, {ui::L("Original"), ui::L("New interface")},
+                              ui::L("Original: the console's screens. New: our own screens. Change at any time, your game stays the same."));
+    if (changed) s.screens = index == 1 ? "native" : "original";
+    static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
+    int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
+    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Console pixels"), ui::L("Game font, HD"), ui::L("Menu font")},
+                   ui::L("The letters of the game's texts. Console pixels: as on the 3DS. Game font, HD: the same letters with clean edges. Menu font: the one of these menus.")))
+        s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
+    return changed;
 }
 
 // What changes the picture itself.
@@ -1163,6 +1164,9 @@ bool picture_rows() {
                               : ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."),
                    as_console))
         s.smooth_textures = smooth, changed = true;
+
+    changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
+                          ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels."));
 
     int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
     if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
@@ -3733,6 +3737,8 @@ void restore_page() {
         s.filter_mode = d.filter;
         s.smooth_textures = d.smooth_textures;
         s.screens = d.screens;
+        s.text_font = d.text_font;
+        s.hd_textures = d.hd_textures;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;

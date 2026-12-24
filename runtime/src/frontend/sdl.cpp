@@ -134,9 +134,26 @@ void set_match_difficulty(const std::string &chosen) {
 void set_screens(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_INTERFACE");
     const std::string shown = forced ? forced : chosen;
-    const bool on = shown == "new";
+    const bool on = shown == "native" || shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
-    pica::set_redrawn_textures(shown == "original_hd");
+}
+
+// The game's letters: the console's pixels (ds), the same letters as clean outlines (game_hd), or the menus' (sharp).
+// NTR_TEXT_FONT wins, as above.
+std::string text_font(const Settings &s) {
+    static const char *const forced = std::getenv("NTR_TEXT_FONT");
+    return forced && *forced ? forced : s.text_font;
+}
+void set_pictures(const Settings &s) {
+    const std::string font = text_font(s);
+    pica::set_text_look(font == "game_hd" ? pica::TextLook::Game : font == "sharp" ? pica::TextLook::Sharp : pica::TextLook::Console);
+    pica::set_redrawn_textures(s.hd_textures);
+}
+
+// Where the automatic 3D resolution starts. The letters and the HD textures are drawn with the 3D: they start at the
+// largest size, near the window's own, and a PC that does not keep up goes down from there.
+int auto_start_scale(const Settings &s) {
+    return s.hd_textures || text_font(s) != "ds" ? pica::AutoResolution::kSteps.back() : pica::AutoResolution::kStartScale;
 }
 
 void set_current_place(const std::string &place) {
@@ -1384,6 +1401,8 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 
 SDL_ScaleMode scale_mode() {
     if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
+    // squares stay square, and an outline keeps its smooth edge
+    if (pica::text_look() != pica::TextLook::Console && settings().filter == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
@@ -1865,6 +1884,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
                 set_screens(hs.screens);
+                set_pictures(hs);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1986,7 +2006,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
-        s.screens = "original"; // a scripted run reads the game's own screens
+        s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2223,7 +2243,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
+    pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
     pica::set_smooth_textures(s.smooths_textures());
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
@@ -2693,6 +2713,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
+    int auto_res_start = 0; // where it started: another interface can start elsewhere
     uint64_t auto_prev_present_ns = 0;
     // The PC does not keep up with the 3D resolution chosen by hand (perf_warning.h, as on the DS
     // games): the player is told once (a notice over the game, then a question in the pause menu)
@@ -2734,14 +2755,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (s.resolution_auto) {
             if (kernel::fixed_clock()) {
                 auto_res_configured = false;
-                const int fixed_s = pica::AutoResolution::kStartScale;
+                const int fixed_s = auto_start_scale(s);
                 pica::set_resolution_scale(fixed_s);
                 pause_menu::set_auto_resolution_scale(fixed_s);
             } else {
                 const uint64_t now_ns = SDL_GetTicksNS();
                 const uint64_t pica_serial = pica::take_frame_timing().serial;
+                const int wanted = auto_start_scale(s);
+                if (auto_res_start != wanted) auto_res_configured = false;
                 if (!auto_res_configured) {
-                    const int start_s = is_startup ? pica::AutoResolution::kStartScale : pica::resolution_scale();
+                    const int start_s = is_startup || auto_res_start != wanted ? wanted : pica::resolution_scale();
+                    auto_res_start = wanted;
                     auto_res.configure(now_ns, start_s);
                     auto_res_configured = true;
                     auto_res_feeder.reset(pica_serial, top_frames.load(std::memory_order_relaxed));
@@ -3005,8 +3029,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
-                      s.widescreen_margin, s.camera_zoom);
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d font %s hd %d", pica::resolution_scale(), int(s.smooths_textures()),
+                      s.widescreen_margin, s.camera_zoom, s.text_font.c_str(), int(s.hd_textures));
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
             preview_st.uploaded = false; // the window takes it before the menu's next frame
@@ -4734,6 +4758,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
         set_screens(s.screens);
+        set_pictures(s);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {

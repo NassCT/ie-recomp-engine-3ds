@@ -110,7 +110,9 @@ struct IeConfigValues {
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
-    std::string screens = "original_hd";       // [video] interface: original, original_hd, new (as on DS)
+    std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
+    bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int camera_zoom = 90;                      // 60..120

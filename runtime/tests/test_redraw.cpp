@@ -67,7 +67,7 @@ const Rows kSprite = {"        ", "   ##   ", "  ####  ", " ###### ", " ###### "
 } // namespace
 
 int main() {
-    for (int scale = 2; scale <= 4; scale++) {
+    for (int scale = 2; scale <= 8; scale++) {
         const Picture frame = picture(kFrame), i = picture(kLetterI);
         check(unchanged(frame, larger(frame, scale), scale), "a frame keeps its square corners", scale);
         check(unchanged(i, larger(i, scale), scale), "an i keeps its dot and its straight stroke", scale);
@@ -105,7 +105,7 @@ int main() {
         check(partly, "the edge of a sprite is smooth", scale);
     }
 
-    check(redraw::scale_for(64, 64) == 4 && redraw::scale_for(256, 256) == 4, "a usual texture is four times larger", 4);
+    check(redraw::scale_for(64, 64) == 8 && redraw::scale_for(256, 256) == 6, "a usual texture is six or eight times larger", 8);
     check(redraw::scale_for(512, 256) == 2 && redraw::scale_for(512, 512) == 2, "a large one twice", 2);
     check(redraw::scale_for(1024, 512) == 1 && redraw::scale_for(2, 64) == 1, "a very large or tiny one is left as it is", 1);
 

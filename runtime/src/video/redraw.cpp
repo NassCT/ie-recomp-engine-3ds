@@ -13,8 +13,9 @@ namespace {
 enum Cut { kNone, kSlant, kFlat, kSteep, kBoth, kCuts };
 
 // How much of each enlarged pixel a cut of the bottom right corner covers, out of 256. The other corners are its mirrors.
-using Cover = std::array<std::array<uint16_t, 16>, kCuts>;
-constexpr Cover cover_of(int scale) {
+constexpr int kLargest = 8;
+using Cover = std::array<std::array<uint16_t, kLargest * kLargest>, kCuts>;
+Cover cover_of(int scale) {
     Cover out{};
     constexpr int kFine = 16; // measures inside an enlarged pixel, each way
     const float side = float(scale * kFine);
@@ -32,7 +33,7 @@ constexpr Cover cover_of(int scale) {
             }
     return out;
 }
-const Cover kCover[3] = {cover_of(2), cover_of(3), cover_of(4)};
+const Cover kCover[kLargest - 1] = {cover_of(2), cover_of(3), cover_of(4), cover_of(5), cover_of(6), cover_of(7), cover_of(8)};
 
 struct Pixel {
     int r, g, b, a;
@@ -112,7 +113,7 @@ void mix(uint8_t *out, const Pixel &in, int part) {
 
 int scale_for(uint32_t width, uint32_t height) {
     const uint64_t pixels = uint64_t(width) * height;
-    return width < 4 || height < 4 || pixels > 512 * 512 ? 1 : pixels > 256 * 256 ? 2 : 4;
+    return width < 4 || height < 4 || pixels > 512 * 512 ? 1 : pixels > 256 * 256 ? 2 : pixels > 128 * 128 ? 6 : 8;
 }
 
 std::vector<uint8_t> enlarge(const uint8_t *rgba, uint32_t width, uint32_t height, int scale) {

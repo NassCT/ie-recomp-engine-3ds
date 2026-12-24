@@ -1055,11 +1055,14 @@ bool redrawn_by_env(bool on) {
     const char *env = std::getenv("NTR_REDRAWN");
     return env && *env ? *env == '1' : on;
 }
+std::atomic<TextLook> text_look_now{TextLook::Console};
 std::atomic<bool> redrawn_enabled{redrawn_by_env(false)};
 } // namespace
 
 void set_smooth_textures(bool on) { smooth_textures_enabled.store(smooth_by_env(on), std::memory_order_relaxed); }
 
+void set_text_look(TextLook look) { text_look_now.store(look, std::memory_order_relaxed); }
+TextLook text_look() { return text_look_now.load(std::memory_order_relaxed); }
 void set_redrawn_textures(bool on) { redrawn_enabled.store(redrawn_by_env(on), std::memory_order_relaxed); }
 bool redrawn_textures() { return redrawn_enabled.load(std::memory_order_relaxed); }
 

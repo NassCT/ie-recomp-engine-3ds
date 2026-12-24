@@ -627,6 +627,7 @@ class DocumentationAndHygieneTest(unittest.TestCase):
             "Noto Sans JP",
             "SDL3",
             "OFL-BarlowSemiCondensed.txt",
+            "OFL-Inter.txt",
             "OFL-Kanit.txt",
             "OFL-NotoSansJP.txt",
         ):
