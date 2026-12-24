@@ -18,13 +18,13 @@ constexpr uint32_t kCommands = kMatch + 0x7D4u, kCommandSize = 36, kCommandCount
 constexpr size_t kItemSize = 44, kLine = 32;
 constexpr uint32_t kItemCount = 1024, kBag = 0x08B40A60u + 0xB0; // how many of each, a byte
 
-} // namespace
-
 std::string letters(const Memory &m, uint32_t at, size_t size) {
     std::vector<uint8_t> bytes(size);
     for (size_t i = 0; i < size; i++) bytes[i] = m.u8(at + uint32_t(i));
     return file_text(bytes, 0, size);
 }
+
+} // namespace
 
 std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone) {
     std::vector<std::pair<uint16_t, uint32_t>> out;

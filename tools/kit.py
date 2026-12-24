@@ -35,6 +35,7 @@ LICENSE_FILES = (
     ("THIRD_PARTY.md", "THIRD_PARTY.md"),
     ("runtime/third_party/imgui/LICENSE.txt", "LICENSE-imgui.txt"),
     ("runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt", "OFL-BarlowSemiCondensed.txt"),
+    ("runtime/src/frontend/ui/fonts/OFL-Inter.txt", "OFL-Inter.txt"),
     ("runtime/src/frontend/ui/fonts/OFL-Kanit.txt", "OFL-Kanit.txt"),
     ("runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt", "OFL-NotoSansJP.txt"),
     ("runtime/src/video/post/shaders/LICENSE-fidelityfx-fsr.txt", "LICENSE-fidelityfx-fsr.txt"),

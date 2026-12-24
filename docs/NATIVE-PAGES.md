@@ -2,11 +2,12 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament**, the **training spots**, the **relations map** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament**, the **training spots** and the **field's menu** that opens them.
 
-They are the *New* choice of Pause › Display › « Game interface », changed at once, without a restart; *Original HD* is the one at the start
-(`interface` under `[video]`, the DS games' key): `original` is the console's own screens and dialogue box, `original_hd`
-the same ones drawn again with smooth outlines, `new` ours, with the matches (IE3-MATCH.md) and the dialogue box.
+They are the *New* choice of Pause › Display › « Game interface », changed at once, without a restart; *Original* is the one at the start
+(`interface` under `[video]`, the DS games' key): `original` is the console's own screens and dialogue box, `native` ours,
+with the matches (IE3-MATCH.md) and the dialogue box. The older names `original_hd` and `new` are still read. The letters
+and the pictures have their own settings (REDRAWN-PICTURES.md).
 `NTR_INTERFACE` in the environment wins, to compare; without a window it is `original` unless that one is given.
 
 ## How it works
@@ -44,7 +45,6 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/shirts_page.cpp` | the shirts |
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
 | `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
-| `game/relations_page.cpp`, `relations_rules.h` | the relations map: who can join, the chests; its rules: `test_relations_rules` |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
@@ -53,7 +53,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `tournament_page.h`, `train_page.h`, `relations_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `tournament_page.h`, `train_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -340,23 +340,6 @@ What it gave (class 0x00F3DE08): the game trains the player as this screen opens
 spot at +0x60, before and after at +0x68 and +0x6C, the same of the stat that went down at +0x70 and +0x74 and its spot at +0x78,
 +0x7C as far as they go. Its state is at +0x10, 5 ready, 6 leaving.
 
-## Relations map
-
-The map of who knows whom, where players are recruited for friendship points (scene 0x87, class 0x00F40A80). The game shows
-one ninth of it at a time; the page has it around the chosen player, or whole (X, or the wheel). L and R go to the last or next who can join.
-
-The screen keeps: its state at +0xD4 (5 ready, 6 leaving) and what it does at +0xD5 (0 the map, else a question or a
-message), the chosen node at +0x3D7, the ninth seen at +0x3D8, how many nodes and links at +0x3E0 and +0x3E2, its sentence at +0x3F2 and
-the node it is about at +0x9B8. The nodes are at the address in +0x4F8, 28 bytes each: ninth, what is asked first and how
-much (+1, +0x14), cost (+4), place (+6, +8), player (+0xA), what it is (+0xC: the start, a player, a chest, a gate, a player
-of the edge); the links at the address in +0x950, 8 bytes each. The chests are from +0x4FC, 0x44 bytes each, and can be opened when the byte at +0x9D0 + number
-is set. The save (`0x08B40A60`) has the gates at +0xC6C, the links at +0xC74, the chests opened at +0xC93, who ever joined at +0x76C.
-
-The page asks the game itself who is reached, what is met and which gates are passed, and moves the game's cursor with its own: the words
-and the sheet come from there, and the console's screen shows the same player if the interface is changed. The game's "yes"
-(`0x22228C`) is only ever jumped to, so it is not a function that can be called: the page does the same, points, event and end.
-The number of those who can join counts the ones who never joined; the game's own number also has those who already did.
-
 ## The game's settings
 
 "System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on (not over the game's own
@@ -463,8 +446,3 @@ sound player. Not seen: the walk itself, the levels by ear, a match.
 Tournament, same save: the table of the day beside the game's, then eleven others by their number put in memory; buttons, mouse, a savestate loaded on the
 page. The results against friends: the game's four figures, then a record put in memory for another title. French. Not
 seen: a gamepad, Windows, the three editions, a table given by the story.
-
-Relations map, same save, opened from the Items screen with its number put in memory, 2026-12-24, French, friendship points put in
-memory: one player recruited, with the same points, story variables and way out as the game's own screen; left without; a sheet of
-the start and one of the far corner beside the game's; every link opened in memory, a chest opened, the mouse, the interface changed on the page. Not
-seen: the story's event of the player who joins, a gamepad, Windows.

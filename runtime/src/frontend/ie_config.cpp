@@ -391,7 +391,15 @@ std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::fi
     return {};
 }
 
-std::string default_ie3_ini(const std::string &game_title) {
+std::string ie_first_language(const std::string &pc_language) {
+    std::string code = to_lower_ascii(trim_ascii(pc_language));
+    code = code.substr(0, code.find_first_of("-_.@"));
+    for (const char *known : {"en", "fr", "it", "ja", "es", "de"})
+        if (code == known) return code;
+    return "en";
+}
+
+std::string default_ie3_ini(const std::string &game_title, const std::string &language) {
     std::ostringstream s;
     s << "; Settings of the " << (game_title.empty() ? "Inazuma Eleven 3" : game_title) << " port.\n"
       << "; Created on the first run. Delete this file to go back to the defaults.\n"
@@ -421,9 +429,13 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "filter = nearest\n"
       << "; Bilinear filtering of the 3D world's textures (menus, HUD and 2D sprites always stay crisp).\n"
       << "smooth_textures = false\n"
-      << "; The game's screens: original (the console's own), original_hd (the same ones, drawn again with smooth outlines)\n"
-      << "; or new (the port's own dialogues, menus, pages and matches, for the whole window).\n"
-      << "interface = original_hd\n"
+      << "; The game's screens: original (the console's own) or native (the port's own dialogues, menus, pages and\n"
+      << "; matches, for the whole window).\n"
+      << "interface = original\n"
+      << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
+      << "text_font = game_hd\n"
+      << "; The 2D pictures drawn again larger, with smooth outlines.\n"
+      << "hd_textures = false\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
@@ -463,7 +475,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "\n"
       << "[ui]\n"
       << "; Language of the pause menu: en, fr, it, ja, es, de, or one that players translated (pl, pt-BR).\n"
-      << "language = en\n"
+      << "language = " << language << "\n"
       << "achievement_popups = true\n"
       << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
       << "; menu shows them too during a match.\n"
@@ -592,7 +604,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.smart_layout = ini.get_bool("video", "smart_layout", true);
 
     std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "auto"));
-    // A file from before the choice of the interface, with the size that came with it: Original HD needs a larger one.
+    // A file from before the choice of the interface, with the size that came with it: the HD letters need a larger one.
     if (res == "2" && ini.get("video", "interface", "").empty()) res = "auto";
     if (res == "auto") {
         v.resolution_3d_auto = true;
@@ -609,8 +621,13 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
     // native_screens, of older files, was the switch of a test: it says nothing of what is wanted now.
-    const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "original_hd")));
-    v.screens = screens == "original" || screens == "new" ? screens : "original_hd";
+    // original_hd and new are the names of older files.
+    const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "")));
+    v.screens = screens == "native" || screens == "new" ? "native" : "original";
+    // An older file that asks for the console's screens as they are asks for its letters too.
+    const std::string letters = to_lower_ascii(trim_ascii(ini.get("video", "text_font", screens == "original" ? "ds" : "game_hd")));
+    v.text_font = letters == "ds" || letters == "sharp" ? letters : "game_hd";
+    v.hd_textures = ini.get_bool("video", "hd_textures", false);
 
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
     if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
@@ -746,6 +763,8 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "filter", v.filter);
     ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
     ini.set("video", "interface", v.screens);
+    ini.set("video", "text_font", v.text_font);
+    ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));

@@ -859,14 +859,22 @@ void rewind_drop() {
     g_rw.spare = {};
 }
 
+// Up to 256 MB are freed in small pieces, in the heap of whichever guest thread took each state; the
+// next states go to other heaps (a load or a rewind step makes new threads). glibc would keep it all, in
+// up to 8 heaps per processor: some gigabytes after a few rewinds. Other systems have one heap.
+void give_memory_back() {
+#ifdef __GLIBC__
+    const auto started = std::chrono::steady_clock::now();
+    malloc_trim(0);
+    LOG("rewind: free memory given back in %.1f ms",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+#endif
+}
+
 void rewind_clear() {
     std::lock_guard lk(g_rw_lock);
     rewind_drop();
-#ifdef __GLIBC__
-    // Up to 256 MB were freed in small pieces, in the heap of whichever guest thread took each state; the
-    // next states go to other heaps (a load makes new threads). The C library would keep it all.
-    malloc_trim(0);
-#endif
+    give_memory_back();
 }
 
 void rewind_take() {
@@ -1215,6 +1223,7 @@ bool rewind_frame(bool held) {
         if (!held) {
             if (g_rw.held) {
                 LOG("rewind: released");
+                give_memory_back(); // every step freed states and made new threads
                 notify(Event::RewindReleased, 0);
             }
             g_rw.held = false;

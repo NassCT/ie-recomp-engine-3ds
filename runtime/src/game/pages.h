@@ -14,7 +14,6 @@
 #include "index_view.h"
 #include "items_view.h"
 #include "records_view.h"
-#include "relations_view.h"
 #include "save_view.h"
 #include "shirts_view.h"
 #include "shop_view.h"
@@ -25,7 +24,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Train, Relations, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Train, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -44,7 +43,6 @@ struct View {
     ShirtsView shirts;
     TournamentView tournament;
     TrainView train;
-    RelationsView relations;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }

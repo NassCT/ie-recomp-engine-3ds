@@ -43,7 +43,9 @@ static void test_defaults_and_mapping() {
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
     CHECK(v.pip_size == 30);
     CHECK(v.resolution_3d_auto == true);
-    CHECK(v.screens == "original_hd");
+    CHECK(v.screens == "original");
+    CHECK(v.text_font == "game_hd");
+    CHECK(v.hd_textures == false);
     CHECK(v.filter == "nearest");
     CHECK(v.smooth_textures == false);
     CHECK(v.interpolate_3d == false);
@@ -291,6 +293,23 @@ static void test_language_mapping() {
     }
 }
 
+static void test_first_language() {
+    CHECK(ie_first_language("fr") == "fr");
+    CHECK(ie_first_language("DE") == "de");
+    CHECK(ie_first_language("es-MX") == "es" && ie_first_language("it_IT.UTF-8") == "it" && ie_first_language("ja") == "ja");
+    // not one of the six, or nothing: English
+    CHECK(ie_first_language("pt") == "en" && ie_first_language("est") == "en" && ie_first_language("C") == "en");
+    CHECK(ie_first_language("") == "en");
+    IniFile ini;
+    ini.parse(default_ie3_ini("Inazuma Eleven 3", ie_first_language("fr")));
+    ie_set_cartridge(0x00040000000F7F00ull);
+    const IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.ui_language == "fr" && v.game_language == "auto" && v.ctr_language == 2);
+    ie_set_cartridge(0);
+    ini.parse(default_ie3_ini("Inazuma Eleven 3"));
+    CHECK(ini.get("ui", "language", "") == "en");
+}
+
 static void test_preserves_comments_and_unknown_keys() {
     const std::string src =
         "; User comment\n"
@@ -321,10 +340,26 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.resolution_3d_auto == true);
     CHECK(v.resolution_3d == 2);
     CHECK(v.smart_layout == false);
-    CHECK(v.screens == "original_hd"); // the old switch of a test is not followed
-    for (const char *asked : {"original", "original_hd", "new"}) {
-        ini.set("video", "interface", asked);
-        CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == asked);
+    CHECK(v.screens == "original"); // the old switch of a test is not followed
+    struct Asked {
+        const char *interface_, *screens, *text_font;
+    };
+    // original_hd and new: the names of older files; the console's own screens came with its own letters
+    for (const Asked &a : {Asked{"original", "original", "ds"}, Asked{"original_hd", "original", "game_hd"},
+                           Asked{"new", "native", "game_hd"}, Asked{"native", "native", "game_hd"}}) {
+        ini.set("video", "interface", a.interface_);
+        const IeConfigValues read = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+        CHECK(read.screens == a.screens);
+        CHECK(read.text_font == a.text_font);
+        CHECK(!read.hd_textures);
+    }
+    {
+        IniFile letters;
+        letters.parse("[video]\ninterface = original\ntext_font = sharp\nhd_textures = true\n");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "sharp");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures);
+        letters.set("video", "text_font", "other");
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "game_hd");
     }
     { // an older file, with the size that came with it, then with a chosen one
         IniFile older;
@@ -338,7 +373,7 @@ static void test_preserves_comments_and_unknown_keys() {
     ini.set("video", "interface", "Original");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
     ini.set("video", "interface", "other");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original_hd");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
     CHECK(v.keys_by_position == false);
     CHECK(v.ui_language == "fr");
     CHECK(v.ctr_language == 2);
@@ -751,6 +786,7 @@ int main() {
     test_auto_rules_and_widescreen_16_10();
     test_fps_cap_filter_icons_and_pip();
     test_language_mapping();
+    test_first_language();
     test_preserves_comments_and_unknown_keys();
     test_resolve_config_path();
     test_atomic_save_and_control_propagation();

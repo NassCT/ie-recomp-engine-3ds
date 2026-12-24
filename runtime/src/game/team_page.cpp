@@ -356,6 +356,37 @@ int try_on(team::Page &p) {
     return last.missing;
 }
 
+// Everything of a player's sheet but the stats.
+void read_sheet(uint32_t entry, TeamView &v) {
+    const std::optional<Person> who = person(memory, entry);
+    if (!who) return;
+    v.full_name = name(memory, entry);
+    v.girl = who->girl;
+    v.element = who->element;
+    v.number = who->number;
+    v.experience = who->xp;
+    v.fp_max = who->fp_max, v.tp_max = who->tp_max;
+    v.fp = std::min<int>(who->fp, v.fp_max), v.tp = std::min<int>(who->tp, v.tp_max);
+    v.boots = item_name(who->boots);
+    for (int i = 0; i < 2; i++) v.accessories[i] = item_name(who->accessories[i]);
+    constexpr size_t kProfile = 256;
+    v.profile = file_text(translated_file("logic/unitbase.STR"), who->profile * kProfile, kProfile);
+    for (int i = 0; i < 6; i++) {
+        const std::optional<Technique> known = technique(memory, who->techniques[i]);
+        if (!known) {
+            v.unknown += i < 4;
+            continue;
+        }
+        TeamTechnique t;
+        t.name = technique_name(*known);
+        t.kind = known->kind;
+        t.cost = known->cost, t.element = known->element;
+        t.sign = known->sign;
+        t.grown = technique_grown(*known, who->uses[i]);
+        v.techniques.push_back(std::move(t));
+    }
+}
+
 void describe(const team::Page &kept, TeamView &v) {
     v = {};
     v.ready = true;
@@ -530,36 +561,6 @@ private:
 } // namespace
 
 void install() { friends.install(); }
-void read_sheet(uint32_t entry, TeamView &v) {
-    const std::optional<Person> who = person(memory, entry);
-    if (!who) return;
-    v.full_name = name(memory, entry);
-    v.girl = who->girl;
-    v.element = who->element;
-    v.number = who->number;
-    v.experience = who->xp;
-    v.fp_max = who->fp_max, v.tp_max = who->tp_max;
-    v.fp = std::min<int>(who->fp, v.fp_max), v.tp = std::min<int>(who->tp, v.tp_max);
-    v.boots = item_name(who->boots);
-    for (int i = 0; i < 2; i++) v.accessories[i] = item_name(who->accessories[i]);
-    constexpr size_t kProfile = 256;
-    v.profile = file_text(translated_file("logic/unitbase.STR"), who->profile * kProfile, kProfile);
-    for (int i = 0; i < 6; i++) {
-        const std::optional<Technique> known = technique(memory, who->techniques[i]);
-        if (!known) {
-            v.unknown += i < 4;
-            continue;
-        }
-        TeamTechnique t;
-        t.name = technique_name(*known);
-        t.kind = known->kind;
-        t.cost = known->cost, t.element = known->element;
-        t.sign = known->sign;
-        t.grown = technique_grown(*known, who->uses[i]);
-        v.techniques.push_back(std::move(t));
-    }
-}
-
 bool shown(TeamView &out) { return friends.shown(out); }
 void press(int area) { friends.press(area); }
 

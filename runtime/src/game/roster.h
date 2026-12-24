@@ -49,9 +49,6 @@ std::optional<Person> person(const Memory &m, uint32_t entry);
 std::string name(const Memory &m, uint32_t entry); // "Mark Evans"
 std::string nickname(const Memory &m, uint32_t entry); // "Mark"
 
-// A text the game keeps in its own letters, `size` bytes at most.
-std::string letters(const Memory &m, uint32_t at, size_t size);
-
 std::string team_name(const Memory &m, int team = 0);
 
 // A technique of the game's table, by its number.

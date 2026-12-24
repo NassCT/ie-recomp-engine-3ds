@@ -15,7 +15,6 @@
 #include "items_page.h"
 #include "native_page.h"
 #include "records_page.h"
-#include "relations_page.h"
 #include "save_page.h"
 #include "shirts_page.h"
 #include "shop_page.h"
@@ -42,7 +41,6 @@ void install() {
     shirts_page::install();
     tournament_page::install();
     train_page::install();
-    relations_page::install();
     field_menu::install();
     game_settings::install();
 }
@@ -71,7 +69,6 @@ bool shown(View &out) {
                : shirts_page::shown(out.shirts)        ? Kind::Shirts
                : tournament_page::shown(out.tournament) ? Kind::Tournament
                : train_page::shown(out.train)          ? Kind::Train
-               : relations_page::shown(out.relations)  ? Kind::Relations
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -95,7 +92,6 @@ void press(const View &view, int area) {
         case Kind::Shirts: return shirts_page::press(area);
         case Kind::Tournament: return tournament_page::press(area);
         case Kind::Train: return train_page::press(area);
-        case Kind::Relations: return relations_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

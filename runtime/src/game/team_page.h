@@ -20,7 +20,4 @@ bool shown(TeamView &out);
 // The mouse on one of the page's areas (TeamArea), or a letter typed: one for each of its next frames, in order.
 void press(int area);
 
-// For the pages that show a player too: everything of their sheet but the stats, from their entry. On the game's thread.
-void read_sheet(uint32_t entry, TeamView &v);
-
 } // namespace game::team_page
