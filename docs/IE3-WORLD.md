@@ -92,9 +92,16 @@ checked against the game or its scripts (see `ie3-annexes.md` in the project's r
 
 ## Characters of the story
 
-The first argument of 0x305A is the character: a player's number, or from about 1000 on a passer-by, who has no
-name in `unitbase.dat`. The scripts 3502xxxx (one a map, numbered like the map's 3504xxxx) place those who stand
-there, between two values of the story's progress (variable 65541, chapter × 10,000): only 12 of them have a name.
+The first argument of 0x305A is the character. A player's number is a line of `logic/unitno.dat`, whose name is in
+`logic/unitbase.dat`. Every other number is a line of `logic/unitno_npc.dat` (512 u16), and the same line of
+`logic/unitbase_npc.dat` (512 lines of 80 bytes) has a Japanese name at 0 and the name shown at 16, 16 bytes each: a
+passer-by's is a space, `???`, or the Japanese for "undecided". No number is in both.
+
+The scripts 3502xxxx (one a map, numbered like the map's 3504xxxx) place those who stand there, between two values of
+the story's progress (variable 65541, chapter × 10,000). With both tables, 49 characters have a name, at 56 spots of
+the maps that have something to see (Team Ogre Attacks!, French); a few are named by their role only: three coaches
+share one name under three numbers. The spots seen in the game while checking the side content were all where the
+script says.
 The scripts 3201 to 3211 place the characters of the scenes, chapter by chapter, but 1,746 of these records name no
 map before them, so where each happens is not known from the script alone.
 
