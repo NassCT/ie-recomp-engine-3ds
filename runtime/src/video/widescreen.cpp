@@ -131,9 +131,16 @@ void set_widescreen(bool on) { requested_margin = on ? 54 : 0; } // 428 columns:
 // Extra columns per side on the 320x240 bottom screen: 0 = off (320x240), 32 = 16:10 (384x240),
 // 54 = 16:9 (428x240), 120 = 21:9 (560x240).
 void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
-void set_resolution_scale(int s) { requested_scale = std::clamp(s, 1, kMaxResolutionScale); }
-int resolution_scale() { return requested_scale.load(std::memory_order_relaxed); }
-void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = requested_scale; }
+namespace {
+std::atomic<int> scale_limit{kMaxResolutionScale};
+}
+void set_resolution_scale(int s) {
+    s = std::clamp(s, 1, kMaxResolutionScale);
+    if (requested_scale.exchange(s) != s) scale_limit = kMaxResolutionScale;
+}
+void limit_resolution_scale(int s) { scale_limit = std::clamp(s, 1, kMaxResolutionScale); }
+int resolution_scale() { return std::min(requested_scale.load(std::memory_order_relaxed), scale_limit.load(std::memory_order_relaxed)); }
+void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = resolution_scale(); }
 
 namespace {
 std::atomic<int> hud_percent{100};

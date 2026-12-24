@@ -212,8 +212,11 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
     return SDL_CreateGPUTexture(dev, &info);
 }
 
+void out_of_gpu_memory();
+
 SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
+    if (!t) out_of_gpu_memory(), t = try_make_texture(w, h, format, usage);
     if (!t) fatal("GPU texture %ux%u: %s", w, h, SDL_GetError());
     return t;
 }
@@ -234,9 +237,18 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     s->screen = tg.screen, s->vis_height = vis_h, s->pad_y = tg.pad_y;
     s->scale = scale, s->margin = margin;
     s->tw = w * uint32_t(scale), s->th = (h + 2 * uint32_t(margin)) * uint32_t(scale);
-    s->tex = depth ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
-                   : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    const auto kind = depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const SDL_GPUTextureUsageFlags use = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+                                               : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    s->tex = try_make_texture(s->tw, s->th, kind, use);
+    if (!s->tex) out_of_gpu_memory(), s->tex = try_make_texture(s->tw, s->th, kind, use);
+    if (!s->tex) {
+        // the card has no room for this size of the 3D: a smaller one, rather than a game that closes
+        if (scale == 1) fatal("GPU texture %ux%u: %s", s->tw, s->th, SDL_GetError());
+        limit_resolution_scale(scale - 1);
+        LOG("gpu: no memory for the 3D at x%d; x%d until another size is chosen", scale, scale - 1);
+        return get_surface(addr, w, h, format, depth, tg);
+    }
     s->reload = true, s->fresh = true, s->drawn = false, s->solid_black = false, s->guest_hash = 0, s->last_used = use_clock;
     surfaces.push_back(std::move(s));
     return surfaces.back().get();
@@ -1994,6 +2006,7 @@ void begin_draw() {
     const TargetGeometry tg = current_target_geometry();
     d.color = get_surface(color_addr, w, h, cfmt, false, tg);
     d.depth = depth_used ? get_surface(depth_addr, w, h, dfmt, true, tg) : nullptr;
+    if (d.depth && d.depth->scale != d.color->scale) d.color = get_surface(color_addr, w, h, cfmt, false, tg); // memory ran out in between
     prepare_surface(d.color);
     if (d.depth) prepare_surface(d.depth);
     int s = d.color->scale, m = d.color->margin;

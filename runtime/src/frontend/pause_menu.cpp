@@ -755,6 +755,7 @@ int list_box(const char *id, const std::vector<std::string> &items, int chosen, 
         ImGui::PushStyleColor(ImGuiCol_PopupBg, g_high_contrast ? rgba(0, 0, 0) : rgba(9, 21, 54, 0.98f));
         ImGui::PushStyleColor(ImGuiCol_Border, g_high_contrast ? rgba(255, 255, 255, 0.85f) : rgba(120, 190, 255, 0.5f));
         if (ImGui::BeginPopupEx(ImGui::GetID("##choices"), ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+            if (ImGui::IsWindowAppearing()) g_open_list.close = false; // asked of the list before
             g_open_list.frame = ImGui::GetFrameCount();
             ImDrawList*pl = ImGui::GetWindowDrawList();
             const float room = ImGui::GetContentRegionAvail().x;
@@ -2734,7 +2735,7 @@ void draw_controls_page() {
         }
     };
     // the DS engine's groups, in its order
-    shortcuts(ui::L("SHORTCUTS"), {SC_MENU, SC_PAUSE, SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_REWIND, SC_TURBO, SC_TURBO_TOGGLE});
+    shortcuts(ui::L("SHORTCUTS"), {SC_MENU, SC_PAUSE, SC_FAST_FORWARD, SC_FAST_FORWARD_TOGGLE, SC_TURBO, SC_TURBO_TOGGLE, SC_REWIND});
     shortcuts(ui::L("QUICK SAVES"), {SC_SAVE_STATE, SC_LOAD_STATE, SC_STATE_SLOT_PREV, SC_STATE_SLOT_NEXT});
     shortcuts(ui::L("SCREEN AND PICTURES"), {SC_FULLSCREEN, SC_SWAP_SCREENS, SC_SCREENSHOT, SC_DEBUG_DUMP});
     if (goal_replay::switched_on()) shortcuts(ui::L("PHOTO MODE"), {SC_PHOTO_MODE, SC_GOAL_REPLAY});
