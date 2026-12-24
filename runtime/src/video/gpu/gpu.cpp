@@ -28,6 +28,7 @@
 #include "platform.h"
 #include "video/pica.h"
 #include "video/letters.h"
+#include "video/picture_labels.h"
 #include "video/picture_lines.h"
 #include "video/picture_words.h"
 #include "video/redraw.h"
@@ -843,7 +844,7 @@ bool redrawn_too_big = false; // no memory for one: the originals from then on
 // A picture of a text: written again in clean letters with "Game font", even when the other pictures keep their pixels.
 std::unordered_map<uint64_t, bool> text_pictures;
 bool is_text(const Texture &t, uint64_t h) {
-    if (picture_lines::find(h)) return true;
+    if (picture_lines::find(h) || !picture_labels::find(h).empty()) return true;
     if (t.format == 11 || t.width < 32 || t.width > 256 || t.height < 8 || t.height > 32) return false;
     if (text_pictures.size() > 4096) text_pictures.clear();
     const auto [it, fresh] = text_pictures.try_emplace(h ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format), false);
@@ -870,7 +871,7 @@ std::vector<uint8_t> repeat(const std::vector<uint8_t> &rgba, uint32_t width, ui
 
 int redraw_scale(const Texture &t, uint64_t h) {
     if (t.format == 11) return 1; // 4 bits of alpha, the sheets of a font: "Game font" has the say on letters
-    if (picture_lines::find(h)) return t.width * t.height >= 256 * 256 ? 4 : 8;
+    if (picture_lines::find(h) || !picture_labels::find(h).empty()) return t.width * t.height >= 256 * 256 ? 4 : 8;
     const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
@@ -882,6 +883,8 @@ const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, 
         r.rgba = smooth ? redraw::enlarge(rgba.data(), t.width, t.height, scale) : repeat(rgba, t.width, t.height, uint32_t(scale));
         if (const picture_lines::Sheet *lines = picture_lines::find(h))
             picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+        else if (const auto labels = picture_labels::find(h); !labels.empty())
+            picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
         else if (picture_words::Name name; picture_words::read(rgba.data(), int(t.width), int(t.height), name))
             picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
         redrawn_bytes += r.rgba.size();
@@ -924,7 +927,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const int how = again ? 2 : texts ? 1 : 0;
     if (!how && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
     const auto with_controls = [&] {
-        const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && picture_lines::find(h)) ? 4 : texels <= 131072 ? 3 : 2;
+        const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && is_text(t, h)) ? 4 : texels <= 131072 ? 3 : 2;
         return words::drawn(h, t.width, t.height, scale, words::Style(how), [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
     if (it != textures.end() && it->second.hash == h) {

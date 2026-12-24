@@ -4,6 +4,7 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "video/letters.h"
+#include "video/picture_labels.h"
 #include "video/picture_lines.h"
 #include "video/picture_words.h"
 
@@ -247,6 +248,69 @@ void test_lines() {
     check(std::abs(from - 20) <= 2 && std::abs(to - 180) <= 2, "a spaced word fills its place");
 }
 
+void test_labels() {
+    check(picture_labels::find(1).empty(), "most pictures have no word of ours");
+    const auto all = picture_labels::all();
+    uint64_t before = 0;
+    bool sorted = true, found = true, placed = true, written = true;
+    const picture_labels::Line *plain = nullptr; // one with an outline and one colour, to be written below
+    for (const picture_labels::Picture &p : all) {
+        sorted &= p.hash > before, before = p.hash;
+        const auto lines = picture_labels::find(p.hash);
+        found &= lines.size() == p.lines && !lines.empty();
+        for (const picture_labels::Line &l : lines) {
+            placed &= l.words > 0 && l.inks > 0 && l.stroke > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
+            for (const picture_labels::Word &w : picture_labels::words(l)) {
+                placed &= w.start < w.end;
+                written &= letters::can_write(w.text);
+            }
+            if (!plain && l.around == 0xFF && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
+                std::strlen(picture_labels::words(l)[0].text) > 4)
+                plain = &l;
+        }
+    }
+    check(sorted, "the pictures are in the order of their hashes");
+    check(found, "each is found by its own");
+    check(placed, "each line has words, colours and a place");
+    check(written, "our font has every letter of them");
+    if (!plain) return check(false, "a word with an outline");
+
+    // a green picture, with stripes of that colour where the word is
+    constexpr int kScale = 4;
+    const picture_labels::Word word = picture_labels::words(*plain)[0];
+    const int width = word.end + 8, height = plain->bottom + 8;
+    std::vector<uint8_t> game(size_t(width * height) * 4);
+    for (size_t i = 0; i < game.size(); i += 4) game[i + 1] = 90, game[i + 3] = 255;
+    const auto fill = [&](std::vector<uint8_t> &to) {
+        to.resize(game.size() * kScale * kScale);
+        for (size_t i = 0; i < to.size(); i += 4) to[i] = 0, to[i + 1] = 90, to[i + 2] = 0, to[i + 3] = 255;
+    };
+    std::vector<uint8_t> large;
+    fill(large);
+    const std::vector<uint8_t> untouched = large;
+    picture_labels::write({plain, 1}, game.data(), large.data(), width, height, kScale);
+    check(large == untouched, "a picture without the colours of the word is left as it is");
+    const uint32_t ink = picture_labels::colours(*plain)[0];
+    for (int y = plain->top; y < plain->bottom; y++)
+        for (int x = word.start; x < word.end; x += 2) {
+            uint8_t *p = &game[size_t(y * width + x) * 4];
+            p[0] = uint8_t(ink >> 16), p[1] = uint8_t(ink >> 8), p[2] = uint8_t(ink);
+        }
+    picture_labels::write({plain, 1}, game.data(), large.data(), width, height, kScale);
+    int inked = 0, outside = 0, first = width * kScale, last = 0;
+    for (int y = 0; y < height * kScale; y++)
+        for (int x = 0; x < width * kScale; x++) {
+            const uint8_t *p = &large[size_t(y * width * kScale + x) * 4];
+            const bool green = p[0] == 0 && p[1] == 90 && p[2] == 0;
+            if (!green && (y < (plain->top - 2) * kScale || y >= (plain->bottom + 2) * kScale || x < (word.start - 2) * kScale || x >= (word.end + 2) * kScale))
+                outside++;
+            if ((uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2]) == ink) inked++, first = std::min(first, x), last = std::max(last, x + 1);
+        }
+    check(inked > 100, "the word is written in its colour");
+    check(!outside, "nothing is written around it");
+    check(std::abs(first - word.start * kScale) <= kScale && std::abs(last - word.end * kScale) <= kScale, "from its start to its end");
+}
+
 } // namespace
 
 int main() {
@@ -255,6 +319,7 @@ int main() {
     test_game_look();
     test_pictures();
     test_lines();
+    test_labels();
     if (!failures) std::printf("letters: ok\n");
     return failures != 0;
 }

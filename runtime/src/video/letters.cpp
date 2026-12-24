@@ -361,8 +361,7 @@ constexpr int kPhases = 4;                      // places inside a pixel
 constexpr float kLargest = 160;                 // pixels of the em: a letter larger than that is a drawing
 } // namespace
 
-// The letter and what is around it up to `reach`, with a smooth edge.
-static std::vector<uint8_t> widened(const std::vector<uint8_t> &ink, int w, int h, float reach) {
+std::vector<uint8_t> widened(const std::vector<uint8_t> &ink, int w, int h, float reach) {
     struct Step {
         int x, y;
         float part;
@@ -618,6 +617,16 @@ void draw(const std::string &text, Face which, float em, float start, float stre
 }
 } // namespace
 
+bool can_write(const std::string &text) {
+    const Pen pen = pen_of(text, Face::Game);
+    return std::all_of(pen.at.begin(), pen.at.end(), [](const auto &letter) { return stbtt_FindGlyphIndex(&face(Face::Game).info, int(letter.first)) != 0; });
+}
+
+float stroke(float capital) {
+    const Shape l = shape('l', Face::Game);
+    return (l.right - l.left) * capital / kGameCapital;
+}
+
 float word_width(const std::string &text, float capital) {
     if (!face(Face::Bold).ok) return 0;
     const Pen pen = pen_of(text, Face::Bold);
@@ -637,7 +646,10 @@ void draw_spaced(const std::string &text, float capital, float start, float end,
     const float em = capital / kGameCapital, natural = (pen.last - pen.first) * em;
     if (natural <= 0) return;
     const float apart = pen.at.size() > 1 ? std::max(0.0f, end - start - natural) / float(pen.at.size() - 1) : 0;
-    draw(text, Face::Game, em, start, std::min(1.0f, (end - start) / natural), apart, foot, cover, width, height);
+    // thin letters alone (an "I" or "il" is one pixel wide a letter in the game) keep their shape
+    const float least = natural < 0.35f * capital * float(pen.at.size()) ? 0.9f : 0.42f;
+    const float stretch = std::clamp((end - start) / natural, least, 1.0f), left = start + std::min(0.0f, (end - start - natural * stretch) / 2);
+    draw(text, Face::Game, em, left, stretch, apart, foot, cover, width, height);
 }
 
 } // namespace letters
