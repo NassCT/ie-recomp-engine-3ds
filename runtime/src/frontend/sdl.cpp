@@ -2777,6 +2777,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool play_was_4v4 = false; // the Play scene began as a 4v4 battle
     uint64_t ie3_mem_reads = 0; // the times the game's state was read (speedrun.h: a new state)
     uint64_t ie3_mem_reads_seen = 0;
+    uint64_t goal_scored_at = 0;     // the score counts a goal before the film that shows it: not offered yet
+    uint64_t goal_looked_at = 0;     // the last look at it: the time of a pause is taken out
+    uint32_t goal_loads = 0;         // savestate::loads() then: a rewind or a state forgets it
     uint64_t replay_offer_until = 0; // a goal: the notice offering its replay, until then (ms)
     auto sync_discord_place = [&](bool force) {
         const uint64_t gen = cro::module_generation();
@@ -2812,7 +2815,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool in_match = last_ie3_mem.valid && last_ie3_mem.scene_id == ie3_save::kScenePlay;
             if (goal_replay::watch_goals(in_match ? last_ie3_mem.home_score : -1, in_match ? last_ie3_mem.away_score : -1) &&
                 s.replay_offer && s.rewind)
-                replay_offer_until = SDL_GetTicks() + 5000;
+                goal_scored_at = goal_looked_at = SDL_GetTicks(), goal_loads = savestate::loads();
+            if (!in_match) goal_scored_at = 0;
         }
         if (!force && !cro_changed && !poll_due) {
             if (has_ie3_main && last_ie3_mem.valid && last_ie3_mem.scene_id != 0) return;
@@ -3624,7 +3628,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (why && *why) show_message(ui::L(why));
             return;
         }
-        replay_offer_until = 0;
+        replay_offer_until = goal_scored_at = 0;
         replay_paused = false;
         replay_speed = s.replay_speed;
         session::event("goal replay");
@@ -4351,6 +4355,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
         {
             const int gf = goal_replay::frame_now();
+            if (goal_scored_at && savestate::loads() != goal_loads) goal_scored_at = 0;
+            if (goal_scored_at) {
+                const uint64_t now = SDL_GetTicks();
+                if (paused) goal_scored_at += now - goal_looked_at;
+                goal_looked_at = now;
+            }
+            if (goal_scored_at && !paused) {
+                const uint64_t waited = SDL_GetTicks() - goal_scored_at;
+                const bool announced = game::button_play::goal_announced.load(std::memory_order_relaxed);
+                if (announced) goal_replay::mark_goal(); // the replay then has the ball going in
+                if (announced || waited > 60000 || (waited > 4000 && !game::button_play::film_running.load(std::memory_order_relaxed))) {
+                    goal_scored_at = 0;
+                    replay_offer_until = SDL_GetTicks() + 5000;
+                }
+            }
             if (test_goal_at >= 0 && !test_goal_done && gf >= test_goal_at) {
                 test_goal_done = true;
                 goal_replay::mark_goal();
@@ -5223,7 +5242,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // over the field alone: not on the 3D scene, nor with the touch screen in another window
             const bool field_elsewhere = !layout.shown[1] || layout.first != 1;
             game::button_play::field_elsewhere.store(field_elsewhere, std::memory_order_relaxed);
-            if (field_elsewhere) match_scene = {};
+            // a goal's band and a duel's totals stand on that scene, alone in its window
+            if (match_scene.match.film() ? !layout.shown[0] || layout.first != 0 : field_elsewhere) match_scene = {};
             match_scene.mover = button_view.player;
             match_scene.view_w = layout.src[1].w / 1.25f;
             if (match_scene.shown() && layout.src[1].w > 0) { // the console's own 320x240 of a picture that may show more, as draw_button_play

@@ -77,10 +77,14 @@ enum class Stage {
     Stats,     // the figures, at half-time and at the end
     Challenge, // who comes to play a match of four
     Penalties, // the shoot-out: the game still asks for the corner, ours only shows the kicks
+    Reward,    // what a match won gives, and the levels gained
 };
 
 // What comes after the figures, when it is not the second half of what is being played.
 enum class Next { Other, ExtraTime, Penalties };
+
+// How the play starts again, as the game numbers it.
+enum class Restart : uint8_t { None, KickOff, FreeKick, FreeKickFar, Penalty, ThrowIn, GoalKick, Corner };
 
 struct ShootOut {
     enum class Kick : uint8_t { None, Goal, Miss };
@@ -88,6 +92,23 @@ struct ShootOut {
     int goals[2] = {0, 0};
     Kick kicks[2][kKicks] = {};
     int turn = 0; // the team that kicks
+};
+
+// The words the game writes across the screen, as a picture of its own.
+enum class Notice { None, HalfTime, FullTime, ExtraHalfTime, Penalties, End, ChallengeWon, ChallengeLost, Goal };
+
+// The film of a goal: the game shows the score as it was, then the new one with the name.
+struct Celebration {
+    int team = 0;         // the one that scored
+    bool counted = false; // the new score is shown
+    int player = -1;      // a roster id, once counted
+};
+
+// The totals over the film of a duel: they turn before they stop.
+struct Outcome {
+    bool on = false;
+    int value[2] = {0, 0}; // ours first
+    int winner = -1;       // once they stopped: 0 or 1
 };
 
 struct Change {
@@ -108,6 +129,24 @@ struct Figures {
 struct Rival {
     int player = -1;    // a roster id
     bool fresh = false; // never met before
+};
+
+struct Reward {
+    struct Member {
+        int player = -1;             // a roster id
+        int before = 0, level = 0;   // his level before the match, and now that the experience is being counted
+        float from = 0, to = 0;      // of the way to the next level: where he was in this one, where he is
+        std::vector<int> learned;    // records of command.dat (cartridge_names.h)
+    };
+    struct Item {
+        int id = 0, kind = 0; // of the game's table; the kind and the name are put there by button_play_hook.cpp
+        std::string name;
+    };
+    int points = 0, fair_play = 0, total = 0; // of experience, for each of ours who played: the first two make the third
+    int motivation = 0, friendship = 0;
+    bool counted = false; // the game has finished counting
+    std::vector<Item> items;
+    std::vector<Member> team;
 };
 
 constexpr int kMostCommands = 10; // 8 of the game's list and the two extra ones
@@ -137,18 +176,25 @@ struct Match {
     std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu, kButtonRun
     int button = 0;                         // the one the buttons would press, 0 for none
     bool tap = false;                       // no button: the game goes on with a tap anywhere, or A
+    Restart restart = Restart::None;        // Placement
     bool kick_off = false;                  // the ball is on the middle of the field
     bool over = false;                      // Stats: of the whole match
     Next next = Next::Other;                // Stats
+    Notice notice = Notice::None;
+    Celebration celebration; // Notice::Goal
+    Outcome outcome;         // of a duel; the players in `choice`, with no command
+    float light = 1;         // of a film: 0 when the game has it black
     ShootOut shoot_out;                     // Penalties
     std::vector<Change> changes;
     std::vector<Rival> rivals; // Challenge: from the left
+    Reward reward;             // Reward
     Figures figures[2];
     int holder = -1;
     float ball_x = 0, ball_z = 0;
     float view_x = 0, view_z = 0; // world units at the left and top of the touch screen
     Player player[kPlayers];
     Choice choice;
+    bool film() const { return notice == Notice::Goal || outcome.on; } // over the 3D scene, not over the field
 };
 
 // The touch areas of the buttons of a placement, a time-out and the figures; running away, from a match met in the street.
@@ -156,6 +202,15 @@ constexpr int kButtonGo = 0x01, kButtonMenu = 0x02, kButtonRun = 0x03;
 
 // Everything above. `manager`: the play manager. Outside a match, a Match that is not `on`.
 Match read(const button_play::Memory &m, Calls &game, uint32_t manager);
+
+// The game's sprites over a film: the word and the score of a goal, the totals of a duel (ours, theirs); 0 for none.
+struct FilmSprites {
+    bool running = false; // a film is on
+    int word = 0, score = 0;
+    int totals[2] = {0, 0};
+    bool goal() const { return word || score; }
+};
+FilmSprites film_sprites(const button_play::Memory &m, uint32_t manager);
 
 // Takes the command at `place` of the list, with the game's own handler of its button: it refuses with its own sound
 // what it refuses. False when the game does not wait for one, or for a shot on its way: that handler is not a function
@@ -175,6 +230,18 @@ private:
     int place_[kPlayers] = {};
     bool known_ = false;
     std::vector<Change> found_;
+};
+
+// What a match won gives. The game writes the experience of the team only when its page closes, and takes a technique
+// off its list once it has said it: ours counts at its own pace until the game has done, and keeps the list.
+class Rewards {
+public:
+    // Once a frame, after read().
+    void frame(const button_play::Memory &m, uint32_t manager, Match &v);
+
+private:
+    int frames_ = 0;
+    std::vector<std::vector<int>> learned_;
 };
 
 // The choice between the commands, two a row: the directions, A, B to let a shot go, and a click on one of ours.
