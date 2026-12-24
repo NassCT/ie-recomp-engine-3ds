@@ -21,7 +21,7 @@ void lay(std::vector<uint16_t> &out, const std::vector<uint8_t> &packed_picture,
     const std::vector<uint8_t> pac = unpack_lz10(packed_picture);
     if (pac.size() < 0x24 || le32(&pac[0]) < 3) return;
     const uint32_t palette = le32(&pac[4]), tiles = le32(&pac[0x14]), bytes = le32(&pac[0x18]);
-    if (bytes != kSide * kSide / 2 || tiles > pac.size() || bytes > pac.size() - tiles || palette + 32u > pac.size()) return;
+    if (bytes != kSide * kSide / 2 || tiles > pac.size() || bytes > pac.size() - tiles || palette > pac.size() - 32) return;
     const uint8_t *colours = other_palette.size() >= 32 ? other_palette.data() : &pac[palette];
     for (int i = 0; i < kSide * kSide; i++) {
         const uint8_t v = pac[tiles + size_t(i / 2)] >> (i & 1 ? 4 : 0) & 15;
@@ -74,6 +74,12 @@ constexpr uint32_t kShirts = 0x08B1E304u, kShirtSize = 12, kGirlShirts = 0x00F1A
 
 } // namespace
 
+namespace {
+std::unordered_map<uint64_t, Portrait> made; // by head, body and colours
+}
+
+void forget_portraits() { made.clear(); }
+
 bool portrait(const roster::Memory &m, const roster::Person &who, const roster::Shirt &worn, bool unpack, Portrait &out) {
     const uint32_t shirts = m.readable(kShirts, 4) ? m.u32(kShirts) : 0;
     if (!shirts || !m.readable(shirts + worn.line * kShirtSize, kShirtSize)) return false;
@@ -89,7 +95,6 @@ bool portrait(const roster::Memory &m, const roster::Person &who, const roster::
     if (!m.readable(look, kShirtSize)) return false;
     const uint32_t head = who.head * 100u, colours = m.u16(look + 2);
     const uint32_t body = m.u8(look) * 1000000u + m.u8(look + 1) * 10000u + who.neck * 100u + who.build;
-    static std::unordered_map<uint64_t, Portrait> made; // by head, body and colours
     const uint64_t key = uint64_t(head) << 40 ^ uint64_t(body) << 12 ^ colours;
     auto kept = made.find(key);
     const bool fresh = kept == made.end();

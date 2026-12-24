@@ -4028,8 +4028,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const bool stopped = page.live && !live;
         page.live = live;
         if (live) {
+            const bool was = page.shown;
             page.shown = !photo_st.active && !goal_replay::active() && game::team_page::shown(page.view);
             if (!page.shown) page.mouse = {};
+            if (was && !page.shown) pause_menu::forget_page();
         }
         const bool typing = live && page.shown && page.view.mode == game::TeamMode::Typing;
         if (typing != page.typing) {
@@ -4663,6 +4665,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
         if (savestate::take_loaded()) {
+            game::team_page::forget();
             std::lock_guard lk(audio_lock);
             restart_audio_locked(); // what was queued belongs to the game before the load
         }

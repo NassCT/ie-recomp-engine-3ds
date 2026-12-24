@@ -56,7 +56,7 @@ std::optional<Person> person(const Memory &m, uint32_t entry) {
     p.girl = m.u8(entry + 0x5A) == 2;
     p.neck = m.u8(entry + 0x5C);
     p.position = m.u8(entry + 0x5D) >> 5;
-    p.element = m.u8(entry + 0x62);
+    p.element = std::min<uint8_t>(m.u8(entry + 0x62), 4);
     p.profile = m.u16(entry + 0x66);
     p.fp_max = m.u16(entry + 0x6C), p.tp_max = m.u16(entry + 0x6E);
     p.other_shirt = (m.u16(entry + 0x8E) & 0x80) != 0;

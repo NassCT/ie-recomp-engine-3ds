@@ -148,6 +148,7 @@ struct PageMouse {
 };
 // The team's page (game/team_page.h) over the whole window. Returns the area the mouse did something on, -1: none.
 int render_team_page(SDL_Window *window, SDL_Renderer *renderer, const game::TeamView &view, const PageMouse &mouse);
+void forget_page(); // it has closed: its pictures leave the graphics card
 
 // Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
 // photo's size. Values in percent (brightness -50..50), tone 0 none, 1 black and white, 2 sepia,

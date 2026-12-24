@@ -3958,6 +3958,8 @@ void trim_page_pictures();
 SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture);
 }
 
+void forget_page() { forget_page_pictures(); }
+
 void shutdown() {
     if (!g_st.initialized) return;
     forget_dialogue_faces();
