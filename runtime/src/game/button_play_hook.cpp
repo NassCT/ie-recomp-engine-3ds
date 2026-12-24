@@ -18,6 +18,7 @@
 
 #include "control_words.h"
 #include "frontend/frontend.h"
+#include "game_memory.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "match_ai.h"
@@ -44,21 +45,6 @@ constexpr uint32_t kCameraX = 0x08B1E3E4u, kCameraZ = 0x08B1E3E8u;
 constexpr uint32_t kDialogue = 0x08B2BB94u + 0x14u, kFade = 0x08B2A6D8u + 0x14A6u, kSceneBusy = 0x08B48920u;
 constexpr uint8_t kActionRun = 0x0A, kActionDribble = 0x19;
 constexpr int kPressFrames = 3; // the stylus stays down, as a quick tap does
-
-struct GameMemory final : Memory {
-    bool readable(uint32_t address, uint32_t size) const override {
-        for (uint64_t page = mem::page_down(address); page < uint64_t(address) + size; page += mem::PAGE)
-            if (!mem::is_committed(uint32_t(page))) return false;
-        return true;
-    }
-    uint8_t u8(uint32_t address) const override { return *mem::ptr(address); }
-    uint16_t u16(uint32_t address) const override {
-        uint16_t v;
-        std::memcpy(&v, mem::ptr(address), 2);
-        return v;
-    }
-    uint32_t u32(uint32_t address) const override { return mem::read32(address); }
-};
 
 void write16(uint32_t address, uint16_t v) { std::memcpy(mem::ptr(address), &v, 2); }
 

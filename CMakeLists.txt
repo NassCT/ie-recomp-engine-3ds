@@ -65,6 +65,9 @@ add_library(runtime OBJECT
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
     runtime/src/game/button_play_hook.cpp
+    runtime/src/game/dialogue_view.cpp
+    runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
@@ -827,6 +830,22 @@ else()
     target_compile_options(test_button_play PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_button_play COMMAND test_button_play)
+
+# the story's dialogue box: what is read of it, over a made-up memory
+add_executable(test_dialogue_view
+    runtime/tests/test_dialogue_view.cpp
+    runtime/src/game/dialogue_view.cpp
+)
+target_include_directories(test_dialogue_view PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_dialogue_view PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_dialogue_view PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_dialogue_view PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_dialogue_view COMMAND test_dialogue_view)
 
 add_executable(test_dsp_hle
     runtime/tests/test_dsp_hle.cpp

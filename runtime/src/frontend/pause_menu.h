@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "game/dialogue_view.h"
+
 namespace frontend::pause_menu {
 
 enum class Action { None, Resume, Restart, Quit, SaveState, LoadState, DeleteState, PhotoMode, GoalReplay };
@@ -123,6 +125,11 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
 // The goal replay's notice ("GOAL!" offering it, "REPLAY" while it plays), drawn by
 // render_hud_overlay at the top centre: shown 0 (hidden) to 1.
 void set_replay_notice(const std::string &title, const std::string &body, float shown);
+
+// The story's dialogue box, over the touch screen drawn in `area` (window coordinates), with the renderer's own
+// coordinates; adds where each answer is. Takes a frame of the interface: never while the menu is open.
+void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
+                     std::vector<SDL_FRect> &answers);
 
 // Photo mode's panel (as on DS): the look of the frozen picture, the touch screen under it, the
 // photo's size. Values in percent (brightness -50..50), tone 0 none, 1 black and white, 2 sepia,
