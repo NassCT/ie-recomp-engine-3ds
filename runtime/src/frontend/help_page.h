@@ -27,8 +27,8 @@ void help_wheel(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float fit) {
         const float room = side * 1.1f;
         kit_text(dl, g_st.fonts.heavy, 22, i == 0 || i == 3 ? c.x - 14 * fit - room : d.x + 14 * fit, a.y, kTheme.title, name, room, i == 0 || i == 3 ? 1.0f : 0.0f);
         // The arrow, between the two squares.
-        const float far = std::max(std::fabs(b.x - a.x), std::fabs(b.y - a.y)), clear = side / 2 + 14 * fit, tip = 16 * fit;
-        const ImVec2 way((b.x - a.x) / far, (b.y - a.y) / far), from(a.x + way.x * clear, a.y + way.y * clear), to(b.x - way.x * clear, b.y - way.y * clear);
+        const float reach = std::max(std::fabs(b.x - a.x), std::fabs(b.y - a.y)), clear = side / 2 + 14 * fit, tip = 16 * fit;
+        const ImVec2 way((b.x - a.x) / reach, (b.y - a.y) / reach), from(a.x + way.x * clear, a.y + way.y * clear), to(b.x - way.x * clear, b.y - way.y * clear);
         dl->AddLine(from, ImVec2(to.x - way.x * tip, to.y - way.y * tip), kTheme.on, 6 * fit);
         dl->AddTriangleFilled(to, ImVec2(to.x - way.x * tip * 1.3f - way.y * tip, to.y - way.y * tip * 1.3f + way.x * tip),
                               ImVec2(to.x - way.x * tip * 1.3f + way.y * tip, to.y - way.y * tip * 1.3f - way.x * tip), kTheme.on);

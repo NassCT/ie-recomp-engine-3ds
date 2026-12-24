@@ -82,7 +82,7 @@ public:
 
 protected:
     // All on the game's thread.
-    virtual bool wanted() const { return true; } // for this use of the screen
+    virtual bool wanted(uint32_t) const { return true; } // for this use of the screen
     virtual bool in_plain(uint32_t) const { return true; } // `plain`, for a screen that says it another way
     enum class News : uint8_t { None, Loaded, Opened }; // another state of the game was loaded; the page has just opened
     virtual void frame(const Game &game, uint32_t screen, News news, const Input &in) = 0; // the screen is ready

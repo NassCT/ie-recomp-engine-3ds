@@ -258,7 +258,8 @@ The two screens of the game on one page: the totals, the ten best scorers and th
 What the game's code says: the state is at +0x10 (5 ready, 6 leaving), the screen shown at +0x14. It counts everything when it opens: the
 scorers at +0x424 and the most used at +0x474, ten times 8 bytes (uid, rank, how many), the totals at +0x4C8 (hours, minutes, the first of
 each ranking, challenges, friendly matches, players recruited, then a byte each: players in the club, battles won, players met, shirts, the
-last three in hundredths). +0x4E4 is 1 when they are those of a save, from the title's menus: there the screen stays the game's.
+last three in hundredths). From the title's menus they are those of a save (the scene
+manager's request at +8, its number at +8: 0x1B or 0x1D, seen as the screen opens): there the screen stays the game's.
 
 ## Help
 
@@ -358,4 +359,5 @@ the page; posts put in memory for a player, for one named twice and for an item.
 
 Records, same save: every figure and both rankings beside those of the game's two screens. Help, same save: both tabs, subjects with one page and with
 several, one not explained, our cards, what each element beats, buttons and mouse, a savestate loaded on the page; both left and
-opened again. French. Not seen: a gamepad, Windows, the last subjects of the second tab, which this save does not have yet.
+opened again. French. Not seen: a gamepad, Windows, the last subjects of the second tab, which this save does not have yet,
+the records opened from the title's menus (read in the code only).

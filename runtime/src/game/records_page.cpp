@@ -34,15 +34,22 @@ constexpr Screen::Where kRecords = {
 constexpr uint32_t kState = 0x10, kLeaving = 6, kLeaveTo = 0x78; // of the screen: two words, 0 for the field
 
 // What it counted when it opened: the best scorers and the most used, eight bytes each (who, their rank, how many), then
-// the totals. From the title's menus they are those of a save: there the screen stays the game's.
-constexpr uint32_t kScorers = 0x424, kPlayers = 0x474, kTotals = 0x4C8, kOfASave = 0x4E4;
+// the totals.
+constexpr uint32_t kScorers = 0x424, kPlayers = 0x474, kTotals = 0x4C8;
+
+// What the scene manager asked for, its number at +8. Two of them are the title's menus, where the records are those of a
+// save: there the screen stays the game's, from its first picture to its last.
+constexpr uint32_t kRequest = 8, kNumber = 8, kOfASave[] = {0x1B, 0x1D};
 
 class RecordsScreen final : public PageScreen<RecordsView> {
 public:
     RecordsScreen() : PageScreen(kRecords) {}
 
 private:
-    bool in_plain(uint32_t screen) const override { return !memory.u8(screen + kOfASave); }
+    bool wanted(uint32_t screen) const override {
+        const uint32_t request = memory.u32(screen + kRequest);
+        return memory.readable(request, kNumber + 1) && std::ranges::count(kOfASave, memory.u8(request + kNumber)) == 0;
+    }
     void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
         screen_ = screen;
         if (news != News::None) leaving_ = 0, left_ = false;

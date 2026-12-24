@@ -86,7 +86,7 @@ uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its
 }
 
 bool Screen::asks(uint32_t screen) const {
-    return is_on() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted();
+    return is_on() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted(screen);
 }
 
 // Once a frame of the game, before its screen's: the page's own. True: the screen skips this one. It enters its other
