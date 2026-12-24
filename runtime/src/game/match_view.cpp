@@ -299,7 +299,7 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
     if (out.stage != Stage::Other) {
         for (const button_play::Area &b : button_play::read_areas(m)) {
             if (b.id == kButtonGo || b.id == kButtonMenu) out.buttons.push_back(b);
-            else if (b.id < kIconFirst || b.id > kIconLast) out.on = false; // a button we don't know: the game's screen
+            else if (out.stage != Stage::Stats && (b.id < kIconFirst || b.id > kIconLast)) out.on = false; // a button we don't know: the game's screen
         }
         if (out.stage == Stage::Stats) read_figures(m, match, out);
         return out;

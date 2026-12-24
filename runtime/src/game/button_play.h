@@ -92,6 +92,7 @@ struct View {
     int player = -1; // the one they move on the field, a roster id
     int marker_x = 0, marker_y = 0;
     bool choice = false;
+    bool tap = false; // the game waits for a tap anywhere, which A gives
     Area area{};
     std::vector<Hint> hints{};
 };

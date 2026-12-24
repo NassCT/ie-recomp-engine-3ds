@@ -395,11 +395,17 @@ void draw_face(const Draw &d, const Box &at, const Player &who) {
         d.icon(kElementIcon[e], at.x + at.w / 2, at.y + at.h / 2, at.w * 0.66f, IM_COL32_WHITE, s.element[e]);
 }
 
+// The game goes on with a tap anywhere, so a click on this one too.
+void draw_tap(const Draw &d, float middle, float y) {
+    const float u = d.u, w = 210 * u;
+    draw_button(d, {middle - w / 2, y, w, 56 * u}, ui::L("Continue"), true);
+}
+
 // Who leaves on the left, who comes in on the right, one pair a line.
 void draw_changes(const Draw &d, const Match &m, float w, float h) {
     const auto &s = kStyle;
-    const float u = d.u, row = 76 * u, head = 92 * u, wide = 620 * u;
-    const Box b = {(w - wide) / 2, (h - head - row * float(m.changes.size()) - 14 * u) / 2, wide, head + row * float(m.changes.size()) + 14 * u};
+    const float u = d.u, row = 76 * u, head = 92 * u, wide = 620 * u, tall = head + row * float(m.changes.size()) + 84 * u;
+    const Box b = {(w - wide) / 2, (h - tall) / 2, wide, tall};
     d.box(b, s.panel, s.round_panel, s.edge);
     d.text(d.pen.heavy, 30, b.x + 20 * u, b.y + 30 * u, s.accent, ui::L("Substitution"), wide - 40 * u, 0.5f);
     d.text(d.pen.heavy, s.name, b.x + 20 * u, b.y + 64 * u, s.ink, team_name(m, 1).c_str(), wide - 40 * u, 0.5f);
@@ -423,6 +429,7 @@ void draw_changes(const Draw &d, const Match &m, float w, float h) {
         d.dl->AddTriangleFilled({cx - r, cy - r}, {cx + r, cy}, {cx - r, cy + r}, s.accent);
         y += row;
     }
+    if (m.tap) draw_tap(d, b.x + wide / 2, b.y + tall - 70 * u);
 }
 
 // The figures at half-time and at the end: a page of the whole window, in the 1280x720 of the design.
@@ -556,11 +563,12 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     const Choice &c = m.choice;
     const Plan p = plan(w, h, scale, c.waiting ? c.commands.size() : 0);
     const Draw d{pen, p.fit};
-    if (m.stage == Stage::Stats) return draw_figures(d, scene, w, h);
+    if (m.stage == Stage::Stats) return draw_figures({pen, std::min(p.fit, h / 720)}, scene, w, h); // all of the page is on the window
     draw_score({pen, p.score_fit}, p, m);
     if (m.stage != Stage::Other) {
         if (m.stage == Stage::Change) return draw_changes(d, m, w, h);
         draw_map(d, p, scene);
+        if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
         if (m.buttons.empty()) return; // the game is not waiting yet
         if (m.stage == Stage::TimeOut) draw_title(d, p, ui::L("Time-out"), ui::L("The match is waiting. Give your orders."));
         else draw_title(d, p, ui::L("Place your players"), ui::L("You can move them before the ball is in play."));

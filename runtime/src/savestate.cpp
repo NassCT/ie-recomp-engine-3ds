@@ -98,6 +98,7 @@ Request g_request = Request::None;
 int g_request_slot = 1;
 std::string g_message;
 std::atomic<bool> g_loaded{false};
+std::atomic<uint32_t> g_loads{0};
 
 void post(Request r, int slot = 0) {
     std::lock_guard lk(g_request_lock);
@@ -331,6 +332,7 @@ bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *befo
     kernel::resume_loaded();
     pica::after_load(memory == nullptr); // a rewind step keeps the host's images (see rewind_take)
     g_loaded.store(true, std::memory_order_release);
+    g_loads.fetch_add(1, std::memory_order_release);
     return io.ok();
 }
 
@@ -1260,6 +1262,7 @@ std::string take_message() {
     return m;
 }
 
+uint32_t loads() { return g_loads.load(std::memory_order_acquire); }
 bool take_loaded() { return g_loaded.exchange(false, std::memory_order_acq_rel); }
 
 } // namespace savestate

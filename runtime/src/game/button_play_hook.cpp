@@ -32,6 +32,7 @@
 #include "music_volume.h"
 #include "portrait.h"
 #include "roster.h"
+#include "savestate.h"
 #include "text_speed.h"
 
 namespace game::button_play {
@@ -96,6 +97,7 @@ int shown_line = 0;
 std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
 match_view::LineUps line_ups;
+uint32_t loads_before = 0; // savestate::loads()
 int clicked_before = 0; // Input::command, the last frame
 
 bool faces_made = false; // for this match; let go after it
@@ -196,7 +198,8 @@ void on_pad(Ctx *ctx) {
         press_left = 0;
         publish({});
         if (faces_made) forget_portraits(), faces_made = false;
-        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false), line_ups = {};
+        line_ups = {};
+        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false);
         return;
     }
     const frontend::Input in = frontend::input();
@@ -227,6 +230,7 @@ void on_pad(Ctx *ctx) {
             else if (match_view::button_of(memory, choice.take, button)) r.action.kind = Action::Press, r.action.x = button.cx(), r.action.y = button.cy();
             r.log = "command " + std::to_string(choice.take) + (r.action.kind == Action::Press ? ", its button" : " of the list");
         }
+        if (const uint32_t loads = savestate::loads(); loads != loads_before) loads_before = loads, line_ups = {};
         line_ups.frame(match);
         using match_view::Stage;
         const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
@@ -234,6 +238,7 @@ void on_pad(Ctx *ctx) {
         if (ours && placing && r.view.choice)
             for (const Area &b : match.buttons)
                 if (b.id == r.view.area.id) match.button = b.id, r.view.choice = false; // ours shows it, not the frame
+        if (ours && placing && r.view.tap) match.tap = true, r.view.hints.clear(); // our button says it
         log_match(match);
         add_faces(match);
         match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());

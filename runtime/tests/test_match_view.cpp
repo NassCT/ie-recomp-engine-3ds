@@ -368,7 +368,9 @@ void test_figures() {
         f.w32(kGoals + 16 * i, frames), f.w16(kGoals + 16 * i + 4, who), f.w8(kGoals + 16 * i + 8, kind);
     };
     goal(31, 4968, 1, 1), goal(0, 600, 2, 12), goal(1, 900, 2, 4); // the middle one is not a goal
+    f.area(0, 0x11, 0, 130), f.area(1, 0x12, 190, 130), f.area(2, 1, 120, 200); // the lists of goals, and Continue
     Match v = read(f, f, kManager);
+    CHECK(v.buttons.size() == 1);
     const Figures &a = v.figures[0], &b = v.figures[1];
     CHECK(v.on && v.stage == Stage::Stats && !v.over && a.shots == 7 && b.shots == 99 && a.techniques == 5 && b.techniques == 0);
     CHECK(a.possession == 67 && b.possession == 33 && b.goals.empty() && a.goals.size() == 2);

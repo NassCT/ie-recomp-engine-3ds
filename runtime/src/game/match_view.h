@@ -115,6 +115,7 @@ struct Match {
     Stage stage = Stage::Other;
     std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu
     int button = 0;                         // the one the buttons would press, 0 for none
+    bool tap = false;                       // no button: the game goes on with a tap anywhere, or A
     bool kick_off = false;                  // the ball is on the middle of the field
     bool over = false;                      // Stats: of the whole match
     std::vector<Change> changes;

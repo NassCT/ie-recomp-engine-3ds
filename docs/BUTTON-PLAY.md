@@ -13,6 +13,7 @@ work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLA
 | The teams before a match | D-pad, A | a yellow frame on Next, Info; A presses it | the screen's own touch handler |
 | Placement (kick-off, set piece, time-out) | D-pad, A | a yellow frame on Start, Menu…; A presses it | the screen's own touch handler |
 | Rivals' substitution | A | goes on (the console wants a touch there, and says nothing of A) | a touch in the middle, through the screen's own handler |
+| Our players shown one by one, before the kick-off | A | goes on | the same |
 | Placement | R held + direction | the player with the arrow moves that way; the view follows, and the game keeps its own limits | the game's function of a player held by the stylus |
 | | R held + X | the next player, from left to right | (the module's choice) |
 | | X / Y | our player nearest to the ball goes next to it / steps back from it | the same function |

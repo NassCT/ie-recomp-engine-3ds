@@ -448,6 +448,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         } else if (choices_ = 0; type == kClassPlacement && (shows_change(state) || state == kStateTap)) {
             out.taken = kA;
             out.view.screen = Screen::Choice;
+            out.view.tap = true;
             out.view.hints.push_back({"A", "Continue"});
             if (pad.down & kA) press(out, {0, 160, 120, 160, 120}), out.log = "tap";
         } else if (action && (state == kStatePlace || state == kStatePlayer)) {
