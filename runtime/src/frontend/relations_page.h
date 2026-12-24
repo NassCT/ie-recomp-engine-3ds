@@ -90,6 +90,13 @@ void relations_sheet(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView
     const float pad = 16 * fit, x = lo.x + pad, w = hi.x - lo.x - 2 * pad;
     char text[160];
     float y = lo.y + 40 * fit;
+    const ImU32 col = here.state == Free ? kTheme.more : here.state == Waiting ? kTheme.accent : kTheme.soft;
+    const std::string said = !v.got.empty()                                       ? v.got
+                             : here.kind == Chest && here.state == Member         ? ui::L("Already opened")
+                             : here.state == Far && (here.edge || here.kind == Chest) ? "???"
+                             : here.state == Far                                  ? ui::L("Recruit the players that lead here first.")
+                             : here.back && v.can                                 ? ui::L("Has left the club, and can come back.")
+                                                                                  : v.says;
     if (v.known) {
         const TeamPlayer &p = s.chosen;
         const float head = 104 * fit, side = head;
@@ -123,9 +130,11 @@ void relations_sheet(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView
             y += line;
         }
         y -= 4 * fit;
-        if (!s.profile.empty()) {
+        const float tall_profile = text_size(g_st.fonts.text, 16, s.profile.c_str(), w).y, tall_said = text_size(g_st.fonts.bold, 19, said.c_str(), w).y;
+        const float end = hi.y - (v.can ? 126 : 16) * fit;
+        if (!s.profile.empty() && y + tall_profile + 16 * fit + tall_said <= end) { // a narrow window has no room for it
             text_at(dl, g_st.fonts.text, 16, ImVec2(x, y), kTheme.soft, s.profile.c_str(), w);
-            y += text_size(g_st.fonts.text, 16, s.profile.c_str(), w).y;
+            y += tall_profile;
         }
         y += 26 * fit;
     } else {
@@ -137,13 +146,6 @@ void relations_sheet(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView
         y += 44 * fit;
     }
 
-    const ImU32 col = here.state == Free ? kTheme.more : here.state == Waiting ? kTheme.accent : kTheme.soft;
-    const std::string said = !v.got.empty()                                       ? v.got
-                             : here.kind == Chest && here.state == Member         ? ui::L("Already opened")
-                             : here.state == Far && (here.edge || here.kind == Chest) ? "???"
-                             : here.state == Far                                  ? ui::L("Recruit the players that lead here first.")
-                             : here.back && v.can                                 ? ui::L("Has left the club, and can come back.")
-                                                                                  : v.says;
     text_at(dl, g_st.fonts.bold, 19, ImVec2(x, y - U(10)), v.got.empty() ? col : kTheme.more, said.c_str(), w);
     if (!v.can) return;
 

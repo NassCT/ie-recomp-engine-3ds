@@ -355,7 +355,7 @@ is set. The save (`0x08B40A60`) has the gates at +0xC6C, the links at +0xC74, th
 The page asks the game itself who is reached, what is met and which gates are passed, and moves the game's cursor with its own: the words
 and the sheet come from there, and the console's screen shows the same player if the interface is changed. The game's "yes"
 (`0x22228C`) is only ever jumped to, so it is not a function that can be called: the page does the same, points, event and end.
-"Available" counts those who never joined; the game's own number also has those who already did.
+The number of those who can join counts the ones who never joined; the game's own number also has those who already did.
 
 ## The game's settings
 

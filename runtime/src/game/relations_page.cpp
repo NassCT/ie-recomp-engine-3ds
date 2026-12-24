@@ -44,6 +44,7 @@ constexpr uint32_t kShown = 0x84; // -> -> the entry of the player its sheet sho
 constexpr uint32_t kNodeBefore = 0x3D6, kNode = 0x3D7, kPart = 0x3D8, kMoving = 0x3DA; // the chosen one; which ninth of the map is seen
 constexpr uint32_t kNodes = 0x3E0, kLinks = 0x3E2, kNodeList = 0x4F8, kLinkList = 0x950; // how many, and where they are
 constexpr uint32_t kSays = 0x3F2, kSaysMost = 256, kSaysOf = 0x9B8; // its sentence, and the node it is about
+constexpr uint32_t kSprites = 0x1B0, kMostChests = 10; // the pictures of the nodes
 constexpr uint32_t kChests = 0x4FC, kChestSize = 0x44, kChestItem = 2, kChestReady = 0x9D0; // what each holds; whether it can be opened
 constexpr uint32_t kSayAgain = 0xA29;
 constexpr uint32_t kNodeSize = 28, kLinkSize = 8;
@@ -51,6 +52,7 @@ constexpr uint32_t kNodeSize = 28, kLinkSize = 8;
 constexpr uint32_t kSave = 0x08B40A60u, kJoined = kSave + 0x76C, kOpenLinks = kSave + 0xC74, kOpenChests = kSave + 0xC93;
 constexpr uint32_t kClub = 0x08B3E024u; // the players of ours
 constexpr uint32_t kComing = 0x08B1E076u; // u16: who was asked to join and has not yet
+constexpr uint32_t kPictures = 0x08B1E220u, kLessons = 0x08B1E2A0u, kAsked = 5, kAccepted = 6;
 constexpr uint32_t kStory = 0x08B37AC0u, kFromMenu = 0x66, kWhoComes = 0x6A;
 
 namespace code {
@@ -63,6 +65,8 @@ constexpr uint32_t kIsOurs = kModule + 0x189C58u; // (the club, uid, 0)
 constexpr uint32_t kFriendship = kModule + 0x183458u; // (the match's data)
 constexpr uint32_t kSetFriendship = kModule + 0x120E24u; // (_, how much)
 constexpr uint32_t kHasRoom = kModule + 0x11FBA0u, kGive = kModule + 0x16ECB4u; // (the match's data, item, how many)
+constexpr uint32_t kPicture = kModule + 0x18EA98u; // (the screen's pictures, which one, its part, the drawing)
+constexpr uint32_t kNotice = kModule + 0x18CC98u; // (the lessons, what the player did)
 constexpr uint32_t kFadeOut = kModule + 0x18BE10u; // (frames)
 constexpr uint32_t kSetFlag = kModule + 0x14D268u; // (the story, number, value)
 } // namespace code
@@ -102,6 +106,11 @@ private:
             n.what = Node::What(std::min<uint32_t>(memory.u16(at + 0xC), Node::OtherEdge));
             n.reached = i == 0 || game(code::kReached, {screen, i}) != 0;
             if (n.what == Node::Chest) {
+                if (number >= kMostChests) {
+                    n.what = Node::Gate; // none of the game's
+                    map_.nodes.push_back(n);
+                    continue;
+                }
                 chest_[i] = uint8_t(number);
                 n.met = memory.u8(screen + kChestReady + number) != 0, n.joined = memory.u8(kOpenChests + number) != 0;
             } else if (n.what == Node::Gate) {
@@ -140,7 +149,10 @@ private:
             known_ = page_.node = std::clamp<int>(memory.u8(screen + kNode), 0, std::max(int(map_.nodes.size()) - 1, 0));
         }
         from_ = screen;
-        if (map_.nodes.empty()) return;
+        if (map_.nodes.empty()) { // not a map we know: only the way out
+            if (in.pressed & team::kB && memory.u8(screen + kState) != kLeaving) leave(game, screen);
+            return;
+        }
         frames_ = std::min(frames_ + 1, 100);
         if (leaving_) {
             if (leaving_ == 1) return; // black until the screen is gone
@@ -154,6 +166,7 @@ private:
             const relations::Result r = in.area >= 0 ? relations::click(map_, page_, in.area) : relations::press(map_, page_, in.pressed, in.repeated);
             sound(game, uint32_t(r.sound));
             if (page_.node != before) got_.clear();
+            if (page_.asking && r.sound == list::kSoundOk) game(code::kNotice, {memory.u32(kLessons), kAsked});
             if (r.open) open_chest(game, screen);
             if (r.leave) leaving_ = kFadeFrames, recruit_ = r.recruit;
         }
@@ -169,6 +182,7 @@ private:
         if (friendship < uint32_t(n.cost)) return;
         game(code::kSetFriendship, {0, friendship - uint32_t(n.cost)});
         sound(game, kPaid);
+        game(code::kNotice, {memory.u32(kLessons), kAccepted});
         write8(screen + kNodeBefore, uint32_t(page_.node));
         game(code::kSetFlag, {kStory, kWhoComes, uid});
         write16(kComing, uid);
@@ -181,7 +195,7 @@ private:
         game(code::kSetFlag, {kStory, kFromMenu, 0});
     }
     void open_chest(const Game &game, uint32_t screen) {
-        constexpr uint32_t kOpened = 6;
+        constexpr uint32_t kOpened = 6, kOpenChest = 10; // a sound, a drawing
         const uint32_t chest = screen + kChests + chest_[size_t(page_.node)] * kChestSize, item = memory.u16(chest + kChestItem);
         if (!game(code::kHasRoom, {kMatch, item, 1})) {
             page_.note = RelationsView::Note::Full;
@@ -191,6 +205,7 @@ private:
         sound(game, kOpened);
         game(code::kGive, {kMatch, item, 1});
         write8(kOpenChests + chest_[size_t(page_.node)], 1);
+        game(code::kPicture, {memory.u32(kPictures), memory.u32(screen + kSprites), uint32_t(page_.node) + 1, kOpenChest, 0});
         write8(screen + kSayAgain, 1);
         map_.nodes[size_t(page_.node)].joined = true;
         got_ = item_name(item);
@@ -229,7 +244,7 @@ private:
         v.says = letters(memory, from_ + kSays, kSaysMost);
         const uint32_t list = memory.u32(from_ + kShown), entry = list && memory.readable(list, 4) ? memory.u32(list) : 0;
         const std::optional<Person> who = person(memory, entry);
-        if (!who || who->uid != chosen.uid || !relations::is_player(chosen)) return;
+        if (!who || who->uid != chosen.uid || !(chosen.what == Node::Start || relations::is_player(chosen))) return;
         constexpr uint32_t kStats = 0x74;
         team_page::read_sheet(entry, v.sheet);
         for (uint32_t i = 0; i < 7; i++) v.sheet.stats[i] = memory.u8(entry + kStats + i);
