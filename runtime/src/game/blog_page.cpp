@@ -83,8 +83,8 @@ void replace_all(std::string &text, const char *what, const char *by) {
 // A line of the page never starts with a point or a mark: they stay with the word before.
 std::string bound(std::string text) {
     while (text.find("  ") != std::string::npos) replace_all(text, "  ", " "); // a line that ended with a space
-    replace_all(text, "...", "\u2026");
-    for (const char *mark : {"!", "?", ":", ";", "\u2026"}) replace_all(text, (std::string(" ") + mark).c_str(), (std::string("\u00A0") + mark).c_str());
+    replace_all(text, "...", "\xE2\x80\xA6");
+    for (const char *mark : {"!", "?", ":", ";", "\xE2\x80\xA6"}) replace_all(text, (std::string(" ") + mark).c_str(), (std::string("\xC2\xA0") + mark).c_str());
     return text;
 }
 

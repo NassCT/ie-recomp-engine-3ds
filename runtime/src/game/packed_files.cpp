@@ -56,6 +56,36 @@ std::vector<uint8_t> unpack_lz10(const std::vector<uint8_t> &in) {
     return out;
 }
 
+std::vector<uint8_t> unpack_sszl(const std::vector<uint8_t> &in) {
+    constexpr size_t kMost = 64u << 20;
+    if (in.size() < 16 || in[0] != 'S' || in[1] != 'S' || in[2] != 'Z' || in[3] != 'L') return {};
+    const size_t size = le32(&in[12]);
+    if (size > kMost) return {};
+    std::vector<uint8_t> out, ring(4096); // the last bytes written, from a place of their own
+    out.reserve(size);
+    size_t here = 0xFEE;
+    const auto put = [&](uint8_t byte) {
+        out.push_back(ring[here] = byte);
+        here = (here + 1) % ring.size();
+    };
+    for (size_t at = 16; out.size() < size;) {
+        if (at >= in.size()) return {};
+        const uint8_t flags = in[at++];
+        for (int bit = 0; bit < 8 && out.size() < size; bit++) {
+            if (at >= in.size()) return {};
+            if (flags >> bit & 1) {
+                put(in[at++]);
+                continue;
+            }
+            if (at + 1 >= in.size()) return {};
+            const size_t from = size_t(in[at] | (in[at + 1] & 0xF0) << 4), count = size_t(in[at + 1] & 15) + 3;
+            at += 2;
+            for (size_t i = 0; i < count && out.size() < size; i++) put(ring[(from + i) % ring.size()]);
+        }
+    }
+    return out;
+}
+
 void unhide(uint8_t *record, size_t size) {
     for (size_t i = 0; i < size; i++) {
         const uint8_t v = record[i] ^ 0xAD;

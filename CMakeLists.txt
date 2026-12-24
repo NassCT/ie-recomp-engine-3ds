@@ -86,6 +86,8 @@ add_library(runtime OBJECT
     runtime/src/game/binder_page.cpp
     runtime/src/game/index_page.cpp
     runtime/src/game/blog_page.cpp
+    runtime/src/game/records_page.cpp
+    runtime/src/game/help_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
@@ -1005,6 +1007,20 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_help_rules
+    runtime/tests/test_help_rules.cpp
+)
+target_include_directories(test_help_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_help_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_help_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_help_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_help_rules COMMAND test_help_rules)
 
 add_executable(test_blog_rules
     runtime/tests/test_blog_rules.cpp

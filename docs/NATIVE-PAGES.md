@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -39,12 +39,14 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/binder_page.cpp`, `binder_rules.h`, `list_rules.h` | the techniques index; its rules: `test_binder_rules` |
 | `game/index_page.cpp`, `index_rules.h` | the players index; its rules: `test_index_rules` |
 | `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
+| `game/records_page.cpp` | the records |
+| `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
 | `game/units.cpp` | who the cartridge knows: the players, the people of the story, and their faces |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -249,6 +251,35 @@ is shown), whom it is about. The number is a line of `script/blogpost.dat` (590 
 name, the second the nickname; the posts 8 and 10 speak of an item (its byte +0x25). The three managers are not players: they are in
 `logic/unitbase_npc.dat` (80 bytes a line: the name at +0x10, the uid at +0x40, the head at +0x42).
 
+## Records
+
+The two screens of the game on one page: the totals, the ten best scorers and the ten most used. B or its button leaves.
+
+What the game's code says: the state is at +0x10 (5 ready, 6 leaving), the screen shown at +0x14. It counts everything when it opens: the
+scorers at +0x424 and the most used at +0x474, ten times 8 bytes (uid, rank, how many), the totals at +0x4C8 (hours, minutes, the first of
+each ranking, challenges, friendly matches, players recruited, then a byte each: players in the club, battles won, players met, shirts, the
+last three in hundredths). +0x4E4 is 1 when they are those of a save, from the title's menus: there the screen stays the game's.
+
+## Help
+
+The subjects of a tab on the left, the one under the cursor at once on the right.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| choose a subject | click | up, down |
+| turn its pages | click the page, the wheel | A, right, left |
+| change tab | click | L, R |
+| leave | its button | B |
+
+A page that speaks of the stylus is our card with the player's own controls (`CONTROL-WORDS.md`), unless the stylus or the mouse was used last;
+what each element beats is drawn by the page; the others are the cartridge's pictures. The names of the subjects are ours, translated:
+the cartridge has them in pictures only. "?" is a subject the story has not explained.
+
+What the game's code says: the state is at +0x34 (4 ready, 5 leaving; the word at `0x08B5DF24` makes the other screen go too). The subjects come from
+`logic/SystemMenuOrder.dat`, read into +0x364 (how many at +0x360), 16 bytes each: given or not, the names of its pictures, its button
+(from 1, from 0x10 in the second tab), how many pictures. A picture is `a_data_replace/help_b/data/ie03o_<name>.arc` of the language: a
+512 x 256 texture, the 320 x 240 shown at its top left.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -324,3 +355,7 @@ typed, both ways to leave a filter, a savestate taken on the page and one taken 
 Blog, same save, 2026-12-24, French: its fifteen posts in the order of the game's own list, the first ones with the same faces, texts and
 comments; the marks "new" going away, the next one not read, buttons and mouse, left and opened again, a savestate taken on
 the page; posts put in memory for a player, for one named twice and for an item. Not seen: a gamepad, Windows.
+
+Records, same save: every figure and both rankings beside those of the game's two screens. Help, same save: both tabs, subjects with one page and with
+several, one not explained, our cards, what each element beats, buttons and mouse, a savestate loaded on the page; both left and
+opened again. French. Not seen: a gamepad, Windows, the last subjects of the second tab, which this save does not have yet.

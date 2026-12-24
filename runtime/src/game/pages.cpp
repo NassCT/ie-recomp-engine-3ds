@@ -12,9 +12,11 @@
 #include "equipment_page.h"
 #include "field_menu.h"
 #include "formation_page.h"
+#include "help_page.h"
 #include "index_page.h"
 #include "items_page.h"
 #include "native_page.h"
+#include "records_page.h"
 #include "save_page.h"
 #include "shop_page.h"
 #include "team_page.h"
@@ -34,6 +36,8 @@ void install() {
     binder_page::install();
     index_page::install();
     blog_page::install();
+    records_page::install();
+    help_page::install();
     field_menu::install();
 }
 
@@ -55,6 +59,8 @@ bool shown(View &out) {
                : binder_page::shown(out.binder)        ? Kind::Binder
                : index_page::shown(out.index)          ? Kind::Index
                : blog_page::shown(out.blog)            ? Kind::Blog
+               : records_page::shown(out.records)      ? Kind::Records
+               : help_page::shown(out.help)            ? Kind::Help
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -73,6 +79,8 @@ void press(const View &view, int area) {
         case Kind::Binder: return binder_page::press(area);
         case Kind::Index: return index_page::press(area);
         case Kind::Blog: return blog_page::press(area);
+        case Kind::Records: return records_page::press(area);
+        case Kind::Help: return help_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

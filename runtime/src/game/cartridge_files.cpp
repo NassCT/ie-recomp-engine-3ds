@@ -62,6 +62,7 @@ const std::vector<uint8_t> &kept(const std::string &path) {
     }
     at->second.resize(size_t(entry->second.size));
     if (dump().read_romfs(from.file.offset + entry->second.offset, at->second.data(), entry->second.size) != entry->second.size) at->second.clear();
+    if (at->second.size() >= 4 && std::equal(at->second.begin(), at->second.begin() + 4, "SSZL")) at->second = unpack_sszl(at->second);
     return at->second;
 }
 
