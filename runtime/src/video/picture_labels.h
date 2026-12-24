@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace picture_labels {
 
@@ -40,7 +41,9 @@ std::span<const Picture> all();
 std::span<const Word> words(const Line &line);
 std::span<const uint32_t> colours(const Line &line);
 
-// Writes them over `large`, the picture `rgba` (its rows from the top) `scale` times larger, its pixels kept.
+// The picture `rgba` (its rows from the top) without the game's own letters: to be enlarged, then written on.
+std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint8_t> &rgba, int width, int height);
+// Writes the lines, in the colours they have in `rgba`, over `large`, that picture `scale` times larger.
 void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale);
 
 } // namespace picture_labels

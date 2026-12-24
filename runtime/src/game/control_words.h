@@ -87,7 +87,7 @@ struct Image {
 };
 // What the player's controls are drawn over: the original's pixels as squares, the same with its lines of text written
 // again (video/picture_lines.h), or all of it drawn again (video/redraw.h).
-enum class Style : uint8_t { Squares, Texts, Smooth };
+enum class Style : uint8_t { Squares, Texts, Smooth, SmoothPixelWords };
 // The renderer: the texture `hash` with the player's controls, `scale` times its size; null while the original
 // shows (words off) or ours is being made. `decode` fills w x h x 4 bytes, rows from the top, once.
 std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, Style style,

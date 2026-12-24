@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
-#include <utility>
 #include <vector>
 
 namespace picture_labels {
@@ -20,6 +19,35 @@ uint32_t colour(const uint8_t *p) { return uint32_t(p[0]) << 16 | uint32_t(p[1])
 
 // The steps, clockwise from the top.
 constexpr int kSides[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+
+// Each of `to` at least what is `dx`, `dy` further in `from`.
+void raise(std::vector<uint8_t> &to, const std::vector<uint8_t> &from, int w, int h, int dx, int dy) {
+    const int first = std::max(0, -dx), count = std::min(w, w - dx) - first;
+    for (int y = std::max(0, -dy); y < std::min(h, h - dy); y++) {
+        uint8_t *a = to.data() + size_t(y) * size_t(w) + first;
+        const uint8_t *b = from.data() + size_t(y + dy) * size_t(w) + size_t(first + dx);
+        for (int i = 0; i < count; i++) a[i] = std::max(a[i], b[i]);
+    }
+}
+
+// What is drawn behind the letters: an outline of a pixel of the game, or a shadow on some sides.
+std::vector<uint8_t> around(const std::vector<uint8_t> &cover, int w, int h, int scale, int sides) {
+    if (sides != 0xFF) {
+        std::vector<uint8_t> out(cover.size());
+        for (int side = 0; side < 8; side++)
+            for (int k = 1; k <= scale && (sides >> side & 1); k++) raise(out, cover, w, h, -k * kSides[side][0], -k * kSides[side][1]);
+        return out;
+    }
+    // a disc, by its rows: the widest of each height
+    const float far = 1.15f * float(scale);
+    std::vector<uint8_t> out = cover, wide = cover;
+    for (int x = 0; float(x) <= far; x++) {
+        if (x > 0) raise(wide, cover, w, h, x, 0), raise(wide, cover, w, h, -x, 0);
+        for (int y = 0; float(x * x + y * y) <= far * far; y++)
+            if (float((x + 1) * (x + 1) + y * y) > far * far) raise(out, wide, w, h, 0, y), raise(out, wide, w, h, 0, -y);
+    }
+    return out;
+}
 
 } // namespace
 
@@ -34,40 +62,42 @@ std::span<const Line> find(uint64_t hash) {
     return std::span(kLines).subspan(p->line, p->lines);
 }
 
-void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale) {
+// Whether a pixel of a word is of a letter.
+static bool inked(const uint8_t *p, std::span<const uint32_t> inks) {
+    return p[3] && std::find(inks.begin(), inks.end(), colour(p)) != inks.end();
+}
+
+std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint8_t> &rgba, int width, int height) {
     const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
-    // what is a letter, or drawn around one
-    std::vector<uint8_t> ink(size_t(width) * size_t(height)), gone(ink.size());
-    for (const Line &line : lines) {
-        const std::span<const uint32_t> inks = colours(line);
+    std::vector<uint8_t> out = rgba, gone(size_t(width) * size_t(height)); // what is a letter, or drawn around one
+    for (const Line &line : lines)
         for (const Word &word : words(line))
             for (int y = line.top; y < std::min<int>(line.bottom, height); y++)
                 for (int x = word.start; x < std::min<int>(word.end, width); x++) {
-                    const uint8_t *p = rgba + 4 * at(x, y);
-                    if (!p[3] || std::find(inks.begin(), inks.end(), colour(p)) == inks.end()) continue;
-                    ink[at(x, y)] = gone[at(x, y)] = 1;
+                    if (!inked(&rgba[4 * at(x, y)], colours(line))) continue;
+                    gone[at(x, y)] = 1;
                     for (int side = 0; side < 8; side++) {
                         const int sx = x + kSides[side][0], sy = y + kSides[side][1];
                         if (!(line.around >> side & 1) || sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
-                        if (const uint8_t *q = rgba + 4 * at(sx, sy); q[3] && colour(q) == line.edge) gone[at(sx, sy)] = 1;
+                        if (const uint8_t *q = &rgba[4 * at(sx, sy)]; q[3] && colour(q) == line.edge) gone[at(sx, sy)] = 1;
                     }
                 }
-    }
-    // the picture without them: the nearest pixel left, on the same row
+    // in their place, the nearest pixel left on the same row
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
             if (!gone[at(x, y)]) continue;
             const uint8_t none[4] = {}, *from = none;
             for (int d = 1; d < width && from == none; d++) {
-                if (x - d >= 0 && !gone[at(x - d, y)]) from = rgba + 4 * at(x - d, y);
-                else if (x + d < width && !gone[at(x + d, y)]) from = rgba + 4 * at(x + d, y);
+                if (x - d >= 0 && !gone[at(x - d, y)]) from = &rgba[4 * at(x - d, y)];
+                else if (x + d < width && !gone[at(x + d, y)]) from = &rgba[4 * at(x + d, y)];
             }
-            for (int k = 0; k < scale; k++) {
-                uint8_t *to = large + 4 * ((size_t(y) * size_t(scale) + size_t(k)) * size_t(width) + size_t(x)) * size_t(scale);
-                for (int i = 0; i < scale; i++) std::memcpy(to + 4 * i, from, 4);
-            }
+            std::memcpy(&out[4 * at(x, y)], from, 4);
         }
+    return out;
+}
 
+void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale) {
+    const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
     for (const Line &line : lines) {
         const std::span<const Word> texts = words(line);
         // the colour of each row
@@ -81,7 +111,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
                 const uint8_t *one = nullptr;
                 for (const Word &word : texts)
                     for (int x = word.start; x < std::min<int>(word.end, width); x++)
-                        if (const uint8_t *p = rgba + 4 * at(x, line.top + y); ink[at(x, line.top + y)] && colour(p) == c) same++, one = p;
+                        if (const uint8_t *p = rgba + 4 * at(x, line.top + y); p[3] && colour(p) == c) same++, one = p;
                 if (same > most) most = same, row[size_t(y)] = one;
             }
         }
@@ -103,16 +133,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
                                  float((word.end - left) * scale) - reach, float((line.foot - top) * scale) - reach, cover, w, h);
         if (reach > 0) cover = letters::widened(cover, w, h, reach);
 
-        std::vector<std::pair<int, int>> from; // where the edge comes from
-        if (line.around == 0xFF) {
-            const float far = 1.15f * float(scale);
-            for (int y = -scale - 1; y <= scale + 1; y++)
-                for (int x = -scale - 1; x <= scale + 1; x++)
-                    if (float(x * x + y * y) <= far * far) from.emplace_back(x, y);
-        } else {
-            for (int side = 0; side < 8; side++)
-                for (int k = 1; k <= scale && (line.around >> side & 1); k++) from.emplace_back(-k * kSides[side][0], -k * kSides[side][1]);
-        }
+        const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around);
         const float edge[3] = {float(line.edge >> 16 & 255), float(line.edge >> 8 & 255), float(line.edge & 255)};
         for (int y = 0; y < h; y++) {
             // between the middles of two of the game's rows
@@ -121,12 +142,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
             const uint8_t *above = row[size_t(first)], *below = row[size_t(std::min(first + 1, rows - 1))];
             for (int x = 0; x < w; x++) {
                 const float letter = float(cover[size_t(y) * size_t(w) + size_t(x)]) / 255;
-                int back = 0;
-                if (letter < 1)
-                    for (const auto &[dx, dy] : from) {
-                        const int sx = x + dx, sy = y + dy;
-                        if (sx >= 0 && sy >= 0 && sx < w && sy < h) back = std::max(back, int(cover[size_t(sy) * size_t(w) + size_t(sx)]));
-                    }
+                const int back = behind[size_t(y) * size_t(w) + size_t(x)];
                 if (letter <= 0 && !back) continue;
                 uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale + x));
                 const auto over = [&](const float (&with)[3], float part) {

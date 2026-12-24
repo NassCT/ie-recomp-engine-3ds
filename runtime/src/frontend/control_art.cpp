@@ -541,14 +541,16 @@ void letter(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float px, What what, bool pale
 // Each pixel of the original as a square of `scale`: they stay sharp, as the game draws them; or drawn again.
 words::Image enlarged(const words::Request &r) {
     words::Image out{r.w * r.scale, r.h * r.scale, r.scale, {}};
-    const bool texts = r.style != words::Style::Squares && r.scale > 1;
+    const bool texts = (r.style == words::Style::Texts || r.style == words::Style::Smooth) && r.scale > 1;
     const picture_lines::Sheet *lines = texts ? picture_lines::find(r.hash) : nullptr;
+    const auto labels = texts && !lines ? picture_labels::find(r.hash) : std::span<const picture_labels::Line>{};
+    const std::vector<uint8_t> from = labels.empty() ? r.original : picture_labels::without(labels, r.original, int(r.w), int(r.h));
     const auto write_lines = [&] {
         if (lines) picture_lines::write(*lines, r.original.data(), out.rgba.data(), int(r.w), int(r.h), int(r.scale));
-        else if (texts) picture_labels::write(picture_labels::find(r.hash), r.original.data(), out.rgba.data(), int(r.w), int(r.h), int(r.scale));
+        else if (!labels.empty()) picture_labels::write(labels, r.original.data(), out.rgba.data(), int(r.w), int(r.h), int(r.scale));
     };
-    if (r.style == words::Style::Smooth && r.scale > 1) {
-        out.rgba = redraw::enlarge(r.original.data(), r.w, r.h, int(r.scale));
+    if (r.style >= words::Style::Smooth && r.scale > 1) {
+        out.rgba = redraw::enlarge(from.data(), r.w, r.h, int(r.scale));
         write_lines();
         return out;
     }
@@ -556,7 +558,7 @@ words::Image enlarged(const words::Request &r) {
     const size_t row = size_t(out.w) * 4;
     for (uint32_t y = 0; y < r.h; y++) {
         uint8_t *to = &out.rgba[size_t(y) * r.scale * row];
-        for (uint32_t x = 0; x < out.w; x++) std::memcpy(to + x * 4, &r.original[(size_t(y) * r.w + x / r.scale) * 4], 4);
+        for (uint32_t x = 0; x < out.w; x++) std::memcpy(to + x * 4, &from[(size_t(y) * r.w + x / r.scale) * 4], 4);
         for (uint32_t k = 1; k < r.scale; k++) std::memcpy(to + k * row, to, row);
     }
     write_lines();
