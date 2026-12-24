@@ -144,6 +144,7 @@ class KitTest(unittest.TestCase):
                 "THIRD_PARTY.md",
                 "LICENSE-imgui.txt",
                 "OFL-BarlowSemiCondensed.txt",
+                "OFL-Inter.txt",
                 "OFL-Kanit.txt",
                 "OFL-NotoSansJP.txt",
             ):

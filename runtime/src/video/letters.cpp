@@ -472,7 +472,7 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
                 }
                 // The game moves its pen by whole pixels, which leaves uneven holes in a word: here they are even, and a
                 // letter less than a pixel away. Only what comes before counts: nothing moves while a text appears.
-                if (last) {
+                if (last && last->advance > 0) {
                     const float added = (cell - g.before) - (was - last->before) - last->advance; // by the text, to all of them
                     const float even = was + last->pen + off + moves(font, *last) + font.apart + added;
                     off = std::clamp(even - (cell + g.pen), -kEven, kEven);

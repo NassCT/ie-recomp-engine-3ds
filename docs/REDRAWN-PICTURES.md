@@ -1,15 +1,19 @@
-# The game's own pictures drawn again (« Original HD »)
+# The game's texts and pictures drawn sharper
 
-The original interface, with the same layout, but sharp: its texts are written again in a real font, and icons, frames,
-portraits, characters and scenery are drawn up to eight times larger with smooth outlines, instead of having their
-pixels enlarged into squares. It is one of the
-three choices of « Game interface » (original, original HD, new; `[video] interface = original_hd`), which also sets the 3D
-resolution to Auto when it was 1 or 2.
+Two settings of Pause › Display, whatever the interface:
+
+| Setting | `[video]` | What |
+|---|---|---|
+| Game font | `text_font = ds`, `game_hd` (at the start), `sharp` | The letters of the game's texts: the console's pixels, the game's own letters as clean outlines, or the font of the menus |
+| HD textures | `hd_textures = false` (at the start) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
+
+The keys and their values are those of the DS games. `NTR_TEXT_FONT=ds|game_hd|sharp` and `NTR_REDRAWN=1|0` win over them, to
+compare. A file from before, with `interface = original` and no `text_font`, keeps the console's letters.
 
 - Code: `runtime/src/video/redraw.{h,cpp}` (the drawing, no game data), used by `video/gpu/gpu.cpp` when it uploads a
   texture; `video/letters.{h,cpp}` (the texts) and `video/picture_words.{h,cpp}` (the names kept as pictures).
   Tests: `test_redraw`, `test_letters`.
-- Switch: `pica::set_redrawn_textures(bool)`, at any time (called by `set_screens`, `frontend/sdl.cpp`); `NTR_REDRAWN=1` or `0` wins over it.
+- Switches: `pica::set_text_look` and `pica::set_redrawn_textures`, at any time (called by `set_pictures`, `frontend/sdl.cpp`).
 - Nothing is stored or shipped: a picture is redrawn from the player's cartridge when the game uses it.
 
 ## The texts
@@ -19,14 +23,19 @@ The game writes a text as one small rectangle for each letter, cut out of a shee
 
 - The file of the font is found around the sheet in memory; its `CMAP` tells which letter each cell is, its pixels how
   tall a capital is, where the foot of a line is and where the ink of each letter starts and ends.
-- The letters are put together into words by their place (the game draws those of a sheet together, not in the order of
-  the text). Each word is written in Barlow Semi Condensed Medium (`frontend/ui/fonts_embedded.h`), with the font's own
+- **`game_hd`**: the game's font was made from outlines close to those of **Inter** (free font, SIL OFL). When a font is read,
+  `Tracer` finds for each letter where its outline, drawn on the cell's pixels, gives the cartridge's picture again: its place,
+  its width, and for a sign its foot and its height too. A letter too far from its picture stays the game's (Ø and Đ, ‰, †).
+  Each letter goes where the game's is. The game moves its pen by whole pixels, which leaves uneven holes in a word: a
+  letter is moved by less than one pixel of the font to even them, from the ones before it only, so nothing moves while a text appears.
+- **`sharp`**: the letters are put together into words by their place (the game draws those of a sheet together, not in the
+  order of the text). Each word is written in Barlow Semi Condensed Medium (`frontend/ui/fonts_embedded.h`), with the font's own
   spacing, then squeezed or stretched (0.8 to 1.12) to end where the game's ends.
 - Each letter is drawn from its curves at the size it has on the screen, on whole pixels, in an atlas of 1024 × 1024.
 - Colours, order, clipping, speed and pages stay the game's: only the corners and the picture of a rectangle change. A
   letter our font lacks (Japanese, the drawings of buttons) or that leans stays the game's.
 
-The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
+With HD textures, texts that are pictures are written again too. The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
 of a duel show them. `picture_words` reads one letter by letter, by the hash of each shape (`picture_letters.inc`), and
 writes it again in Barlow Semi Condensed Bold with its colours, its shadow and its outline; a badge after it stays. On Team
 Ogre Attacks! (English, French, German) 2363 of 2406 are read; the others (words that touch, « Up a tree! ») are only
@@ -37,7 +46,7 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. Only the French ones for now.
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it
-looks blurred. In « Original HD » the automatic 3D resolution starts at x4 instead of x2 (`auto_start_scale`, `sdl.cpp`); a PC
+looks blurred. With a font other than the console's, or with HD textures, the automatic 3D resolution starts at x4 instead of x2 (`auto_start_scale`, `sdl.cpp`); a PC
 that does not keep up goes down from there.
 
 ## How a picture is redrawn

@@ -41,6 +41,7 @@ cp -- "$R/runtime/include/recomp.h" "$R/runtime/include/recomp_module.h" "$R/run
     "$R/runtime/src/arm_ops.c" "$OUT/sdk/"
 cp -- "$R/LICENSE" "$R/THIRD_PARTY.md" \
     "$R/runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt" \
+    "$R/runtime/src/frontend/ui/fonts/OFL-Inter.txt" \
     "$R/runtime/src/frontend/ui/fonts/OFL-Kanit.txt" \
     "$R/runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt" "$OUT/licenses/"
 cp -- "$R/runtime/third_party/imgui/LICENSE.txt" "$OUT/licenses/LICENSE-imgui.txt"

@@ -28,7 +28,9 @@ void put32(std::vector<uint8_t> &b, size_t at, uint32_t v) { put16(b, at, v & 0x
 // Cells of 10 x 12 on a sheet of 64 x 64, 5 a row and 4 rows. Every letter is a block 4 wide, from row 2 to row 9.
 // The letters of `codes` in order, and at last one the font maps but ours lacks. `base`: 0 as on the cartridge.
 constexpr uint32_t kPixels = 0x80, kSheet = 64 * 64 / 2;
-std::vector<uint8_t> make_font(const std::vector<uint32_t> &codes, uint32_t base) {
+// `ink`: the letters' real pictures instead of blocks, each cell's pixels from 0 to 15, with their widths.
+std::vector<uint8_t> make_font(const std::vector<uint32_t> &codes, uint32_t base, const std::vector<std::vector<uint8_t>> *ink = nullptr,
+                               int advance = 0) {
     const uint32_t map = kPixels + kSheet;
     std::vector<uint8_t> b(map + 22 + 4 * codes.size());
     std::memcpy(&b[0], "CFNT", 4), put16(b, 6, 0x14);
@@ -41,14 +43,22 @@ std::vector<uint8_t> make_font(const std::vector<uint32_t> &codes, uint32_t base
     std::memcpy(&b[map], "CMAP", 4), put16(b, map + 10, 0xFFFF), put16(b, map + 12, 2), put16(b, map + 20, uint32_t(codes.size()));
     for (size_t i = 0; i < codes.size(); i++) {
         put16(b, map + 22 + 4 * i, codes[i]), put16(b, map + 24 + 4 * i, uint32_t(i));
-        for (int y = 2; y < 9; y++)
-            for (int x = 1; x < 5; x++) {
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 10; x++) {
+                const int full = ink ? (*ink)[i][size_t(y * 10 + x)] : y >= 2 && y < 9 && x >= 1 && x < 5 ? 15 : 0;
                 const int sx = int(i % 5) * 11 + 1 + x, sy = int(i / 5) * 13 + 1 + y;
                 int morton = 0;
                 for (int k = 0; k < 3; k++) morton |= (sx >> k & 1) << (2 * k) | (sy >> k & 1) << (2 * k + 1);
                 const int texel = (sy / 8 * 8 + sx / 8) * 64 + morton;
-                b[kPixels + size_t(texel / 2)] |= uint8_t(texel & 1 ? 0xF0 : 0x0F);
+                b[kPixels + size_t(texel / 2)] |= uint8_t(texel & 1 ? full << 4 : full);
             }
+    }
+    if (advance) {
+        const size_t widths = b.size();
+        b.resize(widths + 16 + 3 * codes.size());
+        put32(b, 0x28, base + uint32_t(widths) + 8);
+        std::memcpy(&b[widths], "CWDH", 4), put16(b, widths + 10, uint32_t(codes.size() - 1));
+        for (size_t i = 0; i < codes.size(); i++) b[widths + 18 + 3 * i] = uint8_t(advance);
     }
     return b;
 }
@@ -113,6 +123,57 @@ void test_words() {
     check(letters::write({place(*font, 0, 0, 0, kSize)}, atlas, letters::Look::Sharp)[0].ours, "a full atlas starts again");
 }
 
+// The game's own letters: its font made of the pictures its outlines give, then written from these pictures alone.
+void test_game_look() {
+    const std::vector<uint32_t> codes = {'H', 'o', 'n', 'x'};
+    std::vector<std::vector<uint8_t>> ink(4, std::vector<uint8_t>(120));
+    letters::Atlas small;
+    for (size_t i = 0; i < 4; i++) {
+        const letters::Atlas::Picture *p = small.picture(codes[i], letters::Face::Game, 9.63f, 1, 0);
+        check(p != nullptr, "an outline is drawn");
+        if (!p) return;
+        const std::vector<uint8_t> &alpha = small.uploads.back().alpha;
+        for (int y = 0; y < p->h; y++)
+            for (int x = 0; x < p->w; x++) {
+                const int cx = p->left + x + 1, cy = 9 + p->top + y; // its pen at 1, its foot at 9
+                if (cx >= 0 && cx < 10 && cy >= 0 && cy < 12) ink[i][size_t(cy * 10 + cx)] = uint8_t(alpha[size_t(y * p->w + x)] / 17);
+            }
+    }
+    ink[3] = std::vector<uint8_t>(120); // the « x » is another drawing: a frame
+    for (int y = 1; y < 11; y++)
+        for (int x = 0; x < 10; x++) ink[3][size_t(y * 10 + x)] = y == 1 || y == 10 || !x || x == 9 ? 15 : 0;
+    const std::vector<uint8_t> file = make_font(codes, 0x14001000u, &ink, 7);
+    const auto font = letters::read_font(file.data(), file.size());
+    check(font != nullptr, "a font with widths is read");
+    if (!font) return;
+    for (size_t i = 0; i < 3; i++) {
+        const letters::Glyph &g = font->glyphs[i];
+        check(g.traced && std::fabs(g.pen - 1) < 0.3f && std::fabs(g.wide - 1) < 0.1f && g.advance == 7, "the outline of a letter is found, where it was drawn");
+    }
+    check(!font->glyphs[3].traced, "another drawing is not taken for a letter");
+
+    constexpr float kSize = 5;
+    letters::Atlas atlas;
+    const auto write = [&](std::vector<letters::Letter> text) { return letters::write(text, atlas, letters::Look::Game); };
+    const std::vector<letters::Placed> word = write({place(*font, 0, 10, 10, kSize), place(*font, 1, 45, 10, kSize), place(*font, 2, 80, 10, kSize), place(*font, 3, 115, 10, kSize)});
+    check(word[0].ours && word[1].ours && word[2].ours && !word[3].ours, "the letters found are written, the drawing stays the game's");
+    for (int i = 0; i < 3; i++) {
+        const letters::Glyph &g = font->glyphs[size_t(i)];
+        check(std::fabs(word[size_t(i)].at[0] + 1 - (10 + 35 * float(i) + g.left * kSize)) <= kSize * 1.8f, "each where the game's is, less than a pixel of the font away");
+        check(std::fabs(word[size_t(i)].at[1] + word[size_t(i)].down[1] - 1 - (10 + 9 * kSize)) <= 2.5f, "on the same line");
+    }
+    // a text that appears letter by letter: the ones already there do not move
+    const std::vector<letters::Placed> start = write({place(*font, 0, 10, 10, kSize), place(*font, 1, 45, 10, kSize)});
+    check(start[0].at[0] == word[0].at[0] && start[1].at[0] == word[1].at[0], "nothing moves while a text appears");
+    // without the widths of the game, each letter stays exactly where the game's is
+    const std::vector<uint8_t> bare = make_font(codes, 0, &ink);
+    const auto plain = letters::read_font(bare.data(), bare.size());
+    check(plain != nullptr, "a font without widths is read");
+    if (!plain) return;
+    const std::vector<letters::Placed> kept = write({place(*plain, 1, 10, 10, kSize), place(*plain, 1, 45, 10, kSize)});
+    check(kept[1].ours && std::fabs(kept[1].at[0] - kept[0].at[0] - 35) <= 0.5f, "a letter keeps its place when the game's widths are not known");
+}
+
 void test_pictures() {
     picture_words::Name name;
     std::vector<uint8_t> empty(128 * 16 * 4);
@@ -175,6 +236,7 @@ void test_lines() {
 int main() {
     test_font();
     test_words();
+    test_game_look();
     test_pictures();
     test_lines();
     if (!failures) std::printf("letters: ok\n");
