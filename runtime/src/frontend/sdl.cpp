@@ -1175,8 +1175,6 @@ struct Layout {
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
-    bool whole = false;       // the console's pixels as plain squares of one size (whole_pixels, "Original")
-    float px_per_unit = 1.0f; // of the window it is drawn in
 
     // logical canvas size and where each screen goes; computed by update()
     float w = 0, h = 0;
@@ -1291,9 +1289,7 @@ struct Layout {
         in.pip_size = s.pip_size;
         in.pip_up = pip_up;
         if (field_alone && !in.second_window) in.layout = "single", in.pip = false, in.swap_screens = false;
-        ScreenLayoutResult result = compute_screen_layout(in);
-        if (whole) whole_pixels(result, px_per_unit);
-        apply_result(result);
+        apply_result(compute_screen_layout(in));
     }
 
     // a logical canvas point to bottom-screen coordinates; false if it isn't on the bottom screen
@@ -1458,8 +1454,8 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
     if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
     const SDL_ScaleMode mode = scale_mode();
-    // The same squares, all of one size, their edge shared between two window pixels. Not in "Original": plain squares,
-    // whose layout makes them of one size when it can (whole_pixels).
+    // The same squares, all of one size, their edge shared between two window pixels. Not in "Original": plain squares
+    // that fill the window, some a window pixel larger than others when the size is not a whole number of times.
     if (settings().screens != "original" && mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
     return mode;
 }
@@ -5033,10 +5029,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             apply_layout();
         }
         const float px_per_unit = output_pixels_per_unit(renderer);
-        if (const bool whole = s.screens == "original"; whole != layout.whole || px_per_unit != layout.px_per_unit) {
-            layout.whole = whole, layout.px_per_unit = px_per_unit;
-            layout.update();
-        }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
@@ -5087,6 +5079,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
+            if (pause_menu::is_open() && layout.framed && i != layout.first) continue; // it would stick out behind the pause menu
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             if (layout.framed && i != layout.first && layout.src[i].h > 0) {
