@@ -343,6 +343,10 @@ void append_unique(std::vector<int> &dst, int val) {
 
 void Settings::load() {
     std::ifstream f(file());
+    if (!f) { // the very first start
+        ui_language = first_language;
+        language = ie_language_to_ctr(game_language, ui_language);
+    }
     std::string line;
     while (std::getline(f, line)) {
         auto eq = line.find('=');
@@ -377,9 +381,11 @@ void Settings::load() {
         else if (k == "vsync") vsync = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
         else if (k == "smooth_textures") smooth_textures = b;
-        else if (k == "interface") screens = v == "original" || v == "new" ? v : "original_hd";
+        else if (k == "interface") screens = v == "native" || v == "new" ? "native" : "original";
+        else if (k == "text_font") text_font = v == "ds" || v == "sharp" ? v : "game_hd";
+        else if (k == "hd_textures") hd_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
-        else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
+        else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 8);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
         else if (k == "camera_zoom") camera_zoom = std::atoi(v.c_str());
         else if (k == "gpu_renderer") gpu_renderer = b;
@@ -393,6 +399,8 @@ void Settings::load() {
         else if (k == "mono") mono = b;
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
+        else if (k == "ui_language") ui_language = v; // one the menu lacks shows English
+        else if (k == "button_play") button_play = b;
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
@@ -441,7 +449,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     ie_ini_active = true;
     bool loaded = ie_ini.load(path);
     if (!loaded) {
-        ie_ini.parse(default_ie3_ini(game_title));
+        ie_ini.parse(default_ie3_ini(game_title, first_language));
         ie_ini.save(path);
         LOG("config: wrote default settings to %s", path.string().c_str());
     } else {
@@ -472,6 +480,8 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     filter_mode = v.filter;
     smooth_textures = v.smooth_textures;
     screens = v.screens;
+    text_font = v.text_font;
+    hd_textures = v.hd_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
     gpu_renderer = v.gpu_renderer;
@@ -494,6 +504,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     game_language = v.game_language;
     language = v.ctr_language;
     text_speed = v.text_speed;
+    button_play = v.button_play;
     match_difficulty = v.match_difficulty;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
@@ -570,6 +581,8 @@ void Settings::save() const {
         v.filter = filter_mode;
         v.smooth_textures = smooth_textures;
         v.screens = screens;
+        v.text_font = text_font;
+        v.hd_textures = hd_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
         v.gpu_renderer = gpu_renderer;
@@ -590,6 +603,7 @@ void Settings::save() const {
         v.game_language = game_language;
         v.ctr_language = language;
         v.text_speed = normalize_text_speed(text_speed);
+        v.button_play = button_play;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
@@ -687,6 +701,8 @@ void Settings::save() const {
           << "filter=" << filter << "\n"
           << "smooth_textures=" << smooth_textures << "\n"
           << "interface=" << screens << "\n"
+          << "text_font=" << text_font << "\n"
+          << "hd_textures=" << hd_textures << "\n"
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
@@ -702,6 +718,8 @@ void Settings::save() const {
           << "mono=" << mono << "\n"
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
+          << "ui_language=" << ui_language << "\n"
+          << "button_play=" << button_play << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"

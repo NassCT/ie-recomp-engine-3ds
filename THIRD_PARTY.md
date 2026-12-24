@@ -17,6 +17,7 @@ All dependencies use permissive open-source licences (MIT, zlib, Apache-2.0, Pub
 | **Dear ImGui** | `v1.92.2` ([ocornut/imgui](https://github.com/ocornut/imgui)) | MIT License | Vendored in `runtime/third_party/imgui` ([`LICENSE.txt`](runtime/third_party/imgui/LICENSE.txt), kit `licenses/LICENSE-imgui.txt`) |
 | **stb headers** | Bundled with Dear ImGui (`imstb_truetype.h`, `imstb_rectpack.h`, `imstb_textedit.h`, Sean Barrett) | MIT / Public Domain | `runtime/third_party/imgui/imstb_*.h`; `imstb_truetype.h` also rasterizes the in-memory `shared_font` fallback |
 | **Barlow Semi Condensed** | Copyright 2017 The Barlow Project Authors ([jpt/barlow](https://github.com/jpt/barlow)) | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-BarlowSemiCondensed.txt`](runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt) |
+| **Inter** (outlines of its letters) | Copyright 2016 The Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)) | SIL OFL 1.1 | `runtime/src/video/game_font.inc`, [`OFL-Inter.txt`](runtime/src/frontend/ui/fonts/OFL-Inter.txt) |
 | **Kanit** | Copyright 2020 The Kanit Project Authors ([cadsondemak/kanit](https://github.com/cadsondemak/kanit)) | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt) |
 | **Noto Sans JP** (subset) | Copyright 2014–2021 Adobe (with Reserved Font Name 'Source') | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt) |
 | **SDL3** | `3.4.16` in Linux CI ([libsdl.org](https://libsdl.org)) | zlib License | Linked at build time; staged in kits (`licenses/LICENSE-SDL3.txt`) |
@@ -103,6 +104,7 @@ Dear ImGui bundles Sean Barrett's single-file `stb` libraries (`imstb_truetype.h
 Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_embedded.h` under the **SIL Open Font License 1.1**, with their full licence texts stored in `runtime/src/frontend/ui/fonts/` and copied into kits (`licenses/`):
 
 - **Barlow Semi Condensed** (Copyright 2017 The Barlow Project Authors — [`OFL-BarlowSemiCondensed.txt`](runtime/src/frontend/ui/fonts/OFL-BarlowSemiCondensed.txt)): used for body text in the in-game pause menu **and** rasterized in memory by `runtime/src/hle/shared_font.cpp` as the clean-room 3DS `shared_font` fallback (removing any requirement for an external Nintendo `shared_font.bin`).
+- **Inter** (Copyright 2016 The Inter Project Authors — [`OFL-Inter.txt`](runtime/src/frontend/ui/fonts/OFL-Inter.txt)): the outlines fitted on the letters of the player's cartridge when « Game font » is in HD.
 - **Kanit** (Copyright 2020 The Kanit Project Authors — [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt)): used for headings in the in-game pause menu.
 - **Noto Sans JP** (subset; Copyright 2014–2021 Adobe, with Reserved Font Name 'Source' — [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt)): used for Japanese interface labels and achievements in the in-game pause menu.
 

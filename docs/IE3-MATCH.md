@@ -165,15 +165,28 @@ game's thread, the place of some orders is written, only for rivals who are not 
 | Our forwards marked, goal-side | 3, at 26 units | 4, at 18 units |
 | Rivals sent to a loose ball | 1 | 2 |
 | Forwards running into space with their ball | 1 | 2 |
-| Stats (+0x74), at least, of their own (+0x7B) | 110 % | 120 % |
+| Stats (+0x74), at least, of their own (+0x7B) | 110 % | 140 % |
+| And at least, for their team's mean, of our eleven's own | 90 % | 120 % |
 
 They run at their own speed; the game's AI keeps its decisions (pass, shot, duel). Nothing is kept from a frame to the
-next, and *Normal* writes nothing. One difference with the DS: a rival whose gear already gives more than the
+next, and *Normal* writes nothing in the orders. The second line of the stats keeps a small team hard to beat for players of
+level 99; the gaps between its players stay. What each rival had before
+(his gear included) is remembered while the port runs, so a level lowered during a match gives it back. A savestate made
+at a higher level and opened in another run: his own stats, found because five of the seven are exactly the level's. One difference with the DS: a rival whose gear already gives more than the
 percentage gets nothing on top.
+
+Measured on 2026-12-24, a friendly match of a finished save (our eleven's kick 71, theirs 19), whole matches played by
+`tools/ie3_play/match.py`. The rivals' mean kick in play: normal 26 (their gear), hard 64, expert 85.
+
+| Level | Goals for-against | Shots, ours-theirs |
+|---|---|---|
+| Normal | 3-0, 2-0 | 7-1, 4-3 |
+| Hard | 1-1, 2-1 | 3-4, 5-5 |
+| Expert | 1-3, 1-3 | 2-5, 1-10 |
 
 ## The match shown by the port
 
-`[video] interface = new` (Pause › Display › « Game interface », the choice at the start; `NTR_INTERFACE` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
+`[video] interface = native` (Pause › Display › « Game interface » › New; `NTR_INTERFACE` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
 draws it over the field at the window's resolution; every colour and size is `kStyle` of `frontend/look.h`, the one file of the look (`kTheme` there is that of the pages). While it is on, the
 field has the window alone in a match (a second window keeps the top screen). `NTR_MATCH_LOG=1` writes each choice.
 

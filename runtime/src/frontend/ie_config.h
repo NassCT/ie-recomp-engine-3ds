@@ -73,6 +73,8 @@ std::string normalize_speedrun_corner(const std::string &value);
 int normalize_replay_speed(int percent);
 
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang);
+// The menu's language at the very first start, from the PC's ("fr", "pt_BR"): one of the project's six, else English.
+std::string ie_first_language(const std::string &pc_language);
 // Tells ie_language_to_ctr which languages the running cartridge holds.
 void ie_set_cartridge(uint64_t program_id);
 
@@ -82,7 +84,7 @@ std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::fi
                                               const std::filesystem::path &data_dir, bool ie_recomp_mode);
 
 // Default IE Recomp INI text for an IE3 edition (defaults match the launcher & DS engine).
-std::string default_ie3_ini(const std::string &game_title);
+std::string default_ie3_ini(const std::string &game_title, const std::string &language = "en");
 
 // Pure representation of IE Recomp settings mapped to/from an IniFile.
 struct IeConfigValues {
@@ -106,11 +108,13 @@ struct IeConfigValues {
     int pip_size = 30;                         // percent of canvas height (10..60)
     bool smart_layout = true;
     bool resolution_3d_auto = true;
-    int resolution_3d = 2;                     // 1..4
+    int resolution_3d = 2;                     // 1..8
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
-    std::string screens = "original_hd";       // [video] interface: original, original_hd, new (as on DS)
+    std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
+    bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int camera_zoom = 90;                      // 60..120
@@ -129,6 +133,7 @@ struct IeConfigValues {
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
+    bool button_play = true;         // the matches with the buttons (game/button_play.h)
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;

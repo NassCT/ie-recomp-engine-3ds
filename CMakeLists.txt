@@ -150,8 +150,12 @@ add_library(runtime OBJECT
     runtime/src/platform.cpp
     runtime/src/savestate.cpp
     runtime/src/video/gpu/gpu.cpp
+    runtime/src/video/letters.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/picture_labels.cpp
+    runtime/src/video/picture_lines.cpp
+    runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/shader.cpp
@@ -185,7 +189,7 @@ file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CLOCKWORK_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
 target_compile_definitions(runtime PRIVATE CLOCKWORK_VERSION="${CLOCKWORK_VERSION}")
 if(MSVC)
-    target_compile_options(runtime PRIVATE /W4)
+    target_compile_options(runtime PRIVATE /W4 /utf-8)
 else()
     target_compile_options(runtime PRIVATE -Wall -Wextra)
     target_link_libraries(runtime PUBLIC m)
@@ -856,6 +860,15 @@ else()
     target_compile_options(test_redraw PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_redraw COMMAND test_redraw)
+add_executable(test_letters runtime/tests/test_letters.cpp runtime/src/video/letters.cpp runtime/src/video/picture_words.cpp
+    runtime/src/video/picture_lines.cpp runtime/src/video/picture_labels.cpp)
+target_include_directories(test_letters PRIVATE runtime/src runtime/third_party/imgui)
+if(MSVC)
+    target_compile_options(test_letters PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_letters PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_letters COMMAND test_letters)
 
 # the match as our own display reads it, over a made-up memory
 add_executable(test_match_view
@@ -1022,6 +1035,20 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_goal_hold
+    runtime/tests/test_goal_hold.cpp
+)
+target_include_directories(test_goal_hold PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_goal_hold PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_goal_hold PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_goal_hold PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_goal_hold COMMAND test_goal_hold)
 
 add_executable(test_train_rules
     runtime/tests/test_train_rules.cpp

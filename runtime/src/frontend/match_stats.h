@@ -143,6 +143,8 @@ public:
     }
 
     const TeamMatchStats& team(int t) const { return team_[t & 1]; }
+    // For a copy that is shown: the score without a goal the player has not seen yet.
+    void show_goals(int home, int away) { team_[0].goals = home, team_[1].goals = away; }
     int64_t frames() const { return frames_; }
     // The share of the ball (0-100) of team `t`, 50 before anyone had it.
     int possession_percent(int t) const {

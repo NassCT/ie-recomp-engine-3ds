@@ -160,7 +160,6 @@ static void test_runtime_lookup_and_canonical_terms() {
         {"3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度", "Resolución 3D", "3D-Auflösung"},
         {"Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル", "3DS original", "Original-3DS"},
         {"Original DS", "DS d'origine", "DS originale", "DSオリジナル", "DS original", "Original-DS"},
-        {"Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター", "Filtro de pantalla", "Bildschirmfilter"},
         {"Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー", "Motor de renderizado", "Renderer"},
         {"Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト", "Disposición de pantallas", "Bildschirmanordnung"},
         {"Hybrid", "Hybride", "Ibrido", "ハイブリッド", "Híbrido", "Hybrid"},

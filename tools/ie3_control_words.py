@@ -2,15 +2,15 @@
 """Finds the pictures of Inazuma Eleven 3 that show the console's controls, and writes the table the
 runtime knows them by (runtime/src/game/control_words_pictures.inc, docs/CONTROL-WORDS.md).
 
-    python3 tools/ie3_control_words.py --dump dump/ie3.3ds            # writes the table
-    python3 tools/ie3_control_words.py --dump dump/ie3.3ds --check    # is it up to date?
+    python3 tools/ie3_control_words.py --dump dump/ie3.3ds dump/ie3-esit.3ds            # writes the table
+    python3 tools/ie3_control_words.py --dump dump/ie3.3ds dump/ie3-esit.3ds --check    # is it up to date?
 
 The table holds numbers only: a hash of each texture (the runtime's hash_bytes, over the bytes the game
 gives the console), and where a control is in it. The round A, B, X, Y are found by their ring, one
 colour and as wide as high, and told apart by a hash of the shape inside; the L and R of the tabs by a
 hash of their shape. No picture and no shape of the game is in this file or in the table.
 
-Needs numpy, and a dump of your own cartridge.
+Needs numpy, and a dump of each edition of Team Ogre Attacks!: EN/FR/DE and EN/ES/IT.
 """
 from __future__ import annotations
 
@@ -53,11 +53,13 @@ CARDS = {
     "ie03o_tt80": ("Walk", 1, 5), "ie03o_tt81": ("Run", 2, 5), "ie03o_tt82": ("Talk", 3, 5),
     "ie03o_tt88": ("LongShot", 0, 0), "ie03o_tt91": ("Burst", 1, 2), "ie03o_mpd_m01": ("Announce", 0, 0),
 }
-# Messages, by the name of their texture: (what, x, y, w, h)
+# Messages, and one button, by the name of their texture: (what, x, y, w, h)
 MESSAGES = {
     "ie03_command_msg_b01": [("CancelPass", 0, 80, 176, 16), ("Kick", 0, 112, 176, 16), ("Kick", 0, 128, 176, 16)],
     "ie03_slot_window_win_msg_slot01": [("Loading", 256, 0, 256, 64), ("Saving", 256, 64, 256, 64)],
-    "ie03_menu_system_window_b03": [("RunButton", 100, 4, 120, 15)],
+    "ie03_menu_system_window_b03": [("RunButton", 68, 4, 184, 15)],
+    # the ring of this one touches the edge of its button: rings() cannot tell it from the edge
+    "ie03_menu_ranking_button_b01": [("A", 144, 7, 18, 19)],
 }
 
 
@@ -205,11 +207,11 @@ def table(found: dict[int, list[tuple]]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("--dump", required=True)
+    ap.add_argument("--dump", required=True, nargs="+", help="one dump of each edition: EN/FR/DE and EN/ES/IT")
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    text = table(find(args.dump))
+    text = table({h: spots for dump in args.dump for h, spots in find(dump).items()})
     if args.check:
         same = OUT.read_text(encoding="utf-8") == text
         print("the table is up to date" if same else "the table differs from this dump")

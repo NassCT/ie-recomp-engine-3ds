@@ -1055,11 +1055,14 @@ bool redrawn_by_env(bool on) {
     const char *env = std::getenv("NTR_REDRAWN");
     return env && *env ? *env == '1' : on;
 }
+std::atomic<TextLook> text_look_now{TextLook::Console};
 std::atomic<bool> redrawn_enabled{redrawn_by_env(false)};
 } // namespace
 
 void set_smooth_textures(bool on) { smooth_textures_enabled.store(smooth_by_env(on), std::memory_order_relaxed); }
 
+void set_text_look(TextLook look) { text_look_now.store(look, std::memory_order_relaxed); }
+TextLook text_look() { return text_look_now.load(std::memory_order_relaxed); }
 void set_redrawn_textures(bool on) { redrawn_enabled.store(redrawn_by_env(on), std::memory_order_relaxed); }
 bool redrawn_textures() { return redrawn_enabled.load(std::memory_order_relaxed); }
 
@@ -1080,7 +1083,7 @@ void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d) {
     published_timing.cmd_ns = std::min(kCapNs, published_timing.cmd_ns + cmd);
     published_timing.scaled_ns = std::min(kCapNs, published_timing.scaled_ns + raster + xfer);
     published_timing.work_ns = std::min(kCapNs, published_timing.work_ns + cmd + raster + xfer);
-    published_timing.scale = std::clamp(scale, 1, 4);
+    published_timing.scale = std::clamp(scale, 1, kMaxResolutionScale);
     published_timing.drew_3d = drew_3d;
 }
 

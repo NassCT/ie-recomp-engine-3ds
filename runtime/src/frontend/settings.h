@@ -87,11 +87,13 @@ struct Settings {
     int pip_size = 30;                     // percent of canvas height (10..60)
     int filter = FILTER_SHARP;
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
-    std::string screens = "original_hd";   // [video] interface: original (the game's), original_hd (the same, drawn again), new (ours)
+    std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
+    bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     // The console's picture has the console's smoothing: the game asks for it itself.
     bool smooths_textures() const { return smooth_textures || screens == "original"; }
     bool resolution_auto = false;
-    int resolution = 1; // internal resolution of the 3D render targets, times native (1-4)
+    int resolution = 1; // internal resolution of the 3D render targets, times native (1-8)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)
     int camera_zoom = 90; // percent, in widescreen: the 3D scene's size (less shows more of it)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
@@ -115,9 +117,11 @@ struct Settings {
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
     bool mute = false;
+    std::string first_language = "en";    // ui_language when there is no settings file yet (the PC's; not saved)
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
+    bool button_play = true;         // [game] the matches with the buttons; false: with the stylus, as on the console
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time

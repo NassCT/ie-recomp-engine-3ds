@@ -27,7 +27,7 @@ Este repositorio aloja el motor 3DS del proyecto IE Recomp. **Para jugar, descar
 </p>
 
 > [!NOTE]
-> **Vista previa (`0.1.0`, aún no publicada).** Los **6 cartuchos europeos** (*¡La amenaza del Ogro!*, *Fuego Explosivo* y *Rayo Celeste* — ediciones `EN / FR / DE` y `EN / ES / IT`) están verificados en directo con audio DSP desde el logotipo de Level-5 hasta la pantalla de título localizada, Nueva partida, introducción del nombre, creación de partida guardada y las primeras escenas del Capítulo 1, sin necesidad de ningún archivo `shared_font.bin` externo (fuente de sistema SIL OFL 1.1 sintetizada en memoria).
+> **Vista previa (`0.1.0`, aún no publicada).** Los **6 cartuchos europeos** (*¡La amenaza del Ogro!*, *Fuego Explosivo* y *Rayo Celeste* — ediciones `EN / FR / DE` y `EN / ES / IT`) están verificados en directo con audio DSP desde el logotipo de Level-5 hasta la pantalla de título localizada, Nueva partida, introducción del nombre, creación de partida guardada y las primeras escenas del Capítulo 1, sin necesidad de ningún archivo `shared_font.bin` externo (fuente de sistema SIL OFL 1.1 sintetizada en memoria). La historia de *Team Ogre Attacks!* (`EN / FR / DE`) se ha jugado desde el principio hasta el capítulo 10, el último, pero no hasta el final.
 >
 > Funciones ya disponibles:
 > - **Vídeo y PICA200:** **Pantalla panorámica** dinámica (`Automático`, `16:10`, `16:9`, `21:9`, `Desactivado`) en la pantalla 3D inferior durante la exploración y los partidos, con promoción automática de la pantalla superior en panorámico durante supertécnicas 3D y cinemáticas (manteniendo los menús 2D en 4:3 con táctil exacto), texturas píxel nítidas por defecto (`smooth_textures = false`), shaders GPU opacos Early-Z Vulkan y **Metal MSL 2.3** con búferes persistentes, decodificador ETC1 rápido y respaldo por software PICA200 bit a bit, **Resolución 3D** fija (`×1`–`×4`) o `Automático`, prueba de rendimiento 3D (`--benchmark`), límite de `30`/`60` fps, filtro `LCD`, **pantalla pequeña** arrastrable que se oculta automáticamente al quedar en negro en pantalla única, y **modo segunda ventana**.
@@ -39,7 +39,7 @@ Este repositorio aloja el motor 3DS del proyecto IE Recomp. **Para jugar, descar
 
 | Título del cartucho | Región · Idiomas | Código de producto | Title ID | Estado |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks! *(Les Ogres attaquent ! / Team Oger greift an!)* | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Vista previa** (verificado hasta el prólogo cap. 1) |
+| Inazuma Eleven 3: Team Ogre Attacks! *(Les Ogres attaquent ! / Team Oger greift an!)* | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Vista previa** (historia jugada hasta el cap. 10, no hasta el final) |
 | Inazuma Eleven 3: ¡La amenaza del Ogro! | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Vista previa** (verificado hasta el prólogo cap. 1) |
 | Inazuma Eleven 3: Bomb Blast *(Feu Explosif / Explosion)* | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Vista previa** (verificado hasta el prólogo cap. 1) |
 | Inazuma Eleven 3: Fuego Explosivo | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Vista previa** (verificado hasta el prólogo cap. 1) |

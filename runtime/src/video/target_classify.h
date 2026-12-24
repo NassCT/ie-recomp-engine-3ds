@@ -111,7 +111,7 @@ inline LcdBlitDims calc_lcd_blit_dims(uint32_t src_w, uint32_t src_h, uint32_t s
     const uint32_t downscale = (flags >> 24) & 3u;
     const uint32_t hs = downscale ? 1u : 0u;
     const uint32_t vs = downscale == 2u ? 1u : 0u;
-    const uint32_t s = uint32_t(std::clamp(src_scale, 1, 4));
+    const uint32_t s = uint32_t(std::clamp(src_scale, 1, 8));
     const uint32_t crop_w = (xfer_out_w && xfer_out_w <= src_w) ? xfer_out_w : src_w;
     const uint32_t crop_h = (xfer_out_h && xfer_out_h <= src_h) ? xfer_out_h : src_h;
     const uint32_t expected_vis = src_vis_h ? src_vis_h : src_h;

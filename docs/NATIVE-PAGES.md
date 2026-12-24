@@ -4,10 +4,10 @@ A screen of the game drawn as **one page of the window**, at its real resolution
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
 (the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament**, the **training spots** and the **field's menu** that opens them.
 
-They are the *New* choice of Pause › Display › « Game interface », changed at once, without a restart; *Original HD* is the one at the start
-(`interface` under `[video]`, the DS games' key): `original` is the console's own screens and dialogue box, `original_hd`
-the same ones drawn again with smooth outlines, `new` ours, with the matches (IE3-MATCH.md) and the dialogue box.
-`NTR_INTERFACE` in the environment wins, to compare; without a window it is `original` unless that one is given.
+They are **off since 2026-12-24** (owner: the console's own screens are the only interface offered) and the code is kept:
+`NTR_INTERFACE=native` in the environment shows them, with the matches (IE3-MATCH.md) and the dialogue box. The key
+`[video] interface` of an older file no longer counts and leaves it at its first save. The letters have their own setting
+(REDRAWN-PICTURES.md).
 
 ## How it works
 

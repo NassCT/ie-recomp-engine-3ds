@@ -27,6 +27,10 @@
 #include "video/upscale.h"
 #include "platform.h"
 #include "video/pica.h"
+#include "video/letters.h"
+#include "video/picture_labels.h"
+#include "video/picture_lines.h"
+#include "video/picture_words.h"
 #include "video/redraw.h"
 
 #include <SDL3/SDL.h>
@@ -208,8 +212,11 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
     return SDL_CreateGPUTexture(dev, &info);
 }
 
+void out_of_gpu_memory();
+
 SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
+    if (!t) out_of_gpu_memory(), t = try_make_texture(w, h, format, usage);
     if (!t) fatal("GPU texture %ux%u: %s", w, h, SDL_GetError());
     return t;
 }
@@ -230,9 +237,18 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     s->screen = tg.screen, s->vis_height = vis_h, s->pad_y = tg.pad_y;
     s->scale = scale, s->margin = margin;
     s->tw = w * uint32_t(scale), s->th = (h + 2 * uint32_t(margin)) * uint32_t(scale);
-    s->tex = depth ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
-                   : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    const auto kind = depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const SDL_GPUTextureUsageFlags use = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+                                               : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    s->tex = try_make_texture(s->tw, s->th, kind, use);
+    if (!s->tex) out_of_gpu_memory(), s->tex = try_make_texture(s->tw, s->th, kind, use);
+    if (!s->tex) {
+        // the card has no room for this size of the 3D: a smaller one, rather than a game that closes
+        if (scale == 1) fatal("GPU texture %ux%u: %s", s->tw, s->th, SDL_GetError());
+        limit_resolution_scale(scale - 1);
+        LOG("gpu: no memory for the 3D at x%d; x%d until another size is chosen", scale, scale - 1);
+        return get_surface(addr, w, h, format, depth, tg);
+    }
     s->reload = true, s->fresh = true, s->drawn = false, s->solid_black = false, s->guest_hash = 0, s->last_used = use_clock;
     surfaces.push_back(std::move(s));
     return surfaces.back().get();
@@ -278,7 +294,7 @@ struct CachedTexture {
     uint32_t words = 0;
     std::shared_ptr<const game::control_words::Image> ours;
     int redrawn = 1; // so many times larger than the game's (redraw.h)
-    bool again = false; // the pictures were drawn again then
+    int how = 0; // what was drawn again then: nothing, the pictures of a text, all of them, all but their words
     bool opaque = false; // no transparent pixel
 };
 struct TexKey {
@@ -452,12 +468,15 @@ struct DrawRec {
     uint32_t tris = 0, ifirst = 0;
     bool interpolated = false;
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
+    letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
 
 struct TextureUpload {
     SDL_GPUTexture *tex;
     std::vector<uint8_t> rgba;
     uint32_t w, h;
+    uint32_t x = 0, y = 0;
+    bool part = false; // of the texture: the rest stays
 };
 struct SurfaceLoad {
     Surface *surface;
@@ -473,6 +492,16 @@ std::vector<Surface *> depth_clears; // new depth surfaces start at the far plan
 bool lut_upload = false;
 uint32_t lut_version_done = ~0u, fog_done[128];
 std::vector<float> lut_pixels(256 * 25 * 2);
+
+// Our letters in place of the game's (video/letters.h): their pictures, and the sheets of the game's fonts seen so far.
+letters::Atlas atlas;
+SDL_GPUTexture *atlas_tex = nullptr;
+struct KnownSheet {
+    uint64_t hash;
+    letters::Sheet sheet;
+};
+std::unordered_map<uint32_t, KnownSheet> sheets; // by address
+std::unordered_map<uint64_t, std::shared_ptr<const letters::Font>> fonts; // by the hash of all that is not their pixels
 
 DrawRec cur;
 bool cur_skip = true;
@@ -814,7 +843,7 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 }
 
 // The pictures drawn again lately: the steps of a character follow each other at one address.
-constexpr size_t REDRAWN_MAX_BYTES = 64u << 20;
+constexpr size_t REDRAWN_MAX_BYTES = 128u << 20;
 struct Redrawn {
     std::vector<uint8_t> rgba;
     uint64_t last_used = 0;
@@ -824,16 +853,57 @@ size_t redrawn_bytes = 0;
 uint64_t redrawn_clock = 0;
 bool redrawn_too_big = false; // no memory for one: the originals from then on
 
-int redraw_scale(const Texture &t) {
+// A picture of a text: written again in clean letters with "Game font", even when the other pictures keep their pixels.
+std::unordered_map<uint64_t, bool> text_pictures;
+bool is_text(const Texture &t, uint64_t h) {
+    if (picture_lines::find(h) || !picture_labels::find(h).empty()) return true;
+    if (t.format == 11 || t.width < 32 || t.width > 256 || t.height < 8 || t.height > 32) return false;
+    if (text_pictures.size() > 4096) text_pictures.clear();
+    const auto [it, fresh] = text_pictures.try_emplace(h ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format), false);
+    if (fresh) {
+        std::vector<uint8_t> rgba(size_t(t.width) * t.height * 4);
+        decode_texture(t, rgba.data());
+        picture_words::Name name;
+        it->second = picture_words::read(rgba.data(), int(t.width), int(t.height), name);
+    }
+    return it->second;
+}
+
+// The same picture `scale` times larger, its pixels kept.
+std::vector<uint8_t> repeat(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height, uint32_t scale) {
+    std::vector<uint8_t> out(rgba.size() * scale * scale);
+    const size_t row = size_t(width) * scale * 4;
+    for (size_t y = 0; y < height; y++) {
+        uint8_t *to = &out[y * scale * row];
+        for (size_t x = 0; x < size_t(width) * scale; x++) std::memcpy(to + 4 * x, &rgba[(y * width + x / scale) * 4], 4);
+        for (size_t k = 1; k < scale; k++) std::memcpy(to + k * row, to, row);
+    }
+    return out;
+}
+
+int redraw_scale(const Texture &t, uint64_t h) {
+    if (t.format == 11) return 1; // 4 bits of alpha, the sheets of a font: "Game font" has the say on letters
+    if (picture_lines::find(h) || !picture_labels::find(h).empty()) return t.width * t.height >= 256 * 256 ? 4 : 8;
     const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
 
-const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, const std::vector<uint8_t> &rgba) {
-    Redrawn &r = redrawn[h ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
+// `words`: those of the picture in our letters too.
+const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
+    Redrawn &r = redrawn[(!smooth ? ~h : words ? h : h * 0x9E3779B97F4A7C15) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
     if (r.rgba.empty()) {
-        r.rgba = redraw::enlarge(rgba.data(), t.width, t.height, scale);
+        const picture_lines::Sheet *lines = words ? picture_lines::find(h) : nullptr;
+        const auto labels = words && !lines ? picture_labels::find(h) : std::span<const picture_labels::Line>{};
+        const std::vector<uint8_t> bare = labels.empty() ? std::vector<uint8_t>{} : picture_labels::without(labels, rgba, int(t.width), int(t.height));
+        const std::vector<uint8_t> &from = labels.empty() ? rgba : bare;
+        r.rgba = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
+        if (lines)
+            picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+        else if (!labels.empty())
+            picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+        else if (picture_words::Name name; words && picture_words::read(rgba.data(), int(t.width), int(t.height), name))
+            picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
         redrawn_bytes += r.rgba.size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
             const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });
@@ -870,14 +940,17 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     namespace words = game::control_words;
     const uint32_t words_version = words::version();
     const bool again = redrawn_textures() && !redrawn_too_big; // read once: it can change at any time
-    if (!again && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
+    const bool letters = text_look() != TextLook::Console;
+    const bool texts = !again && letters && !redrawn_too_big; // only the pictures of a text
+    const int how = again ? (letters ? 2 : 3) : texts ? 1 : 0; // in the order of words::Style
+    if (!how && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
     const auto with_controls = [&] {
-        const uint32_t texels = t.width * t.height, scale = texels <= 32768 ? 4 : texels <= 131072 ? 3 : 2;
-        return words::drawn(h, t.width, t.height, scale, again, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+        const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && is_text(t, h)) ? 4 : texels <= 131072 ? 3 : 2;
+        return words::drawn(h, t.width, t.height, scale, words::Style(how), [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
     if (it != textures.end() && it->second.hash == h) {
         CachedTexture &c = it->second;
-        const bool same = (c.is_hd || c.again == again) && (!c.controls || c.words == words_version || with_controls() == c.ours);
+        const bool same = (c.is_hd || c.how == how) && (!c.controls || c.words == words_version || with_controls() == c.ours);
         if (same) {
             c.words = words_version;
             c.last_used = use_clock;
@@ -893,7 +966,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
     const auto ours = controls ? with_controls() : nullptr;
     if (ours) hd = nullptr;
-    int larger = again && !hd && !ours ? redraw_scale(t) : 1;
+    int larger = hd || ours || !(again || (texts && is_text(t, h))) ? 1 : redraw_scale(t, h);
     uint32_t w = hd ? hd->w : ours ? ours->w : t.width * uint32_t(larger), th = hd ? hd->h : ours ? ours->h : t.height * uint32_t(larger);
     uint32_t changes = it != textures.end() && it->second.hash != 0 && it->second.hash != h ? it->second.changes + 1 : 0;
     if (it != textures.end() && (it->second.w != w || it->second.h != th)) { // an HD texture came or went
@@ -919,7 +992,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     it->second.words = words_version;
     it->second.ours = ours;
     it->second.redrawn = larger;
-    it->second.again = again && !redrawn_too_big;
+    it->second.how = redrawn_too_big ? 0 : how;
     if (is_hd_out) *is_hd_out = it->second.is_hd;
     if (controls_out) *controls_out = ours != nullptr || larger > 1;
     TextureUpload u{it->second.tex, {}, w, th};
@@ -933,7 +1006,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
-        if (larger > 1) u.rgba = draw_again(t, h, larger, u.rgba);
+        if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
     }
     size_t i = 3;
     while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
@@ -942,6 +1015,44 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
     return it->second.tex;
+}
+
+// The font a texture is a sheet of: its file is around it in memory, the sheets after its header.
+letters::Sheet font_sheet(const Texture &t) {
+    constexpr uint32_t kFourBits = 11, kColours = 4, kStep = 0x80, kFarthest = 0x100000, kHeader = 0x80;
+    if (t.format != kFourBits && (t.format != kColours || t.width != 256)) return {}; // most pictures of 4 bits a colour are not letters
+    const auto known = list_hashes.find((uint64_t(t.addr) << 32) ^ t.bytes);
+    const uint64_t hash = known != list_hashes.end() ? known->second : hash_bytes(t.data, t.bytes);
+    KnownSheet &k = sheets[t.addr];
+    if (k.hash == hash) return k.sheet;
+    k = {hash, {}};
+    for (uint32_t back = kStep; back <= kFarthest && back < t.addr; back += kStep) {
+        const uint8_t *file = phys(t.addr - back, kHeader);
+        if (!file) break;
+        if (std::memcmp(file, "CFN", 3)) continue;
+        uint32_t pixels = 0, each = 0, count = 0;
+        if (!letters::sheets_of(file, kHeader, pixels, each, count) || back < pixels || (back - pixels) % each || (back - pixels) / each >= count) break;
+        const int number = int((back - pixels) / each);
+        // up to the end of its tables, or of the memory that is there
+        const uint64_t needed = pixels + uint64_t(each) * count;
+        const uint8_t *whole = nullptr;
+        uint32_t size = 0;
+        for (uint32_t tables = 0x20000; needed < 0x800000 && !whole && tables; tables = tables > 0x1000 ? tables / 2 : 0)
+            size = uint32_t(needed) + tables, whole = phys(t.addr - back, size);
+        if (!whole) break;
+        const uint64_t which = hash_bytes(whole, pixels) ^ hash_bytes(whole + needed, size_t(size - needed)) * 31;
+        auto font = fonts.find(which);
+        if (font == fonts.end()) {
+            if (fonts.size() > 64) fonts.clear();
+            font = fonts.emplace(which, letters::read_font(whole, size)).first;
+            if (font->second)
+                LOG("letters: a font of the game, cells of %dx%d, capitals of %.1f, written in ours", font->second->cell_w, font->second->cell_h, double(font->second->capital));
+        }
+        k.sheet = {font->second, number};
+        if (k.sheet.font && (uint32_t(k.sheet.font->sheet_w) != t.width || uint32_t(k.sheet.font->sheet_h) != t.height || number >= k.sheet.font->sheets)) k.sheet = {};
+        break;
+    }
+    return k.sheet;
 }
 
 void update_luts(bool lighting, bool fog) {
@@ -1179,6 +1290,7 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
+        atlas.clear();
         for (auto &l : surface_loads) l.surface->reload = true;
         texture_uploads.clear(), surface_loads.clear();
         *vbuf = nullptr;
@@ -1216,14 +1328,15 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     struct Item {
         size_t offset;
         SDL_GPUTexture *tex;
-        uint32_t w, h;
+        uint32_t w, h, x = 0, y = 0;
+        bool part = false;
     };
     std::vector<Item> items;
     items.reserve(texture_uploads.size() + surface_loads.size());
     for (auto &u : texture_uploads) {
         at = align16(at);
         std::memcpy(map + at, u.rgba.data(), u.rgba.size());
-        items.push_back({at, u.tex, u.w, u.h});
+        items.push_back({at, u.tex, u.w, u.h, u.x, u.y, u.part});
         at += u.rgba.size();
     }
     for (size_t i = 0; i < surface_loads.size(); ++i) {
@@ -1253,8 +1366,8 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     for (auto &it : items) {
         SDL_GPUTextureTransferInfo src{tb, uint32_t(it.offset), it.w, it.h};
         SDL_GPUTextureRegion dst{};
-        dst.texture = it.tex, dst.w = it.w, dst.h = it.h, dst.d = 1;
-        SDL_UploadToGPUTexture(copy, &src, &dst, true);
+        dst.texture = it.tex, dst.x = it.x, dst.y = it.y, dst.w = it.w, dst.h = it.h, dst.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &dst, !it.part);
     }
     if (lut_upload) {
         SDL_GPUTextureTransferInfo src{tb, uint32_t(lut_at), 256, 25};
@@ -1834,6 +1947,9 @@ void shutdown() {
     redrawn.clear();
     redrawn_bytes = 0;
     redrawn_too_big = false;
+    atlas.clear();
+    sheets.clear(), fonts.clear();
+    if (atlas_tex) SDL_ReleaseGPUTexture(dev, atlas_tex), atlas_tex = nullptr;
     dumped.clear();
     reset_hud_state();
     hd_loaded_bytes = 0;
@@ -1890,6 +2006,7 @@ void begin_draw() {
     const TargetGeometry tg = current_target_geometry();
     d.color = get_surface(color_addr, w, h, cfmt, false, tg);
     d.depth = depth_used ? get_surface(depth_addr, w, h, dfmt, true, tg) : nullptr;
+    if (d.depth && d.depth->scale != d.color->scale) d.color = get_surface(color_addr, w, h, cfmt, false, tg); // memory ran out in between
     prepare_surface(d.color);
     if (d.depth) prepare_surface(d.depth);
     int s = d.color->scale, m = d.color->margin;
@@ -2023,6 +2140,7 @@ void begin_draw() {
         uint32_t rtt_height = 0;
         d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height, &controls, &opaque);
         if (unit == 0) tex0_opaque = opaque;
+        if (unit == 0 && !is_hd && text_look() != TextLook::Console) d.sheet = font_sheet(t);
         // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp. At the console's
         // own size, all is as it draws it.
         const bool world = resolution_scale() == 1 || (d.depth != nullptr && (regs[DEPTH_COLOR_MASK] & 1));
@@ -2613,12 +2731,136 @@ bool black_veil(const DrawRec &d) {
     return corners == 15;
 }
 
+// Two triangles that show one letter of a sheet, as that letter: where a point of its cell goes on the target.
+bool read_letter(const DrawRec &d, const GpuVertex *v, letters::Letter &out) {
+    const letters::Font &font = *d.sheet.font;
+    float u[6], t[6], x[6], y[6]; // pixels of the sheet, pixels of the target
+    for (int i = 0; i < 6; i++) {
+        if (!(std::fabs(v[i].pos[3] - 1) <= 1e-4f)) return false;
+        u[i] = v[i].tc01[0] * float(font.sheet_w), t[i] = (1 - v[i].tc01[1]) * float(font.sheet_h);
+        x[i] = d.viewport.x + (v[i].pos[0] + 1) / 2 * d.viewport.w, y[i] = d.viewport.y + (1 - v[i].pos[1]) / 2 * d.viewport.h;
+    }
+    const auto [ulo, uhi] = std::minmax_element(u, u + 6);
+    const auto [tlo, thi] = std::minmax_element(t, t + 6);
+    const float cu = (*ulo + *uhi) / 2 - 1, ct = (*tlo + *thi) / 2 - 1;
+    if (!(cu >= 0 && cu < float(font.sheet_w) && ct >= 0 && ct < float(font.sheet_h))) return false;
+    const int column = int(cu) / (font.cell_w + 1), row = int(ct) / (font.cell_h + 1);
+    if (column >= font.columns || row >= font.rows) return false;
+    const float left = float(column * (font.cell_w + 1) + 1), top = float(row * (font.cell_h + 1) + 1);
+    out.target = d.color, out.font = &font, out.glyph = (d.sheet.number * font.rows + row) * font.columns + column;
+    if (size_t(out.glyph) >= font.glyphs.size()) return false;
+    // all of its ink, and nothing of the letters around
+    const letters::Glyph &g = font.glyphs[size_t(out.glyph)];
+    if (!g.code || *ulo > left + g.left + 0.6f || *uhi < left + g.right - 0.6f || *tlo > top + g.top + 0.6f || *thi < top + g.bottom - 0.6f) return false;
+    if (*ulo < left - 1.6f || *tlo < top - 1.6f || *uhi > left + float(font.cell_w) + 1.6f || *thi > top + float(font.cell_h) + 1.6f) return false;
+    const float du1 = u[1] - u[0], du2 = u[2] - u[0], dt1 = t[1] - t[0], dt2 = t[2] - t[0], area = du1 * dt2 - du2 * dt1;
+    if (std::fabs(area) < 0.5f) return false;
+    const auto along = [&](const float *p, float &by_u, float &by_t) {
+        by_u = ((p[1] - p[0]) * dt2 - (p[2] - p[0]) * dt1) / area, by_t = ((p[2] - p[0]) * du1 - (p[1] - p[0]) * du2) / area;
+    };
+    along(x, out.across[0], out.down[0]), along(y, out.across[1], out.down[1]);
+    out.at[0] = x[0] + (left - u[0]) * out.across[0] + (top - t[0]) * out.down[0];
+    out.at[1] = y[0] + (left - u[0]) * out.across[1] + (top - t[0]) * out.down[1];
+    for (int i = 3; i < 6; i++) { // one flat rectangle
+        const float a = u[i] - left, b = t[i] - top;
+        if (std::fabs(out.at[0] + a * out.across[0] + b * out.down[0] - x[i]) > 0.5f) return false;
+        if (std::fabs(out.at[1] + a * out.across[1] + b * out.down[1] - y[i]) > 0.5f) return false;
+    }
+    return true;
+}
+
+void put_letter(const DrawRec &d, GpuVertex *v, const letters::Placed &p) {
+    float ulo = 1e9f, uhi = -1e9f, tlo = 1e9f, thi = -1e9f;
+    for (int i = 0; i < 6; i++) {
+        ulo = std::min(ulo, v[i].tc01[0]), uhi = std::max(uhi, v[i].tc01[0]);
+        tlo = std::min(tlo, 1 - v[i].tc01[1]), thi = std::max(thi, 1 - v[i].tc01[1]);
+    }
+    for (int i = 0; i < 6; i++) {
+        const float a = v[i].tc01[0] > (ulo + uhi) / 2 ? 1.0f : 0.0f, b = 1 - v[i].tc01[1] > (tlo + thi) / 2 ? 1.0f : 0.0f;
+        const float x = p.at[0] + a * p.across[0] + b * p.down[0], y = p.at[1] + a * p.across[1] + b * p.down[1];
+        v[i].pos[0] = (x - d.viewport.x) / d.viewport.w * 2 - 1, v[i].pos[1] = 1 - (y - d.viewport.y) / d.viewport.h * 2;
+        v[i].tc01[0] = p.u0 + a * (p.u1 - p.u0), v[i].tc01[1] = 1 - (p.v0 + b * (p.v1 - p.v0));
+    }
+}
+
+// The letters of the game's fonts in the batch, written again in ours; its rectangles stay in their order.
+void write_letters() {
+    if (std::none_of(batch.begin(), batch.end(), [](const DrawRec &d) { return d.sheet.font != nullptr; })) return;
+    if (!atlas_tex) atlas_tex = try_make_texture(letters::Atlas::kSide, letters::Atlas::kSide, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (!atlas_tex) return;
+    atlas.begin();
+    struct Place {
+        size_t draw;
+        uint32_t offset; // in vertices, from the draw's first
+    };
+    std::vector<Place> places;
+    std::vector<letters::Letter> now, between; // the game's frame, and the one in between
+    for (size_t i = 0; i < batch.size(); i++) {
+        const DrawRec &d = batch[i];
+        for (uint32_t at = 0; d.sheet.font && at + 6 <= d.count;) {
+            letters::Letter a, b;
+            const bool ok = read_letter(d, &vertices[d.first + at], a) && (!d.interpolated || read_letter(d, &vertices[d.ifirst + at], b));
+            if (ok) places.push_back({i, at}), now.push_back(a), between.push_back(b);
+            at += ok ? 6 : 3;
+        }
+    }
+    if (places.empty()) return;
+    const letters::Look look = text_look() == TextLook::Sharp ? letters::Look::Sharp : letters::Look::Game;
+    std::vector<letters::Placed> a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
+    if (atlas.full()) { // once more in an empty one, not half of a word in each font
+        atlas.clear();
+        a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
+    }
+    std::vector<DrawRec> out;
+    out.reserve(batch.size() + places.size());
+    size_t next = 0;
+    for (size_t i = 0; i < batch.size(); i++) {
+        const DrawRec &d = batch[i];
+        uint32_t from = 0;
+        const auto add = [&](uint32_t to, bool ours) {
+            if (to == from) return;
+            DrawRec part = d;
+            part.first += from, part.ifirst += from, part.count = to - from;
+            if (ours) part.tex[0] = atlas_tex, part.samp[0] = linear_clamp;
+            from = to;
+            out.push_back(std::move(part));
+        };
+        for (; next < places.size() && places[next].draw == i;) {
+            const auto good = [&](size_t k) { return k < places.size() && places[k].draw == i && a[k].ours && (!d.interpolated || b[k].ours); };
+            if (!good(next)) {
+                next++;
+                continue;
+            }
+            const uint32_t at = places[next].offset;
+            add(at, false);
+            uint32_t end = at;
+            for (; good(next) && places[next].offset == end; next++, end += 6) {
+                put_letter(d, &vertices[d.first + end], a[next]);
+                if (d.interpolated) put_letter(d, &vertices[d.ifirst + end], b[next]);
+            }
+            add(end, true);
+        }
+        add(d.count, false);
+    }
+    batch = std::move(out);
+    for (letters::Atlas::Upload &u : atlas.uploads) {
+        TextureUpload t{atlas_tex, std::vector<uint8_t>(u.alpha.size() * 4), uint32_t(u.w), uint32_t(u.h), uint32_t(u.x), uint32_t(u.y), true};
+        for (size_t k = 0; k < u.alpha.size(); k++) {
+            t.rgba[4 * k + 3] = u.alpha[k];
+            if (!u.white.empty()) std::memset(&t.rgba[4 * k], u.white[k], 3); // black around
+        }
+        texture_uploads.push_back(std::move(t));
+    }
+    atlas.uploads.clear();
+}
+
 void flush() {
     if (batch.empty() && texture_uploads.empty() && surface_loads.empty() && depth_clears.empty() && !lut_upload)
         return;
     flush_count++;
     anchor_groups(); // before the vertices go to the GPU
     if (interp_on) interpolate_batch();
+    write_letters();
     std::vector<Surface *> reloaded;
     for (auto &l : surface_loads) reloaded.push_back(l.surface);
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
@@ -2627,6 +2869,7 @@ void flush() {
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
         for (auto &l : surface_loads) l.surface->reload = true;
+        atlas.clear();
         texture_uploads.clear(), surface_loads.clear(), depth_clears.clear();
         batch.clear(), vertices.clear(), tri_ids.clear(), placed.clear();
         settle_candidates();

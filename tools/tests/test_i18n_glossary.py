@@ -165,7 +165,6 @@ class I18nGlossaryTest(unittest.TestCase):
             ("3D resolution", "Résolution 3D", "Risoluzione 3D", "3D解像度", "Resolución 3D", "3D-Auflösung"),
             ("Original DS", "DS d'origine", "DS originale", "DSオリジナル", "DS original", "Original-DS"),
             ("Original 3DS", "3DS d'origine", "3DS originale", "3DSオリジナル", "3DS original", "Original-3DS"),
-            ("Screen filter", "Filtre d'écran", "Filtro schermo", "画面フィルター", "Filtro de pantalla", "Bildschirmfilter"),
             ("Renderer", "Moteur de rendu", "Motore di rendering", "レンダラー", "Motor de renderizado", "Renderer"),
             ("Screen layout", "Disposition des écrans", "Disposizione degli schermi", "画面レイアウト", "Disposición de pantallas", "Bildschirmanordnung"),
             ("Swap screens", "Inverser les écrans", "Scambia schermi", "画面を入れ替え", "Intercambiar pantallas", "Bildschirme tauschen"),

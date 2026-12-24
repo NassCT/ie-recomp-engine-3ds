@@ -71,12 +71,16 @@ FrameTiming take_frame_timing();
 void set_widescreen(bool on);
 void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
+inline constexpr int kMaxResolutionScale = 8; // as on the DS games
 int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
 // The game's own pictures drawn again, up to four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
 // Can change at any time. NTR_REDRAWN=1 or 0 wins.
+enum class TextLook { Console, Game, Sharp }; // [video] text_font: ds, game_hd, sharp
+void set_text_look(TextLook look);
+TextLook text_look();
 void set_redrawn_textures(bool on);
 bool redrawn_textures();
 // the size of the 2D HUD (dialogue boxes etc.), 0.4-1.2 (GPU renderer)

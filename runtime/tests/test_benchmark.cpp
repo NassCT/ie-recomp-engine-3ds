@@ -201,10 +201,10 @@ static void test_cancellation_restore_and_reset() {
 static void test_config_parsing_json_and_log_hygiene() {
     const auto parsed = BenchmarkConfig::parse_scales("1, 2, 99, 2, 3, 0, bad");
     CHECK(parsed.size() == 4);
-    CHECK(parsed[0] == 1 && parsed[1] == 2 && parsed[2] == 4 && parsed[3] == 3);
+    CHECK(parsed[0] == 1 && parsed[1] == 2 && parsed[2] == 8 && parsed[3] == 3);
 
     const auto fallback = BenchmarkConfig::parse_scales("   ");
-    CHECK(fallback.size() == 4 && fallback[0] == 1 && fallback[3] == 4);
+    CHECK(fallback.size() == 6 && fallback[0] == 1 && fallback[5] == 8);
 
     const BenchmarkConfig cfg = BenchmarkConfig::from_strings("1,2", "5", "20", "/tmp/bench.json");
     CHECK(cfg.scales.size() == 2 && cfg.warmup_frames == 5 && cfg.measure_frames == 20);

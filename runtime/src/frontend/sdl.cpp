@@ -134,9 +134,27 @@ void set_match_difficulty(const std::string &chosen) {
 void set_screens(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_INTERFACE");
     const std::string shown = forced ? forced : chosen;
-    const bool on = shown == "new";
+    const bool on = shown == "native" || shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
-    pica::set_redrawn_textures(shown == "original_hd");
+}
+
+// The game's letters: the console's pixels (ds), the same letters as clean outlines (game_hd), or the menus' (sharp).
+// NTR_TEXT_FONT wins, as above.
+std::string text_font(const Settings &s) {
+    static const char *const forced = std::getenv("NTR_TEXT_FONT");
+    return forced && *forced ? forced : s.text_font;
+}
+void set_pictures(const Settings &s) {
+    const std::string font = text_font(s);
+    pica::set_text_look(font == "game_hd" ? pica::TextLook::Game : font == "sharp" ? pica::TextLook::Sharp : pica::TextLook::Console);
+    pica::set_redrawn_textures(s.hd_textures);
+}
+
+// Where the automatic 3D resolution starts. The letters and the HD textures are drawn with the 3D: they start at the
+// size nearest to a 1080p window's, and a PC that does not keep up goes down from there.
+constexpr int kSharpLettersScale = 4;
+int auto_start_scale(const Settings &s) {
+    return s.hd_textures || text_font(s) != "ds" ? kSharpLettersScale : pica::AutoResolution::kStartScale;
 }
 
 void set_current_place(const std::string &place) {
@@ -1380,6 +1398,8 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 
 SDL_ScaleMode scale_mode() {
     if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
+    // squares stay square, and an outline keeps its smooth edge
+    if (pica::text_look() != pica::TextLook::Console && settings().filter == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
@@ -1435,8 +1455,9 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
     if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
     const SDL_ScaleMode mode = scale_mode();
-    // the same squares, all of one size
-    if (mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
+    // The same squares, all of one size, their edge shared between two window pixels. Not in "Original": plain squares
+    // that fill the window, some a window pixel larger than others when the size is not a whole number of times.
+    if (settings().screens != "original" && mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
     return mode;
 }
 
@@ -1644,7 +1665,7 @@ Input input() {
         p.command = in.command;
         session::replay_record(sample, p);
     }
-    goal_replay::log_input(in);
+    if (goal_replay::switched_on()) goal_replay::log_input(in);
     return in;
 }
 
@@ -1859,7 +1880,9 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
+                game::button_play::wanted.store(hs.button_play, std::memory_order_relaxed);
                 set_screens(hs.screens);
+                set_pictures(hs);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1981,7 +2004,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
-        s.screens = "original"; // a scripted run reads the game's own screens
+        s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2020,6 +2043,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::_Exit(0);
     }
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
+    // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
+    if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
+        if (locales[0] && locales[0]->language) s.first_language = ie_first_language(locales[0]->language);
+        SDL_free(locales);
+    }
     s.load();
     if (cli_dump) {
         std::error_code ec;
@@ -2190,6 +2218,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
     if (!ie_cfg_path.empty()) {
         s.load_ie_config(ie_cfg_path, title, disp_aspect, disp_hz);
+    } else { // one the cartridge lacks: English
+        static const char *const CODES[] = {"en", "fr", "de", "it", "es"};
+        s.language = ie_language_to_ctr(CODES[std::clamp(s.language, 1, 5) - 1], s.ui_language);
     }
     ui::set_language_code(s.ui_language);
     start_session(program_id, false);
@@ -2218,7 +2249,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
+    pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
     pica::set_smooth_textures(s.smooths_textures());
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
@@ -2688,6 +2719,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
+    int auto_res_start = 0; // where it started: another interface can start elsewhere
     uint64_t auto_prev_present_ns = 0;
     // The PC does not keep up with the 3D resolution chosen by hand (perf_warning.h, as on the DS
     // games): the player is told once (a notice over the game, then a question in the pause menu)
@@ -2729,14 +2761,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (s.resolution_auto) {
             if (kernel::fixed_clock()) {
                 auto_res_configured = false;
-                const int fixed_s = pica::AutoResolution::kStartScale;
+                const int fixed_s = auto_start_scale(s);
                 pica::set_resolution_scale(fixed_s);
                 pause_menu::set_auto_resolution_scale(fixed_s);
             } else {
                 const uint64_t now_ns = SDL_GetTicksNS();
                 const uint64_t pica_serial = pica::take_frame_timing().serial;
+                const int wanted = auto_start_scale(s);
+                if (auto_res_start != wanted) auto_res_configured = false;
                 if (!auto_res_configured) {
-                    const int start_s = is_startup ? pica::AutoResolution::kStartScale : pica::resolution_scale();
+                    const int start_s = is_startup || auto_res_start != wanted ? wanted : pica::resolution_scale();
+                    auto_res_start = wanted;
                     auto_res.configure(now_ns, start_s);
                     auto_res_configured = true;
                     auto_res_feeder.reset(pica_serial, top_frames.load(std::memory_order_relaxed));
@@ -2859,7 +2894,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ++ie3_mem_reads;
             // a goal of a match, 11v11 or 4v4 (its live score, ie3_save.h): the replay is offered (as on DS)
             const bool in_match = last_ie3_mem.valid && last_ie3_mem.scene_id == ie3_save::kScenePlay;
-            if (goal_replay::watch_goals(in_match ? last_ie3_mem.home_score : -1, in_match ? last_ie3_mem.away_score : -1) &&
+            if (goal_replay::switched_on() && goal_replay::watch_goals(in_match ? last_ie3_mem.home_score : -1, in_match ? last_ie3_mem.away_score : -1) &&
                 s.replay_offer && s.rewind)
                 goal_scored_at = goal_looked_at = SDL_GetTicks(), goal_loads = savestate::loads();
             if (!in_match) goal_scored_at = 0;
@@ -2875,7 +2910,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (!force && !cro_changed && !poll_due && story_active == last_story_active) return;
         last_story_active = story_active;
-        const std::string place = discord::place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        ie3_save::Ie3MemoryState told = last_ie3_mem; // without a goal its film has not shown yet
+        if (int home = 0, away = 0; told.valid && told.scene_id == ie3_save::kScenePlay && !told.is_4v4 && game::button_play::score_to_tell(home, away))
+            told.home_score = uint8_t(home), told.away_score = uint8_t(away);
+        const std::string place = discord::place_for_ie3_state(told, cached_mods, story_active);
         if (force || place != last_discord_place) {
             last_discord_place = place;
             discord::set_place(place);
@@ -2884,7 +2922,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 LOG("discord: place = %s", place.c_str());
             }
         }
-        const std::string en_place = discord::english_place_for_ie3_state(last_ie3_mem, cached_mods, story_active);
+        const std::string en_place = discord::english_place_for_ie3_state(told, cached_mods, story_active);
         session::place(en_place);
         if (!en_place.empty() && (force || en_place != last_rl_presence)) {
             last_rl_presence = en_place;
@@ -3000,8 +3038,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
-                      s.widescreen_margin, s.camera_zoom);
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d font %s hd %d", pica::resolution_scale(), int(s.smooths_textures()),
+                      s.widescreen_margin, s.camera_zoom, s.text_font.c_str(), int(s.hd_textures));
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
             preview_st.uploaded = false; // the window takes it before the menu's next frame
@@ -3021,7 +3059,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const int w = std::clamp(int(std::lround(double(h) * from->w / from->h)), 1, 8192);
             if (w != preview_st.w || h != preview_st.h) drop_preview_pictures(); // nothing to compare with
             const std::string look = preview_st.drawn + " filter " + std::to_string(int(s.filter)) + " edges " + s.post_aa +
-                                     " screen " + std::to_string(screen);
+                                     " screen " + std::to_string(screen) + " in " + s.screens;
             if (look != preview_st.look) {
                 SDL_Texture *made = draw_preview_picture(screen, from, w, h);
                 if (preview_st.now && !preview_st.before) preview_st.before = preview_st.now;
@@ -3394,9 +3432,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         photo_st.toast = std::move(text);
         photo_st.toast_until = SDL_GetTicks() + 2800;
     };
-    // the photo's 3D resolution: the size times the one on screen, at most the renderer's x4
+    // the photo's 3D resolution: the size times the one on screen, at most the renderer's largest
     auto photo_out_scale = [&] {
-        return photo_st.scene.is_open() ? std::min(4, photo_st.native * std::clamp(photo_st.panel.size, 1, 4)) : photo_st.native;
+        return photo_st.scene.is_open() ? std::min(pica::kMaxResolutionScale, photo_st.native * std::clamp(photo_st.panel.size, 1, 4)) : photo_st.native;
     };
     // with the names of the gamepad's own buttons when it was used last, else the keys
     auto photo_keys_text = [&]() -> std::string {
@@ -3455,6 +3493,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // Photo mode opens on the next frame, whose GPU work is kept for the free camera.
     auto open_photo = [&] {
+        if (!goal_replay::switched_on()) return;
         if (photo_st.active || photo_st.asked) return;
         const goal_replay::Phase ph = goal_replay::phase();
         if (ph == goal_replay::Phase::Starting || ph == goal_replay::Phase::Ending) return;
@@ -3666,6 +3705,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // ---- Goal replays (as on DS): goal_replay.h. The window's part: the shortcut and the menu's
     // entry, the replay's keys (pause, speed, back), slow motion, the notice.
     auto start_replay = [&] {
+        if (!goal_replay::switched_on()) return;
         if (!s.rewind) {
             show_message(ui::L("Needs rewind (General page)"));
             return;
@@ -3925,6 +3965,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             apply_layout();
             s.save();
+            achievements::manager().unlock("second_window_pro"); // was opening the second window, no longer offered
             return true;
         }
         case SDL_EVENT_MOUSE_WHEEL: {
@@ -4412,7 +4453,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const uint64_t waited = SDL_GetTicks() - goal_scored_at;
                 const bool announced = game::button_play::goal_announced.load(std::memory_order_relaxed);
                 if (announced) goal_replay::mark_goal(); // the replay then has the ball going in
-                if (announced || waited > 60000 || (waited > 4000 && !game::button_play::film_running.load(std::memory_order_relaxed))) {
+                const bool held = game::button_play::goal_held.load(std::memory_order_relaxed);
+                if (announced || (waited > (game::button_play::score_told.load(std::memory_order_relaxed) ? 500 : 4000) && !held)) { // a goal with no film: a few seconds later (goal_hold.h)
                     goal_scored_at = 0;
                     replay_offer_until = SDL_GetTicks() + 5000;
                 }
@@ -4728,7 +4770,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
+        game::button_play::wanted.store(s.button_play, std::memory_order_relaxed);
         set_screens(s.screens);
+        set_pictures(s);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -4994,6 +5038,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             layout.field_alone = alone;
             apply_layout();
         }
+        const float px_per_unit = output_pixels_per_unit(renderer);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
@@ -5001,7 +5046,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const float a1 = layout.shown[1] ? layout.rect[1].w * layout.rect[1].h : 0.0f;
             big_screen.store(a1 > a0 ? 1 : 0, std::memory_order_release);
         }
-        const float px_per_unit = output_pixels_per_unit(renderer);
         if (photo_st.active) photo_tick(), photo_refresh();
         if (photo_st.active && photo_st.dirty) { // the look on copies of the frozen screens
             photo_st.dirty = false;
@@ -5045,6 +5089,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
+            if (pause_menu::is_open() && layout.framed && i != layout.first) continue; // it would stick out behind the pause menu
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             if (layout.framed && i != layout.first && layout.src[i].h > 0) {
@@ -5628,7 +5673,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     LOG("[audio] the sound ran out %d times in the last second (queue target %.0f ms)", starves,
                         target_ms);
                 }
-                const int configured = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
+                const int configured = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, pica::kMaxResolutionScale);
                 if (slow_from) {
                     if (configured != slow_from) {
                         LOG("[perf] the 3D resolution was changed by hand (now %s): the offer of x%d is withdrawn",

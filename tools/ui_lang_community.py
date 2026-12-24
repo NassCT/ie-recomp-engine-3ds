@@ -66,6 +66,14 @@ def read_language(path: Path) -> tuple[str, list[str], dict[str, str]]:
     return head["language"], authors, texts
 
 
+def already(code: str) -> dict[str, str]:
+    """The translations of the header made last time."""
+    header = UI / f"ui_lang_{code}.h"
+    if not header.is_file():
+        return {}
+    return {unescape(en): unescape(tr) for en, tr in _ENTRY.findall(header.read_text(encoding="utf-8"))}
+
+
 def menu_texts() -> list[str]:
     """The English of what this engine shows: the project's catalogues and the achievements."""
     fr = (UI / "ui_lang_fr.h").read_text(encoding="utf-8")
@@ -170,6 +178,8 @@ def render(folder: Path) -> tuple[dict[str, str], list[str]]:
     files, community, report = {}, {}, []
     for path in paths:
         name, authors, texts = read_language(path)
+        # the DS engine drops a text its own menu no longer says: what is already translated here stays
+        texts = {**already(path.stem), **{en: tr for en, tr in texts.items() if tr.strip()}}
         kept = shown(texts, wanted, characters)
         if not kept:
             report.append(f"{path.stem}: left out, nothing the menu can show")

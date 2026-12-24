@@ -59,7 +59,8 @@ using Words = std::array<std::string, kButtons>; // in UTF-8, "" when nothing is
 
 // A line of dialogue's fingerprint: its letters, whatever the rows (the game cuts them again).
 uint64_t text_fingerprint(std::string_view text);
-enum class Language : uint8_t { English, French, German }; // the cartridge's (AXGP)
+enum class Language : uint8_t { English, French, German, Spanish, Italian }; // the cartridges' (EN/FR/DE, EN/ES/IT)
+constexpr size_t kLanguages = 5;
 struct Sentence {
     uint64_t fingerprint; // of the original
     Language language;
@@ -76,7 +77,7 @@ std::string cut_rows(std::string_view bytes, int row, int rows, const std::funct
 
 // The player's words now. on = false: the stylus was used last, or nobody plays (a replayed input).
 // In each language: the game's is not always the menus'. look: what else changes the pictures.
-void set_words(bool on, const std::array<Words, 3> &words, const std::string &look);
+void set_words(bool on, const std::array<Words, kLanguages> &words, const std::string &look);
 bool words(Language language, Words &out);
 
 // ---- The pictures ----
@@ -85,10 +86,12 @@ struct Image {
     uint32_t w = 0, h = 0, scale = 1;
     std::vector<uint8_t> rgba; // rows from the top
 };
-// The renderer: the texture `hash` with the player's controls, `scale` times its size (`smooth`: over the original drawn again,
-// video/redraw.h, not over squares); null while the original
+// What the player's controls are drawn over: the original's pixels as squares, the same with its lines of text written
+// again (video/picture_lines.h), or all of it drawn again (video/redraw.h).
+enum class Style : uint8_t { Squares, Texts, Smooth, SmoothPixelWords };
+// The renderer: the texture `hash` with the player's controls, `scale` times its size; null while the original
 // shows (words off) or ours is being made. `decode` fills w x h x 4 bytes, rows from the top, once.
-std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, bool smooth,
+std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, Style style,
                                    const std::function<void(uint8_t *)> &decode);
 // Changes each time drawn() may answer something else for a texture of the table.
 uint32_t version();
@@ -96,7 +99,7 @@ uint32_t version();
 struct Request {
     uint64_t hash;
     uint32_t w, h, scale, words;
-    bool smooth;
+    Style style;
     std::vector<uint8_t> original; // w x h, rows from the top
 };
 std::vector<Request> take_requests();
