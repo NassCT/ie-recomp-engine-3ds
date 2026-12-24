@@ -11,6 +11,7 @@
 #include <deque>
 #include <initializer_list>
 #include <mutex>
+#include <string>
 #include <utility>
 
 #include "call_game.h"
@@ -42,6 +43,8 @@ struct Game {
     uint32_t operator()(uint32_t address, std::initializer_list<uint32_t> args) const { return call_game(ctx, address, args); }
 };
 void sound(const Game &game, uint32_t number); // of the game's; 0: none
+// The game's text of a number, in its language; the `line`th of those that follow it, each ended by a 0.
+std::string text(const Game &game, uint16_t number, int line = 0);
 
 constexpr int kFadeFrames = 6;
 float darkness(int frames, int leaving); // 1: black. `frames` since the page opened, `leaving` before it closes

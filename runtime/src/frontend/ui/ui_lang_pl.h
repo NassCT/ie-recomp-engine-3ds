@@ -535,7 +535,7 @@ inline constexpr UiText kUiPl[] = {
      "Zapisano"},
     {"Saved automatically",
      "Zapisano automatycznie"},
-    {"Saving...",
+    {"Saving…",
      "Zapisywanie…"},
     {"Screen arrangement",
      "Rozmieszczenie ekranów"},

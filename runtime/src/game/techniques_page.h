@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "roster.h"
 #include "techniques_view.h"
 
 namespace game::techniques_page {
@@ -16,5 +17,8 @@ void install(); // before the game starts
 bool shown(TechView &out);
 // The mouse on one of the page's areas (TechArea), one for each of its next frames.
 void press(int area);
+
+// A technique as the pages write it, used `uses` times by its player.
+TeamTechnique sheet_line(const roster::Technique &t, int uses);
 
 } // namespace game::techniques_page

@@ -10,12 +10,13 @@
 #include "formation_view.h"
 #include "items_view.h"
 #include "save_view.h"
+#include "shop_view.h"
 #include "team_view.h"
 #include "techniques_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -25,6 +26,7 @@ struct View {
     FormationView formation;
     TechView techniques;
     SaveView save;
+    ShopView shop;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }

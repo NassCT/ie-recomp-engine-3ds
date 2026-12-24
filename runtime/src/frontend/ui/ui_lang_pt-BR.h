@@ -545,7 +545,7 @@ inline constexpr UiText kUiPtBr[] = {
      "Salvo"},
     {"Saved automatically",
      "Salvo automaticamente"},
-    {"Saving...",
+    {"Saving…",
      "Salvando…"},
     {"Screen arrangement",
      "Organização das telas"},

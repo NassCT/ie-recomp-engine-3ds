@@ -8,6 +8,7 @@
 #include <atomic>
 #include <vector>
 
+#include "cartridge_files.h"
 #include "frontend/frontend.h"
 #include "savestate.h"
 
@@ -16,6 +17,7 @@ namespace {
 
 constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
+constexpr uint32_t kText = 0x0017AF84u; // (number)
 
 std::atomic<bool> on{false};
 
@@ -28,6 +30,17 @@ std::vector<Screen *> &screens() {
 
 void sound(const Game &game, uint32_t number) {
     if (number) game(kPlaySound, {kSounds, number});
+}
+
+std::string text(const Game &game, uint16_t number, int line) {
+    uint32_t at = game(kText, {number});
+    std::vector<uint8_t> letters;
+    for (; at && memory.readable(at, 1) && letters.size() < 64; at++) {
+        const uint8_t c = memory.u8(at);
+        if (c && !line) letters.push_back(c);
+        if (!c && !line--) break;
+    }
+    return file_text(letters, 0, letters.size());
 }
 
 float darkness(int frames, int leaving) {

@@ -16,6 +16,7 @@
 #include "native_page.h"
 #include "portrait.h"
 #include "roster.h"
+#include "worn.h"
 
 namespace game::equipment_page {
 namespace {
@@ -43,14 +44,12 @@ constexpr uint32_t kOrder = 200, kOrderCount = 204; // the order the game lists 
 
 constexpr uint32_t kOtherTeam = kAsked + 287; // the screen shows a team that is not the club's
 constexpr uint32_t kInMatch = kMatch + 0x88C; // the team is in a match
-constexpr uint32_t kTeamPlainBoots = 48, kTeamPlainGloves = 52, kTeamGloves = 74; // of a team
 constexpr uint32_t kRecordWorn = 0x10; // of a player's record: four items
 
 constexpr uint32_t kStats = 0x74; // of a player's entry: the seven stats, a byte each, with what is worn
 
 namespace code {
 constexpr uint32_t kWear = kModule + 0x158478u; // (screen, who, the item or 0, the place, 1, 1): what is there goes first
-constexpr uint32_t kWearGloves = kModule + 0x15B00Cu; // (the team, which side, the item)
 } // namespace code
 
 // --- What the page keeps, on the game's thread -------------------------------------------------------------------
@@ -59,22 +58,10 @@ equipment::Page g_page;
 int g_frames = 0, g_leaving = 0;
 equipment::Leave g_leave = equipment::Leave::No;
 
-uint32_t our_team() { return kTeams + kTeamSize * our_side(memory); }
-
-equipment::Thing thing(uint32_t id, int count) {
-    const std::optional<Item> it = item(memory, id);
-    if (!it) return {};
-    equipment::Thing out{uint16_t(id), it->kind, uint8_t(std::min(count, 255)), {}};
-    const Bonus bonus = item_bonus(memory, *it);
-    std::copy(std::begin(bonus.stats), std::end(bonus.stats), out.gives);
-    out.gives[7] = bonus.fp, out.gives[8] = bonus.tp;
-    return out;
-}
-
 equipment::Facts look(uint32_t screen, const equipment::Page &p) {
     equipment::Facts f;
-    const uint32_t team = our_team();
-    f.plain_boots = memory.u16(team + kTeamPlainBoots), f.plain_gloves = memory.u16(team + kTeamPlainGloves);
+    const uint32_t team = equipment::our_team();
+    f.plain_boots = memory.u16(team + equipment::kTeamPlainBoots), f.plain_gloves = memory.u16(team + equipment::kTeamPlainGloves);
     f.alone = memory.u8(screen + kAlone) != 0;
     const uint32_t players = std::min<uint32_t>(memory.u32(screen + kPlayerCount), kEquipPlayers);
     for (uint32_t i = 0; i < players; i++)
@@ -83,15 +70,12 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
     const std::optional<Person> who = p.uid ? person(memory, entry_of(memory, p.uid)) : std::nullopt;
     if (!who) return f;
     f.keeper = who->other_shirt;
-    f.worn[equipment::kBoots] = thing(who->boots, 1);
-    f.worn[equipment::kFirst] = thing(who->accessories[0], 1);
-    f.worn[equipment::kSecond] = thing(who->accessories[1], 1);
-    if (f.keeper) f.worn[equipment::kGloves] = thing(memory.u16(team + kTeamGloves), 1);
+    equipment::read_worn(*who, f.worn);
     f.position = f.keeper ? uint8_t(1) : who->position; // in goal, whatever their own is
     const int slot = std::min<int>(p.slot, kEquipSlots - 1);
 
     // The bag counts what is worn too.
-    std::vector<uint16_t> worn = {memory.u16(team + kTeamGloves)};
+    std::vector<uint16_t> worn = {memory.u16(team + equipment::kTeamGloves)};
     for (const auto &[uid, entry] : entries(memory, true)) // as the game counts
         if (const uint32_t record = memory.u32(entry + 0x68); record && memory.readable(record, 0x18))
             for (uint32_t i = 0; i < 4; i++) worn.push_back(memory.u16(record + kRecordWorn + 2 * i));
@@ -105,7 +89,7 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
         if (!it || it->kind < equipment::kBootsKind || it->kind > equipment::kPendant) continue;
         const int left = owned - int(std::count(worn.begin(), worn.end(), id));
         if (left <= 0) continue;
-        const equipment::Thing one = thing(id, left);
+        const equipment::Thing one = equipment::thing(id, left);
         equipment::offer(f, one);
         if (slot == equipment::kGloves && !f.keeper) continue;
         if (f.lines_count < equipment::kMostLines && equipment::fits(slot, id, it->kind, f)) f.lines[f.lines_count++] = one;
@@ -115,7 +99,7 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
 
 void change(const Game &game, uint32_t screen, const equipment::Facts &f, uint32_t slot, uint32_t item) {
     if (slot == equipment::kGloves) {
-        game(code::kWearGloves, {kMatch, our_side(memory), item ? item : f.plain_gloves});
+        game(equipment::code::kWearGloves, {kMatch, our_side(memory), item ? item : f.plain_gloves});
         return;
     }
     if (!item && slot == equipment::kBoots) item = f.plain_boots;

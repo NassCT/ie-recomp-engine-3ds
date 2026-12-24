@@ -72,7 +72,7 @@ int draw_save_page(SDL_Renderer *renderer, const SaveView &v, const PageMouse &m
     const char *line = nullptr;
     ImU32 col = kTheme.ink;
     if (saved) line = ui::L("Your game is saved."), col = kTheme.accent;
-    else if (v.step == SaveStep::Writing) line = ui::L("Saving...");
+    else if (v.step == SaveStep::Writing) line = ui::L("Saving…");
     else if (v.step == SaveStep::Failed) line = ui::L("The game could not be saved. Try again."), col = kTheme.less;
     else if (v.any && v.other) line = ui::L("The save is another player's game: it would be replaced."), col = kTheme.less;
     else if (v.any && v.since < 0) line = ui::L("The save is further than this game: it would be replaced."), col = kTheme.less;
