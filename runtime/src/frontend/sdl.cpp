@@ -4613,6 +4613,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             dialogue_touching = pen_down;
+            // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
+            if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
+                in.touching = true;
+                in.touch_x = 160, in.touch_y = 200;
+            }
             if (pen_down && dialogue_pressed >= 0) {
                 in.touching = true;
                 in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y);
@@ -4967,7 +4972,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
             draw_dialogue(page.shown ? SDL_FRect{(layout.w - width) / 2, 0, width, layout.h} : layout.rect[1], live);
-            draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
+            if (!page.shown) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }
         {
             // a quick save's picture of a screen drawn by the GPU: read through a target

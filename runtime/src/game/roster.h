@@ -72,9 +72,16 @@ struct Item {
 };
 std::optional<Item> item(const Memory &m, uint32_t id);
 int item_count(const Memory &m, uint32_t id); // ours, those worn included
+struct Bonus { // what a worn item adds
+    int16_t stats[7] = {}; // in the sheet's order
+    int16_t fp = 0, tp = 0;
+};
+Bonus item_bonus(const Memory &m, const Item &item);
 std::string item_name(uint32_t item);
 std::string item_words(uint32_t item); // what the game says of it
 
+// Which of the game's teams its screens show: 0, unless the game says another.
+uint32_t our_side(const Memory &m);
 // The team that plays: who has each of its 16 spots, the first eleven on the pitch; 0: nobody.
 uint32_t team_uid(const Memory &m, int spot);
 

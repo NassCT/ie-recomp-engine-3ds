@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: MIT
 #include "dialogue_view_hook.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,8 @@ namespace {
 
 constexpr uint32_t kLayer = 0x0016F654u; // draws the pictures of the sprites, once a screen
 constexpr uint32_t kVideo = 0x002B24E0u; // a pointer to what stands for the DS's video memory: +0x18, the letters
+
+constexpr int kStill = 12; // pictures without a move
 
 const GameMemory memory;
 std::atomic<bool> on{false};
@@ -41,6 +44,13 @@ uint32_t letters() {
 void update() {
     static View now; // its room is kept from one picture to the next
     ours = on.load(std::memory_order_relaxed) && read(memory, letters(), int(hle::console_identity().language), now);
+    if (ours) { // in a match the game may leave the face half out of its screen: it is not sliding in, show it
+        static float last = 1;
+        static int still = 0;
+        still = now.face_in < 1 && now.face_in == last ? std::min(still + 1, kStill) : 0;
+        last = now.face_in;
+        if (still == kStill) now.face_in = 1;
+    }
     std::lock_guard lk(lock);
     view_open = ours;
     view_frame = frontend::game_frame_count();

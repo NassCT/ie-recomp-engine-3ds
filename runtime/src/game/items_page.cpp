@@ -38,6 +38,7 @@ constexpr Screen::Where kItems = {
 constexpr uint32_t kState = 0x10, kNext = 124, kLeaving = 8; // two next screens, 0: back to the menu
 constexpr uint32_t kUsedFrom = 8; // of the screen: the events are given it
 constexpr uint32_t kOrder = 2948, kOrderCount = 2952; // the order the game lists every item in (logic/itemsortlist.dat)
+constexpr uint32_t kGuest = 0x08B40A7Au, kGuestEquips = 0x08B40ADFu; // in the mode the first is for, Equipment opens only with the second
 constexpr uint32_t kInMatch = kMatch + 0x88C; // the team is in a match: what is used there is counted
 
 constexpr uint32_t kEvents = 0x08B2BC0Cu, kFirstEvent = 35500000; // the event of each map or ticket, by its number
@@ -104,7 +105,7 @@ void open_with(const Game &game, uint32_t screen, uint16_t id) {
     const std::optional<Item> it = item(memory, id);
     if (!it) return;
     game(code::kEventClear, {kEvents, 12, 1});
-    game(code::kEventAsk, {kEvents, 12, 1, kFirstEvent + it->number, 5});
+    game(code::kEventAsk, {kEvents, 12, 1, kFirstEvent + it->number, 0});
     mem::write32(screen + kState, kItems.aside);
     game(code::kEventStart, {kEvents, 25, 0, 0, memory.u32(screen + kUsedFrom)});
 }
@@ -156,7 +157,8 @@ private:
         if (g_frames < kFadeFrames) return;
         items::Result r = in.area >= 0 ? items::click(g_page, facts_, in.area) : items::press(g_page, facts_, in.pressed, in.repeated);
         if (!g_page.fresh) g_gift = {};
-        if (r.leave > items::Leave::Back && memory.u8(kNoScreens)) r = {items::kSoundNo};
+        const bool no_equipment = memory.u8(kGuest) && !memory.u8(kGuestEquips);
+        if (r.leave > items::Leave::Back && (memory.u8(kNoScreens) || (r.leave == items::Leave::Equipment && no_equipment))) r = {items::kSoundNo};
         if (r.give) give(game, r);
         else sound(game, uint32_t(r.sound));
         if (r.discard) game(code::kDiscard, {kMatch, r.discard, 1, 0});

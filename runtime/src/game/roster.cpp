@@ -120,6 +120,16 @@ std::optional<Item> item(const Memory &m, uint32_t id) {
 
 int item_count(const Memory &m, uint32_t id) { return id && id < kItemCount ? m.u8(kBag + id) : 0; }
 
+Bonus item_bonus(const Memory &m, const Item &item) {
+    const uint32_t table = m.u32(kMatch + 2012), at = table + 16 * (item.points & 0x3FFu);
+    if (item.points >> 14 != 1 || !table || !m.readable(at, 16)) return {};
+    constexpr uint32_t kOrder[7] = {4, 5, 7, 6, 8, 10, 9}; // kick, body, control, guard, speed, stamina, guts
+    Bonus out;
+    for (int i = 0; i < 7; i++) out.stats[i] = int8_t(m.u8(at + kOrder[i]));
+    out.fp = int16_t(m.u16(at)), out.tp = int16_t(m.u16(at + 2));
+    return out;
+}
+
 namespace {
 std::vector<uint8_t> item_record(uint32_t id) { // of the cartridge, in the game's language
     const std::vector<uint8_t> &f = translated_file("logic/item.dat");
@@ -138,7 +148,12 @@ std::string item_words(uint32_t item) {
     return record.empty() ? std::string() : file_text(translated_file("logic/item.STR"), size_t(le16(&record[0x2A])) * kLine, 256);
 }
 
-uint32_t team_uid(const Memory &m, int spot) { return m.u16(kMatch + 0x40C + 2 * uint32_t(spot)) & 0xFFF; }
+uint32_t our_side(const Memory &m) {
+    if (!m.u8(0x08B40A7Au) && m.u8(0x08B41E37u)) return 2;
+    return std::min<uint32_t>(m.u8(0x08B41E2Eu), 2);
+}
+
+uint32_t team_uid(const Memory &m, int spot) { return m.u16(kMatch + 0x40C + 32 * our_side(m) + 2 * uint32_t(spot)) & 0xFFF; }
 
 std::optional<team::Formation> formation(uint32_t number) {
     using team::kFormationDrawing, team::kFormationRecord;

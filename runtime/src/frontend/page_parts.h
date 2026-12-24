@@ -38,7 +38,7 @@ void page_face(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, ImVe
 }
 
 // The large portrait of a sheet: on a shade of their element's colour, its right side slanted.
-[[maybe_unused]] void page_portrait(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, ImVec2 lo, ImVec2 hi, float lean, float round) {
+void page_portrait(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, ImVec2 lo, ImVec2 hi, float lean, float round) {
     const ImU32 col = kTheme.element[p.element >= 1 && p.element <= 4 ? p.element : 0];
     auto shade = [&](float to, float how) {
         const ImVec4 c = ImGui::ColorConvertU32ToFloat4(col);

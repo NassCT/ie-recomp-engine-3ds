@@ -5,17 +5,19 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "equipment_view.h"
 #include "items_view.h"
 #include "team_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items };
+enum class Kind { None, Team, Items, Equipment };
 
 struct View {
     Kind kind = Kind::None;
     TeamView team;
     ItemsView items;
+    EquipView equipment;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }
 };

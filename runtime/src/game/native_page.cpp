@@ -61,7 +61,7 @@ bool Screen::on_call(Ctx *ctx, uint32_t address, RecompFn) {
             return false;
         }
         if (address != where.keys && address != where.touch) continue;
-        if (!ours || page->aside_) return false;
+        if (!ours || memory.u32(screen + kState) == where.aside) return false;
         if (address == where.keys) page->pressed_ |= ctx->r[1] & kStart ? ctx->r[1] | kSelect : ctx->r[1];
         return true;
     }
@@ -104,6 +104,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         hide();
         return false;
     }
+    if (state != where_.ready) open_ = false;
     if (state == where_.ready) {
         const uint16_t pressed = uint16_t(std::exchange(pressed_, 0));
         frame({ctx}, screen, !open_ ? News::Opened : reload ? News::Loaded : News::None, {pressed, memory.u16(kRepeated), next_area()});
