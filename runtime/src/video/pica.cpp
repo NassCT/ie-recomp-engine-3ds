@@ -1045,6 +1045,11 @@ FrameTiming published_timing;
 // Default true for standalone/headless hardware-accurate tests; the windowed frontend sets this
 // from [video] smooth_textures (default false) so 2D sprites and 3D textures stay crisp at 2x-4x.
 std::atomic<bool> smooth_textures_enabled{true};
+bool redrawn_by_env(bool on) {
+    const char *env = std::getenv("NTR_REDRAWN");
+    return env && *env ? *env == '1' : on;
+}
+std::atomic<bool> redrawn_enabled{redrawn_by_env(false)};
 } // namespace
 
 void set_smooth_textures(bool on) {
@@ -1053,6 +1058,9 @@ void set_smooth_textures(bool on) {
     if (env && *env) on = (env[0] == '1' || env[0] == 't' || env[0] == 'T' || env[0] == 'y' || env[0] == 'Y');
     smooth_textures_enabled.store(on, std::memory_order_relaxed);
 }
+
+void set_redrawn_textures(bool on) { redrawn_enabled.store(redrawn_by_env(on), std::memory_order_relaxed); }
+bool redrawn_textures() { return redrawn_enabled.load(std::memory_order_relaxed); }
 
 bool smooth_textures() { return smooth_textures_enabled.load(std::memory_order_relaxed); }
 

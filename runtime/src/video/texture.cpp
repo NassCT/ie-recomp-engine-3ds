@@ -387,7 +387,7 @@ struct TexCacheEntry {
 
 // The player's controls in place of the console's, at the texture's own size.
 std::shared_ptr<const game::control_words::Image> with_controls(const Texture &t) {
-    return game::control_words::drawn(hash_bytes(t.data, t.bytes), t.width, t.height, 1, [&](uint8_t *upright) {
+    return game::control_words::drawn(hash_bytes(t.data, t.bytes), t.width, t.height, 1, false, [&](uint8_t *upright) {
         std::vector<Rgba> px(size_t(t.width) * t.height);
         decode_to_rgba_flipped(t, px.data());
         for (uint32_t y = 0; y < t.height; y++)

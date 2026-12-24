@@ -133,8 +133,10 @@ void set_match_difficulty(const std::string &chosen) {
 // Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
 void set_screens(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_INTERFACE");
-    const bool on = (forced ? forced : chosen) == "new";
+    const std::string shown = forced ? forced : chosen;
+    const bool on = shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
+    pica::set_redrawn_textures(shown == "original_hd");
 }
 
 void set_current_place(const std::string &place) {
@@ -1369,6 +1371,7 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
 }
 
 SDL_ScaleMode scale_mode() {
+    if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
     switch (settings().filter) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
@@ -1388,6 +1391,34 @@ float output_pixels_per_unit(SDL_Renderer *r) {
     SDL_FRect rect{};
     if (!SDL_GetRenderLogicalPresentationRect(r, &rect) || !(rect.w > 0.0f)) return 1.0f;
     return rect.w / float(lw);
+}
+
+// A screen drawn less than half its size (the inset): a linear filter alone would skip some of its pixels, and the small
+// letters with them. Halved first, as many times as needed; `t` otherwise. The pictures are kept for the next frame.
+SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float shown_h) {
+    static SDL_Texture *kept[3] = {};
+    for (SDL_Texture *&to : kept) {
+        if (shown_w <= 0 || shown_h <= 0 || float(t->w) < shown_w * 2 || float(t->h) < shown_h * 2) break;
+        const int w = t->w / 2, h = t->h / 2;
+        if (!to || to->w != w || to->h != h) {
+            if (to) SDL_DestroyTexture(to);
+            to = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+            if (!to) break;
+        }
+        SDL_Texture *was = SDL_GetRenderTarget(renderer);
+        SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+        SDL_GetTextureBlendMode(t, &blend);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+        SDL_SetTextureAlphaModFloat(t, 1);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        SDL_SetRenderTarget(renderer, to);
+        SDL_RenderTexture(renderer, t, nullptr, nullptr);
+        SDL_SetRenderTarget(renderer, was);
+        SDL_SetTextureBlendMode(t, blend);
+        SDL_SetTextureBlendMode(to, blend);
+        t = to;
+    }
+    return t;
 }
 
 // The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
@@ -5001,6 +5032,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
+            if (layout.framed && i != layout.first && layout.src[i].h > 0) {
+                const float whole = float(SCREEN_HEIGHT) / layout.src[i].h * layout.rect[i].h * px_per_unit; // all of its rows
+                t = halved(renderer, t, whole * float(t->w) / float(t->h), whole);
+            }
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};

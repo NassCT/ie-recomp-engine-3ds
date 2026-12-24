@@ -1126,6 +1126,8 @@ bool interface_row() {
                     ui::L("Original: the console's screens. Original HD: the same ones, smoothed. New: our own screens. Change at any time, your game stays the same.")))
         return false;
     s.screens = kValues[std::clamp(index, 0, 2)];
+    // Its boxes, faces and letters are drawn with the 3D: at twice the console's size there is no room for smooth outlines.
+    if (index == 1 && !s.resolution_auto && s.resolution <= 2) s.resolution_auto = true;
     return true;
 }
 

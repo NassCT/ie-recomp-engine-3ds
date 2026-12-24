@@ -157,6 +157,7 @@ add_library(runtime OBJECT
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/video/transfer.cpp
+    runtime/src/video/redraw.cpp
     runtime/src/video/upscale.cpp
     runtime/src/video/widescreen.cpp
     runtime/src/video/post/post.cpp
@@ -845,6 +846,16 @@ else()
     target_compile_options(test_control_words PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_control_words COMMAND test_control_words)
+
+# the game's pictures drawn again larger
+add_executable(test_redraw runtime/tests/test_redraw.cpp runtime/src/video/redraw.cpp)
+target_include_directories(test_redraw PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_redraw PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_redraw PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_redraw COMMAND test_redraw)
 
 # the match as our own display reads it, over a made-up memory
 add_executable(test_match_view
