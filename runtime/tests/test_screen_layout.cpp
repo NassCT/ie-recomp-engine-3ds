@@ -595,6 +595,18 @@ static void test_hide_blank_pip_layout_and_touch() {
     }
 }
 
+static void test_present_needs_even() {
+    CHECK(present_needs_even(240.0f, 540.0f));   // stacked in 1080 rows: x2.25
+    CHECK(present_needs_even(240.0f, 600.0f));   // x2.5
+    CHECK(!present_needs_even(240.0f, 480.0f));  // whole
+    CHECK(!present_needs_even(240.0f, 480.4f));  // rounding
+    CHECK(!present_needs_even(480.0f, 960.0f));
+    CHECK(!present_needs_even(240.0f, 240.0f));
+    CHECK(!present_needs_even(720.0f, 540.0f)); // larger than its area
+    CHECK(!present_needs_even(0.0f, 540.0f));
+    CHECK(!present_needs_even(240.0f, 0.0f));
+}
+
 static void test_present_minifies() {
     // The inset: the 400x240 top screen drawn in about 340x200 window pixels.
     CHECK(present_minifies(400.0f, 240.0f, 340.0f, 200.0f));
@@ -748,6 +760,7 @@ int main() {
     test_hide_blank_pip_layout_and_touch();
     test_small_screen_beside_a_page();
     test_small_screen_leaves_the_text();
+    test_present_needs_even();
     test_present_minifies();
     test_present_needs_linear();
     std::printf("test_screen_layout: all checks passed\n");

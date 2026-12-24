@@ -105,12 +105,12 @@ struct IeConfigValues {
     float pip_y = 65.0f;                       // percent (0..100) when pip_spot == "custom"
     int pip_size = 30;                         // percent of canvas height (10..60)
     bool smart_layout = true;
-    bool resolution_3d_auto = false;
+    bool resolution_3d_auto = true;
     int resolution_3d = 2;                     // 1..4
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
     bool interpolate_3d = false;
-    std::string screens = "new";               // [video] interface: original, original_hd, new (as on DS)
+    std::string screens = "original_hd";       // [video] interface: original, original_hd, new (as on DS)
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int camera_zoom = 90;                      // 60..120

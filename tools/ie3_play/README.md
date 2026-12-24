@@ -47,6 +47,7 @@ recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.s
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map: destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) and world point of the door |
 | `maze.py <cartridge> X Z [seconds]` or `maze.py <cartridge> <map id>` | Walks to a world point, or to the door of that map, through a maze (Condor tower): plans the way on the minimap picture of the player's cartridge, whole even where the game shows it in the dark |
+| `mini.py STRIKER [seconds]` | Plays a match of four with one striker (e.g. `Axel`): the others pass to him, he runs up and shoots. For "first goal wins" (one win in five tries against Minion, match.py none in about twenty). With `IE3_PLAY_STRIKER=Axel`, the walking tools play the random battles this way instead of fleeing |
 | `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
 | `watch_score.py [seconds]` | Prints each change of the live score pair and of the match scene, read every 3 ms, beside `match.py` (only reads) |
 | `match_state.py [seconds] [interval]` | Prints the match being played from its memory: the ball, its holder, every player's team, formation place, FP, TP and position (`docs/IE3-MATCH.md`; only reads) |

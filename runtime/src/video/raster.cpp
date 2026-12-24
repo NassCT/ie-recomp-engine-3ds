@@ -1351,8 +1351,8 @@ void begin_draw() {
     cur.fog_color = {uint8_t(fc), uint8_t(fc >> 8), uint8_t(fc >> 16), 255};
     latch_output_merger();
     // Texture smoothing is for the 3D world: draws without a depth test (menus, HUD, 2D sprites)
-    // keep crisp pixels even when the option is on.
-    if (!(cur.depth && cur.depth_test))
+    // keep crisp pixels even when the option is on. At the console's own size, all is as it draws it.
+    if (resolution_scale() > 1 && !(cur.depth && cur.depth_test))
         for (auto &t : cur.tex) t.mag_linear = false;
     // Early-out draws whose alpha or depth test unconditionally rejects every pixel without side effects.
     if (cur.alpha_test && cur.alpha_func == 0) return;

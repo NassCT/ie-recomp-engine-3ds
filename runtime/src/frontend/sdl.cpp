@@ -1432,9 +1432,12 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 // The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
 // then linear, so no native texel column or row is skipped (see frontend::present_needs_linear).
 // A x2-x4 frame larger than its area keeps the chosen filter, so 2D sprites and text stay crisp.
-SDL_ScaleMode present_scale_mode(float native_w, float native_h, const SDL_FRect &dst, float px_per_unit) {
-    return present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
-                                                                                           : scale_mode();
+SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
+    if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
+    const SDL_ScaleMode mode = scale_mode();
+    // the same squares, all of one size
+    if (mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
+    return mode;
 }
 
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
@@ -2216,7 +2219,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
-    pica::set_smooth_textures(s.smooth_textures);
+    pica::set_smooth_textures(s.smooths_textures());
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -2611,9 +2614,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (draw_tex) {
             // smoothed edges as in the main window ([video] post_aa)
             const float sub_px = output_pixels_per_unit(sub.renderer);
-            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst, sub_px);
             float tw = 0.0f, th = 0.0f;
             SDL_GetTextureSize(draw_tex, &tw, &th);
+            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), th, dst, sub_px);
             const SDL_FRect src{0.0f, 0.0f, tw, th};
             if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {
                 SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
@@ -2968,7 +2971,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderTarget(renderer, to);
         const SDL_FRect src = {0, 0, float(from->w), float(from->h)}, dst = {0, 0, float(w), float(h)};
         const SDL_ScaleMode mode =
-            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), dst, 1.0f);
+            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), src.h, dst, 1.0f);
         if (!view_post.draw(from, src, dst, 1.0f, mode, 1.0f, screen)) {
             SDL_SetTextureAlphaModFloat(from, 1.0f);
             SDL_SetTextureScaleMode(from, mode);
@@ -2997,7 +3000,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooth_textures),
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
                       s.widescreen_margin, s.camera_zoom);
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
@@ -3175,7 +3178,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         if (!bench.running()) apply_resolution_setting(false);
-        pica::set_smooth_textures(s.smooth_textures);
+        pica::set_smooth_textures(s.smooths_textures());
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -5051,7 +5054,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
-            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit);
+            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, src.h, layout.rect[i], px_per_unit);
             if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i, screen_serial[i])) {
                 SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
                 SDL_SetTextureScaleMode(t, mode);
