@@ -33,11 +33,12 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/items_page.cpp`, `items_rules.h` | Items: the bag, giving, throwing away; its rules: `test_items_rules` |
 | `game/equipment_page.cpp`, `equipment_rules.h` | Equipment: what is worn, what the bag has; its rules: `test_equipment_rules` |
 | `game/formation_page.cpp`, `formation_rules.h` | Formation: the places, the formations, the special tactics; its rules: `test_formation_rules` |
+| `game/techniques_page.cpp`, `techniques_rules.h` | Special Moves: what a player knows, the manuals, the partners; its rules: `test_techniques_rules` |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -124,6 +125,30 @@ the page asks it and says so when it refuses. A place left free is filled on the
 
 Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
 
+## Techniques
+
+The game's Special Moves. The team on a line, the six techniques of the chosen player (kind, element, TP, how far it has
+grown, the partners' faces), and the manuals of the bag, greyed with the reason when this player cannot learn one.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| choose a player | click | L and R |
+| learn a technique | click a manual | Learn in the menu, or A on a free place |
+| choose who does it with them | click the technique, then a player | A |
+| go to Items, Equipment, Formation | the menu | Y |
+
+A manual is used up. Its technique takes the fifth place, then the sixth, then the place of one of the two, never one of the
+player's own four; the page always asks, and "No" is ready when a technique would be lost. "Random" leaves a partner to the
+game, as on its own screen. Opened from Players for one of the reserve, the page shows that player alone; the game would show
+the first of the team.
+
+What the game's code says: this screen keeps its state in bytes (+16, 5 when ready; +17 what it does then, 1 for the six).
+A technique is 36 bytes of a table (`*(0x08B3D6C0 + 2004)`): partners at +10, what is asked of each at +11 and +15, the letter at
++19 (1 L, 2 or 4 B, 8 C), how it grows at +20 (1 to 3 "L2", 101 to 103 "+1", 201 to 203 "V2"), its words at +26. A manual is an item
+of kind 15, whose points are the technique. Who can learn it is the game's `0x1839EC` (+ module), learning its `0x16C74C`; the
+partners are read by `0x184040`, kept by `0x1051C` in the player's record (+0x1C, two for each place), and `0x2311C0` says who
+can be one: a player of the eleven.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -167,6 +192,11 @@ a team without a goalkeeper refused, Equipment and back on the same player. Not 
 Equipment, same save: boots, a bracelet, a pendant and the gloves put on, the stats after them the ones announced, the
 announced ones those of the game's own words; boots taken off; one of the reserve from Players; Techniques opened on the
 same player. Not seen: a gamepad, Windows.
+
+Techniques, same save with manuals put in memory, 2026-12-24: techniques learnt in the fifth place, the sixth, then instead of one;
+one partner chosen, then one of two, still there when the page is opened again; one of the reserve from Players; Equipment
+from it and back; the mouse for all of it; the techniques, their letters, their growth, the manuals and the free partner beside
+those of the game's own screen. English and French. Not seen: a gamepad, Windows.
 
 The field's menu, same save: every list, a screen opened from each of the first four and back on the same line, a line not given
 yet refused, Left and Right, the button, a click on a line of a list open and of one that is not, a click beside. Not seen: a

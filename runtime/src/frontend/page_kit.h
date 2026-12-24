@@ -197,6 +197,14 @@ private:
 constexpr ImU32 kKitPosition[5] = {rgba(120, 140, 180), rgba(255, 181, 46), rgba(79, 208, 106), rgba(58, 176, 255), rgba(255, 98, 112)};
 constexpr ImU32 kKitKind[6] = {rgba(120, 140, 180), rgba(58, 176, 255), rgba(79, 208, 106),
                                rgba(255, 98, 112),  rgba(255, 181, 46), rgba(190, 150, 255)};
+
+// The game's letter after a technique's name (TeamTechnique::sign), and the room it takes.
+float kit_sign(ImDrawList *dl, char sign, float x, float cy, float css) {
+    if (!sign) return 0;
+    const char text[2] = {sign, 0};
+    kit_text(dl, g_st.fonts.heavy, css, x + U(4), cy - U(6), kKitKind[sign == 'C' ? 1 : sign == 'L' ? 2 : 3], text, U(14));
+    return U(16);
+}
 const char *kit_position(int position, bool whole) {
     switch (position) {
         case 1: return whole ? ui::L("Goalkeeper") : ui::L("GK");

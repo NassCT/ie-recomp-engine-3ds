@@ -81,6 +81,7 @@ add_library(runtime OBJECT
     runtime/src/game/portrait.cpp
     runtime/src/game/native_page.cpp
     runtime/src/game/team_page.cpp
+    runtime/src/game/techniques_page.cpp
     runtime/src/game/items_page.cpp
     runtime/src/game/equipment_page.cpp
     runtime/src/game/formation_page.cpp
@@ -954,6 +955,21 @@ else()
     target_compile_options(test_formation_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_formation_rules COMMAND test_formation_rules)
+
+# the Techniques page: its rules
+add_executable(test_techniques_rules
+    runtime/tests/test_techniques_rules.cpp
+)
+target_include_directories(test_techniques_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_techniques_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_techniques_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_techniques_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_techniques_rules COMMAND test_techniques_rules)
 
 # the field's menu: what a click is
 add_executable(test_field_menu

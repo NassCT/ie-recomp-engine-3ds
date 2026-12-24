@@ -88,6 +88,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
+    if (opening && screen_) opens();
     const uint32_t now = loads.load(std::memory_order_acquire);
     const bool reload = std::exchange(loads_, now) != now;
     if (reload) {
@@ -104,7 +105,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         if (shown_) now_shown();
         return false;
     }
-    if (now_in == where_.ready && state(screen, 1)) { // in one of the game's own menus: it ends there first
+    if (now_in == where_.ready && state(screen, 1) != where_.plain) { // in one of the game's own menus: it ends there first
         screen_ = 0;
         hide();
         return false;

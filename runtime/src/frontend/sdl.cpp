@@ -4977,6 +4977,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             // the source rect is in native pixels; frames may be rendered larger

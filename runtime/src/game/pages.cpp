@@ -13,6 +13,7 @@
 #include "items_page.h"
 #include "native_page.h"
 #include "team_page.h"
+#include "techniques_page.h"
 
 namespace game::pages {
 
@@ -22,6 +23,7 @@ void install() {
     items_page::install();
     equipment_page::install();
     formation_page::install();
+    techniques_page::install();
     field_menu::install();
 }
 
@@ -40,6 +42,7 @@ bool shown(View &out) {
                : items_page::shown(out.items)         ? Kind::Items
                : equipment_page::shown(out.equipment) ? Kind::Equipment
                : formation_page::shown(out.formation) ? Kind::Formation
+               : techniques_page::shown(out.techniques) ? Kind::Techniques
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -52,6 +55,7 @@ void press(const View &view, int area) {
         case Kind::Items: return items_page::press(area);
         case Kind::Equipment: return equipment_page::press(area);
         case Kind::Formation: return formation_page::press(area);
+        case Kind::Techniques: return techniques_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

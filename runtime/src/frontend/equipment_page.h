@@ -79,15 +79,7 @@ int draw_equipment_page(SDL_Renderer *renderer, const EquipView &v, const PageMo
     if (v.ready && v.count) {
         const bool free = v.mode != EquipMode::Options;
        // The team, all on one line, the chosen one framed.
-        const float strip = 84 * fit, keys = U(30), each = (x1 - x0 - 2 * keys) / kEquipPlayers, side = std::min(each - gap, 62 * fit);
-        if (!v.alone) f.key(C_L, x0, strip + side / 2);
-        if (!v.alone) f.key(C_R, x0 + keys + each * float(v.count) + U(4), strip + side / 2);
-        for (int i = 0; i < v.count; i++) {
-            const ImVec2 lo(x0 + keys + each * float(i) + (each - side) / 2, strip), hi(lo.x + side, lo.y + side);
-            const bool on = i == v.player, hover = free && !on && kit_zone(lo, hi, kEquipPlayer + i);
-            page_face(dl, renderer, v.players[i], lo, hi, U(kTheme.round_button), on || hover ? 1.0f : 0.6f, ImDrawFlags_RoundCornersAll);
-            if (on) outline_slanted(dl, ImVec2(lo.x - 2, lo.y - 2), ImVec2(hi.x + 2, hi.y + 2), kTheme.lean, kTheme.on, U(3), -1, U(kTheme.round_button));
-        }
+        const float strip = 84 * fit, side = page_team(f, renderer, v.players, v.count, v.player, v.alone, free, kEquipPlayer, strip);
 
         const float top = strip + side + 18 * fit, bottom = f.H - 62 * fit, split = x0 + f.cw * 0.52f;
         const ImVec2 lo(x0, top), hi(split - 14 * fit, bottom);

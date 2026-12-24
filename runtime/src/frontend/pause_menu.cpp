@@ -5389,6 +5389,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "items_page.h"
 #include "equipment_page.h"
 #include "formation_page.h"
+#include "techniques_page.h"
 #include "field_menu.h"
 
 namespace frontend::pause_menu {
@@ -5409,6 +5410,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
         case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
         case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::Techniques: area = draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

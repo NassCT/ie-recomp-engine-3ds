@@ -380,9 +380,9 @@ void read_sheet(uint32_t entry, TeamView &v) {
         TeamTechnique t;
         t.name = technique_name(*known);
         t.kind = known->kind;
-        t.cost = known->cost;
-        t.blocks = known->blocks;
-        if (known->growth <= 3) t.level = technique_level(*known, who->uses[i]);
+        t.cost = known->cost, t.element = known->element;
+        t.sign = known->sign;
+        t.grown = technique_grown(*known, who->uses[i]);
         v.techniques.push_back(std::move(t));
     }
 }
