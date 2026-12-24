@@ -27,7 +27,7 @@ struct Entry {
 
 std::mutex lock;
 bool words_on = false;
-std::array<Words, 3> words_now;
+std::array<Words, kLanguages> words_now;
 std::string look_now;
 uint32_t words_count = 1; // one more at each change of the words
 std::atomic<uint32_t> version_now{1};
@@ -39,6 +39,7 @@ uint64_t clock_now = 0;
 constexpr struct {
     std::string_view utf8, game;
 } kLetters[] = {
+    {"¿", "\xA5"}, {"¡", "\xDF"},
     {"ß", "\x7B"}, {"Ù", "\xA1"}, {"Ú", "\xA2"}, {"Û", "\xA3"}, {"Ü", "\xA4"}, {"Ö", "\xAE"}, {"à", "\xB1"}, {"á", "\xB2"},
     {"â", "\xB3"}, {"ä", "\xB5"}, {"œ", "\xB6"}, {"æ", "\xB7"}, {"ç", "\xB8"}, {"è", "\xB9"}, {"é", "\xBA"}, {"ê", "\xBB"},
     {"ë", "\xBC"}, {"ì", "\xBD"}, {"í", "\xBE"}, {"î", "\xBF"}, {"ï", "\xC0"}, {"ñ", "\xC2"}, {"ò", "\xC3"}, {"ó", "\xC4"},
@@ -150,7 +151,7 @@ std::string cut_rows(std::string_view text, int row, int rows, const std::functi
     return out;
 }
 
-void set_words(bool on, const std::array<Words, 3> &words, const std::string &look) {
+void set_words(bool on, const std::array<Words, kLanguages> &words, const std::string &look) {
     std::lock_guard lk(lock);
     if (on == words_on && words == words_now && look == look_now) return;
     words_on = on;

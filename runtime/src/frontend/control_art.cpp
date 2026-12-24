@@ -629,8 +629,8 @@ bool compose(const words::Request &r, words::Image &im) {
 void update() {
     g_kit = pause_menu::kit();
     if (!g_kit.bold) return; // no menu, no fonts
-    std::array<words::Words, 3> names;
-    static constexpr const char *kCodes[3] = {"en", "fr", "de"}; // words::Language
+    std::array<words::Words, words::kLanguages> names;
+    static constexpr const char *kCodes[words::kLanguages] = {"en", "fr", "de", "es", "it"}; // words::Language
     for (size_t l = 0; l < names.size(); l++)
         for (int b = 0; b < words::kButtons; b++) names[l][size_t(b)] = word(b, kCodes[l]);
     // The pictures also change with the menus' language and the gamepad's letters.
