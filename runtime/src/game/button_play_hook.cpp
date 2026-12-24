@@ -205,7 +205,7 @@ void on_pad(Ctx *ctx) {
         film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
         if (faces_made) forget_portraits(), faces_made = false;
         line_ups = {}, rewards = {}, met = {};
-        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false), match_hide::announcing(false, false);
+        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false, false), match_hide::announcing(false, false);
         return;
     }
     const frontend::Input in = frontend::input();
@@ -248,9 +248,10 @@ void on_pad(Ctx *ctx) {
         }
         using match_view::Stage;
         const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Challenge || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
-        match_hide::placing(placing);
+        const bool replay = match.on && match.stage == Stage::Replay;
+        match_hide::placing(placing, replay);
         match_hide::announcing(match.on && match.notice != match_view::Notice::None, match.mini);
-        if (ours && placing && r.view.choice)
+        if (ours && (placing || replay) && r.view.choice)
             for (const Area &b : match.buttons)
                 if (b.id == r.view.area.id) match.button = b.id, r.view.choice = false; // ours shows it, not the frame
         if (ours && placing && r.view.tap) match.tap = true, r.view.hints.clear(); // our button says it

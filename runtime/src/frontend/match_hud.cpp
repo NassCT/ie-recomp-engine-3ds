@@ -350,8 +350,8 @@ void draw_buttons(const Draw &d, const Scene &scene) {
     const Match &m = scene.match;
     if (scene.touch.w <= 0) return;
     for (const auto &a : m.buttons) {
-        const bool go = a.id == game::match_view::kButtonGo;
-        const char *words = a.id == game::match_view::kButtonRun ? ui::L("Run away") : !go ? ui::L("Menu") : m.stage == Stage::Placement ? (m.kick_off ? ui::L("Kick off") : ui::L("Continue")) : m.stage == Stage::TimeOut ? ui::L("Resume") : ui::L("Continue");
+        const bool go = a.id == game::match_view::kButtonGo, again = a.id == game::match_view::kButtonAgain;
+        const char *words = m.stage == Stage::Replay ? (again ? ui::L("Watch again") : ui::L("Back to the match")) : a.id == game::match_view::kButtonRun ? ui::L("Run away") : !go ? ui::L("Menu") : m.stage == Stage::Placement ? (m.kick_off ? ui::L("Kick off") : ui::L("Continue")) : m.stage == Stage::TimeOut ? ui::L("Resume") : ui::L("Continue");
         Box b = on_window(scene.touch, a);
         if (const float tall = 64 * d.u; b.h > tall) b.y += (b.h - tall) / 2, b.h = tall;
         draw_button(d, b, words, m.stage == Stage::Stats || m.button == a.id);
@@ -884,6 +884,7 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     if (m.stage != Stage::Other) {
         if (m.stage == Stage::Change) return draw_changes(d, m, w, h);
         if (m.stage == Stage::Challenge) return draw_challenge(d, p, m, w, h);
+        if (m.stage == Stage::Replay) return draw_buttons(d, scene);
         draw_map(d, p, scene);
         if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
         if (m.buttons.empty()) return; // the game is not waiting yet

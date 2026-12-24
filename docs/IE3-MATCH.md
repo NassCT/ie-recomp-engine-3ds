@@ -280,6 +280,9 @@ A goal's word comes over a 3D scene (`0x00F3E58C`); `0x08B48922` (i16) is how fa
 who scored is the last goal of the other team than match +0x1A9, once its record has the time shown. A shoot-out plays the same
 film with no record of a goal: the band then says « Penalties » and the match's score, and names nobody.
 
+After it, and some words of the scorer, the field asks for one of two buttons (`MainPlayAction`, state 0x3D): 0x1A watches the film
+again, 0x1B goes on.
+
 ### The victory page
 
 After a match won the main scene is `0x00F3F838`; +0x0C is its page: +0x0C the state (5 and 7: closing), +0x0D the step (0
@@ -294,7 +297,7 @@ counting, 1 waits, 2 says a technique learned, 3 done). Its second scene is `0x0
 
 A level is one more than the thresholds reached, out of 98 u32: `*(0x08B3D6C0 + 0x7F0)` + 0x188 x way, where way is the player's
 +0x4C (0, 0x38 and more: way 1); the way named by the byte +0x87E of the rules is at +0x4EC of them instead. The game's roster keeps the experience of before until the page closes. The game waits for A
-three times, on its page as on ours. A match of four that is lost goes to `0x00F3E4F0`, left as the game's.
+three times, on its page as on ours. A match of four that is lost has no page: the field comes back (`0x00F3E4F0`) and a dialogue says the points lost.
 
 The words at the end of a match of four are sprite 1 of the field's screen, a 320 x 32 picture.
 
