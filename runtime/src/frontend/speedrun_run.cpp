@@ -71,11 +71,14 @@ void Ie3Run::match_started() {
     match_samples_ = state_samples_ = 0;
     state_stats_.reset();
     card_pending_ = false;
+    second_half_ = held_ = restoring_ = held_jumped_ = resumed_ = false;
+    if (last_ticks_ >= jump_until_) jumped_ = false; // a jump from before this match
+    match_clock_ = 0;
     log("[stats] match started");
 }
 
 void Ie3Run::match_ended() {
-    in_match_ = false;
+    in_match_ = held_ = false;
     const TeamMatchStats &h = stats_.team(0), &a = stats_.team(1);
     char line[400];
     std::snprintf(line, sizeof line,
@@ -95,7 +98,24 @@ void Ie3Run::match_ended() {
     }
 }
 
+void Ie3Run::match_left(const ie3_save::Ie3MemoryState &st) {
+    // match_clock_ 0: the clock was never seen to run, so nothing says which half it was.
+    if (st.scene_id != ie3_save::kSceneAdventure || second_half_ || !match_clock_) {
+        match_ended();
+        return;
+    }
+    in_match_ = false;
+    held_ = true;
+    held_jumped_ = resumed_ = false;
+    held_step_ = st.story_step;
+    held_goals_[0] = goals_[0];
+    held_goals_[1] = goals_[1];
+    held_stats_ = {stats_, match_samples_, false};
+    log("[stats] match left in its first half, at " + std::to_string(goals_[0]) + "-" + std::to_string(goals_[1]));
+}
+
 void Ie3Run::game_restarted() {
+    if (held_) match_ended();
     if (!in_match_) return;
     // The samples since may come from another module's memory, or from after the clock went back.
     goals_[0] = state_goals_[0];
@@ -106,13 +126,36 @@ void Ie3Run::game_restarted() {
 }
 
 void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
-    if (!st.valid) return;
+    if (!st.valid || replaying_) return;
     // The match: from the Play scene of an 11v11 match to the next scene.
     const bool match = st.scene_id == ie3_save::kScenePlay && !st.is_4v4;
-    if (match && !in_match_) match_started();
+    if (held_ && last_ticks_ < jump_until_) held_jumped_ = true;
+    if (held_ && match && st.second_half_scene) {
+        held_ = false;
+        in_match_ = second_half_ = restoring_ = resumed_ = true;
+        jumped_ = false; // the moments of this half are not those of the first
+        match_clock_ = 0;
+        log("[stats] match resumed");
+    } else if (held_ && (match || st.scene_id == ie3_save::kSceneTitle || st.scene_id == ie3_save::kSceneEndroll ||
+                         (st.scene_id == ie3_save::kSceneAdventure && st.pending_scene_id == 0 &&
+                          st.story_step != held_step_))) {
+        if (held_jumped_) {
+            held_ = have_match_ = false;
+            log("[stats] match left");
+        } else match_ended(); // it was the end of the match (The Empire, step 61800: over at Axel's shot)
+    }
+    if (match && !in_match_) {
+        match_started();
+        second_half_ = st.second_half_scene; // a state loaded, or the game's Continue, in that half
+    }
     if (in_match_) {
         if (st.scene_id == ie3_save::kScenePlay) {
-            if (st.home_score < 100 && st.away_score < 100) {
+            // the clock starts again from 0 at half-time (a rewind also takes it back: stats_follow_clock)
+            if (st.match_clock < match_clock_ && last_ticks_ >= jump_until_) second_half_ = true;
+            match_clock_ = st.match_clock;
+            if (st.match_clock || (st.home_score >= state_goals_[0] && st.away_score >= state_goals_[1]))
+                restoring_ = false;
+            if (st.home_score < 100 && st.away_score < 100 && !restoring_) {
                 goals_[0] = state_goals_[0] = st.home_score;
                 goals_[1] = state_goals_[1] = st.away_score;
             }
@@ -121,10 +164,19 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
             state_stats_ = stats_;
             state_samples_ = match_samples_;
         } else if (last_ticks_ < jump_until_) { // a state loaded, or a rewind to before the match: not its end
-            in_match_ = have_match_ = false;
+            in_match_ = false;
+            if (resumed_ && st.scene_id == ie3_save::kSceneAdventure && st.story_step == held_step_) {
+                held_ = held_jumped_ = true; // back in the scene between the halves
+                resumed_ = false;
+                stats_ = held_stats_.stats;
+                match_samples_ = held_stats_.samples;
+                for (int t = 0; t < 2; ++t) goals_[t] = state_goals_[t] = held_goals_[t];
+                return;
+            }
+            have_match_ = false;
             log("[stats] match left");
         } else {
-            match_ended();
+            match_left(st);
         }
     }
     if (!timer_on_) return;
@@ -160,6 +212,7 @@ void Ie3Run::state(const ie3_save::Ie3MemoryState &st) {
 }
 
 void Ie3Run::clock(uint64_t ticks, bool counting, bool replay) {
+    replaying_ = replay;
     if (replay) { // it goes back in time, then to where the match was: no jump of the match
         have_ticks_ = false;
         jump_until_ = 0;
@@ -201,15 +254,17 @@ void Ie3Run::buttons(uint32_t held, uint64_t now_ms) {
 void Ie3Run::stats_follow_clock() {
     const uint64_t now = last_ticks_;
     if (jumped_) {
-        jumped_ = false;
+        jumped_ = restoring_ = false;
         auto it = moments_.upper_bound(now);
         if (it != moments_.begin() && now - std::prev(it)->first <= 2 * kMomentTicks) {
             --it;
             stats_ = it->second.stats;
             match_samples_ = it->second.samples;
+            second_half_ = it->second.second_half;
         } else { // a moment never seen (a state of another day): counted from here
             stats_.reset();
             match_samples_ = 0;
+            second_half_ = true; // not known: the match ends with its scene
         }
         last_moment_ = now;
         return;
@@ -217,7 +272,7 @@ void Ie3Run::stats_follow_clock() {
     if (!moments_.empty() && now >= last_moment_ && now - last_moment_ < kMomentTicks) return;
     if (now > last_moment_) moments_.erase(moments_.upper_bound(last_moment_), moments_.upper_bound(now)); // played again
     if (moments_.size() >= kMaxMoments) moments_.erase(moments_.begin());
-    moments_[now] = {stats_, match_samples_};
+    moments_[now] = {stats_, match_samples_, second_half_};
     last_moment_ = now;
 }
 
@@ -226,7 +281,7 @@ void Ie3Run::match_sample(const MatchSample &s) {
     stats_follow_clock();
     MatchSample with_goals = s;
     for (int t = 0; t < 2; ++t) {
-        if (s.goals[t] >= 0 && s.goals[t] < 100) goals_[t] = s.goals[t]; // read this frame
+        if (s.goals[t] >= 0 && s.goals[t] < 100 && !restoring_) goals_[t] = s.goals[t]; // read this frame
         with_goals.goals[t] = goals_[t];
     }
     stats_.sample(with_goals);
@@ -259,7 +314,7 @@ bool Ie3Run::match_view(MatchView &view) const {
     view.home.clear();
     view.away = away_;
     view.detailed = detailed_;
-    view.live = in_match_;
+    view.live = in_match_ || (held_ && !held_jumped_);
     return true;
 }
 

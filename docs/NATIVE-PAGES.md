@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment** and **Formation**.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -33,10 +33,12 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/items_page.cpp`, `items_rules.h` | Items: the bag, giving, throwing away; its rules: `test_items_rules` |
 | `game/equipment_page.cpp`, `equipment_rules.h` | Equipment: what is worn, what the bag has; its rules: `test_equipment_rules` |
 | `game/formation_page.cpp`, `formation_rules.h` | Formation: the places, the formations, the special tactics; its rules: `test_formation_rules` |
+| `game/techniques_page.cpp`, `techniques_rules.h` | Special Moves: what a player knows, the manuals, the partners; its rules: `test_techniques_rules` |
+| `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -69,7 +71,13 @@ first, and what it would give them. Two tabs: what is used up (drinks, food, mea
 | give it | click a player | A, the arrows, A |
 | use a map, a ticket or a notebook | "Use" | A |
 | throw one away, or go to Equipment, Techniques, Formation | right click | Y |
+| heal the whole team | its button | X |
 | the other tab | click | L, R |
+
+"Heal the whole team" is our own, as in IE1 and IE2: one thing after the other to whoever is the most tired then, until every
+gauge is nine tenths full or nothing is left for it. The drinks and the food go before the meals, the smallest that is enough,
+and what gives "all" only when nothing smaller can do (`heal_plan`). The page shows what it takes and what each player gets, and
+asks first.
 
 What the game's code says (addresses in `game/items_page.cpp`, `game/roster.cpp`): how many of each item, a byte each, at
 `0x08B40B10 + id` (those worn included); the records of `logic/item.dat` are hidden in memory as in the file. Giving is
@@ -89,9 +97,14 @@ with what it would change.
 | choose a place: boots, two accessories, the team's gloves | click | up, down |
 | see what a thing changes | the mouse over it | A, then the arrows |
 | put it on | click | A |
+| put on the best of the bag | its button | X |
 | take it off, or go to Items, Techniques, Formation | the menu | Y |
 
 Opened from Players for one of the reserve, it shows that player alone, as the game does.
+
+"Best equipment" is our own, as in IE1 and IE2: for the player's position, by the same reckoning as the best team; the page
+names the things, shows what they change and asks first. Nothing is taken from another player; a goalkeeper's gloves are the
+team's (`offer`).
 
 What the game's code says: a player's record has the boots at +0x10 and the accessories at +0x12 and +0x14; the gloves are
 the team's (+74 of its record), as are the boots (+48) and gloves (+52) worn with nothing else. The two accessories are
@@ -123,6 +136,53 @@ the page asks it and says so when it refuses. A place left free is filled on the
 
 Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
 
+## Techniques
+
+The game's Special Moves. The team on a line, the six techniques of the chosen player (kind, element, TP, how far it has
+grown, the partners' faces), and the manuals of the bag, greyed with the reason when this player cannot learn one.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| choose a player | click | L and R |
+| learn a technique | click a manual | Learn in the menu, or A on a free place |
+| choose who does it with them | click the technique, then a player | A |
+| go to Items, Equipment, Formation | the menu | Y |
+
+A manual is used up. Its technique takes the fifth place, then the sixth, then the place of one of the two, never one of the
+player's own four; the page always asks, and "No" is ready when a technique would be lost. "Random" leaves a partner to the
+game, as on its own screen. Opened from Players for one of the reserve, the page shows that player alone; the game would show
+the first of the team.
+
+What the game's code says: this screen keeps its state in bytes (+16, 5 when ready; +17 what it does then, 1 for the six).
+A technique is 36 bytes of a table (`*(0x08B3D6C0 + 2004)`): partners at +10, what is asked of each at +11 and +15, the letter at
++19 (1 L, 2 or 4 B, 8 C), how it grows at +20 (1 to 3 "L2", 101 to 103 "+1", 201 to 203 "V2"), its words at +26. A manual is an item
+of kind 15, whose points are the technique. Who can learn it is the game's `0x1839EC` (+ module), learning its `0x16C74C`; the
+partners are read by `0x184040`, kept by `0x1051C` in the player's record (+0x1C, two for each place), and `0x2311C0` says who
+can be one: a player of the eleven.
+
+## The field's menu
+
+The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
+screen's picture. The same as the DS games' (`FIELD-MENU.md` there).
+
+Here nothing takes the place of the game's screen: **the game runs its own menu**, with its lists, its cursor, its sounds, what the
+story has not given yet, the screen a line opens and the list it comes back to. Only the drawing changes.
+
+- **Left out of the picture**: the bag, the windows and the box of points, sprites of the game's list (`game/hidden_sprites.cpp`).
+- **Read**, as the game draws its sprites: the lists open and the line chosen in each. The words come from the game's own
+  function, in its language; what each line opens and the bit of progress that gives it are in its code, and in the
+  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. A list that is not in the tables leaves
+  the menu to the game (its first page of a player, 2 and 3).
+- **A click** on a line, even of a list that is not open, is played on the game's menu: the lists on the way are opened or
+  closed, the line is chosen, then A is pressed. A click beside the lines is B. The stylus is not given to the game meanwhile: its own lines are elsewhere.
+- **Buttons**: the game's, and two more: Right opens the list of the chosen line, Left leaves it.
+
+What the game's code says: the menu is at `0x08B5C42C` (how many lists are open, their kinds from +4, the veil's sprite at
++0x24, lists to close at +0x128 and how many at +0x129, a list to open at +0x12A), its windows' pointers at `0x08B5C40C` (class `0xF41908`:
+sprites from +0xC, lines at +0xB0, the chosen one at +0xB8). `0x40680` (+ module) runs it, called straight by the field, so the
+hook is on the field's own method for the buttons (`0xF7F00`). `0x173220` opens a list, `0x27C2BC` chooses a line. The bits of
+progress are at `0x08B380A4`, the bag at +0x1AA of the field (`0x08B1E4CC`), the points at `0x08B40F30`, the screen's fade at `0x08B48920`.
+
 ## Seen in the game
 
 English and French Team Ogre Attacks!, a chapter 5 save, 2026-12-24: the names, stats, FP and TP, techniques, faces and
@@ -143,3 +203,15 @@ a team without a goalkeeper refused, Equipment and back on the same player. Not 
 Equipment, same save: boots, a bracelet, a pendant and the gloves put on, the stats after them the ones announced, the
 announced ones those of the game's own words; boots taken off; one of the reserve from Players; Techniques opened on the
 same player. Not seen: a gamepad, Windows.
+
+"Heal the whole team" and "Best equipment", same save, 2026-12-24, French, on the keyboard: four tired players healed and the
+things taken from the bag, as the page had said; Mark's two accessories and gloves put on, his stats those that were shown.
+
+Techniques, same save with manuals put in memory, 2026-12-24: techniques learnt in the fifth place, the sixth, then instead of one;
+one partner chosen, then one of two, still there when the page is opened again; one of the reserve from Players; Equipment
+from it and back; the mouse for all of it; the techniques, their letters, their growth, the manuals and the free partner beside
+those of the game's own screen. English and French. Not seen: a gamepad, Windows.
+
+The field's menu, same save: every list, a screen opened from each of the first four and back on the same line, a line not given
+yet refused, Left and Right, the button, a click on a line of a list open and of one that is not, a click beside. Not seen: a
+gamepad, Windows, the "Organise Team" list, which this save does not have yet.

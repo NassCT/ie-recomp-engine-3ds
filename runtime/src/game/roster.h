@@ -55,13 +55,16 @@ struct Technique {
     uint8_t kind = 0; // 1 dribble, 2 block, 3 shot, 4 save, 5 skill; 0 a plain command
     uint8_t element = 0;
     uint8_t growth = 0; // its group in lvup_command.dat, 0: it does not grow
-    bool blocks = false; // it can stop a shot on its way
+    char sign = 0; // the game's letter after its name: B stops a shot on its way, C adds to one, L goes from afar
     uint16_t cost = 0; // TP
-    uint16_t line = 0; // of command.STR
+    uint16_t line = 0, words = 0; // of command.STR
+    uint8_t partners = 0; // who do it with them, 2 at most
+    uint8_t asks = 0; // of the first of them: an element, a place..., 0x51: to be one player, always the same
 };
 std::optional<Technique> technique(const Memory &m, uint32_t id);
 std::string technique_name(const Technique &t);
-int technique_level(const Technique &t, int uses); // 1 to 5; 0 when none is shown
+std::string technique_words(const Technique &t); // what the game says of it
+std::string technique_grown(const Technique &t, int uses); // as the game shows it: "L2", "+1", "V3"; nothing at first
 
 // An item of the game's table, by its number.
 struct Item {

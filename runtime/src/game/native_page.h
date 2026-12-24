@@ -54,6 +54,7 @@ struct Input {
 // Whether the pages take the place of the game's screens: from the next time one opens, or once it is back in its plain
 // list. From any thread.
 void set_on(bool value);
+bool is_on();
 // Another state of the game was loaded: what waited for the pages before is dropped. From any thread.
 void state_loaded();
 
@@ -67,6 +68,7 @@ public:
         uint32_t ready; // its state once its lists are filled
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
+        uint32_t plain = 0; // what it does while none of its own menus is open
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -82,6 +84,7 @@ protected:
     enum class News : uint8_t { None, Loaded, Opened }; // another state of the game was loaded; the page has just opened
     virtual void frame(const Game &game, uint32_t screen, News news, const Input &in) = 0; // the screen is ready
     virtual void show(bool dark) = 0; // to the window; dark: nothing yet, or no longer
+    virtual void opens() {} // before the game does
     virtual void closed() {}
     virtual void loaded() {} // another state of the game
     bool back() const { return back_; } // opened again after one of the player's screens

@@ -36,6 +36,7 @@ float darkness(int frames, int leaving) {
 }
 
 void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
+bool is_on() { return on.load(std::memory_order_relaxed); }
 void state_loaded() { loads.fetch_add(1, std::memory_order_acq_rel); }
 
 void Screen::install() {
@@ -73,7 +74,7 @@ uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its
 }
 
 bool Screen::asks(uint32_t screen) const {
-    return on.load(std::memory_order_relaxed) && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted();
+    return is_on() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted();
 }
 
 // Once a frame of the game, before its screen's: the page's own. True: the screen skips this one. It enters its other
@@ -87,6 +88,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
+    if (opening && screen_) opens();
     const uint32_t now = loads.load(std::memory_order_acquire);
     const bool reload = std::exchange(loads_, now) != now;
     if (reload) {
@@ -103,7 +105,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         if (shown_) now_shown();
         return false;
     }
-    if (now_in == where_.ready && state(screen, 1)) { // in one of the game's own menus: it ends there first
+    if (now_in == where_.ready && state(screen, 1) != where_.plain) { // in one of the game's own menus: it ends there first
         screen_ = 0;
         hide();
         return false;

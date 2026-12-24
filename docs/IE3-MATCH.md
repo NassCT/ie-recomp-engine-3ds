@@ -116,11 +116,12 @@ action started): the statistics count only open play.
 | `0x08B40AE8`, `0x08B40AE9` | Live score (ours, theirs), as before (`ie3_save.h`) |
 | `0x08B40A60` | The match clock: play frames, 30 for one second of the scoreboard's (6 pictures: 3:33, 4:37, 6:19, 7:43, 9:05, 4:18). It runs in open play and during cut-ins |
 | `0x08B40A68` | The length of the four halves with their stoppage time, four u32 in the same frames |
-| `0x08B40AE0` | Where the match is: 0 before the first half, 1 in it, 2 after it, then 3 to 5, 6 to 8 and 9 to 11 for the next three; 12 and 13 the shoot-out. The clock starts again from 0 at each half of the extra time |
+| `0x08B40AE0` | Where the match is: 0 before the first half, 1 in it, 2 after it, then 3 to 5, 6 to 8 and 9 to 11 for the next three; 12 and 13 the shoot-out. |
 | `0x08B3D9B2` | Flags of this match: 2 a second half, 4 and 8 an extra time in two halves, 0x10 a shoot-out, 0x4000 four a side |
 | `0x08B3D9B4`, `0x08B3D9CC` | The length of a half in seconds (1800; 900 in a match of four), the line that says how to win |
 | match +0x1A8, +0x1A9 | The restart waited for: 1 kick-off, 2 and 3 free kicks, 4 penalty, 5 throw-in, 6 goal kick, 7 corner, 0 in play; the team that takes it (**not** the half) |
 | match +0x329, +0x32A, +0x32E | A foul to give: who made it, on whom (-1 none), 2 or 3 another restart (3 the penalty) |
+| `0x08B3D9B0` | u16 of the match's setup: 1 while the second half plays as a scene of its own, after a story scene at half-time (Unicorn, step 71200); 0 in the first half, after the match and in The Empire's. The clock starts at 0 in each half |
 | `0x08B3D6E4`, `0x08B3D730` | The names of the two teams, ours first (16 bytes, the game's letters); +0x20 the team's number in `team.pkb`. A save can say `???` for ours: the scoreboard shows the number's picture |
 | `0x08B3D6C4` | Not the clock, as once written here: 13, 20, 41, 46 at 3:33, 4:37, 6:19, 7:43 |
 | `0x08B40F66` | Live chapter (as before) |

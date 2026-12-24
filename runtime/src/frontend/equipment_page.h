@@ -77,17 +77,9 @@ int draw_equipment_page(SDL_Renderer *renderer, const EquipView &v, const PageMo
     if (mouse.inside) mouse_x = mouse.x, mouse_y = mouse.y;
     page_title(f, ui::L("Equipment"));
     if (v.ready && v.count) {
-        const bool free = v.mode != EquipMode::Options;
+        const bool free = v.mode == EquipMode::Slots || v.mode == EquipMode::List;
        // The team, all on one line, the chosen one framed.
-        const float strip = 84 * fit, keys = U(30), each = (x1 - x0 - 2 * keys) / kEquipPlayers, side = std::min(each - gap, 62 * fit);
-        if (!v.alone) f.key(C_L, x0, strip + side / 2);
-        if (!v.alone) f.key(C_R, x0 + keys + each * float(v.count) + U(4), strip + side / 2);
-        for (int i = 0; i < v.count; i++) {
-            const ImVec2 lo(x0 + keys + each * float(i) + (each - side) / 2, strip), hi(lo.x + side, lo.y + side);
-            const bool on = i == v.player, hover = free && !on && kit_zone(lo, hi, kEquipPlayer + i);
-            page_face(dl, renderer, v.players[i], lo, hi, U(kTheme.round_button), on || hover ? 1.0f : 0.6f, ImDrawFlags_RoundCornersAll);
-            if (on) outline_slanted(dl, ImVec2(lo.x - 2, lo.y - 2), ImVec2(hi.x + 2, hi.y + 2), kTheme.lean, kTheme.on, U(3), -1, U(kTheme.round_button));
-        }
+        const float strip = 84 * fit, side = page_team(f, renderer, v.players, v.count, v.player, v.alone, free, kEquipPlayer, strip);
 
         const float top = strip + side + 18 * fit, bottom = f.H - 62 * fit, split = x0 + f.cw * 0.52f;
         const ImVec2 lo(x0, top), hi(split - 14 * fit, bottom);
@@ -163,10 +155,21 @@ int draw_equipment_page(SDL_Renderer *renderer, const EquipView &v, const PageMo
         if (v.mode == EquipMode::Slots) {
             f.action(C_B, ui::L("Leave"), kEquipBack, true);
             f.action(C_Y, ui::L("Options"), kEquipOptionsOpen, true);
+            f.action(C_X, ui::L("Best equipment"), kEquipBest, v.can_best);
             f.action(C_A, ui::L("Change"), kEquipOk, v.lines > 0);
         } else if (v.mode == EquipMode::List) {
             f.action(C_B, ui::L("Back"), kEquipBack, true);
+            f.action(C_X, ui::L("Best equipment"), kEquipBest, v.can_best);
             f.action(C_A, ui::L("Put on"), kEquipOk, true);
+        } else if (v.mode == EquipMode::Best) {
+            f.action(C_B, ui::L("Back"), kEquipBack, true);
+            std::snprintf(text, sizeof text, ui::L("Put this on %s?"), who.name.c_str());
+            std::string all = text;
+            for (const EquipItem &item : v.best)
+                if (item.item) all += "\n" + item.name;
+            const int before = g_kit.clicked;
+            kit_question(dl, all, v.yes, {.yes = kEquipYes, .no = kEquipNo}, ImVec2((lx + x1) / 2, (top + bottom) / 2), x1 - lx);
+            if ((mouse.clicked || mouse.menu) && before < 0 && g_kit.clicked < 0) g_kit.clicked = kEquipBack;
         } else {
             f.action(C_B, ui::L("Back"), kEquipBack, true);
             const char *const options[kEquipOptions] = {ui::L("Take off"), ui::L("Items"), ui::L("Techniques"), ui::L("Formation")};

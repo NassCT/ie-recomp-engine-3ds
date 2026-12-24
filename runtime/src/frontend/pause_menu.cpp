@@ -1318,7 +1318,7 @@ bool advanced_rows() {
         changed = true;
     }
     changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
-                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the Friends screen and the matches."));
+                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the menu, the team's screens and the matches."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
@@ -5389,6 +5389,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "items_page.h"
 #include "equipment_page.h"
 #include "formation_page.h"
+#include "techniques_page.h"
+#include "field_menu.h"
 
 namespace frontend::pause_menu {
 
@@ -5408,6 +5410,8 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
         case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
         case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::Techniques: area = draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
+        case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
     ImGui::Render();

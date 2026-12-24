@@ -3924,43 +3924,60 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             perf_worst_frame = game_frames.load(std::memory_order_relaxed);
         }
     };
-    // The dialogue box over the touch screen, drawn in `at`. It takes a frame of the interface, which the menu needs for
-    // its own clicks and keys: when the game stops, a picture of the box is made, shown until it goes on.
-    SDL_Texture *dialogue_kept = nullptr;
-    game::dialogue_view::View dialogue_shown;
-    bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
-    int dialogue_pressed = -1;
-    SDL_Point dialogue_press{};
-    bool dialogue_was_live = false;
-    auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
-        const bool stopped = dialogue_was_live && !live;
-        dialogue_was_live = live;
-        if ((live || stopped) && dialogue_kept) SDL_DestroyTexture(std::exchange(dialogue_kept, nullptr));
-        if ((live || stopped) && game::dialogue_view::shown(dialogue_shown)) {
+    // What the port draws over the touch screen, in `at`. It takes a frame of the interface, which the menu needs for its
+    // own clicks and keys: when the game stops, a picture of it is made, shown until it goes on.
+    struct OverTouch {
+        SDL_Texture *kept = nullptr;
+        bool live = false;
+    } dialogue_over, button_over;
+    auto draw_over = [&](OverTouch &o, const SDL_FRect &at, bool live, auto &&shown, auto &&render) {
+        const bool stopped = o.live && !live;
+        o.live = live;
+        if ((live || stopped) && o.kept) SDL_DestroyTexture(std::exchange(o.kept, nullptr));
+        if ((live || stopped) && shown()) {
             SDL_FPoint a{}, b{};
             SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &a.x, &a.y);
             SDL_RenderCoordinatesToWindow(renderer, at.x + at.w, at.y + at.h, &b.x, &b.y);
             const float density = std::max(SDL_GetWindowPixelDensity(window), 1.0f);
             if (live) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                pause_menu::render_dialogue(window, renderer, dialogue_shown, {a.x, a.y, b.x - a.x, b.y - a.y}, dialogue_answers);
+                render(SDL_FRect{a.x, a.y, b.x - a.x, b.y - a.y});
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
             } else if (b.x - a.x >= 1 && b.y - a.y >= 1) {
-                dialogue_kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
-                                                  int(std::ceil((b.x - a.x) * density)), int(std::ceil((b.y - a.y) * density)));
-                if (dialogue_kept) {
+                o.kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+                                           int(std::ceil((b.x - a.x) * density)), int(std::ceil((b.y - a.y) * density)));
+                if (o.kept) {
                     SDL_Texture *was = SDL_GetRenderTarget(renderer);
-                    std::vector<SDL_FRect> none;
-                    SDL_SetRenderTarget(renderer, dialogue_kept);
+                    SDL_SetRenderTarget(renderer, o.kept);
                     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
                     SDL_RenderClear(renderer);
-                    pause_menu::render_dialogue(window, renderer, dialogue_shown, {0, 0, b.x - a.x, b.y - a.y}, none);
+                    render(SDL_FRect{0, 0, b.x - a.x, b.y - a.y});
                     SDL_SetRenderTarget(renderer, was);
-                    SDL_SetTextureBlendMode(dialogue_kept, SDL_BLENDMODE_BLEND_PREMULTIPLIED); // blended over nothing
+                    SDL_SetTextureBlendMode(o.kept, SDL_BLENDMODE_BLEND_PREMULTIPLIED); // blended over nothing
                 }
             }
         }
-        if (dialogue_kept) SDL_RenderTexture(renderer, dialogue_kept, nullptr, &at);
+        if (o.kept) SDL_RenderTexture(renderer, o.kept, nullptr, &at);
+    };
+    game::dialogue_view::View dialogue_shown;
+    bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
+    int dialogue_pressed = -1;
+    SDL_Point dialogue_press{};
+    auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
+        draw_over(dialogue_over, at, live, [&] { return game::dialogue_view::shown(dialogue_shown); }, [&](const SDL_FRect &area) {
+            std::vector<SDL_FRect> none;
+            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none);
+        });
+    };
+    // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
+    SDL_FRect menu_button{}; // in the window
+    bool menu_button_pressed = false, menu_page_pressed = false; // where the stylus was put down
+    auto draw_menu_button = [&](const SDL_FRect &at, bool live) {
+        float light = 0;
+        draw_over(button_over, at, live, [&] { return (light = game::pages::menu_button()) > 0; }, [&](const SDL_FRect &area) {
+            const SDL_FRect drawn = pause_menu::render_menu_button(renderer, area, light);
+            if (live) menu_button = drawn;
+        });
     };
     // A page of the port in the place of one of the game's screens (game/pages.h), over the whole window: it has the
     // mouse, and the keyboard while a name is typed in its search. A picture of it stands while the game is stopped, as
@@ -4605,6 +4622,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     stylus_draw_point(float(in.touch_x), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
+                menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
+                menu_page_pressed = page.shown && page.view.kind == game::pages::Kind::Menu;
                 dialogue_pressed = -1;
                 for (size_t i = 0; i < dialogue_answers.size() && i < dialogue_shown.answers.size(); i++) {
                     if (!SDL_PointInRectFloat(&at, &dialogue_answers[i])) continue;
@@ -4613,6 +4632,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             dialogue_touching = pen_down;
+            if (!pen_down) menu_button_pressed = menu_page_pressed = false;
+            if (menu_button_pressed) {
+                in.touching = false;
+                in.buttons |= BTN_X;
+            }
+            // The game's own menu runs behind the port's, whose lines are elsewhere; and the click that closes it is not
+            // one on the field.
+            if (menu_page_pressed || (page.shown && page.view.kind == game::pages::Kind::Menu)) in.touching = false;
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
             if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
                 in.touching = true;
@@ -4947,8 +4974,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const bool live = !paused && !pause_menu::is_open();
         if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
+        menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];
             if (!t) continue;
             // the source rect is in native pixels; frames may be rendered larger
@@ -4961,13 +4990,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
             if (layout.framed && i != layout.first) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active());
+        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active(), layout.shown[1]);
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle

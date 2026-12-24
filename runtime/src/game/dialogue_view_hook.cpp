@@ -17,12 +17,10 @@
 #include "game_memory.h"
 #include "hidden_sprites.h"
 #include "hle/service.h"
-#include "kernel/kernel.h"
 
 namespace game::dialogue_view {
 namespace {
 
-constexpr uint32_t kLayer = 0x0016F654u; // draws the pictures of the sprites, once a screen
 constexpr uint32_t kVideo = 0x002B24E0u; // a pointer to what stands for the DS's video memory: +0x18, the letters
 
 constexpr int kStill = 12; // pictures without a move
@@ -57,20 +55,14 @@ void update() {
     if (ours) std::swap(view, now);
 }
 
-bool on_call(Ctx *, uint32_t, RecompFn) {
-    update();
-    return false;
-}
-
 } // namespace
 
 void install() {
     const char *off = std::getenv("NTR_DIALOGUE_BOX");
     if (off && std::strcmp(off, "0") == 0) return;
-    kernel::add_call_hook({kLayer}, on_call); // before the hook that leaves the sprites out
     hidden_sprites::add_source([](std::vector<int> &out) {
         if (ours) sprites(memory, out);
-    });
+    }, [](Ctx *) { update(); });
 }
 
 void set_on(bool value) { on.store(value, std::memory_order_relaxed); }

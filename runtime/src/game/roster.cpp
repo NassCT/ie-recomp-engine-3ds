@@ -86,24 +86,36 @@ std::optional<Technique> technique(const Memory &m, uint32_t id) {
     t.kind = uint8_t(kind >= 5 && kind <= 9 ? kind - 4 : 0);
     t.cost = m.u16(at + 4);
     t.element = m.u8(at + 8);
-    t.blocks = effect == 2 || effect == 4;
+    t.sign = effect & 6 ? 'B' : effect & 8 ? 'C' : effect & 1 ? 'L' : '\0';
     t.growth = m.u8(at + 0x14);
-    t.line = m.u16(at + 0x18);
+    t.line = m.u16(at + 0x18), t.words = m.u16(at + 0x1A);
+    t.partners = m.u8(at + 0xA), t.asks = m.u8(at + 0xB);
     return t;
 }
 
 std::string technique_name(const Technique &t) { return file_text(translated_file("logic/command.STR"), size_t(t.line) * kLine, kLine); }
 
-int technique_level(const Technique &t, int uses) {
+std::string technique_words(const Technique &t) { // what it is on a line, what it is for under it
+    const std::vector<uint8_t> &text = translated_file("logic/command.STR");
+    const size_t from = size_t(t.words) * kLine, end = std::min(from + 4 * kLine, text.size());
+    size_t cut = from;
+    while (cut < end && text[cut] && text[cut] != '\n') cut++;
+    std::string out = file_text(text, from, cut - from);
+    if (cut < end && text[cut]) out += '\n' + file_text(text, cut + 1, end - cut - 1);
+    return out;
+}
+
+std::string technique_grown(const Technique &t, int uses) {
     constexpr size_t kRecord = 41;
     const std::vector<uint8_t> &f = cartridge_file("logic/lvup_command.dat"); // the group, then for each stage the uses and the power
+    int level = 1;
     for (size_t at = 0; t.growth && at + kRecord <= f.size(); at += kRecord) {
         if (f[at] != t.growth) continue;
-        int level = 1;
         for (size_t i = 1; i + 1 < kRecord && f[at + i] != 255 && f[at + i] && uses >= f[at + i]; i += 2) level++;
-        return level;
+        break;
     }
-    return 0;
+    if (level < 2) return {};
+    return t.growth > 200 ? "V" + std::to_string(level) : t.growth > 100 ? "+" + std::to_string(level - 1) : "L" + std::to_string(level);
 }
 
 std::optional<Item> item(const Memory &m, uint32_t id) {
