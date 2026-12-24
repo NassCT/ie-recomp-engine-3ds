@@ -136,7 +136,8 @@ void init(const std::string &game_title, const std::string &stem);
 // read now (the Play scene of an 11v11 match), the buttons held, and whether the game is stopped or replays a goal.
 void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
            bool paused, bool replay);
-void assist(const char *reason); // rewind, fast_forward, save_state, debug (a memory poke)
+// rewind, fast_forward, save_state, debug (a memory poke). From any thread; counted at the next frame().
+void assist(const char *reason);
 void restart();
 void shutdown();
 const Timer &timer();

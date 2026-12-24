@@ -5,10 +5,13 @@
 // SPDX-License-Identifier: MIT
 #include "speedrun_game.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "ie3_match_memory.h"
 #include "kernel/kernel.h"
@@ -29,7 +32,20 @@ struct Game {
     std::filesystem::path file;
     bool loaded = false;
     long long frame = 0;
+    // assist() comes from the game's thread too (a quick load), while the window's thread draws the
+    // timer: the reasons wait here for the window's thread
+    std::mutex assist_lock;
+    std::vector<std::string> assists;
 } g;
+
+void take_assists() {
+    std::vector<std::string> reasons;
+    {
+        std::lock_guard lk(g.assist_lock);
+        reasons.swap(g.assists);
+    }
+    for (const std::string &reason : reasons) g.run.assist(reason);
+}
 
 void load_file() {
     if (g.loaded) return;
@@ -90,6 +106,7 @@ void init(const std::string &game_title, const std::string &stem) {
 void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, bool new_state, uint32_t buttons_held,
            bool paused, bool replay) {
     const bool counting = !paused && !replay;
+    take_assists();
     if (timer_on && !g.run.timer_on()) load_file();
     g.run.set_enabled(timer_on, stats_on);
     g.run.clock(kernel::ticks(), counting, replay);
@@ -117,9 +134,19 @@ void frame(bool timer_on, bool stats_on, const ie3_save::Ie3MemoryState &st, boo
     }
 }
 
-void assist(const char *reason) { g.run.assist(reason ? reason : ""); }
-void restart() { g.run.restart(); }
-void shutdown() { g.run.shutdown(); }
+void assist(const char *reason) {
+    if (!reason || !*reason) return;
+    std::lock_guard lk(g.assist_lock);
+    if (std::find(g.assists.begin(), g.assists.end(), reason) == g.assists.end()) g.assists.emplace_back(reason);
+}
+void restart() {
+    take_assists(); // they were the run before's
+    g.run.restart();
+}
+void shutdown() {
+    take_assists();
+    g.run.shutdown();
+}
 const Timer &timer() { return g.run.timer(); }
 const std::filesystem::path &file() { return g.file; }
 bool timer_on() { return g.run.timer_on(); }
