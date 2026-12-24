@@ -46,6 +46,7 @@ constexpr uint32_t kClass = 0x00F3D5E4u;
 constexpr uint32_t kOpening = kModule + 0x999C8u, kFrame = kModule + 0x99CB0u, kClosing = kModule + 0x9A304u; // (screen)
 constexpr uint32_t kKeys = kModule + 0x9975Cu; // (screen, buttons just pressed)
 constexpr uint32_t kTouch = kModule + 0x9A71Cu; // (screen, the stylus)
+constexpr uint32_t kStart = 8;
 constexpr uint32_t kRepeated = 0x08B1E388u; // the buttons pressed, those that repeat while held too
 
 // The screen: where it is (kReady once its lists are filled), then its list of players, a hundred bytes each: the
@@ -445,6 +446,7 @@ void describe(const team::Page &kept, TeamView &v) {
     std::copy(slots.begin(), slots.end(), v.slot);
     v.formation = p.formation;
     v.team_name = team_name(memory);
+    if (v.team_name.find_first_not_of('?') == std::string::npos) v.team_name.clear(); // "???": not chosen yet
     if (const std::optional<team::Formation> f = formation(p.formation)) {
         v.formation_name = f->name;
         std::copy(f->role.begin(), f->role.end(), v.role), std::copy(f->x.begin(), f->x.end(), v.across), std::copy(f->y.begin(), f->y.end(), v.back);
@@ -633,6 +635,7 @@ bool on_call(Ctx *ctx, uint32_t address, RecompFn) {
         case kKeys:
             if (g_page.screen != screen) return false;
             g_page.pressed |= ctx->r[1];
+            if (ctx->r[1] & kStart) g_page.pressed |= team::kSelect; // this game reads SELECT as START
             return true;
         default: return g_page.screen == screen; // the stylus
     }

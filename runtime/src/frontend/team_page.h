@@ -765,7 +765,7 @@ int draw_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse &m
         const float title_w = 186 * fit, note_w = wide ? 214 * fit : 0;
         const ImVec2 card_lo(x0 + title_w, 0), card_hi(x1 - (wide ? note_w + 14 * fit : 0), 122 * fit);
         kit_text(dl, g_st.fonts.heavy, 36, x0, 44 * fit, IM_COL32_WHITE, ui::L("Players"), title_w - 12 * fit);
-        const float sub = kit_text(dl, g_st.fonts.label, 16, x0, 78 * fit, kTheme.ink, v.team_name.c_str(), title_w * 0.55f) + 8 * fit;
+        const float sub = v.team_name.empty() ? 0 : kit_text(dl, g_st.fonts.label, 16, x0, 78 * fit, kTheme.ink, v.team_name.c_str(), title_w * 0.55f) + 8 * fit;
         kit_text(dl, g_st.fonts.label, 16, x0 + sub, 78 * fit, kTheme.accent, v.formation_name.c_str(), title_w - sub - 12 * fit);
         { // the line-ups, and the key that opens them
             const ImVec2 lo(x0, 94 * fit), hi(x0 + title_w - 14 * fit, 122 * fit);

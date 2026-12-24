@@ -857,6 +857,22 @@ else()
 endif()
 add_test(NAME test_match_duel COMMAND test_match_duel)
 
+# the Players page: its rules, and the packed files its pictures come from
+add_executable(test_team_rules
+    runtime/tests/test_team_rules.cpp
+    runtime/src/game/packed_files.cpp
+)
+target_include_directories(test_team_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_team_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_team_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_team_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_team_rules COMMAND test_team_rules)
+
 # the story's dialogue box: what is read of it, over a made-up memory
 add_executable(test_dialogue_view
     runtime/tests/test_dialogue_view.cpp
