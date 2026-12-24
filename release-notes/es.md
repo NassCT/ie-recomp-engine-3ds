@@ -6,6 +6,17 @@ Una sección por versión, la más reciente primero. Mismas versiones y mismas e
 ## 0.1.0
 
 ### Añadido
-- **Inazuma Eleven 3 en vista previa**: los cartuchos europeos ¡La amenaza del Ogro!, Fuego Explosivo y Rayo Celeste se compilan en tu PC a partir de una copia descifrada de tu propio cartucho. El juego sigue marcado como "Vista previa".
-- **Música y efectos de sonido**: el sonido del juego pasa por el procesador de sonido emulado, sin cortes.
-- **Los mismos ajustes que los juegos de DS**: pantalla panorámica (Auto por defecto), resolución 3D ×2, filtro de pantalla "Píxel", controles y menú de pausa funcionan como en Inazuma Eleven 1 y 2.
+- **Inazuma Eleven 3 en PC, en Vista previa**: el lanzador prepara los seis cartuchos europeos de Bomb Blast, Lightning Bolt y Team Ogre Attacks! a partir de tu propio cartucho descifrado. "Vista previa" quiere decir que la historia aún no está comprobada hasta el final: guarda una copia de tu partida y cuéntanos lo que falle.
+- **El menú de pausa de los juegos de DS**: las mismas páginas, palabras y atajos que Inazuma Eleven e Inazuma Eleven 2, en seis idiomas: guardados rápidos, rebobinado, avance rápido hasta ×10, A automática, esquema de los controles de la 3DS e idioma del juego (Auto por defecto).
+- **Una imagen más nítida**: resolución 3D hasta ×4 (con una opción Auto), pantalla panorámica con una pantalla grande y la otra pequeña encima, suavizado de bordes, sprites 2D y texto nítidos, y una segunda ventana para la otra pantalla. El juego te avisa cuando tu PC no puede con la resolución elegida.
+- **Las letras del juego, nítidas**: los textos y las palabras de los menús conservan la forma y el lugar de la fuente del juego, dibujados a la resolución de tu pantalla. "Fuente del juego" en Pausa › Pantalla recupera los píxeles originales.
+- **Partidos sin pantalla táctil**: correr, pasar, chutar, tiempos muertos y duelos con el teclado o el mando, con una línea que dice qué hace cada tecla.
+- **Tus teclas en los textos del juego**: en los textos en inglés, francés y alemán, diálogos y menús muestran tus teclas en lugar del lápiz táctil.
+- **Dificultad de los partidos y velocidad del texto, como en DS**: Normal, Difícil o Experto en los partidos de 11, y texto al ritmo del juego, rápido o instantáneo.
+- **Jugar solo con el mando**: un stick mueve un cursor de lápiz por la pantalla inferior, para que la pantalla táctil funcione en una tele o un PC portátil de juegos.
+- **Tu partida, más segura**: también se guarda en un archivo .iesave legible; el archivo de la consola queda al lado para el lanzador y los editores.
+- **Modo foto y repetición de goles, como en DS**: F10 para una cámara libre con filtros, G para ver de nuevo el último gol a cámara lenta.
+- **Accesibilidad, como en DS**: filtros de color para el daltonismo, tamaño del menú de pausa, alto contraste, menos destellos y "Pulsar en vez de mantener".
+- **Cronómetro de speedrun y estadísticas del partido, como en DS**.
+- **Logros y Discord**: 32 logros de la historia en seis idiomas, y una presencia de Discord que muestra dónde estás y el marcador de un partido.
+- **Mods**: mods de datos y paquetes de texturas HD, mods de música (un archivo WAV se convierte para el juego) y opciones de los mods en el menú de pausa; el Editor y el Randomizer del lanzador crean mods a partir de tu propio cartucho.
