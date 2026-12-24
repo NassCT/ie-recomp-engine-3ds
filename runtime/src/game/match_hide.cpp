@@ -24,8 +24,8 @@ constexpr uint32_t kDrawPicture = 0x001A1624u;
 constexpr uint32_t kPictureCaller = 0x00DAB028u, kWindowPicture[2] = {0x00DDC6DCu, 0x00DDC7A8u}, kCallerAt = 0xE4;
 // The names of the teams under the totals of a duel come through it too, from there.
 constexpr uint32_t kTeamPicture[2] = {0x00D46E60u, 0x00D46E80u};
-// The layers of the background: (screen, which of the four depths, depths, begun). The words of a match of four are the third.
-constexpr uint32_t kDrawLayer = 0x001793F0u, kWordsDepth = 2;
+// The words of a match of four are not a window but its first sprite, whose picture (320x32) is one of the 3DS.
+constexpr int kChallengeWords = 1;
 constexpr uint32_t kField = 0; // the screen a match is played on
 constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kFieldClass = 0x00F3DEF8u;
 constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
@@ -69,6 +69,7 @@ void band(std::vector<int> &out) {
     totals = false;
     if (!on.load(std::memory_order_relaxed)) return;
     if (!on_field()) return film(out);
+    if (words && words_mini) out.push_back(kChallengeWords);
     const Sprites sprites(memory);
     for (int id = 1; id < 64; id++) {
         Sprites::Part plate, left, right;
@@ -99,9 +100,6 @@ bool leave_out(Ctx *ctx, uint32_t target) {
 bool on_window(Ctx *ctx, uint32_t target, RecompFn) {
     if (target == kDrawPicture) {
         if (!window_picture(ctx)) return false;
-    } else if (target == kDrawLayer) {
-        if (!words || !words_mini || !on.load(std::memory_order_relaxed) || ctx->r[0] != kField || ctx->r[1] != kWordsDepth || !on_field())
-            return false;
     } else {
         const bool out = leave_out(ctx, target);
         if (target == kDrawWindow) dropped = out;
@@ -124,7 +122,7 @@ void announcing(bool now, bool mini) { words = now, words_mini = mini; }
 
 void install() {
     hidden_sprites::add_source(band);
-    kernel::add_call_hook({kDrawWindow, kDrawLetters, kDrawPicture, kDrawLayer}, on_window);
+    kernel::add_call_hook({kDrawWindow, kDrawLetters, kDrawPicture}, on_window);
 }
 
 } // namespace game::match_hide

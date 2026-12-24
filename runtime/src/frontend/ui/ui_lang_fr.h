@@ -1547,6 +1547,8 @@ inline constexpr UiText kUiFrench[] = {
      "Oui"},
     {"You can move them before the ball is in play.",
      "Tu peux les déplacer avant la remise en jeu."},
+    {"You can move your players before the ball is in play.",
+     "Tu peux déplacer tes joueurs avant la remise en jeu."},
     {"Your PC could not keep up with the 3D at ×%d: frames came late and the sound cut out. Switch the 3D resolution to ×%d? You can change it at any time on the Display page.",
      "Ton PC n’a pas suivi la 3D en ×%d : les images arrivaient en retard et le son coupait. Passer la résolution 3D en ×%d ? Tu peux la changer à tout moment dans la page Affichage."},
     {"Your game, at its real size. Drag the picture to see another part.",

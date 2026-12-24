@@ -1547,6 +1547,8 @@ inline constexpr UiText kUiJapanese[] = {
      "はい"},
     {"You can move them before the ball is in play.",
      "プレー再開の前に動かせます。"},
+    {"You can move your players before the ball is in play.",
+     "プレー再開の前に選手を動かせます。"},
     {"Your PC could not keep up with the 3D at ×%d: frames came late and the sound cut out. Switch the 3D resolution to ×%d? You can change it at any time on the Display page.",
      "PCが×%dの3Dの処理に追いつけませんでした（画面が遅れ、音が切れていました）。3D 解像度を×%dに下げますか？「表示」でいつでも変更できます。"},
     {"Your game, at its real size. Drag the picture to see another part.",

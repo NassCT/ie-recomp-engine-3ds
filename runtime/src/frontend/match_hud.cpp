@@ -775,7 +775,7 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
         if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
         if (m.buttons.empty()) return; // the game is not waiting yet
         if (m.stage == Stage::TimeOut) draw_title(d, p, m.aim, ui::L("Time-out"), ui::L("The match is waiting. Give your orders."));
-        else draw_title(d, p, m.aim, placement_title(m.restart), ui::L("You can move them before the ball is in play."));
+        else draw_title(d, p, m.aim, placement_title(m.restart), ui::L("You can move your players before the ball is in play."));
         return draw_buttons(d, scene);
     }
     if (p.commands.empty()) {
