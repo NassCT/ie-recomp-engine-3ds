@@ -924,8 +924,8 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     const int how = again ? 2 : texts ? 1 : 0;
     if (!how && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
     const auto with_controls = [&] {
-        const uint32_t texels = t.width * t.height, scale = texels <= 32768 ? 4 : texels <= 131072 ? 3 : 2;
-        return words::drawn(h, t.width, t.height, scale, again, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+        const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && picture_lines::find(h)) ? 4 : texels <= 131072 ? 3 : 2;
+        return words::drawn(h, t.width, t.height, scale, words::Style(how), [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
     if (it != textures.end() && it->second.hash == h) {
         CachedTexture &c = it->second;
