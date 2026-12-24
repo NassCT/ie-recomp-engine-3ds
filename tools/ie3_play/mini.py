@@ -7,12 +7,13 @@ savestate and try again. Usage (with IE3_PLAY_SESSION set): mini.py Axel. walkxy
 instead of fleeing them, when IE3_PLAY_STRIKER holds a name."""
 import argparse
 import math
+import struct
 import time
 
 import ie3lib as m
 
-MATCH = 0x08B3D6C0
-GOAL = (212.0, 299.0, 25.0)  # left post, right post, line of the rival's goal on a small pitch
+MATCH_PTR = 0x08B1E0C0
+GOAL = (212.0, 299.0, 25.0, "up")  # the rival's: left post, right post, line, the way to it; here on a small pitch
 CLOSE = 45  # a rival nearer than this is about to start a duel
 PITCH = 0x08B44340  # docs/BUTTON-PLAY.md: +0xC8 the shooting range, +0xEC the goals
 # A duel or a shot at our keeper: the lightning shows the techniques, two buttons (the right one costs more). Without
@@ -32,16 +33,28 @@ def shooting_range():
     return int.from_bytes(m.read_bytes(PITCH + 0xC8, 2), "little") or 128
 
 
-def shot_distance(x, z):
+def live():
+    """The match now (ie3lib.read_match), with the goal we attack, read in memory."""
+    match = m.read_match()
+    if match is None:
+        return NOTHING
+    keepers = {i < 16: p["z"] for i, p in match["players"].items() if p["place"] == 1}
+    top = keepers.get(True, 999.0) > keepers.get(False, 0.0)
+    x0, z0, x1, z1 = (v / 4096 for v in struct.unpack("<4i", m.read_bytes(PITCH + (0xEC if top else 0xFC), 16)))
+    return {**match, "goal": (x0, x1, z1 if top else z0, "up" if top else "down")}
+
+
+def shot_distance(x, z, goal=GOAL):
     """From the ball to the rival's goal mouth."""
-    return math.hypot(x - min(max(x, GOAL[0]), GOAL[1]), z - GOAL[2])
+    return math.hypot(x - min(max(x, goal[0]), goal[1]), z - goal[2])
 
 
-def run_up(x, z, reach):
+def run_up(x, z, reach, goal=GOAL):
     """Along his side while the goal is far: the rivals wait in the middle. Then towards the goal."""
-    if z > GOAL[2] + 0.9 * reach or GOAL[0] <= x <= GOAL[1]:
-        return "up"
-    return "up+right" if x < GOAL[0] else "up+left"
+    left, right, line, way = goal
+    if abs(z - line) > 0.9 * reach or left <= x <= right:
+        return way
+    return way + ("+right" if x < left else "+left")
 
 
 def room(match, i):
@@ -54,15 +67,16 @@ def room(match, i):
 def open_play(match, striker, reach):
     """What to press when the ball is in play."""
     players, holder, (x, z) = match["players"], match["holder"], match["ball"][:2]
+    goal = match.get("goal", GOAL)
     if holder < 0 and 0 <= match["last"] < 16:  # our pass on its way: a second A would be a pass of who gets it
         return ["wait 2g"]
     if not (0 <= holder < 16 and holder in players):
         return ["hold a 2g", "wait 6g"]  # tackle
     way = m.feed_command(match, striker)
-    if way == "" and shot_distance(x, z) <= reach:
+    if way == "" and shot_distance(x, z, goal) <= reach:
         return ["hold b 2g", "wait 6g"]
-    if way == "" and shot_distance(x, z) <= 2 * reach:  # he plays his duels: a pass seldom arrives so near the goal
-        return [f"hold {run_up(x, z, reach)} 5g"]
+    if way == "" and shot_distance(x, z, goal) <= 2 * reach:  # he plays his duels: a pass seldom arrives so near the goal
+        return [f"hold {run_up(x, z, reach, goal)} 5g"]
     if room(match, holder) < CLOSE:  # before the duel: the team-mate with the most room, the striker first
         mates = [i for i, p in players.items() if i < 16 and i != holder and p["place"] != 1]
         best = max(mates, key=lambda i: room(match, i) + 30 * players[i]["name"].startswith(striker), default=None)
@@ -72,12 +86,13 @@ def open_play(match, striker, reach):
         i = next(i for i, p in players.items() if i < 16 and p["name"].startswith(striker))
         if room(match, i) > CLOSE:
             return [f"hold {way}+a 3g", "wait 3g"]
-    return [f"hold {run_up(x, z, reach)} 5g"]
+    return [f"hold {run_up(x, z, reach, goal)} 5g"]
 
 
 def our_restart():
     """A kick-off, a throw-in or another restart waits for our kick (docs/IE3-MATCH.md: +0x1A8, +0x1A9)."""
-    kind, team = m.read_bytes(MATCH + 0x1A8, 2)
+    match = m.read_u32(MATCH_PTR)
+    kind, team = m.read_bytes(match + 0x1A8, 2) if match >= 0x08000000 else (0, 0)
     return kind != 0 and team == 0
 
 
@@ -103,7 +118,7 @@ def play(striker, seconds, reach=0, log=False):
             m.send(["hold a 2g", "wait 10g"])  # dialogue before the match
             continue
         started = True
-        match, scene, sub = m.read_match() or NOTHING, st["vt2c"], st["vt30"]
+        match, scene, sub = live(), st["vt2c"], st["vt30"]
         score = (st["home"], st["away"])
         if log and (scene, sub, match["holder"], score) != last:
             print(f"{time.monotonic() - t0:.1f}", scene, sub, match["holder"], score, flush=True)
