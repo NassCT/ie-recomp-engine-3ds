@@ -6,6 +6,7 @@
 #include "frontend/ui/ui_lang_fr.h"
 #include "frontend/ui/ui_lang_it.h"
 #include "frontend/ui/ui_lang_ja.h"
+#include "frontend/ui/ui_text.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -205,13 +206,52 @@ static void test_runtime_lookup_and_canonical_terms() {
     // Null, unknown keys, and unsupported language codes fall back cleanly without crashing.
     CHECK(std::strcmp(L(nullptr), "") == 0);
     CHECK(std::strcmp(L("__unknown_key__"), "__unknown_key__") == 0);
-    set_language_code("pt");
-    CHECK(std::strcmp(language_code(), "en") == 0);
+    for (const char *code : {"", "sv", "auto", "-"}) {
+        set_language_code(code);
+        CHECK(std::strcmp(language_code(), "en") == 0);
+    }
+}
+
+// The languages players translated: any way to write the code, English for what they lack, their credits.
+static void test_community_languages() {
+    using namespace frontend::ui;
+    const auto languages = frontend::ui::languages();
+    CHECK(languages.size() >= 8);
+    CHECK(std::strcmp(languages[0].code, "en") == 0 && languages[0].texts.empty());
+    const char *project[] = {"en", "fr", "it", "ja", "es", "de"};
+    for (size_t n = 0; n < languages.size(); n++) {
+        const ntr::UiLanguage &l = languages[n];
+        CHECK(l.name[0] != 0);
+        CHECK((l.authors[0] == 0) == (n < std::size(project)));
+        if (n < std::size(project)) CHECK(std::strcmp(l.code, project[n]) == 0);
+        for (size_t i = 0; i < l.texts.size(); i++) {
+            if (i > 0) CHECK(std::strcmp(l.texts[i - 1].en, l.texts[i].en) < 0);
+            CHECK(l.texts[i].tr[0] != 0);
+            if (n >= std::size(project) && !std::strstr(l.texts[i].en, "%Y"))
+                CHECK(extract_printf_specs(l.texts[i].tr) == extract_printf_specs(l.texts[i].en));
+        }
+        set_language_code(l.code);
+        CHECK(std::strcmp(language_code(), l.code) == 0);
+    }
+    for (const char *code : {"pt-BR", "pt-br", "pt_BR.UTF-8", "pt", "pt-PT"}) {
+        set_language_code(code);
+        CHECK(std::strcmp(language_code(), "pt-BR") == 0);
+    }
+    CHECK(std::strcmp(L("Language"), "Idioma") == 0);
+    CHECK(std::strcmp(L_in("pl", "Language"), "Język") == 0);
+    CHECK(std::strcmp(L("__missing__"), "__missing__") == 0);
+    CHECK(std::strcmp(L_file("Language"), "Idioma") == 0);
+    CHECK(std::strcmp(L_file(nullptr), "") == 0);
+    // the project's languages have their own words in the data files: nothing to look up
+    set_language_code("fr");
+    CHECK(std::strcmp(L_file("Language"), "Language") == 0);
+    set_language_code("en");
 }
 
 int main() {
     test_catalogue_order_parity_and_glossary();
     test_runtime_lookup_and_canonical_terms();
+    test_community_languages();
     std::printf("test_ui_lang: all checks passed\n");
     return 0;
 }

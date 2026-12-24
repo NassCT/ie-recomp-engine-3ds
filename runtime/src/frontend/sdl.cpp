@@ -4906,8 +4906,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         t = float(kAchTotalMs - elapsed) / float(kAchFadeMs);
                     t = std::clamp(t, 0.0f, 1.0f);
                     const float eased = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
-                    ach_toast.title = ach_banner.name;
-                    ach_toast.description = ach_banner.description;
+                    ach_toast.title = ui::L_file(ach_banner.name.c_str());
+                    ach_toast.description = ui::L_file(ach_banner.description.c_str());
                     ach_toast.points = ach_banner.points;
                     ach_toast.shown = eased;
                     ach_toast_ptr = &ach_toast;

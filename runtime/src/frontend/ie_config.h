@@ -134,7 +134,7 @@ struct IeConfigValues {
     int rewind_seconds = kRewindSecondsDefault; // 5..120
 
     // [ui]
-    std::string ui_language = "en";       // en, fr, it, ja, es, de
+    std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
     bool match_stats = true;           // the statistics card after a match (as on the DS games)

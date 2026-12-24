@@ -104,9 +104,9 @@ only draws what its own camera sees.
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | PORT FEATURES: fast-forward speed, rewind, rewind length | ×4, on, 30 s | same | same | |
-| Language (menu) | 6 languages, own names | same | same | |
+| Language (menu) | 6 languages, own names, then the community ones | same | same | |
 | Language help | « the game's own text stays in the cartridge's language » | same sentence | fixed | wrong on IE3, where the game's language is chosen: « The game's own text follows Game language » |
-| Community languages of the menu (Brazilian Portuguese, Polish) and their credits | yes (2026-12-22) | no | left | the DS reads them from `runtime/ui/lang/*.tsv`; IE3's catalogues are headers |
+| Community languages of the menu (Brazilian Portuguese, Polish) and their credits | yes (2026-12-22) | same | fixed | from the same files, the DS engine's `runtime/ui/lang/*.tsv`: `tools/ui_lang_community.py` makes the headers (run it again when a translator updates a file); what only IE3 says is not in those files and shows in English |
 | Game language | none (DS cartridges have one language) | « Console language », EN FR DE IT ES | fixed | renamed « Game language », languages by name in the Language row's order, help with the Auto rule (owner, 2026-12-21) |
 | Achievement notifications | yes | yes | same | |
 | Text speed (As in the game, Fast, Instant) | yes | no | fixed | same key `[game] text_speed` |

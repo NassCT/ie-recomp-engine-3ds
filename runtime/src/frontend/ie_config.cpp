@@ -348,6 +348,18 @@ static bool cart_has(int ctr) {
     }
 }
 
+// "fr", "pt-br": any language's code. The menu shows English for one it does not have (ui/ui_lang.h), and the file
+// keeps it: the launcher may have more languages than this version of the game.
+static bool is_language_code(const std::string &code) {
+    const size_t dash = std::min(code.find('-'), code.size());
+    if (dash < 2 || dash > 3 || dash + 1 == code.size()) return false;
+    for (size_t i = 0; i < code.size(); i++) {
+        const char c = code[i];
+        if (!(c >= 'a' && c <= 'z') && !(i > dash && c >= '0' && c <= '9') && i != dash) return false;
+    }
+    return true;
+}
+
 // Auto: the launcher's (interface) language when the cartridge has it, else English
 // (owner, 2026-12-21). A chosen language the cartridge lacks also falls back to English.
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang) {
@@ -442,7 +454,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "match_difficulty = normal\n"
       << "\n"
       << "[ui]\n"
-      << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
+      << "; Language of the pause menu: en, fr, it, ja, es, de, or one that players translated (pl, pt-BR).\n"
       << "language = en\n"
       << "achievement_popups = true\n"
       << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
@@ -608,8 +620,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.audio_latency = ini.get_int("audio", "latency", 0, 2, 1);
 
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
-    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es" || ul == "de") v.ui_language = ul;
-    else v.ui_language = "en";
+    v.ui_language = is_language_code(ul) ? ul : "en";
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;

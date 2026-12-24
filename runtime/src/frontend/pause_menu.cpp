@@ -12,6 +12,7 @@
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
 #include "ui/ui_lang.h"
+#include "ui/ui_text.h"
 
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
@@ -687,6 +688,21 @@ int seg(const char *id, const std::vector<std::string> &items, int chosen) {
         x += w + U(4);
     }
     ImGui::PopID();
+    return pressed;
+}
+
+// A round "i" beside a choice; true when pressed.
+constexpr float kInfoDot = 20; // CSS pixels
+bool info_dot(const char *id) {
+    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + U(kInfoDot), lo.y + U(30));
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(U(kInfoDot), U(30)), kNavButton);
+    const ImU32 ink = ImGui::IsItemHovered() || ImGui::IsItemFocused() ? kInk : kMute;
+    const ImVec2 c((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddCircle(c, U(8), ink, 0, U(1.2f));
+    const ImVec2 size = text_size(g_st.fonts.label, 11.5f, "i");
+    text_at(dl, g_st.fonts.label, 11.5f, ImVec2(c.x - size.x / 2, c.y - size.y / 2), ink, "i");
+    focus_ring(dl, lo, hi, kSkew);
     return pressed;
 }
 
@@ -2632,8 +2648,12 @@ void draw_achievement_badge(ImDrawList *dl, ImVec2 lo, float size, bool unlocked
 
 void draw_achievements_page() {
     const achievements::AchievementsManager &mgr = achievements::manager();
-    const std::vector<achievements::AchievementView> items =
+    std::vector<achievements::AchievementView> items =
         mgr.snapshot(ui::language_code(), ui::L("Secret achievement"), ui::L("Keep playing to find out."));
+    for (achievements::AchievementView &item : items) {
+        item.name = ui::L_file(item.name.c_str());
+        item.description = ui::L_file(item.description.c_str());
+    }
     if (items.empty()) {
         note_box(ui::L("No achievements found (achievements/achievements.json next to the game)."));
         return;
@@ -2983,6 +3003,63 @@ void draw_match_page() {
     else note_box(ui::L("Measured from the game's memory while you play: possession counts the time each team holds the ball, a shot is a kick that reaches the rival's goal area, a technique is a player spending TP."));
 }
 
+bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
+                const char *no = nullptr, bool *declined = nullptr);
+
+// The menu's languages (the DS engine's language_row), each named in its own words, a community one with an "i" that
+// opens the credits. The one in use is shown, even when the file has another way to say it ("pt"). Returns the code of
+// the one just chosen, or null.
+const char *language_row() {
+    const auto community = [](const ntr::UiLanguage &l) { return *l.authors != 0; };
+    const auto width = [&](const ntr::UiLanguage &l) {
+        return sk_width(l.name, nullptr, SkSize::Sm) + (community(l) ? U(kInfoDot + 2) : 0);
+    };
+    const float room = ImGui::GetContentRegionAvail().x - U(6);
+    float natural = 0, x = 0;
+    int rows = 1;
+    for (const ntr::UiLanguage &l : ui::languages()) {
+        natural += width(l) + U(4);
+        if (x > 0 && x + width(l) > room) {
+            rows++;
+            x = 0;
+        }
+        x += width(l) + U(4);
+    }
+    const char *chosen = nullptr;
+    bool credits = false;
+    opt(ui::L("Language"), ui::L("The pause menu's language. The game's own text follows Game language."),
+        rows > 1 ? room : natural - U(4), U(30) * float(rows) + U(4) * float(rows - 1), [&] {
+            ImGui::PushID("language");
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            float at_x = start.x, at_y = start.y;
+            for (const ntr::UiLanguage &l : ui::languages()) {
+                if (rows > 1 && at_x > start.x && at_x + width(l) > start.x + room) {
+                    at_x = start.x;
+                    at_y += U(30) + U(4);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(at_x, at_y));
+                ImGui::PushID(l.code);
+                const bool on = std::strcmp(l.code, ui::language_code()) == 0;
+                if (sk(l.name, nullptr, on ? Tone::On : Tone::Glass, SkSize::Sm, 0, false, "##item") && !on)
+                    chosen = l.code;
+                if (community(l)) {
+                    ImGui::SetCursorScreenPos(ImVec2(at_x + sk_width(l.name, nullptr, SkSize::Sm) + U(2), at_y));
+                    credits = info_dot("##credits") || credits;
+                }
+                ImGui::PopID();
+                at_x += width(l) + U(4);
+            }
+            ImGui::PopID();
+        });
+    if (credits) ImGui::OpenPopup("##translators");
+    std::string text = ui::L("Languages translated by players. What they lack shows in English.");
+    text += '\n';
+    for (const ntr::UiLanguage &l : ui::languages())
+        if (community(l)) text += std::string("\n") + l.name + " — " + l.authors;
+    ask_dialog("##translators", ui::L("Translations"), text.c_str(), nullptr, false, ui::L("Close"));
+    return chosen;
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
@@ -3035,17 +3112,8 @@ void draw_general_page() {
 
     section_header(ui::L("INTERFACE"));
 
-    int ui_idx = (s.ui_language == "fr") ? 1
-                 : (s.ui_language == "it") ? 2
-                 : (s.ui_language == "ja") ? 3
-                 : (s.ui_language == "es") ? 4
-                 : (s.ui_language == "de") ? 5
-                                           : 0;
-    if (choice_row("gen_ui_lang", ui::L("Language"), ui_idx,
-                   {"English", "Français", "Italiano", "日本語", "Español", "Deutsch"},
-                   ui::L("The pause menu's language. The game's own text follows Game language."))) {
-        static const char *const kLangs[] = {"en", "fr", "it", "ja", "es", "de"};
-        s.ui_language = kLangs[ui_idx];
+    if (const char *language = language_row()) {
+        s.ui_language = language;
         ui::set_language_code(s.ui_language);
         s.language = ie_language_to_ctr(s.game_language, s.ui_language);
         changed = true;
@@ -3137,9 +3205,10 @@ void draw_photo_page() {
 
 // --- Quick saves (the DS engine's Savestates page) -------------------------------------------
 
-// A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed.
+// A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed. `yes` null: nothing to
+// confirm, only `no`.
 bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
-                const char *no = nullptr, bool *declined = nullptr) {
+                const char *no, bool *declined) {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(std::min(U(460), vp->WorkSize.x * 0.9f), 0));
@@ -3163,14 +3232,17 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
     text_at(dl, g_st.fonts.text, 14, ImVec2(at.x, at.y + ts.y + U(6)), kSkInk, question, wrap);
     const float row_y = at.y + ts.y + U(6) + qs.y + U(22);
     const char *cancel = no ? no : ui::L("Cancel");
-    const float w_cancel = sk_width(cancel, nullptr, SkSize::Md), w_yes = sk_width(yes, nullptr, SkSize::Md);
+    const float w_cancel = sk_width(cancel, nullptr, SkSize::Md);
+    const float w_yes = yes ? sk_width(yes, nullptr, SkSize::Md) + U(10) : 0;
     bool closed = false;
-    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(10) - w_cancel - U(6), row_y));
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - w_cancel - U(6), row_y));
     if (sk(cancel, nullptr, Tone::Glass, SkSize::Md, 0, false, "##ask_cancel")) closed = true;
-    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(6), row_y));
-    if (sk(yes, nullptr, danger ? Tone::Red : Tone::On, SkSize::Md, 0, false, "##ask_yes")) {
-        confirmed = true;
-        ImGui::CloseCurrentPopup();
+    if (yes) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes + U(4), row_y));
+        if (sk(yes, nullptr, danger ? Tone::Red : Tone::On, SkSize::Md, 0, false, "##ask_yes")) {
+            confirmed = true;
+            ImGui::CloseCurrentPopup();
+        }
     }
     ImGui::SetItemDefaultFocus();
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
@@ -3461,11 +3533,12 @@ void draw_mods_page() {
             int chosen = -1;
             const std::string current = mods::option_choice(s.ie_ini, mod->name, o);
             for (size_t i = 0; i < o.choices.size(); i++) {
-                labels.push_back(o.choices[i].label.get(language));
+                labels.push_back(ui::L_file(o.choices[i].label.get(language).c_str()));
                 if (o.choices[i].id == current) chosen = int(i);
             }
             ImGui::PushID(o.id.c_str());
-            if (choice_row("##choice", o.label.get(language).c_str(), chosen, labels, o.hint.get(language).c_str())) {
+            if (choice_row("##choice", ui::L_file(o.label.get(language).c_str()), chosen, labels,
+                           ui::L_file(o.hint.get(language).c_str()))) {
                 mods::set_option_choice(s.ie_ini, mod->name, o.id, o.choices[size_t(chosen)].id);
                 s.save();
             }
