@@ -69,6 +69,13 @@ void theme_plate(ImDrawList *dl, ImVec2 lo, ImVec2 hi, Plate state, float round 
     }
 }
 
+// Behind a page with nothing of the game under it.
+void theme_ground(ImDrawList *dl, ImVec2 size) {
+    dl->AddRectFilled(ImVec2(0, 0), size, kTheme.ground);
+    dl->AddRectFilledMultiColor(ImVec2(size.x * 0.3f, 0), ImVec2(size.x, size.y * 0.7f), faded(kTheme.light, 0.1f), kTheme.light,
+                                faded(kTheme.light, 0), faded(kTheme.light, 0));
+}
+
 // The key or the button bound to a control, for the device used last; nothing when none is bound.
 struct ControlKey {
     int code = 0;

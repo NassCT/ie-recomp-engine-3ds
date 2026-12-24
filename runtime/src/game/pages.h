@@ -1,0 +1,37 @@
+// The port's own pages in the place of the game's screens (docs/NATIVE-PAGES.md), as the window sees them: which one is
+// open and what it shows.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "items_view.h"
+#include "team_view.h"
+
+namespace game::pages {
+
+enum class Kind { None, Team, Items };
+
+struct View {
+    Kind kind = Kind::None;
+    TeamView team;
+    ItemsView items;
+    bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
+    bool typing() const { return kind == Kind::Team && team.mode == TeamMode::Typing; }
+};
+
+// Before the game starts, when its cartridge is the one the addresses belong to. NTR_NATIVE_SCREENS=0 keeps the game's
+// screens.
+void install();
+
+// Whether they take the place of the game's screens.
+void set_on(bool value);
+// Another state of the game was loaded.
+void state_loaded();
+
+// From the window's thread. False: none is open.
+bool shown(View &out);
+// The mouse on one of the areas of the page in `view`, or a letter typed.
+void press(const View &view, int area);
+
+} // namespace game::pages

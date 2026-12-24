@@ -651,6 +651,8 @@ inline constexpr UiText kUiPtBr[] = {
      "Triângulo"},
     {"Up",
      "Cima"},
+    {"Use",
+     "Usar"},
     {"VSync",
      "Vsync"},
     {"Volume",

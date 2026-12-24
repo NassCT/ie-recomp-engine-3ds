@@ -637,6 +637,8 @@ inline constexpr UiText kUiPl[] = {
      "Trójkąt"},
     {"Up",
      "Góra"},
+    {"Use",
+     "Użyj"},
     {"VSync",
      "Vsync"},
     {"Volume",

@@ -63,7 +63,20 @@ std::optional<Technique> technique(const Memory &m, uint32_t id);
 std::string technique_name(const Technique &t);
 int technique_level(const Technique &t, int uses); // 1 to 5; 0 when none is shown
 
+// An item of the game's table, by its number.
+struct Item {
+    uint8_t kind = 0; // 1 drink, 2 food, 3 meal, 9 a map, 11 and 12 the story's things, 21 kit, 22 boots, 23 gloves, 24, 25...
+    uint16_t points = 0; // what it gives back; over 0x4000, the number of what it adds to who wears it
+    uint16_t price = 0, number = 0;
+    bool worn() const { return points >= 0x4000; }
+};
+std::optional<Item> item(const Memory &m, uint32_t id);
+int item_count(const Memory &m, uint32_t id); // ours, those worn included
 std::string item_name(uint32_t item);
+std::string item_words(uint32_t item); // what the game says of it
+
+// The team that plays: who has each of its 16 spots, the first eleven on the pitch; 0: nobody.
+uint32_t team_uid(const Memory &m, int spot);
 
 std::optional<team::Formation> formation(uint32_t number); // from 1
 
