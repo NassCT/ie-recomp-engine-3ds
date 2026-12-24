@@ -15,6 +15,7 @@ constexpr uint32_t kLayoutEntries = 0x24u;    // 48 entries of 0x4C bytes
 constexpr uint32_t kLayoutStride = 0x4Cu;
 constexpr int kLayoutCount = 48;
 constexpr uint32_t kRoster = 0x08B1E390u;
+constexpr uint32_t kMatch = 0x08B1E0C0u, kRestart = 0x1A8u; // a pointer to the match; which restart is waited for, 0 in play
 constexpr uint32_t kBall = 0x08B442E0u;
 constexpr uint32_t kCameraX = 0x08B1E3E4u;    // world units at the left and top of the touch screen
 constexpr uint32_t kCameraZ = 0x08B1E3E8u;
@@ -248,6 +249,8 @@ std::vector<Area> read_areas(const Memory &m) {
         const auto word = [&](uint32_t at) { return int(int32_t(m.u32(e + at))); };
         // screen 0, a layer the game's hit test looks at, a size, not hidden
         if (!id || m.u8(e) != 0 || m.u8(e + 3) >= 3 || word(0x2C) <= 0 || word(0x34) > 0) continue;
+        // Technique or plain shot, in a penalty shoot-out; at a penalty the game leaves it there, not drawn and dead.
+        if ((id == kTechniques[1] || id == kTechniques[2]) && !m.u8(e + 5)) continue;
         const int px = word(0x0C) * 10, py = word(0x10) * 10; // tiles of 8 DS pixels
         const Area a{id, px + word(0x24), py + word(0x28), px + word(0x2C), py + word(0x30)};
         if (a.x1 - a.x0 < 8 || a.y1 - a.y0 < 8 || a.cx() < 0 || a.cx() > 319 || a.cy() < 0 || a.cy() > 239) continue;
@@ -539,6 +542,12 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         selected_ = nearest_ours(f, f.bx, f.bz, me);
         chase_ = 0;
         out.log = text("player %d", selected_);
+        return out;
+    }
+    // A restart, and its kicker is not at the ball yet: a run asked now would take him away, and a penalty waits for ever.
+    const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
+    if (f.holder < 0 && match && m.readable(match + kRestart, 1) && m.u8(match + kRestart)) {
+        chase_ = 0;
         return out;
     }
     if (kicker < 0 && (pad.down & kA) && me >= 0) {

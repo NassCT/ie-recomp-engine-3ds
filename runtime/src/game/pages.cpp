@@ -2,6 +2,7 @@
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
+#include "binder_page.h"
 #include "pages.h"
 
 #include <cstdlib>
@@ -12,6 +13,8 @@
 #include "formation_page.h"
 #include "items_page.h"
 #include "native_page.h"
+#include "save_page.h"
+#include "shop_page.h"
 #include "team_page.h"
 #include "techniques_page.h"
 
@@ -24,6 +27,9 @@ void install() {
     equipment_page::install();
     formation_page::install();
     techniques_page::install();
+    save_page::install();
+    shop_page::install();
+    binder_page::install();
     field_menu::install();
 }
 
@@ -31,10 +37,7 @@ void set_on(bool value, bool touch) {
     native::set_on(value);
     field_menu::set_on(touch);
 }
-void state_loaded() {
-    native::state_loaded();
-    field_menu::state_loaded();
-}
+void state_loaded() { field_menu::state_loaded(); } // the pages see it by themselves
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {
@@ -43,6 +46,9 @@ bool shown(View &out) {
                : equipment_page::shown(out.equipment) ? Kind::Equipment
                : formation_page::shown(out.formation) ? Kind::Formation
                : techniques_page::shown(out.techniques) ? Kind::Techniques
+               : save_page::shown(out.save)           ? Kind::Save
+               : shop_page::shown(out.shop)           ? Kind::Shop
+               : binder_page::shown(out.binder)        ? Kind::Binder
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -56,6 +62,9 @@ void press(const View &view, int area) {
         case Kind::Equipment: return equipment_page::press(area);
         case Kind::Formation: return formation_page::press(area);
         case Kind::Techniques: return techniques_page::press(area);
+        case Kind::Save: return save_page::press(area);
+        case Kind::Shop: return shop_page::press(area);
+        case Kind::Binder: return binder_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

@@ -86,20 +86,23 @@ inline bool can_take_off(const Page& p, const Facts& f) {
 // The best a player can have on, of our own: by the reckoning of the best team (team_pitch.h), FP and TP counting little.
 inline float value(const Thing& t, int position) { return t.item ? team::rating(t.gives, position) + float(t.gives[7] + t.gives[8]) * 0.05f : 0.0f; }
 
-// A thing of the bag, against what is worn in its place and the others offered before. The two accessories keep their
-// places: one of the kind of what is there, or in a free one.
+// The place a thing takes, -1: they cannot wear it. The two accessories keep their places: one of the kind of what is
+// there, or in a free one.
+inline int place_for(int kind, const Thing (&worn)[kEquipSlots], bool keeper) {
+    if (kind == kBootsKind) return kBoots;
+    if (kind == kGlovesKind) return keeper ? kGloves : -1;
+    if (kind != kBracelet && kind != kPendant) return -1;
+    const uint16_t first = worn[kFirst].item, second = worn[kSecond].item;
+    if (first && worn[kFirst].kind == kind) return kFirst;
+    if (second && worn[kSecond].kind == kind) return kSecond;
+    if (!first && !second) return kind == kBracelet ? kFirst : kSecond;
+    return !first ? kFirst : !second ? kSecond : -1;
+}
+
+// A thing of the bag, against what is worn in its place and the others offered before.
 inline void offer(Facts& f, const Thing& t) {
     if (t.item == f.plain_boots || t.item == f.plain_gloves) return;
-    int slot = -1;
-    if (t.kind == kBootsKind) slot = kBoots;
-    else if (t.kind == kGlovesKind) slot = f.keeper ? kGloves : -1;
-    else if (t.kind == kBracelet || t.kind == kPendant) {
-        const uint16_t first = f.worn[kFirst].item, second = f.worn[kSecond].item;
-        if (first && f.worn[kFirst].kind == t.kind) slot = kFirst;
-        else if (second && f.worn[kSecond].kind == t.kind) slot = kSecond;
-        else if (!first && !second) slot = t.kind == kBracelet ? kFirst : kSecond;
-        else slot = !first ? kFirst : !second ? kSecond : -1;
-    }
+    const int slot = place_for(t.kind, f.worn, f.keeper);
     if (slot < 0) return;
     const Thing& now = f.best[slot].item ? f.best[slot] : f.worn[slot];
     if (value(t, f.position) > value(now, f.position) + 0.01f) f.best[slot] = t;

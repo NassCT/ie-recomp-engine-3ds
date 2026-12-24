@@ -75,6 +75,19 @@ enum class Stage {
     TimeOut,
     Change,    // the rival's substitutions, until the player goes on
     Stats,     // the figures, at half-time and at the end
+    Challenge, // who comes to play a match of four
+    Penalties, // the shoot-out: the game still asks for the corner, ours only shows the kicks
+};
+
+// What comes after the figures, when it is not the second half of what is being played.
+enum class Next { Other, ExtraTime, Penalties };
+
+struct ShootOut {
+    enum class Kick : uint8_t { None, Goal, Miss };
+    static constexpr int kKicks = 5;
+    int goals[2] = {0, 0};
+    Kick kicks[2][kKicks] = {};
+    int turn = 0; // the team that kicks
 };
 
 struct Change {
@@ -90,6 +103,11 @@ struct Goal {
 struct Figures {
     int shots = 0, techniques = 0, possession = 0; // possession: out of a hundred
     std::vector<Goal> goals;
+};
+
+struct Rival {
+    int player = -1;    // a roster id
+    bool fresh = false; // never met before
 };
 
 constexpr int kMostCommands = 10; // 8 of the game's list and the two extra ones
@@ -109,16 +127,22 @@ struct Match {
     bool scene = false;      // the field, or the 3D scene of a technique or of a shot
     bool play = false;       // the ball is in play: nothing else has the screen
     int score[2] = {0, 0};
-    int seconds = 0;
+    int seconds = 0;         // of this half; those left in a match of four
+    int half = 1;            // 3 and 4 in extra time, 5 for the penalties
+    bool mini = false;       // four a side
+    std::string aim;         // what this match asks for to be won, in the game's bytes; often empty
     std::string team[2];     // in the game's bytes
     int team_number[2] = {0, 0}; // of team.pkb (cartridge_names.h): what the game's scoreboard shows
     Stage stage = Stage::Other;
-    std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu
+    std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu, kButtonRun
     int button = 0;                         // the one the buttons would press, 0 for none
     bool tap = false;                       // no button: the game goes on with a tap anywhere, or A
     bool kick_off = false;                  // the ball is on the middle of the field
     bool over = false;                      // Stats: of the whole match
+    Next next = Next::Other;                // Stats
+    ShootOut shoot_out;                     // Penalties
     std::vector<Change> changes;
+    std::vector<Rival> rivals; // Challenge: from the left
     Figures figures[2];
     int holder = -1;
     float ball_x = 0, ball_z = 0;
@@ -127,8 +151,8 @@ struct Match {
     Choice choice;
 };
 
-// The touch areas of the two buttons of a placement, a time-out and the figures.
-constexpr int kButtonGo = 0x01, kButtonMenu = 0x02;
+// The touch areas of the buttons of a placement, a time-out and the figures; running away, from a match met in the street.
+constexpr int kButtonGo = 0x01, kButtonMenu = 0x02, kButtonRun = 0x03;
 
 // Everything above. `manager`: the play manager. Outside a match, a Match that is not `on`.
 Match read(const button_play::Memory &m, Calls &game, uint32_t manager);

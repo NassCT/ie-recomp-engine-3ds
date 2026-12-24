@@ -82,6 +82,9 @@ add_library(runtime OBJECT
     runtime/src/game/native_page.cpp
     runtime/src/game/team_page.cpp
     runtime/src/game/techniques_page.cpp
+    runtime/src/game/binder_page.cpp
+    runtime/src/game/save_page.cpp
+    runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
     runtime/src/game/equipment_page.cpp
     runtime/src/game/formation_page.cpp
@@ -970,6 +973,49 @@ else()
     target_compile_options(test_techniques_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_techniques_rules COMMAND test_techniques_rules)
+
+# the Save page: its rules
+add_executable(test_save_rules
+    runtime/tests/test_save_rules.cpp
+)
+target_include_directories(test_save_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_save_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_save_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_save_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_save_rules COMMAND test_save_rules)
+
+add_executable(test_shop_rules
+    runtime/tests/test_shop_rules.cpp
+)
+target_include_directories(test_shop_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_shop_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_shop_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_binder_rules
+    runtime/tests/test_binder_rules.cpp
+)
+target_include_directories(test_binder_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_binder_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_binder_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_binder_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_binder_rules COMMAND test_binder_rules)
 
 # the field's menu: what a click is
 add_executable(test_field_menu
