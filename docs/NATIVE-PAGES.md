@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -38,11 +38,13 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/shop_page.cpp`, `shop_rules.h`, `worn.h` | the shops: what is sold, buying, selling, putting on; its rules: `test_shop_rules` |
 | `game/binder_page.cpp`, `binder_rules.h`, `list_rules.h` | the techniques index; its rules: `test_binder_rules` |
 | `game/index_page.cpp`, `index_rules.h` | the players index; its rules: `test_index_rules` |
+| `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
+| `game/units.cpp` | who the cartridge knows: the players, the people of the story, and their faces |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -229,6 +231,24 @@ screen stays the game's until B leads back to it.
   told once they have joined, or once their team was played against. `0xAF7BC` takes "new" away, when the cursor comes on them.
 - **The way to join**: `0xA89F4`, numbers of the game's texts.
 
+## Blog
+
+The posts the story has given on the left, the one under the cursor on the right with its comment. It opens on the first post
+not read, else on the latest.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| read a post | click, the wheel | up, down; left, right, L, R seven at a time |
+| go to the next one not read | its button | A, Y |
+| leave | its button | B |
+
+What the game's code says: the screen keeps its state at +0x34 (8 the list, 9 a post, 10 leaving) and the page of its list, four posts,
+at +0x3C. The posts are 188 entries of 4 bytes at `0x08B380A8`: a number (0: none), what is known (bit 0 not read, bit 1 the comment
+is shown), whom it is about. The number is a line of `script/blogpost.dat` (590 bytes: who writes, the shirt, the expression, the title at
++8, the text at +0x4A, the comment at +0x24C, a line of `script/blogres.dat`, 266 bytes, its text at +8). In a text the first `%s` is the full
+name, the second the nickname; the posts 8 and 10 speak of an item (its byte +0x25). The three managers are not players: they are in
+`logic/unitbase_npc.dat` (80 bytes a line: the name at +0x10, the uid at +0x40, the head at +0x42).
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -300,3 +320,7 @@ name, left and opened again, buttons and mouse. Not seen: a technique known by m
 Players index, same save: the 27 players known out of 1615 and the four teams of the game's own lists, in the same order; the sheets of a
 player met, of one from a capsule machine and of one of another team beside the game's; the new marks, "new only", the search
 typed, both ways to leave a filter, a savestate taken on the page and one taken in the game's own list. Not seen: a gamepad, Windows, every way to join.
+
+Blog, same save, 2026-12-24, French: its fifteen posts in the order of the game's own list, the first ones with the same faces, texts and
+comments; the marks "new" going away, the next one not read, buttons and mouse, left and opened again, a savestate taken on
+the page; posts put in memory for a player, for one named twice and for an item. Not seen: a gamepad, Windows.

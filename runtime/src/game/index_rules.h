@@ -76,7 +76,7 @@ inline std::vector<int16_t> list_of(const Page& p, const Book& book, const Facts
         if (!listed(f, who, p.tab)) continue;
         if (!filtered(p) && p.tab != kIndexClub && who.group[p.tab] != p.group) continue;
         if (p.only_new && !(f.known[i] && was_new(p, i))) continue;
-        if (!wanted.empty() && !(f.known[i] && (who.name.find(wanted) != std::string::npos || (f.known[i] == 2 && who.whole.find(wanted) != std::string::npos)))) continue;
+        if (!wanted.empty() && !(f.known[i] && (who.name.find(wanted) != std::string::npos || who.whole.find(wanted) != std::string::npos))) continue;
         out.push_back(int16_t(i));
     }
     std::stable_sort(out.begin(), out.end(), [&](int16_t a, int16_t b) { return book.players[size_t(a)].group[p.tab] < book.players[size_t(b)].group[p.tab]; });

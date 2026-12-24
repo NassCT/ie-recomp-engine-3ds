@@ -6,6 +6,7 @@
 #pragma once
 
 #include "binder_view.h"
+#include "blog_view.h"
 #include "equipment_view.h"
 #include "field_menu_view.h"
 #include "formation_view.h"
@@ -18,7 +19,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -31,6 +32,7 @@ struct View {
     ShopView shop;
     BinderView binder;
     IndexView index;
+    BlogView blog;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool typing() const { return (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }

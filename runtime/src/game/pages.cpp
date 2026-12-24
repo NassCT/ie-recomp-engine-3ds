@@ -3,6 +3,7 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "binder_page.h"
+#include "blog_page.h"
 #include "pages.h"
 
 #include <cstdlib>
@@ -32,6 +33,7 @@ void install() {
     shop_page::install();
     binder_page::install();
     index_page::install();
+    blog_page::install();
     field_menu::install();
 }
 
@@ -52,6 +54,7 @@ bool shown(View &out) {
                : shop_page::shown(out.shop)           ? Kind::Shop
                : binder_page::shown(out.binder)        ? Kind::Binder
                : index_page::shown(out.index)          ? Kind::Index
+               : blog_page::shown(out.blog)            ? Kind::Blog
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -69,6 +72,7 @@ void press(const View &view, int area) {
         case Kind::Shop: return shop_page::press(area);
         case Kind::Binder: return binder_page::press(area);
         case Kind::Index: return index_page::press(area);
+        case Kind::Blog: return blog_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

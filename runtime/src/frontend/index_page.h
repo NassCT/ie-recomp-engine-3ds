@@ -72,13 +72,14 @@ void index_search(ImDrawList *dl, const IndexView &v, ImVec2 lo, ImVec2 hi) {
 void index_ways(ImDrawList *dl, const IndexView &v, float x, float cy, float right) {
     const struct { const char *label; const std::string &text; } said[] = {
         {ui::L("Joins by:"), v.way}, {ui::L("Met at:"), v.place}, {ui::L("Capsule machine:"), v.machine}, {ui::L("Coin:"), v.coin}};
-    float wide = 0; // smaller in a narrow window, so that nothing of it is cut
+    float wide = 0; // smaller in a narrow window
     for (const auto &[label, text] : said)
         if (!text.empty()) wide += text_size(g_st.fonts.label, 16, label).x + U(6) + text_size(g_st.fonts.heavy, 16, text.c_str()).x + U(20);
     if (wide <= 0) return;
     const float size = std::max(16 * std::min((right - x) / wide, 1.0f), 10.0f);
     for (const auto &[label, text] : said) {
         if (text.empty()) continue;
+        if (right - x < U(60)) return; // no room left in a very narrow window
         x += kit_text(dl, g_st.fonts.label, size, x, cy, kTheme.soft, label, right - x) + U(6);
         x += kit_text(dl, g_st.fonts.heavy, size, x, cy, kTheme.ink, text.c_str(), right - x) + U(size * 1.2f);
     }

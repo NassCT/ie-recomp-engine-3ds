@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <iterator>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -18,6 +17,7 @@
 #include "native_page.h"
 #include "portrait.h"
 #include "roster.h"
+#include "units.h"
 
 namespace game::index_page {
 namespace {
@@ -55,7 +55,7 @@ constexpr uint32_t kTeamsMet = kSave + 0x4F8, kMostTeams = 64;
 bool marked(uint32_t bits, uint32_t number) { return memory.u8(bits + number / 8) >> (number % 8) & 1; }
 
 // The lines of the cartridge's files.
-constexpr size_t kUnitLine = 104, kProfile = 256, kPlayerLine = 44, kTeamLine = 40, kPlaceLine = 44, kRosterPlaces = 32; // the last four of a roster are not of the team
+constexpr size_t kProfile = 256, kPlayerLine = 44, kTeamLine = 40, kPlaceLine = 44, kRosterPlaces = 32; // the last four of a roster are not of the team
 constexpr int kClub = 1, kUnlisted = 0x449, kElsewhere = 98; // the place of who is found at none
 
 struct Way { // how a player joins the club
@@ -88,10 +88,8 @@ int letter_of(const std::string &name) { // of a name made plain; another sign t
 const Cartridge &cartridge() {
     static const Cartridge made = [] {
         Cartridge c;
-        const std::vector<uint8_t> &units = translated_file("logic/unitbase.dat"), &players = translated_file("logic/usearch.dat");
+        const std::vector<uint8_t> &players = translated_file("logic/usearch.dat");
         const std::vector<uint8_t> &areas = translated_file("logic/BinderData_AREA.dat"), &played = translated_file("logic/BinderData_O.dat");
-        std::unordered_map<uint16_t, uint16_t> number; // of a uid, their line of unitbase.dat
-        for (size_t i = 1; (i + 1) * kUnitLine <= units.size(); i++) number.try_emplace(le16(&units[i * kUnitLine + 0x4E]), uint16_t(i));
         for (size_t at = 0; at + kPlaceLine <= areas.size(); at += kPlaceLine)
             if (const uint16_t id = le16(&areas[at + 2])) c.places.push_back({file_text(areas, at + 4, 32), uint8_t(id)});
 
@@ -103,16 +101,15 @@ const Cartridge &cartridge() {
         std::vector<Listed> listed;
         for (size_t at = 0; at + kPlayerLine <= players.size(); at += kPlayerLine) {
             const uint8_t *const l = &players[at];
-            const uint16_t uid = le16(l + 0x24);
-            const auto unit = number.find(uid);
-            if (uid && unit != number.end() && l[0x2B] & 2) listed.push_back({uid, unit->second, l[0x2A], {l[0x26], l[0x2B], l[0x28]}});
+            const uint16_t uid = le16(l + 0x24), unit = unit_line(uid);
+            if (unit && l[0x2B] & 2) listed.push_back({uid, unit, l[0x2A], {l[0x26], l[0x2B], l[0x28]}});
         }
         const auto add = [&](const Listed &who) -> index::Entry & {
-            const size_t at = who.unit * kUnitLine;
+            const Unit unit = unit_at(who.unit);
             index::Entry &e = c.book.players.emplace_back();
             c.ways.push_back(who.way);
             e.uid = who.uid, e.unit = who.unit;
-            e.name = team::plain(file_text(units, at + 0x1C, 16)), e.whole = team::plain(file_text(units, at, 28));
+            e.name = team::plain(unit.nickname), e.whole = team::plain(unit.name);
             return e;
         };
         for (const Listed &who : listed) {
@@ -219,9 +216,9 @@ private:
                 leaving_ = kFadeFrames;
             }
             index::keep_in_range(page_, book, facts_);
-            // Not while a name is typed: whoever comes first for one letter was not looked at.
+            // Only in the grid: whoever comes first for one letter typed, or in a team gone through, was not looked at.
             if (const int who = index::chosen(page_, index::list_of(page_, book, facts_));
-                who >= 0 && facts_.fresh[size_t(who)] && index::mode_of(page_) != IndexMode::Typing)
+                who >= 0 && facts_.fresh[size_t(who)] && index::mode_of(page_) == IndexMode::Grid)
                 game(code::kNotNew, {kNew, book.players[size_t(who)].uid});
         }
         const int who = index::chosen(page_, index::list_of(page_, book, facts_));
@@ -261,38 +258,25 @@ void IndexScreen::describe(IndexView &v) {
     const std::vector<int16_t> list = index::list_of(p, c.book, f);
     v.count = int(list.size()), v.line = p.line, v.scroll = p.scroll;
 
-    const std::vector<uint8_t> &units = translated_file("logic/unitbase.dat");
     int unpacked = 0; // faces drawn for the first time: a few in each picture, so that scrolling never waits
     const auto show = [&](size_t number, IndexCell &out) {
         const index::Entry &who = c.book.players[number];
         out.known = IndexCell::Known(f.known[number]);
         if (!f.known[number]) return;
         out.fresh = f.fresh[number] || (p.only_new && index::was_new(p, number));
-        const size_t line = who.unit * kUnitLine;
-        const uint8_t *const u = &units[line];
-        Person person; // the start of an entry of the roster is a line of this file
-        person.uid = who.uid;
-        person.head = le16(u + 0x50), person.build = u[0x52], person.neck = u[0x5C], person.girl = u[0x5A] == 2;
-        out.who.uid = who.uid;
-        out.who.name = file_text(units, line + 0x1C, 16);
-        out.who.position = u[0x5D] >> 5, out.who.element = std::min<int>(u[0x62], 4);
-        person.keeps_goal = out.who.position == 1;
         const int team = who.group[kIndexRivals];
-        Portrait face;
-        unpacked += portrait(memory, person, team >= 0 ? Shirt{c.teams[size_t(team)].shirt, true} : shirt(memory), unpacked < 3, face);
-        out.who.picture_id = face.id;
-        out.who.picture = std::move(face.picture);
+        unpacked += show_unit(memory, unit_at(who.unit), team >= 0 ? Shirt{c.teams[size_t(team)].shirt, true} : shirt(memory), unpacked < 3, out.who);
     };
     if (const int who = index::chosen(p, list); who >= 0) {
         show(size_t(who), v.chosen);
-        const size_t line = c.book.players[size_t(who)].unit * kUnitLine;
+        const Unit unit = unit_at(c.book.players[size_t(who)].unit);
         if (f.known[size_t(who)]) {
-            v.full_name = file_text(units, line, 28);
+            v.full_name = unit.name;
             v.way = said_.way, v.machine = said_.machine, v.coin = said_.coin;
             for (const Place &place : c.places)
                 if (place.id == c.ways[size_t(who)].place) v.place = place.name;
         }
-        if (f.known[size_t(who)] == 2) v.about = file_text(translated_file("logic/unitbase.STR"), size_t(le16(&units[line + 0x66])) * kProfile, kProfile);
+        if (f.known[size_t(who)] == 2) v.about = file_text(translated_file("logic/unitbase.STR"), unit.profile * kProfile, kProfile);
     }
     for (int i = 0; i < index_columns(p.tab) * kIndexRows; i++)
         if (const size_t at = size_t(p.scroll * index_columns(p.tab) + i); at < list.size()) show(size_t(list[at]), v.shown[i]);

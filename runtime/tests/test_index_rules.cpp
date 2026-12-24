@@ -158,8 +158,9 @@ void search() {
     CHECK(list_of(p, b, f).empty());  // nothing is said of who was not met
     click(p, b, f, kTeamSearchClear);
     for (const char c : {'w', 'h', 'o'}) click(p, b, f, kTeamType + c);
-    CHECK(list_of(p, b, f).empty());  // the full name of who has joined only
-    f.known[7] = 2;
+    CHECK(list_of(p, b, f).size() == 29);  // the full name too, as the sheet shows it
+    std::fill(f.known.begin(), f.known.end(), uint8_t(0));
+    f.known[7] = 1;
     CHECK(list_of(p, b, f) == std::vector<int16_t>{7});
     CHECK(!press(p, b, f, kB, 0).leave && mode_of(p) == IndexMode::Grid && p.search[0]);
     CHECK(!press(p, b, f, kB, 0).leave && !p.search[0]);
