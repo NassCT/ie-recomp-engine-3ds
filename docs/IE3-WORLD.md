@@ -47,6 +47,9 @@ u8 argument, u8 size (header included).
     from is not known. The player then waits in a place, and may ask for up to three short matches in a row.
   - **Capsule machines**: `CapsulePoint.dat`, 36 bytes a machine (name, then level). A player of machine 1 joined
     at its level, 8.
+  - Byte 0x2B is 0x12 for every player who waits somewhere through one of the two terminals; on those lines 0x26 is the
+    price line. In Team Ogre Attacks! the 247 transfers all have line 10; the relations map's players have 201 or 251,
+    which are not their price; 25 others have 252 or 254, not understood. The lines from 215 on of `HeadhuntData.dat` are all (5, 10): filler.
   - `ScoutData.dat` has the same lines as `HeadhuntData.dat` with other numbers (line 10: level 4, cost 10); no
     screen that uses it was found.
 - `item.dat`: 44 bytes, every byte hidden as the name's are (`rotl6(b ^ 0xAD)`):
