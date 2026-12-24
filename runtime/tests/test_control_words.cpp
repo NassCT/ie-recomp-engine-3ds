@@ -53,6 +53,7 @@ void sentences() {
     CHECK(fill("Hold {OTHER}.", w).empty());
     CHECK(game_bytes("Entrée") == "Entr\xBA" "e");
     CHECK(game_bytes("¿Qué? ¡Sí!") == "\xA5Qu\xBA? \xDFS\xBE!");
+    CHECK(game_bytes("ÑÒÌ") == "\xA9\xAA\xDC"); // the keys of the Spanish and Italian keyboards
     CHECK(game_bytes("\u3042").empty());
     // ten pixels a letter, rows of less than 100, two rows a page
     const auto ten = [](const char *) { return 10; };
