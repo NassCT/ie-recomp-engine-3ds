@@ -226,7 +226,9 @@ void test_block() {
     a.down = a.held = bp::kA;
     CHECK(chooser.frame(v, none, 2).take == 0x2C);
     w.choice.us = 3;
-    CHECK(chooser.frame(w, a, -1).take == -1 && chooser.line() == 2);
+    CHECK(chooser.frame(w, a, -1).take == -1);
+    for (int i = 0; i < 40; i++) chooser.frame({}, none, -1); // no menu for a while
+    CHECK(chooser.frame(w, none, -1).take == -1 && chooser.line() == 2);
     for (int i = 0; i < 20; i++) chooser.frame(w, none, -1);
     CHECK(chooser.frame(w, a, -1).take == 0x2C);
     f.why[200] = 8; // refused: still where the choice starts, A never lets the shot go by itself

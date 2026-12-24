@@ -290,15 +290,17 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
     const Choice &c = v.choice;
     const int n = int(c.commands.size());
     if (rest_ > 0) rest_--;
+    if (switched_ > 0) switched_--;
     if (!c.waiting || n == 0) {
-        *this = Chooser{rest_, switched_ && rest_ > 0};
+        *this = Chooser{rest_, v.play ? 0 : switched_};
+        if (switched_ > 0) out.taken = kA | kB | kX | kY | kDirections; // the next player's menu is on its way
         return out;
     }
     uint32_t key = uint32_t(c.face) * 64 + uint32_t(c.us) + 1;
     for (const Command &one : c.commands) key = key * 1000003u + uint32_t(one.id + 512 * int(one.extra));
     if (key != shown_) {
-        const bool switched = switched_ && rest_ > 0; // the same button again goes on to the one after
-        *this = Chooser{rest_, false};
+        const bool switched = switched_ > 0; // the same button again goes on to the one after
+        *this = Chooser{rest_, switched_};
         shown_ = key;
         steered_ = true; // the direction held on the field is not a choice yet
         for (int i = n; i-- > 0;)
@@ -321,7 +323,7 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
     if (rest_ == 0 && ((pad.down & kA) || (clicked >= 0 && clicked < n))) {
         out.take = c.commands[size_t(line_)].place;
         if (c.commands[size_t(line_)].refusal == Refusal::None) rest_ = 15;
-        switched_ = c.commands[size_t(line_)].extra == Extra::NextPlayer;
+        switched_ = c.commands[size_t(line_)].extra == Extra::NextPlayer ? 90 : 0;
     }
     if (rest_ == 0 && out.take < 0 && (pad.down & kB))
         for (const Command &one : c.commands)

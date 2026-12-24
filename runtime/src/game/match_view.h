@@ -118,13 +118,13 @@ public:
     int line() const { return line_; } // the one chosen, in Choice::commands
 
 private:
-    Chooser(int rest, bool switched) : rest_(rest), switched_(switched) {}
+    Chooser(int rest, int switched) : rest_(rest), switched_(switched) {}
 
     int line_ = 0;
     uint32_t shown_ = 0; // which choice the line belongs to
     bool steered_ = false;
     int rest_ = 0;       // frames before another one can be taken: the game is closing its menu
-    bool switched_ = false; // the last one taken was "next player"
+    int switched_ = 0;   // frames for the game to show the next player, once his button was taken
 };
 
 } // namespace game::match_view
