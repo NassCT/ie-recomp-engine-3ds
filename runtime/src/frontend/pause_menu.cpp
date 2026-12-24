@@ -1126,8 +1126,8 @@ bool interface_row() {
     if (changed) s.screens = index == 1 ? "native" : "original";
     static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
     int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
-    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Console pixels"), ui::L("Game font, HD"), ui::L("Menu font")},
-                   ui::L("The letters of the game's texts. Console pixels: as on the 3DS. Game font, HD: the same letters with clean edges. Menu font: the one of these menus.")))
+    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original HD"), ui::L("Sharp")},
+                   ui::L("Original: the 3DS's letters. Original HD: the same ones, sharp at your screen's resolution. Sharp: another font, simpler.")))
         s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
     return changed;
 }
