@@ -31,7 +31,7 @@ std::array<Words, 3> words_now;
 std::string look_now;
 uint32_t words_count = 1; // one more at each change of the words
 std::atomic<uint32_t> version_now{1};
-std::map<std::tuple<uint64_t, uint32_t, bool>, Entry> entries; // by hash, scale, and drawn again or not
+std::map<std::tuple<uint64_t, uint32_t, Style>, Entry> entries; // by hash, scale, and what it is drawn over
 std::vector<Request> requests;
 uint64_t clock_now = 0;
 
@@ -169,22 +169,23 @@ bool words(Language language, Words &out) {
 
 uint32_t version() { return version_now.load(std::memory_order_acquire); }
 
-std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, bool smooth,
+std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32_t scale, Style style,
                                    const std::function<void(uint8_t *)> &decode) {
     if (spots(hash).empty()) return nullptr;
     std::lock_guard lk(lock);
     if (!words_on) return nullptr;
-    Entry &e = entries[{hash, scale, smooth}];
+    Entry &e = entries[{hash, scale, style}];
     e.used = ++clock_now;
     if (e.words != words_count) {
         e.words = words_count;
-        Request r{hash, w, h, scale, words_count, smooth, std::vector<uint8_t>(size_t(w) * h * 4)};
+        Request r{hash, w, h, scale, words_count, style, std::vector<uint8_t>(size_t(w) * h * 4)};
         decode(r.original.data());
         requests.push_back(std::move(r));
     }
     std::shared_ptr<const Image> image = e.image; // the one of the words before, until the new one is there
     if (!image) // or the other drawing of it, just after a change of interface
-        if (const auto other = entries.find({hash, scale, !smooth}); other != entries.end()) image = other->second.image;
+        for (const Style s : {Style::Squares, Style::Texts, Style::Smooth})
+            if (const auto other = entries.find({hash, scale, s}); !image && other != entries.end()) image = other->second.image;
     while (entries.size() > kKept) {
         auto oldest = std::min_element(entries.begin(), entries.end(),
                                        [](const auto &a, const auto &b) { return a.second.used < b.second.used; });
@@ -200,7 +201,7 @@ std::vector<Request> take_requests() {
 
 void finish(const Request &r, Image image) {
     std::lock_guard lk(lock);
-    const auto it = entries.find({r.hash, r.scale, r.smooth});
+    const auto it = entries.find({r.hash, r.scale, r.style});
     if (it == entries.end() || r.words != words_count) return; // the words changed meanwhile
     it->second.image = std::make_shared<const Image>(std::move(image));
     version_now.fetch_add(1, std::memory_order_release);

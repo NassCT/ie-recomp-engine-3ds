@@ -19,6 +19,7 @@
 #include "pause_menu_kit.h"
 #include "settings.h"
 #include "ui/ui_lang.h"
+#include "video/picture_lines.h"
 #include "video/redraw.h"
 
 namespace frontend::control_art {
@@ -539,7 +540,15 @@ void letter(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float px, What what, bool pale
 // Each pixel of the original as a square of `scale`: they stay sharp, as the game draws them; or drawn again.
 words::Image enlarged(const words::Request &r) {
     words::Image out{r.w * r.scale, r.h * r.scale, r.scale, {}};
-    if (r.smooth && r.scale > 1) return out.rgba = redraw::enlarge(r.original.data(), r.w, r.h, int(r.scale)), out;
+    const picture_lines::Sheet *lines = r.style != words::Style::Squares && r.scale > 1 ? picture_lines::find(r.hash) : nullptr;
+    const auto write_lines = [&] {
+        if (lines) picture_lines::write(*lines, r.original.data(), out.rgba.data(), int(r.w), int(r.h), int(r.scale));
+    };
+    if (r.style == words::Style::Smooth && r.scale > 1) {
+        out.rgba = redraw::enlarge(r.original.data(), r.w, r.h, int(r.scale));
+        write_lines();
+        return out;
+    }
     out.rgba.resize(size_t(out.w) * out.h * 4);
     const size_t row = size_t(out.w) * 4;
     for (uint32_t y = 0; y < r.h; y++) {
@@ -547,6 +556,7 @@ words::Image enlarged(const words::Request &r) {
         for (uint32_t x = 0; x < out.w; x++) std::memcpy(to + x * 4, &r.original[(size_t(y) * r.w + x / r.scale) * 4], 4);
         for (uint32_t k = 1; k < r.scale; k++) std::memcpy(to + k * row, to, row);
     }
+    write_lines();
     return out;
 }
 
