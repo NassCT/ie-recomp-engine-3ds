@@ -76,6 +76,7 @@ enum class Stage {
     Change,    // the rival's substitutions, until the player goes on
     Stats,     // the figures, at half-time and at the end
     Challenge, // who comes to play a match of four
+    Replay,    // after a goal: watch its film again, or go on
     Penalties, // the shoot-out: the game still asks for the corner, ours only shows the kicks
     Reward,    // what a match won gives, and the levels gained
 };
@@ -173,7 +174,7 @@ struct Match {
     std::string team[2];     // in the game's bytes
     int team_number[2] = {0, 0}; // of team.pkb (cartridge_names.h): what the game's scoreboard shows
     Stage stage = Stage::Other;
-    std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu, kButtonRun
+    std::vector<button_play::Area> buttons; // the game's own under ours: kButtonGo, kButtonMenu, kButtonRun, and the two of Replay
     int button = 0;                         // the one the buttons would press, 0 for none
     bool tap = false;                       // no button: the game goes on with a tap anywhere, or A
     Restart restart = Restart::None;        // Placement
@@ -199,6 +200,7 @@ struct Match {
 
 // The touch areas of the buttons of a placement, a time-out and the figures; running away, from a match met in the street.
 constexpr int kButtonGo = 0x01, kButtonMenu = 0x02, kButtonRun = 0x03;
+constexpr int kButtonAgain = 0x1A, kButtonBack = 0x1B; // Replay
 
 // Everything above. `manager`: the play manager. Outside a match, a Match that is not `on`.
 Match read(const button_play::Memory &m, Calls &game, uint32_t manager);

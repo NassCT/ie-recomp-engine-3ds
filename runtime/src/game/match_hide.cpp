@@ -33,6 +33,7 @@ constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
 const GameMemory memory;
 uint32_t choice = 0, choice_class = 0; // the second scene whose choice is ours
 bool placed = false; // a placement is ours
+bool replay = false; // so are the two buttons after a goal
 bool dropped = false; // the last window was left out
 bool asked = false; // our display has it now
 bool words = false, words_mini = false; // across the screen, ours
@@ -90,7 +91,7 @@ bool window_picture(Ctx *ctx) {
 bool leave_out(Ctx *ctx, uint32_t target) {
     if (!on.load(std::memory_order_relaxed) || ctx->r[1] != kField || !on_field()) return false;
     if (placed && on_placement()) return true;
-    if (words) return target == kDrawWindow;
+    if (words || replay) return target == kDrawWindow;
     const uint32_t second = target == kDrawWindow ? scene(0x30) : 0;
     if (!second || (!asked && left <= 0)) return false;
     if (asked) choice = second, choice_class = memory.u32(second);
@@ -116,7 +117,7 @@ void waiting(bool now) {
     left = now ? kClosing : std::max(0, left - 1);
 }
 
-void placing(bool now) { placed = now; }
+void placing(bool now, bool after_goal) { placed = now, replay = after_goal; }
 
 void announcing(bool now, bool mini) { words = now, words_mini = mini; }
 

@@ -75,7 +75,7 @@ constexpr uint32_t kGrowthRead = 0x87Eu, kGrowthOne = 0x4ECu; // of the rules: t
 constexpr int kLastLevel = 99;
 constexpr float kMiddleX = 310, kMiddleZ = 383;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
-constexpr uint8_t kStatePlay = 4;
+constexpr uint8_t kStatePlay = 4, kStateReplay = 0x3D;
 // The state of the main scene and its step while it waits for a command (its touch handler, +0xD0E68).
 struct Wait {
     Face face;
@@ -275,6 +275,7 @@ Stage stage_of(const Memory &m, uint32_t scene) {
     if (type == kClassStats) return state <= kStatsLast ? Stage::Stats : Stage::Other;
     if (type == kClassPenalties) return Stage::Penalties;
     if (type == kClassReward) return Stage::Reward;
+    if (type == kClassAction && state == kStateReplay) return Stage::Replay;
     if (type != kClassPlacement) return Stage::Other;
     if (state == kStateChallenge && m.u32(scene + kShownCount) > 0) return Stage::Challenge;
     return button_play::shows_change(state) ? Stage::Change : Stage::Placement;
@@ -504,7 +505,8 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         if (const uint8_t how = m.u8(match + kRestart); how <= uint8_t(Restart::Corner)) out.restart = Restart(how);
     if (out.stage != Stage::Other) {
         for (const button_play::Area &b : button_play::read_areas(m)) {
-            if (b.id == kButtonGo || b.id == kButtonMenu || b.id == kButtonRun) out.buttons.push_back(b);
+            if (out.stage == Stage::Replay ? b.id == kButtonAgain || b.id == kButtonBack : b.id == kButtonGo || b.id == kButtonMenu || b.id == kButtonRun)
+                out.buttons.push_back(b);
             else if (out.stage != Stage::Stats && (b.id < kIconFirst || b.id > kIconLast)) out.on = false; // a button we don't know: the game's screen
         }
         if (out.stage == Stage::Stats) read_figures(m, match, out);
