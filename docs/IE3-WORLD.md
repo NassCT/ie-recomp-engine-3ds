@@ -79,9 +79,13 @@ when the match before it is marked as won.
 | 0 | Mr Firewill, dormitory, ground floor (`mr19i03`) |
 | 1 | the 13 matches played in the towns; the robot outside the club (`mr19b01`) only shows the results |
 | 2 | the robot of the headmaster's shelter (`mr07i01`) |
-| 3, 4, 5 | Sonny Raimon (`mr19i04`), Inspector Smith (`mr19i07`), Julia Blaze (`mr19b03`) |
+| 3, 4, 5 | David Evans (`mr28b01`), Inspector Smith (`mr19i07`), Julia Blaze (`mr19b03`) |
 | 6 | the robots hidden in twelve places, one match each; the results are in `mr19i01` |
-| 7, 8, 9 | David Evans (`mr28b01`), Lina Schiller (`mr16i07`), Lacey (`mr21i08`) |
+| 7, 8, 9 | Sonny Raimon (`mr19i04`), Lina Schiller (`mr16i07`), Lacey (`mr21i08`) |
+
+The number of shops is 50. 42 have a counter (the script 350704NN); the 8 others are sold by a character: his script
+36MMMMNN (model, number) calls `0x307E` with 10, then the shop, and the map's script 3502xxxx places him. All 50 were
+checked against the game or its scripts (see `ie3-annexes.md` in the project's repository).
 
 ## Characters of the story
 
