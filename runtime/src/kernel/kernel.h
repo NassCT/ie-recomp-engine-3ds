@@ -34,6 +34,7 @@ inline bool range_committed(uint32_t addr, uint64_t size) {
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -288,7 +289,7 @@ struct GuestCpu {
     uint32_t svc = 0, svc_addr = 0;
     bool on_fiber = false; // its host thread runs it on its fiber (tests call SVCs directly)
     bool used = false;
-    // Call hooks under way on its fibers (set_call_hook). Their frames hold what a savestate can't bring
+    // Call hooks under way on its fibers (add_call_hook). Their frames hold what a savestate can't bring
     // back: pointers to host memory, the compiler's stack guard. No state is saved or loaded, and none
     // is kept for the rewind, until they return (busy_threads).
     int host_frames = 0;
@@ -408,12 +409,13 @@ Kernel &k();
 // Resolves a guest code address (static .code or loaded CRO) using a per-thread cache.
 RecompFn lookup(uint32_t addr);
 
-// A function of the runtime run in place of two of the game's, when the game calls them through a
-// pointer (a C++ virtual function): it gets the address called and the recompiled code there, which
-// it may run itself. False: it did not, and the game's function runs once the hook has returned (better,
-// as no state can be saved while a hook is under way). Set before the game starts (game/button_play_hook.cpp).
+// A function of the runtime run in place of one of the game's, when the game calls it through a pointer (a C++
+// virtual function, or a call from one module to another): it gets the address called and the recompiled code there,
+// which it may run itself. False: it did not, and the game's function runs once the hook has returned (better, as no
+// state can be saved while a hook is under way). Several hooks may take the same address: the first added goes first,
+// and one that returns true ends the call. Added before the game starts, never while it runs.
 using CallHook = bool (*)(Ctx *ctx, uint32_t target, RecompFn fn);
-void set_call_hook(const std::array<uint32_t, 3> &addresses, CallHook hook);
+void add_call_hook(std::initializer_list<uint32_t> addresses, CallHook hook);
 
 void set_paused(bool paused);
 bool is_paused();

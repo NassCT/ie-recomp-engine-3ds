@@ -294,7 +294,7 @@ void install() {
     installed.store(true, std::memory_order_release);
     const char *off = std::getenv("NTR_BUTTON_PLAY");
     enabled = !(off && std::strcmp(off, "0") == 0);
-    kernel::set_call_hook({kPadDispatch, kTouchDispatch, kEventPad}, on_call);
+    kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad}, on_call);
 }
 
 View shown() {
