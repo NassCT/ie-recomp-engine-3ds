@@ -431,6 +431,19 @@ std::optional<Dump::RomfsFile> Dump::romfs_file(const std::string &path) {
     return RomfsFile{file_data_offset_ + data, size};
 }
 
+std::optional<Dump::RomfsFile> Dump::current_file(const std::string &path) {
+    std::lock_guard lk(read_lock_);
+    if (!index_romfs()) return std::nullopt;
+    const auto it = file_index_.find(path);
+    if (it == file_index_.end()) return std::nullopt;
+    RomfsFile f{};
+    std::memcpy(&f.offset, &file_meta_[it->second + 0x08], 8);
+    std::memcpy(&f.size, &file_meta_[it->second + 0x10], 8);
+    f.offset += file_data_offset_;
+    if (f.offset < file_data_offset_ || f.offset > romfs_size_ || f.size > romfs_size_ - f.offset) return std::nullopt;
+    return f;
+}
+
 std::vector<std::string> Dump::romfs_paths() {
     std::lock_guard lk(read_lock_);
     index_romfs();

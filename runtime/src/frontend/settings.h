@@ -108,6 +108,7 @@ struct Settings {
     std::string post_aa = "off";          // off, smaa (GPU renderer)
     bool integer_scale = false;           // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                 // 1..4: the window's size in stacked and side-by-side
+    bool native_screens = false;          // our own display instead of the game's, where there is one (match_hud.h)
     std::string cursor_stick = "right";   // the stick moving the stylus cursor: right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;

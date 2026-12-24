@@ -116,6 +116,7 @@ struct IeConfigValues {
     std::string post_aa = "off";               // off, smaa (GPU renderer)
     bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                      // 1..4: window size in stacked and side-by-side
+    bool native_screens = false;               // our own display of the matches (as the DS games' key)
 
     // [audio]
     int volume = 35;                      // 0..100

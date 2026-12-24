@@ -2,6 +2,8 @@
 // IE Recomp-styled in-game pause menu rendered over SDL_Renderer using Dear ImGui.
 #include <SDL3/SDL.h>
 
+#include "match_hud.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -77,6 +79,9 @@ void set_slow_notice(int from, int to, float shown);
 // What the buttons do on the screen of the match shown now (game/button_play.h): each a control
 // (settings.h) and its English text, in a free place of the window (pixels). None: nothing drawn.
 void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h);
+// Our own display of the match (match_hud.h), under the notices. Not shown(): nothing drawn.
+void set_match(match_hud::Scene scene);
+float interface_scale(); // [accessibility] ui_scale, 1 by default
 // Switches to Display and opens the Performance Benchmark result modal.
 void open_benchmark_results();
 bool is_modal_open();

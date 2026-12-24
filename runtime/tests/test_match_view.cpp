@@ -1,0 +1,263 @@
+// The match our own display reads (game/match_view.h), over a made-up memory laid out as the game's, with the game's
+// functions played by the test: who faces whom, the commands with their cost and why one is refused, the choice between
+// them. And the names of the commands out of the two files (technique_names.h).
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "game/match_view.h"
+#include "game/technique_names.h"
+
+#include <cstdio>
+#include <map>
+
+using namespace game::match_view;
+namespace bp = game::button_play;
+
+namespace {
+
+int failures = 0;
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        if (!(x)) std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x), failures++;                                      \
+    } while (0)
+
+constexpr uint32_t kManager = 0x15000000, kScene = 0x15001000, kMatch = 0x15002000, kList = 0x15003000, kTable = 0x15100000,
+                   kScratch = 0x15200000, kDuels = 0x15004000, kShots = 0x15005000, kBlocks = 0x15006000;
+
+struct Fake final : bp::Memory, Calls {
+    std::map<uint32_t, uint8_t> bytes;
+    bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000; }
+    uint8_t u8(uint32_t a) const override {
+        const auto it = bytes.find(a);
+        return it == bytes.end() ? 0 : it->second;
+    }
+    uint16_t u16(uint32_t a) const override { return uint16_t(u8(a) | u8(a + 1) << 8); }
+    uint32_t u32(uint32_t a) const override { return u16(a) | uint32_t(u16(a + 2)) << 16; }
+    void w8(uint32_t a, uint32_t v) { bytes[a] = uint8_t(v); }
+    void w16(uint32_t a, uint32_t v) { w8(a, v), w8(a + 1, v >> 8); }
+    void w32(uint32_t a, uint32_t v) { w16(a, v), w16(a + 2, v >> 16); }
+    void text(uint32_t a, const char *s) {
+        while (*s) w8(a++, uint8_t(*s++));
+        w8(a, 0);
+    }
+    static uint32_t player_at(int id) { return 0x15010000 + uint32_t(id) * 0x1000; }
+
+    Fake() {
+        w32(0x08B1E390, 0x15000100); // the roster
+        w32(0x15000108, kList);
+        w16(0x15000118, 32);
+        w32(kManager, 0x00F3CCA4);
+        w32(kManager + 0x2C, kScene);
+        w32(kScene, 0x00F3DEF8);
+        w8(kScene + 0x0C, 4);
+        w32(0x08B1E0C0, kMatch);
+        w32(kMatch + 0x1FC, kShots), w32(kMatch + 0x200, kDuels), w32(kMatch + 0x204, kBlocks);
+        w8(kMatch + 0x2D4, 1);
+        w32(0x08B3D6C0 + 0x7D4, kTable);
+        text(0x08B3D6E4, "Raimon"), text(0x08B3D730, "Made-up FC");
+        w8(0x08B40AE8, 2), w8(0x08B40AE9, 1);
+        w32(0x08B40A60, 30 * 213 + 18);
+        w32(0x08B442E0 + 0x48, 17);
+        player(1, "Nate", 1, 2, 9), player(2, "Jack", 4, 3, 11), player(0, "Mark", 4, 1, 12);
+        player(16, "Joe", 3, 1, 1), player(17, "Zed", 3, 2, 4);
+        technique(1, 1, 0, 0, 0, 0), technique(11, 2, 0, 0, 0, 0), technique(12, 2, 0, 0, 0, 0);
+        technique(200, 6, 25, 4, 0, 101), technique(201, 6, 40, 1, 1, 1), technique(20, 3, 0, 0, 0, 0), technique(30, 4, 0, 0, 0, 0);
+    }
+    void player(int id, const char *name, int element, int place, int shirt) {
+        const uint32_t p = player_at(id);
+        w32(kList + 4 * uint32_t(id), p);
+        text(p + 0x1C, name);
+        w8(p + 0x62, uint32_t(element));
+        w16(p + 0x96, uint32_t(shirt));
+        w32(p + 0x68, p + 0x100), w32(p + 0x84, p + 0x200);
+        w16(p + 0x6C, 90), w16(p + 0x6E, 60);
+        w16(p + 0x134, 80), w16(p + 0x136, 30);
+        w8(p + 0x157, uint32_t(place));
+        w32(p + 0x200, uint32_t(100 + id) << 12), w32(p + 0x204, 200u << 12);
+    }
+    void technique(int id, int kind, int tp, int element, int partners, int group) {
+        const uint32_t r = kTable + 36 * uint32_t(id);
+        w8(r, uint32_t(kind)), w16(r + 4, uint32_t(tp)), w8(r + 8, uint32_t(element)), w8(r + 0x0A, uint32_t(partners)), w8(r + 0x14, uint32_t(group));
+    }
+
+    // The game's functions.
+    uint32_t list[8] = {}, asked_face = 99, asked_side = 99, asked_high = 99, asked_far = 99, asked_cheaper = 99, taken = 0, taken_at = 0;
+    uint32_t us = 0, them = 0;
+    std::map<uint32_t, uint32_t> why; // by command: the game's reason
+    uint32_t scratch() override { return kScratch; }
+    uint32_t call(uint32_t f, std::initializer_list<uint32_t> args) override {
+        const uint32_t *a = args.begin();
+        if (f == 0x00DB2C40) {
+            us = a[1], asked_face = a[2], asked_side = a[3], asked_high = a[4];
+            for (uint32_t i = 0; i < 8; i++) w32(a[5] + 4 * i, list[i]);
+            return 8;
+        }
+        if (f == 0x00DB1BAC) {
+            them = a[2], asked_cheaper = a[6], asked_far = a[8];
+            CHECK(a[1] == us && a[4] == asked_face && a[5] == asked_side);
+            const auto it = why.find(a[3]);
+            w32(a[7], it == why.end() ? 0 : it->second);
+            return it == why.end();
+        }
+        if (f == 0x00DD9738) return u16(a[0] + 4);
+        if (f == 0x00DDF9F0) return 2;
+        taken_at = f, taken = a[1];
+        CHECK(a[0] == kScene);
+        return 0;
+    }
+    void duel(int with, int against) {
+        w8(kScene + 0x0C, 11), w8(kScene + 0x0D, 12);
+        w32(0x08B21204, uint32_t(with)), w32(0x08B21208, uint32_t(against));
+        w8(kMatch + 0x19E, 1);
+        const uint32_t r = kDuels + 24;
+        for (uint32_t i = 4; i < 10; i++) w8(r + i, 0xFF);
+        w8(r + 4, uint32_t(with)), w8(r + 7, uint32_t(against));
+        w8(r + 0x12, 8), w8(r + 0x13, 15), w8(r + 0x14, 20);
+    }
+};
+
+void test_play() {
+    Fake f;
+    const Match v = read(f, f, kManager);
+    CHECK(v.on && v.play && v.score[0] == 2 && v.score[1] == 1 && v.seconds == 213);
+    CHECK(v.team[0] == "Raimon" && v.team[1] == "Made-up FC" && v.holder == 17);
+    const Player &p = v.player[1];
+    CHECK(p.on && p.name == "Nate" && p.element == 1 && p.shirt == 9 && !p.keeper && p.x == 101 && p.z == 200);
+    CHECK(p.fp == 80 && p.fp_max == 90 && p.tp == 30 && p.tp_max == 60 && v.player[0].keeper && !v.player[5].on);
+    CHECK(v.choice.face == Face::None && !v.choice.waiting && v.choice.commands.empty());
+    CHECK(v.scene && !read(f, f, 0).on);
+    f.w32(kScene, 0x00F3E58C); // the 3D scene of a shot
+    CHECK(!read(f, f, kManager).on && read(f, f, kManager).scene);
+    f.w32(kScene, 0x00F3DEF8);
+    f.w32(kManager, 0x1234);
+    CHECK(!read(f, f, kManager).on);
+}
+
+void test_duel() {
+    Fake f;
+    f.duel(17, 1); // the rival comes with the ball
+    f.w8(kDuels + 24 + 8, 2);
+    f.list[0] = 12, f.list[1] = 11, f.list[3] = 200, f.list[4] = 201;
+    f.why[200] = 8, f.why[201] = 4, f.why[11] = 12;
+    const Match v = read(f, f, kManager);
+    const Choice &c = v.choice;
+    CHECK(c.waiting && c.face == Face::Duel && c.defending && c.us == 1 && c.them == 17);
+    CHECK((c.ours == std::vector<int>{1, 2}) && c.theirs == std::vector<int>{17});
+    CHECK(c.form[0] == 20 && c.form[1] == 15);
+    CHECK(f.us == Fake::player_at(1) && f.them == Fake::player_at(17) && f.asked_face == 0 && f.asked_side == 1 && f.asked_high == 0);
+    CHECK(f.asked_cheaper == 1 && f.asked_far == 0);
+    CHECK(c.commands.size() == 4);
+    if (c.commands.size() == 4) {
+        CHECK(c.commands[0].id == 12 && c.commands[0].place == 0 && c.commands[0].refusal == Refusal::None && !c.commands[0].technique());
+        CHECK(c.commands[1].refusal == Refusal::NotNow);
+        const Command &t = c.commands[2];
+        CHECK(t.place == 3 && t.technique() && t.cost == 25 && t.element == 4 && t.stage == 2 && t.series == '+' && t.refusal == Refusal::Partners);
+        CHECK(c.commands[3].partners == 1 && c.commands[3].series == 'L' && c.commands[3].refusal == Refusal::Energy);
+    }
+    CHECK(take_command(f, f, kManager, 3) && f.taken_at == 0x00D2FE28 && f.taken == 0x30);
+    // the same with our ball, in the air
+    Fake g;
+    g.duel(1, 17);
+    g.w8(kDuels + 24 + 0x12, 0);
+    const Match w = read(g, g, kManager);
+    CHECK(!w.choice.defending && w.choice.us == 1 && w.choice.them == 17 && w.choice.form[0] == 15 && w.choice.form[1] == 20);
+    CHECK(g.asked_side == 0 && g.asked_high == 1);
+    // chosen: the scene goes on, nothing waits any more
+    g.w8(kScene + 0x0D, 13);
+    CHECK(!read(g, g, kManager).choice.waiting && !take_command(g, g, kManager, 0));
+}
+
+void test_shot() {
+    Fake f;
+    f.w8(kScene + 0x0C, 23), f.w8(kScene + 0x0D, 36);
+    f.w8(kMatch + 0x19F, 0);
+    f.w8(kShots + 12, 17), f.w8(kShots + 13, 0), f.w8(kShots + 15, 0x20); // the rival shoots at our keeper
+    f.list[0] = 30;
+    const Match v = read(f, f, kManager);
+    CHECK(v.choice.face == Face::Shot && v.choice.defending && v.choice.us == 0 && v.choice.them == 17 && v.choice.form[0] == -1);
+    CHECK(f.asked_face == 1 && f.asked_side == 1 && f.asked_far == 1 && v.choice.commands.size() == 1);
+    CHECK(take_command(f, f, kManager, 0) && f.taken_at == 0x00D2DA34 && f.taken == 0x2D);
+    // no record in use: nothing to ask
+    f.w8(kMatch + 0x19F, 0xFF);
+    CHECK(read(f, f, kManager).choice.face == Face::None);
+}
+
+void test_block() {
+    Fake f;
+    f.w8(kScene + 0x0D, 59);
+    f.w8(kMatch + 0x1A3, 1);
+    const uint32_t r = kBlocks + 48;
+    f.w8(r + 0x20, 2), f.w8(r + 0x24, 17), f.w8(r + 0x28, 0xFF);
+    f.list[2] = 200;
+    Match v = read(f, f, kManager);
+    CHECK(v.choice.face == Face::Block && v.choice.defending && v.choice.us == 2 && v.choice.them == 17 && f.asked_face == 2 && f.asked_side == 0);
+    CHECK(take_command(f, f, kManager, 2) && f.taken_at == 0x00D32EB0 && f.taken == 0x2F);
+    f.w8(r + 0x24, 1), f.w8(r + 0x28, 16); // our own shot, to send on: the keeper is the one faced
+    v = read(f, f, kManager);
+    CHECK(!v.choice.defending && v.choice.them == 16);
+    f.w8(r + 0x20, 17); // the rival's choice
+    CHECK(read(f, f, kManager).choice.face == Face::None);
+}
+
+void test_chooser() {
+    Match v;
+    v.choice.waiting = true, v.choice.face = Face::Duel, v.choice.us = 1;
+    const int places[] = {0, 1, 2, 3, 5};
+    for (const int p : places) {
+        Command c;
+        c.id = 100 + p, c.place = p;
+        v.choice.commands.push_back(c);
+    }
+    v.choice.commands[0].refusal = Refusal::Energy;
+    Chooser c;
+    bp::Pad none, a, down, right, left, up;
+    a.down = a.held = bp::kA, down.held = bp::kDown, right.held = bp::kRight, left.held = bp::kLeft, up.held = bp::kUp;
+    const auto press = [&](const bp::Pad &p) {
+        const auto r = c.frame(v, p, -1);
+        c.frame(v, none, -1);
+        return r;
+    };
+    CHECK(c.frame(v, right, -1).taken != 0 && c.line() == 1); // the first one the game accepts; a direction already held waits
+    c.frame(v, none, -1);
+    press(right);
+    CHECK(c.line() == 1);
+    press(left);
+    CHECK(c.line() == 0);
+    press(right), press(down);
+    CHECK(c.line() == 3);
+    press(down); // the last row has one line
+    CHECK(c.line() == 4);
+    press(down), press(right);
+    CHECK(c.line() == 4);
+    press(up);
+    CHECK(c.line() == 2);
+    CHECK(press(a).take == 2 && c.frame(v, a, -1).take == -1); // once, while the game closes its menu
+    for (int i = 0; i < 20; i++) c.frame(v, none, -1);
+    CHECK(c.frame(v, none, 4).take == 5 && c.line() == 4); // the mouse
+    v.choice.waiting = false;
+    CHECK(c.frame(v, a, -1).taken == 0 && c.frame(v, a, 2).take == -1);
+}
+
+void test_names() {
+    std::vector<uint8_t> commands(36 * 3), texts(32 * 2);
+    commands[36 + 0x18] = 1;
+    commands[72 + 0x18] = 9; // no such text
+    const char name[] = "\xBA" "clair"; // é, in the game's letters
+    for (size_t i = 0; i < sizeof name; i++) texts[32 + i] = uint8_t(name[i]);
+    const auto names = game::technique_names::read(commands, texts);
+    CHECK(names.size() == 3 && names[0].empty() && names[1] == "\xC3\xA9" "clair" && names[2].empty());
+    CHECK(game::technique_names::read({}, {}).empty());
+}
+
+} // namespace
+
+int main() {
+    test_play();
+    test_duel();
+    test_shot();
+    test_block();
+    test_chooser();
+    test_names();
+    if (!failures) std::printf("test_match_view: ok\n");
+    return failures ? 1 : 0;
+}

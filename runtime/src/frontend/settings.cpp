@@ -390,6 +390,7 @@ void Settings::load() {
         else if (k == "audio_device") audio_device = v;
         else if (k == "mute_in_background") mute_in_background = b;
         else if (k == "mono") mono = b;
+        else if (k == "native_screens") native_screens = b;
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
@@ -478,6 +479,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     post_aa = v.post_aa;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
+    native_screens = v.native_screens;
     cursor_stick = v.cursor_stick;
     cursor_speed = v.cursor_speed;
     cursor_acceleration = v.cursor_acceleration;
@@ -574,6 +576,7 @@ void Settings::save() const {
         v.post_aa = post_aa;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
+        v.native_screens = native_screens;
         v.cursor_stick = cursor_stick;
         v.cursor_speed = cursor_speed;
         v.cursor_acceleration = cursor_acceleration;
@@ -696,6 +699,7 @@ void Settings::save() const {
           << "audio_device=" << audio_device << "\n"
           << "mute_in_background=" << mute_in_background << "\n"
           << "mono=" << mono << "\n"
+          << "native_screens=" << native_screens << "\n"
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"

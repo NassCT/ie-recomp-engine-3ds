@@ -70,8 +70,9 @@ struct Area {
 
 // What the game is asked for on this frame.
 struct Action {
-    enum Kind { None, Run, Kick, Press, Move } kind = None;
+    enum Kind { None, Run, Kick, Press, Move, Command } kind = None;
     int player = -1;            // Run, Move
+    int place = -1;             // Command: in the game's list (match_view.h)
     int32_t world_x = 0, world_z = 0; // Run, Kick: a place of the field (20.12)
     int x = 0, y = 0;           // Press: the point (320 x 240). Move: where the stylus holds him (field units; the view may
                                 // still move before the game looks at it)
@@ -88,6 +89,7 @@ struct Hint {
 struct View {
     Screen screen = Screen::None;
     bool marker = false;
+    int player = -1; // the one they move on the field, a roster id
     int marker_x = 0, marker_y = 0;
     bool choice = false;
     Area area{};

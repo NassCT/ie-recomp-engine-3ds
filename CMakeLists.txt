@@ -65,6 +65,10 @@ add_library(runtime OBJECT
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
     runtime/src/game/button_play_hook.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/technique_names.cpp
+    runtime/src/game/technique_names_file.cpp
+    runtime/src/frontend/match_hud.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
     runtime/src/game/save_store.cpp
@@ -810,6 +814,24 @@ else()
     target_compile_options(test_control_words PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_control_words COMMAND test_control_words)
+
+# the match as our own display reads it, over a made-up memory
+add_executable(test_match_view
+    runtime/tests/test_match_view.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/technique_names.cpp
+    runtime/src/frontend/ie3_save.cpp
+)
+target_include_directories(test_match_view PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_match_view PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_match_view PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_match_view PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_match_view COMMAND test_match_view)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play

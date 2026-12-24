@@ -1,0 +1,298 @@
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "match_view.h"
+
+#include <algorithm>
+
+namespace game::match_view {
+namespace {
+
+using button_play::Memory;
+
+// Team Ogre Attacks! (Europe), ina_main3ogre at 0x00C6B000 (docs/IE3-MATCH.md)
+constexpr uint32_t kRoster = 0x08B1E390u, kBall = 0x08B442E0u, kScore = 0x08B40AE8u, kFrames = 0x08B40A60u;
+constexpr uint32_t kCameraX = 0x08B1E3E4u;
+constexpr uint32_t kRules = 0x08B3D6C0u;       // teams, technique table
+constexpr uint32_t kTeams = 0x24u, kTeamSize = 0x4Cu, kTeamName = 16;
+constexpr uint32_t kTechniques = 0x7D4u, kTechniqueSize = 36, kTechniqueCount = 512;
+constexpr uint32_t kMatch = 0x08B1E0C0u;       // a pointer to the match
+constexpr uint32_t kIndexDuel = 0x19Eu, kIndexShot = 0x19Fu, kIndexBlock = 0x1A3u; // signed: which record is in use
+constexpr uint32_t kDuels = 0x200u, kShots = 0x1FCu, kBlocks = 0x204u;
+constexpr uint32_t kCheaper = 0x2D4u;          // a byte a team, handed as it is to the check of a command
+constexpr uint32_t kDuelIds = 0x08B21204u;     // who has the ball, who takes it: two roster ids
+
+constexpr uint32_t kList = 0x00DB2C40u;        // (match, player, face, side, high, u32 out[8])
+constexpr uint32_t kCheck = 0x00DB1BACu;       // (match, player, rival, command, face, side, cheaper, u32 *why, far)
+constexpr uint32_t kCost = 0x00DD9738u;        // (technique record, player)
+constexpr uint32_t kStage = 0x00DDF9F0u;       // (rules, player, command)
+constexpr uint32_t kTakeDuel = 0x00D2FE28u, kTakeShot = 0x00D2DA34u, kTakeBlock = 0x00D32EB0u; // (scene, button)
+constexpr uint32_t kFirstButton = 0x2D;        // the touch area of the first command of the list
+
+constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u, kClassScene3D = 0x00F3E58Cu;
+constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
+constexpr uint8_t kStatePlay = 4;
+// The step of the main scene while the player chooses, and the state it belongs to.
+struct Wait {
+    Face face;
+    uint8_t step;
+    uint32_t take;
+};
+constexpr Wait kWaits[] = {{Face::Duel, 12, kTakeDuel}, {Face::Shot, 36, kTakeShot}, {Face::Shot, 73, kTakeShot}, {Face::Block, 59, kTakeBlock}};
+
+bool heap(const Memory &m, uint32_t p, uint32_t size) {
+    return p >= 0x08000000u && p < 0x20000000u && m.readable(p, size);
+}
+float units(uint32_t v) { return float(double(int32_t(v)) / 4096.0); }
+
+std::string bytes(const Memory &m, uint32_t at, uint32_t room) {
+    std::string s;
+    for (uint32_t i = 0; i < room; i++) {
+        const uint8_t c = m.u8(at + i);
+        if (!c) break;
+        s.push_back(char(c));
+    }
+    return s;
+}
+
+struct Roster {
+    uint32_t list = 0;
+    int count = 0;
+};
+Roster roster(const Memory &m) {
+    Roster r;
+    if (!m.readable(kRoster, 4)) return r;
+    const uint32_t object = m.u32(kRoster);
+    if (!heap(m, object, 0x24)) return r;
+    const int count = std::min<int>(m.u16(object + 0x18), kPlayers);
+    const uint32_t list = m.u32(object + 8);
+    if (count > 0 && heap(m, list, uint32_t(count) * 4)) r.list = list, r.count = count;
+    return r;
+}
+uint32_t player_at(const Memory &m, const Roster &r, int id) {
+    if (id < 0 || id >= r.count) return 0;
+    const uint32_t p = m.u32(r.list + 4 * uint32_t(id));
+    return heap(m, p, 0x98) && heap(m, m.u32(p + 0x68), 0x6C) ? p : 0;
+}
+
+void read_players(const Memory &m, const Roster &r, Match &out) {
+    for (int i = 0; i < r.count; i++) {
+        const uint32_t p = player_at(m, r, i);
+        if (!p) continue;
+        const uint32_t record = m.u32(p + 0x68), place = m.u32(p + 0x84);
+        Player &o = out.player[i];
+        o.name = bytes(m, p + 0x1C, 16);
+        o.element = m.u8(p + 0x62);
+        o.shirt = m.u16(p + 0x96);
+        o.keeper = m.u8(record + 0x57) == 1;
+        o.fp = m.u16(record + 0x34), o.fp_max = m.u16(p + 0x6C);
+        o.tp = m.u16(record + 0x36), o.tp_max = m.u16(p + 0x6E);
+        if (!heap(m, place, 0x20)) continue;
+        o.x = units(m.u32(place)), o.z = units(m.u32(place + 4));
+        o.on = o.x != 0 || o.z != 0;
+    }
+}
+
+uint32_t record_of(const Memory &m, uint32_t match, uint32_t index_at, uint32_t table_at, uint32_t size) {
+    const int index = int8_t(m.u8(match + index_at));
+    const uint32_t table = m.u32(match + table_at);
+    if (index < 0 || !heap(m, table, size * uint32_t(index + 1))) return 0;
+    return table + size * uint32_t(index);
+}
+
+// What the game's functions are asked about: who chooses, against whom.
+struct Asked {
+    Face face = Face::None;
+    int us = -1, them = -1;
+    bool defending = false; // the ball is theirs
+    uint32_t side = 0;  // 0 with the ball
+    uint32_t high = 0;  // a duel for a ball in the air has other plain commands
+    uint32_t far = 0;   // a long shot
+    std::vector<int> ours, theirs;
+    int form[2] = {-1, -1};
+    uint32_t take = 0;
+};
+
+bool is_ours(int id) { return id >= 0 && id < kPlayers / 2; }
+
+Asked asked(const Memory &m, uint32_t match, uint32_t scene) {
+    Asked a;
+    if (m.u32(scene) != kClassAction) return a;
+    const uint8_t step = m.u8(scene + kSceneStep);
+    const Wait *wait = nullptr;
+    for (const Wait &w : kWaits)
+        if (w.step == step) wait = &w;
+    if (!wait) return a;
+    int with = -1, against = -1; // the ball's side, the other
+    if (wait->face == Face::Duel) {
+        with = int(int32_t(m.u32(kDuelIds))), against = int(int32_t(m.u32(kDuelIds + 4)));
+        if (const uint32_t r = record_of(m, match, kIndexDuel, kDuels, 24)) {
+            a.high = m.u8(r + 0x12) & 8 ? 0 : 1;
+            const bool ball_ours = is_ours(with);
+            for (uint32_t i = 0; i < 3; i++) {
+                const int one = int8_t(m.u8(r + 4 + i)), other = int8_t(m.u8(r + 7 + i));
+                if (one >= 0) (ball_ours ? a.ours : a.theirs).push_back(one);
+                if (other >= 0) (ball_ours ? a.theirs : a.ours).push_back(other);
+            }
+            a.form[ball_ours ? 0 : 1] = m.u8(r + 0x13);
+            a.form[ball_ours ? 1 : 0] = m.u8(r + 0x14);
+        }
+    } else if (wait->face == Face::Shot) {
+        const uint32_t r = record_of(m, match, kIndexShot, kShots, 24);
+        if (!r) return a;
+        with = int8_t(m.u8(r + 0x0C)), against = int8_t(m.u8(r + 0x0D));
+        a.far = m.u8(r + 0x0F) & 0x20 ? 1 : 0;
+    } else {
+        // Someone on the way of a shot: ours blocks theirs, or ours sends his team-mate's shot on.
+        const uint32_t r = record_of(m, match, kIndexBlock, kBlocks, 48);
+        if (!r) return a;
+        a.us = int8_t(m.u8(r + 0x20)), a.them = int8_t(m.u8(r + 0x24));
+        if (!is_ours(a.us)) return Asked{};
+        a.defending = !is_ours(a.them);
+        if (!a.defending) a.them = int8_t(m.u8(r + 0x28));
+        a.side = 0;
+        a.face = Face::Block, a.take = wait->take;
+        return a;
+    }
+    a.side = is_ours(with) ? 0 : 1, a.defending = a.side != 0;
+    a.us = a.side ? against : with, a.them = a.side ? with : against;
+    if (!is_ours(a.us)) return Asked{};
+    a.face = wait->face, a.take = wait->take;
+    return a;
+}
+
+Refusal refusal(uint32_t why) {
+    switch (why) {
+        case 4: return Refusal::Energy;
+        case 5: return Refusal::Keeper;
+        case 8: return Refusal::Partners;
+        default: return Refusal::NotNow;
+    }
+}
+
+void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r, const Asked &a, Choice &out) {
+    const uint32_t us = player_at(m, r, a.us), them = player_at(m, r, a.them);
+    const uint32_t table = m.readable(kRules + kTechniques, 4) ? m.u32(kRules + kTechniques) : 0;
+    if (!us || !heap(m, table, kTechniqueSize * kTechniqueCount)) return;
+    const uint32_t face = uint32_t(a.face) - 1, list = game.scratch(), why = list + 0x20;
+    game.call(kList, {match, us, face, a.side, a.high, list});
+    uint32_t ids[8];
+    for (uint32_t i = 0; i < 8; i++) ids[i] = m.u32(list + 4 * i);
+    for (int i = 0; i < 8; i++) {
+        const uint32_t id = ids[i];
+        if (!id || id >= kTechniqueCount) continue;
+        const uint32_t record = table + kTechniqueSize * id;
+        Command c;
+        c.id = int(id), c.place = i;
+        c.kind = m.u8(record), c.element = m.u8(record + 8), c.partners = m.u8(record + 0x0A);
+        c.cost = int(game.call(kCost, {record, us}));
+        if (const uint8_t group = m.u8(record + 0x14)) {
+            c.stage = int(game.call(kStage, {kRules, us, id}));
+            c.series = group < 100 ? 'L' : group < 200 ? '+' : 'V';
+        }
+        const bool can = game.call(kCheck, {match, us, them, id, face, a.side, m.u8(match + kCheaper), why, a.far}) != 0;
+        if (!can) c.refusal = refusal(m.u32(why));
+        out.commands.push_back(c);
+    }
+}
+
+uint32_t main_scene(const Memory &m, uint32_t manager) {
+    if (!heap(m, manager, 0x38) || m.u32(manager) != kClassManager) return 0;
+    const uint32_t scene = m.u32(manager + 0x2C);
+    return heap(m, scene, 0x100) ? scene : 0;
+}
+uint32_t match_object(const Memory &m) {
+    const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
+    return heap(m, match, 0x2D8) ? match : 0;
+}
+
+} // namespace
+
+Match read(const Memory &m, Calls &game, uint32_t manager) {
+    Match out;
+    const uint32_t scene = main_scene(m, manager), match = match_object(m);
+    if (!scene || !match || !m.readable(kBall, 0x50) || !m.readable(kFrames, 4) || !m.readable(kScore, 2) || !m.readable(kCameraX, 8) ||
+        !m.readable(kRules, kTeams + 2 * kTeamSize))
+        return out;
+    const Roster r = roster(m);
+    if (!r.count) return out;
+    read_players(m, r, out);
+    out.on = m.u32(scene) == kClassAction;
+    out.scene = out.on || m.u32(scene) == kClassScene3D;
+    out.play = out.on && m.u8(scene + kSceneState) == kStatePlay;
+    for (uint32_t t = 0; t < 2; t++) {
+        out.score[t] = m.u8(kScore + t);
+        out.team[t] = bytes(m, kRules + kTeams + t * kTeamSize, kTeamName);
+    }
+    out.seconds = int(m.u32(kFrames) / 30);
+    out.holder = int(int32_t(m.u32(kBall + 0x48)));
+    if (out.holder >= r.count) out.holder = -1;
+    out.ball_x = units(m.u32(kBall)), out.ball_z = units(m.u32(kBall + 4));
+    out.view_x = float(int32_t(m.u32(kCameraX))), out.view_z = float(int32_t(m.u32(kCameraX + 4)));
+
+    const Asked a = asked(m, match, scene);
+    if (a.face == Face::None) return out;
+    Choice &c = out.choice;
+    c.face = a.face, c.defending = a.defending;
+    c.us = a.us, c.them = a.them;
+    c.form[0] = a.form[0], c.form[1] = a.form[1];
+    const auto crew = [](int first, const std::vector<int> &rest) {
+        std::vector<int> all;
+        if (first >= 0) all.push_back(first);
+        for (const int id : rest)
+            if (std::find(all.begin(), all.end(), id) == all.end()) all.push_back(id);
+        return all;
+    };
+    c.ours = crew(a.us, a.ours), c.theirs = crew(a.them, a.theirs);
+    c.waiting = true;
+    read_commands(m, game, match, r, a, c);
+    return out;
+}
+
+bool take_command(const Memory &m, Calls &game, uint32_t manager, int place) {
+    const uint32_t scene = main_scene(m, manager), match = match_object(m);
+    if (!scene || !match || place < 0 || place >= 8) return false;
+    const Asked a = asked(m, match, scene);
+    if (a.face == Face::None) return false;
+    game.call(a.take, {scene, kFirstButton + uint32_t(place)});
+    return true;
+}
+
+Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int clicked) {
+    using namespace button_play;
+    Result out;
+    const Choice &c = v.choice;
+    const int n = int(c.commands.size());
+    if (!c.waiting || n == 0) {
+        *this = Chooser{};
+        return out;
+    }
+    uint32_t key = uint32_t(c.face) * 64 + uint32_t(c.us) + 1;
+    for (const Command &one : c.commands) key = key * 1000003u + uint32_t(one.id);
+    if (key != shown_) {
+        *this = Chooser{};
+        shown_ = key;
+        steered_ = true; // the direction held on the field is not a choice yet
+        for (int i = n; i-- > 0;)
+            if (c.commands[size_t(i)].refusal == Refusal::None) line_ = i;
+    }
+    out.taken = kA | kB | kX | kY | kDirections;
+    const float x = (pad.held & kRight ? 1.0f : 0) - (pad.held & kLeft ? 1.0f : 0) + pad.x;
+    const float y = (pad.held & kDown ? 1.0f : 0) - (pad.held & kUp ? 1.0f : 0) + pad.y;
+    const bool wide = x > 0.5f || x < -0.5f, tall = y > 0.5f || y < -0.5f;
+    if ((wide || tall) && !steered_) {
+        const bool along = wide && (!tall || (x < 0 ? -x : x) >= (y < 0 ? -y : y));
+        const int next = along ? (x > 0 ? (line_ % 2 == 0 ? line_ + 1 : line_) : line_ - line_ % 2) : line_ + (y > 0 ? 2 : -2);
+        if (next >= 0 && next < n) line_ = next;
+        else if (!along && y > 0 && line_ / 2 < (n - 1) / 2) line_ = n - 1; // the last row has one command
+    }
+    steered_ = wide || tall;
+    if (rest_ > 0) rest_--;
+    if (clicked >= 0 && clicked < n) line_ = clicked;
+    if (rest_ == 0 && ((pad.down & kA) || (clicked >= 0 && clicked < n))) {
+        out.take = c.commands[size_t(line_)].place;
+        rest_ = 15;
+    }
+    return out;
+}
+
+} // namespace game::match_view

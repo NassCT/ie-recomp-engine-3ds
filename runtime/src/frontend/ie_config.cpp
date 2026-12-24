@@ -617,6 +617,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
     v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
+    v.native_screens = ini.get_bool("video", "native_screens", false);
 
     v.volume = ini.get_int("audio", "volume", 0, 100, 35);
     v.mute = ini.get_bool("audio", "mute", false);
@@ -746,6 +747,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.erase("video", "upscaler");
     ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
+    ini.set("video", "native_screens", v.native_screens ? "true" : "false");
 
     ini.set("audio", "volume", std::to_string(std::clamp(v.volume, 0, 100)));
     ini.set("audio", "mute", v.mute ? "true" : "false");
