@@ -103,7 +103,7 @@ bool read_card(const std::string &name, Card &out) {
 void draw_card(Card &card) {
     const pica::Texture &t = card.texture;
     if (!t.data) return;
-    const auto ours = control_words::drawn(card.hash, t.width, t.height, Card::kScale, [&](uint8_t *rgba) { pica::decode_texture(t, rgba); });
+    const auto ours = control_words::drawn(card.hash, t.width, t.height, Card::kScale, false, [&](uint8_t *rgba) { pica::decode_texture(t, rgba); });
     if (card.picture && ours == card.with_controls) return;
     // Ours is made in a frame or two: nothing shows meanwhile, not the console's controls.
     if (control_words::Words words; !ours && !card.picture && !control_words::spots(card.hash).empty() &&

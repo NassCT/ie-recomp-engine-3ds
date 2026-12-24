@@ -105,6 +105,7 @@ Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DE
 | [Playing the matches with the buttons](docs/BUTTON-PLAY.md) | run, pass, shoot, duels and techniques from the keyboard or a gamepad, through the game's own functions |
 | [Save files](docs/SAVE-FILES.md) | our own readable `.iesave` (history, repair), with the console's `.dat` kept next to it; `tools/ie_save.py` |
 | [IE3 save format & RAM](docs/IE3-SAVE.md) | 65,536-byte 4-CRC32 `ina3{O,B,S}_save.dat` schema, EU/Shift-JIS text encoding, and fixed `ina_main3ogre.cro` RAM addresses |
+| [The game's own pictures drawn again](docs/REDRAWN-PICTURES.md) | the original interface, sharp: outlines redrawn four times larger from the player's cartridge |
 | [IE3 name pictures](docs/IE3-IMAGES.md) | the technique and team names the game shows as pictures; `tools/ie3_images.py` export, import, and new names drawn in the game's style |
 | [IE3 game data](docs/IE3-DATA.md) | players' stats and special techniques (hidden `unitstat.dat` decoded), `command.dat`, `team.pkb`; `tools/ie3_data.py` export, mod and seeded randomizer |
 | [Mods & HD texture packs](docs/MODS.md) | dumping textures (`YW2_DUMP_HD=1`), `hd/textures/` and `textures/` layouts, `mod.ini`, launcher `.zip` & `[mods] enabled` integration, GPU LRU/filtering |
