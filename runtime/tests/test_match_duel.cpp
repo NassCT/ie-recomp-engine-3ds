@@ -62,7 +62,7 @@ struct Fake final : game::button_play::Memory, Calls {
     mutable std::map<uint32_t, uint8_t> bytes;
     std::map<uint32_t, float> strength; // by command: the power without the dice
     std::vector<uint32_t> special[2];   // the techniques player 5, player 20 can take
-    bool asked_dice = false, wrong_dice = false;
+    bool asked_dice = false, wrong_dice = false, lucky = false;
 
     bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000u && a < 0x09000000u; }
     uint8_t u8(uint32_t a) const override {
@@ -81,6 +81,7 @@ struct Fake final : game::button_play::Memory, Calls {
         if (address == 0x00DB2C40u) { // the plain commands
             put(a[5], a[3] ? 10 : a[4] ? 1 : 3, 4), put(a[5] + 4, a[3] ? 11 : 2, 4);
         } else if (address == 0x00D78158u) {
+            put(kDice, 0x1234, 4); // it rolls
             const auto &list = special[a[1] == player(20)];
             for (size_t i = 0; i < list.size(); i++) put(a[5] + 4 * uint32_t(i), list[i], 4);
             return uint32_t(list.size());
@@ -89,7 +90,7 @@ struct Fake final : game::button_play::Memory, Calls {
         } else if (address == 0x00D7CF14u) {
             if (a[5] != 3) wrong_dice = true;
             asked_dice = true;
-            put(kDice, 0x1234, 4); // a skill rolled
+            lucky |= (u32(a[1] + 0x90) & 0x34000u) != 0; // three skills roll their own
             return uint32_t(int32_t(strength[(a[2] - kCommands) / 36]));
         } else {
             CHECK(!"another function of the game");
@@ -143,6 +144,11 @@ static void test_duel() {
     CHECK(f.u32(kDice) == 0xAABBCCDDu && f.u32(kDice + 4) == 0x11223344u); // the game's next rolls are untouched
     CHECK(!f.run(1).made); // and again: the same
 
+    f.put(Fake::player(20) + 0x90, 0x000F4401u, 4), f.put(Fake::player(5) + 0x90, 0x00010000u, 4);
+    f.chose(10);
+    CHECK(f.run(1).to == 11 && !f.lucky);
+    CHECK(f.u32(Fake::player(20) + 0x90) == 0x000F4401u && f.u32(Fake::player(5) + 0x90) == 0x00010000u); // put back
+
     f.chose(10);
     f.special[1] = {200};
     c = f.run(2);
@@ -154,8 +160,12 @@ static void test_duel() {
     CHECK(!f.run(2).made);
 
     f.chose(11);
+    f.strength[10] = 105.f;
+    CHECK(!f.run(2).made); // the stronger one, though it makes more fouls
     f.put(Fake::player(20) + 0x204, 60 * 4096, 4); // before his goal: a foul is a penalty
-    f.strength[10] = f.strength[11] = 100.f;
+    f.put(0x08B3D9B2u, 0x4000, 2);                 // not on the small pitch of a 4v4 battle
+    CHECK(!f.run(2).made);
+    f.put(0x08B3D9B2u, 0, 2);
     c = f.run(2);
     CHECK(c.made && c.to == 10);
 
@@ -183,6 +193,11 @@ static void test_shot() {
     f.chose(30);
     Change c = f.run(2);
     CHECK(c.made && c.role == Role::Save && c.player == 16 && c.to == 31); // stronger, though the ball is let go
+    f.put(kCommands + 36 * 31 + 0x12, 1, 1);
+    CHECK(!f.run(2).made);
+    f.strength[21] = 100.f, f.strength[31] = 101.f; // hardly stronger: not worth a ball let go
+    c = f.run(2);
+    CHECK(c.made && c.to == 30);
     Fake theirs;
     theirs.state(23, 73);
     theirs.put(kShots + 0x0C, 20, 1), theirs.put(kShots + 0x0D, 0, 1);

@@ -183,7 +183,8 @@ routines which choose (module offsets): `28ab8c` duel, `287e70` shot, `282e10` k
 
 The command which wins most often is taken, against the two plain commands and the strongest technique of the
 opponent (never the one the player is choosing). A technique has to be worth its TP. The state of the random numbers
-(`0x08B21F88`) is put back after the questions.
+(`0x08B21F88`) is put back after the questions. Three skills roll dice of their own in the power formula (bits 0x4000,
+0x10000, 0x20000 of the player's +0x90): they are left out while it is asked.
 
 Seen in two matches against Australia (*Expert*), with `NTR_MATCH_LOG=1`: duel 345 -> 1, then 1 in the duel's record;
 shot 20 -> 249; keeper 433 -> 30 against our 21, then 21 and 30 in the shot's record. `NTR_MATCH_DUELS=0` keeps the

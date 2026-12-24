@@ -25,8 +25,9 @@ constexpr uint32_t kTechniques = 0x00D78158u;      // (match, player, opponent, 
 constexpr uint32_t kCost = 0x00DD9738u;            // (command, player)
 constexpr uint32_t kPower = 0x00D7CF14u;           // (match, player, command, formula, 0, dice, opponent, 0)
 // The formula's dice: 0 and 2 roll them, 1 takes their mean but may also give TP back to a player with the skill for it,
-// which is not ours to do; any other value leaves them out.
-constexpr uint32_t kNoDice = 3;
+// which is not ours to do; any other value leaves them out, except those of three skills (bits of the player's +0x90).
+constexpr uint32_t kNoDice = 3, kFlags = 0x90u, kLucky = 0x4000u | 0x10000u | 0x20000u;
+constexpr uint32_t kMatchFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16: a 4v4 battle
 
 constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u;
 constexpr int kPlayers = 32;
@@ -82,8 +83,15 @@ struct Side {
 
 Power power(const Memory &m, Calls &game, const Match &g, const Side &me, uint32_t opponent, uint32_t id) {
     const uint32_t type = formula(m, g, id, me.role);
+    // Those three are left out for the time of the question: rolled, they would say something else at each one.
+    const uint32_t flags = m.u32(me.player + kFlags), plain = flags & ~kLucky;
+    const auto set = [&](uint32_t v) {
+        game.write16(me.player + kFlags, uint16_t(v)), game.write16(me.player + kFlags + 2, uint16_t(v >> 16));
+    };
+    if (plain != flags) set(plain);
     Power p;
     p.low = float(int32_t(game.call(kPower, {g.match, me.player, record(g, id), type, 0, kNoDice, opponent, 0})));
+    if (plain != flags) set(flags);
     p.range = p.low * float(m.u16(g.powers + kPowerSize * type + 4)) / 100.0f; // the roll adds up to this part
     return p;
 }
@@ -113,10 +121,10 @@ int techniques(const Memory &m, Calls &game, const Match &g, const Side &me, uin
     return count;
 }
 
-// In front of the goal his team defends, where a foul is a penalty.
+// In front of the goal his team defends, where a foul is a penalty (the pitch of the 11v11 matches).
 bool in_own_area(const Memory &m, const Match &g, int id) {
     const uint32_t p = player_at(m, g, id);
-    if (!p) return false;
+    if (!p || (m.u16(kMatchFlags) & kMini)) return false;
     for (int i = id >= kPlayers / 2 ? kPlayers / 2 : 0, end = i + kPlayers / 2; i < end; i++) {
         const uint32_t k = player_at(m, g, i);
         if (!k || m.u8(m.u32(k + 0x68) + 0x57) != 1) continue;
@@ -215,7 +223,7 @@ Change frame(const Memory &m, Calls &game, uint32_t manager, int level) {
     Change out;
     if (level <= 0 || !heap(m, manager, 0x38) || m.u32(manager) != kClassManager || !m.readable(kMatch, 4) ||
         !m.readable(kRoster, 4) || !m.readable(kBall, 0x5C) || !m.readable(kRules, kPowers + 4) || !m.readable(kChosen, 4) ||
-        !m.readable(kDice, 8))
+        !m.readable(kDice, 8) || !m.readable(kMatchFlags, 2))
         return out;
     const uint32_t scene = m.u32(manager + 0x2C), roster = m.u32(kRoster);
     Match g;
