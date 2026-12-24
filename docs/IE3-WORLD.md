@@ -33,14 +33,22 @@ u8 argument, u8 size (header included).
 
 ## Tables (`F logic/`)
 
-- `shop.dat`: 64 bytes a shop, 32 items (0: none). `ShopName.dat`: a line a shop, CR LF; `0` for the lines
-  without a shop.
+- `shop.dat`: 70 bytes a shop, 35 items (0: none), 50 shops (64 bytes and 32 items on DS). `ShopName.dat`: a line
+  a shop, CR LF; `0` for the lines without a shop.
 - `BinderData_AREA.dat`: 44 bytes a line: u16 group, u16 area number, name (32 bytes).
-- `usearch.dat`: 44 bytes a line: the player's number at 0x24, a price line at 0x26 (as 0x2C on DS: a line, from
-  1, of `ScoutData.dat` and `HeadhuntData.dat`: u16 count, then level and cost), the area number at 0x28.
-  **Not checked in the game**: 247 of the 438 players who wait somewhere have line 10 (level 4, cost 10) and no
-  area, which looks like a default. `JinmyakuLV.dat` (u16 count, then player and level) has 155 players, from
-  level 4 to 36; the 93 of them on line 201 have other levels there than that line's.
+- `usearch.dat`: 44 bytes a line: the player's number at 0x24, a price line at 0x26 (as 0x2C on DS), the area
+  number at 0x28. The three ways to recruit have a table each, all three seen in the game (Team Ogre Attacks!,
+  2026-12-24):
+  - **Transfer** (the terminal of the dormitory): the price line is a line, from 1, of `HeadhuntData.dat` (u16
+    count, then level and cost). Line 10 is level 5 and 60 Friendship Points: a player of that line showed 5 and
+    60, cost 60 and joined at level 5.
+  - **Relations map** (the other terminal): the level is the player's in `JinmyakuLV.dat` (u16 count, then player
+    and level: 155 players, from level 4 to 36). Two players at level 8 cost 65 points each; where the price comes
+    from is not known. The player then waits in a place, and may ask for up to three short matches in a row.
+  - **Capsule machines**: `CapsulePoint.dat`, 36 bytes a machine (name, then level). A player of machine 1 joined
+    at its level, 8.
+  - `ScoutData.dat` has the same lines as `HeadhuntData.dat` with other numbers (line 10: level 4, cost 10); no
+    screen that uses it was found.
 - `item.dat`: 44 bytes, every byte hidden as the name's are (`rotl6(b ^ 0xAD)`):
 
 | Offset | What |
@@ -48,6 +56,32 @@ u8 argument, u8 size (header included).
 | 32 | kind, as on DS (1 drink, 2 food, 3 meal, 12 key, 14 formation, 15 manual, 17 tactic, 21 shirt, 22 boots, 23 gloves, 24 bracelet, 25 pendant); 18 a tactic that is a special technique; 9 tickets, maps and other things |
 | 31, 34 | value, low and high byte: the technique of a manual (373 of 377 have its very name, the 4 others a shortened one or an unnamed technique) |
 | 35, 30 | price, low and high byte: every item sold has a round one (10 to 30,000) |
+
+## Boards of friendly matches
+
+`PracticeGame0F.dat` to `PracticeGame9F.dat`: 34 squares of 94 bytes, 146 matches in all.
+
+| Offset | What |
+|---|---|
+| 0x00 | u16: the low byte is the kind (0 start, 1 or 3 match, 2 chest), the high byte the page |
+| 0x02 | u16 number, then x, y, z on the page and the number of the opposing team (s16 each) |
+| 0x0C | 32 bytes: the name (match), or the first reward (chest); the second one follows |
+| 0x50 | s16: the number of the match, the square before (none: -1), up to three squares after |
+| 0x5A | s16: the condition in the high byte (1 to 4 the element of every player, 5 girls only, 6 boys only, 9 no shot technique, 10 no goalkeeper technique; the others are not named yet), then one more |
+
+The save keeps 88 bytes a board, from body 0xCD0 (live 0x08B41718), a u16 a square: bits 0 to 4 say how far it is
+(0x02 seen, 0x06 won at rank B, 0x0E at rank S), bits 5 and up count the wins. The u32 at +0x48 and the one at +0x50
+of these 88 bytes have a bit a square: the squares that are open. A square whose bit is missing stays a `?`, even
+when the match before it is marked as won.
+
+| Board | Who opens it |
+|---|---|
+| 0 | Mr Firewill, dormitory, ground floor (`mr19i03`) |
+| 1 | the 13 matches played in the towns; the robot outside the club (`mr19b01`) only shows the results |
+| 2 | the robot of the headmaster's shelter (`mr07i01`) |
+| 3, 4, 5 | Sonny Raimon (`mr19i04`), Inspector Smith (`mr19i07`), Julia Blaze (`mr19b03`) |
+| 6 | the robots hidden in twelve places, one match each; the results are in `mr19i01` |
+| 7, 8, 9 | David Evans (`mr28b01`), Lina Schiller (`mr16i07`), Lacey (`mr21i08`) |
 
 ## Characters of the story
 
