@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -97,6 +98,8 @@ int shown_line = 0;
 std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
 match_view::LineUps line_ups;
+match_view::Rewards rewards;
+std::array<match_view::Player, match_view::kPlayers> met; // as last seen: the rivals who scored have left by the page of the victory
 uint32_t loads_before = 0; // savestate::loads()
 int clicked_before = 0; // Input::command, the last frame
 
@@ -119,6 +122,7 @@ void add_faces(match_view::Match &match) {
     add(match.choice.us), add(match.choice.them), add(match.celebration.player);
     for (const auto &r : match.rivals) add(r.player);
     for (const auto &c : match.changes) add(c.out), add(c.in);
+    for (const auto &one : match.reward.team) add(one.player);
     for (const auto &team : match.figures)
         for (const auto &goal : team.goals) add(goal.player);
     for (int id = 0; id < match_view::kPlayers; id++) add(id, false);
@@ -200,7 +204,7 @@ void on_pad(Ctx *ctx) {
         publish({});
         film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
         if (faces_made) forget_portraits(), faces_made = false;
-        line_ups = {};
+        line_ups = {}, rewards = {}, met = {};
         if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false), match_hide::announcing(false, false);
         return;
     }
@@ -235,8 +239,13 @@ void on_pad(Ctx *ctx) {
             else if (match_view::button_of(memory, choice.take, button)) r.action.kind = Action::Press, r.action.x = button.cx(), r.action.y = button.cy();
             r.log = "command " + std::to_string(choice.take) + (r.action.kind == Action::Press ? ", its button" : " of the list");
         }
-        if (const uint32_t loads = savestate::loads(); loads != loads_before) loads_before = loads, line_ups = {};
+        if (const uint32_t loads = savestate::loads(); loads != loads_before) loads_before = loads, line_ups = {}, rewards = {}, met = {};
         line_ups.frame(match);
+        rewards.frame(memory, manager, match);
+        for (auto &item : match.reward.items) {
+            item.name = roster::item_name(uint32_t(item.id));
+            if (const auto known = roster::item(memory, uint32_t(item.id))) item.kind = known->kind;
+        }
         using match_view::Stage;
         const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Challenge || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
         match_hide::placing(placing);
@@ -247,6 +256,11 @@ void on_pad(Ctx *ctx) {
         if (ours && placing && r.view.tap) match.tap = true, r.view.hints.clear(); // our button says it
         log_match(match);
         add_faces(match);
+        for (size_t i = size_t(match_view::kPlayers) / 2; i < met.size(); i++) {
+            match_view::Player &one = match.player[i];
+            if (match.stage != Stage::Reward) met[i] = one;
+            else if (one.name.empty()) one = met[i];
+        }
         match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());
         publish_match(std::move(match), chooser.line());
     }

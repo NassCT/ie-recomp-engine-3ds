@@ -274,6 +274,24 @@ Seen in two matches against Australia (*Expert*), with `NTR_MATCH_LOG=1`: duel 3
 shot 20 -> 249; keeper 433 -> 30 against our 21, then 21 and 30 in the shot's record. `NTR_MATCH_DUELS=0` keeps the
 game's choice, to compare.
 
+### The victory page
+
+After a match won the main scene is `0x00F3F838`; +0x0C is its page: +0x0C the state (5 and 7: closing), +0x0D the step (0
+counting, 1 waits, 2 says a technique learned, 3 done). Its second scene is `0x00F3F568`; +0x3C is what the match gives:
+
+| Offset | What |
+|---|---|
+| +0x24, +0x2C, +0x30 | Experience, bonus for fair play, both together |
+| +0x34, +0x38 | Motivation and friendship points |
+| +0x3C, +0x3E | u16: how many are filled; then three u16, the items (0 none) |
+| +0x44 | How many members; from +0x48, 0x30 bytes each: +0 id (a player's +0x4E), +4 experience before, +8 the techniques learned (u32), +0x18 how many |
+
+A level is one more than the thresholds reached, out of 98 u32: `*(0x08B3D6C0 + 0x7F0)` + 0x188 x way, where way is the player's
++0x4C (0, 0x38 and more: way 1); the way named by the byte +0x87E of the rules is at +0x4EC of them instead. The game's roster keeps the experience of before until the page closes. The game waits for A
+three times, on its page as on ours. A match of four that is lost goes to `0x00F3E4F0`, left as the game's.
+
+The words at the end of a match of four are sprite 1 of the field's screen, a 320 x 32 picture.
+
 ## Still to find
 
 - The other decisions (pass, shot), the half-time side change in the map (the keepers are read live, so the statistics follow it).

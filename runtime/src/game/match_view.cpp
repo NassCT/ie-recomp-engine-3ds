@@ -61,6 +61,17 @@ constexpr uint8_t kStateChallenge = 7;
 constexpr uint32_t kShownCount = 0x40u, kShown = 0x50u;
 constexpr uint32_t kWindows = 0x08B2A6FCu, kWindowCount = 0x30, kWindow = 0x4C;
 constexpr uint32_t kPortraitWindow = 0x25, kNewWindow = 0x31, kWindowX = 0x0C;
+// The page after a match won. Its second scene keeps what it gives, then our players; its main one has the page itself.
+constexpr uint32_t kClassReward = 0x00F3F838u, kClassRewardSums = 0x00F3F568u;
+constexpr uint32_t kPage = 0x0Cu, kPageStep = 0x0Du, kGiven = 0x3Cu; // pointers; the step of the page: 0 while it counts
+constexpr uint32_t kGivenPoints = 0x24u, kGivenFairPlay = 0x2Cu, kGivenTotal = 0x30u, kGivenMotivation = 0x34u, kGivenFriendship = 0x38u;
+constexpr uint32_t kGivenItems = 0x3Eu, kGivenItemCount = 3, kGivenCount = 0x44u, kGivenTeam = 0x48u, kGivenMember = 0x30u;
+constexpr uint32_t kMemberXp = 4, kMemberLearned = 8, kMemberLearnedMost = 4, kMemberLearnedCount = 0x18;
+constexpr int kCounting = 150; // frames
+// The experience each level asks for, 98 numbers from the second one, for each way of growing (a byte of the player).
+constexpr uint32_t kGrowth = 0x7F0u, kGrowthSize = 0x188u, kGrowthOf = 0x4Cu, kGrowthCount = 0x38u;
+constexpr uint32_t kGrowthRead = 0x87Eu, kGrowthOne = 0x4ECu; // of the rules: the one read alone, and which it is
+constexpr int kLastLevel = 99;
 constexpr float kMiddleX = 310, kMiddleZ = 383;
 constexpr uint32_t kSceneState = 0x0C, kSceneStep = 0x0D;
 constexpr uint8_t kStatePlay = 4;
@@ -262,6 +273,7 @@ Stage stage_of(const Memory &m, uint32_t scene) {
     if (type == kClassTimeOut) return Stage::TimeOut;
     if (type == kClassStats) return state <= kStatsLast ? Stage::Stats : Stage::Other;
     if (type == kClassPenalties) return Stage::Penalties;
+    if (type == kClassReward) return Stage::Reward;
     if (type != kClassPlacement) return Stage::Other;
     if (state == kStateChallenge && m.u32(scene + kShownCount) > 0) return Stage::Challenge;
     return button_play::shows_change(state) ? Stage::Change : Stage::Placement;
@@ -315,6 +327,26 @@ void read_figures(const Memory &m, uint32_t match, Match &out) {
     if (period == 9 && (flags & kHasExtraTime)) out.next = Next::ExtraTime;
     else if ((period == 9 || period == 11) && (flags & kHasPenalties)) out.next = Next::Penalties;
     out.over = out.next == Next::Other && (period == 9 || period >= 11);
+}
+
+uint32_t given(const Memory &m, uint32_t manager) {
+    const uint32_t second = m.u32(manager + kSecond);
+    if (!heap(m, second, kGiven + 4) || m.u32(second) != kClassRewardSums) return 0;
+    const uint32_t at = m.u32(second + kGiven);
+    return heap(m, at, kGivenTeam + kGivenMember * kPlayers / 2) ? at : 0;
+}
+
+uint32_t growth_table(const Memory &m, uint32_t player) {
+    uint32_t way = m.u8(player + kGrowthOf);
+    if (way == 0 || way >= kGrowthCount) way = 1; // as the game does
+    if (m.u8(kRules + kGrowthRead) == way) return kRules + kGrowthOne;
+    const uint32_t all = m.u32(kRules + kGrowth);
+    return heap(m, all, kGrowthSize * kGrowthCount) ? all + kGrowthSize * way : 0;
+}
+int level_at(const Memory &m, uint32_t table, uint32_t xp) {
+    int level = 1;
+    while (level < kLastLevel && m.u32(table + 4 * uint32_t(level - 1)) <= xp) level++;
+    return level;
 }
 
 bool read_shoot_out(const Memory &m, uint32_t manager, uint32_t match, ShootOut &out) {
@@ -458,6 +490,11 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         out.on = read_shoot_out(m, manager, match, out.shoot_out);
         return out;
     }
+    if (out.stage == Stage::Reward) { // the rest comes from Rewards
+        out.on = given(m, manager) != 0;
+        if (out.on) read_figures(m, match, out);
+        return out;
+    }
     if (out.stage == Stage::Placement)
         if (const uint8_t how = m.u8(match + kRestart); how <= uint8_t(Restart::Corner)) out.restart = Restart(how);
     if (out.stage != Stage::Other) {
@@ -534,6 +571,52 @@ void LineUps::frame(Match &v) {
     }
     v.changes = found_;
     if (found_.empty()) v.on = false;
+}
+
+void Rewards::frame(const Memory &m, uint32_t manager, Match &v) {
+    const uint32_t at = v.on && v.stage == Stage::Reward ? given(m, manager) : 0, scene = at ? main_scene(m, manager) : 0;
+    const uint32_t page = scene ? m.u32(scene + kPage) : 0;
+    if (!page || !heap(m, page, 0x10)) {
+        *this = {};
+        if (v.stage == Stage::Reward) v.on = false;
+        return;
+    }
+    Reward &r = v.reward;
+    r.counted = m.u8(page + kPageStep) != 0;
+    frames_ = r.counted ? kCounting : std::min(frames_ + 1, kCounting);
+    r.points = int(std::min(m.u32(at + kGivenPoints), 999999u)), r.fair_play = int(std::min(m.u32(at + kGivenFairPlay), 999999u));
+    r.total = int(std::min(m.u32(at + kGivenTotal), 999999u));
+    r.motivation = int(std::min(m.u32(at + kGivenMotivation), 999999u)), r.friendship = int(std::min(m.u32(at + kGivenFriendship), 999999u));
+    for (uint32_t i = 0; i < kGivenItemCount; i++)
+        if (const uint16_t id = m.u16(at + kGivenItems + 2 * i)) r.items.push_back({id, 0, {}});
+
+    const Roster players = roster(m);
+    const uint32_t count = std::min<uint32_t>(m.u32(at + kGivenCount), kPlayers / 2);
+    learned_.resize(count);
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t e = at + kGivenTeam + kGivenMember * i;
+        std::vector<int> &learned = learned_[i];
+        if (const uint32_t some = std::min(m.u32(e + kMemberLearnedCount), kMemberLearnedMost); some > learned.size()) {
+            learned.clear();
+            for (uint32_t k = 0; k < some; k++) learned.push_back(int(m.u32(e + kMemberLearned + 4 * k)));
+        }
+        Reward::Member one;
+        for (int id = 0; id < std::min(players.count, kPlayers / 2) && one.player < 0; id++)
+            if (const uint32_t p = player_at(m, players, id); p && m.u16(p + 0x4E) == m.u16(e)) one.player = id;
+        if (one.player < 0) continue;
+        const uint32_t p = player_at(m, players, one.player), table = growth_table(m, p);
+        const uint32_t before = m.u32(e + kMemberXp), now = before + uint32_t(int64_t(r.total) * frames_ / kCounting);
+        one.before = one.level = m.u8(m.u32(p + 0x68) + 0x4A);
+        if (table && m.readable(table, kGrowthSize)) {
+            one.before = level_at(m, table, before), one.level = level_at(m, table, now);
+            const uint32_t low = one.level > 1 ? m.u32(table + 4 * uint32_t(one.level - 2)) : 0;
+            const uint32_t high = one.level < kLastLevel ? m.u32(table + 4 * uint32_t(one.level - 1)) : 0;
+            const auto part = [&](uint32_t xp) { return high > low ? std::clamp(float(double(xp) - low) / float(high - low), 0.0f, 1.0f) : 1.0f; };
+            one.from = one.level > one.before ? 0 : part(before), one.to = part(now);
+        }
+        if (r.counted) one.learned = learned;
+        r.team.push_back(one);
+    }
 }
 
 Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int clicked) {

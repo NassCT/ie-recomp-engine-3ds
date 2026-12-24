@@ -77,6 +77,7 @@ enum class Stage {
     Stats,     // the figures, at half-time and at the end
     Challenge, // who comes to play a match of four
     Penalties, // the shoot-out: the game still asks for the corner, ours only shows the kicks
+    Reward,    // what a match won gives, and the levels gained
 };
 
 // What comes after the figures, when it is not the second half of what is being played.
@@ -130,6 +131,24 @@ struct Rival {
     bool fresh = false; // never met before
 };
 
+struct Reward {
+    struct Member {
+        int player = -1;             // a roster id
+        int before = 0, level = 0;   // his level before the match, and now that the experience is being counted
+        float from = 0, to = 0;      // of the way to the next level: where he was in this one, where he is
+        std::vector<int> learned;    // records of command.dat (cartridge_names.h)
+    };
+    struct Item {
+        int id = 0, kind = 0; // of the game's table; the kind and the name are put there by button_play_hook.cpp
+        std::string name;
+    };
+    int points = 0, fair_play = 0, total = 0; // of experience, for each of ours who played: the first two make the third
+    int motivation = 0, friendship = 0;
+    bool counted = false; // the game has finished counting
+    std::vector<Item> items;
+    std::vector<Member> team;
+};
+
 constexpr int kMostCommands = 10; // 8 of the game's list and the two extra ones
 
 struct Choice {
@@ -168,6 +187,7 @@ struct Match {
     ShootOut shoot_out;                     // Penalties
     std::vector<Change> changes;
     std::vector<Rival> rivals; // Challenge: from the left
+    Reward reward;             // Reward
     Figures figures[2];
     int holder = -1;
     float ball_x = 0, ball_z = 0;
@@ -210,6 +230,18 @@ private:
     int place_[kPlayers] = {};
     bool known_ = false;
     std::vector<Change> found_;
+};
+
+// What a match won gives. The game writes the experience of the team only when its page closes, and takes a technique
+// off its list once it has said it: ours counts at its own pace until the game has done, and keeps the list.
+class Rewards {
+public:
+    // Once a frame, after read().
+    void frame(const button_play::Memory &m, uint32_t manager, Match &v);
+
+private:
+    int frames_ = 0;
+    std::vector<std::vector<int>> learned_;
 };
 
 // The choice between the commands, two a row: the directions, A, B to let a shot go, and a click on one of ours.

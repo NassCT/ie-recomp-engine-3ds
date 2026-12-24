@@ -528,7 +528,51 @@ void test_outcome() {
     CHECK(read(f, f, kManager).outcome.on && read(f, f, kManager).choice.us == -1);
 }
 
+void test_reward() {
+    constexpr uint32_t kSums = 0x15300000, kPageAt = 0x15310000, kGivenAt = 0x15320000, kRules = 0x08B3D6C0, kAll = 0x15400000;
+    Fake f;
+    const auto shown = [&](Rewards &rewards) {
+        Match v = read(f, f, kManager);
+        rewards.frame(f, kManager, v);
+        return v;
+    };
+    f.w32(kScene, 0x00F3F838), f.w32(kScene + 0x0C, kPageAt);
+    f.w32(kManager + 0x30, kSums), f.w32(kSums, 0x00F3F568);
+    Rewards rewards;
+    CHECK(!shown(rewards).on); // the game has not worked it out yet
+    f.w32(kSums + 0x3C, kGivenAt);
+    f.w32(kGivenAt + 0x24, 50), f.w32(kGivenAt + 0x2C, 10), f.w32(kGivenAt + 0x30, 60), f.w32(kGivenAt + 0x34, 214), f.w32(kGivenAt + 0x38, 24);
+    f.w16(kGivenAt + 0x3E, 961), f.w16(kGivenAt + 0x42, 494);
+    f.w32(kGivenAt + 0x44, 3);
+    const auto member = [&](int i, int uid, int xp) { f.w16(kGivenAt + 0x48 + 0x30 * uint32_t(i), uint32_t(uid)), f.w32(kGivenAt + 0x4C + 0x30 * uint32_t(i), uint32_t(xp)); };
+    member(0, 7, 20), member(1, 8, 100), member(2, 99, 5); // the last one is nobody of ours
+    f.w16(Fake::player_at(1) + 0x4E, 7), f.w16(Fake::player_at(2) + 0x4E, 8);
+    f.w8(Fake::player_at(1) + 0x4C, 3), f.w8(Fake::player_at(2) + 0x4C, 200); // no such way of growing: the first one
+    f.w32(kRules + 0x7F0, kAll);
+    for (uint32_t way : {1u, 3u})
+        for (uint32_t i = 0; i < 98; i++) f.w32(kAll + 0x188 * way + 4 * i, (i + 1) * (way == 1 ? 1000 : 40));
+    f.w32(kGivenAt + 0x48 + 8, 0x75), f.w32(kGivenAt + 0x48 + 0x18, 1);
+
+    Match v = shown(rewards);
+    CHECK(v.on && v.stage == Stage::Reward && !v.reward.counted && v.reward.team.size() == 2);
+    CHECK(v.reward.points == 50 && v.reward.fair_play == 10 && v.reward.total == 60 && v.reward.motivation == 214 && v.reward.friendship == 24);
+    CHECK(v.reward.items.size() == 2 && v.reward.items[1].id == 494);
+    CHECK(v.reward.team[0].player == 1 && v.reward.team[0].before == 1 && v.reward.team[0].level == 1 && v.reward.team[0].from == 0.5f && v.reward.team[0].learned.empty());
+    for (int i = 0; i < 200; i++) v = shown(rewards);
+    CHECK(v.reward.team[0].before == 1 && v.reward.team[0].level == 3 && v.reward.team[0].from == 0 && v.reward.team[0].to == 0); // 80: just there
+    CHECK(v.reward.team[1].level == 1 && v.reward.team[1].from == 0.1f && v.reward.team[1].to == 0.16f);
+    Rewards other;
+    f.w8(kPageAt + 0x0D, 1); // the player went on: counted at once
+    v = shown(other);
+    CHECK(v.reward.counted && v.reward.team[0].level == 3 && v.reward.team[0].learned == std::vector<int>{0x75});
+    f.w32(kGivenAt + 0x48 + 0x18, 0); // said by the game, and taken off its list
+    CHECK(shown(other).reward.team[0].learned.size() == 1);
+    f.w32(kGivenAt + 0x44, 4000000000u), f.w32(kGivenAt + 0x48 + 0x18, 4000000000u); // nonsense stays within bounds
+    CHECK(shown(other).reward.team.size() <= 16);
+}
+
 int main() {
+    test_reward();
     test_notices();
     test_goal();
     test_outcome();
