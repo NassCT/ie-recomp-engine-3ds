@@ -16,18 +16,19 @@ namespace {
 
 constexpr int kSide = 64;
 
-// A 64x64 picture of 16 colours (palette, tile map, tiles, sizes) laid over `out`, colour 0 clear.
-void lay(std::vector<uint16_t> &out, const std::vector<uint8_t> &packed_picture, const std::vector<uint8_t> &other_palette) {
+// A 64x64 picture of 16 colours (palette, tile map, tiles, sizes) laid over `out`, colour 0 clear. False: not one.
+bool lay(std::vector<uint16_t> &out, const std::vector<uint8_t> &packed_picture, const std::vector<uint8_t> &other_palette) {
     const std::vector<uint8_t> pac = unpack_lz10(packed_picture);
-    if (pac.size() < 0x24 || le32(&pac[0]) < 3) return;
+    if (pac.size() < 0x24 || le32(&pac[0]) < 3) return false;
     const uint32_t palette = le32(&pac[4]), tiles = le32(&pac[0x14]), bytes = le32(&pac[0x18]);
-    if (bytes != kSide * kSide / 2 || tiles > pac.size() || bytes > pac.size() - tiles || palette > pac.size() - 32) return;
+    if (bytes != kSide * kSide / 2 || tiles > pac.size() || bytes > pac.size() - tiles || palette > pac.size() - 32) return false;
     const uint8_t *colours = other_palette.size() >= 32 ? other_palette.data() : &pac[palette];
     for (int i = 0; i < kSide * kSide; i++) {
         const uint8_t v = pac[tiles + size_t(i / 2)] >> (i & 1 ? 4 : 0) & 15;
         const int x = i / 64 % 8 * 8 + i % 8, y = i / 512 * 8 + i / 8 % 8;
         if (v) out[size_t(y * kSide + x)] = uint16_t((le16(colours + v * 2) & 0x7FFF) | outlines::kDrawn);
     }
+    return true;
 }
 
 // The picture six times larger, its outlines redrawn (outlines.h), RGBA with the edges' cover in the alpha.
@@ -103,9 +104,9 @@ bool portrait(const roster::Memory &m, const roster::Person &who, const roster::
         if (made.size() >= 128) made.clear(); // 75 MB at most; what is shown is made again
         std::vector<uint16_t> picture(size_t(kSide) * kSide);
         lay(picture, packed_file("face2d/fab", body), packed_file("face2d/ppu", colours));
-        lay(picture, packed_file("face2d/fac", head), {});
+        const bool face = lay(picture, packed_file("face2d/fac", head), {}); // without one: no picture, and not asked again
         static uint32_t ids = 0;
-        kept = made.emplace(key, Portrait{++ids, enlarge(picture)}).first;
+        kept = made.emplace(key, Portrait{++ids, face ? enlarge(picture) : TeamPicture{}}).first;
     }
     out = kept->second;
     return fresh;

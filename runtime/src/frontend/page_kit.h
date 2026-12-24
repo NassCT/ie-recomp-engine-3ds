@@ -70,9 +70,9 @@ SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture
 }
 SDL_Texture *kit_picture(SDL_Renderer *renderer, const TeamPlayer &p) { return page_picture(renderer, p.picture_id, p.picture); }
 
-// A match shows other players each time: what is kept is let go before a frame, never during one.
+// Each match shows other players: what is kept is let go before a frame, never during one. 32 are on the field at most.
 void trim_page_pictures() {
-    if (g_kit.pictures.size() > 160) forget_page_pictures();
+    if (g_kit.pictures.size() > 64) forget_page_pictures();
 }
 
 void kit_gauge(ImDrawList *dl, float x, float y, float w, const char *label, int now, int most, ImU32 col) {

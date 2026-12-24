@@ -432,7 +432,7 @@ bool parse_range(const std::string &line, uint64_t &from, uint64_t &to, Pad &pad
         }
         if (item.rfind("COMMAND@", 0) == 0) {
             if (std::sscanf(item.c_str() + 8, "%d", &x) != 1) return false;
-            pad.command = uint8_t(std::clamp(x, 0, 8));
+            pad.command = uint8_t(std::clamp(x, 0, 10)); // game::match_view::kMostCommands
             continue;
         }
         bool known = false;

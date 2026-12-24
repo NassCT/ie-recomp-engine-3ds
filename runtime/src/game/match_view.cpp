@@ -289,18 +289,22 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
     Result out;
     const Choice &c = v.choice;
     const int n = int(c.commands.size());
+    if (rest_ > 0) rest_--;
     if (!c.waiting || n == 0) {
-        *this = Chooser{};
+        *this = Chooser{rest_, switched_ && rest_ > 0};
         return out;
     }
     uint32_t key = uint32_t(c.face) * 64 + uint32_t(c.us) + 1;
     for (const Command &one : c.commands) key = key * 1000003u + uint32_t(one.id + 512 * int(one.extra));
     if (key != shown_) {
-        *this = Chooser{};
+        const bool switched = switched_ && rest_ > 0; // the same button again goes on to the one after
+        *this = Chooser{rest_, false};
         shown_ = key;
         steered_ = true; // the direction held on the field is not a choice yet
         for (int i = n; i-- > 0;)
-            if (c.commands[size_t(i)].refusal == Refusal::None) line_ = i;
+            if (c.commands[size_t(i)].extra == Extra::None && c.commands[size_t(i)].refusal == Refusal::None) line_ = i;
+        for (int i = 0; i < n && switched; i++)
+            if (c.commands[size_t(i)].extra == Extra::NextPlayer) line_ = i;
     }
     out.taken = kA | kB | kX | kY | kDirections;
     const float x = (pad.held & kRight ? 1.0f : 0) - (pad.held & kLeft ? 1.0f : 0) + pad.x;
@@ -313,11 +317,11 @@ Chooser::Result Chooser::frame(const Match &v, const button_play::Pad &pad, int 
         else if (!along && y > 0 && line_ / 2 < (n - 1) / 2) line_ = n - 1; // the last row has one command
     }
     steered_ = wide || tall;
-    if (rest_ > 0) rest_--;
     if (clicked >= 0 && clicked < n) line_ = clicked;
     if (rest_ == 0 && ((pad.down & kA) || (clicked >= 0 && clicked < n))) {
         out.take = c.commands[size_t(line_)].place;
         if (c.commands[size_t(line_)].refusal == Refusal::None) rest_ = 15;
+        switched_ = c.commands[size_t(line_)].extra == Extra::NextPlayer;
     }
     if (rest_ == 0 && out.take < 0 && (pad.down & kB))
         for (const Command &one : c.commands)

@@ -67,6 +67,8 @@ struct Command {
 
 enum class Face { None, Duel, Shot, Block }; // as the game asks: 0, 1 and 2 of its own functions
 
+constexpr int kMostCommands = 10; // 8 of the game's list and the two extra ones
+
 struct Choice {
     Face face = Face::None;
     bool defending = false;      // the ball is theirs
@@ -108,17 +110,21 @@ class Chooser {
 public:
     struct Result {
         uint32_t taken = 0; // buttons the game must not see
-        int take = -1;      // the place in the game's list of the command taken now
+        int take = -1;      // Command::place of the one taken now
     };
     // One frame. `clicked`: the line the mouse took since the last one, -1 for none.
     Result frame(const Match &v, const button_play::Pad &pad, int clicked);
+    Chooser() = default;
     int line() const { return line_; } // the one chosen, in Choice::commands
 
 private:
+    Chooser(int rest, bool switched) : rest_(rest), switched_(switched) {}
+
     int line_ = 0;
     uint32_t shown_ = 0; // which choice the line belongs to
     bool steered_ = false;
     int rest_ = 0;       // frames before another one can be taken: the game is closing its menu
+    bool switched_ = false; // the last one taken was "next player"
 };
 
 } // namespace game::match_view

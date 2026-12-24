@@ -97,6 +97,8 @@ std::chrono::steady_clock::time_point match_time;
 match_view::Chooser chooser;
 int clicked_before = 0; // Input::command, the last frame
 
+bool faces_made = false; // for this match; let go after it
+
 // The portraits of who is on the field, those of a choice first. Making one takes a moment: one a frame, then it is kept.
 void add_faces(match_view::Match &match) {
     const uint32_t roster = match.on && memory.readable(kRoster, 4) ? memory.u32(kRoster) : 0;
@@ -113,6 +115,7 @@ void add_faces(match_view::Match &match) {
     };
     add(match.choice.us), add(match.choice.them);
     for (int id = 0; id < match_view::kPlayers; id++) add(id);
+    faces_made |= made;
 }
 
 void publish_match(match_view::Match v, int line) {
@@ -188,6 +191,7 @@ void on_pad(Ctx *ctx) {
         pending = {};
         press_left = 0;
         publish({});
+        if (faces_made) forget_portraits(), faces_made = false;
         if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false);
         return;
     }
@@ -217,7 +221,7 @@ void on_pad(Ctx *ctx) {
             Area button;
             if (match.choice.face != match_view::Face::Block) r.action.kind = Action::Command, r.action.place = choice.take;
             else if (match_view::button_of(memory, choice.take, button)) r.action.kind = Action::Press, r.action.x = button.cx(), r.action.y = button.cy();
-            r.log = "command " + std::to_string(choice.take) + " of the list";
+            r.log = "command " + std::to_string(choice.take) + (r.action.kind == Action::Press ? ", its button" : " of the list");
         }
         log_match(match);
         add_faces(match);

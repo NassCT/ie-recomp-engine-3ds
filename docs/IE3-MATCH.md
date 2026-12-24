@@ -201,7 +201,7 @@ end of another function, which the recompiled code has no entry for: there the b
 A shot stops at a player on its way (`0x00D70AC4`, at the kick) when he is near its line, has the TP and a technique whose
 `command.dat` byte 0x13 has 2 or 4 (he blocks a rival's shot) or 8 (he sends a team-mate's on).
 
-The portraits are the game's own pictures, head and shirt (`game/portrait.h`), one made a frame at most.
+The portraits are the game's own pictures, head and shirt (`game/portrait.h`), one made a frame at most, let go after the match.
 
 The game's own frames under ours are left out (`game/match_hide.{h,cpp}`), only while ours are drawn. The band of the
 score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The buttons of a choice, their plates and their text
