@@ -346,6 +346,7 @@ bool Logic::place(const Memory &m, const Pad &pad, bool look, Result &out) {
         const Player &p = f.p[placed_];
         const double x = p.x - f.cx, z = p.z - f.cz;
         out.view.marker = true;
+        out.view.player = placed_;
         out.view.marker_x = int(x * kScale);
         out.view.marker_y = int(z * kScale);
         double dx = 0, dz = 0;
@@ -477,6 +478,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const int me = selected_;
     if (me >= 0) {
         out.view.marker = true;
+        out.view.player = me;
         out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
         out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
     }

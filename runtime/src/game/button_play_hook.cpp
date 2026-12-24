@@ -18,6 +18,7 @@
 #include <mutex>
 
 #include "call_game.h"
+#include "cartridge_names.h"
 #include "control_words.h"
 #include "frontend/frontend.h"
 #include "game_memory.h"
@@ -25,6 +26,8 @@
 #include "log.h"
 #include "match_ai.h"
 #include "match_duel.h"
+#include "match_hide.h"
+#include "match_view.h"
 #include "memory.h"
 #include "music_volume.h"
 #include "text_speed.h"
@@ -67,6 +70,38 @@ void publish(View v) {
     view_time = std::chrono::steady_clock::now();
 }
 
+// The same for match_view.h, with room on the game's stack for what a function writes.
+class GuestCalls final : public match_view::Calls {
+public:
+    explicit GuestCalls(Ctx *ctx) : ctx_(ctx), stack_(ctx->r[13]) { ctx_->r[13] = (stack_ & ~7u) - kRoom; }
+    ~GuestCalls() override { ctx_->r[13] = stack_; }
+    GuestCalls(const GuestCalls &) = delete;
+    GuestCalls &operator=(const GuestCalls &) = delete;
+    uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) override {
+        return call_game(ctx_, address, args.begin(), args.size());
+    }
+    uint32_t scratch() override { return (stack_ & ~7u) - kRoom; }
+
+private:
+    static constexpr uint32_t kRoom = 64;
+    Ctx *ctx_;
+    uint32_t stack_;
+};
+
+// The match for our own display (match_view.h), while it is on.
+match_view::Match shown_match; // under view_lock, as the next two
+int shown_line = 0;
+std::chrono::steady_clock::time_point match_time;
+match_view::Chooser chooser;
+int clicked_before = 0; // Input::command, the last frame
+
+void publish_match(match_view::Match v, int line) {
+    std::lock_guard lk(view_lock);
+    shown_match = std::move(v);
+    shown_line = line;
+    match_time = std::chrono::steady_clock::now();
+}
+
 uint32_t scene_of(uint32_t manager) {
     return memory.u32(manager + (memory.u8(manager + 0x34) ? 0x30 : 0x2C));
 }
@@ -107,6 +142,25 @@ void move_player(Ctx *ctx, uint32_t scene, const Action &a) {
     hold(false);
 }
 
+// NTR_MATCH_LOG=1: every choice the game waits for, with what it answered about each command.
+void log_match(const match_view::Match &v) {
+    static const bool on = std::getenv("NTR_MATCH_LOG") != nullptr;
+    static uint32_t last = 0;
+    if (!on) return;
+    uint32_t key = 0;
+    for (const auto &c : v.choice.commands) key = key * 1000003u + uint32_t(c.id * 16 + int(c.refusal)) + uint32_t(v.choice.us + 1) * 977u;
+    if (key == last) return;
+    last = key;
+    if (!v.choice.waiting) return;
+    const auto who = [&](int id) { return id >= 0 && id < match_view::kPlayers ? v.player[id].name : std::string("nobody"); };
+    LOG("match: %02d:%02d %d-%d face %d%s, %s against %s, form %d-%d", v.seconds / 60, v.seconds % 60, v.score[0], v.score[1],
+        int(v.choice.face), v.choice.defending ? " (defending)" : "", who(v.choice.us).c_str(), who(v.choice.them).c_str(), v.choice.form[0],
+        v.choice.form[1]);
+    for (const auto &c : v.choice.commands)
+        LOG("match:   %d: %d %s kind %d element %d cost %d stage %d%c refusal %d", c.place, c.id, cartridge_names::command(c.id).c_str(),
+            c.kind, c.element, c.cost, c.stage, c.series ? c.series : ' ', int(c.refusal));
+}
+
 void on_pad(Ctx *ctx) {
     const uint32_t manager = ctx->r[0];
     if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) {
@@ -114,6 +168,7 @@ void on_pad(Ctx *ctx) {
         pending = {};
         press_left = 0;
         publish({});
+        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false);
         return;
     }
     const frontend::Input in = frontend::input();
@@ -124,6 +179,28 @@ void on_pad(Ctx *ctx) {
     pad.x = float(in.circle_x) / 156.0f;
     pad.y = -float(in.circle_y) / 156.0f;
     Result r = logic.frame(memory, manager, pad);
+    const int clicked = in.command != clicked_before ? int(in.command) - 1 : -1;
+    clicked_before = in.command;
+    if (native_match.load(std::memory_order_relaxed)) {
+        GuestCalls game(ctx);
+        match_view::Match match = match_view::read(memory, game, manager);
+        // not asked of the drawing itself: a recording plays the same without a window, and in a goal's replay
+        const bool ours = !field_elsewhere.load(std::memory_order_relaxed);
+        const auto choice = ours ? chooser.frame(match, pad, clicked) : match_view::Chooser::Result{};
+        if (!ours) chooser = {};
+        if (choice.taken) { // ours, instead of the frame around the game's own buttons
+            r.taken = choice.taken, r.action = {}, r.log.clear();
+            r.view.choice = false;
+            r.view.hints.clear();
+        }
+        if (choice.take >= 0) {
+            r.action.kind = Action::Command, r.action.place = choice.take;
+            r.log = "command " + std::to_string(choice.take) + " of the list";
+        }
+        log_match(match);
+        match_hide::waiting(match.choice.waiting && !match.choice.commands.empty());
+        publish_match(std::move(match), chooser.line());
+    }
     if (select && (r.taken & kSelect)) r.taken |= kStart; // the game's name for it
     ctx->r[1] &= ~r.taken;
     ctx->r[2] = (ctx->r[2] & ~r.taken) | r.given;
@@ -157,6 +234,10 @@ bool on_touch(Ctx *ctx, RecompFn fn) {
         call_game(ctx, kKick, {scene, uint32_t(x), uint32_t(z), uint32_t(a.world_x), uint32_t(a.world_z), 0});
     }
     if (!busy && a.kind == Action::Move) move_player(ctx, scene, a);
+    if (!busy && a.kind == Action::Command) {
+        GuestCalls game(ctx);
+        match_view::take_command(memory, game, manager, a.place);
+    }
     if (press_left > 0) {
         press_left--;
         const uint16_t was[4] = {memory.u16(touch), memory.u16(touch + 2), memory.u16(touch + 4), memory.u16(touch + 6)};
@@ -303,6 +384,14 @@ void install() {
     enabled = !(off && std::strcmp(off, "0") == 0);
     kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad, music_volume::kSetVolume}, on_call);
 }
+
+match_view::Match match_shown(int &line) {
+    std::lock_guard lk(view_lock);
+    if (std::chrono::steady_clock::now() - match_time > std::chrono::milliseconds(400)) return {};
+    line = shown_line;
+    return shown_match;
+}
+
 
 View shown() {
     std::lock_guard lk(view_lock);

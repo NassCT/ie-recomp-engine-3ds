@@ -148,6 +148,7 @@ struct State {
     // what the buttons do in a match (render_hud_overlay)
     std::vector<std::pair<int, const char *>> button_hints;
     ImVec2 hints_at{}, hints_size{};
+    match_hud::Scene match; // our own display of a match (render_hud_overlay)
     Action pending_action = Action::None;
 
     // Quick saves
@@ -1317,7 +1318,7 @@ bool advanced_rows() {
         changed = true;
     }
     changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
-                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the team's Friends screen."));
+                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the Friends screen and the matches."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
@@ -3995,6 +3996,10 @@ void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, 
     g_st.hints_size = ImVec2(w, h);
 }
 
+float interface_scale() { return std::clamp(float(settings().ui_scale) / 100.0f, 0.75f, 2.0f); }
+
+void set_match(match_hud::Scene scene) { g_st.match = std::move(scene); }
+
 void set_auto_resolution_scale(int scale) { g_st.auto_res_scale = (scale >= 1 && scale <= 4) ? scale : 0; }
 
 void open_benchmark_results() {
@@ -4949,6 +4954,29 @@ void draw_button_hints(ImDrawList *dl) {
 }
 } // namespace
 
+namespace {
+// The button of the device used last that takes a command of a match: A, wherever it is bound.
+void draw_take_button(ImDrawList *dl, float cx, float cy, float h) {
+    const Settings &s = settings();
+    const bool pad = active_ui_family() != UiFamily::Keyboard;
+    const int code = pad ? s.pad[C_A] : s.keys[C_A];
+    if (code == (pad ? int(PAD_NONE) : 0)) return;
+    if (pad) return draw_pad_glyph_scaled(dl, cx - h / 2, cy, h, h, h / 22, code, active_pad_family(), false);
+    draw_keycap_scaled(dl, cx - h / 2, cy, h * 1.3f, h, h / 24, short_key_label(code), false);
+}
+
+void draw_match(ImDrawList *dl, ImVec2 screen) {
+    match_hud::Pen pen;
+    pen.list = dl;
+    pen.text = g_st.fonts.text, pen.bold = g_st.fonts.bold, pen.label = g_st.fonts.label, pen.heavy = g_st.fonts.heavy;
+    pen.icon = [dl](const char *name, float x, float y, float size, unsigned main, unsigned cut) {
+        draw_icon(dl, name, ImVec2(x, y), size, main, cut, 0);
+    };
+    pen.take_button = [dl](float x, float y, float h) { draw_take_button(dl, x, y, h); };
+    match_hud::draw(pen, g_st.match, screen.x, screen.y, g_ui_scale);
+}
+} // namespace
+
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
@@ -4958,7 +4986,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
         (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 &&
-         g_st.button_hints.empty()))
+         g_st.button_hints.empty() && !g_st.match.shown()))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -4979,6 +5007,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::Begin("##ie_hud_overlay", nullptr, kHudFlags);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (g_st.match.shown()) draw_match(dl, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));

@@ -16,6 +16,7 @@
 #include "game/button_play_hook.h"
 #include "game/dialogue_view_hook.h"
 #include "game/match_ai.h"
+#include "game/match_hide.h"
 #include "game/team_page.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
@@ -127,6 +128,13 @@ void set_match_difficulty(const std::string &chosen) {
     const int level = game::match_ai::level_from_text(forced ? forced : chosen);
     if (game::match_ai::level.exchange(level) != level)
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
+}
+
+// NTR_NATIVE_SCREENS=1/0 (as on the DS engine) wins over the setting.
+void set_native_screens(bool chosen) {
+    static const char *const forced = std::getenv("NTR_NATIVE_SCREENS");
+    const bool on = forced ? std::strcmp(forced, "0") != 0 : chosen;
+    if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
 }
 
 void set_current_place(const std::string &place) {
@@ -393,6 +401,7 @@ void start_session(uint64_t program_id, bool is_headless) {
     game::dialogue_view::install();
     game::team_page::install();
     game::button_play::install();
+    game::match_hide::install();
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
         session::info("game", stem ? stem : "ie3");
@@ -1136,6 +1145,7 @@ struct Layout {
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
+    bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
 
@@ -1251,6 +1261,7 @@ struct Layout {
         in.pip_y = s.pip_y;
         in.pip_size = s.pip_size;
         in.pip_up = pip_up;
+        if (field_alone && !in.second_window) in.layout = "single", in.pip = false, in.swap_screens = false;
         apply_result(compute_screen_layout(in));
     }
 
@@ -1582,11 +1593,13 @@ Input input() {
         in = {};
         in.buttons = p.buttons, in.circle_x = p.circle_x, in.circle_y = p.circle_y;
         in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y;
+        in.command = p.command;
     } else if (session::recording()) {
         session::Pad p;
         p.buttons = in.buttons & 0xCFFFu, p.circle_x = in.circle_x, p.circle_y = in.circle_y;
         p.touching = in.touching;
         if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
+        p.command = in.command;
         session::replay_record(sample, p);
     }
     goal_replay::log_input(in);
@@ -1802,6 +1815,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
+                set_native_screens(hs.native_screens);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1973,6 +1987,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     StylusCursor stylus;
     bool mouse_touching = false; // the mouse is the stylus this frame: the cursor hides
     game::button_play::View button_view; // what the buttons act on in a match, this frame
+    match_hud::Scene match_scene;        // the match for our own display, this frame
+    uint64_t field_alone_until = 0;      // a moment more than the match says: a 3D scene takes a while to load
+    bool hud_pressed = false;            // the mouse's button is down since our commands were shown
+    int hud_command = 0;                 // Input::command
+    uint64_t hud_command_until = 0;      // at least until then
+    bool pen_blocked = false;            // the pad's stylus is down since our commands were shown
     auto configure_stylus = [&] {
         stylus.stick = StylusCursor::stick_from_name(s.cursor_stick.c_str());
         stylus.speed = float(std::clamp(s.cursor_speed, 1, 10));
@@ -4517,6 +4537,22 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
             }
+            // The commands of a match are ours: a click takes one. The game's buttons are not drawn, so no stylus reaches
+            // them until it is up again (below, the pad's too).
+            const bool our_commands = match_scene.shown() && !match_scene.match.choice.commands.empty();
+            if (our_commands && ldown && !hud_pressed) {
+                hud_pressed = true;
+                if (!mouse_touching && mf == window) {
+                    const match_hud::Plan plan =
+                        match_hud::plan(float(mw), float(mh), pause_menu::interface_scale(), match_scene.match.choice.commands.size());
+                    hud_command = match_hud::command_at(plan, mx, my) + 1;
+                    hud_command_until = SDL_GetTicks() + 100;
+                }
+            }
+            if (!ldown) hud_pressed = false;
+            if (!ldown && SDL_GetTicks() >= hud_command_until) hud_command = 0; // a tap may be shorter than a frame of the game
+            in.command = uint8_t(hud_command);
+            if (hud_pressed) in.touching = false;
             mouse_touching = in.touching;
             {
                 // the controller's stylus: the chosen stick of the pad pushed the furthest
@@ -4548,6 +4584,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (!was_down && log_cfg::diagnostic)
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
+                pen_blocked = stylus.pen && (our_commands || pen_blocked);
+                if (our_commands || pen_blocked) in.touching = false;
             }
             // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
             // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse
@@ -4585,6 +4623,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
+        set_native_screens(s.native_screens);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -4838,6 +4877,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 layout.update();
             }
         }
+        match_scene = {};
+        if (game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active()) {
+            match_scene.match = game::button_play::match_shown(match_scene.line);
+            if (!paused && match_scene.match.scene) field_alone_until = SDL_GetTicks() + 1000;
+        }
+        if (const bool alone = game::button_play::native_match.load(std::memory_order_relaxed) &&
+                               (paused ? layout.field_alone : SDL_GetTicks() < field_alone_until);
+            alone != layout.field_alone) {
+            layout.field_alone = alone;
+            apply_layout();
+        }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
@@ -4905,7 +4955,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::team_page::set_on(s.native_screens && !photo_st.active && !goal_replay::active());
+        if (live) game::team_page::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active());
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && !page.shown) {
             draw_dialogue(layout.rect[1], live);
@@ -5126,6 +5176,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else {
                 hud_badge = ff_state.hud_badge();
             }
+            // over the field alone: not on the 3D scene, nor with the touch screen in another window
+            const bool field_elsewhere = !layout.shown[1] || layout.first != 1;
+            game::button_play::field_elsewhere.store(field_elsewhere, std::memory_order_relaxed);
+            if (field_elsewhere) match_scene = {};
+            match_scene.mover = button_view.player;
+            match_scene.view_w = layout.src[1].w / 1.25f;
+            const bool match_drawn = match_scene.shown();
+            if (!paused) game::match_hide::on.store(match_drawn, std::memory_order_relaxed);
+            pause_menu::set_match(match_scene);
             const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
@@ -5152,7 +5211,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool hints_shown = !button_hints.empty();
             pause_menu::set_button_hints(std::move(button_hints), hints_area.x, hints_area.y, hints_area.w, hints_area.h);
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());

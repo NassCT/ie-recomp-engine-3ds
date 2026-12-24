@@ -55,9 +55,7 @@ inline constexpr uint32_t kBallHeight = 0x08;
 inline constexpr uint32_t kBallHolder = 0x48;     // s32: the holder's id, -1 when nobody holds it
 inline constexpr uint32_t kBallLastTouch = 0x4C;  // s32: who kicked or touched it last while nobody holds it
 
-// The match clock of an 11v11 match (u32, the minutes the scoreboard shows) and the play frames
-// (u32, counted in open play and in cut-ins: the 4v4 battles' clock runs from it).
-inline constexpr uint32_t kVaMatchMinutes = 0x08B3D6C4u;
+// The clock of a match: the frames played (u32, open play and cut-ins), 30 for a second of the scoreboard's.
 inline constexpr uint32_t kVaPlayFrames = 0x08B40A60u;
 
 // The play scene: a pointer to it, its two sub-scenes (+0x2C, +0x30) and their vtables.

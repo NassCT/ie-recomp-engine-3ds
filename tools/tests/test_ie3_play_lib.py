@@ -47,7 +47,7 @@ class AddressTest(unittest.TestCase):
         header = (ROOT / "runtime/src/frontend/ie3_match_memory.h").read_text()
         self.assertIn(f"kVaRosterPtr = 0x{ie3lib.VA_ROSTER_PTR:08X}u", header)
         self.assertIn(f"kVaBall = 0x{ie3lib.VA_BALL:08X}u", header)
-        self.assertIn(f"kVaMatchMinutes = 0x{ie3lib.VA_MATCH_MINUTES:08X}u", header)
+        self.assertIn(f"kVaPlayFrames = 0x{ie3lib.VA_PLAY_FRAMES:08X}u", header)
         self.assertIn("kBallHolder = 0x48", header)
 
     def test_no_process_lookup_on_import(self):

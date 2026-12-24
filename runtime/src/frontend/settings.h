@@ -87,7 +87,7 @@ struct Settings {
     int pip_size = 30;                     // percent of canvas height (10..60)
     int filter = FILTER_SHARP;
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
-    bool native_screens = false;           // the port's own pages in the place of some of the game's screens (as on DS)
+    bool native_screens = false;           // our own pages and display of the matches in the place of the game's (as on DS)
     bool resolution_auto = false;
     int resolution = 1; // internal resolution of the 3D render targets, times native (1-4)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)

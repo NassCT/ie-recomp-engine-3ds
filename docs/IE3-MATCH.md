@@ -114,8 +114,9 @@ action started): the statistics count only open play.
 | Where | What |
 |---|---|
 | `0x08B40AE8`, `0x08B40AE9` | Live score (ours, theirs), as before (`ie3_save.h`) |
-| `0x08B3D6C4` | 11v11 match clock: the minutes the scoreboard shows (0 at kick-off, 16 after the first long attack) |
-| `0x08B40A60` | Play frames: counts in open play and during cut-ins (the 4v4 battles' clock runs from it) |
+| `0x08B40A60` | The match clock: play frames, 30 for one second of the scoreboard's (6 pictures: 3:33, 4:37, 6:19, 7:43, 9:05, 4:18). It runs in open play and during cut-ins |
+| `0x08B3D6E4`, `0x08B3D730` | The names of the two teams, ours first (16 bytes, the game's letters); +0x20 the team's number in `team.pkb`. A save can say `???` for ours: the scoreboard shows the number's picture |
+| `0x08B3D6C4` | Not the clock, as once written here: 13, 20, 41, 46 at 3:33, 4:37, 6:19, 7:43 |
 | `0x08B40F66` | Live chapter (as before) |
 | `*0x08B1E4D8` | The play scene: +0x2C its main sub-scene, +0x30 the second one. **Open play** is main = `MainPlayAction` (vtable `0x00F3DEF8`) with second = `SubPlayAction11v11` (`0x00F3D9C8`) or `SubPlayActionMini` (`0x00F3F4F0`). A duel's menu (`SubPlayEncount`), the keeper's menu (`SubPlayShootGK`), a technique's cut-in (`MainPlayEvent3D`), a set piece (`MainPlayFormation`) are not open play. A shot from the kick-off spot showed main `0x00F3D6D4` |
 
@@ -162,6 +163,44 @@ game's thread, the place of some orders is written, only for rivals who are not 
 They run at their own speed; the game's AI keeps its decisions (pass, shot, duel). Nothing is kept from a frame to the
 next, and *Normal* writes nothing. One difference with the DS: a rival whose gear already gives more than the
 percentage gets nothing on top.
+
+## The match shown by the port
+
+`[video] native_screens` (Pause › Display › Advanced › « New screens (test) », off by default; `NTR_NATIVE_SCREENS=1` or
+`0` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
+draws it over the field at the window's resolution; every colour and size is in its `kStyle`. While it is on, the
+field has the window alone in a match (a second window keeps the top screen). `NTR_MATCH_LOG=1` writes each choice.
+
+The commands come from the game's own functions (Team Ogre Attacks!, Europe), so what a mod changes is shown as it is:
+
+| Function | Arguments | Gives |
+|---|---|---|
+| `0x00DB2C40` | match, player, face, side, high, `u32 out[8]` | The commands in the order of the game's buttons, 0 for none |
+| `0x00DB1BAC` | match, player, rival, command, face, side, byte match+0x2D4+team, `u32 *why`, long shot | Can it be taken; else why: 4 not enough TP, 5 a dribble or a tackle technique against a keeper in his box, 8 partners missing |
+| `0x00DD9738` | technique record, player | Its cost in TP |
+| `0x00DDF9F0` | `0x08B3D6C0`, player, command | How far the technique has evolved |
+
+`face`: 0 a duel, 1 a shot, 2 a shot on its way; `side`: 0 with the ball, 1 without; `high`: 1 for a duel in the air. Plain
+commands: 1-3 Feint, Charge, Dodge; 10-12 Tackle, Sliding Tackle, Block; 20-23 Shoot, Chip Shot, Volley, Header; 30, 31
+Catch, Punch. The technique table is `*(0x08B3D6C0 + 0x7D4)`, 36 bytes a record, as in `command.dat`.
+
+The match is `*0x08B1E0C0`. A signed byte says which record is in use:
+
+| Choice | Index | Table | Record |
+|---|---|---|---|
+| Duel | +0x19E | +0x200, 24 bytes | +4..+6 the ids of the ball's side, +7..+9 the other's, +0x12 bit 3 clear: in the air, +0x13 and +0x14 the two « Form » totals. The two face to face: `0x08B21204` (ball), `0x08B21208` |
+| Shot | +0x19F | +0x1FC, 24 bytes | +0x0C who shoots, +0x0D the keeper, +0x0F bit 5: a long shot, +0x15 and +0x16 their totals |
+| Shot on its way | +0x1A3 | +0x204, 48 bytes | +0x20 who chooses, +0x24 who shot, +0x28 the keeper |
+
+The game waits for the player at these states and steps of the main scene (+0x0C, +0x0D; its touch handler, `0x00D3BE68`):
+duel 11, 12; shot 13, 33 and 23, 73; shot on its way 19, 59. A command is taken with the game's own handler of its button,
+`0x00D2FE28` (duel), `0x00D2DA34` (shot), `0x00D32EB0` (on its way): (scene, 0x2D + place in the list).
+
+The game's own frames under ours are left out (`game/match_hide.{h,cpp}`), only while ours are drawn. The band of the
+score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The buttons of a choice, their plates and their text
+are « windows »: pictures of the main program that `ina_main3ogre` (`+0x171570`) asks for one by one, through a pointer, with
+`0x0016B864` (`*0x2B23B0`, screen, table, number); those of the field's screen are left out from the moment the choice is
+ours until the game leaves it.
 
 ## The rivals' commands
 

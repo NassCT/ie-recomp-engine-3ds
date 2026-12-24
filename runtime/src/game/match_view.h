@@ -1,0 +1,113 @@
+// What a match shows, read from the game's memory, for a display of our own (docs/IE3-MATCH.md, "The match
+// shown by the port"): the score, the clock, every player on the field, and, when the game waits for a command
+// (a duel, a shot, a shot to block), the players face to face with every command, its cost, and why it cannot be
+// taken. The list, the cost and the refusal are the game's own functions' answers, never a rule written here.
+//
+// This part is the reading alone, over the small interfaces of button_play.h and Calls below, so the unit tests run it
+// on a made-up memory. button_play_hook.cpp runs it once a frame of a match, on the game's thread.
+//
+// Never shown: the rival's commands. The game does not tell them before its scene.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "button_play.h"
+
+#include <cstdint>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+namespace game::match_view {
+
+// The game's functions, called from inside one of its own.
+class Calls {
+public:
+    virtual ~Calls() = default;
+    virtual uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) = 0;
+    // 64 bytes of the game's memory for what a function writes; the same ones at each call.
+    virtual uint32_t scratch() = 0;
+};
+
+constexpr int kPlayers = 32; // ids: 0-15 ours, 16-31 the rival's
+
+struct Player {
+    bool on = false;    // on the field
+    bool keeper = false;
+    int shirt = 0;
+    int element = 0;    // 1 wind, 2 wood, 3 fire, 4 earth
+    int fp = 0, fp_max = 0, tp = 0, tp_max = 0;
+    float x = 0, z = 0; // world units
+    std::string name;   // as the game's small screen writes it, in its own bytes (frontend::ie3_save::decode_ie3_text)
+};
+
+// Why a command cannot be taken.
+enum class Refusal { None, Energy, Partners, Keeper, NotNow };
+
+struct Command {
+    int id = 0;      // record of command.dat, its name too (cartridge_names.h)
+    int place = 0;   // in the game's list: what take_command wants
+    int kind = 0;    // 1-4 the plain ones, then dribble 5, block 6, shoot 7, catch 8
+    int element = 0;
+    int cost = 0;    // TP
+    int stage = 0;   // how far a technique has evolved, from 1; 0 when it does not
+    char series = 0; // how the game writes that stage: 'L', '+' or 'V'
+    int partners = 0;
+    Refusal refusal = Refusal::None;
+    bool technique() const { return kind >= 5; }
+};
+
+enum class Face { None, Duel, Shot, Block }; // as the game asks: 0, 1 and 2 of its own functions
+
+struct Choice {
+    Face face = Face::None;
+    bool defending = false;      // the ball is theirs
+    int us = -1, them = -1;      // who chooses, who he faces
+    std::vector<int> ours, theirs; // everyone who takes part, the two above first
+    int form[2] = {-1, -1};      // the totals the game writes over the field in a duel, ours first; -1: none
+    bool waiting = false;        // the commands are on screen
+    std::vector<Command> commands;
+};
+
+struct Match {
+    bool on = false;         // the field is on screen
+    bool scene = false;      // the field, or the 3D scene of a technique or of a shot
+    bool play = false;       // the ball is in play: nothing else has the screen
+    int score[2] = {0, 0};
+    int seconds = 0;
+    std::string team[2];     // in the game's bytes
+    int team_number[2] = {0, 0}; // of team.pkb (cartridge_names.h): what the game's scoreboard shows
+    int holder = -1;
+    float ball_x = 0, ball_z = 0;
+    float view_x = 0, view_z = 0; // world units at the left and top of the touch screen
+    Player player[kPlayers];
+    Choice choice;
+};
+
+// Everything above. `manager`: the play manager. Outside a match, a Match that is not `on`.
+Match read(const button_play::Memory &m, Calls &game, uint32_t manager);
+
+// Takes the command at `place` of the list, with the game's own handler of its button: it refuses with its own sound
+// what it refuses. False when the game does not wait for one.
+bool take_command(const button_play::Memory &m, Calls &game, uint32_t manager, int place);
+
+// The choice between the commands, two a row: the directions, A, and a click on one of ours.
+class Chooser {
+public:
+    struct Result {
+        uint32_t taken = 0; // buttons the game must not see
+        int take = -1;      // the place in the game's list of the command taken now
+    };
+    // One frame. `clicked`: the line the mouse took since the last one, -1 for none.
+    Result frame(const Match &v, const button_play::Pad &pad, int clicked);
+    int line() const { return line_; } // the one chosen, in Choice::commands
+
+private:
+    int line_ = 0;
+    uint32_t shown_ = 0; // which choice the line belongs to
+    bool steered_ = false;
+    int rest_ = 0;       // frames before another one can be taken: the game is closing its menu
+};
+
+} // namespace game::match_view

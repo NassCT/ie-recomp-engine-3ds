@@ -47,6 +47,8 @@ public:
         uint64_t offset, size;
     };
     std::optional<RomfsFile> romfs_file(const std::string &path);
+    // the file as the game reads it with read_romfs, a mod's one included
+    std::optional<RomfsFile> current_file(const std::string &path);
     // replaces a RomFS file with `pieces` (level5::Piece::original_offset: within the original
     // file); false if the game has no such file
     bool replace_romfs_file(const std::string &path, std::vector<level5::Piece> pieces);

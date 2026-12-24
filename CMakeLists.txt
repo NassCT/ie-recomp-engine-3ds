@@ -67,6 +67,11 @@ add_library(runtime OBJECT
     runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/match_hide.cpp
+    runtime/src/game/cartridge_names.cpp
+    runtime/src/game/cartridge_names_file.cpp
+    runtime/src/frontend/match_hud.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
     runtime/src/game/cartridge_files.cpp
@@ -821,6 +826,30 @@ else()
     target_compile_options(test_control_words PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_control_words COMMAND test_control_words)
+
+# the match as our own display reads it, over a made-up memory
+add_executable(test_match_view
+    runtime/tests/test_match_view.cpp
+    runtime/src/game/match_view.cpp
+    runtime/src/game/cartridge_names.cpp
+    runtime/src/frontend/match_hud.cpp
+    runtime/src/frontend/ie3_save.cpp
+    runtime/src/frontend/ui/ui_lang.cpp
+    runtime/third_party/imgui/imgui.cpp
+    runtime/third_party/imgui/imgui_draw.cpp
+    runtime/third_party/imgui/imgui_tables.cpp
+    runtime/third_party/imgui/imgui_widgets.cpp
+)
+target_include_directories(test_match_view PRIVATE runtime/src runtime/third_party/imgui)
+if(WIN32)
+    target_compile_definitions(test_match_view PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_match_view PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_match_view PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_match_view COMMAND test_match_view)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play

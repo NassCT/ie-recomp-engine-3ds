@@ -48,8 +48,9 @@ void test_parse_and_format() {
     p.buttons = 1u << 0 | 1u << 6 | 1u << 15; // A, UP, ZR
     p.circle_x = -156, p.circle_y = 40;
     p.touching = true, p.touch_x = 160, p.touch_y = 120;
+    p.command = 3;
     const std::string text = session::format_pad(p);
-    check(text == "A+UP+ZR+CIRCLE@-156,40+TOUCH@160,120", "format_pad");
+    check(text == "A+UP+ZR+CIRCLE@-156,40+TOUCH@160,120+COMMAND@3", "format_pad");
     uint64_t from = 0, to = 0;
     session::Pad back;
     check(session::parse_range("12-30:" + text, from, to, back), "parse_range ok");
