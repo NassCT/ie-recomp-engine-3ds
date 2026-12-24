@@ -60,5 +60,7 @@ bool shown(View &out);
 void press(const View &view, int area);
 // The light of the button that takes the place of the field's bag; 0: there is none.
 float menu_button();
+// Once: the line of the settings was chosen in the field's menu; the pause menu has them (game_settings.h).
+bool settings_asked();
 
 } // namespace game::pages

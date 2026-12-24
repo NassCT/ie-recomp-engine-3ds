@@ -4,6 +4,7 @@
 #include "achievements.h"
 #include "controls_diagram.h"
 #include "display_preview.h"
+#include "game/game_settings.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -3064,11 +3065,30 @@ const char *language_row() {
     return chosen;
 }
 
+// The game's own settings, which its menu has in "Paramètres". True when there are.
+bool game_settings_section() {
+    game::GameSettings now = game::game_settings::now();
+    if (!now.known) return false;
+    bool changed = false;
+    const auto row = [&](const char *id, const char *name, const char *hint, bool &value, const char *off, const char *on) {
+        int chosen = value ? 1 : 0;
+        if (choice_row(id, name, chosen, {off, on}, hint)) value = chosen == 1, changed = true;
+    };
+    section_header(ui::L("GAME SETTINGS"), true);
+    row("game_listen", ui::L("You listen with"), ui::L("The game sets its stereo sound for it."), now.headphones, ui::L("Speakers"), ui::L("Headphones"));
+    const char *const loud = ui::L("The game's own level, from 0 to 4, under the volume of the Sound page.");
+    changed |= slider_row("game_music", ui::L("Music"), now.music, 0, game::GameSettings::kMostVolume, 1, "", loud);
+    changed |= slider_row("game_effects", ui::L("Sound effects"), now.effects, 0, game::GameSettings::kMostVolume, 1, "", loud);
+    row("game_b", ui::L("Hold B to"), ui::L("Without B, you do the other one. These settings are kept when you save in the game."), now.b_walks, ui::L("Run"), ui::L("Walk"));
+    if (changed) game::game_settings::change(now);
+    return true;
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
 
-    section_header(ui::L("PORT FEATURES"), true);
+    section_header(ui::L("PORT FEATURES"), !game_settings_section());
 
     static constexpr int kFfSpeeds[] = {2, 3, 4, 6, 8, 10};
     int ff_idx = 2; // default x4
@@ -4089,6 +4109,7 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
     g_st.replay_shown = shown;
 }
 void open_photo_page() { g_st.page = kPagePhoto; }
+void open_general_page() { g_st.page = kPageGeneral; }
 
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
 int chosen_state_slot() { return g_st.chosen_slot; }

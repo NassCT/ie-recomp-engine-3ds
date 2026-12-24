@@ -208,6 +208,7 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 | Window icon from the cartridge | yes | yes | same |
 | The story's dialogue box drawn by the port (name, face, text, answers), dark theme | yes | yes | fixed: `docs/DIALOGUE-BOX.md` |
 | The port's own pages for the players, the items, the equipment, the techniques, the formation, the save, the shops, the two indexes, the blog, the records, the help, the shirts and the field's menu, off by default (Display › Advanced › « New screens (test) »; `[video] native_screens`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
+| The game's own settings in the pause menu, General page (« Paramètres » of the field's menu opens it with the new screens on) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
 
 ## Count
 

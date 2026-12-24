@@ -11,6 +11,7 @@
 
 #include "equipment_page.h"
 #include "field_menu.h"
+#include "game_settings.h"
 #include "formation_page.h"
 #include "help_page.h"
 #include "index_page.h"
@@ -41,13 +42,15 @@ void install() {
     help_page::install();
     shirts_page::install();
     field_menu::install();
+    game_settings::install();
 }
 
 void set_on(bool value, bool touch) {
     native::set_on(value);
     field_menu::set_on(touch);
 }
-void state_loaded() { field_menu::state_loaded(); } // the pages see it by themselves
+void state_loaded() { field_menu::state_loaded(), game_settings::state_loaded(); } // the pages see it by themselves
+bool settings_asked() { return field_menu::settings_asked(); }
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {

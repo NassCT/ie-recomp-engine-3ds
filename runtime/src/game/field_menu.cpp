@@ -122,7 +122,7 @@ bool drawn() { return native::is_on() && g_on.load(std::memory_order_relaxed); }
 
 std::mutex g_lock; // over what the window's thread gives and reads
 int g_area = -1;
-std::atomic<bool> g_loaded{false};
+std::atomic<bool> g_loaded{false}, g_settings{false};
 FieldMenuView g_view;
 bool g_open = false;
 float g_bag = 0;
@@ -146,6 +146,7 @@ bool go_to(const native::Game &game, const std::vector<int> &path) {
     return true;
 }
 
+constexpr uint32_t kSoundChoose = 6;
 constexpr uint32_t kA = 1, kB = 2, kRight = 0x10, kLeft = 0x20, kUpDown = 0xC0;
 
 // The menu's frame, with the buttons just pressed: a click becomes the line chosen and A, or B to go back. Right opens
@@ -183,6 +184,14 @@ bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
         const int line = chosen_at(level);
         if (pressed & kRight && line >= 0 && line < list->count && list->lines[line].list) pressed |= kA;
         if (pressed & kLeft && level > 0) pressed |= kB;
+    }
+    const uint32_t level = depth() - 1;
+    const List *const list = list_of(kind_at(level));
+    const int line = chosen_at(level);
+    if (pressed & kA && line >= 0 && line < list->count && list->lines[line].item == Item::Settings && given(list->lines[line])) {
+        pressed &= ~kA; // the game's screen stays closed
+        native::sound({ctx}, kSoundChoose);
+        g_settings = true;
     }
     return false;
 }
@@ -257,6 +266,7 @@ void state_loaded() {
     std::lock_guard lk(g_lock);
     g_area = -1;
     g_loaded = true;
+    g_settings = false;
 }
 
 bool shown(FieldMenuView &out) {
@@ -270,6 +280,8 @@ void press(int area) {
     std::lock_guard lk(g_lock);
     if (g_open) g_area = area;
 }
+
+bool settings_asked() { return g_settings.exchange(false); }
 
 float bag() {
     std::lock_guard lk(g_lock);

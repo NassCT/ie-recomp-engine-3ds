@@ -95,6 +95,7 @@ add_library(runtime OBJECT
     runtime/src/game/equipment_page.cpp
     runtime/src/game/formation_page.cpp
     runtime/src/game/field_menu.cpp
+    runtime/src/game/game_settings.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp

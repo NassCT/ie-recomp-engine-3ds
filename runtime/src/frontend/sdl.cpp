@@ -5282,6 +5282,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (surface) SDL_DestroySurface(surface);
             }
         }
+        if (game::pages::settings_asked()) {
+            pause_menu::open_general_page();
+            open_menu();
+        }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;
             open_menu();

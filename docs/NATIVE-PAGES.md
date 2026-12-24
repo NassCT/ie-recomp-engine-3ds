@@ -41,6 +41,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
 | `game/records_page.cpp` | the records |
 | `game/shirts_page.cpp` | the shirts |
+| `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
 | `game/units.cpp` | who the cartridge knows: the players, the people of the story, and their faces |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
@@ -303,6 +304,16 @@ Who tries it on is at +0x144, as a goalkeeper at +0x15D. Trying one on writes th
 without a choice puts +0x28 and +0x2C back from +0x15A and +0x15C. Before some matches with another console (0x0F and 0x1E of the scene manager's
 request) the same screen has questions of its own: there it stays the game's.
 
+## The game's settings
+
+"System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on. What holding B does, what the
+sound is set for, and the game's own levels of the music and the effects. With the new screens off, the game's screen opens as before and the
+General page has them too.
+
+They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the
+music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them on the game's next frame and calls what its screen calls:
+`0x00152408` for the stereo (2 speakers, 7 headphones), 0x17F464 and 0x177EDC of the module for the levels.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -386,3 +397,6 @@ the records opened from the title's menus (read in the code only).
 
 Shirts, same save: six shirts, five players and the goalkeeper, buttons and mouse, one worn then found again, one left without a change,
 a savestate loaded on the page. French. Not seen: a list longer than the page, the screen before a match with another console.
+
+The game's settings, same save: the line by button and by mouse, the four changed in the pause menu, then read in the game's memory and in its
+sound player. Not seen: the walk itself, the levels by ear, a match.
