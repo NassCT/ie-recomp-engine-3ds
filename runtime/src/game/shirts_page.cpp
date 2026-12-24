@@ -38,7 +38,7 @@ constexpr uint32_t kState = 0x10, kLeaving = 6, kLeaveTo = 0x0C; // 0: the field
 
 // The list (its line, how many), the shirts it has, four bytes each: the item first, then who tries them on and how.
 constexpr uint32_t kList = 0x8C, kListCount = kList + 4, kItems = 0x148, kPlayer = 0x144, kKeeper = 0x15D;
-constexpr uint32_t kMostShirts = 256, kRowsShown = 4; // the second as the game's arrows give it
+constexpr uint32_t kMostShirts = 0x400, kRowsShown = 4; // the second as the game's arrows give it
 // Its sprites, of which only the picture behind the player (+0x5C) is left: the help line's and the lines', the buttons', the
 // list's.
 constexpr struct { uint32_t at, count; } kSprites[] = {{0x20, 14}, {0x60, 3}, {0xAC, 17}};
@@ -48,7 +48,6 @@ constexpr uint32_t kTriedBefore = 0x15A, kHomeBefore = 0x15C;
 
 constexpr uint32_t kSide = kModule + 0x19492Cu, kTeam = kModule + 0x1940B4u; // (); (the team and its library, which)
 constexpr uint32_t kSelect = kModule + 0x13E1B8u; // (screen, list, line, rows, 1: the bar beside it as well): moved
-constexpr uint32_t kTryOn = kModule + 0x13E53Cu;  // (screen, who, the look)
 constexpr uint32_t kChoose = kModule + 0xE5ECCu;  // (screen)
 constexpr uint32_t kSoundChoose = 6, kSoundMove = 8;
 
@@ -110,9 +109,7 @@ private:
             case kTeamNext: pressed = team::kDown; break;
             default:
                 if (const int line = in.area - kShirtsLine; line >= 0 && line < count() && line != int(memory.u32(screen + kList))) {
-                    if (!game(kSelect, {screen, screen + kList, uint32_t(line), kRowsShown, 1})) break;
-                    sound(game, kSoundMove);
-                    game(kTryOn, {screen, memory.u16(screen + kPlayer), look_of(line)});
+                    if (game(kSelect, {screen, screen + kList, uint32_t(line), kRowsShown, 1})) sound(game, kSoundMove); // and tries it on
                 }
         }
         if (frames_ < kFadeFrames) return;
