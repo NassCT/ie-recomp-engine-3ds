@@ -5,6 +5,7 @@
 #include "letters.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -81,11 +82,11 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
                     gone[at(x, y)] = 1;
                     const auto clear = [&](int sx, int sy) {
                         if (sx < 0 || sy < 0 || sx >= width || sy >= height) return;
-                        if (const uint8_t *q = &rgba[4 * at(sx, sy)]; q[3] && colour(q) == line.edge) gone[at(sx, sy)] = 1;
+                        if (const uint8_t *q = &rgba[4 * at(sx, sy)]; q[3] && (colour(q) == line.edge || (line.drop && colour(q) == line.drop))) gone[at(sx, sy)] = 1;
                     };
                     for (int side = 0; side < 8; side++)
                         if (line.around >> side & 1) clear(x + kSides[side][0], y + kSides[side][1]);
-                    const int far = line.reach > 4 ? (line.reach + 3) / 4 : 0; // a wide outline: all of it
+                    const int far = line.drop || line.reach > 4 ? (line.reach + 3) / 4 + (line.drop != 0) : 0; // a wide outline, or its shadow: all of it
                     for (int k = 0; far && k < (2 * far + 1) * (2 * far + 1); k++) clear(x + k % (2 * far + 1) - far, y + k / (2 * far + 1) - far);
                 }
     // in their place, the nearest pixel left on the same row
@@ -126,7 +127,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
         if (!row[0]) continue; // not that picture
 
         // the letters, in the part of the picture they take: more on each side, for what is around them
-        const int margin = std::max(2, line.reach / 4 + 1);
+        const int margin = std::max(2, line.reach / 4 + 1) + (line.drop != 0);
         const int left = std::max(0, int(texts.front().start) - margin), right = std::min(width, int(texts.back().end) + margin);
         const int top = std::max(0, int(line.top) - margin), bottom = std::min(height, int(line.bottom) + margin);
         const int w = (right - left) * scale, h = (bottom - top) * scale;
@@ -137,12 +138,15 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
         for (const Word &word : texts) {
             const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
             if (line.stroke) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
-            else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+            else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true);
         }
         if (reach > 0) cover = letters::widened(cover, w, h, reach);
 
         const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
-        const float edge[3] = {float(line.edge >> 16 & 255), float(line.edge >> 8 & 255), float(line.edge & 255)};
+        std::vector<uint8_t> shadow(line.drop ? behind.size() : 0);
+        if (line.drop) raise(shadow, behind, w, h, -scale, -scale);
+        const auto rgb = [](uint32_t c) { return std::array{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
+        const std::array<float, 3> edge = rgb(line.edge), drop = rgb(line.drop);
         for (int y = 0; y < h; y++) {
             // between the middles of two of the game's rows
             const float in = std::clamp((float(y) + 0.5f) / float(scale) + float(top - line.top) - 0.5f, 0.0f, float(rows - 1));
@@ -151,16 +155,18 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
             for (int x = 0; x < w; x++) {
                 const float letter = float(cover[size_t(y) * size_t(w) + size_t(x)]) / 255;
                 const int back = behind[size_t(y) * size_t(w) + size_t(x)];
-                if (letter <= 0 && !back) continue;
+                const int dark = line.drop ? shadow[size_t(y) * size_t(w) + size_t(x)] : 0;
+                if (letter <= 0 && !back && !dark) continue;
                 uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale + x));
-                const auto over = [&](const float (&with)[3], float part) {
+                const auto over = [&](const std::array<float, 3> &with, float part) {
                     const float below_it = float(p[3]) / 255 * (1 - part), all = part + below_it;
                     if (all <= 0) return;
                     for (int c = 0; c < 3; c++) p[c] = uint8_t(std::lround((with[c] * part + float(p[c]) * below_it) / all));
                     p[3] = uint8_t(std::lround(all * 255));
                 };
+                if (dark) over(drop, float(dark) / 255);
                 over(edge, float(back) / 255);
-                float mix[3];
+                std::array<float, 3> mix;
                 for (int c = 0; c < 3; c++) mix[c] = float(above[c]) + (float(below[c]) - float(above[c])) * (in - float(first));
                 over(mix, letter);
             }

@@ -28,6 +28,7 @@ struct Line {
     uint8_t stroke;         // how wide the strokes of its letters are, in quarters of a pixel; 0: the letters of the techniques (picture_words)
     bool smooth;            // drawn smoothed: the first colour is the one of the letters, the others their sides
     uint8_t reach = 4;      // how far the colour around them goes, in quarters of a pixel
+    uint32_t drop = 0;      // the colour of its own shadow, a pixel down and right; 0: none
 };
 struct Picture {
     uint64_t hash;
