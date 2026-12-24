@@ -2,8 +2,13 @@
 
 Read by the launcher's wiki (`src-tauri/src/world/ie3.rs`). All paths are in `archive_op.fa`: `T` is
 `inazuma3_ogre/data_iz/` (Team Ogre Attacks!) or `inazuma3/data_iz/` (Lightning Bolt, Bomb Blast), `F` is
-`<language>/T`. Counted on the European English/French/German Team Ogre Attacks! cartridge; the other
-two versions were looked at only through the `inazuma3` tree that this cartridge also holds.
+`<language>/T`. Counted on the European English/French/German Team Ogre Attacks! cartridge. The archive
+is `archive_bp.fa` in Bomb Blast and `archive_sp.fa` in Lightning Bolt. The European English/French/German cartridges
+of these two hold **the same files, byte for byte** (19,489 of the 19,501 in the archive), except their opening and
+story videos, the music of the opening and of the credits, and an icon: the program tells them apart, by its version
+number (4 and 3, see `EDITIONS-IE3.md`). Read from either one, the places, players, chests, items and shops are
+therefore the same: 224 places, 2,352 players, 283 chests, 50 shops. What the program keeps for only one of the two
+versions is not known.
 
 The formats are those of the DS games (the DS engine's `docs/modding/WORLD.md`), with these differences.
 
