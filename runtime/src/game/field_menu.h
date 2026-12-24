@@ -13,6 +13,7 @@
 namespace game::field_menu {
 
 void install(); // before the game starts
+void set_on(bool value); // the window shows the touch screen, where the button is
 void state_loaded();
 
 // From the window's thread. False: the menu is closed.

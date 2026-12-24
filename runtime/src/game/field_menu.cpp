@@ -9,6 +9,7 @@
 #include "field_menu.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <mutex>
 
@@ -80,7 +81,8 @@ constexpr uint32_t kDeep = 8;
 
 constexpr uint32_t kPoints = 0x08B40F30u; // the prestige, then the friendship
 constexpr uint32_t kObjective = 0x08B37F4Au, kObjectiveSize = 64;
-constexpr uint32_t kFade = 0x08B4892Au; // how far the screen is from its own light: -256 all black, 256 all white
+constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, which the field waits for; the touch screen's at +8
+constexpr uint32_t kFade = kFading + 10; // how far that one is from its own light: -256 all black, 256 all white
 
 // The field: its state, and the bag in it: +2 the button it gives, +6 its sprite, +8 shown.
 constexpr uint32_t kField = 0x08B1E4CCu, kFieldClass = 0x00F3E8A8u, kFieldState = 12, kFieldReady = 13, kBag = 0x1AAu, kButtonX = 0x400;
@@ -111,13 +113,17 @@ uint32_t bag_sprite() { // 0: not shown
     return memory.u16(bag + 2) == kButtonX && memory.u8(bag + 8) ? memory.u16(bag + 6) : 0;
 }
 
+bool fading() { return memory.u8(kFading) || memory.u8(kFading + 8); }
 float light() { return 1 - std::min(std::abs(float(int16_t(memory.u16(kFade)))) / 256, 1.0f); }
 
 // --- A click, on the game's thread ---------------------------------------------------------------------------------
 
+std::atomic<bool> g_on{true};
+bool drawn() { return native::is_on() && g_on.load(std::memory_order_relaxed); }
+
 std::mutex g_lock; // over what the window's thread gives and reads
 int g_area = -1;
-bool g_loaded = false;
+std::atomic<bool> g_loaded{false};
 FieldMenuView g_view;
 bool g_open = false;
 float g_bag = 0;
@@ -146,17 +152,19 @@ constexpr uint32_t kA = 1, kB = 2, kRight = 0x10, kLeft = 0x20, kUpDown = 0xC0;
 // The menu's frame, with the buttons just pressed: a click becomes the line chosen and A, or B to go back. Right opens
 // the list of a line and Left leaves it: in the game they do nothing here.
 bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
-    if (!native::is_on()) return false;
-    std::lock_guard lk(g_lock);
-    if (!known()) {
-        g_area = -1;
-        return false;
+    if (!drawn()) return false;
+    int area;
+    {
+        std::lock_guard lk(g_lock); // never held while the game runs
+        if (!known()) g_area = -1;
+        area = g_area;
     }
+    if (!known()) return false;
     if (memory.u8(ctx->r[0] + kFieldState) != kFieldReady || memory.u8(kMenu + kClosing) || memory.u8(kMenu + kOpening)) return false;
     uint32_t &pressed = ctx->r[1];
-    if (g_area >= 0) {
+    if (area >= 0) {
         if ((memory.u16(native::kRepeated) | pressed) & kUpDown) return false; // the cursor moves first, without looking at A
-        const std::vector<int> path = menu_path(g_area);
+        const std::vector<int> path = menu_path(area);
         uint32_t keep = 1;
         while (keep < depth() && keep < path.size() && chosen_at(keep - 1) == path[keep - 1]) keep++;
         if (!path.empty() && depth() > keep) { // this frame closes those beside the way, the click is for the next one
@@ -165,7 +173,10 @@ bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
             pressed = 0;
             return false;
         }
-        g_area = -1;
+        {
+            std::lock_guard lk(g_lock);
+            g_area = -1;
+        }
         pressed = path.empty() ? kB : go_to({ctx}, path) ? kA : 0;
     } else {
         const uint32_t level = depth() - 1;
@@ -205,25 +216,27 @@ std::vector<MenuLine> read_lines(const native::Game &game, uint32_t kind) {
 }
 
 void read(Ctx *ctx) {
+    static FieldMenuView now;
     static bool was_open = false; // the words are read again each time it opens
     const native::Game game{ctx};
-    const bool on = native::is_on(), open = on && known();
-    std::lock_guard lk(g_lock);
+    const bool on = drawn(), open = on && known();
     if (open) {
-        if (!was_open || g_loaded) {
-            g_view.lines = read_lines(game, kMainList);
-            g_view.title = word(game, list_of(kMainList)->title);
-            for (int i = 0; i < 2; i++) g_view.points[i] = word(game, kPointWords[i]);
+        if (g_loaded.exchange(false) || !was_open) {
+            now.lines = read_lines(game, kMainList);
+            now.title = word(game, list_of(kMainList)->title);
+            for (int i = 0; i < 2; i++) now.points[i] = word(game, kPointWords[i]);
             std::vector<uint8_t> letters(kObjectiveSize);
             for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
-            g_view.objective = file_text(letters, 0, letters.size());
-            g_loaded = false;
+            now.objective = file_text(letters, 0, letters.size());
         }
-        g_view.cursor.clear();
-        for (uint32_t level = 0; level < depth(); level++) g_view.cursor.push_back(chosen_at(level));
-        g_view.prestige = memory.u32(kPoints), g_view.friendship = memory.u32(kPoints + 4);
-        g_view.light = light();
+        now.cursor.clear();
+        for (uint32_t level = 0; level < depth(); level++) now.cursor.push_back(chosen_at(level));
+        now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
+        now.light = light();
     }
+    std::lock_guard lk(g_lock);
+    if (open) g_view = now;
+    if (!open || !was_open || fading()) g_area = -1; // too late: it would be played when the player comes back
     was_open = g_open = open;
     g_bag = on && bag_sprite() ? light() : 0;
     g_frame = frontend::game_frame_count();
@@ -231,7 +244,7 @@ void read(Ctx *ctx) {
 
 // The veil, the windows, the box of points and the bag.
 void hide(std::vector<int> &out) {
-    if (!native::is_on()) return;
+    if (!drawn()) return;
     if (const uint32_t bag = bag_sprite()) out.push_back(int(bag));
     if (!known()) return;
     out.push_back(int(memory.u32(kMenu + kVeil)));
@@ -251,6 +264,8 @@ void install() {
     hidden_sprites::add_source(hide, read);
 }
 
+void set_on(bool value) { g_on.store(value, std::memory_order_relaxed); }
+
 void state_loaded() {
     std::lock_guard lk(g_lock);
     g_area = -1;
@@ -266,7 +281,7 @@ bool shown(FieldMenuView &out) {
 
 void press(int area) {
     std::lock_guard lk(g_lock);
-    g_area = area;
+    if (g_open) g_area = area;
 }
 
 float bag() {

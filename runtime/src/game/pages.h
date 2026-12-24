@@ -31,7 +31,8 @@ struct View {
 void install();
 
 // Whether they take the place of the game's screens.
-void set_on(bool value);
+// `touch`: the window shows the touch screen.
+void set_on(bool value, bool touch);
 // Another state of the game was loaded.
 void state_loaded();
 

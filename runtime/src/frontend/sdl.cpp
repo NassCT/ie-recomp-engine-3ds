@@ -3971,7 +3971,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
     SDL_FRect menu_button{}; // in the window
-    bool menu_button_pressed = false;
+    bool menu_button_pressed = false, menu_page_pressed = false; // where the stylus was put down
     auto draw_menu_button = [&](const SDL_FRect &at, bool live) {
         float light = 0;
         draw_over(button_over, at, live, [&] { return (light = game::pages::menu_button()) > 0; }, [&](const SDL_FRect &area) {
@@ -4622,7 +4622,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     stylus_draw_point(float(in.touch_x), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
-                menu_button_pressed = SDL_PointInRectFloat(&at, &menu_button);
+                menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
+                menu_page_pressed = page.shown && page.view.kind == game::pages::Kind::Menu;
                 dialogue_pressed = -1;
                 for (size_t i = 0; i < dialogue_answers.size() && i < dialogue_shown.answers.size(); i++) {
                     if (!SDL_PointInRectFloat(&at, &dialogue_answers[i])) continue;
@@ -4631,12 +4632,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             dialogue_touching = pen_down;
-            if (pen_down && menu_button_pressed) {
+            if (!pen_down) menu_button_pressed = menu_page_pressed = false;
+            if (menu_button_pressed) {
                 in.touching = false;
                 in.buttons |= BTN_X;
             }
-            // The game's own menu runs behind the port's, whose lines are elsewhere.
-            if (page.shown && page.view.kind == game::pages::Kind::Menu) in.touching = false;
+            // The game's own menu runs behind the port's, whose lines are elsewhere; and the click that closes it is not
+            // one on the field.
+            if (menu_page_pressed || (page.shown && page.view.kind == game::pages::Kind::Menu)) in.touching = false;
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
             if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
                 in.touching = true;
@@ -4993,7 +4996,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active());
+        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active(), layout.shown[1]);
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
