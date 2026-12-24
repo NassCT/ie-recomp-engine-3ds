@@ -45,7 +45,8 @@ recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.s
 | `save_now.py [copy]` | Saves from the field and copies the save file; tries the menu sequence up to 3 times, with longer waits, until the file's save counter goes up (the pause menu opens late right after a scene) |
 | `talk_all.py [max]` | Walks to each person shown on the minimap (small blue dots) and talks to them, until the task text or the story step changes: for steps where the walkthrough does not say who moves the story on |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
-| `doors.py` | Lists the exits and building doors of the loaded map, by destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) |
+| `doors.py` | Lists the exits and building doors of the loaded map: destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) and world point of the door |
+| `maze.py X Z [seconds]` or `maze.py <map id>` | Walks to a world point, or to the door of that map, when the walls are unknown (Condor tower): remembers each blocked step and plans again |
 | `find_score.py [--watch]` | Lists the heap bytes that count up from 0 during a battle, the last to change first (where a score is kept); with `--watch`, beside `match.py` |
 | `watch_score.py [seconds]` | Prints each change of the live score pair and of the match scene, read every 3 ms, beside `match.py` (only reads) |
 | `match_state.py [seconds] [interval]` | Prints the match being played from its memory: the ball, its holder, every player's team, formation place, FP, TP and position (`docs/IE3-MATCH.md`; only reads) |
