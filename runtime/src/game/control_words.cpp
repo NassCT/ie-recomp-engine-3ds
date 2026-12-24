@@ -184,7 +184,7 @@ std::shared_ptr<const Image> drawn(uint64_t hash, uint32_t w, uint32_t h, uint32
     }
     std::shared_ptr<const Image> image = e.image; // the one of the words before, until the new one is there
     if (!image) // or the other drawing of it, just after a change of interface
-        for (const Style s : {Style::Squares, Style::Texts, Style::Smooth})
+        for (const Style s : {Style::Squares, Style::Texts, Style::Smooth, Style::SmoothPixelWords})
             if (const auto other = entries.find({hash, scale, s}); !image && other != entries.end()) image = other->second.image;
     while (entries.size() > kKept) {
         auto oldest = std::min_element(entries.begin(), entries.end(),

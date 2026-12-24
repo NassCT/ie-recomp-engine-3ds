@@ -297,6 +297,10 @@ void test_labels() {
             p[0] = uint8_t(ink >> 16), p[1] = uint8_t(ink >> 8), p[2] = uint8_t(ink);
         }
     picture_labels::write({plain, 1}, game.data(), large.data(), width, height, kScale);
+    const std::vector<uint8_t> bare = picture_labels::without({plain, 1}, game, width, height);
+    bool clean = bare.size() == game.size();
+    for (size_t i = 0; i < bare.size() && clean; i += 4) clean = bare[i] == 0 && bare[i + 1] == 90 && bare[i + 2] == 0;
+    check(clean, "the game's letters are taken out first");
     int inked = 0, outside = 0, first = width * kScale, last = 0;
     for (int y = 0; y < height * kScale; y++)
         for (int x = 0; x < width * kScale; x++) {

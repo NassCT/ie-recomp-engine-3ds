@@ -282,7 +282,7 @@ struct CachedTexture {
     uint32_t words = 0;
     std::shared_ptr<const game::control_words::Image> ours;
     int redrawn = 1; // so many times larger than the game's (redraw.h)
-    int how = 0; // what was drawn again then: nothing, the pictures of a text, all of them
+    int how = 0; // what was drawn again then: nothing, the pictures of a text, all of them, all but their words
     bool opaque = false; // no transparent pixel
 };
 struct TexKey {
@@ -876,16 +876,21 @@ int redraw_scale(const Texture &t, uint64_t h) {
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);
 }
 
-const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, const std::vector<uint8_t> &rgba) {
-    Redrawn &r = redrawn[(smooth ? h : ~h) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
+// `words`: those of the picture in our letters too.
+const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
+    Redrawn &r = redrawn[(!smooth ? ~h : words ? h : h * 0x9E3779B97F4A7C15) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
     if (r.rgba.empty()) {
-        r.rgba = smooth ? redraw::enlarge(rgba.data(), t.width, t.height, scale) : repeat(rgba, t.width, t.height, uint32_t(scale));
-        if (const picture_lines::Sheet *lines = picture_lines::find(h))
+        const picture_lines::Sheet *lines = words ? picture_lines::find(h) : nullptr;
+        const auto labels = words && !lines ? picture_labels::find(h) : std::span<const picture_labels::Line>{};
+        const std::vector<uint8_t> bare = labels.empty() ? std::vector<uint8_t>{} : picture_labels::without(labels, rgba, int(t.width), int(t.height));
+        const std::vector<uint8_t> &from = labels.empty() ? rgba : bare;
+        r.rgba = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
+        if (lines)
             picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
-        else if (const auto labels = picture_labels::find(h); !labels.empty())
+        else if (!labels.empty())
             picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
-        else if (picture_words::Name name; picture_words::read(rgba.data(), int(t.width), int(t.height), name))
+        else if (picture_words::Name name; words && picture_words::read(rgba.data(), int(t.width), int(t.height), name))
             picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
         redrawn_bytes += r.rgba.size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
@@ -923,8 +928,9 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     namespace words = game::control_words;
     const uint32_t words_version = words::version();
     const bool again = redrawn_textures() && !redrawn_too_big; // read once: it can change at any time
-    const bool texts = !again && text_look() != TextLook::Console && !redrawn_too_big; // only the pictures of a text
-    const int how = again ? 2 : texts ? 1 : 0;
+    const bool letters = text_look() != TextLook::Console;
+    const bool texts = !again && letters && !redrawn_too_big; // only the pictures of a text
+    const int how = again ? (letters ? 2 : 3) : texts ? 1 : 0; // in the order of words::Style
     if (!how && !redrawn.empty()) redrawn.clear(), redrawn_bytes = 0;
     const auto with_controls = [&] {
         const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && is_text(t, h)) ? 4 : texels <= 131072 ? 3 : 2;
@@ -988,7 +994,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
-        if (larger > 1) u.rgba = draw_again(t, h, larger, again, u.rgba);
+        if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
     }
     size_t i = 3;
     while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
