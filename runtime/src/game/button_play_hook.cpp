@@ -22,6 +22,7 @@
 #include "log.h"
 #include "match_ai.h"
 #include "memory.h"
+#include "music_volume.h"
 #include "text_speed.h"
 
 namespace game::button_play {
@@ -257,7 +258,21 @@ void play_harder(uint32_t manager) {
     }
 }
 
+// A volume for a music that has no voice yet, stored in place of the game's function, which stops the game there.
+bool on_volume(Ctx *ctx) {
+    const auto writes = music_volume::waiting(memory, ctx->r[0], ctx->r[1]);
+    if (writes.empty()) return false;
+    for (const match_ai::Write &w : writes) {
+        if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
+        else mem::write32(w.address, w.value);
+    }
+    LOG("[sound] volume set before the music had a voice: kept for its start");
+    ctx->r[0] = 0;
+    return true;
+}
+
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
+    if (target == music_volume::kSetVolume) return on_volume(ctx);
     if (target == kPadDispatch) play_harder(ctx->r[0]);
     if (target == kEventPad) {
         if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
@@ -294,7 +309,7 @@ void install() {
     installed.store(true, std::memory_order_release);
     const char *off = std::getenv("NTR_BUTTON_PLAY");
     enabled = !(off && std::strcmp(off, "0") == 0);
-    kernel::set_call_hook({kPadDispatch, kTouchDispatch, kEventPad}, on_call);
+    kernel::set_call_hook({kPadDispatch, kTouchDispatch, kEventPad, music_volume::kSetVolume}, on_call);
 }
 
 View shown() {
