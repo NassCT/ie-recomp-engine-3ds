@@ -68,11 +68,62 @@ static bool inked(const uint8_t *p, std::span<const uint32_t> inks) {
     return p[3] && std::find(inks.begin(), inks.end(), colour(p)) != inks.end();
 }
 
+// The pixels of a smoothed line: those nearer to its colours than to what is behind, and the ones around them.
+static void mark_soft(const Line &line, const std::vector<uint8_t> &rgba, std::vector<uint8_t> &gone, int width, int height) {
+    using Colour = std::array<float, 3>;
+    const auto rgb = [](uint32_t c) { return Colour{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
+    // how far a colour is on the way from `a` to `b`, and how far from that way
+    const auto along = [](const Colour &p, const Colour &a, const Colour &b) {
+        float dot = 0, all = 0;
+        for (size_t c = 0; c < 3; c++) dot += (p[c] - a[c]) * (b[c] - a[c]), all += (b[c] - a[c]) * (b[c] - a[c]);
+        return dot / std::max(1.0f, all);
+    };
+    const auto from_way = [&](const Colour &p, const Colour &a, const Colour &b) {
+        const float t = std::clamp(along(p, a, b), 0.0f, 1.0f);
+        float d = 0;
+        for (size_t c = 0; c < 3; c++) d += (p[c] - a[c] - t * (b[c] - a[c])) * (p[c] - a[c] - t * (b[c] - a[c]));
+        return std::sqrt(d);
+    };
+    const Colour ink = rgb(kInks[line.ink]), ground = rgb(line.ground), edge = rgb(line.edge);
+    const float far = line.around ? from_way(ground, edge, ink) / 2 : 0;
+    const int over = line.around ? 2 : 1;
+    for (const Word &word : words(line))
+        for (int y = std::max(0, line.top - over); y < std::min(height, line.bottom + over); y++)
+            for (int x = std::max(0, word.start - over); x < std::min(width, word.end + over); x++) {
+                const uint8_t *q = &rgba[4 * (size_t(y) * size_t(width) + size_t(x))];
+                const Colour p{float(q[0]), float(q[1]), float(q[2])};
+                if (line.around ? from_way(p, edge, ink) >= far : along(p, ground, ink) < 0.2f) continue;
+                for (int b = std::max(0, y - 1); b <= std::min(height - 1, y + 1); b++)
+                    for (int a = std::max(0, x - 1); a <= std::min(width - 1, x + 1); a++) gone[size_t(b) * size_t(width) + size_t(a)] = 1;
+            }
+}
+
+// In the place of what is gone, the row goes on from what is left of it to what is right.
+static void join(const std::vector<uint8_t> &gone, std::vector<uint8_t> &rgba, int width, int height) {
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            const uint8_t *no = &gone[size_t(y) * size_t(width)];
+            if (!no[x]) continue;
+            int end = x;
+            while (end < width && no[end]) end++;
+            uint8_t *row = &rgba[4 * size_t(y) * size_t(width)];
+            const uint8_t *before = x > 0 ? row + 4 * (x - 1) : end < width ? row + 4 * end : nullptr, *after = end < width ? row + 4 * end : before;
+            if (!before) break;
+            const std::array<int, 4> a{before[0], before[1], before[2], before[3]}, b{after[0], after[1], after[2], after[3]};
+            for (int i = x; i < end; i++)
+                for (size_t c = 0; c < 4; c++) row[4 * size_t(i) + c] = uint8_t(a[c] + (b[c] - a[c]) * (i - x + 1) / (end - x + 1));
+            x = end;
+        }
+}
+
 std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint8_t> &rgba, int width, int height) {
     const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
     std::vector<uint8_t> out = rgba, gone(size_t(width) * size_t(height)); // what is a letter, or drawn around one
+    for (const Line &line : lines) if (line.soft) mark_soft(line, rgba, gone, width, height);
+    join(gone, out, width, height);
+    std::fill(gone.begin(), gone.end(), uint8_t(0));
     for (const Line &line : lines)
-        for (const Word &word : words(line))
+        for (const Word &word : line.soft ? std::span<const Word>() : words(line))
             for (int y = std::max(0, line.top - 1); y < std::min(line.bottom + 1, height); y++)
                 for (int x = std::max(0, word.start - 1); x < std::min(word.end + 1, width); x++) {
                     if (!inked(&rgba[4 * at(x, y)], colours(line))) continue;
@@ -89,6 +140,12 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
                     const int far = line.drop || line.reach > 4 ? (line.reach + 3) / 4 + (line.drop != 0) : 0; // a wide outline, or its shadow: all of it
                     for (int k = 0; far && k < (2 * far + 1) * (2 * far + 1); k++) clear(x + k % (2 * far + 1) - far, y + k / (2 * far + 1) - far);
                 }
+    // what is around two letters, between them: it touches neither
+    for (const Line &line : lines)
+        for (const Word &word : line.soft || !line.around ? std::span<const Word>() : words(line))
+            for (int y = std::max(0, line.top - 1); y < std::min(line.bottom + 1, height); y++)
+                for (int x = std::max(1, int(word.start)); x < std::min<int>(word.end, width - 1); x++)
+                    if (const uint8_t *q = &rgba[4 * at(x, y)]; q[3] && colour(q) == line.edge && gone[at(x - 1, y)] && gone[at(x + 1, y)]) gone[at(x, y)] = 1;
     // in their place, the nearest pixel left on the same row
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -103,6 +160,25 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
     return out;
 }
 
+// The game's « g » and « p » go less far under the line than ours: on a sheet of buttons, ours would end on the next one.
+static void shorten_tails(std::vector<uint8_t> &cover, int width, int height, int foot, int bottom) {
+    int end = height;
+    while (end > bottom && std::all_of(&cover[size_t(end - 1) * size_t(width)], &cover[size_t(end - 1) * size_t(width)] + width, [](uint8_t c) { return c < 32; })) end--;
+    if (bottom <= foot || end <= bottom) return;
+    while (foot > 0 && float(end - foot) > 1.8f * float(bottom - foot)) foot--; // little room: the foot of the letters gives some
+    const std::vector<uint8_t> from = cover;
+    const float times = float(end - foot) / float(bottom - foot);
+    for (int y = foot; y < height; y++) {
+        const float in = float(foot) + (float(y - foot) + 0.5f) * times - 0.5f;
+        const int first = int(in);
+        const float part = in - float(first);
+        for (int x = 0; x < width; x++) {
+            const auto of = [&](int row) { return row < end ? float(from[size_t(row) * size_t(width) + size_t(x)]) : 0.0f; };
+            cover[size_t(y) * size_t(width) + size_t(x)] = uint8_t(std::lround(of(first) + (of(first + 1) - of(first)) * part));
+        }
+    }
+}
+
 void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale) {
     const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
     for (const Line &line : lines) {
@@ -111,7 +187,13 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
         const int rows = line.bottom - line.top;
         if (rows <= 0 || line.bottom > height) continue;
         std::vector<const uint8_t *> row(static_cast<size_t>(rows));
-        for (int y = 0; y < rows; y++) {
+        std::vector<std::array<uint8_t, 4>> given(line.soft ? static_cast<size_t>(rows) : 0);
+        for (int y = 0; y < rows && line.soft; y++) {
+            const uint32_t c = kInks[line.ink + y * line.inks / rows];
+            given[size_t(y)] = {uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c), 255};
+            row[size_t(y)] = given[size_t(y)].data();
+        }
+        for (int y = 0; y < rows && !line.soft; y++) {
             int most = 0;
             for (const uint32_t c : std::span(kInks + line.ink, line.smooth ? 1 : line.inks)) {
                 int same = 0;
@@ -141,6 +223,7 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
             else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true);
         }
         if (reach > 0) cover = letters::widened(cover, w, h, reach);
+        if (!line.soft) shorten_tails(cover, w, h, (line.foot - top) * scale, (line.bottom - top) * scale);
 
         const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
         std::vector<uint8_t> shadow(line.drop ? behind.size() : 0);
