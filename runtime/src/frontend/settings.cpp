@@ -343,6 +343,10 @@ void append_unique(std::vector<int> &dst, int val) {
 
 void Settings::load() {
     std::ifstream f(file());
+    if (!f) { // the very first start
+        ui_language = first_language;
+        language = ie_language_to_ctr(game_language, ui_language);
+    }
     std::string line;
     while (std::getline(f, line)) {
         auto eq = line.find('=');
@@ -395,6 +399,7 @@ void Settings::load() {
         else if (k == "mono") mono = b;
         else if (k == "player_name") player_name = v;
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
+        else if (k == "ui_language") ui_language = v; // one the menu lacks shows English
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
@@ -443,7 +448,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     ie_ini_active = true;
     bool loaded = ie_ini.load(path);
     if (!loaded) {
-        ie_ini.parse(default_ie3_ini(game_title));
+        ie_ini.parse(default_ie3_ini(game_title, first_language));
         ie_ini.save(path);
         LOG("config: wrote default settings to %s", path.string().c_str());
     } else {
@@ -710,6 +715,7 @@ void Settings::save() const {
           << "mono=" << mono << "\n"
           << "audio_latency=" << audio_latency << "\n"
           << "language=" << language << "\n"
+          << "ui_language=" << ui_language << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"

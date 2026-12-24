@@ -391,7 +391,15 @@ std::filesystem::path resolve_ie3_config_path(uint64_t program_id, const std::fi
     return {};
 }
 
-std::string default_ie3_ini(const std::string &game_title) {
+std::string ie_first_language(const std::string &pc_language) {
+    std::string code = to_lower_ascii(trim_ascii(pc_language));
+    code = code.substr(0, code.find_first_of("-_.@"));
+    for (const char *known : {"en", "fr", "it", "ja", "es", "de"})
+        if (code == known) return code;
+    return "en";
+}
+
+std::string default_ie3_ini(const std::string &game_title, const std::string &language) {
     std::ostringstream s;
     s << "; Settings of the " << (game_title.empty() ? "Inazuma Eleven 3" : game_title) << " port.\n"
       << "; Created on the first run. Delete this file to go back to the defaults.\n"
@@ -467,7 +475,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "\n"
       << "[ui]\n"
       << "; Language of the pause menu: en, fr, it, ja, es, de, or one that players translated (pl, pt-BR).\n"
-      << "language = en\n"
+      << "language = " << language << "\n"
       << "achievement_popups = true\n"
       << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
       << "; menu shows them too during a match.\n"
