@@ -87,8 +87,8 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
     f.worn[equipment::kFirst] = thing(who->accessories[0], 1);
     f.worn[equipment::kSecond] = thing(who->accessories[1], 1);
     if (f.keeper) f.worn[equipment::kGloves] = thing(memory.u16(team + kTeamGloves), 1);
+    f.position = who->position;
     const int slot = std::min<int>(p.slot, kEquipSlots - 1);
-    if (slot == equipment::kGloves && !f.keeper) return f;
 
     // The bag counts what is worn too.
     std::vector<uint16_t> worn = {memory.u16(team + kTeamGloves)};
@@ -97,26 +97,30 @@ equipment::Facts look(uint32_t screen, const equipment::Page &p) {
             for (uint32_t i = 0; i < 4; i++) worn.push_back(memory.u16(record + kRecordWorn + 2 * i));
     const uint32_t order = memory.u32(screen + kOrder), count = memory.u16(screen + kOrderCount);
     if (!order || !memory.readable(order, 2 * count)) return f;
-    for (uint32_t i = 0; i < count && f.lines_count < equipment::kMostLines; i++) {
+    for (uint32_t i = 0; i < count; i++) {
         const uint16_t id = memory.u16(order + 2 * i);
         const int owned = item_count(memory, id);
         if (!owned) continue;
         const std::optional<Item> it = item(memory, id);
-        if (!it || !equipment::fits(slot, id, it->kind, f)) continue;
+        if (!it || it->kind < equipment::kBootsKind || it->kind > equipment::kPendant) continue;
         const int left = owned - int(std::count(worn.begin(), worn.end(), id));
-        if (left > 0) f.lines[f.lines_count++] = thing(id, left);
+        if (left <= 0) continue;
+        const equipment::Thing one = thing(id, left);
+        equipment::offer(f, one);
+        if (slot == equipment::kGloves && !f.keeper) continue;
+        if (f.lines_count < equipment::kMostLines && equipment::fits(slot, id, it->kind, f)) f.lines[f.lines_count++] = one;
     }
     return f;
 }
 
-void change(const Game &game, uint32_t screen, const equipment::Facts &f, uint32_t item) {
-    if (g_page.slot == equipment::kGloves) {
+void change(const Game &game, uint32_t screen, const equipment::Facts &f, uint32_t slot, uint32_t item) {
+    if (slot == equipment::kGloves) {
         game(code::kWearGloves, {kMatch, our_side(memory), item ? item : f.plain_gloves});
         return;
     }
-    if (!item && g_page.slot == equipment::kBoots) item = f.plain_boots;
+    if (!item && slot == equipment::kBoots) item = f.plain_boots;
     const uint8_t cursor = memory.u8(screen + kCursor), old = memory.u8(screen + kModelOld);
-    game(code::kWear, {screen, g_page.uid, item, g_page.slot, 1, 1});
+    game(code::kWear, {screen, g_page.uid, item, slot, 1, 1});
     write8(screen + kCursor, cursor), write8(screen + kModelOld, old); // the game's picture is not seen
 }
 
@@ -177,7 +181,12 @@ private:
         if (r.leave > equipment::Leave::Back && memory.u8(kNoScreens)) r = {equipment::kSoundNo};
         sound(game, uint32_t(r.sound));
         if (r.wear || r.take_off) {
-            change(game, screen, facts_, r.wear);
+            change(game, screen, facts_, g_page.slot, r.wear);
+            g_page.fresh = equipment::kFreshFrames;
+        }
+        if (r.best) {
+            for (uint32_t i = 0; i < uint32_t(kEquipSlots); i++)
+                if (facts_.best[i].item) change(game, screen, facts_, i, facts_.best[i].item);
             g_page.fresh = equipment::kFreshFrames;
         }
         if (r.leave != equipment::Leave::No) g_leave = r.leave, g_leaving = kFadeFrames;
@@ -205,6 +214,12 @@ void EquipmentScreen::describe(EquipView &v) {
     const equipment::Thing &worn = f.worn[p.slot];
     for (int i = 0; i < kEquipSlots; i++) v.worn[i] = line_shown(f.worn[i], f.worn[i]);
     for (int i = 0; i < kEquipLines && p.scroll + i < f.lines_count; i++) v.shown[i] = line_shown(f.lines[p.scroll + i], worn);
+    v.can_best = equipment::better(f), v.yes = p.yes != 0;
+    for (int i = 0; i < kEquipSlots; i++) {
+        if (!f.best[i].item) continue;
+        v.best[i] = line_shown(f.best[i], f.worn[i]);
+        for (int k = 0; k < kEquipStats && v.mode == EquipMode::Best; k++) v.change[k] += v.best[i].change[k];
+    }
     const equipment::Thing *const over = v.mode == EquipMode::List ? equipment::chosen(p, f) : nullptr;
     if (over) std::copy_n(line_shown(*over, worn).change, kEquipStats, v.change);
     if (const uint32_t item = over ? over->item : worn.item) v.about = item_words(item);

@@ -77,7 +77,7 @@ int draw_equipment_page(SDL_Renderer *renderer, const EquipView &v, const PageMo
     if (mouse.inside) mouse_x = mouse.x, mouse_y = mouse.y;
     page_title(f, ui::L("Equipment"));
     if (v.ready && v.count) {
-        const bool free = v.mode != EquipMode::Options;
+        const bool free = v.mode == EquipMode::Slots || v.mode == EquipMode::List;
        // The team, all on one line, the chosen one framed.
         const float strip = 84 * fit, side = page_team(f, renderer, v.players, v.count, v.player, v.alone, free, kEquipPlayer, strip);
 
@@ -155,10 +155,21 @@ int draw_equipment_page(SDL_Renderer *renderer, const EquipView &v, const PageMo
         if (v.mode == EquipMode::Slots) {
             f.action(C_B, ui::L("Leave"), kEquipBack, true);
             f.action(C_Y, ui::L("Options"), kEquipOptionsOpen, true);
+            f.action(C_X, ui::L("Best equipment"), kEquipBest, v.can_best);
             f.action(C_A, ui::L("Change"), kEquipOk, v.lines > 0);
         } else if (v.mode == EquipMode::List) {
             f.action(C_B, ui::L("Back"), kEquipBack, true);
+            f.action(C_X, ui::L("Best equipment"), kEquipBest, v.can_best);
             f.action(C_A, ui::L("Put on"), kEquipOk, true);
+        } else if (v.mode == EquipMode::Best) {
+            f.action(C_B, ui::L("Back"), kEquipBack, true);
+            std::snprintf(text, sizeof text, ui::L("Put this on %s?"), who.name.c_str());
+            std::string all = text;
+            for (const EquipItem &item : v.best)
+                if (item.item) all += "\n" + item.name;
+            const int before = g_kit.clicked;
+            kit_question(dl, all, v.yes, {.yes = kEquipYes, .no = kEquipNo}, ImVec2((lx + x1) / 2, (top + bottom) / 2), x1 - lx);
+            if ((mouse.clicked || mouse.menu) && before < 0 && g_kit.clicked < 0) g_kit.clicked = kEquipBack;
         } else {
             f.action(C_B, ui::L("Back"), kEquipBack, true);
             const char *const options[kEquipOptions] = {ui::L("Take off"), ui::L("Items"), ui::L("Techniques"), ui::L("Formation")};

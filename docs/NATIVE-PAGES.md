@@ -71,7 +71,13 @@ first, and what it would give them. Two tabs: what is used up (drinks, food, mea
 | give it | click a player | A, the arrows, A |
 | use a map, a ticket or a notebook | "Use" | A |
 | throw one away, or go to Equipment, Techniques, Formation | right click | Y |
+| heal the whole team | its button | X |
 | the other tab | click | L, R |
+
+"Heal the whole team" is our own, as in IE1 and IE2: one thing after the other to whoever is the most tired then, until every
+gauge is nine tenths full or nothing is left for it. The drinks and the food go before the meals, the smallest that is enough,
+and what gives "all" only when nothing smaller can do (`heal_plan`). The page shows what it takes and what each player gets, and
+asks first.
 
 What the game's code says (addresses in `game/items_page.cpp`, `game/roster.cpp`): how many of each item, a byte each, at
 `0x08B40B10 + id` (those worn included); the records of `logic/item.dat` are hidden in memory as in the file. Giving is
@@ -91,9 +97,14 @@ with what it would change.
 | choose a place: boots, two accessories, the team's gloves | click | up, down |
 | see what a thing changes | the mouse over it | A, then the arrows |
 | put it on | click | A |
+| put on the best of the bag | its button | X |
 | take it off, or go to Items, Techniques, Formation | the menu | Y |
 
 Opened from Players for one of the reserve, it shows that player alone, as the game does.
+
+"Best equipment" is our own, as in IE1 and IE2: for the player's position, by the same reckoning as the best team; the page
+names the things, shows what they change and asks first. Nothing is taken from another player; a goalkeeper's gloves are the
+team's (`offer`).
 
 What the game's code says: a player's record has the boots at +0x10 and the accessories at +0x12 and +0x14; the gloves are
 the team's (+74 of its record), as are the boots (+48) and gloves (+52) worn with nothing else. The two accessories are
@@ -192,6 +203,9 @@ a team without a goalkeeper refused, Equipment and back on the same player. Not 
 Equipment, same save: boots, a bracelet, a pendant and the gloves put on, the stats after them the ones announced, the
 announced ones those of the game's own words; boots taken off; one of the reserve from Players; Techniques opened on the
 same player. Not seen: a gamepad, Windows.
+
+"Heal the whole team" and "Best equipment", same save, 2026-12-24, French, on the keyboard: four tired players healed and the
+things taken from the bag, as the page had said; Mark's two accessories and gloves put on, his stats those that were shown.
 
 Techniques, same save with manuals put in memory, 2026-12-24: techniques learnt in the fifth place, the sixth, then instead of one;
 one partner chosen, then one of two, still there when the page is opened again; one of the reserve from Players; Equipment

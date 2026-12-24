@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <vector>
 
 #include "items_rules.h"
 #include "native_page.h"
@@ -98,6 +99,19 @@ void give(const Game &game, const items::Result &r) {
     g_gift = {items::kGiftFrames, r.to, after->fp - before->fp, after->tp - before->tp};
 }
 
+// One thing after the other, as if each had been given by hand.
+void heal(const Game &game, const items::Facts &f) {
+    int fp = 0, tp = 0;
+    for (const items::Step &step : items::heal_plan(f)) {
+        const uint32_t uid = f.team[step.place].uid, entry = entry_of(memory, uid);
+        const std::optional<Person> before = person(memory, entry);
+        if (!before || !item_count(memory, step.item)) continue;
+        game(code::kUse, {kMatch, uid, step.item, 0});
+        if (const std::optional<Person> after = person(memory, entry)) fp += after->fp - before->fp, tp += after->tp - before->tp;
+    }
+    if (fp || tp) g_gift = {items::kGiftFrames, kItemsAll, fp, tp};
+}
+
 // What the game's own screen does with a map, a ticket or a notebook: its event says what it opens, takes it from the
 // bag, and the screen comes back.
 void open_with(const Game &game, uint32_t screen, uint16_t id) {
@@ -160,6 +174,7 @@ private:
         if (r.leave > items::Leave::Back && (memory.u8(kNoScreens) || (r.leave == items::Leave::Equipment && no_equipment))) r = {items::kSoundNo};
         if (r.give) give(game, r);
         else sound(game, uint32_t(r.sound));
+        if (r.heal) heal(game, facts_);
         if (r.discard) game(code::kDiscard, {kMatch, r.discard, 1, 0});
         if (r.use) open_with(game, screen, r.use);
         if (r.leave != items::Leave::No) g_leave = r.leave, g_leaving = kFadeFrames;
@@ -193,6 +208,25 @@ void ItemsScreen::describe(ItemsView &v) {
         v.can_use = items::can_use(chosen->kind);
         v.can_discard = items::can_discard(*chosen);
     }
+    const std::vector<items::Step> plan = p.tab == kItemsToUse ? items::heal_plan(f) : std::vector<items::Step>();
+    const bool healing = v.mode == ItemsMode::Heal;
+    items::Player healed[kItemsPlayers];
+    std::copy(std::begin(f.team), std::end(f.team), healed);
+    v.can_heal = !plan.empty();
+    if (healing) {
+        for (int i = 0; i < f.count; i++) {
+            const int used = int(std::count_if(plan.begin(), plan.end(), [&](const items::Step &s) { return s.item == f.lines[i].item; }));
+            if (!used) continue;
+            v.spent.push_back(line_shown(f.lines[i]));
+            v.spent.back().count = used;
+        }
+        for (const items::Step &s : plan) {
+            const auto *const line = std::find_if(f.lines, f.lines + f.count, [&](const items::Line &l) { return l.item == s.item; });
+            items::Player &who = healed[s.place];
+            const int fp = items::gain_fp(*line, who), tp = items::gain_tp(*line, who);
+            who.fp = int16_t(who.fp + fp), who.tp = int16_t(who.tp + tp);
+        }
+    }
     const Shirt worn = shirt(memory);
     int unpacked = 0; // faces drawn for the first time: a few in each picture
     for (int i = 0; i < kItemsPlayers; i++) {
@@ -209,6 +243,7 @@ void ItemsScreen::describe(ItemsView &v) {
             out.gain_fp = items::gain_fp(*chosen, who), out.gain_tp = items::gain_tp(*chosen, who);
             out.can = items::can_give(*chosen, who);
         }
+        if (healing) out.gain_fp = healed[p.order[i]].fp - who.fp, out.gain_tp = healed[p.order[i]].tp - who.tp, out.can = true;
         Portrait face;
         unpacked += portrait(memory, *about, worn, unpacked < 3, face);
         out.who.picture_id = face.id;

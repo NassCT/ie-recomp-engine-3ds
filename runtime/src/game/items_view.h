@@ -7,6 +7,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "team_view.h"
 
@@ -22,7 +23,7 @@ constexpr int kItemsToUse = 0, kItemsKept = 1, kItemsTabs = 2;  // the tabs
 enum ItemsArea {
     kItemsPrevious = 0x0B, kItemsNext = 0x0C,  // the wheel
     kItemsYes = 0x1A, kItemsNo = 0x1B,
-    kItemsBack = 0x34, kItemsOk = 0x36, kItemsOptionsOpen = 0x37,
+    kItemsBack = 0x34, kItemsOk = 0x36, kItemsOptionsOpen = 0x37, kItemsHeal = 0x3B,
     kItemsOption = 0x40,   // + line of the menu
     kItemsTab = 0x50,      // + the tab
     kItemsGive = 0x100,    // + place in the list of players
@@ -30,7 +31,8 @@ enum ItemsArea {
     kItemsMenu = 0x2200,   // + line: its menu
 };
 
-enum class ItemsMode { List, Who, Options, Discard };
+enum class ItemsMode { List, Who, Options, Discard, Heal };
+constexpr int kItemsAll = 0xFFFF;  // `given_to`: the whole team
 
 struct ItemsLine {
     int item = 0;  // 0: no line
@@ -59,6 +61,8 @@ struct ItemsView {
     bool usable = false, can_use = false, can_discard = false;
     ItemsPlayer players[kItemsPlayers];
     int player = 0;
+    bool can_heal = false;                // the whole team at once
+    std::vector<ItemsLine> spent;         // Heal: with these, `count` of each
     int option = 0;
     bool yes = false;
     float fresh = 0;                      // the last gift, 1 to 0
