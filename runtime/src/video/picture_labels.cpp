@@ -30,8 +30,8 @@ void raise(std::vector<uint8_t> &to, const std::vector<uint8_t> &from, int w, in
     }
 }
 
-// What is drawn behind the letters: an outline of a pixel of the game, or a shadow on some sides.
-std::vector<uint8_t> around(const std::vector<uint8_t> &cover, int w, int h, int scale, int sides) {
+// What is drawn behind the letters: an outline (`reach` quarters of a pixel of the game), or a shadow on some sides.
+std::vector<uint8_t> around(const std::vector<uint8_t> &cover, int w, int h, int scale, int sides, int reach) {
     if (sides != 0xFF) {
         std::vector<uint8_t> out(cover.size());
         for (int side = 0; side < 8; side++)
@@ -39,7 +39,7 @@ std::vector<uint8_t> around(const std::vector<uint8_t> &cover, int w, int h, int
         return out;
     }
     // a disc, by its rows: the widest of each height
-    const float far = 1.15f * float(scale);
+    const float far = (float(reach) / 4 + 0.15f) * float(scale);
     std::vector<uint8_t> out = cover, wide = cover;
     for (int x = 0; float(x) <= far; x++) {
         if (x > 0) raise(wide, cover, w, h, x, 0), raise(wide, cover, w, h, -x, 0);
@@ -79,11 +79,14 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
                     const bool inside = y >= line.top && y < line.bottom && x >= word.start && x < word.end;
                     if (!inside && rgba[4 * at(x, y) + 3] >= 64) continue;
                     gone[at(x, y)] = 1;
-                    for (int side = 0; side < 8; side++) {
-                        const int sx = x + kSides[side][0], sy = y + kSides[side][1];
-                        if (!(line.around >> side & 1) || sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+                    const auto clear = [&](int sx, int sy) {
+                        if (sx < 0 || sy < 0 || sx >= width || sy >= height) return;
                         if (const uint8_t *q = &rgba[4 * at(sx, sy)]; q[3] && colour(q) == line.edge) gone[at(sx, sy)] = 1;
-                    }
+                    };
+                    for (int side = 0; side < 8; side++)
+                        if (line.around >> side & 1) clear(x + kSides[side][0], y + kSides[side][1]);
+                    const int far = line.reach > 4 ? (line.reach + 3) / 4 : 0; // a wide outline: all of it
+                    for (int k = 0; far && k < (2 * far + 1) * (2 * far + 1); k++) clear(x + k % (2 * far + 1) - far, y + k / (2 * far + 1) - far);
                 }
     // in their place, the nearest pixel left on the same row
     for (int y = 0; y < height; y++)
@@ -122,21 +125,23 @@ void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int
         for (int y = rows - 2; y >= 0; y--) if (!row[size_t(y)]) row[size_t(y)] = row[size_t(y) + 1];
         if (!row[0]) continue; // not that picture
 
-        // the letters, in the part of the picture they take: two pixels more on each side, for what is around them
-        constexpr int kMargin = 2;
-        const int left = std::max(0, int(texts.front().start) - kMargin), right = std::min(width, int(texts.back().end) + kMargin);
-        const int top = std::max(0, int(line.top) - kMargin), bottom = std::min(height, int(line.bottom) + kMargin);
+        // the letters, in the part of the picture they take: more on each side, for what is around them
+        const int margin = std::max(2, line.reach / 4 + 1);
+        const int left = std::max(0, int(texts.front().start) - margin), right = std::min(width, int(texts.back().end) + margin);
+        const int top = std::max(0, int(line.top) - margin), bottom = std::min(height, int(line.bottom) + margin);
         const int w = (right - left) * scale, h = (bottom - top) * scale;
         std::vector<uint8_t> cover(size_t(w) * size_t(h));
         // heavier letters than those of our font: drawn a little smaller, then widened
         const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital)) / 2;
-        const float reach = more > 0.04f * float(scale) ? std::min(more, capital / 8) : 0;
-        for (const Word &word : texts)
-            letters::draw_spaced(word.text, capital - 2 * reach, float((word.start - left) * scale) + reach,
-                                 float((word.end - left) * scale) - reach, float((line.foot - top) * scale) - reach, cover, w, h);
+        const float reach = !line.stroke ? 0.35f * float(scale) : more > 0.04f * float(scale) ? std::min(more, capital / 8) : 0;
+        for (const Word &word : texts) {
+            const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
+            if (line.stroke) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+            else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+        }
         if (reach > 0) cover = letters::widened(cover, w, h, reach);
 
-        const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around);
+        const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
         const float edge[3] = {float(line.edge >> 16 & 255), float(line.edge >> 8 & 255), float(line.edge & 255)};
         for (int y = 0; y < h; y++) {
             // between the middles of two of the game's rows
