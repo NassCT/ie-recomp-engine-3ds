@@ -1154,7 +1154,7 @@ inline constexpr UiText kUiJapanese[] = {
     {"Original DS",
      "DSオリジナル"},
     {"Original: the console's screens. New: our own screens. Change at any time, your game stays the same.",
-     "オリジナル：本体の画面。新しい画面：このアプリ独自の画面。いつでも切り替えられ、ゲームの進行は変わりません。"},
+     "オリジナル：3DSの画面。新しい画面：オリジナルとは別の、新しいデザイン。いつでも変えられ、ゲームの内容は変わりません。"},
     {"PHOTO",
      "フォト"},
     {"PHOTO MODE",
