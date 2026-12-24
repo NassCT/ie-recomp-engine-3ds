@@ -17,6 +17,10 @@ namespace {
 constexpr uint32_t kDrawWindow = 0x0016B864u;
 // The letters written over them, layer by layer: (all of them, screen, layer).
 constexpr uint32_t kDrawLetters = 0x00164604u;
+// A window's own picture, if it has one (the portraits of a challenge), goes over it right after it, with this one. The
+// loop over the windows comes back at one of these two places, kept that far up the stack.
+constexpr uint32_t kDrawPicture = 0x001A1624u;
+constexpr uint32_t kPictureCaller = 0x00DAB028u, kWindowPicture[2] = {0x00DDC6DCu, 0x00DDC7A8u}, kCallerAt = 0xE4;
 constexpr uint32_t kField = 0; // the screen a match is played on
 constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kFieldClass = 0x00F3DEF8u;
 constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
@@ -24,6 +28,7 @@ constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
 const GameMemory memory;
 uint32_t choice = 0, choice_class = 0; // the second scene whose choice is ours
 bool placed = false; // a placement is ours
+bool dropped = false; // the last window was left out
 bool asked = false; // our display has it now
 int left = 0;       // frames still without its windows once a command was taken: the game closes its menu
 constexpr int kClosing = 30; // then they are back, as the scene may ask something else
@@ -57,6 +62,13 @@ void band(std::vector<int> &out) {
     }
 }
 
+// This one draws much else: only what comes from the windows, and only of a window left out.
+bool window_picture(Ctx *ctx) {
+    if (ctx->r[14] != kPictureCaller || !memory.readable(ctx->r[13] + kCallerAt, 4)) return false;
+    const uint32_t back = memory.u32(ctx->r[13] + kCallerAt);
+    return (back == kWindowPicture[0] || back == kWindowPicture[1]) && dropped;
+}
+
 bool leave_out(Ctx *ctx, uint32_t target) {
     if (!on.load(std::memory_order_relaxed) || ctx->r[1] != kField || !on_field()) return false;
     if (placed && on_placement()) return true;
@@ -67,7 +79,13 @@ bool leave_out(Ctx *ctx, uint32_t target) {
 }
 
 bool on_window(Ctx *ctx, uint32_t target, RecompFn) {
-    if (!leave_out(ctx, target)) return false;
+    if (target == kDrawPicture) {
+        if (!window_picture(ctx)) return false;
+    } else {
+        const bool out = leave_out(ctx, target);
+        if (target == kDrawWindow) dropped = out;
+        if (!out) return false;
+    }
     ctx->r[0] = 0;
     return true;
 }
@@ -83,7 +101,7 @@ void placing(bool now) { placed = now; }
 
 void install() {
     hidden_sprites::add_source(band);
-    kernel::add_call_hook({kDrawWindow, kDrawLetters}, on_window);
+    kernel::add_call_hook({kDrawWindow, kDrawLetters, kDrawPicture}, on_window);
 }
 
 } // namespace game::match_hide

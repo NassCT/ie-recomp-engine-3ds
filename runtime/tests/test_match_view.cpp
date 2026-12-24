@@ -382,7 +382,79 @@ void test_figures() {
     CHECK(!read(f, f, kManager).on);
 }
 
+void test_halves() {
+    Fake f;
+    const std::pair<uint32_t, int> phases[] = {{0, 1}, {1, 1}, {2, 1}, {3, 2}, {4, 2}, {5, 2}, {7, 3}, {10, 4}, {11, 4}, {12, 5}, {13, 5}};
+    f.w8(kMatch + 0x1A9, 1); // the team that restarts, not the half
+    for (const auto &[phase, half] : phases) {
+        f.w8(0x08B40AE0, phase);
+        CHECK(read(f, f, kManager).half == half);
+    }
+    // what follows the figures, by how the last half ended
+    f.w32(kScene, 0x00F4066C), f.w8(kScene + 0x0C, 6);
+    const auto after = [&](uint32_t period, uint32_t flags, Next next, bool over) {
+        f.w8(kMatch + 0x19C, period), f.w16(0x08B3D9B2, flags);
+        for (uint32_t phase = 0; phase < 14; phase++) { // it moves on while the page is still there
+            f.w8(0x08B40AE0, phase);
+            const Match v = read(f, f, kManager);
+            CHECK(v.next == next && v.over == over);
+        }
+    };
+    after(8, 0x3F, Next::Other, false), after(10, 0x3F, Next::Other, false);
+    after(9, 0x3F, Next::ExtraTime, false), after(9, 0x12, Next::Penalties, false), after(9, 0x02, Next::Other, true);
+    after(11, 0x3F, Next::Penalties, false), after(11, 0x0E, Next::Other, true), after(12, 0x3F, Next::Other, true);
+}
+
+void test_mini() {
+    Fake f;
+    f.w16(0x08B3D9B2, 0x4000), f.w16(0x08B3D6C0 + 0x2F4, 900);
+    f.text(0x08B3D6C0 + 0x30C, "Score first!");
+    Match v = read(f, f, kManager);
+    CHECK(v.mini && v.seconds == 900 - 213 && v.aim == "Score first!");
+    f.w32(0x08B40A60, 30 * 1000);
+    CHECK(read(f, f, kManager).seconds == 0);
+
+    f.w32(kScene, 0x00F3F250), f.w8(kScene + 0x0C, 0x0E);
+    f.area(0, 1, 120, 200), f.area(1, 2, 230, 200), f.area(2, 3, 10, 200);
+    v = read(f, f, kManager);
+    CHECK(v.on && v.stage == Stage::Placement && v.kick_off && v.buttons.size() == 3);
+
+    // who comes: Zed first, by the columns of the game's own windows
+    f.w8(kScene + 0x0C, 7);
+    f.w16(Fake::player_at(16) + 0x4E, 501), f.w16(Fake::player_at(17) + 0x4E, 502);
+    f.w32(kScene + 0x40, 2), f.w16(kScene + 0x50, 501), f.w16(kScene + 0x52, 502);
+    f.area(0, 0x25, 200, 40), f.area(1, 0x26, 100, 40), f.area(2, 0x32, 100, 40);
+    for (uint32_t i = 0; i < 3; i++) f.w8(0x08B2A6D8 + 0x24 + 0x4C * i, 1); // of the other screen
+    v = read(f, f, kManager);
+    CHECK(v.on && v.stage == Stage::Challenge && v.rivals.size() == 2);
+    CHECK(v.rivals.size() == 2 && v.rivals[0].player == 17 && v.rivals[0].fresh && v.rivals[1].player == 16 && !v.rivals[1].fresh);
+}
+
+void test_shoot_out() {
+    using Kick = ShootOut::Kick;
+    Fake f;
+    constexpr uint32_t kSecond = 0x15400000;
+    f.w32(kScene, 0x00F3CA20);
+    CHECK(!read(f, f, kManager).on); // no second scene: the game's own screen
+    f.w32(kManager + 0x30, kSecond), f.w32(kSecond, 0x00F3C89C);
+    f.w32(kSecond + 0x10, 3), f.w32(kSecond + 0x14, 2);
+    const uint8_t kicks[10] = {1, 1, 1, 2, 0, 1, 1, 2, 0, 0};
+    for (uint32_t i = 0; i < 10; i++) f.w8(kSecond + 0x1C + i, kicks[i]);
+    f.area(0, 0x23, 80, 180); // the corners stay the game's
+    Match v = read(f, f, kManager);
+    const ShootOut &o = v.shoot_out;
+    CHECK(v.on && v.stage == Stage::Penalties && o.goals[0] == 3 && o.goals[1] == 2 && o.turn == 1);
+    CHECK(o.kicks[0][3] == Kick::Miss && o.kicks[0][4] == Kick::None && o.kicks[1][1] == Kick::Goal && o.kicks[1][2] == Kick::Miss);
+    f.w8(kSecond + 0x1C + 8, 1);
+    CHECK(read(f, f, kManager).shoot_out.turn == 0);
+    f.w8(kMatch + 0x1A9, 1);
+    CHECK(read(f, f, kManager).shoot_out.turn == 1);
+}
+
 int main() {
+    test_halves();
+    test_mini();
+    test_shoot_out();
     test_stages();
     test_figures();
     test_play();
