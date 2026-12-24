@@ -3000,7 +3000,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooth_textures),
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
                       s.widescreen_margin, s.camera_zoom);
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
