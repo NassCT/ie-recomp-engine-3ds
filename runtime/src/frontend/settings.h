@@ -117,6 +117,7 @@ struct Settings {
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
     bool mute = false;
+    std::string first_language = "en";    // ui_language when there is no settings file yet (the PC's; not saved)
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant

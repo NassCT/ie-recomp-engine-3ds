@@ -2045,6 +2045,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::_Exit(0);
     }
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
+    // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
+    if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
+        if (locales[0] && locales[0]->language) s.first_language = ie_first_language(locales[0]->language);
+        SDL_free(locales);
+    }
     s.load();
     if (cli_dump) {
         std::error_code ec;
@@ -2215,6 +2220,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
     if (!ie_cfg_path.empty()) {
         s.load_ie_config(ie_cfg_path, title, disp_aspect, disp_hz);
+    } else { // one the cartridge lacks: English
+        static const char *const CODES[] = {"en", "fr", "de", "it", "es"};
+        s.language = ie_language_to_ctr(CODES[std::clamp(s.language, 1, 5) - 1], s.ui_language);
     }
     ui::set_language_code(s.ui_language);
     start_session(program_id, false);

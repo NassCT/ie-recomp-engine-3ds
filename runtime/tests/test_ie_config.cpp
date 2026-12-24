@@ -293,6 +293,23 @@ static void test_language_mapping() {
     }
 }
 
+static void test_first_language() {
+    CHECK(ie_first_language("fr") == "fr");
+    CHECK(ie_first_language("DE") == "de");
+    CHECK(ie_first_language("es-MX") == "es" && ie_first_language("it_IT.UTF-8") == "it" && ie_first_language("ja") == "ja");
+    // not one of the six, or nothing: English
+    CHECK(ie_first_language("pt") == "en" && ie_first_language("est") == "en" && ie_first_language("C") == "en");
+    CHECK(ie_first_language("") == "en");
+    IniFile ini;
+    ini.parse(default_ie3_ini("Inazuma Eleven 3", ie_first_language("fr")));
+    ie_set_cartridge(0x00040000000F7F00ull);
+    const IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.ui_language == "fr" && v.game_language == "auto" && v.ctr_language == 2);
+    ie_set_cartridge(0);
+    ini.parse(default_ie3_ini("Inazuma Eleven 3"));
+    CHECK(ini.get("ui", "language", "") == "en");
+}
+
 static void test_preserves_comments_and_unknown_keys() {
     const std::string src =
         "; User comment\n"
@@ -769,6 +786,7 @@ int main() {
     test_auto_rules_and_widescreen_16_10();
     test_fps_cap_filter_icons_and_pip();
     test_language_mapping();
+    test_first_language();
     test_preserves_comments_and_unknown_keys();
     test_resolve_config_path();
     test_atomic_save_and_control_propagation();
