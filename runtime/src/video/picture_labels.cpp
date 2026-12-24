@@ -72,9 +72,12 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
     std::vector<uint8_t> out = rgba, gone(size_t(width) * size_t(height)); // what is a letter, or drawn around one
     for (const Line &line : lines)
         for (const Word &word : words(line))
-            for (int y = line.top; y < std::min<int>(line.bottom, height); y++)
-                for (int x = word.start; x < std::min<int>(word.end, width); x++) {
+            for (int y = std::max(0, line.top - 1); y < std::min(line.bottom + 1, height); y++)
+                for (int x = std::max(0, word.start - 1); x < std::min(word.end + 1, width); x++) {
                     if (!inked(&rgba[4 * at(x, y)], colours(line))) continue;
+                    // a pixel further, only the faint side of a letter
+                    const bool inside = y >= line.top && y < line.bottom && x >= word.start && x < word.end;
+                    if (!inside && rgba[4 * at(x, y) + 3] >= 64) continue;
                     gone[at(x, y)] = 1;
                     for (int side = 0; side < 8; side++) {
                         const int sx = x + kSides[side][0], sy = y + kSides[side][1];
