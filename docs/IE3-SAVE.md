@@ -120,7 +120,7 @@ The `0x112C`-byte slice `0x00C8–0x11F3` maps directly into `ina_main3ogre.cro`
 | `0x057A` | `0x08B40FC2` | 1 | `u8` | `overworld_party_count` | Number of players visible in the overworld party (`1..4`) |
 | `0x0608` | `0x08B41050` | 2 | `u16` | `matches_11v11_won` | Cumulative 11v11 matches won |
 | `0x0BA6` | `0x08B415EE` | 1 | `u8` | `sound_mode` | Audio output mode: `0` = Speakers, `1` = Headphones |
-| `0x11E0` | `0x08B41C28` | 20 | `u8[20]` | `anti_tamper_buf` | Runtime anti-tamper buffer (`0x11E0–0x11F3`); **`0x11F1 == 0x00`** indicates a clean save |
+| `0x11E0` | `0x08B41C28` | 20 | `u8[20]` | `anti_tamper_buf` | Runtime anti-tamper buffer (`0x11E0–0x11F3`); **`0x11F1 == 0x00`** indicates a clean save. Its bits say what no longer matched the game's own checksum: 1 the players, 2 the Prestige, 4 the Friendship, 8 the inventory. The game ORs them into the save and only looks at them to refuse some entries of a list (`ina_main3ogre` `+0x15E480`), not in the story |
 
 ### Body Block 2: 100 Recruited Player Slots (`0x11F8–0x3C27`)
 
@@ -156,7 +156,7 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `+0x34` | 2 | `u16` | `current_fp` | Current Fitness Points (FP) |
 | `+0x36` | 2 | `u16` | `current_tp` | Current Technical Points (TP) |
 | `+0x38` | 12 | `u16[6]` | `special_moves` | 6 Hissatsu / special move IDs (`0` = empty) |
-| `+0x44` | 6 | `u8[6]` | `move_evolution_uses` | Usage / evolution counter for each of the 6 special moves |
+| `+0x44` | 6 | `u8[6]` | `move_evolution_uses` | How many times each of the 6 special moves was used (stops at 255); the move evolves at the counts of `lvup_command.dat` ([IE3-DATA.md](IE3-DATA.md)) |
 | `+0x4A` | 1 | `u8` | `level` | Current player level (`1..99`); changing this requires recomputing `summary.team_level` (`0x0055`) |
 | `+0x4B` | 1 | `u8` | `join_level` | Level when the player originally joined the roster |
 | `+0x4F` | 1 | `u8` | `trained_kick` | Trained Kick bonus |

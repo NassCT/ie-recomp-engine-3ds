@@ -12,6 +12,7 @@
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
 #include "ui/ui_lang.h"
+#include "ui/ui_text.h"
 
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
@@ -129,6 +130,7 @@ struct State {
     bool reset_page_scroll = false;
     ConfirmModal confirm_modal = ConfirmModal::None;
     bool open_confirm_popup = false;
+    bool ask_open = false, ask_dismiss = false; // ask_dialog: shown in the last frame, to close in the next one
 
     bool show_bench_modal = false;
     // The PC did not keep up with the 3D resolution (sdl.cpp, perf_warning.h): asked once.
@@ -186,39 +188,36 @@ void text_at(ImDrawList *dl, ImFont *font, float css, ImVec2 pos, ImU32 col, con
 
 void load_fonts(float scale) {
     ImGuiIO &io = ImGui::GetIO();
-    ImFontConfig embedded;
-    embedded.FontDataOwnedByAtlas = false;
-    auto from_memory = [&](const unsigned char *data, int size) {
-        return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), size, kFontPixels * scale, &embedded);
-    };
-    g_st.fonts.text = from_memory(kTextFont, int(sizeof kTextFont));
-    g_st.fonts.bold = from_memory(kBoldFont, int(sizeof kBoldFont));
-    g_st.fonts.heavy = from_memory(kTitleFont, int(sizeof kTitleFont));
-    g_st.fonts.label = from_memory(kLabelFont, int(sizeof kLabelFont));
-    for (ImFont *target : {g_st.fonts.text, g_st.fonts.bold, g_st.fonts.heavy, g_st.fonts.label}) {
-        ImFontConfig merge = embedded;
-        merge.MergeMode = true;
-        merge.DstFont = target;
-        io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(kJapaneseFont), int(sizeof kJapaneseFont),
-                                       kFontPixels * scale, &merge);
-    }
     static const char *const kSystemFonts[] = {
         "C:/Windows/Fonts/segoeui.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     };
+    const char *system = nullptr;
     for (const char *candidate : kSystemFonts) {
         std::error_code ec;
         if (!std::filesystem::exists(candidate, ec)) continue;
-        for (ImFont *target : {g_st.fonts.text, g_st.fonts.bold, g_st.fonts.heavy, g_st.fonts.label}) {
-            ImFontConfig merge;
-            merge.MergeMode = true;
-            merge.DstFont = target;
-            io.Fonts->AddFontFromFileTTF(candidate, kFontPixels * scale, &merge);
-        }
+        system = candidate;
         break;
     }
+    // Each font, then the ones that complete it: ImGui 1.92.2 merges only into the last font added (it asserts).
+    auto font = [&](const unsigned char *data, int size) {
+        ImFontConfig embedded;
+        embedded.FontDataOwnedByAtlas = false;
+        ImFont *out = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), size, kFontPixels * scale, &embedded);
+        embedded.MergeMode = true;
+        io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(kJapaneseFont), int(sizeof kJapaneseFont),
+                                       kFontPixels * scale, &embedded);
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        if (system) io.Fonts->AddFontFromFileTTF(system, kFontPixels * scale, &merge);
+        return out;
+    };
+    g_st.fonts.text = font(kTextFont, int(sizeof kTextFont));
+    g_st.fonts.bold = font(kBoldFont, int(sizeof kBoldFont));
+    g_st.fonts.heavy = font(kTitleFont, int(sizeof kTitleFont));
+    g_st.fonts.label = font(kLabelFont, int(sizeof kLabelFont));
 }
 
 void apply_style(float scale) {
@@ -687,6 +686,21 @@ int seg(const char *id, const std::vector<std::string> &items, int chosen) {
         x += w + U(4);
     }
     ImGui::PopID();
+    return pressed;
+}
+
+// A round "i" beside a choice; true when pressed.
+constexpr float kInfoDot = 20; // CSS pixels
+bool info_dot(const char *id) {
+    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + U(kInfoDot), lo.y + U(30));
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(U(kInfoDot), U(30)), kNavButton);
+    const ImU32 ink = ImGui::IsItemHovered() || ImGui::IsItemFocused() ? kInk : kMute;
+    const ImVec2 c((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddCircle(c, U(8), ink, 0, U(1.2f));
+    const ImVec2 size = text_size(g_st.fonts.label, 11.5f, "i");
+    text_at(dl, g_st.fonts.label, 11.5f, ImVec2(c.x - size.x / 2, c.y - size.y / 2), ink, "i");
+    focus_ring(dl, lo, hi, kSkew);
     return pressed;
 }
 
@@ -2632,8 +2646,12 @@ void draw_achievement_badge(ImDrawList *dl, ImVec2 lo, float size, bool unlocked
 
 void draw_achievements_page() {
     const achievements::AchievementsManager &mgr = achievements::manager();
-    const std::vector<achievements::AchievementView> items =
+    std::vector<achievements::AchievementView> items =
         mgr.snapshot(ui::language_code(), ui::L("Secret achievement"), ui::L("Keep playing to find out."));
+    for (achievements::AchievementView &item : items) {
+        item.name = ui::L_file(item.name.c_str());
+        item.description = ui::L_file(item.description.c_str());
+    }
     if (items.empty()) {
         note_box(ui::L("No achievements found (achievements/achievements.json next to the game)."));
         return;
@@ -2983,6 +3001,63 @@ void draw_match_page() {
     else note_box(ui::L("Measured from the game's memory while you play: possession counts the time each team holds the ball, a shot is a kick that reaches the rival's goal area, a technique is a player spending TP."));
 }
 
+bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
+                const char *no = nullptr, bool *declined = nullptr);
+
+// The menu's languages (the DS engine's language_row), each named in its own words, a community one with an "i" that
+// opens the credits. The one in use is shown, even when the file has another way to say it ("pt"). Returns the code of
+// the one just chosen, or null.
+const char *language_row() {
+    const auto community = [](const ntr::UiLanguage &l) { return *l.authors != 0; };
+    const auto width = [&](const ntr::UiLanguage &l) {
+        return sk_width(l.name, nullptr, SkSize::Sm) + (community(l) ? U(kInfoDot + 2) : 0);
+    };
+    const float room = ImGui::GetContentRegionAvail().x - U(6);
+    float natural = 0, x = 0;
+    int rows = 1;
+    for (const ntr::UiLanguage &l : ui::languages()) {
+        natural += width(l) + U(4);
+        if (x > 0 && x + width(l) > room) {
+            rows++;
+            x = 0;
+        }
+        x += width(l) + U(4);
+    }
+    const char *chosen = nullptr;
+    bool credits = false;
+    opt(ui::L("Language"), ui::L("The pause menu's language. The game's own text follows Game language."),
+        rows > 1 ? room : natural - U(4), U(30) * float(rows) + U(4) * float(rows - 1), [&] {
+            ImGui::PushID("language");
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            float at_x = start.x, at_y = start.y;
+            for (const ntr::UiLanguage &l : ui::languages()) {
+                if (rows > 1 && at_x > start.x && at_x + width(l) > start.x + room) {
+                    at_x = start.x;
+                    at_y += U(30) + U(4);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(at_x, at_y));
+                ImGui::PushID(l.code);
+                const bool on = std::strcmp(l.code, ui::language_code()) == 0;
+                if (sk(l.name, nullptr, on ? Tone::On : Tone::Glass, SkSize::Sm, 0, false, "##item") && !on)
+                    chosen = l.code;
+                if (community(l)) {
+                    ImGui::SetCursorScreenPos(ImVec2(at_x + sk_width(l.name, nullptr, SkSize::Sm) + U(2), at_y));
+                    credits = info_dot("##credits") || credits;
+                }
+                ImGui::PopID();
+                at_x += width(l) + U(4);
+            }
+            ImGui::PopID();
+        });
+    if (credits) ImGui::OpenPopup("##translators");
+    std::string text = ui::L("Languages translated by players. What they lack shows in English.");
+    text += '\n';
+    for (const ntr::UiLanguage &l : ui::languages())
+        if (community(l)) text += std::string("\n") + l.name + " — " + l.authors;
+    ask_dialog("##translators", ui::L("Translations"), text.c_str(), nullptr, false, ui::L("Close"));
+    return chosen;
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
@@ -3035,17 +3110,8 @@ void draw_general_page() {
 
     section_header(ui::L("INTERFACE"));
 
-    int ui_idx = (s.ui_language == "fr") ? 1
-                 : (s.ui_language == "it") ? 2
-                 : (s.ui_language == "ja") ? 3
-                 : (s.ui_language == "es") ? 4
-                 : (s.ui_language == "de") ? 5
-                                           : 0;
-    if (choice_row("gen_ui_lang", ui::L("Language"), ui_idx,
-                   {"English", "Français", "Italiano", "日本語", "Español", "Deutsch"},
-                   ui::L("The pause menu's language. The game's own text follows Game language."))) {
-        static const char *const kLangs[] = {"en", "fr", "it", "ja", "es", "de"};
-        s.ui_language = kLangs[ui_idx];
+    if (const char *language = language_row()) {
+        s.ui_language = language;
         ui::set_language_code(s.ui_language);
         s.language = ie_language_to_ctr(s.game_language, s.ui_language);
         changed = true;
@@ -3137,9 +3203,10 @@ void draw_photo_page() {
 
 // --- Quick saves (the DS engine's Savestates page) -------------------------------------------
 
-// A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed.
+// A yes/no question over the menu (the DS engine's ask_dialog): true when confirmed. `yes` null: nothing to
+// confirm, only `no`.
 bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
-                const char *no = nullptr, bool *declined = nullptr) {
+                const char *no, bool *declined) {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(std::min(U(460), vp->WorkSize.x * 0.9f), 0));
@@ -3151,6 +3218,7 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (!open) return false;
+    g_st.ask_open = true;
     bool confirmed = false;
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->ChannelsSplit(2);
@@ -3163,18 +3231,24 @@ bool ask_dialog(const char *id, const char *title, const char *question, const c
     text_at(dl, g_st.fonts.text, 14, ImVec2(at.x, at.y + ts.y + U(6)), kSkInk, question, wrap);
     const float row_y = at.y + ts.y + U(6) + qs.y + U(22);
     const char *cancel = no ? no : ui::L("Cancel");
-    const float w_cancel = sk_width(cancel, nullptr, SkSize::Md), w_yes = sk_width(yes, nullptr, SkSize::Md);
+    const float w_cancel = sk_width(cancel, nullptr, SkSize::Md);
+    const float w_yes = yes ? sk_width(yes, nullptr, SkSize::Md) + U(10) : 0;
     bool closed = false;
-    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(10) - w_cancel - U(6), row_y));
+    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - w_cancel - U(6), row_y));
     if (sk(cancel, nullptr, Tone::Glass, SkSize::Md, 0, false, "##ask_cancel")) closed = true;
-    ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes - U(6), row_y));
-    if (sk(yes, nullptr, danger ? Tone::Red : Tone::On, SkSize::Md, 0, false, "##ask_yes")) {
-        confirmed = true;
-        ImGui::CloseCurrentPopup();
+    if (yes) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + wrap - w_yes + U(4), row_y));
+        if (sk(yes, nullptr, danger ? Tone::Red : Tone::On, SkSize::Md, 0, false, "##ask_yes")) {
+            confirmed = true;
+            ImGui::CloseCurrentPopup();
+        }
     }
     ImGui::SetItemDefaultFocus();
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    // Escape is also the menu's shortcut: the window then calls dismiss_modal
+    if (g_st.ask_dismiss || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         closed = true;
+    g_st.ask_dismiss = false;
     if (closed && !confirmed) {
         ImGui::CloseCurrentPopup();
         if (declined) *declined = true;
@@ -3461,11 +3535,12 @@ void draw_mods_page() {
             int chosen = -1;
             const std::string current = mods::option_choice(s.ie_ini, mod->name, o);
             for (size_t i = 0; i < o.choices.size(); i++) {
-                labels.push_back(o.choices[i].label.get(language));
+                labels.push_back(ui::L_file(o.choices[i].label.get(language).c_str()));
                 if (o.choices[i].id == current) chosen = int(i);
             }
             ImGui::PushID(o.id.c_str());
-            if (choice_row("##choice", o.label.get(language).c_str(), chosen, labels, o.hint.get(language).c_str())) {
+            if (choice_row("##choice", ui::L_file(o.label.get(language).c_str()), chosen, labels,
+                           ui::L_file(o.hint.get(language).c_str()))) {
                 mods::set_option_choice(s.ie_ini, mod->name, o.id, o.choices[size_t(chosen)].id);
                 s.save();
             }
@@ -3914,9 +3989,15 @@ void open_benchmark_results() {
     g_st.show_bench_modal = true;
 }
 
-bool is_modal_open() { return g_st.open && (g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None); }
+bool is_modal_open() {
+    return g_st.open && (g_st.ask_open || g_st.show_bench_modal || g_st.confirm_modal != ConfirmModal::None);
+}
 
 void dismiss_modal() {
+    if (g_st.ask_open) {
+        g_st.ask_dismiss = true;
+        return;
+    }
     g_st.show_bench_modal = false;
     g_st.confirm_modal = ConfirmModal::None;
     g_st.open_confirm_popup = false;
@@ -4045,6 +4126,7 @@ void set_open(bool open) {
         g_st.show_bench_modal = false;
         g_st.confirm_modal = ConfirmModal::None;
         g_st.open_confirm_popup = false;
+        g_st.ask_open = g_st.ask_dismiss = false;
         g_st.just_opened = false;
         g_st.focus_page = false;
         g_st.reset_page_scroll = false;
@@ -4183,6 +4265,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    g_st.ask_open = false; // until an ask_dialog of this frame is shown
     // The game dimmed behind the menu, as the DS engine draws it before its menu.
     dl->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + full.x, viewport->Pos.y + full.y), rgba(0, 0, 0, 170.0f / 255));
     backdrop(dl, origin, size);

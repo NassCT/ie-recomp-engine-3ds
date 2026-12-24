@@ -272,6 +272,23 @@ static void test_language_mapping() {
     CHECK(de_v.ui_language == "de");
     CHECK(de_v.game_language == "auto");
     CHECK(de_v.ctr_language == 3);
+
+    // a community language is kept (the launcher writes it in lower case); the game then speaks English
+    const std::pair<const char *, const char *> kept[] = {{"pt-br", "pt-br"}, {"pt-BR", "pt-br"}, {"pt_BR", "pt-br"},
+                                                          {"pl", "pl"},       {"est", "est"},     {"deu", "deu"},
+                                                          {"zh-Hant-TW", "zh-hant-tw"}, {"es-419", "es-419"}};
+    for (const auto &[written, code] : kept) {
+        IniFile ini;
+        ini.parse(std::string("[ui]\nlanguage = ") + written + "\n");
+        const IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+        CHECK(v.ui_language == code);
+        CHECK(v.ctr_language == (std::string(code) == "es-419" ? 5 : 1)); // "est" and "deu" are not "es" and "de"
+    }
+    for (const char *code : {"", "x", "auto", "pt-", "-br", "pt--br", "p t", "4a", "klingon", "pt-brazilian"}) {
+        IniFile ini;
+        ini.parse(std::string("[ui]\nlanguage = ") + code + "\n");
+        CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).ui_language == "en");
+    }
 }
 
 static void test_preserves_comments_and_unknown_keys() {

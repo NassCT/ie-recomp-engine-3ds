@@ -348,6 +348,22 @@ static bool cart_has(int ctr) {
     }
 }
 
+// "fr", "pt-br", "zh-hant-tw": any language's code, in lower case. The menu shows English for one it does not have
+// (ui/ui_lang.h), and the file keeps it: the launcher may have more languages than this version of the game.
+static bool is_language_code(const std::string &code) {
+    size_t part = 0; // its first letter
+    for (size_t i = 0; i <= code.size(); i++) {
+        if (i < code.size() && code[i] != '-') {
+            if (!(code[i] >= 'a' && code[i] <= 'z') && !(part > 0 && code[i] >= '0' && code[i] <= '9')) return false;
+            continue;
+        }
+        const size_t length = i - part; // the language, then a script, a country...
+        if (length < 2 || length > (part == 0 ? 3u : 8u)) return false;
+        part = i + 1;
+    }
+    return true;
+}
+
 // Auto: the launcher's (interface) language when the cartridge has it, else English
 // (owner, 2026-12-21). A chosen language the cartridge lacks also falls back to English.
 int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang) {
@@ -355,10 +371,11 @@ int ie_language_to_ctr(const std::string &game_lang, const std::string &ui_lang)
     int want = 1;
     if (g.empty() || g == "auto") {
         std::string u = to_lower_ascii(trim_ascii(ui_lang));
-        if (u.rfind("fr", 0) == 0) want = 2;
-        else if (u.rfind("de", 0) == 0) want = 3;
-        else if (u.rfind("it", 0) == 0) want = 4;
-        else if (u.rfind("es", 0) == 0) want = 5;
+        u = u.substr(0, u.find_first_of("-_")); // "fr-ca" is French, "est" is not Spanish
+        if (u == "fr") want = 2;
+        else if (u == "de") want = 3;
+        else if (u == "it") want = 4;
+        else if (u == "es") want = 5;
     } else if (g == "fr" || g == "french") want = 2;
     else if (g == "de" || g == "german") want = 3;
     else if (g == "it" || g == "italian") want = 4;
@@ -442,7 +459,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "match_difficulty = normal\n"
       << "\n"
       << "[ui]\n"
-      << "; Language of the pause menu: en, fr, it, ja, es or de.\n"
+      << "; Language of the pause menu: en, fr, it, ja, es, de, or one that players translated (pl, pt-BR).\n"
       << "language = en\n"
       << "achievement_popups = true\n"
       << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
@@ -608,8 +625,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.audio_latency = ini.get_int("audio", "latency", 0, 2, 1);
 
     std::string ul = to_lower_ascii(ini.get("ui", "language", "en"));
-    if (ul == "en" || ul == "fr" || ul == "it" || ul == "ja" || ul == "es" || ul == "de") v.ui_language = ul;
-    else v.ui_language = "en";
+    std::replace(ul.begin(), ul.end(), '_', '-');
+    v.ui_language = is_language_code(ul) ? ul : "en";
 
     std::string gl = to_lower_ascii(ini.get("game", "language", "auto"));
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;

@@ -112,7 +112,7 @@ struct Settings {
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
     bool mute = false;
-    std::string ui_language = "en";       // en, fr, it, ja, es, de
+    std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert

@@ -64,7 +64,8 @@ byte (the 22 offsets left out below always read 0: high bytes and padding).
 | 35, 30 | Speed | checked in game |
 | 41, 42 | Stamina | checked in game |
 | 37, 38 | Guts | checked in game |
-| 7, 11, 17, 21, 23, 31, 33, 39, 43 | the nine growth curves (1 to 5) of FP, TP and the seven stats | which is which is not known yet: exported as a list, in this order |
+| 11, 7 | growth curve of FP, of TP (0 to 5) | the game's code, then its screen (below) |
+| 17, 21, 31, 23, 39, 43, 33 | growth curve of Kick, Body, Control, Guard, Speed, Stamina, Guts | same |
 | 49 + 40 × 256 | special technique 1 (`command.dat` id) | the saves: each player's first technique |
 | 51 + 52 × 256 | special technique 2 | |
 | 57 + 44 × 256 | special technique 3 | |
@@ -72,6 +73,30 @@ byte (the 22 offsets left out below always read 0: high bytes and padding).
 | 45, 47, 53, 55 | level each technique is learnt at (1: from the start; 100: not by level) | the saves: every technique with level ≤ the player's level is learnt, none above |
 | 46, 48, 56, 58 | one byte per technique (0, 2, 3 or 5) | not known |
 | 61, 63, 64, 65, 67, 69, 71 | other values | 63, 71, 67, 65 are the 4 bytes a save copies at player offset 0x60 (`unitstat_aux` of `ie3_save.py`) |
+
+**The offsets are scattered because the game shuffles the record.** Reading one, `ina_main3ogre`
+(`+0x18B138`) undoes the hiding of each byte, then swaps the first and last bytes of every group of 3,
+then of 5, then of 7, then of 2. What it reads after that is a plain record, and gives every offset above:
+FP at 0x00 and TP at 0x08 (level 1, level 99: 2 bytes each, then the curve), Kick, Body, Guard, Control,
+Speed, Guts, Stamina from 0x10 (4 bytes each: level 1, level 99, curve, 0), the techniques from 0x2C
+(4 bytes each: id on 2 bytes, level, flag; the game's order is 1, 3, 2, 4 of the table above).
+
+**Growth curves**: `<tree>/data_iz/logic/status_up.dat`, twelve rows of 104 bytes, the last six empty. A
+curve is a row; its byte `level - 1` is a percentage of the way from the level 1 value to the level 99 one:
+
+    value = level1 + (level99 - level1) * row[level - 1] / 100     (rounded down, then the training is added)
+
+| Curve | Level 10 | Level 25 | Level 50 | Level 75 | 100 % at level |
+|---|---|---|---|---|---|
+| 0 and 1 | 12 % | 31 % | 63 % | 95 % | 79 |
+| 2 | 14 % | 36 % | 72 % | 100 % | 69 |
+| 3 (early) | 17 % | 42 % | 85 % | 100 % | 59 |
+| 4 | 11 % | 28 % | 56 % | 84 % | 89 |
+| 5 (late) | 10 % | 25 % | 50 % | 75 % | 99 |
+
+Checked in the game (2026-12-24, headless): eight players of a chapter 3 save put at level 50 (Mark, Nathan,
+Jack, St'berg, Jude, Axel, Xavier, Froste); the 72 values of the Friends screen are those of the formula
+(Mark's Control has 1 point of training more).
 
 **Checked in the game** (2026-12-22, headless, chapter 3 save, Mark Evans at level 10): a mod
 writing the same value at level 1 and 99 — FP 111, TP 99, and 11, 22, 33, 44, 55, 66, 77 at the
@@ -102,13 +127,34 @@ other is learnt.
 | 0x0B | 1 | What a partner must have (as IE2: 0x0E a technique, 0x17 nothing…) |
 | 0x0C | 2 | The partner's technique (Dragon Tornado: 143, Fire Tornado) |
 | 0x13 | 1 | Shoot icons (as IE2 0x0F) |
-| 0x14 | 2 | ? (0x65 to 0x67 for most, as IE2 0x10) |
+| 0x14 | 1 | How it evolves: its group in `lvup_command.dat` (below); 0: it does not |
 | 0x18 | 2 | Name: index in `command.STR` (× 32 bytes) |
 | 0x1A | 2 | Description: index in `command.STR` |
 | 0x1C | 4 | ? (a different number for each: the animation?) |
 
 `command.dat` differs between languages only where the text indexes differ; `apply` changes the
 same fields in each.
+
+## `lvup_command.dat`: how the techniques evolve (41 bytes)
+
+`<tree>/data_iz/logic/lvup_command.dat`, not translated. One record a group (byte 0, the 0x14 of
+`command.dat`), then for stage 2 and each next one the uses it needs and the power it adds (255: no more
+stages). The game's code (`ina_main3ogre` `+0x18613C` for the stage, `+0x8E490` for the power) compares
+them with the uses the save keeps for each technique (`+0x44` of a player), and announces the evolution
+when a use reaches the next stage (`+0x144C2C`).
+
+| Group | Shown as | Uses (power added) |
+|---|---|---|
+| 1 | L2 to L5 | 20 (+3), 40 (+8), 60 (+12), 90 (+16) |
+| 2 | L2 to L5 | 15 (+2), 35 (+6), 55 (+10), 80 (+14) |
+| 3 | L2 to L5 | 20 (+4), 45 (+10), 70 (+14), 100 (+18) |
+| 101, 201 | +1 and +2, V2 and V3 | 9 (+3), 27 (+10) |
+| 102, 202 | same | 6 (+2), 21 (+8) |
+| 103, 203 | same | 15 (+5), 33 (+12) |
+
+Checked on the game's Special Moves screen, at the limits: Fist of Justice L5 at 90, Super Sumo Stomp V3
+at 21, Meteor Blade V3 at 27 and Eternal Blizzard still V2 at 26, The Wall +2 at 33, Fire Tornado +2 at
+21, Flurry Dash nothing at 5. The power added is read in the code, not measured in a match.
 
 ## `team.pkb`: teams (352 bytes)
 

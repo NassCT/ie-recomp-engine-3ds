@@ -145,7 +145,7 @@ void test_options_parse() {
     std::vector<mods::Option> opts;
     std::string error;
     CHECK(mods::parse_options(R"({"settings": [
-        {"id": "kits", "label": {"en": "Kits", "fr": "Maillots", "ja": "ユニフォーム"}, "hint": "Which kits",
+        {"id": "kits", "label": {"en": "Kits", "fr": "Maillots", "ja": "ユニフォーム", "pt-BR": "Uniformes"}, "hint": "Which kits",
          "default": "away", "options": [{"id": "home", "label": {"en": "Home", "fr": "Domicile"}}, {"id": "away"}]},
         {"id": "hud", "label": "HUD", "default": "nope", "options": [{"id": "big", "label": "Big"}, {"id": "small", "label": "Small"}]}
     ]})", opts, error));
@@ -153,6 +153,7 @@ void test_options_parse() {
     CHECK(opts[0].id == "kits" && opts[0].fallback == "away");
     CHECK(opts[0].label.get("fr") == "Maillots");
     CHECK(opts[0].label.get("ja") == "ユニフォーム");
+    CHECK(opts[0].label.get("pt-BR") == "Uniformes");
     CHECK(opts[0].label.get("de") == "Kits");   // English when the language is missing
     CHECK(opts[0].hint.get("it") == "Which kits"); // one text for every language
     CHECK(opts[0].choices[1].label.get("fr") == "away"); // no label: the id
