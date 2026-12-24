@@ -1978,15 +1978,31 @@ void draw_3ds_diagram(bool is_pad) {
     ImGui::PopItemFlag();
 
     // Pass 1b: Callout badges (mouse clickable AND keyboard/gamepad focusable in column order)
+    // Up and Down stay in their column, as on DS: rows that overlap a little across the two
+    // columns made Down go from one side of the drawing to the other.
+    static int focused_side = 0; // -1 left, 1 right, 0 none (the last frame's)
+    const ImGuiContext &nav = *GImGui;
+    const int keep_side =
+        nav.NavMoveScoringItems && (nav.NavMoveDir == ImGuiDir_Up || nav.NavMoveDir == ImGuiDir_Down) ? focused_side : 0;
+    focused_side = 0;
+    float left = lay.callouts[0].badge.cx(), right = left;
+    for (const DiagramCallout &c : lay.callouts) {
+        left = std::min(left, c.badge.cx());
+        right = std::max(right, c.badge.cx());
+    }
     for (int i = 0; i < CONTROL_COUNT; ++i) {
         const DiagramCallout &c = lay.callouts[i];
+        const int side = c.badge.cx() < (left + right) / 2 ? -1 : 1;
         char id_lbl[32];
         std::snprintf(id_lbl, sizeof id_lbl, "##3ds_lbl_%d", c.control);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, keep_side != 0 && side != keep_side);
         ImGui::SetCursorScreenPos(ImVec2(c.badge.x, c.badge.y));
         if (ImGui::InvisibleButton(id_lbl, ImVec2(c.badge.w, c.badge.h), kNavButton)) {
             clicked_ctrl = c.control;
         }
+        ImGui::PopItemFlag();
         if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
+        if (ImGui::IsItemFocused()) focused_side = side;
         if (nav_focused()) {
             focused_badge_ctrl = c.control;
             g_st.diagram_selected = c.control;
@@ -4701,6 +4717,14 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
     ImGui::PopItemFlag();
     ImGui::Dummy(ImVec2(1, U(16)));
+    // The arrows bring the chosen item well inside the page, as on DS, with a row's height more
+    // on each side: its description stayed under the edge.
+    if (ImGuiWindow *page = ImGui::GetCurrentWindow(); g.NavJustMovedToId != 0 && g.NavWindow == page) {
+        ImRect rect = ImGui::WindowRectRelToAbs(page, page->NavRectRel[ImGuiNavLayer_Main]);
+        rect.Min.y -= U(44);
+        rect.Max.y += U(44);
+        ImGui::ScrollToRect(page, rect, ImGuiScrollFlags_KeepVisibleEdgeY | ImGuiScrollFlags_NoScrollParent);
+    }
     // For tests: NTR_UI_SCROLL=<percent> keeps the page scrolled that far down.
     if (const char *scroll = std::getenv("NTR_UI_SCROLL"); scroll && *scroll) {
         ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atoi(scroll)) / 100.0f);
