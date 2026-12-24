@@ -56,13 +56,13 @@ void kit_tag(ImDrawList *dl, float x, float cy, float w, float css, ImU32 col, c
     kit_text(dl, g_st.fonts.label, css, x + U(3), cy, kKitDark, text, w - U(6), 0.5f);
 }
 
-SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture &picture) {
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture &picture, int w, int h) {
     if (!picture) return nullptr;
     SDL_Texture *&t = g_kit.pictures[id];
     if (!t) {
-        t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, kTeamPictureSize, kTeamPictureSize);
+        t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
         if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, picture->data(), kTeamPictureSize * 4);
+        SDL_UpdateTexture(t, nullptr, picture->data(), w * 4);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     }

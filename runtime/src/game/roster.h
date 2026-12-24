@@ -38,6 +38,7 @@ struct Person {
     uint8_t uses[6] = {}; // how often each was used: it grows by them
     uint16_t head = 0; // the pictures of the portrait (face2d)
     uint8_t build = 0, neck = 0;
+    uint8_t expression = 0; // of the face, 0 the usual one
     bool other_shirt = false, keeps_goal = false; // either: the second of the two pictures a shirt has
 };
 
@@ -72,6 +73,7 @@ struct Item {
     uint8_t kind = 0; // 1 drink, 2 food, 3 meal, 9 a map, 11 and 12 the story's things, 21 kit, 22 boots, 23 gloves, 24, 25...
     uint16_t points = 0; // what it gives back; over 0x4000, the number of what it adds to who wears it
     uint16_t price = 0, number = 0;
+    uint8_t tag = 0; // what a post of the blog calls it by
     bool worn() const { return points >= 0x4000; }
 };
 std::optional<Item> item(const Memory &m, uint32_t id);

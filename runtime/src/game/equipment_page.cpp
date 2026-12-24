@@ -135,7 +135,7 @@ public:
     EquipmentScreen() : PageScreen(kEquipment) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kInMatch) && !memory.u8(kOtherTeam); }
+    bool wanted(uint32_t) const override { return !memory.u8(kInMatch) && !memory.u8(kOtherTeam); }
 
     // The facts depend on the player and the place, which they may correct.
     void read(uint32_t screen) {

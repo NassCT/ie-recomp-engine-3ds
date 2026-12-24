@@ -77,12 +77,17 @@ add_library(runtime OBJECT
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp
+    runtime/src/game/units.cpp
     runtime/src/game/outlines.cpp
     runtime/src/game/portrait.cpp
     runtime/src/game/native_page.cpp
     runtime/src/game/team_page.cpp
     runtime/src/game/techniques_page.cpp
     runtime/src/game/binder_page.cpp
+    runtime/src/game/index_page.cpp
+    runtime/src/game/blog_page.cpp
+    runtime/src/game/records_page.cpp
+    runtime/src/game/help_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
@@ -1002,6 +1007,48 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_help_rules
+    runtime/tests/test_help_rules.cpp
+)
+target_include_directories(test_help_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_help_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_help_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_help_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_help_rules COMMAND test_help_rules)
+
+add_executable(test_blog_rules
+    runtime/tests/test_blog_rules.cpp
+)
+target_include_directories(test_blog_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_blog_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_blog_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_blog_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_blog_rules COMMAND test_blog_rules)
+
+add_executable(test_index_rules
+    runtime/tests/test_index_rules.cpp
+)
+target_include_directories(test_index_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_index_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_index_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_index_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_index_rules COMMAND test_index_rules)
 
 add_executable(test_binder_rules
     runtime/tests/test_binder_rules.cpp

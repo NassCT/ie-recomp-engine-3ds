@@ -3955,7 +3955,7 @@ namespace {
 void forget_dialogue_faces(); // dialogue_box.h
 void forget_page_pictures();  // page_kit.h
 void trim_page_pictures();
-SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture);
+SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture, int w = game::kTeamPictureSize, int h = game::kTeamPictureSize);
 }
 
 void forget_page() { forget_page_pictures(); }
@@ -5393,6 +5393,10 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "save_page.h"
 #include "shop_page.h"
 #include "binder_page.h"
+#include "index_page.h"
+#include "blog_page.h"
+#include "records_page.h"
+#include "help_page.h"
 #include "field_menu.h"
 
 namespace frontend::pause_menu {
@@ -5417,6 +5421,10 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
         case Kind::Shop: area = draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
         case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
+        case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
+        case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
+        case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
+        case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

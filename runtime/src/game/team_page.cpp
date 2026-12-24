@@ -538,7 +538,7 @@ public:
     FriendsScreen() : PageScreen(kFriends) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kFromFormation); } // a player to choose: the game's screen
+    bool wanted(uint32_t) const override { return !memory.u8(kFromFormation); } // a player to choose: the game's screen
     void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
         g_entries.clear();
         for (const auto &[uid, entry] : entries(memory)) g_entries.emplace(uid, entry);

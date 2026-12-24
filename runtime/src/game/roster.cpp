@@ -129,7 +129,7 @@ std::optional<Item> item(const Memory &m, uint32_t id) {
     uint8_t r[kItemSize]; // hidden in memory as in the file
     for (uint32_t i = 0; i < kItemSize; i++) r[i] = m.u8(at + i);
     unhide(r, sizeof(r));
-    return Item{r[0x1D], le16(&r[0x1E]), le16(&r[0x20]), le16(&r[0x26])};
+    return Item{r[0x1D], le16(&r[0x1E]), le16(&r[0x20]), le16(&r[0x26]), r[0x25]};
 }
 
 int item_count(const Memory &m, uint32_t id) { return id && id < kItemCount ? m.u8(kBag + id) : 0; }
