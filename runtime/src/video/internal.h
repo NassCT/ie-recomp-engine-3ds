@@ -228,6 +228,10 @@ inline int floor_clamped_i(float x) {
 
 bool smooth_textures();
 
+// The centre of a texel, less half a step: the weights of the smoothing, in 1/256, are rounded and not cut. Cut, a pixel
+// that falls on a texel took a little of the next one, which the console does not do.
+inline constexpr float TEXEL_CENTRE = 0.5f - 1.0f / 512.0f;
+
 // Inline bit-exact fast path of sample_texture when t.decoded != nullptr (used in raster.cpp inner loops).
 inline Rgba sample_texture_cached(const Texture &t, float u, float v) {
     const Rgba *dec = t.decoded;
@@ -249,9 +253,9 @@ inline Rgba sample_texture_cached(const Texture &t, float u, float v) {
         return dec[size_t(wy) * t.width + size_t(wx)];
     }
 
-    s -= 0.5f, tt -= 0.5f;
+    s -= TEXEL_CENTRE, tt -= TEXEL_CENTRE;
     const int x = floor_clamped_i(s), y = floor_clamped_i(tt);
-    const int wx = int((s - float(x)) * 16.0f), wy = int((tt - float(y)) * 16.0f);
+    const int wx = int((s - float(x)) * 256.0f), wy = int((tt - float(y)) * 256.0f);
 
     Rgba c00, c10, c01, c11;
     if (x >= 0 && x + 1 < w && y >= 0 && y + 1 < h) {
@@ -278,14 +282,14 @@ inline Rgba sample_texture_cached(const Texture &t, float u, float v) {
         c11 = (bx1 || by1) ? t.border : r1[x1];
     }
     if ((wx | wy) == 0) return c00;
-    const int w00 = (16 - wx) * (16 - wy);
-    const int w10 = wx * (16 - wy);
-    const int w01 = (16 - wx) * wy;
+    const int w00 = (256 - wx) * (256 - wy);
+    const int w10 = wx * (256 - wy);
+    const int w01 = (256 - wx) * wy;
     const int w11 = wx * wy;
-    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 128) >> 8),
-            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 128) >> 8),
-            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 128) >> 8),
-            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 128) >> 8)};
+    return {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 32768) >> 16),
+            uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 32768) >> 16),
+            uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 32768) >> 16),
+            uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 32768) >> 16)};
 }
 // decodes the whole texture to RGBA bytes, rows in memory order (row 0 is v = 1)
 void decode_texture(const Texture &t, uint8_t *rgba);
