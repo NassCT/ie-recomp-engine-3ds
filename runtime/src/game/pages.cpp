@@ -18,6 +18,7 @@
 #include "native_page.h"
 #include "records_page.h"
 #include "save_page.h"
+#include "shirts_page.h"
 #include "shop_page.h"
 #include "team_page.h"
 #include "techniques_page.h"
@@ -38,6 +39,7 @@ void install() {
     blog_page::install();
     records_page::install();
     help_page::install();
+    shirts_page::install();
     field_menu::install();
 }
 
@@ -61,6 +63,7 @@ bool shown(View &out) {
                : blog_page::shown(out.blog)            ? Kind::Blog
                : records_page::shown(out.records)      ? Kind::Records
                : help_page::shown(out.help)            ? Kind::Help
+               : shirts_page::shown(out.shirts)        ? Kind::Shirts
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -81,6 +84,7 @@ void press(const View &view, int area) {
         case Kind::Blog: return blog_page::press(area);
         case Kind::Records: return records_page::press(area);
         case Kind::Help: return help_page::press(area);
+        case Kind::Shirts: return shirts_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

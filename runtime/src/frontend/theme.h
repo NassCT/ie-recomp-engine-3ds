@@ -14,7 +14,7 @@ struct Theme {
     ImU32 panel_top = rgba(12, 28, 72, 0.95f), panel_bottom = rgba(6, 14, 40, 0.97f);
     ImU32 plate_top = rgba(21, 44, 105), plate_bottom = rgba(10, 24, 62), edge = rgba(120, 190, 255, 0.3f);
     ImU32 on = rgba(255, 211, 77), on_edge = IM_COL32_WHITE, on_ink = rgba(10, 26, 66), on_soft = rgba(77, 58, 0);
-    ImU32 level = rgba(58, 208, 255);  // a light blue: what is new
+    ImU32 level = rgba(58, 208, 255), set = rgba(32, 92, 232); // a light blue: what is new; the choice of a setting
     ImU32 off = rgba(10, 18, 48), off_ink = rgba(116, 134, 179);
     ImU32 title = IM_COL32_WHITE, ink = rgba(234, 241, 255), soft = rgba(159, 180, 220), accent = rgba(255, 211, 77);
     ImU32 action_top = rgba(255, 174, 46), action_bottom = rgba(255, 122, 20), action_side = rgba(184, 74, 0);
