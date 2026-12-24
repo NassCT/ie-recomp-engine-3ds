@@ -127,13 +127,34 @@ other is learnt.
 | 0x0B | 1 | What a partner must have (as IE2: 0x0E a technique, 0x17 nothing…) |
 | 0x0C | 2 | The partner's technique (Dragon Tornado: 143, Fire Tornado) |
 | 0x13 | 1 | Shoot icons (as IE2 0x0F) |
-| 0x14 | 2 | ? (0x65 to 0x67 for most, as IE2 0x10) |
+| 0x14 | 1 | How it evolves: its group in `lvup_command.dat` (below); 0: it does not |
 | 0x18 | 2 | Name: index in `command.STR` (× 32 bytes) |
 | 0x1A | 2 | Description: index in `command.STR` |
 | 0x1C | 4 | ? (a different number for each: the animation?) |
 
 `command.dat` differs between languages only where the text indexes differ; `apply` changes the
 same fields in each.
+
+## `lvup_command.dat`: how the techniques evolve (41 bytes)
+
+`<tree>/data_iz/logic/lvup_command.dat`, not translated. One record a group (byte 0, the 0x14 of
+`command.dat`), then for stage 2 and each next one the uses it needs and the power it adds (255: no more
+stages). The game's code (`ina_main3ogre` `+0x18613C` for the stage, `+0x8E490` for the power) compares
+them with the uses the save keeps for each technique (`+0x44` of a player), and announces the evolution
+when a use reaches the next stage (`+0x144C2C`).
+
+| Group | Shown as | Uses (power added) |
+|---|---|---|
+| 1 | L2 to L5 | 20 (+3), 40 (+8), 60 (+12), 90 (+16) |
+| 2 | L2 to L5 | 15 (+2), 35 (+6), 55 (+10), 80 (+14) |
+| 3 | L2 to L5 | 20 (+4), 45 (+10), 70 (+14), 100 (+18) |
+| 101, 201 | +1 and +2, V2 and V3 | 9 (+3), 27 (+10) |
+| 102, 202 | same | 6 (+2), 21 (+8) |
+| 103, 203 | same | 15 (+5), 33 (+12) |
+
+Checked on the game's Special Moves screen, at the limits: Fist of Justice L5 at 90, Super Sumo Stomp V3
+at 21, Meteor Blade V3 at 27 and Eternal Blizzard still V2 at 26, The Wall +2 at 33, Fire Tornado +2 at
+21, Flurry Dash nothing at 5. The power added is read in the code, not measured in a match.
 
 ## `team.pkb`: teams (352 bytes)
 
