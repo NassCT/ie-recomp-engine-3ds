@@ -8,6 +8,7 @@
 #include "frontend/screen_layout.h"
 #include "game/button_play.h"
 #include "game/match_ai.h"
+#include "game/music_volume.h"
 #include "game/text_speed.h"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ int failures = 0;
 constexpr uint32_t kManager = 0x15000000, kScene = 0x15001000, kLayout = 0x08B2A6D8, kBall = 0x08B442E0;
 constexpr uint32_t kAction = 0x00F3DEF8, kPlacement = 0x00F3F250;
 
-struct Fake final : Memory {
+struct Fake : Memory {
     std::map<uint32_t, uint8_t> bytes;
     bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000; }
     uint8_t u8(uint32_t a) const override {
@@ -444,6 +445,49 @@ void test_free_band() {
     CHECK(b.x == 740 && b.w == 100 && b.h == 480);
 }
 
+// A volume set between the opening of a music and its first sound, which stops the console's own code.
+void test_music_volume() {
+    using game::music_volume::waiting;
+    constexpr uint32_t kList = 0x002CB5A0, kOther = 0x14BEF000, kMusic = 0x14BEF450, kRequest = 0x0FFFFE60;
+    struct Sound : Fake {
+        bool readable(uint32_t a, uint32_t) const override { return a >= 0x00100000; }
+        void w16(uint32_t a, uint32_t v) { w8(a, v), w8(a + 1, v >> 8); }
+    } m;
+    m.w32(kList, kOther);
+    m.w32(kOther, 0x01000001);
+    m.w32(kOther + 904, kMusic);
+    m.w32(kMusic, 0x02000007);
+    m.w8(kMusic + 478, 2); // two voices counted, none there
+    m.w32(kMusic + 48, 127u << 16);
+    m.w16(kRequest + 12, 80);
+    const auto apply = [&](const std::vector<game::match_ai::Write> &writes) {
+        for (const auto &w : writes) w.size == 1 ? m.w8(w.address, w.value) : m.w32(w.address, w.value);
+        return !writes.empty();
+    };
+    m.w16(kMusic + 60, 0x1234);
+    CHECK(!apply(waiting(m, 0, kRequest)));          // no music
+    CHECK(!apply(waiting(m, 0x02000008, kRequest))); // closed since
+    CHECK(!apply(waiting(m, 0x01000001, kRequest))); // no voice counted: the game does nothing wrong
+    m.w16(kRequest + 14, 2);
+    CHECK(!apply(waiting(m, 0x02000007, kRequest))); // a fade to another volume
+    m.w16(kRequest + 14, 0);
+    CHECK(apply(waiting(m, 0x02000007, kRequest)));
+    CHECK(m.u32(kMusic + 48) == 80u << 16 && m.u32(kMusic + 56) == 80u << 16);
+    CHECK(m.u16(kMusic + 60) == 0 && m.u8(kMusic + 44) == 80);
+    m.w16(kRequest + 14, 2);
+    CHECK(apply(waiting(m, 0x02000007, kRequest))); // a fade to the volume it has: the voices are written at once
+    m.w8(kMusic + 17, 1);
+    CHECK(!apply(waiting(m, 0x02000007, kRequest))); // it plays
+    m.w8(kMusic + 17, 0);
+    m.w8(kMusic + 18, 1);
+    CHECK(!apply(waiting(m, 0x02000007, kRequest))); // the library is stopped: the game leaves at once
+    m.w8(kMusic + 18, 0);
+    m.w32(kMusic + 524, 0x002C8BD0);
+    CHECK(apply(waiting(m, 0x02000007, kRequest))); // one voice of the two
+    m.w32(kMusic + 528, 0x002C8D5C);
+    CHECK(!apply(waiting(m, 0x02000007, kRequest))); // both are there
+}
+
 } // namespace
 
 int main() {
@@ -459,6 +503,7 @@ int main() {
     test_text_speed();
     test_match_difficulty();
     test_free_band();
+    test_music_volume();
     if (!failures) std::printf("test_button_play: ok\n");
     return failures ? 1 : 0;
 }
