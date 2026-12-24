@@ -1,44 +1,100 @@
-"""mini.py STRIKER [seconds] [--shot-z 150] [--log]: plays a match of four, giving the ball to one striker.
+"""mini.py STRIKER [seconds] [--reach UNITS] [--log]: plays a match of four, giving the ball to one striker.
 
-The striker (first letters of his English name, e.g. Axel) runs up to `--shot-z`, then shoots; the others pass to him.
-match.py shoots from anywhere with anyone, which seldom scores in "first goal wins" (Minion, step 90600).
-Nothing is forced. Won once in five tries against Minion: load a savestate and try again. Usage (with IE3_PLAY_SESSION set): mini.py Axel 150. walkxy.py plays the random battles this way,
+The striker (first letters of his English name, e.g. Axel) runs up and shoots once near enough for the game to take his
+kick for a shot; the others pass to him, or to who has the most room. Techniques first in duels and for the keeper.
+Nothing is forced: a match can be lost (four a side lasts 15 minutes of the scoreboard, about 100 s here), so load a
+savestate and try again. Usage (with IE3_PLAY_SESSION set): mini.py Axel. walkxy.py plays the random battles this way,
 instead of fleeing them, when IE3_PLAY_STRIKER holds a name."""
 import argparse
+import math
 import time
 
 import ie3lib as m
 
-KICK_OFF = (255.0, 223.5)  # where the ball waits before a kick-off of ours
-NOTHING = {"players": {}, "holder": -1, "ball": (0.0, 0.0, 0.0)}
+MATCH = 0x08B3D6C0
+GOAL = (212.0, 299.0, 25.0)  # left post, right post, line of the rival's goal on a small pitch
+CLOSE = 45  # a rival nearer than this is about to start a duel
+PITCH = 0x08B44340  # docs/BUTTON-PLAY.md: +0xC8 the shooting range, +0xEC the goals
+# A duel or a shot at our keeper: the lightning shows the techniques, two buttons (the right one costs more). Without
+# a technique, or without the TP, the same places are the plain commands, after a second touch of the lightning.
+COMMANDS = ["wait 8g", "tap 160 220 3g", "wait 12g", "tap 245 220 3g", "wait 8g", "tap 75 220 3g", "wait 8g"]
+NOTHING = {"players": {}, "holder": -1, "last": -1, "ball": (0.0, 0.0, 0.0)}
 
 
-def kicker(players):
-    """Our player who stands at the ball before the kick-off: nobody holds it yet."""
+def kicker(players, ball):
+    """Our player who stands at the ball before a restart: nobody holds it yet."""
     ours = {i: p for i, p in players.items() if i < 16}
-    return min(ours, key=lambda i: abs(ours[i]["x"] - KICK_OFF[0]) + abs(ours[i]["z"] - KICK_OFF[1]), default=-1)
+    return min(ours, key=lambda i: math.hypot(ours[i]["x"] - ball[0], ours[i]["z"] - ball[1]), default=-1)
 
 
-def open_play(match, striker, shot_z):
+def shooting_range():
+    """The game takes a kick for a shot under this distance (128 on a small pitch, 0.8 of it for some players)."""
+    return int.from_bytes(m.read_bytes(PITCH + 0xC8, 2), "little") or 128
+
+
+def shot_distance(x, z):
+    """From the ball to the rival's goal mouth."""
+    return math.hypot(x - min(max(x, GOAL[0]), GOAL[1]), z - GOAL[2])
+
+
+def run_up(x, z, reach):
+    """Along his side while the goal is far: the rivals wait in the middle. Then towards the goal."""
+    if z > GOAL[2] + 0.9 * reach or GOAL[0] <= x <= GOAL[1]:
+        return "up"
+    return "up+right" if x < GOAL[0] else "up+left"
+
+
+def room(match, i):
+    """How far the nearest rival of the field is from player i."""
+    ps = match["players"]
+    return min((math.hypot(p["x"] - ps[i]["x"], p["z"] - ps[i]["z"]) for j, p in ps.items()
+                if j >= 16 and p["place"] != 1), default=999.0)
+
+
+def open_play(match, striker, reach):
     """What to press when the ball is in play."""
-    players, holder, z = match["players"], match["holder"], match["ball"][1]
+    players, holder, (x, z) = match["players"], match["holder"], match["ball"][:2]
+    if holder < 0 and 0 <= match["last"] < 16:  # our pass on its way: a second A would be a pass of who gets it
+        return ["wait 2g"]
     if not (0 <= holder < 16 and holder in players):
         return ["hold a 2g", "wait 6g"]  # tackle
     way = m.feed_command(match, striker)
-    if way and z >= shot_z - 20:
-        return [f"hold {way}+a 3g", "wait 12g"]
-    if not way and z > shot_z:
-        return ["hold up 8g"]
-    return ["hold b 2g", "wait 6g"]
+    if way == "" and shot_distance(x, z) <= reach:
+        return ["hold b 2g", "wait 6g"]
+    if way == "" and shot_distance(x, z) <= 2 * reach:  # he plays his duels: a pass seldom arrives so near the goal
+        return [f"hold {run_up(x, z, reach)} 5g"]
+    if room(match, holder) < CLOSE:  # before the duel: the team-mate with the most room, the striker first
+        mates = [i for i, p in players.items() if i < 16 and i != holder and p["place"] != 1]
+        best = max(mates, key=lambda i: room(match, i) + 30 * players[i]["name"].startswith(striker), default=None)
+        if best is not None and room(match, best) > CLOSE:
+            return [f"hold {m.feed_command(match, players[best]['name'])}+a 3g", "wait 3g"]
+    if way:
+        i = next(i for i, p in players.items() if i < 16 and p["name"].startswith(striker))
+        if room(match, i) > CLOSE:
+            return [f"hold {way}+a 3g", "wait 3g"]
+    return [f"hold {run_up(x, z, reach)} 5g"]
 
 
-def kick_off(match, striker):
-    way = m.feed_command({**match, "holder": kicker(match["players"])}, striker)
-    return [f"hold {way}+a 3g", "wait 12g"] if way else ["hold b 2g", "wait 10g"]
+def our_restart():
+    """A kick-off, a throw-in or another restart waits for our kick (docs/IE3-MATCH.md: +0x1A8, +0x1A9)."""
+    kind, team = m.read_bytes(MATCH + 0x1A8, 2)
+    return kind != 0 and team == 0
 
 
-def play(striker, seconds, shot_z, log=False):
-    t0, started, waiting, last = time.monotonic(), False, False, None
+def restart(match, striker):
+    """To the striker; when he kicks it himself, to the team-mate with the most room."""
+    players, i = match["players"], kicker(match["players"], match["ball"])
+    way = m.feed_command({**match, "holder": i}, striker)
+    if not way:
+        mates = [j for j, p in players.items() if j < 16 and j != i and p["place"] != 1]
+        best = max(mates, key=lambda j: room(match, j), default=None)
+        way = best is not None and m.feed_command({**match, "holder": i}, players[best]["name"])
+    return [f"hold {way}+a 3g", "wait 4g"] if way else ["hold a 3g", "wait 4g"]
+
+
+def play(striker, seconds, reach=0, log=False):
+    reach = reach or 0.93 * shooting_range()
+    t0, started, last = time.monotonic(), False, None
     while time.monotonic() - t0 < seconds:
         st = m.get_state()
         if st["mgr"] != "Play":
@@ -54,21 +110,16 @@ def play(striker, seconds, shot_z, log=False):
         last = (scene, sub, match["holder"], score)
         if scene == "MainPlayFormation":
             m.send(["tap 80 220 4g", "wait 70g"])  # Start
-            waiting = True
-        elif sub == "SubPlayShootGK":
-            m.send(["tap 75 220 3g", "wait 10g", "tap 160 145 3g", "wait 5g", "tap 275 215 3g", "wait 8g"])
+        elif sub in ("SubPlayShootGK", "SubPlayEncount"):
+            m.send(COMMANDS)
         elif sub == "TechniquePrompt":
             m.send(["tap 60 218 3g", "wait 10g"])
-        elif sub == "SubPlayEncount":
-            m.send(["tap 75 220 3g", "wait 6g", "tap 245 220 3g", "wait 6g"])
         elif scene == "MainPlayEvent3D":
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
-        elif scene == "MainPlayAction" and waiting:
-            m.send(kick_off(match, striker))
-            ball = match["ball"]
-            waiting = not st["lt_timer"] and abs(ball[0] - KICK_OFF[0]) <= 4 and abs(ball[1] - KICK_OFF[1]) <= 4
+        elif scene == "MainPlayAction" and our_restart():
+            m.send(restart(match, striker))
         else:
-            m.send(open_play(match, striker, shot_z))
+            m.send(open_play(match, striker, reach))
     return last[3] if last else None
 
 
@@ -76,10 +127,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("striker")
     ap.add_argument("seconds", nargs="?", type=float, default=150)
-    ap.add_argument("--shot-z", type=float, default=150)
+    ap.add_argument("--reach", type=float, default=0, help="default: just inside the game's shooting range")
     ap.add_argument("--log", action="store_true")
     args = ap.parse_args()
-    print("RESULT", play(args.striker, args.seconds, args.shot_z, args.log))
+    print("RESULT", play(args.striker, args.seconds, args.reach, args.log))
 
 
 if __name__ == "__main__":

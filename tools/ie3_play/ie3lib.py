@@ -120,7 +120,7 @@ def send(cmds, timeout=240.0):
             raise TimeoutError(f"timeout {cmds}")
         if now - last_move > 90.0:
             raise TimeoutError(f"STALLED at g={gf}")
-        time.sleep(0.15)
+        time.sleep(0.02)  # a match does not wait
 
 
 def get_state():
