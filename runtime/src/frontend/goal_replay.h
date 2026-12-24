@@ -33,7 +33,7 @@ void log_input(const Input &in);
 // A goal: the two teams' goals of the match being played, read by the window (-1, -1 outside a match).
 // True when they just added up to one more (a goal now).
 bool watch_goals(int home, int away);
-// tests (NTR_REPLAY_GOAL): a goal now
+// The goal is now: its film shows it, some seconds after the score; also for the tests (NTR_REPLAY_GOAL).
 void mark_goal();
 int goal_frame(); // -1 when no goal yet (or rewound to before it)
 

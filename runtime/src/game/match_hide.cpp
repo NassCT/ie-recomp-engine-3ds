@@ -7,6 +7,7 @@
 #include "game_memory.h"
 #include "hidden_sprites.h"
 #include "kernel/kernel.h"
+#include "match_view.h"
 #include "sprites.h"
 
 namespace game::match_hide {
@@ -21,6 +22,10 @@ constexpr uint32_t kDrawLetters = 0x00164604u;
 // loop over the windows comes back at one of these two places, kept that far up the stack.
 constexpr uint32_t kDrawPicture = 0x001A1624u;
 constexpr uint32_t kPictureCaller = 0x00DAB028u, kWindowPicture[2] = {0x00DDC6DCu, 0x00DDC7A8u}, kCallerAt = 0xE4;
+// The names of the teams under the totals of a duel come through it too, from there.
+constexpr uint32_t kTeamPicture[2] = {0x00D46E60u, 0x00D46E80u};
+// The layers of the background: (screen, which of the four depths, depths, begun). The words of a match of four are the third.
+constexpr uint32_t kDrawLayer = 0x001793F0u, kWordsDepth = 2;
 constexpr uint32_t kField = 0; // the screen a match is played on
 constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kFieldClass = 0x00F3DEF8u;
 constexpr uint32_t kPlacementClass = 0x00F3F250u, kTimeOutClass = 0x00F3EAE0u;
@@ -30,6 +35,8 @@ uint32_t choice = 0, choice_class = 0; // the second scene whose choice is ours
 bool placed = false; // a placement is ours
 bool dropped = false; // the last window was left out
 bool asked = false; // our display has it now
+bool words = false, words_mini = false; // across the screen, ours
+bool totals = false; // those of a duel, ours, in the picture being drawn
 int left = 0;       // frames still without its windows once a command was taken: the game closes its menu
 constexpr int kClosing = 30; // then they are back, as the scene may ask something else
 
@@ -49,10 +56,19 @@ bool on_field() {
     return main && (memory.u32(main) == kFieldClass || (placed && on_placement()));
 }
 
+// The word and the score of a goal, the totals of a duel.
+void film(std::vector<int> &out) {
+    const match_view::FilmSprites found = match_view::film_sprites(memory, memory.readable(kManager, 4) ? memory.u32(kManager) : 0);
+    totals = found.totals[0] && found.totals[1] && !found.goal();
+    for (const int id : {found.word, found.score, totals ? found.totals[0] : 0, totals ? found.totals[1] : 0})
+        if (id) out.push_back(id);
+}
+
 // The band is one sprite: a plate over the whole width, then the two crests at its ends. Its number changes with the match.
 void band(std::vector<int> &out) {
+    totals = false;
     if (!on.load(std::memory_order_relaxed)) return;
-    if (!on_field()) return;
+    if (!on_field()) return film(out);
     const Sprites sprites(memory);
     for (int id = 1; id < 64; id++) {
         Sprites::Part plate, left, right;
@@ -66,12 +82,14 @@ void band(std::vector<int> &out) {
 bool window_picture(Ctx *ctx) {
     if (ctx->r[14] != kPictureCaller || !memory.readable(ctx->r[13] + kCallerAt, 4)) return false;
     const uint32_t back = memory.u32(ctx->r[13] + kCallerAt);
+    if (back == kTeamPicture[0] || back == kTeamPicture[1]) return totals && on.load(std::memory_order_relaxed);
     return (back == kWindowPicture[0] || back == kWindowPicture[1]) && dropped;
 }
 
 bool leave_out(Ctx *ctx, uint32_t target) {
     if (!on.load(std::memory_order_relaxed) || ctx->r[1] != kField || !on_field()) return false;
     if (placed && on_placement()) return true;
+    if (words) return target == kDrawWindow;
     const uint32_t second = target == kDrawWindow ? scene(0x30) : 0;
     if (!second || (!asked && left <= 0)) return false;
     if (asked) choice = second, choice_class = memory.u32(second);
@@ -81,6 +99,9 @@ bool leave_out(Ctx *ctx, uint32_t target) {
 bool on_window(Ctx *ctx, uint32_t target, RecompFn) {
     if (target == kDrawPicture) {
         if (!window_picture(ctx)) return false;
+    } else if (target == kDrawLayer) {
+        if (!words || !words_mini || !on.load(std::memory_order_relaxed) || ctx->r[0] != kField || ctx->r[1] != kWordsDepth || !on_field())
+            return false;
     } else {
         const bool out = leave_out(ctx, target);
         if (target == kDrawWindow) dropped = out;
@@ -99,9 +120,11 @@ void waiting(bool now) {
 
 void placing(bool now) { placed = now; }
 
+void announcing(bool now, bool mini) { words = now, words_mini = mini; }
+
 void install() {
     hidden_sprites::add_source(band);
-    kernel::add_call_hook({kDrawWindow, kDrawLetters, kDrawPicture}, on_window);
+    kernel::add_call_hook({kDrawWindow, kDrawLetters, kDrawPicture, kDrawLayer}, on_window);
 }
 
 } // namespace game::match_hide

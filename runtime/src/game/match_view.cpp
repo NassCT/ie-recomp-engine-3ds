@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "match_view.h"
 
+#include "sprites.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -42,7 +44,15 @@ constexpr uint32_t kPhase = 0x08B40AE0u;       // before, in and after each of t
 constexpr uint32_t kLength = 0x2F4u, kAim = 0x30Cu, kAimSize = 0x80u; // of the rules: seconds, a line of text
 constexpr uint32_t kFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16
 constexpr uint32_t kHasExtraTime = 0x0Cu, kHasPenalties = 0x10u; // of the same: what follows a draw
+constexpr uint32_t kRestart = 0x1A8u;          // of the match
 constexpr uint32_t kTurn = 0x1A9u;             // of the match: the team that restarts the play, or that kicks
+// What the field announces: one window, a piece of the picture of all the words (+0x0C its first, 0x100 bytes each).
+constexpr uint32_t kNoticePicture = 0x4F8u, kNoticeSize = 0x100u, kWindowW = 0x1Cu, kWindowPicture = 0x40u;
+constexpr uint8_t kStateNotice = 41, kStateNoticeEnd = 43, kStateEvent = 5; // the last one: the word of a match of four
+constexpr uint32_t kHasWon = 0x00DFF758u;      // (match, team, 1): the match ends so, every rule counted
+constexpr uint32_t kOurSide = 0x08B40AE6u;     // a u8: our team is the second one
+constexpr uint32_t kFilmLight = 0x08B48922u;   // an i16: how far the light is from its own, -256 all black, 256 all white
+constexpr uint32_t kClassDuel = 0x00F3E21Cu;   // the second scene
 // The second scene of a shoot-out: the goals of each team, then five kicks each, 1 scored and 2 missed.
 constexpr uint32_t kClassPenalties = 0x00F3CA20u, kClassKicks = 0x00F3C89Cu;
 constexpr uint32_t kSecond = 0x30u, kKickGoals = 0x10u, kKicksAt = 0x1Cu;
@@ -322,7 +332,98 @@ bool read_shoot_out(const Memory &m, uint32_t manager, uint32_t match, ShootOut 
     return true;
 }
 
+Notice read_notice(const Memory &m, Calls &game, uint32_t scene, uint32_t match, bool mini) {
+    const uint8_t state = m.u8(scene + kSceneState);
+    if (mini) { // written by an event once it is over
+        if (state != kStateEvent || m.u8(match + kPeriod) != 12) return Notice::None;
+        return game.call(kHasWon, {match, m.u8(kOurSide) ? 1u : 0u, 1}) ? Notice::ChallengeWon : Notice::ChallengeLost;
+    }
+    if ((state != kStateNotice && state != kStateNoticeEnd) || !m.readable(scene + kNoticePicture, 4)) return Notice::None;
+    const uint32_t words = m.u32(scene + kNoticePicture);
+    if (!heap(m, words, 0x10)) return Notice::None;
+    const uint32_t first = words + m.u32(words + 0x0C);
+    for (uint32_t w = 0; w < kWindowCount; w++) {
+        const uint32_t at = kWindows + kWindow * w, picture = m.u32(at + kWindowPicture);
+        if (m.u8(at) != 0 || m.u8(at + 1) != 1 || m.u32(at + kWindowW) != 32 || picture < first) continue;
+        switch ((picture - first) / kNoticeSize) {
+            case 0: return Notice::HalfTime;
+            case 1: return Notice::FullTime;
+            case 2: return Notice::ExtraHalfTime;
+            case 4: return Notice::End;
+            case 5: return Notice::Penalties;
+            default: return Notice::None;
+        }
+    }
+    return Notice::None;
+}
+
+// The record the film of a goal has just made of it: at the time on the clock, in the half being played.
+void read_celebration(const Memory &m, uint32_t match, Celebration &out) {
+    out.team = m.u8(match + kTurn) == 0 ? 1 : 0; // the other one kicks off
+    const uint32_t table = m.u32(match + kGoals), last = m.u32(match + kGoalLast + 4 * uint32_t(out.team));
+    if (last >= 32 || !heap(m, table, 16 * 64)) return;
+    const uint32_t goal = table + 16 * (32 * uint32_t(out.team) + last);
+    if (m.u8(goal + 8) != m.u8(kPhase) || m.u32(goal) != m.u32(kFrames)) return;
+    out.counted = true;
+    out.player = int16_t(m.u16(goal + 4));
+    if (out.player >= kPlayers) out.player = -1;
+}
+
+// The digits: a column of 24 pixels each, 0 to 9, then the same in the winner's colour. The last one comes first.
+bool read_total(const Sprites &sprites, int sprite, int &value, bool &won) {
+    value = 0, won = false;
+    for (int i = 4; i >= 2; i--) {
+        Sprites::Part digit;
+        if (!sprites.part(sprite, i, digit)) return false;
+        if (!digit.visible) continue;
+        const int n = digit.v / 24;
+        if (n < 0 || n >= 20) return false;
+        value = value * 10 + n % 10;
+        won |= n >= 10;
+    }
+    return true;
+}
+
+void read_outcome(const Memory &m, uint32_t manager, uint32_t match, const FilmSprites &film, Match &out) {
+    const Sprites sprites(m);
+    bool won[2] = {false, false};
+    for (int t = 0; t < 2; t++)
+        if (!film.totals[t] || !read_total(sprites, film.totals[t], out.outcome.value[t], won[t])) return;
+    out.outcome.on = true;
+    if (won[0] != won[1]) out.outcome.winner = won[1];
+    const uint32_t second = m.u32(manager + kSecond), r = record_of(m, match, kIndexDuel, kDuels, 24);
+    if (!r || !heap(m, second, 4) || m.u32(second) != kClassDuel) return;
+    for (uint32_t i = 0; i < 6; i++) {
+        const int id = int8_t(m.u8(r + 4 + i));
+        if (id < 0 || id >= kPlayers) continue;
+        const bool ours = is_ours(id);
+        (ours ? out.choice.ours : out.choice.theirs).push_back(id);
+        int &front = ours ? out.choice.us : out.choice.them;
+        if (front < 0) front = id;
+    }
+}
+
 } // namespace
+
+FilmSprites film_sprites(const Memory &m, uint32_t manager) {
+    FilmSprites out;
+    const uint32_t scene = main_scene(m, manager);
+    if (!scene || m.u32(scene) != kClassScene3D) return out;
+    out.running = true;
+    const Sprites sprites(m);
+    const auto shows = [&](int id, int number, int w, int h) {
+        Sprites::Part p;
+        return sprites.part(id, number, p) && p.visible && p.w == w && p.h == h;
+    };
+    for (int id = 1; id < 64; id++) {
+        if (!sprites.visible(id)) continue;
+        Sprites::Part p;
+        if (shows(id, 1, 128, 64) && sprites.part(id, 1, p) && int(p.y) == 32) out.word = id;
+        else if (shows(id, 3, 32, 64) && sprites.part(id, 3, p) && int(p.x) == 112 && int(p.y) == 96) out.score = id;
+        else if (shows(id, 1, 80, 64) && shows(id, 2, 16, 24) && sprites.part(id, 1, p) && int(p.y) == 128) out.totals[p.x < 128 ? 0 : 1] = id;
+    }
+    return out;
+}
 
 Match read(const Memory &m, Calls &game, uint32_t manager) {
     Match out;
@@ -357,6 +458,8 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         out.on = read_shoot_out(m, manager, match, out.shoot_out);
         return out;
     }
+    if (out.stage == Stage::Placement)
+        if (const uint8_t how = m.u8(match + kRestart); how <= uint8_t(Restart::Corner)) out.restart = Restart(how);
     if (out.stage != Stage::Other) {
         for (const button_play::Area &b : button_play::read_areas(m)) {
             if (b.id == kButtonGo || b.id == kButtonMenu || b.id == kButtonRun) out.buttons.push_back(b);
@@ -366,6 +469,16 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
         if (out.stage == Stage::Challenge) read_rivals(m, r, scene, out);
         return out;
     }
+
+    if (m.u32(scene) == kClassScene3D) {
+        const FilmSprites film = film_sprites(m, manager);
+        if (film.goal()) out.notice = Notice::Goal, read_celebration(m, match, out.celebration);
+        else if (film.totals[0] && film.totals[1]) read_outcome(m, manager, match, film, out);
+        out.on = out.notice != Notice::None || out.outcome.on;
+        if (m.readable(kFilmLight, 2)) out.light = 1 - std::min(std::abs(float(int16_t(m.u16(kFilmLight)))) / 256, 1.0f);
+        return out;
+    }
+    if ((out.notice = read_notice(m, game, scene, match, out.mini)) != Notice::None) return out;
 
     const Asked a = asked(m, match, scene);
     if (a.face == Face::None) return out;

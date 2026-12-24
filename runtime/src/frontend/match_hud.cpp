@@ -23,8 +23,10 @@ using game::match_view::Extra;
 using game::match_view::Face;
 using game::match_view::Match;
 using game::match_view::Next;
+using game::match_view::Notice;
 using game::match_view::Player;
 using game::match_view::Refusal;
+using game::match_view::Restart;
 using game::match_view::Stage;
 
 constexpr ImU32 rgba(int r, int g, int b, float a = 1.0f) { return IM_COL32(r, g, b, int(a * 255.0f + 0.5f)); }
@@ -55,6 +57,9 @@ constexpr struct {
     float score_w = 580, score_h = 62;
     float map_w = 128, map_h = 186, margin = 18;
     float card_w = 300, card_h = 92;
+    Two notice = {rgba(16, 44, 128, 0.97f), rgba(6, 14, 44, 0.97f)}; // from the left
+    float notice_h = 186, notice_slant = 46, notice_at = 0.68f; // how far its right end is above, its middle in the window
+    float outcome_h = 104;
     float face = 138, bar_h = 34, side_w = 300, band_h = 142, row_h = 58, row_low_h = 52, gap = 6, commands_w = 624;
 } kStyle;
 
@@ -475,6 +480,114 @@ void draw_challenge(const Draw &d, const Plan &p, const Match &m, float w, float
     if (!m.aim.empty()) draw_aim(d, {b.x + pad, b.y + 324 * u, wide - 2 * pad, 44 * u}, m.aim);
 }
 
+const char *placement_title(Restart r) {
+    switch (r) {
+        case Restart::FreeKick:
+        case Restart::FreeKickFar: return ui::L("Free kick");
+        case Restart::Penalty: return ui::L("Penalty kick");
+        case Restart::ThrowIn: return ui::L("Throw-in");
+        case Restart::GoalKick: return ui::L("Goal kick");
+        case Restart::Corner: return ui::L("Corner kick");
+        default: return ui::L("Place your players");
+    }
+}
+
+// The word of a band and the line under it, which may be empty.
+const char *notice_title(Notice n) {
+    switch (n) {
+        case Notice::HalfTime: return ui::L("Half-time");
+        case Notice::FullTime: return ui::L("End of normal time");
+        case Notice::ExtraHalfTime: return ui::L("Half-time of extra time");
+        case Notice::Penalties: return ui::L("Penalties");
+        case Notice::End: return ui::L("Full time");
+        case Notice::ChallengeWon: return ui::L("Challenge won!");
+        case Notice::ChallengeLost: return ui::L("Challenge lost");
+        default: return ui::L("GOAL!");
+    }
+}
+
+// A band across the window: the word, then the score between the two teams; for a goal, who scored and when.
+void draw_notice(const Draw &d, const Match &m, float w, float h) {
+    const auto &s = kStyle;
+    const auto &goal = m.celebration;
+    const float u = d.u, tall = s.notice_h * u, rise = s.notice_slant * u, mid = h * s.notice_at, edge = 5 * u;
+    const float left = mid - tall / 2 + rise / 2, right = left - rise; // the top edge at both ends
+    d.shape({0, left}, {w, right}, {w, right + tall}, {0, left + tall}, {s.notice.to, s.notice.to}, true);
+    d.shape({0, left}, {w * 0.42f, left - rise * 0.42f}, {w * 0.42f, left - rise * 0.42f + tall}, {0, left + tall}, s.notice, true);
+    for (const float y : {0.0f, tall - edge})
+        d.shape({0, left + y}, {w, right + y}, {w, right + y + edge}, {0, left + y + edge}, {s.accent, s.accent}, true);
+    const auto line = [&](float x, float part) { return left - rise * x / w + tall * part; }; // follows the slant
+
+    const float pad = std::min(60 * u, w * 0.05f), chip = std::min(200 * u, w * 0.16f), digits = 66 * u, dash = 30 * u;
+    const float score_w = 2 * (chip + digits) + dash, sx = w - pad - score_w, cy = line(sx + score_w / 2, 0.5f);
+    for (int t = 0; t < 2; t++) {
+        const Box b = {t ? sx + score_w - chip : sx, cy - 27 * u, chip, 54 * u};
+        d.box(b, t ? s.theirs : s.ours, s.round_small, s.edge);
+        d.text(d.pen.heavy, 18, b.x + 10 * u, b.y + b.h / 2, s.ink, team_name(m, t).c_str(), chip - 20 * u, 0.5f);
+        const bool before = m.notice == Notice::Goal && !goal.counted && goal.team == t;
+        char score[12];
+        std::snprintf(score, sizeof score, "%d", std::max(0, m.score[t] - (before ? 1 : 0)));
+        d.text(d.pen.heavy, 52, t ? sx + chip + digits + dash : sx + chip, cy, IM_COL32_WHITE, score, digits, 0.5f);
+    }
+    d.text(d.pen.heavy, 40, sx + chip + digits, cy, s.soft, "-", dash, 0.5f);
+
+    float x = pad;
+    std::string under;
+    if (m.notice == Notice::Goal) {
+        const Player *who = goal.counted ? player(m, goal.player) : nullptr;
+        under = who ? decoded(who->name) : team_name(m, goal.team);
+        if (who) {
+            const float side = tall - 2 * edge - 24 * u;
+            draw_face(d, {x, line(x + side / 2, 0.5f) - side / 2, side, side}, *who);
+            x += side + 26 * u;
+        }
+        if (goal.counted && !m.mini) {
+            char time[32];
+            std::snprintf(time, sizeof time, "   %02d:%02d", m.seconds / 60, m.seconds % 60);
+            under += time;
+        }
+    } else if (m.mini) {
+        under = decoded(m.aim);
+    }
+    const float room = sx - x - 44 * u, tilt = line(x, 0.5f);
+    d.text(d.pen.heavy, 62, x, under.empty() ? tilt : tilt - 22 * u, s.accent, notice_title(m.notice), room);
+    if (!under.empty()) d.text(d.pen.label, 24, x + 4 * u, tilt + 42 * u, s.ink, under.c_str(), room);
+}
+
+// The two totals of a duel over its film, in the colours of the two sides, at the foot of the window.
+void draw_outcome(const Draw &d, const Match &m, float w, float h) {
+    const auto &s = kStyle;
+    const float u = d.u, tall = s.outcome_h * u, y0 = h - tall, cut = 14 * u, middle = w / 2, cy = y0 + tall / 2;
+    d.shape({0, y0}, {middle + cut, y0}, {middle - cut, h}, {0, h}, {s.us_bar, s.ours.from}, true);
+    d.shape({middle + cut, y0}, {w, y0}, {w, h}, {middle - cut, h}, {s.theirs.from, s.them_bar}, true);
+    d.shape({middle + cut - 3 * u, y0}, {middle + cut + 3 * u, y0}, {middle - cut + 3 * u, h}, {middle - cut - 3 * u, h}, {IM_COL32_WHITE, IM_COL32_WHITE}, true);
+    for (int t = 0; t < 2; t++) {
+        const bool lost = m.outcome.winner == 1 - t, won = m.outcome.winner == t;
+        const auto &side = t ? m.choice.theirs : m.choice.ours;
+        const Player *who = side.empty() ? nullptr : player(m, side[0]);
+        const float digits = 130 * u, dx = t ? middle + cut + 10 * u : middle - cut - 10 * u - digits;
+        char total[12];
+        std::snprintf(total, sizeof total, "%d", m.outcome.value[t]);
+        d.text(d.pen.heavy, 56, dx, cy, lost ? rgba(255, 255, 255, 0.55f) : IM_COL32_WHITE, total, digits, 0.5f);
+        float x = t ? w - 20 * u : 20 * u;
+        if (who) {
+            const Box at = {t ? w - tall : 0, y0, tall, tall};
+            draw_face(d, at, *who);
+            x = t ? at.x - 18 * u : at.x + tall + 18 * u;
+        }
+        const float room = t ? x - dx - digits - 10 * u : dx - 10 * u - x, tx = t ? x - room : x;
+        std::string with;
+        for (size_t i = 1; i < side.size(); i++)
+            if (const Player *one = player(m, side[i])) with += (with.empty() ? "" : ", ") + decoded(one->name);
+        char under[128] = {};
+        if (lost) std::snprintf(under, sizeof under, "%s", ui::L("Duel lost"));
+        else if (!with.empty()) std::snprintf(under, sizeof under, ui::L("With %s"), with.c_str());
+        else if (won) std::snprintf(under, sizeof under, "%s", ui::L("Duel won"));
+        d.text(d.pen.heavy, s.title, tx, under[0] ? cy - 15 * u : cy, IM_COL32_WHITE, who ? decoded(who->name).c_str() : team_name(m, t).c_str(), room, t ? 1.0f : 0.0f);
+        if (under[0]) d.text(d.pen.label, 17, tx, cy + 18 * u, lost ? rgba(255, 255, 255, 0.75f) : s.accent, under, room, t ? 1.0f : 0.0f);
+    }
+}
+
 // The kicks of a shoot-out, down the left side: the game writes and draws over the rest of the field.
 void draw_shoot_out(const Draw &d, const Plan &p, const Match &m, float h) {
     using game::match_view::ShootOut;
@@ -644,6 +757,16 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
     const Draw d{pen, p.fit};
     if (m.stage == Stage::Stats) return draw_figures({pen, std::min(p.fit, h / 720)}, scene, w, h); // all of the page is on the window
     if (m.stage == Stage::Penalties) return draw_shoot_out(d, p, m, h);
+    if (m.notice != Notice::None || m.outcome.on) {
+        const int first = pen.list->VtxBuffer.Size;
+        if (m.outcome.on) draw_outcome({pen, p.score_fit}, m, w, h);
+        else draw_notice({pen, p.score_fit}, m, w, h);
+        for (int i = first; i < pen.list->VtxBuffer.Size && m.light < 1; i++) { // goes with the film
+            ImU32 &col = pen.list->VtxBuffer[i].col;
+            col = (col & ~IM_COL32_A_MASK) | ImU32(float(col >> IM_COL32_A_SHIFT) * std::max(m.light, 0.0f)) << IM_COL32_A_SHIFT;
+        }
+        return;
+    }
     draw_score({pen, p.score_fit}, p, m);
     if (m.stage != Stage::Other) {
         if (m.stage == Stage::Change) return draw_changes(d, m, w, h);
@@ -652,7 +775,7 @@ void draw(const Pen &pen, const Scene &scene, float w, float h, float scale) {
         if (m.tap) return draw_tap(d, w / 2, h - 84 * d.u);
         if (m.buttons.empty()) return; // the game is not waiting yet
         if (m.stage == Stage::TimeOut) draw_title(d, p, m.aim, ui::L("Time-out"), ui::L("The match is waiting. Give your orders."));
-        else draw_title(d, p, m.aim, ui::L("Place your players"), ui::L("You can move them before the ball is in play."));
+        else draw_title(d, p, m.aim, placement_title(m.restart), ui::L("You can move them before the ball is in play."));
         return draw_buttons(d, scene);
     }
     if (p.commands.empty()) {

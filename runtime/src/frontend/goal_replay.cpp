@@ -147,7 +147,7 @@ bool watch_goals(int home, int away) {
 void mark_goal() {
     std::lock_guard lk(g_lock);
     g.goal = g.frame;
-    LOG("[replay] test goal at game frame %d", g.goal);
+    LOG("[replay] goal shown at game frame %d", g.goal);
 }
 
 int goal_frame() {

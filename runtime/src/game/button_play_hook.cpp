@@ -116,7 +116,7 @@ void add_faces(match_view::Match &match) {
         if (who) made |= portrait(memory, *who, worn[id < match_view::kPlayers / 2 ? 0 : 1], !made, p);
         match.player[id].face_id = p.id, match.player[id].face = p.picture;
     };
-    add(match.choice.us), add(match.choice.them);
+    add(match.choice.us), add(match.choice.them), add(match.celebration.player);
     for (const auto &r : match.rivals) add(r.player);
     for (const auto &c : match.changes) add(c.out), add(c.in);
     for (const auto &team : match.figures)
@@ -198,9 +198,10 @@ void on_pad(Ctx *ctx) {
         pending = {};
         press_left = 0;
         publish({});
+        film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
         if (faces_made) forget_portraits(), faces_made = false;
         line_ups = {};
-        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false);
+        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false), match_hide::announcing(false, false);
         return;
     }
     const frontend::Input in = frontend::input();
@@ -213,6 +214,9 @@ void on_pad(Ctx *ctx) {
     Result r = logic.frame(memory, manager, pad);
     const int clicked = in.command != clicked_before ? int(in.command) - 1 : -1;
     clicked_before = in.command;
+    const match_view::FilmSprites film = match_view::film_sprites(memory, manager);
+    film_running.store(film.running, std::memory_order_relaxed);
+    goal_announced.store(film.goal(), std::memory_order_relaxed);
     if (native_match.load(std::memory_order_relaxed)) {
         GuestCalls game(ctx);
         match_view::Match match = match_view::read(memory, game, manager);
@@ -236,6 +240,7 @@ void on_pad(Ctx *ctx) {
         using match_view::Stage;
         const bool placing = match.on && (match.stage == Stage::Change || match.stage == Stage::Challenge || match.stage == Stage::Placement || match.stage == Stage::TimeOut);
         match_hide::placing(placing);
+        match_hide::announcing(match.on && match.notice != match_view::Notice::None, match.mini);
         if (ours && placing && r.view.choice)
             for (const Area &b : match.buttons)
                 if (b.id == r.view.area.id) match.button = b.id, r.view.choice = false; // ours shows it, not the frame
