@@ -1,0 +1,139 @@
+# Release of the 3DS kit (Inazuma Eleven 3): a tag vX.Y.Z pushed on this repository, matching the
+# number in VERSION, builds the Windows and Linux kits (and the macOS one when the repository
+# variable MACOS_KIT is "true") with build.yml, the same build CI runs on every push, and publishes
+# them with sha256sums.txt in the PUBLIC launcher repository NassCT/ie-recomp, under the tag
+# game3ds-vX.Y.Z. That series is separate from the DS kits (game-vX.Y.Z) and from the launcher
+# (launcher-vX.Y.Z): the launcher (src-tauri/src/updates.rs) looks for the 3DS kit only there and
+# installs it into <local>/kit-3ds/. The kits hold no game data and no game code
+# (tools/check_package.py). The IE_RECOMP_PUBLISH_TOKEN secret (the DS engine's, a token with
+# "Contents: write" on NassCT/ie-recomp only) lets it publish there; players need nothing.
+#
+# The release text comes from release-notes/<lang>.md, in the six languages
+# (tools/release_notes.py). The release is never marked "latest" (the launcher keeps that) nor
+# "pre-release" (the launcher ignores those).
+#
+# Never on an ordinary push. Run by hand (workflow_dispatch), it only builds the kits, uploads
+# them as a workflow artifact and shows the notes: nothing is published.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-3ds-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASES: NassCT/ie-recomp
+  SERIES: game3ds-v
+
+jobs:
+  check:
+    # Releases are built and published by the public repository only (free minutes); on a
+    # private one, only when run by hand.
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Release notes in every language
+        run: python tools/release_notes.py --check
+      - name: Is this version already public?
+        id: v
+        env:
+          AUTH: "Authorization: Bearer ${{ github.token }}"  # unauthenticated calls are rate-limited on shared runners
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "VERSION says $v, the tag is $GITHUB_REF_NAME" >&2; exit 1
+          fi
+          code=$(curl -s -H "$AUTH" -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$RELEASES/releases/tags/$SERIES$v")
+          # Only a tag push publishes; a run by hand never does, whatever ref it runs on.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then pushed_tag=true; else pushed_tag=false; fi
+          if [ "$code" = 404 ] && [ "$pushed_tag" = true ]; then publish=true; else publish=false; fi
+          if [ "$pushed_tag" = true ] && [ "$code" != 404 ] && [ "$code" != 200 ]; then
+            echo "GitHub answered $code for $SERIES$v: cannot tell whether it is public" >&2; exit 1
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Version $v: public release $SERIES$v answers $code, publish=$publish" >> "$GITHUB_STEP_SUMMARY"
+
+  # The kits: build.yml itself (tools, runtime, tests, tools/kit.py and tools/check_package.py on
+  # Linux and Windows; macOS behind MACOS_KIT).
+  build:
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: [check, build]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ie-recomp-kit-3ds-*
+          path: built
+          merge-multiple: true
+      - name: Name the kits after the version, checksums and release notes
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          # build.yml names them ie-recomp-kit-3ds-<system>-<arch>.zip (uname: darwin for macOS);
+          # the release adds the version: ie-recomp-kit-3ds-<version>-<system>-<arch>.zip, the
+          # names the launcher looks for (updates.rs, kit3ds_asset).
+          mkdir kits
+          for f in built/ie-recomp-kit-3ds-*.zip; do
+            rest=${f#built/ie-recomp-kit-3ds-}
+            rest=${rest/#darwin-/macos-}
+            cp "$f" "kits/ie-recomp-kit-3ds-$V-$rest"
+          done
+          for want in windows-x86_64 linux-x86_64; do
+            test -f "kits/ie-recomp-kit-3ds-$V-$want.zip" || { echo "missing the $want kit" >&2; exit 1; }
+          done
+          for z in kits/ie-recomp-kit-3ds-*.zip; do python tools/check_package.py "$z"; done
+          cd kits && sha256sum ie-recomp-kit-3ds-* > sha256sums.txt && cat sha256sums.txt && cd ..
+          python tools/release_notes.py "$V" > kits/notes.md && test -s kits/notes.md
+          ls -l kits >> "$GITHUB_STEP_SUMMARY"
+          cat kits/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ie-recomp-kits-3ds
+          path: kits/
+      - name: Publish the release
+        if: needs.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.IE_RECOMP_PUBLISH_TOKEN }}
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          # Two runs close together: the other one may have just published this version.
+          if gh release view "$SERIES$V" --repo "$RELEASES" >/dev/null 2>&1; then echo "$SERIES$V is already public"; exit 0; fi
+          # --latest=false: "latest" stays the launcher, so its download link never changes. The
+          # tag game3ds-v$V is created on the launcher repository; the kit's source is this
+          # repository's tag v$V.
+          gh release create "$SERIES$V" kits/ie-recomp-kit-3ds-* kits/sha256sums.txt \
+            --repo "$RELEASES" --title "Inazuma Eleven 3 (3DS) kit v$V" --notes-file kits/notes.md --latest=false

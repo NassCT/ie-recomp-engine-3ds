@@ -1,10 +1,12 @@
 # Build: the tools (ctrx, recomp) and the runtime (the clockwork program, no game) on every push
 # and pull request, on Linux and Windows. No game data on GitHub: nothing here reads a dump.
-# macOS stays off unless the repository variable MACOS_KIT is "true".
+# macOS stays off unless the repository variable MACOS_KIT is "true". release.yml calls this
+# workflow (workflow_call) to build the kits it publishes, so a release kit is the kit CI tests.
 name: Build
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
   pull_request:
 
