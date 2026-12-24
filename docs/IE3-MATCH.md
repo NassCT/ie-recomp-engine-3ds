@@ -115,6 +115,12 @@ action started): the statistics count only open play.
 |---|---|
 | `0x08B40AE8`, `0x08B40AE9` | Live score (ours, theirs), as before (`ie3_save.h`) |
 | `0x08B40A60` | The match clock: play frames, 30 for one second of the scoreboard's (6 pictures: 3:33, 4:37, 6:19, 7:43, 9:05, 4:18). It runs in open play and during cut-ins |
+| `0x08B40A68` | The length of the four halves with their stoppage time, four u32 in the same frames |
+| `0x08B40AE0` | Where the match is: 0 before the first half, 1 in it, 2 after it, then 3 to 5, 6 to 8 and 9 to 11 for the next three; 12 and 13 the shoot-out. The clock starts again from 0 at each half of the extra time |
+| `0x08B3D9B2` | Flags of this match: 2 a second half, 4 and 8 an extra time in two halves, 0x10 a shoot-out, 0x4000 four a side |
+| `0x08B3D9B4`, `0x08B3D9CC` | The length of a half in seconds (1800; 900 in a match of four), the line that says how to win |
+| match +0x1A8, +0x1A9 | The restart waited for: 1 kick-off, 2 and 3 free kicks, 4 penalty, 5 throw-in, 6 goal kick, 7 corner, 0 in play; the team that takes it (**not** the half) |
+| match +0x329, +0x32A, +0x32E | A foul to give: who made it, on whom (-1 none), 2 or 3 another restart (3 the penalty) |
 | `0x08B3D6E4`, `0x08B3D730` | The names of the two teams, ours first (16 bytes, the game's letters); +0x20 the team's number in `team.pkb`. A save can say `???` for ours: the scoreboard shows the number's picture |
 | `0x08B3D6C4` | Not the clock, as once written here: 13, 20, 41, 46 at 3:33, 4:37, 6:19, 7:43 |
 | `0x08B40F66` | Live chapter (as before) |
@@ -208,7 +214,8 @@ score is a DS sprite (a 256 x 32 plate, two crests of 40 x 40 200 apart). The bu
 are « windows »: pictures of the main program that `ina_main3ogre` (`+0x171570`) asks for one by one, through a pointer, with
 `0x0016B864` (`*0x2B23B0`, screen, table, number); those of the field's screen are left out from the moment the choice is
 ours until the game leaves it. The letters of a substitution are on layers of their own, drawn by `0x00164604`
-(object, screen, layer): the field's are left out during a placement, a time-out and a substitution.
+(object, screen, layer): the field's are left out during a placement, a time-out and a substitution. A window's own picture
+(the portraits of a challenge) comes right after it, from `0x001A1624`, and goes with it.
 
 ### Placement, time-out, substitution, figures
 
@@ -219,6 +226,8 @@ ours until the game leaves it. The letters of a substitution are on layers of th
 | Placement | `0x00F3F250`; `0x0E` free, `0x0C` waits for a touch | The touch areas: 0x01 kick off, 0x02 menu |
 | Rival's substitution | the same class, 8 and 9; waits for a touch once +0x34 is down to 0 | The rivals' places (match record +0x57) against those before it: who went out, who came in |
 | Time-out | `0x00F3EAE0`, state 7 | As the placement |
+| Match of four: who comes | the placement's class, 7 | +0x40 how many, +0x50 their ids (a player's +0x4E); the order, and « new face », by the game's own windows: portraits 0x25 on, new 0x31 on |
+| Shoot-out | `0x00F3CA20`, with a second scene `0x00F3C89C` | Of the second scene: +0x10 and +0x14 the goals, +0x18 the round, +0x1C ours and +0x21 theirs, five bytes each: 1 scored, 2 missed |
 | Figures at half-time and at the end | `0x00F4066C`, up to state 8, waits in 6 | The table below |
 
 | Figures | Address |
@@ -230,8 +239,12 @@ ours until the game leaves it. The letters of a substitution are on layers of th
 
 The buttons drawn by the port lie where the game has its own, so a click stays the game's. A substitution whose players
 are not known (a match resumed there) keeps the game's screen, and so does a placement or a time-out with a button that is
-not one of the two above. The hand, T and TS (0x0E to 0x10) are sprites and stay the game's. The figures have two more
+not one of those above (a match of four adds 0x03, run away). The hand, T and TS (0x0E to 0x10) are sprites and stay the game's. The figures have two more
 areas, 0x11 and 0x12, the lists of goals.
+
+In a shoot-out only the kicks are ours, on the left: the game asks for the corner (0x23 to 0x25) on the field. 0x26 and 0x27
+there are one button, technique or plain shot; the game also leaves them at a penalty, dead and not drawn (+5 of the window
+is 0). While a kicker walks to the ball a run must not be asked of him: a penalty then waits for ever.
 
 ## The rivals' commands
 
