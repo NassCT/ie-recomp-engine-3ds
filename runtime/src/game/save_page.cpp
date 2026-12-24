@@ -112,11 +112,13 @@ private:
                 game(code::kPoll, {kManager});
                 return;
             }
+            std::memcpy(before_, mem::ptr(kSummary), sizeof before_);
             save::answered(page_, int32_t(game(code::kWrite, {kManager, memory.u32(screen + kImage)})), true);
         } else {
             save::answered(page_, int32_t(game(code::kPoll, {kManager})), false, save_on_disk().failed);
         }
         if (page_.step == SaveStep::Writing) return;
+        if (page_.step == SaveStep::Failed) std::memcpy(mem::ptr(kSummary), before_, sizeof before_); // when the disk is not known
         recall();
         sound(game, uint32_t(page_.step == SaveStep::Saved ? save::kSoundSaved : save::kSoundNo));
     }
@@ -149,6 +151,7 @@ private:
     save::Page page_;
     int frames_ = 0, leaving_ = 0;
     int level_ = 0, members_ = 0;
+    uint8_t before_[sizeof SaveOnDisk::summary] = {}; // the summary before the save under way
     uint16_t walking_[kSaveFaces] = {};
 } screen;
 

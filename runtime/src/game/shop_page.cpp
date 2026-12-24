@@ -97,7 +97,7 @@ shop::Facts look(uint32_t screen, const shop::Page &p) {
         const uint16_t id = memory.u16(at);
         const std::optional<Item> it = item(memory, id);
         if (!it) continue;
-        f.lines.push_back({id, it->kind, uint8_t(std::min<int>(memory.u16(at + kLineBag), 255)), uint8_t(item_count(memory, id)),
+        f.lines.push_back({id, it->kind, uint8_t(std::clamp<int>(int16_t(memory.u16(at + kLineBag)), 0, 255)), uint8_t(item_count(memory, id)),
                            memory.u16(at + kLinePrice)});
     }
     const shop::Line *const l = shop::chosen(p, f);

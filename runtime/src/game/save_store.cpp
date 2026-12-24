@@ -91,6 +91,7 @@ public:
         std::lock_guard lk(lock_);
         std::vector<std::string> notes;
         vault(path).removed(notes);
+        disk_ = {};
         for (const std::string &note : notes) LOG("[save] %s", note.c_str());
     }
 
