@@ -213,6 +213,13 @@ class Cartridge(unittest.TestCase):
     def arc(self) -> d.B123:
         return d.B123(d.RomFs(io.BytesIO(self.rom)))
 
+    def test_finds_the_archive_of_each_edition(self) -> None:
+        files = {d.table_path("en", "inazuma3", n): b for n, b in tables().items()}
+        rom = make_cartridge({"archive_bp.fa": make_b123(files)})
+        arc = d.B123(d.RomFs(io.BytesIO(rom)))
+        self.assertEqual(arc.path, "archive_bp.fa")
+        self.assertIn(d.table_path("en", "inazuma3", "unitbase.dat"), arc.files)
+
     def test_reads_tables_through_romfs_and_b123(self) -> None:
         t = d.Tables.load(self.arc(), "en", "inazuma3_ogre")
         out = t.export()

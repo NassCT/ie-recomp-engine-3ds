@@ -175,7 +175,7 @@ percentage gets nothing on top.
 
 `[video] native_screens` (Pause › Display › Advanced › « New screens (test) », off by default; `NTR_NATIVE_SCREENS=1` or
 `0` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`
-draws it over the field at the window's resolution; every colour and size is in its `kStyle`. While it is on, the
+draws it over the field at the window's resolution; every colour and size is `kStyle` of `frontend/look.h`, the one file of the look (`kTheme` there is that of the pages). While it is on, the
 field has the window alone in a match (a second window keeps the top screen). `NTR_MATCH_LOG=1` writes each choice.
 
 The commands come from the game's own functions (Team Ogre Attacks!, Europe), so what a mod changes is shown as it is:
@@ -273,6 +273,33 @@ opponent (never the one the player is choosing). A technique has to be worth its
 Seen in two matches against Australia (*Expert*), with `NTR_MATCH_LOG=1`: duel 345 -> 1, then 1 in the duel's record;
 shot 20 -> 249; keeper 433 -> 30 against our 21, then 21 and 30 in the shot's record. `NTR_MATCH_DUELS=0` keeps the
 game's choice, to compare.
+
+### The goal's film
+
+A goal's word comes over a 3D scene (`0x00F3E58C`); `0x08B48922` (i16) is how far its light is from its own, -256 all black. The one
+who scored is the last goal of the other team than match +0x1A9, once its record has the time shown. A shoot-out plays the same
+film with no record of a goal: the band then says « Penalties » and the match's score, and names nobody.
+
+After it, and some words of the scorer, the field asks for one of two buttons (`MainPlayAction`, state 0x3D): 0x1A watches the film
+again, 0x1B goes on.
+
+### The victory page
+
+After a match won the main scene is `0x00F3F838`; +0x0C is its page: +0x0C the state (5 and 7: closing), +0x0D the step (0
+counting, 1 waits, 2 says a technique learned, 3 done). Its second scene is `0x00F3F568`; +0x3C is what the match gives:
+
+| Offset | What |
+|---|---|
+| +0x24, +0x2C, +0x30 | Experience, bonus for fair play, both together |
+| +0x34, +0x38 | Motivation and friendship points |
+| +0x3C, +0x3E | u16: how many are filled; then three u16, the items (0 none) |
+| +0x44 | How many members; from +0x48, 0x30 bytes each: +0 id (a player's +0x4E), +4 experience before, +8 the techniques learned (u32), +0x18 how many |
+
+A level is one more than the thresholds reached, out of 98 u32: `*(0x08B3D6C0 + 0x7F0)` + 0x188 x way, where way is the player's
++0x4C (0, 0x38 and more: way 1); the way named by the byte +0x87E of the rules is at +0x4EC of them instead. The game's roster keeps the experience of before until the page closes. The game waits for A
+three times, on its page as on ours. A match of four that is lost has no page: the field comes back (`0x00F3E4F0`) and a dialogue says the points lost.
+
+The words at the end of a match of four are sprite 1 of the field's screen, a 320 x 32 picture.
 
 ## Still to find
 

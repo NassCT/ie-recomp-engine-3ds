@@ -16,6 +16,8 @@ constexpr uint32_t kLayoutStride = 0x4Cu;
 constexpr int kLayoutCount = 48;
 constexpr uint32_t kRoster = 0x08B1E390u;
 constexpr uint32_t kMatch = 0x08B1E0C0u, kRestart = 0x1A8u; // a pointer to the match; which restart is waited for, 0 in play
+// The two restarts for which the game refuses every kick; 4 was seen before a penalty of ours, 8 was not seen.
+constexpr uint32_t kPenalty = 4, kPenaltyOther = 8;
 constexpr uint32_t kBall = 0x08B442E0u;
 constexpr uint32_t kCameraX = 0x08B1E3E4u;    // world units at the left and top of the touch screen
 constexpr uint32_t kCameraZ = 0x08B1E3E8u;
@@ -492,10 +494,13 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
         out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
     }
-    Goal there;
-    const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
     const Area *timeout = find(areas, kAreaTimeout);
     if (timeout) out.taken |= kSelect;
+    double dx = 0, dz = 0;
+    const bool aimed = !look && direction(pad, dx, dz);
+    steered_ = aimed;
+    Goal there;
+    const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
     if (kicker >= 0) {
         out.view.hints.push_back({"A", "Pass"});
         if (near_goal || find(areas, kAreaShoot)) out.view.hints.push_back({"B", "Shoot"});
@@ -505,9 +510,6 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     }
     if (timeout) out.view.hints.push_back({"SELECT", "Time-out"});
 
-    double dx = 0, dz = 0;
-    const bool aimed = !look && direction(pad, dx, dz);
-    steered_ = aimed;
     if (kicker >= 0 && (pad.down & kA)) {
         const int to = pass_target(f, kicker, aimed, dx, dz);
         if (to >= 0) {
@@ -544,9 +546,11 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         out.log = text("player %d", selected_);
         return out;
     }
-    // A restart, and its kicker is not at the ball yet: a run asked now would take him away, and a penalty waits for ever.
+    // A restart, and its kicker is not at the ball yet: a run asked now would take him away, and a penalty waits for
+    // ever. In a penalty that holds once he is on the ball too, until the game asks where to shoot.
     const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
-    if (f.holder < 0 && match && m.readable(match + kRestart, 1) && m.u8(match + kRestart)) {
+    const uint32_t restart = match && m.readable(match + kRestart, 1) ? m.u8(match + kRestart) : 0;
+    if (restart && (f.holder < 0 || restart == kPenalty || restart == kPenaltyOther)) {
         chase_ = 0;
         return out;
     }

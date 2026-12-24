@@ -441,6 +441,12 @@ int main() {
         for (size_t n = 0; n < packed.size(); n++) CHECK(unpack_lz10({packed.begin(), packed.begin() + ptrdiff_t(n)}).empty());
         CHECK(unpack_lz10({0x10, 12, 0, 0, 0x80, 0x60, 0x02}).empty());  // from before the start
     }
+    {  // the archive's: three bytes, nine again from the ring, then three it never had
+        const std::vector<uint8_t> packed = {'S', 'S', 'Z', 'L', 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0x07, 'a', 'b', 'c', 0xEE, 0xF6, 0x00, 0x00};
+        const std::vector<uint8_t> out = unpack_sszl(packed);
+        CHECK(std::string(out.begin(), out.end()) == std::string("abcabcabcabc\0\0\0", 15));
+        for (size_t n = 0; n < packed.size(); n++) CHECK(unpack_sszl({packed.begin(), packed.begin() + ptrdiff_t(n)}).empty());
+    }
     if (!g_failed) std::printf("ok\n");
     return g_failed != 0;
 }

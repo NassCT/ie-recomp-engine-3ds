@@ -178,7 +178,7 @@ public:
     FormationScreen() : PageScreen(kFormation) {}
 
 private:
-    bool wanted() const override {
+    bool wanted(uint32_t) const override {
         for (const uint32_t other : {kNoScreens, kFourASide, kOtherTeam, kLink, kInMatch, kBattle})
             if (memory.u8(other)) return false;
         return our_side(memory) < 2;

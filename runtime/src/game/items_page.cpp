@@ -147,7 +147,7 @@ public:
     ItemsScreen() : PageScreen(kItems) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kInMatch); } // at half-time: the match's own screens
+    bool wanted(uint32_t) const override { return !memory.u8(kInMatch); } // at half-time: the match's own screens
 
     void frame(const Game &game, uint32_t screen, News news, const Input &in) override {
         if (news != News::None) {

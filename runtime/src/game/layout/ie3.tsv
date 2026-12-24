@@ -43,7 +43,7 @@ field	player.tp	0x36	u16	1	confirmed	TP now
 field	player.techniques	0x38	u16	6	confirmed	0: none
 field	player.technique_uses	0x44	u8	6	confirmed	
 field	player.level	0x4A	u8	1	confirmed	
-field	player.join_level	0x4B	u8	1	confirmed	
+field	player.school	0x4B	u8	1	confirmed	the number of his school or team, as in `usearch.dat` +0x2A
 field	player.kick	0x4F	u8	1	confirmed	the seven that follow: points from training
 field	player.body	0x50	u8	1	confirmed	
 field	player.guard	0x51	u8	1	confirmed	

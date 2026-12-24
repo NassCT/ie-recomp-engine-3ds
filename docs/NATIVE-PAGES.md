@@ -2,7 +2,7 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts** and the **field's menu** that opens them.
 
 Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
 `[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
@@ -37,11 +37,17 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/save_page.cpp`, `save_rules.h` | Save: this game, the last save, writing it; its rules: `test_save_rules` |
 | `game/shop_page.cpp`, `shop_rules.h`, `worn.h` | the shops: what is sold, buying, selling, putting on; its rules: `test_shop_rules` |
 | `game/binder_page.cpp`, `binder_rules.h`, `list_rules.h` | the techniques index; its rules: `test_binder_rules` |
+| `game/index_page.cpp`, `index_rules.h` | the players index; its rules: `test_index_rules` |
+| `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
+| `game/records_page.cpp` | the records |
+| `game/shirts_page.cpp` | the shirts |
+| `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
+| `game/units.cpp` | who the cartridge knows: the players, the people of the story, and their faces |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -208,6 +214,95 @@ makes the whole table at +3276, 18 bytes a technique (how many at +242), from `l
 The players are at +246, by uid. While the screen is in one of its own lists (a savestate taken there with the pages off), it
 stays the game's: `Screen::Where::others`.
 
+## Players index
+
+"Infos", "Index" of the menu: the players of the club by letter, the teams played against, the places where players are found. L and R
+turn to another of the three; the column on the left goes to a letter, a team or a place. X (or Ctrl F) searches a name, Y
+shows only those marked new, B leaves. The sheet below says who the chosen one is and, as the game's own, how they join
+the club: by the story, a capsule machine and its coin, a transfer, the place where they are met.
+
+What the game's code says (addresses + module): the screen `0xF3DD0C` keeps its state at +0x1C88 (5: ready) and the list it shows
+at +0x1C54, the first of all being at +0x1568 of the screen itself; bit 2 at +0xB4 of that list leaves, after a fade of both
+screens (`0x18BE34`). The page stands only in front of the first list: in another one (a savestate taken there with the pages off) the
+screen stays the game's until B leads back to it.
+
+- **Who is listed**: `logic/usearch.dat`, 44 bytes a player: uid at +0x24, way to join +0x26, place +0x28, team +0x2A (1: the club),
+  bit 2 of +0x2B: listed. The places are `logic/BinderData_AREA.dat`, the teams `logic/BinderData_O.dat`; the players of a team are
+  the first 32 of its roster in `team.pkb` (the four after them are not of the team), so that some are in several teams.
+- **What is known of them**: in the save (`0x08B40A60`), a bit for each line of `unitbase.dat`: met in a match against their
+  team +0x624, joined +0x76C, new +0x8B4, met by the club +0xA46; the teams played against at +0x4F8. The text of a player is
+  told once they have joined, or once their team was played against. `0xAF7BC` takes "new" away, when the cursor comes on them.
+- **The way to join**: `0xA89F4`, numbers of the game's texts.
+
+## Blog
+
+The posts the story has given on the left, the one under the cursor on the right with its comment. It opens on the first post
+not read, else on the latest.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| read a post | click, the wheel | up, down; left, right, L, R seven at a time |
+| go to the next one not read | its button | A, Y |
+| leave | its button | B |
+
+What the game's code says: the screen keeps its state at +0x34 (8 the list, 9 a post, 10 leaving) and the page of its list, four posts,
+at +0x3C. The posts are 188 entries of 4 bytes at `0x08B380A8`: a number (0: none), what is known (bit 0 not read, bit 1 the comment
+is shown), whom it is about. The number is a line of `script/blogpost.dat` (590 bytes: who writes, the shirt, the expression, the title at
++8, the text at +0x4A, the comment at +0x24C, a line of `script/blogres.dat`, 266 bytes, its text at +8). In a text the first `%s` is the full
+name, the second the nickname; the posts 8 and 10 speak of an item (its byte +0x25). The three managers are not players: they are in
+`logic/unitbase_npc.dat` (80 bytes a line: the name at +0x10, the uid at +0x40, the head at +0x42).
+
+## Records
+
+The two screens of the game on one page: the totals, the ten best scorers and the ten most used. B or its button leaves.
+
+What the game's code says: the state is at +0x10 (5 ready, 6 leaving), the screen shown at +0x14. It counts everything when it opens: the
+scorers at +0x424 and the most used at +0x474, ten times 8 bytes (uid, rank, how many), the totals at +0x4C8 (hours, minutes, the first of
+each ranking, challenges, friendly matches, players recruited, then a byte each: players in the club, battles won, players met, shirts, the
+last three in hundredths). From the title's menus they are those of a save (the scene
+manager's request at +8, its number at +8: 0x1B or 0x1D, seen as the screen opens): there the screen stays the game's.
+
+## Help
+
+The subjects of a tab on the left, the one under the cursor at once on the right.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| choose a subject | click | up, down |
+| turn its pages | click the page, the wheel | A, right, left |
+| change tab | click | L, R |
+| leave | its button | B |
+
+A page that speaks of the stylus is our card with the player's own controls (`CONTROL-WORDS.md`), unless the stylus or the mouse was used last;
+what each element beats is drawn by the page; the others are the cartridge's pictures. The names of the subjects are ours, translated:
+the cartridge has them in pictures only. "?" is a subject the story has not explained.
+
+What the game's code says: the state is at +0x34 (4 ready, 5 leaving; the word at `0x08B5DF24` makes the other screen go too). The subjects come from
+`logic/SystemMenuOrder.dat`, read into +0x364 (how many at +0x360), 16 bytes each: given or not, the names of its pictures, its button
+(from 1, from 0x10 in the second tab), how many pictures. A picture is `a_data_replace/help_b/data/ie03o_<name>.arc` of the language: a
+512 x 256 texture, the 320 x 240 shown at its top left.
+
+## Shirts
+
+"Infos", "Maillot": the shirts of the friendly matches on the left, the player who tries them on in the middle, in 3D.
+
+| To | Mouse and keyboard | Buttons |
+|---|---|---|
+| choose a shirt | click, the wheel | up, down |
+| change who tries it on | click an arrow | left, right |
+| a player or the goalkeeper | click | X |
+| wear it and leave | its button | A |
+| leave without a change | its button | B |
+
+The player is the game's own drawing: the page shows the left of the small screen (`scene` of `render_page`), where the game's words and buttons
+are left out (`hidden_sprites.h`) and the picture behind the player is kept.
+
+What the game's code says: the state is a byte at +0x10 (5 ready, 6 leaving), what it does at +0x11 (1 the list, 2 and 3 its questions). The list is
+at +0x8C (the line, how many), the shirts at the pointer at +0x148, four bytes each, the item first; its look is at +0x26 of the item's line.
+Who tries it on is at +0x144, as a goalkeeper at +0x15D. Trying one on writes the team's +0x28; the one chosen is the team's +0x40, and leaving
+without a choice puts +0x28 and +0x2C back from +0x15A and +0x15C. Before some matches with another console (0x0F and 0x1E of the scene manager's
+request) the same screen has questions of its own: there it stays the game's.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -275,3 +370,19 @@ loaded. Not seen: a shop opened by its keeper, a gamepad, Windows.
 
 Techniques index, same save, 2026-12-24, French: the five kinds, the first dribbles beside those of the game's own list, the sort by
 name, left and opened again, buttons and mouse. Not seen: a technique known by more than ten players, a gamepad, Windows.
+
+Players index, same save: the 27 players known out of 1615 and the four teams of the game's own lists, in the same order; the sheets of a
+player met, of one from a capsule machine and of one of another team beside the game's; the new marks, "new only", the search
+typed, both ways to leave a filter, a savestate taken on the page and one taken in the game's own list. Not seen: a gamepad, Windows, every way to join.
+
+Blog, same save, 2026-12-24, French: its fifteen posts in the order of the game's own list, the first ones with the same faces, texts and
+comments; the marks "new" going away, the next one not read, buttons and mouse, left and opened again, a savestate taken on
+the page; posts put in memory for a player, for one named twice and for an item. Not seen: a gamepad, Windows.
+
+Records, same save: every figure and both rankings beside those of the game's two screens. Help, same save: both tabs, subjects with one page and with
+several, one not explained, our cards, what each element beats, buttons and mouse, a savestate loaded on the page; both left and
+opened again. French. Not seen: a gamepad, Windows, the last subjects of the second tab, which this save does not have yet,
+the records opened from the title's menus (read in the code only).
+
+Shirts, same save: six shirts, five players and the goalkeeper, buttons and mouse, one worn then found again, one left without a change,
+a savestate loaded on the page. French. Not seen: a list longer than the page, the screen before a match with another console.

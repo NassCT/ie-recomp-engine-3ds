@@ -109,12 +109,16 @@ def main():
             m.send([f"tap {x} {y} 4g", "wait 12g"] + fast)
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
+            if stall >= 6 and stall % 3 == 0:  # a tap of ours moved a player: too far from the ball, or too near
+                m.send(m.placement_strokes())
         elif vt2c == "PlayDialogue":
             m.send(["tap 272 224 4g", "wait 12g", "hold a 2g", "wait 8g"])
         elif vt2c == "MainPlayEventDummy":
             m.send(["tap 272 224 4g", "wait 5g", "tap 160 120 4g", "wait 5g", "hold a 2g", "wait 6g"])
         elif vt30 == "SubPlayEncount":
             m.send(["tap 75 220 3g", "wait 6g", "tap 245 220 3g", "wait 6g"])
+        elif vt30 == "SubPlayTactics":  # the clock stands still until the list is closed: Cancel
+            m.send(["tap 295 223 4g", "wait 14g"])
         elif vt30 == "SubPlayShootGK":
             m.send(["tap 160 220 3g", "wait 6g", "tap 160 145 3g", "wait 5g", "tap 160 180 3g", "wait 5g",
                     "tap 275 215 3g", "wait 5g", "tap 75 220 3g", "wait 10g"])
@@ -124,7 +128,7 @@ def main():
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
         elif stall >= (12 if args.stylus else 6):  # the clock stands still in open play: a window the bot doesn't know
             m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
-                    "wait 8g"])
+                    "wait 8g", "hold left 4g", "wait 8g", "hold a 3g", "wait 8g"])  # left, A: a penalty of ours
             m.log_state("UNSTALL", st)
             stall = 0
         elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},

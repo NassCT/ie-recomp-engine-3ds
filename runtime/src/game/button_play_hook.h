@@ -28,6 +28,8 @@ View shown();
 inline std::atomic<bool> native_match{false};
 // The field is in another window than our display: the game's own buttons are shown, and used.
 inline std::atomic<bool> field_elsewhere{false};
+// What a match shows, for the offer to see a goal again: a film, and in it the word that announces a goal.
+inline std::atomic<bool> film_running{false}, goal_announced{false};
 // The match read last, `line` the command chosen; not `on` outside a match or while the game does not run.
 match_view::Match match_shown(int &line);
 

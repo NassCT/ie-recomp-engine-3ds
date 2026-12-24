@@ -65,7 +65,7 @@ def make_synthetic_save(
     if players is None:
         players = [
             {
-                "slot": 0, "uid": 1, "level": 10, "join_level": 1, "xp": 1500,
+                "slot": 0, "uid": 1, "level": 10, "school": 1, "xp": 1500,
                 "goals": 2, "games": 5, "fp": 70, "tp": 90,
                 "wear_kit": 479, "boots": 971, "acc1": 10, "acc2": 20,
                 "trained_fp": 5, "trained_tp": 6,
@@ -75,7 +75,7 @@ def make_synthetic_save(
                 "aux": (16, 25, 34, 10),
             },
             {
-                "slot": 1, "uid": 2, "level": 11, "join_level": 1, "xp": 1800,
+                "slot": 1, "uid": 2, "level": 11, "school": 1, "xp": 1800,
                 "goals": 4, "games": 5, "fp": 65, "tp": 60,
                 "wear_kit": 479, "boots": 971, "acc1": 0, "acc2": 0,
                 "trained_fp": 0, "trained_tp": 0,
@@ -85,7 +85,7 @@ def make_synthetic_save(
                 "aux": (13, 21, 14, 30),
             },
             {
-                "slot": 2, "uid": 11, "level": 9, "join_level": 1, "xp": 1200,
+                "slot": 2, "uid": 11, "level": 9, "school": 1, "xp": 1200,
                 "goals": 1, "games": 3, "fp": 62, "tp": 88,
                 "wear_kit": 479, "boots": 971, "acc1": 0, "acc2": 0,
                 "trained_fp": 0, "trained_tp": 0,
@@ -156,7 +156,7 @@ def make_synthetic_save(
             struct.pack_into("<H", buf, off + ie3_save.P_SPECIAL_MOVES + 2 * m_i, mid)
             buf[off + ie3_save.P_MOVE_EVO_USES + m_i] = uses[m_i]
         buf[off + ie3_save.P_LEVEL] = p.get("level", 1)
-        buf[off + ie3_save.P_JOIN_LEVEL] = p.get("join_level", 1)
+        buf[off + ie3_save.P_SCHOOL] = p.get("school", 1)
         tr = p.get("trained", (0, 0, 0, 0, 0, 0, 0))
         buf[off + ie3_save.P_TRAINED_KICK] = tr[0]
         buf[off + ie3_save.P_TRAINED_BODY] = tr[1]

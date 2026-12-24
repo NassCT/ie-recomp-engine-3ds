@@ -83,7 +83,7 @@ public:
     SaveScreen() : PageScreen(kSave) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kUse); }
+    bool wanted(uint32_t) const override { return !memory.u8(kUse); }
 
     // What the game knows of its save, from the disk: a savestate has brought the one of then, or the last one was not
     // written after all.

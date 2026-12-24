@@ -27,6 +27,10 @@ std::vector<uint8_t> packed_entry(const std::vector<uint8_t> &head, const std::v
 // What the DS's own compression holds (0x10, the size on three bytes, then the data); empty when it is damaged.
 std::vector<uint8_t> unpack_lz10(const std::vector<uint8_t> &in);
 
+// What a file of the archive that starts with "SSZL" holds (docs/MODS.md); empty when it is damaged. The files above are
+// already given that way.
+std::vector<uint8_t> unpack_sszl(const std::vector<uint8_t> &in);
+
 // The records of a few tables (the items, the players' stats) are hidden in the file and in the game's memory: each
 // byte turned, then places exchanged. In clear.
 void unhide(uint8_t *record, size_t size);

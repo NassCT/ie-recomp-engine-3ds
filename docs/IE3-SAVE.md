@@ -158,7 +158,7 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `+0x38` | 12 | `u16[6]` | `special_moves` | 6 Hissatsu / special move IDs (`0` = empty) |
 | `+0x44` | 6 | `u8[6]` | `move_evolution_uses` | How many times each of the 6 special moves was used (stops at 255); the move evolves at the counts of `lvup_command.dat` ([IE3-DATA.md](IE3-DATA.md)) |
 | `+0x4A` | 1 | `u8` | `level` | Current player level (`1..99`); changing this requires recomputing `summary.team_level` (`0x0055`) |
-| `+0x4B` | 1 | `u8` | `join_level` | Level when the player originally joined the roster |
+| `+0x4B` | 1 | `u8` | `school` | Number of the player's school or team, as in `usearch.dat` `+0x2A` (equal for the 100 players of a full save). Not the level he joined at: the save does not keep it |
 | `+0x4F` | 1 | `u8` | `trained_kick` | Trained Kick bonus |
 | `+0x50` | 1 | `u8` | `trained_body` | Trained Body bonus |
 | `+0x51` | 1 | `u8` | `trained_guard` | **Trained Guard bonus (NOT Control!)** |
@@ -202,7 +202,7 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `0x3D24–0x4343` | `1,568` (`0x0620`) | Map characters | Overworld NPC / map character state |
 | `0x4344–0x4943` | `1,536` (`0x0600`) | Overworld actors | Active scene actor records |
 | `0x4944–0x521F` | `2,268` (`0x08DC`) | Location, objective & map | `0x4D4C` `map_label` (e.g. `mr02b05_mn`), `0x4D8C` `location_name` (NUL-terminated hybrid EU/Shift-JIS, read window 64 B), `0x4DCE` `objective` (64 B, hybrid EU/Shift-JIS), `0x4E8C` `map_id` (e.g. `mr02b05`) |
-| `0x5220–0x5A2B` | `2,060` (`0x080C`) | Story & quest flags | `0x54B4` `i32` `story_step` (`< 10100` = Prologue; `>= 10000` = active story) |
+| `0x5220–0x5A2B` | `2,060` (`0x080C`) | Story & quest flags | `0x5220` chest flags, a bit a chest (its number in `treasurebox.dat`, set = opened); `0x54A0` (live `0x08B2E004`) the script variables, `i32` each: variable *n* of the scripts is at `0x54A0 + 4 × (n − 65536)`. Known: `65541` = `0x54B4` `story_step` (`< 10100` = Prologue; `>= 10000` = active story), `65547` endings seen, `65588` password characters beaten (a bit each), `65598` robots of the ultimate dream tournament already there (a bit each) |
 | `0x5A2C–0x5A67` | `60` (`0x003C`) | Auxiliary state | End of Body CRC range (`body_crc` ends at `0x5A67`) |
 | `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
 | `0xFC70–0xFFFF` | `912` (`0x0390`) | Trailing padding | Outside all 4 CRCs |

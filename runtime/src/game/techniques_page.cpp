@@ -188,7 +188,7 @@ public:
     TechniquesScreen() : PageScreen(kMoves) {}
 
 private:
-    bool wanted() const override { return !memory.u8(kInMatch) && !memory.u8(kOtherTeam) && memory.u8(kUse) != 6; }
+    bool wanted(uint32_t) const override { return !memory.u8(kInMatch) && !memory.u8(kOtherTeam) && memory.u8(kUse) != 6; }
 
     // The facts depend on the player, whom they may correct.
     void read(const Game &game, uint32_t screen) {
