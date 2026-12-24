@@ -36,8 +36,11 @@ u8 argument, u8 size (header included).
 - `shop.dat`: 64 bytes a shop, 32 items (0: none). `ShopName.dat`: a line a shop, CR LF; `0` for the lines
   without a shop.
 - `BinderData_AREA.dat`: 44 bytes a line: u16 group, u16 area number, name (32 bytes).
-- `usearch.dat`: 44 bytes a line: the player's number at 0x24, the area number at 0x28. The byte 0x26 is probably
-  a line of `ScoutData`/`HeadhuntData` (level, price): **not checked**.
+- `usearch.dat`: 44 bytes a line: the player's number at 0x24, a price line at 0x26 (as 0x2C on DS: a line, from
+  1, of `ScoutData.dat` and `HeadhuntData.dat`: u16 count, then level and cost), the area number at 0x28.
+  **Not checked in the game**: 247 of the 438 players who wait somewhere have line 10 (level 4, cost 10) and no
+  area, which looks like a default. `JinmyakuLV.dat` (u16 count, then player and level) has 155 players, from
+  level 4 to 36; the 93 of them on line 201 have other levels there than that line's.
 - `item.dat`: 44 bytes, every byte hidden as the name's are (`rotl6(b ^ 0xAD)`):
 
 | Offset | What |
@@ -45,6 +48,14 @@ u8 argument, u8 size (header included).
 | 32 | kind, as on DS (1 drink, 2 food, 3 meal, 12 key, 14 formation, 15 manual, 17 tactic, 21 shirt, 22 boots, 23 gloves, 24 bracelet, 25 pendant); 18 a tactic that is a special technique; 9 tickets, maps and other things |
 | 31, 34 | value, low and high byte: the technique of a manual (373 of 377 have its very name, the 4 others a shortened one or an unnamed technique) |
 | 35, 30 | price, low and high byte: every item sold has a round one (10 to 30,000) |
+
+## Characters of the story
+
+The first argument of 0x305A is the character: a player's number, or from about 1000 on a passer-by, who has no
+name in `unitbase.dat`. The scripts 3502xxxx (one a map, numbered like the map's 3504xxxx) place those who stand
+there, between two values of the story's progress (variable 65541, chapter × 10,000): only 12 of them have a name.
+The scripts 3201 to 3211 place the characters of the scenes, chapter by chapter, but 1,746 of these records name no
+map before them, so where each happens is not known from the script alone.
 
 ## Areas of the maps
 
