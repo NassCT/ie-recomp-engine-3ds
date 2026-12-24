@@ -1,9 +1,8 @@
 """walkxy.py X Z [tolerance]: walks Mark to the world point (X, Z) of the loaded map, fleeing random battles.
 
-The field camera's matrix sits at 0x1400F26C (3x4, row-major): its translation is Mark's position plus a fixed
-offset (0, ~17.7, ~22.4) while the camera has not been turned with L/R (loading a quick save resets it). With the
-default camera, right = +X and down = +Z. Prints ARRIVED, STUCK (blocked: go round with a waypoint first),
-MAP_CHANGED or OUT. Usage (with IE3_PLAY_SESSION set): walkxy.py -14.5 -4
+The point the field camera looks at is Mark's place (20.12 fixed point, at 0x4C of the object 0x08B1E100 points to):
+right also where the camera stops at the walls of a room. Right = +X and down = +Z with the default camera. Prints
+ARRIVED, STUCK (blocked: go round with a waypoint first), MAP_CHANGED or OUT. Usage (with IE3_PLAY_SESSION set): walkxy.py -14.5 -4
 `walkxy.py` with no arguments prints Mark's position.
 
 Known points (world X, Z):
@@ -17,17 +16,13 @@ from pathlib import Path
 
 import ie3lib as m
 
-VA_CAMERA = 0x1400F26C
-CAMERA_DZ = 22.4
+VA_VIEW_PTR = 0x08B1E100
 SPEED = 0.16  # world units per frame, walking
 
 
 def position():
-    pid, base = m.proc()
-    with open(f"/proc/{pid}/mem", "rb") as f:
-        f.seek(base + VA_CAMERA)
-        mat = struct.unpack("<12f", f.read(48))
-    return mat[3], mat[11] - CAMERA_DZ
+    v = struct.unpack("<3i", m.read_bytes(m.read_u32(VA_VIEW_PTR) + 0x4C, 12))
+    return v[0] / 4096, v[2] / 4096
 
 
 def step_command(dx, dz, tol):
@@ -40,7 +35,7 @@ def step_command(dx, dz, tol):
     return f"hold {'+'.join(k for k in (v, h) if k)} {frames}g"
 
 
-def walk(tx, tz, tol=0.6, steps=80):
+def walk(tx, tz, tol=0.6, steps=80, flee=True):
     map0 = m.get_state()["map"]
     stuck, last = 0, None
     for _ in range(steps):
@@ -48,6 +43,8 @@ def walk(tx, tz, tol=0.6, steps=80):
         if st["map"] != map0:
             return "MAP_CHANGED " + st["map"]
         if st["mgr"] != "Adventure":
+            if not flee:
+                return "MATCH"
             subprocess.run([sys.executable, str(Path(__file__).with_name("flee.py"))], check=False)
             m.send(["hold a 2g", "wait 20g"])
             last = None

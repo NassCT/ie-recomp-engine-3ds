@@ -64,6 +64,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
     runtime/src/game/dialogue_view.cpp
@@ -820,6 +821,7 @@ add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
 )
 target_include_directories(test_button_play PRIVATE runtime/src)
