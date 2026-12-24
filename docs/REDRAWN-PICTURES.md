@@ -54,7 +54,7 @@ The words inside the pictures of the menus (buttons, titles, lists, names of the
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. Left in pixels:
 the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, and what the table missed.
-With the console's own font (`text_font = ds`) the words stay in pixels, whatever the textures are.
+With the console's own font (`text_font = ds`) the words keep their own letters, whatever the textures are (`hd_textures` only smooths them).
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it
 looks blurred. With a font other than the console's, or with HD textures, the automatic 3D resolution starts at x4 instead of x2 (`auto_start_scale`, `sdl.cpp`); a PC
