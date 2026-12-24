@@ -279,7 +279,7 @@ struct CachedTexture {
     std::shared_ptr<const game::control_words::Image> ours;
     int redrawn = 1; // so many times larger than the game's (redraw.h)
     bool again = false; // the pictures were drawn again then
-    bool opaque = false; // no transparent pixel in the game's own
+    bool opaque = false; // no transparent pixel
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -922,7 +922,6 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     it->second.again = again && !redrawn_too_big;
     if (is_hd_out) *is_hd_out = it->second.is_hd;
     if (controls_out) *controls_out = ours != nullptr || larger > 1;
-    it->second.opaque = false;
     TextureUpload u{it->second.tex, {}, w, th};
     if (hd) {
         u.rgba = hd->rgba;
@@ -932,14 +931,14 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         u.rgba.resize(size_t(t.width) * t.height * 4);
         decode_texture(t, u.rgba.data());
         dump_hd(t, h, u.rgba);
-        size_t i = 3;
-        while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
-        it->second.opaque = i >= u.rgba.size();
-        if (opaque_out) *opaque_out = it->second.opaque;
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
         if (larger > 1) u.rgba = draw_again(t, h, larger, u.rgba);
     }
+    size_t i = 3;
+    while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
+    it->second.opaque = i >= u.rgba.size();
+    if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
     return it->second.tex;
@@ -2595,7 +2594,8 @@ void end_draw() {
 
 // A black opaque rectangle over the whole small screen: IE3 hides the small screen with one during the 3D scenes of a match.
 bool black_veil(const DrawRec &d) {
-    if (!d.veil || d.count != 6 || d.color->screen == ScreenKind::Top) return false;
+    if (!d.veil || d.count != 6 || d.color->screen != ScreenKind::Bottom) return false;
+    if (!top_has_3d()) return false; // a fade between two menus: the large screen must not change place for it
     // the part of the target the console shows: its memory can be larger
     const float shown_w = float(240 * d.color->scale), shown_h = float(320 * d.color->scale);
     const auto covers = [&](float x, float y, float w, float h) { return x <= 0 && y <= 0 && x + w >= shown_w && y + h >= shown_h; };
