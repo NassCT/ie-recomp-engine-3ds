@@ -91,6 +91,7 @@ add_library(runtime OBJECT
     runtime/src/game/shirts_page.cpp
     runtime/src/game/tournament_page.cpp
     runtime/src/game/train_page.cpp
+    runtime/src/game/relations_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
@@ -1022,6 +1023,20 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_relations_rules
+    runtime/tests/test_relations_rules.cpp
+)
+target_include_directories(test_relations_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_relations_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_relations_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_relations_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_relations_rules COMMAND test_relations_rules)
 
 add_executable(test_train_rules
     runtime/tests/test_train_rules.cpp
