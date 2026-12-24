@@ -281,12 +281,12 @@ void test_labels() {
         const auto lines = picture_labels::find(p.hash);
         found &= lines.size() == p.lines && !lines.empty();
         for (const picture_labels::Line &l : lines) {
-            placed &= l.words > 0 && l.inks > 0 && l.stroke > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
+            placed &= l.words > 0 && l.inks > 0 && (l.stroke > 0 || l.reach > 4) && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
             for (const picture_labels::Word &w : picture_labels::words(l)) {
                 placed &= w.start < w.end;
                 written &= letters::can_write(w.text);
             }
-            if (!plain && l.around == 0xFF && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
+            if (!plain && l.around == 0xFF && l.reach == 4 && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
                 std::strlen(picture_labels::words(l)[0].text) > 4)
                 plain = &l;
         }

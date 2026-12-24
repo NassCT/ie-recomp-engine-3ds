@@ -235,7 +235,7 @@ bool read(const uint8_t *rgba, int width, int height, Name &out) {
         const Shape &s = best[i];
         const bool wide = 2 * (s.end - s.start) > 3 * (s.bottom - s.top);
         const bool dot = std::strchr(".-'", s.text[0]) && !s.text[1] && !(team && wide); // the same dot, at three heights
-        const std::string text = !dot ? s.text : s.top > middle ? "." : s.bottom >= middle ? "-" : "'";
+        const std::string text = !dot ? s.text : s.bottom >= out.foot - (capital > 12) ? "." : s.bottom >= middle ? "-" : "'";
         if (!i || s.start - best[i - 1].end >= apart + (out.words.back().text == "l")) out.words.push_back({"", s.start, s.end});
         out.words.back().text += text, out.words.back().end = s.end;
     }
