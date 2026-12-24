@@ -44,6 +44,7 @@ struct Font {
     float capital = 0;  // the height of a capital, in pixels
     float baseline = 0; // from the top of a cell
     float apart = 0;    // how much farther the game moves its pen than our outlines do, in pixels
+    bool outlined = false; // white letters, black for one pixel around
     std::vector<Glyph> glyphs;
 };
 
@@ -85,17 +86,18 @@ public:
     struct Upload {
         int x, y, w, h;
         std::vector<uint8_t> alpha;
+        std::vector<uint8_t> white; // an outlined letter: its own part; empty for the others
     };
 
     // Null when the atlas is full: it starts again empty at the next begin().
-    const Picture *picture(uint32_t code, Face face, float em, float stretch, int phase);
+    const Picture *picture(uint32_t code, Face face, float em, float stretch, int phase, float rim = 0); // rim: of the outline, in pixels
     void begin();
     void clear();
     bool full() const { return full_; }
     std::vector<Upload> uploads; // the new ones: the caller takes them
 
 private:
-    using Key = std::tuple<uint32_t, Face, int, int, int>;
+    using Key = std::tuple<uint32_t, Face, int, int, int, int>;
     std::map<Key, Picture> pictures_;
     int x_ = 0, y_ = 0, row_ = 0;
     bool full_ = false;
@@ -110,5 +112,7 @@ float word_width(const std::string &text, float capital);
 // A word in the heavy one, its ink from `start` to `end` when the letters can be squeezed or stretched that much, on the
 // line `foot`: how much of each pixel of `cover` (width x height) it covers.
 void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
+// The same in the game's own letters, moved apart to fill the place.
+void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
 
 } // namespace letters

@@ -87,7 +87,7 @@ struct File {
     }
     bool is(size_t at, const char *mark) const { return has(at, 4) && !std::memcmp(data + at, mark, 4); }
 };
-constexpr uint16_t kFourBits = 11; // the only format read: 4 bits of alpha
+constexpr uint16_t kFourBits = 11, kColours = 4; // the formats read: 4 bits of alpha, or 4 of each colour (an outlined font)
 constexpr uint32_t kSheetFields = 32;
 
 struct Places {
@@ -214,7 +214,14 @@ void read_ink(const File &f, const Font &font, size_t sheet_at, int glyph, Glyph
             const int sx = x0 + x, sy = y0 + y;
             if (sx >= font.sheet_w || sy >= font.sheet_h) continue;
             const size_t texel = size_t(sy / 8 * (font.sheet_w / 8) + sx / 8) * 64 + size_t(morton(sx & 7, sy & 7));
-            const int two = f.u8(sheet_at + texel / 2), ink = texel & 1 ? two >> 4 : two & 15;
+            int ink;
+            if (font.outlined) { // white on black: the letter is what is light
+                const int rgba = f.u16(sheet_at + 2 * texel);
+                ink = ((rgba >> 8 & 15) * (rgba & 15) + 7) / 15;
+            } else {
+                const int two = f.u8(sheet_at + texel / 2);
+                ink = texel & 1 ? two >> 4 : two & 15;
+            }
             cover[size_t(y) * size_t(font.cell_w) + size_t(x)] = float(ink) / 15.0f;
             if (ink < kInk) continue;
             left = std::min(left, x), right = std::max(right, x + 1), top = std::min(top, y), bottom = std::max(bottom, y + 1);
@@ -262,14 +269,17 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     const File f{file, size};
     Places p;
     uint32_t pixels = 0, sheet_bytes = 0, count = 0;
-    if (!places(f, p) || !sheets_of(file, size, pixels, sheet_bytes, count) || f.u16(p.sheets + 18) != kFourBits) return nullptr;
+    if (!places(f, p) || !sheets_of(file, size, pixels, sheet_bytes, count)) return nullptr;
+    const uint16_t format = f.u16(p.sheets + 18);
+    if (format != kFourBits && format != kColours) return nullptr;
     auto font = std::make_shared<Font>();
+    font->outlined = format == kColours;
     font->cell_w = f.u8(p.sheets + 8), font->cell_h = f.u8(p.sheets + 9);
     font->columns = f.u16(p.sheets + 20), font->rows = f.u16(p.sheets + 22);
     font->sheet_w = f.u16(p.sheets + 24), font->sheet_h = f.u16(p.sheets + 26), font->sheets = int(count);
     const int each = font->columns * font->rows;
     if (each <= 0 || each > 4096 || count > 256 || font->cell_w < 4 || font->cell_h < 4 || (font->sheet_w | font->sheet_h) & 7) return nullptr;
-    if (uint32_t(font->sheet_w) * uint32_t(font->sheet_h) / 2 > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
+    if (uint32_t(font->sheet_w) * uint32_t(font->sheet_h) * (font->outlined ? 4 : 1) / 2 > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
     font->glyphs.resize(size_t(each) * count);
 
     // which letter each picture is
@@ -351,6 +361,34 @@ constexpr int kPhases = 4;                      // places inside a pixel
 constexpr float kLargest = 160;                 // pixels of the em: a letter larger than that is a drawing
 } // namespace
 
+// The letter and what is around it up to `reach`, with a smooth edge.
+static std::vector<uint8_t> widened(const std::vector<uint8_t> &ink, int w, int h, float reach) {
+    struct Step {
+        int x, y;
+        float part;
+    };
+    std::vector<Step> ring;
+    const int r = int(std::ceil(reach));
+    for (int y = -r; y <= r; y++)
+        for (int x = -r; x <= r; x++)
+            if (const float part = std::clamp(reach + 0.5f - std::sqrt(float(x * x + y * y)), 0.0f, 1.0f); part > 0) ring.push_back({x, y, part});
+    std::vector<float> out(ink.size());
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint8_t v = ink[size_t(y) * size_t(w) + size_t(x)];
+            if (!v) continue;
+            for (const Step &s : ring) {
+                const int tx = x + s.x, ty = y + s.y;
+                if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+                float &to = out[size_t(ty) * size_t(w) + size_t(tx)];
+                to = std::max(to, float(v) * s.part);
+            }
+        }
+    std::vector<uint8_t> alpha(ink.size());
+    for (size_t i = 0; i < alpha.size(); i++) alpha[i] = uint8_t(std::lround(std::max(out[i], float(ink[i]))));
+    return alpha;
+}
+
 void Atlas::clear() {
     pictures_.clear();
     uploads.clear();
@@ -362,8 +400,8 @@ void Atlas::begin() {
     if (full_) clear();
 }
 
-const Atlas::Picture *Atlas::picture(uint32_t code, Face which, float em, float stretch, int phase) {
-    const Key key{code, which, int(std::lround(em * kEmStep)), int(std::lround(stretch * kStretchStep)), phase};
+const Atlas::Picture *Atlas::picture(uint32_t code, Face which, float em, float stretch, int phase, float rim) {
+    const Key key{code, which, int(std::lround(em * kEmStep)), int(std::lround(stretch * kStretchStep)), phase, int(std::lround(rim * kEmStep))};
     if (const auto it = pictures_.find(key); it != pictures_.end()) return &it->second;
     if (full_) return nullptr;
     const Outlines &f = face(which);
@@ -373,7 +411,9 @@ const Atlas::Picture *Atlas::picture(uint32_t code, Face which, float em, float 
     const int glyph = stbtt_FindGlyphIndex(&f.info, int(code));
     stbtt_GetGlyphBitmapBoxSubpixel(&f.info, glyph, across, down, shift, 0, &x0, &y0, &x1, &y1);
     Picture p;
-    p.w = x1 - x0 + 2, p.h = y1 - y0 + 2, p.left = x0 - 1, p.top = y0 - 1;
+    const float reach = float(std::get<5>(key)) / kEmStep;
+    const int edge = 1 + int(std::ceil(reach)); // the transparent pixel, and the outline
+    p.w = x1 - x0 + 2 * edge, p.h = y1 - y0 + 2 * edge, p.left = x0 - edge, p.top = y0 - edge;
     if (p.w > kSide || p.h > kSide) return nullptr;
     if (x_ + p.w > kSide) x_ = 0, y_ += row_, row_ = 0;
     if (y_ + p.h > kSide) {
@@ -382,9 +422,10 @@ const Atlas::Picture *Atlas::picture(uint32_t code, Face which, float em, float 
     }
     p.x = x_, p.y = y_;
     x_ += p.w, row_ = std::max(row_, p.h);
-    Upload u{p.x, p.y, p.w, p.h, std::vector<uint8_t>(size_t(p.w) * size_t(p.h))};
-    if (p.w > 2 && p.h > 2)
-        stbtt_MakeGlyphBitmapSubpixel(&f.info, &u.alpha[size_t(p.w) + 1], p.w - 2, p.h - 2, p.w, across, down, shift, 0, glyph);
+    Upload u{p.x, p.y, p.w, p.h, std::vector<uint8_t>(size_t(p.w) * size_t(p.h)), {}};
+    if (x1 > x0 && y1 > y0)
+        stbtt_MakeGlyphBitmapSubpixel(&f.info, &u.alpha[(size_t(p.w) + 1) * size_t(edge)], x1 - x0, y1 - y0, p.w, across, down, shift, 0, glyph);
+    if (reach > 0) u.white = u.alpha, u.alpha = widened(u.white, p.w, p.h, reach);
     uploads.push_back(std::move(u));
     return &pictures_.emplace(key, p).first->second;
 }
@@ -436,10 +477,10 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
         w.letters.push_back(i);
         found.push_back({i, std::move(w)});
     }
-    const auto place = [&](size_t letter, const Word &w, Face which, float em, float stretch, float at, float line) {
+    const auto place = [&](size_t letter, const Word &w, Face which, float em, float stretch, float at, float line, float rim) {
         const float quarter = std::round(at * kPhases) / kPhases, whole = std::floor(quarter);
         const uint32_t code = letters[letter].font->glyphs[size_t(letters[letter].glyph)].code;
-        const Atlas::Picture *p = atlas.picture(code, which, em, stretch, int(std::lround((quarter - whole) * kPhases)));
+        const Atlas::Picture *p = atlas.picture(code, which, em, stretch, int(std::lround((quarter - whole) * kPhases)), rim);
         if (!p) return;
         Placed &o = out[letter];
         const float a = whole + float(p->left), b = line + float(p->top);
@@ -493,7 +534,7 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
                 last = &g, was = cell;
                 const float pen = (cell + g.pen + off) * w.wide;
                 const float em = font.capital * w.tall * g.tall / kGameCapital, stretch = g.wide * w.wide / (g.tall * w.tall);
-                place(w.letters[k], w, Face::Game, em, stretch, pen, std::round(w.line + g.foot * w.tall));
+                place(w.letters[k], w, Face::Game, em, stretch, pen, std::round(w.line + g.foot * w.tall), font.outlined ? w.tall : 0);
             }
         }
         return out;
@@ -524,7 +565,7 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
         const float from = w.start + (alone ? (wanted - natural * stretch) / 2 : 0) - first * em * stretch;
         const float line = std::round(w.line);
         for (size_t k = 0; k < w.letters.size(); k++) {
-            place(w.letters[k], w, kFace, em, stretch, from + pen[k] * em * stretch, line);
+            place(w.letters[k], w, kFace, em, stretch, from + pen[k] * em * stretch, line, font.outlined ? w.tall : 0);
         }
     }
     return out;
@@ -536,7 +577,7 @@ struct Pen {
     std::vector<std::pair<uint32_t, float>> at;
     float first = 0, last = 0;
 };
-Pen pen_of(const std::string &text) {
+Pen pen_of(const std::string &text, Face which) {
     Pen pen;
     float x = 0;
     for (size_t i = 0; i < text.size();) {
@@ -544,31 +585,21 @@ Pen pen_of(const std::string &text) {
         const size_t n = b(0) < 0x80 ? 1 : b(0) < 0xE0 ? 2 : 3;
         const uint32_t code = n == 1 ? b(0) : n == 2 ? (b(0) & 31) << 6 | (b(1) & 63) : (b(0) & 15) << 12 | (b(1) & 63) << 6 | (b(2) & 63);
         i += n;
-        const Shape s = shape(code, Face::Bold);
+        const Shape s = shape(code, which);
         if (pen.at.empty()) pen.first = s.left;
-        else x += kern(pen.at.back().first, code, Face::Bold);
+        else x += kern(pen.at.back().first, code, which);
         pen.at.emplace_back(code, x);
         pen.last = x + s.right, x += s.advance;
     }
     return pen;
 }
-} // namespace
 
-float word_width(const std::string &text, float capital) {
-    if (!face(Face::Bold).ok) return 0;
-    const Pen pen = pen_of(text);
-    return std::max(0.0f, pen.last - pen.first) * capital / kCapital;
-}
-
-void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
-    const Outlines &f = face(Face::Bold);
-    if (!f.ok) return;
-    const float em = capital / kCapital;
-    const auto [pen, first, last] = pen_of(text);
-    if (pen.empty() || last <= first) return;
-    const float stretch = std::clamp((end - start) / ((last - first) * em), 0.55f, 1.25f);
-    for (const auto &[code, at] : pen) {
-        const float px = start + (at - first) * em * stretch, whole = std::floor(px);
+void draw(const std::string &text, Face which, float em, float start, float stretch, float apart, float foot, std::vector<uint8_t> &cover, int width, int height) {
+    const Outlines &f = face(which);
+    const Pen pen = pen_of(text, which);
+    for (size_t i = 0; i < pen.at.size(); i++) {
+        const auto [code, at] = pen.at[i];
+        const float px = start + (at - pen.first) * em * stretch + float(i) * apart, whole = std::floor(px);
         const float across = em * f.unit * stretch, down = em * f.unit;
         const int glyph = stbtt_FindGlyphIndex(&f.info, int(code));
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -584,6 +615,29 @@ void draw_word(const std::string &text, float capital, float start, float end, f
                 to = std::max(to, ink[size_t(y - y0) * size_t(x1 - x0) + size_t(k - x0)]);
             }
     }
+}
+} // namespace
+
+float word_width(const std::string &text, float capital) {
+    if (!face(Face::Bold).ok) return 0;
+    const Pen pen = pen_of(text, Face::Bold);
+    return std::max(0.0f, pen.last - pen.first) * capital / kCapital;
+}
+
+void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
+    if (!face(Face::Bold).ok) return;
+    const float em = capital / kCapital, natural = word_width(text, capital);
+    if (natural <= 0) return;
+    draw(text, Face::Bold, em, start, std::clamp((end - start) / natural, 0.55f, 1.25f), 0, foot, cover, width, height);
+}
+
+void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
+    if (!face(Face::Game).ok) return;
+    const Pen pen = pen_of(text, Face::Game);
+    const float em = capital / kGameCapital, natural = (pen.last - pen.first) * em;
+    if (natural <= 0) return;
+    const float apart = pen.at.size() > 1 ? std::max(0.0f, end - start - natural) / float(pen.at.size() - 1) : 0;
+    draw(text, Face::Game, em, start, std::min(1.0f, (end - start) / natural), apart, foot, cover, width, height);
 }
 
 } // namespace letters

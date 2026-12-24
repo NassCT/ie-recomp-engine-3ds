@@ -80,7 +80,8 @@ void write(const Sheet &sheet, const uint8_t *rgba, uint8_t *large, int width, i
         const float capital = float((sheet.foot - sheet.top) * scale), middle = float((start + end) * scale) / 2;
         const float natural = letters::word_width(sheet.lines[n], capital), wide = std::min(natural, float((end - start) * scale));
         std::vector<uint8_t> cover(size_t(w) * size_t(h));
-        letters::draw_word(sheet.lines[n], capital, middle - wide / 2, middle + wide / 2, float(foot * scale), cover, w, h);
+        if (sheet.outlined) letters::draw_word(sheet.lines[n], capital, middle - wide / 2, middle + wide / 2, float(foot * scale), cover, w, h);
+        else letters::draw_spaced(sheet.lines[n], capital, float(start * scale), float(end * scale), float(foot * scale), cover, w, h);
 
         const auto covered = [&](int x, int y) { return x < 0 || y < 0 || x >= w || y >= h ? 0 : int(cover[size_t(y) * size_t(w) + size_t(x)]); };
         // how far the outline goes: a little more than the game's pixel, round

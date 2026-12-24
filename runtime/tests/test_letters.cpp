@@ -238,6 +238,13 @@ void test_lines() {
     check(high > 50 && low > 50 && dark > 200, "a line is written with the game's shading and its outline");
     check(!after, "an empty line stays empty");
     check(std::abs((first + last) / 2 - 25 * kScale) <= 2, "in the middle of the game's");
+    // the game's own letters, moved apart to go from end to end
+    std::vector<uint8_t> cover(200 * 60);
+    letters::draw_spaced("Oui", 40, 20, 180, 50, cover, 200, 60);
+    int from = 200, to = 0;
+    for (int i = 0; i < 200 * 60; i++)
+        if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
+    check(std::abs(from - 20) <= 2 && std::abs(to - 180) <= 2, "a spaced word fills its place");
 }
 
 } // namespace
