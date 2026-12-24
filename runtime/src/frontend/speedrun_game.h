@@ -96,6 +96,7 @@ private:
     void split(const std::string &name, const std::string &key);
     void match_started();
     void match_ended();
+    void match_left(const ie3_save::Ie3MemoryState &st); // its scene is over: the match too, or only its first half
     void story_end();
     void stats_follow_clock(); // the match's statistics at this moment of the game's clock
 
@@ -122,14 +123,27 @@ private:
     int64_t state_samples_ = 0;
     int64_t match_samples_ = 0;
     bool card_pending_ = false;
+    // A story scene can play between the halves: the Play scene ends, and the second half is another one. A match
+    // left in its first half waits (`held_`) until that second half, or anything that says it was the end.
+    bool second_half_ = false;
+    bool held_ = false;
+    bool restoring_ = false; // that second half's scene starts at 0-0, before the game puts the score back
+    bool held_jumped_ = false; // a state loaded or a rewind since: maybe another moment, so never the end
+    bool resumed_ = false;     // in that second half
+    int held_step_ = 0;
+    int held_goals_[2] = {0, 0};
+    uint32_t match_clock_ = 0; // the match's clock at the last state()
     // The statistics twice a second, by the game's clock.
     struct Moment {
         MatchStatsTracker stats;
         int64_t samples = 0;
+        bool second_half = false;
     };
+    Moment held_stats_; // of the first half, for a rewind back into the scene
     std::map<uint64_t, Moment> moments_;
     uint64_t last_moment_ = 0;
     bool jumped_ = false;     // the clock jumped since the last frame of a match read
+    bool replaying_ = false;  // a goal replay: the memory is another moment's
     uint64_t jump_until_ = 0; // until then, a change of scene comes from that jump
 };
 

@@ -80,6 +80,11 @@ inline constexpr uint32_t kVaOpponentName = 0x08B3D730u;
 inline constexpr size_t kVaOpponentNameMaxLen = 23;
 inline constexpr uint32_t kVaMatchFlags = 0x08B3D9B2u;
 inline constexpr uint16_t kMatchFlag4v4Bit = 0x4000u;
+// u16 of the match's setup: 1 while a match plays its second half as a scene of its own, after a story scene at
+// half-time (Unicorn, step 71200); 0 for any other match.
+inline constexpr uint32_t kVaMatchSecondHalf = 0x08B3D9B0u;
+// The match clock (u32, ie3_match_memory.h): from 0 in each half.
+inline constexpr uint32_t kVaMatchClock = 0x08B40A60u;
 inline constexpr uint32_t kVaLiveChapter = 0x08B40F66u;
 inline constexpr uint32_t kVaBattles4v4Won = 0x08B40FB0u;
 inline constexpr uint32_t kVaMatches11v11Won = 0x08B41050u;
@@ -142,6 +147,8 @@ struct Ie3MemoryState {
     uint32_t battles_4v4_won = 0;
     uint16_t matches_11v11_won = 0;
     bool is_4v4 = false;
+    bool second_half_scene = false; // kVaMatchSecondHalf
+    uint32_t match_clock = 0;       // kVaMatchClock
     uint8_t home_score = 0;
     uint8_t away_score = 0;
     std::string location_name;
