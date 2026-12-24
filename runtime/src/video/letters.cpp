@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <thread>
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -303,14 +304,24 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     if (!seen) return nullptr;
     font->capital /= float(seen), font->baseline /= float(seen);
     if (font->capital < 4) return nullptr;
-    Tracer tracer(font->cell_w, font->cell_h, font->capital, font->baseline);
-    for (size_t i = 0; i < font->glyphs.size(); i++) {
-        Glyph &g = font->glyphs[i];
-        if (!g.code) continue;
-        Glyph same = g;
-        read_ink(f, *font, pixels + i / size_t(each) * sheet_bytes, int(i), same, cover);
-        tracer.trace(cover, g);
-    }
+    // a hundred milliseconds of work, shared out: the game waits for it once for each font
+    const size_t hands = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 8);
+    face(Face::Game); // read before they start
+    const auto trace = [&](size_t hand) {
+        Tracer tracer(font->cell_w, font->cell_h, font->capital, font->baseline);
+        std::vector<float> ink;
+        for (size_t i = hand; i < font->glyphs.size(); i += hands) {
+            Glyph &g = font->glyphs[i];
+            if (!g.code) continue;
+            Glyph same = g;
+            read_ink(f, *font, pixels + i / size_t(each) * sheet_bytes, int(i), same, ink);
+            tracer.trace(ink, g);
+        }
+    };
+    std::vector<std::thread> others;
+    for (size_t hand = 1; hand < hands; hand++) others.emplace_back(trace, hand);
+    trace(0);
+    for (std::thread &t : others) t.join();
     // how far the game moves its pen, in whole pixels: over the small letters, a little more or less than the outlines do
     const size_t widths = f.u32(p.info + 0x14) - p.base - 8;
     float more = 0;
@@ -448,7 +459,7 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
             const Letter &last = letters[b.letters.back()];
             const float gap = w.start - b.end;
             if (gap < -0.5f * w.wide || gap > kGap * l.font->capital * w.wide || (on && b.end <= on->end)) continue;
-            if (last.target != l.target || last.font->cell_h != l.font->cell_h || last.font->cell_w != l.font->cell_w) continue;
+            if (last.target != l.target || last.font != l.font) continue;
             if (std::fabs(b.wide - w.wide) > 0.02f * w.wide || std::fabs(b.tall - w.tall) > 0.02f * w.tall) continue;
             if (b.along[0] != w.along[0] || b.along[1] != w.along[1] || std::fabs(b.line - w.line) > 0.05f * w.tall) continue;
             on = &b;

@@ -841,6 +841,7 @@ uint64_t redrawn_clock = 0;
 bool redrawn_too_big = false; // no memory for one: the originals from then on
 
 int redraw_scale(const Texture &t, uint64_t h) {
+    if (t.format == 11) return 1; // 4 bits of alpha, the sheets of a font: "Game font" has the say on letters
     if (picture_lines::find(h)) return t.width * t.height >= 256 * 256 ? 4 : 8;
     const bool opaque = t.format == 1 || t.format == 3; // RGB8, RGB565: of that size, the pictures of a video
     return opaque && t.width * t.height >= 256 * 256 ? 1 : redraw::scale_for(t.width, t.height);

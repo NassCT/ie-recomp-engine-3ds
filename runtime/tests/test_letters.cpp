@@ -118,6 +118,15 @@ void test_words() {
     check(turned.ours && turned.across[1] < 0 && turned.down[0] > 0 && std::fabs(turned.at[0] + 1 - 20) <= 1.5f, "a turned text is written turned");
     up.across[0] = 3; // leaning
     check(!letters::write({up}, atlas, letters::Look::Sharp)[0].ours, "a leaning letter stays the game's");
+    // another font right after, with cells of the same size and more letters: not the same word
+    const std::vector<uint8_t> second = make_font({'H', 'o', 'n', 'x', 'y', 'z', 'a', 'b'}, 0);
+    const auto more = letters::read_font(second.data(), second.size());
+    check(more != nullptr, "a second font is read");
+    if (!more) return;
+    for (const letters::Look look : {letters::Look::Game, letters::Look::Sharp}) {
+        const std::vector<letters::Placed> two = letters::write({place(*font, 0, 10, 10, kSize), place(*more, 7, 35, 10, kSize)}, atlas, look);
+        check(look == letters::Look::Game || (two[1].ours && std::fabs(two[1].at[0] - 39) <= 1.5f), "two fonts on a line do not mix");
+    }
     // a full atlas starts again
     for (int i = 0; i < 400; i++) letters::write({place(*font, 0, 0, 0, 5 + float(i % 40) * 0.4f), place(*font, 3, 0, 100, 5 + float(i) * 0.04f)}, atlas, letters::Look::Sharp), atlas.begin();
     check(letters::write({place(*font, 0, 0, 0, kSize)}, atlas, letters::Look::Sharp)[0].ours, "a full atlas starts again");
