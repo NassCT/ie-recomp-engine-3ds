@@ -68,7 +68,8 @@ static bool inked(const uint8_t *p, std::span<const uint32_t> inks) {
     return p[3] && std::find(inks.begin(), inks.end(), colour(p)) != inks.end();
 }
 
-// The pixels of a smoothed line: those nearer to its colours than to what is behind, and the ones around them.
+// The pixels of a smoothed line: those a fifth of the way or more from what is behind to its colour (with an outline: those on the way
+// from the outline to the letters), and the ones around them.
 static void mark_soft(const Line &line, const std::vector<uint8_t> &rgba, std::vector<uint8_t> &gone, int width, int height) {
     using Colour = std::array<float, 3>;
     const auto rgb = [](uint32_t c) { return Colour{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
