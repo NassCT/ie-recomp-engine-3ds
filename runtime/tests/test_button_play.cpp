@@ -210,6 +210,28 @@ void test_set_piece() {
     CHECK(r.action.kind == Action::Kick && r.action.world_x == 330 << 12);
 }
 
+// While a penalty is set up nobody runs, whatever is held: the game waits for the taker to stand still.
+void test_penalty() {
+    for (const uint32_t piece : {4u, 8u}) {
+        Fake m;
+        Logic l;
+        m.w32(0x08B1E0C0, 0x15004000);
+        CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
+        m.w8(0x15004000 + 0x1A8, piece);
+        Result r = live(l, m, press(0, kUp));
+        CHECK(r.action.kind == Action::None && r.view.hints.empty());
+        CHECK((r.taken & (kA | kB)) == (kA | kB));
+        CHECK(live(l, m, press(kA)).action.kind == Action::None);
+        CHECK(live(l, m, press(kB)).action.kind == Action::None);
+        m.area(0, 0x14, 1, 1, 32, 16); // the time-out, if the game shows it
+        r = live(l, m, press(kSelect));
+        CHECK(r.action.kind == Action::Press && (r.taken & kSelect));
+        m.no_areas();
+        m.w8(0x15004000 + 0x1A8, 0);
+        CHECK(live(l, m, press(0, kUp)).action.kind == Action::Run);
+    }
+}
+
 void test_choice() {
     Fake m;
     Logic l;
@@ -497,6 +519,7 @@ int main() {
     test_play();
     test_defence();
     test_set_piece();
+    test_penalty();
     test_choice();
     test_placement();
     test_select();
