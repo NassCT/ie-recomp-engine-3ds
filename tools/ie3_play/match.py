@@ -109,6 +109,8 @@ def main():
             m.send([f"tap {x} {y} 4g", "wait 12g"] + fast)
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
+            if stall >= 6 and stall % 3 == 0:  # "Place a player near the ball": a tap of ours had moved him away
+                m.send(m.kicker_to_ball())
         elif vt2c == "PlayDialogue":
             m.send(["tap 272 224 4g", "wait 12g", "hold a 2g", "wait 8g"])
         elif vt2c == "MainPlayEventDummy":

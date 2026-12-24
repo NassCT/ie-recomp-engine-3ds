@@ -245,6 +245,21 @@ def set_friendship(value):
     return before
 
 
+def kicker_to_ball():
+    """The stylus stroke that puts the player nearest to the ball back on it, on the placement screen of a kick-off or
+    a set piece, whose view is centred on him. A tap on that screen can move him some 12 units away, and the game then
+    refuses to go on."""
+    live = read_match()
+    ours = [p for p in (live or {"players": {}})["players"].values() if p["team"] == 0 and (p["x"] or p["z"])]
+    if not ours:
+        return []
+    bx, bz = live["ball"][:2]
+    p = min(ours, key=lambda q: abs(q["x"] - bx) + abs(q["z"] - bz))
+    dx, dz = (max(-40, min(40, round(d))) for d in (bx - p["x"], bz - p["z"]))
+    return ([f"tap {160 + round(dx * k / 4)} {160 + round(dz * k / 4)} {6 if k == 0 else 4}g" for k in range(5)]
+            + ["wait 20g"])
+
+
 def force_home_plus1():
     """Puts the home side one goal ahead of the real score. Only for the second game of a story match, when the bot
     is still level or behind in the second half (project match rule: at most 2 games per match)."""
