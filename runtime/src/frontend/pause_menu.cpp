@@ -1116,11 +1116,24 @@ std::vector<std::string> resolution_names(int auto_scale) {
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
 // and with their words.
 
+// Whose screens the game shows.
+bool interface_row() {
+    static const char *const kValues[] = {"original", "original_hd", "new"};
+    Settings &s = settings();
+    section_header(ui::L("INTERFACE"), true);
+    int index = s.screens == "original" ? 0 : s.screens == "original_hd" ? 1 : 2;
+    if (!choice_row("disp_interface", ui::L("Game interface"), index, {ui::L("Original"), ui::L("Original HD"), ui::L("New interface")},
+                    ui::L("Original: the console's screens. Original HD: the same ones, smoothed. New: our own screens. Change at any time, your game stays the same.")))
+        return false;
+    s.screens = kValues[std::clamp(index, 0, 2)];
+    return true;
+}
+
 // What changes the picture itself.
 bool picture_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("PICTURE"), true);
+    section_header(ui::L("PICTURE"));
 
     int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
     const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
@@ -1319,8 +1332,6 @@ bool advanced_rows() {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
-    changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
-                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the menu, the team's screens and the matches."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
@@ -1359,7 +1370,8 @@ bool advanced_rows() {
 }
 
 void draw_display_page() {
-    bool changed = picture_rows();
+    bool changed = interface_row();
+    changed |= picture_rows();
     changed |= screens_rows();
     changed |= advanced_rows();
     if (!changed) return;
@@ -3713,7 +3725,7 @@ void restore_page() {
         s.resolution = d.resolution_3d;
         s.filter_mode = d.filter;
         s.smooth_textures = d.smooth_textures;
-        s.native_screens = d.native_screens;
+        s.screens = d.screens;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;
@@ -5420,6 +5432,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "help_page.h"
 #include "shirts_page.h"
 #include "tournament_page.h"
+#include "train_page.h"
 #include "field_menu.h"
 
 namespace frontend::pause_menu {
@@ -5450,6 +5463,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
         case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
         case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
+        case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

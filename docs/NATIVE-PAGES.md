@@ -2,11 +2,12 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament**, the **training spots** and the **field's menu** that opens them.
 
-Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
-`[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
-finished it will be on for everyone, without a setting.
+They are the *New* choice of Pause › Display › « Game interface », on at the start and changed at once, without a restart
+(`interface` under `[video]`, the DS games' key): `original` is the console's own screens and dialogue box, `original_hd`
+the same ones drawn again with smooth outlines, `new` ours, with the matches (IE3-MATCH.md) and the dialogue box.
+`NTR_INTERFACE` in the environment wins, to compare; without a window it is `original` unless that one is given.
 
 ## How it works
 
@@ -42,6 +43,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/records_page.cpp` | the records |
 | `game/shirts_page.cpp` | the shirts |
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
+| `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
@@ -50,7 +52,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `tournament_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `tournament_page.h`, `train_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -317,11 +319,31 @@ Its screen (class 0x00F3F748) has the number of the table at +0x1C, taken from t
 The names are those of `logic/team.pkb`, in the game's language, and the emblems those of `emblem_l`. The four teams Japan never
 meets have neither: their names are ours, their emblems cut out of the first picture.
 
+## Training spots
+
+Two screens of the story, one page here: who trains the spot's stat, with its price and how far each can still go, then what
+the training gave, with all the player's stats. The spot is the scenes' argument (`0x08B3D684`), 1 to 9: the seven stats in the sheet's order, then FP
+and TP. Spots 1 to 9 all cost the same: `logic/TokkunData.dat`, its first line, by how many times the player has trained (+0x5D of
+what the save keeps of them, 19 at most); the lines after it are the gains, three for each spot, the second drawn 20 times in a
+hundred and the third 10.
+
+The game asks its question after the choice; the page says before it who is at their best, who is too dear, and, for a player whose points are all given, the
+stat that goes down in exchange (the game's own functions are asked, for one point: `0x14CBEC` how far, `0x14C8E8` whether it takes, `0x280318`
+what the other loses, `0x14CB48` which one).
+
+Who trains (class 0x00F4140C): the state is at +0x10 (6 ready, 7 leaving), what it does at +0x14 (0 the list, 1 the question, 2 a message),
+the players at +0x90, 44 bytes each, their number at +0x24 of it. To pay, the page puts the screen on the last frame of a "yes"
+and lets its own function take the points, tell the story who was chosen and leave.
+
+What it gave (class 0x00F3DE08): the game trains the player as this screen opens, so the page only reads it: who at +0x5C, the
+spot at +0x60, before and after at +0x68 and +0x6C, the same of the stat that went down at +0x70 and +0x74 and its spot at +0x78,
++0x7C as far as they go. Its state is at +0x10, 5 ready, 6 leaving.
+
 ## The game's settings
 
 "System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on (not over the game's own
 screen, nor in a goal watched again). What holding B does, what the
-sound is set for, and the game's own levels of the music and the effects. With the new screens off, the game's screen opens as before and the
+sound is set for, and the game's own levels of the music and the effects. With the game's own screens, the game's screen opens as before and the
 General page has them too.
 
 They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the

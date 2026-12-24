@@ -55,7 +55,7 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
 | Small screen out of the way: up during a dialogue, the field's menu, a match's commands; 4:3 menus beside it | yes (2026-12-23) | yes | fixed | `SmallScreenLift`, `raised_pip`, `beside_pip` (`screen_layout.h`); what is open is read in the game's memory (`button_play::reading`). IE3 hides an empty small screen at once, the DS fades it |
-| Match display drawn by the port | yes, being finished (`[video] native_screens`) | yes, a test (« New screens (test) », Advanced, off by default) | fixed | score, map, card, face to face, commands and their cost; see `IE3-MATCH.md` |
+| Match display drawn by the port | yes, being finished (`[video] interface = new`) | yes, the same choice (Display › « Game interface ») | fixed | score, map, card, face to face, commands and their cost; see `IE3-MATCH.md` |
 | **ADVANCED** VSync, Frame rate, Renderer | yes | yes | same | no Direct3D 12 on IE3 yet |
 | 3D test | yes | none | 3DS | compares the DS's two ways of drawing the 3D |
 | Performance benchmark | removed from the menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it; Auto makes it useless otherwise |
@@ -207,7 +207,7 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 | FPS in the window title, [<< rewinding], [>> fast forward], [A turbo] | yes | yes | same |
 | Window icon from the cartridge | yes | yes | same |
 | The story's dialogue box drawn by the port (name, face, text, answers), dark theme | yes | yes | fixed: `docs/DIALOGUE-BOX.md` |
-| The port's own pages for the players, the items, the equipment, the techniques, the formation, the save, the shops, the two indexes, the blog, the records, the help, the shirts, the tournament and the field's menu, off by default (Display › Advanced › « New screens (test) »; `[video] native_screens`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
+| The port's own pages for the players, the items, the equipment, the techniques, the formation, the save, the shops, the two indexes, the blog, the records, the help, the shirts, the tournament, the training spots and the field's menu: the choice « New » of Display › « Game interface » (`[video] interface`) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
 | The game's own settings in the pause menu, General page (« Paramètres » of the field's menu opens it with the new screens on) | yes | yes | fixed: `docs/NATIVE-PAGES.md` |
 
 ## Count

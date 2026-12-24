@@ -130,10 +130,9 @@ void set_match_difficulty(const std::string &chosen) {
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
-// NTR_NATIVE_SCREENS=1/0 (as on the DS engine) wins over the setting.
-void set_native_screens(bool chosen) {
-    static const char *const forced = std::getenv("NTR_NATIVE_SCREENS");
-    const bool on = forced ? std::strcmp(forced, "0") != 0 : chosen;
+// Whose screens the game shows ([video] interface).
+void set_screens(const std::string &chosen) {
+    const bool on = chosen == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
 }
 
@@ -1815,7 +1814,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
-                set_native_screens(hs.native_screens);
+                set_screens(hs.screens);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1936,6 +1935,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        const char *const asked = std::getenv("NTR_INTERFACE");
+        s.screens = asked ? asked : "original"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -1975,6 +1976,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     s.load();
+    if (const char *asked = std::getenv("NTR_INTERFACE")) s.screens = asked; // as on the DS engine: for a script, a comparison
     if (cli_dump) {
         std::error_code ec;
         auto absolute = std::filesystem::absolute(cli_dump, ec);
@@ -4681,7 +4683,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        set_native_screens(s.native_screens);
+        set_screens(s.screens);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -4990,9 +4992,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
