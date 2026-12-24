@@ -12,6 +12,8 @@ Attacks!* (`AXGP`, `AXGZ`) plays the `inazuma3_ogre` tree, *Bomb Blast* and *Lig
 Worked out on the English, French and German *Team Ogre Attacks!* cartridge (`CTR-P-AXGP`), from
 the tables and from 59 real saves of the story (prologue to chapter 4).
 
+Places, chests, players to recruit, shops and items: see [`IE3-WORLD.md`](IE3-WORLD.md).
+
 ## The tool
 
 ```sh
