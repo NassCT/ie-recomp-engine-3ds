@@ -61,6 +61,15 @@ inline bool present_needs_linear(float native_w, float native_h, float dst_px_w,
     return present_minifies(native_w, native_h, dst_px_w, dst_px_h);
 }
 
+// Whether the frame's pixels do not each cover a whole number of window pixels: 240 rows in 540 make rows of two and
+// of three, and a line one row thick is bold here and thin there. Sampling must then share the pixels between two rows.
+// Not for a frame larger than its area (a 3D drawn at x3), whose nearest pixels are as fine as the window's.
+inline bool present_needs_even(float frame_h, float dst_px_h) {
+    if (!(frame_h > 0.0f) || !(dst_px_h > frame_h + 0.5f)) return false;
+    const float times = dst_px_h / frame_h, whole = float(int(times + 0.5f));
+    return (times > whole ? times - whole : whole - times) * frame_h > 0.5f;
+}
+
 inline Rect pip_rect_for_spot(int spot_idx, float canvas_w, float canvas_h, float small_w, float small_h,
                               int size_pct) {
     constexpr float kMargin = 4.0f;

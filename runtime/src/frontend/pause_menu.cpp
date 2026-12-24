@@ -1156,8 +1156,13 @@ bool picture_rows() {
         changed = true;
     }
 
-    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
-                          ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."));
+    const bool as_console = s.screens == "original"; // the console's picture, its smoothing with it
+    bool smooth = s.smooths_textures();
+    if (toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), smooth,
+                   as_console ? ui::L("The Original interface keeps the console's own smoothing.")
+                              : ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."),
+                   as_console))
+        s.smooth_textures = smooth, changed = true;
 
     int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
     if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
