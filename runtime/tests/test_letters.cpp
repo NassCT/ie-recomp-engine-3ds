@@ -192,6 +192,28 @@ void test_pictures() {
     for (size_t i = 0; i < noise.size() / 4; i++) noise[4 * i] = uint8_t(i * 7 % 5 * 50), noise[4 * i + 3] = 255;
     check(!picture_words::read(noise.data(), 128, 16, name), "nor is a drawing");
 
+    // a name with only an outline, that has its own shadow: three bars, a word
+    std::vector<uint8_t> bars(64 * 32 * 4);
+    const auto put = [&](int x0, int y0, int x1, int y1, uint8_t v) {
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) std::fill_n(&bars[size_t(y * 64 + x) * 4], 3, v), bars[size_t(y * 64 + x) * 4 + 3] = 255;
+    };
+    for (const uint8_t v : {16, 57, 255})
+        for (int i = 0; i < 3; i++) {
+            const int x = 10 + 5 * i, out = v == 255 ? 0 : 2, drop = v == 16;
+            put(x - out + drop, 7 - out + drop, x + 4 + out + drop, 25 + out + drop, v);
+        }
+    check(picture_words::read(bars.data(), 64, 32, name), "the name of a team is read");
+    check(name.words.size() == 1 && name.words[0].text == "III", "its letters");
+    check(name.top == 7 && name.foot == 25 && name.reach == 2, "where they are, and how wide their outline is");
+    check(name.outline[0] == 57 && name.drop[0] == 16 && !name.shadow[3], "its outline has a shadow, its letters have none");
+    std::vector<uint8_t> plate = bars;
+    for (size_t i = 0; i < plate.size(); i += 4)
+        if (plate[i] != 255) std::fill_n(&plate[i], 3, uint8_t(57)), plate[i + 3] = 255;
+    check(!picture_words::read(plate.data(), 64, 32, name), "letters on a plate are left alone");
+    put(40, 10, 48, 18, 16);
+    check(!picture_words::read(bars.data(), 64, 32, name), "so are letters beside a drawing");
+
     picture_words::Name made;
     made.words = {{"Tir", 6, 30}, {"\xC3\xA9", 40, 48}};
     made.top = 4, made.foot = 12, made.left = 3, made.right = 52;
@@ -246,6 +268,13 @@ void test_lines() {
     for (int i = 0; i < 200 * 60; i++)
         if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
     check(std::abs(from - 20) <= 2 && std::abs(to - 180) <= 2, "a spaced word fills its place");
+
+    std::fill(cover.begin(), cover.end(), uint8_t(0));
+    letters::draw_word("Card", 40, 30, 150, 50, cover, 200, 60, true);
+    from = 200, to = 0;
+    for (int i = 0; i < 200 * 60; i++)
+        if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
+    check(std::abs(from - 30) <= 2 && std::abs(to - 150) <= 2, "a heavy word fills its place when asked to");
 }
 
 void test_labels() {
@@ -259,12 +288,12 @@ void test_labels() {
         const auto lines = picture_labels::find(p.hash);
         found &= lines.size() == p.lines && !lines.empty();
         for (const picture_labels::Line &l : lines) {
-            placed &= l.words > 0 && l.inks > 0 && l.stroke > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
+            placed &= l.words > 0 && l.inks > 0 && (l.stroke > 0 || l.reach > 4) && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
             for (const picture_labels::Word &w : picture_labels::words(l)) {
                 placed &= w.start < w.end;
                 written &= letters::can_write(w.text);
             }
-            if (!plain && l.around == 0xFF && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
+            if (!plain && l.around == 0xFF && l.reach == 4 && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
                 std::strlen(picture_labels::words(l)[0].text) > 4)
                 plain = &l;
         }
@@ -313,6 +342,25 @@ void test_labels() {
     check(inked > 100, "the word is written in its colour");
     check(!outside, "nothing is written around it");
     check(std::abs(first - word.start * kScale) <= kScale && std::abs(last - word.end * kScale) <= kScale, "from its start to its end");
+
+    // the big names of the techniques: heavier letters, a wide outline, here with a shadow of its own
+    picture_labels::Line big = *plain;
+    big.stroke = 0, big.reach = 8, big.drop = 0x0000FF;
+    game[size_t(plain->bottom * width + word.start) * 4 + 2] = 255, game[size_t(plain->bottom * width + word.start) * 4 + 1] = 0; // the game's shadow
+    fill(large);
+    picture_labels::write({&big, 1}, game.data(), large.data(), width, height, kScale);
+    int names = 0, shadows = 0, far = 0;
+    for (int y = 0; y < height * kScale; y++)
+        for (int x = 0; x < width * kScale; x++) {
+            const uint8_t *p = &large[size_t(y * width * kScale + x) * 4];
+            const uint32_t c = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+            names += c == ink, shadows += c == big.drop;
+            far += c != 0x005A00 && (y < (plain->top - 3) * kScale || y >= (plain->bottom + 4) * kScale || x < (word.start - 3) * kScale || x >= (word.end + 4) * kScale);
+        }
+    check(names > 100 && shadows > 20 && !far, "a wide outline and its shadow are drawn around the word only");
+    const std::vector<uint8_t> none = picture_labels::without({&big, 1}, game, width, height);
+    const uint8_t *shade = &none[size_t(plain->bottom * width + word.start) * 4];
+    check(shade[1] == 90 && shade[2] == 0, "the game's shadow is taken out too");
 }
 
 } // namespace

@@ -199,18 +199,23 @@ void log_match(const match_view::Match &v) {
             c.kind, c.element, c.cost, c.stage, c.series ? c.series : ' ', int(c.refusal));
 }
 
+// Nothing of a match is ours any more: none is played, or the buttons were given back to the game.
+void let_go() {
+    logic.reset();
+    pending = {};
+    press_left = 0;
+    publish({});
+    film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
+    score_known.reset(), goal_held.store(false, std::memory_order_relaxed), score_told.store(0, std::memory_order_relaxed);
+    if (faces_made) forget_portraits(), faces_made = false;
+    line_ups = {}, rewards = {}, met = {};
+    if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false, false), match_hide::announcing(false, false);
+}
+
 void on_pad(Ctx *ctx) {
     const uint32_t manager = ctx->r[0];
     if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) {
-        logic.reset();
-        pending = {};
-        press_left = 0;
-        publish({});
-        film_running.store(false, std::memory_order_relaxed), goal_announced.store(false, std::memory_order_relaxed);
-        score_known.reset(), goal_held.store(false, std::memory_order_relaxed), score_told.store(0, std::memory_order_relaxed);
-        if (faces_made) forget_portraits(), faces_made = false;
-        line_ups = {}, rewards = {}, met = {};
-        if (native_match.load(std::memory_order_relaxed)) publish_match({}, 0), match_hide::waiting(false), match_hide::placing(false, false), match_hide::announcing(false, false);
+        let_go();
         return;
     }
     const frontend::Input in = frontend::input();
@@ -334,8 +339,6 @@ bool on_touch(Ctx *ctx, RecompFn fn) {
     return false;
 }
 
-bool enabled = true; // the matches with the buttons
-
 void write_text(uint32_t manager) {
     const int speed = text_speed::speed.load(std::memory_order_relaxed);
     if (speed == text_speed::kGame || !memory.readable(manager + text_speed::kWindow, 0x3720)) return;
@@ -430,12 +433,18 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == music_volume::kSetVolume) return on_volume(ctx);
     if (target == kPadDispatch) play_harder(ctx);
     if (target == kEventPad) {
-        if (enabled && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
+        if (playing() && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_controls(ctx, ctx->r[0]);
         write_text(ctx->r[0]);
         return false;
     }
-    if (!enabled) return false;
+    static bool was_playing = false;
+    if (!playing()) {
+        if (was_playing) let_go();
+        was_playing = false;
+        return false;
+    }
+    was_playing = true;
     if (target == kTouchDispatch) return on_touch(ctx, fn);
     on_pad(ctx);
     return false;
@@ -448,6 +457,11 @@ constexpr uint32_t kManager = 0x08B48980u, kTownClass = 0x00F3E8A8u, kFieldMenuC
 std::atomic<bool> installed{false};
 
 } // namespace
+
+bool playing() {
+    static const char *const forced = std::getenv("NTR_BUTTON_PLAY");
+    return forced && *forced ? std::strcmp(forced, "0") != 0 : wanted.load(std::memory_order_relaxed);
+}
 
 bool reading() { // from the window's thread: a value read in the middle of a change is right on the next picture
     if (!installed.load(std::memory_order_acquire)) return false;
@@ -462,8 +476,6 @@ bool reading() { // from the window's thread: a value read in the middle of a ch
 
 void install() {
     installed.store(true, std::memory_order_release);
-    const char *off = std::getenv("NTR_BUTTON_PLAY");
-    enabled = !(off && std::strcmp(off, "0") == 0);
     kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad, music_volume::kSetVolume}, on_call);
 }
 

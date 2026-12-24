@@ -1,11 +1,12 @@
 # The game's texts and pictures drawn sharper
 
-Two settings of Pause › Display, whatever the interface:
+The game font is a setting of Pause › Display. The HD textures left the menu on 2026-12-24 (owner): off, code kept,
+`NTR_REDRAWN=1` shows them.
 
 | Setting | `[video]` | What |
 |---|---|---|
 | Game font | `text_font = ds`, `game_hd` (at the start), `sharp` | The letters of the game's texts: the console's pixels, the game's own letters as clean outlines, or the font of the menus |
-| HD textures | `hd_textures = false` (at the start) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
+| HD textures | none (`NTR_REDRAWN=1`) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
 
 The keys and their values are those of the DS games. `NTR_TEXT_FONT=ds|game_hd|sharp` and `NTR_REDRAWN=1|0` win over them, to
 compare. A file from before, with `interface = original` and no `text_font`, keeps the console's letters.
@@ -42,18 +43,26 @@ Texts that are pictures are written again too, with either font other than the c
 unless HD textures are on. The names of the special techniques are pictures of 128 × 16 made when the game was built (`IE3-IMAGES.md`): the buttons
 of a duel show them. `picture_words` reads one letter by letter, by the hash of each shape (`picture_letters.inc`), and
 writes it again in Barlow Semi Condensed Bold, the nearest to these letters, with its colours, its shadow and its outline; a badge after it stays. On Team
-Ogre Attacks! (English, French, German) 2363 of 2406 are read; the others (words that touch, « Up a tree! ») are only
+Ogre Attacks! (English, French, German) 2363 of 2406 are read, and those of nearly all special tactics; the others (words that touch, « Up a tree! ») are only
 redrawn. Spanish and Italian: the accents they alone have are not known yet.
+
+The names of the teams are pictures as well, in five sizes: before a match, over a formation, at the foot of the screen, on the
+scoreboard and in a penalty shoot-out. They have one outline, of one or two pixels, and no shadow under the letters; over a
+formation the outline has a shadow itself. The same code reads them: 3088 of 3098 in the same three languages (four of the
+others are empty). `Name::drop` and `Name::reach` say how they are drawn.
 
 Whole sentences are pictures too: the order over the buttons of a duel (a sheet of 19 lines) and « Oui » / « Non ».
 `picture_lines` knows such a sheet by its hash and holds the text of its lines; their width, colours and shading are read in
 the picture. Only the French ones for now.
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 4,750 lines in 1,010 pictures, French, English and German) says for each picture, by its hash,
+(`picture_labels.inc`, about 7,670 lines in 2,790 pictures, French, English and German) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
-around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. Left in pixels:
-the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, the small capitals over a duel ("Avantage"), titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
+around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
+and of the special tactics, shown during their scenes, are in the same table (1,105 pictures, `reach`: an outline wider than a
+pixel); those of the techniques have `stroke` 0: Barlow, as on the buttons. So are « Avantage final » and the name of the team
+over the total of a duel (677 pictures; `drop`: the outline has a shadow). Left in pixels:
+the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
 With the console's own font (`text_font = ds`) the words keep their own letters, whatever the textures are (`hd_textures` only smooths them).
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it

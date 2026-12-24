@@ -420,22 +420,13 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "pip_y = 65\n"
       << "pip_size = 30\n"
       << "smart_layout = true\n"
-      << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 4.\n"
+      << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 8.\n"
       << "resolution_3d = auto\n"
       << "; 60 FPS frame interpolation on the GPU renderer.\n"
       << "interpolate_3d = false\n"
       << "fullscreen = true\n"
-      << "; Image scaling: nearest, linear, sharp or lcd.\n"
-      << "filter = nearest\n"
-      << "; Bilinear filtering of the 3D world's textures (menus, HUD and 2D sprites always stay crisp).\n"
-      << "smooth_textures = false\n"
-      << "; The game's screens: original (the console's own) or native (the port's own dialogues, menus, pages and\n"
-      << "; matches, for the whole window).\n"
-      << "interface = original\n"
       << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
       << "text_font = game_hd\n"
-      << "; The 2D pictures drawn again larger, with smooth outlines.\n"
-      << "hd_textures = false\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
@@ -467,6 +458,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; (5 to 120) in memory; costs a little processor and memory.\n"
       << "rewind = true\n"
       << "rewind_seconds = 30\n"
+      << "; The matches with the buttons (move, pass, shoot); false: with the stylus or the mouse, as on the 3DS.\n"
+      << "button_play = true\n"
       << "; How fast the letters of a dialogue appear: game (the original), fast or instant (a page at once).\n"
       << "text_speed = game\n"
       << "; Match difficulty: normal (the original game), hard or expert (the rival team presses, marks, makes\n"
@@ -505,7 +498,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "reduce_flashes = false\n"
       << "hold_toggles = false\n"
       << "\n"
-      << "; Photo mode and goal replays (the pause menu's Photo page). size: a photo at 1 to 4 times the\n"
+      << "; Photo mode and goal replays: off in this version, these settings do nothing. size: a photo at 1 to 4 times the\n"
       << "; 3D resolution. replay_offer: a notice after each goal of a match offers its replay.\n"
       << "; replay_seconds: the replay starts 6, 10 or 15 seconds before the goal. replay_speed: 100, 50\n"
       << "; or 25 % (slow motion is silent). The replay needs rewind.\n"
@@ -605,29 +598,21 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "auto"));
     // A file from before the choice of the interface, with the size that came with it: the HD letters need a larger one.
-    if (res == "2" && ini.get("video", "interface", "").empty()) res = "auto";
+    if (res == "2" && !ini.has("video", "interface") && !ini.has("video", "text_font")) res = "auto";
     if (res == "auto") {
         v.resolution_3d_auto = true;
         v.resolution_3d = 2;
     } else {
         v.resolution_3d_auto = false;
-        v.resolution_3d = ini.get_int("video", "resolution_3d", 1, 4, 2);
+        v.resolution_3d = ini.get_int("video", "resolution_3d", 1, 8, 2);
     }
 
-    std::string flt = to_lower_ascii(ini.get("video", "filter", "nearest"));
-    // linear and sharp, of older files and launchers: the choice left that is closest
-    v.filter = flt == "lcd" ? "lcd" : "nearest";
-
-    v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
-    // native_screens, of older files, was the switch of a test: it says nothing of what is wanted now.
-    // original_hd and new are the names of older files.
+    // An older file may have a choice of screens; ours are off now (NTR_INTERFACE=native shows them).
     const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "")));
-    v.screens = screens == "native" || screens == "new" ? "native" : "original";
     // An older file that asks for the console's screens as they are asks for its letters too.
     const std::string letters = to_lower_ascii(trim_ascii(ini.get("video", "text_font", screens == "original" ? "ds" : "game_hd")));
     v.text_font = letters == "ds" || letters == "sharp" ? letters : "game_hd";
-    v.hd_textures = ini.get_bool("video", "hd_textures", false);
 
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
     if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
@@ -657,6 +642,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
+    v.button_play = ini.get_bool("game", "button_play", true);
     v.text_speed = normalize_text_speed(ini.get("game", "text_speed", "game"));
     v.match_difficulty = normalize_match_difficulty(ini.get("game", "match_difficulty", "normal"));
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
@@ -759,18 +745,14 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "pip_y", pip_buf);
     ini.set("video", "pip_size", std::to_string(std::clamp(v.pip_size, 10, 60)));
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
-    ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 4)));
-    ini.set("video", "filter", v.filter);
-    ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
-    ini.set("video", "interface", v.screens);
+    ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 8)));
     ini.set("video", "text_font", v.text_font);
-    ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save
-    ini.erase("video", "hud_size");
+    for (const char *gone : {"hud_size", "filter", "smooth_textures", "interface", "hd_textures"}) ini.erase("video", gone);
     ini.erase("video", "upscaler");
     ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
@@ -782,6 +764,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("audio", "latency", std::to_string(std::clamp(v.audio_latency, 0, 2)));
 
     ini.set("game", "language", v.game_language);
+    ini.set("game", "button_play", v.button_play ? "true" : "false");
     ini.set("game", "text_speed", normalize_text_speed(v.text_speed));
     ini.set("game", "match_difficulty", normalize_match_difficulty(v.match_difficulty));
     ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));

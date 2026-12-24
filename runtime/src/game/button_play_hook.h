@@ -1,6 +1,7 @@
 // The buttons in the matches (button_play.h), run from the game's own input functions.
 //
-// NTR_BUTTON_PLAY=0: off, the buttons do what they did on the console (they move the view).
+// [game] button_play = false (the menu's « Play with the buttons »), or NTR_BUTTON_PLAY=0: off, the buttons do what they
+// did on the console (they move the view), and a match is played with the stylus.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -19,6 +20,10 @@ namespace game::button_play {
 
 // Before the game starts, when its cartridge is the one the addresses belong to.
 void install();
+
+// The setting, from the window; playing() adds NTR_BUTTON_PLAY, which wins.
+inline std::atomic<bool> wanted{true};
+bool playing();
 
 // What to show over the bottom screen now; Screen::None outside a match, or while the mouse touches.
 View shown();

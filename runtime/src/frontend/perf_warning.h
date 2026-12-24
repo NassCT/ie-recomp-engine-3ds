@@ -1,5 +1,5 @@
 // The warning when the PC does not keep up with the 3D resolution chosen by hand (owner,
-// 2026-12-20; roadmap 1.8.b; the DS engine's perf_warning.h, with the 3DS scales ×1 to ×4): the game tells the player and offers a lower resolution, and
+// 2026-12-20; roadmap 1.8.b; the DS engine's perf_warning.h, with the 3DS scales ×1 to ×8): the game tells the player and offers a lower resolution, and
 // changes nothing without their consent (Auto, res_auto.h, is the one that changes it alone).
 //
 // Once a second the host gives the frames that took longer than a frame and the times the
@@ -27,7 +27,7 @@ namespace frontend {
 
 class SlowWarning {
 public:
-    static constexpr std::array<int, 4> kSteps{1, 2, 3, 4};  // the menu's
+    static constexpr std::array<int, 6> kSteps{1, 2, 3, 4, 6, 8};  // the menu's
     static constexpr int kLowestOffer = 2;      // the default 3D resolution: never offered lower
     static constexpr uint64_t kSecond = 1000000000ull;
     static constexpr int kLateFrames = 6;       // frames over a frame's time in a second: slow

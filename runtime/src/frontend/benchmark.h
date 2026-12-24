@@ -35,7 +35,7 @@ inline constexpr uint32_t kBenchmarkDefaultMeasureFrames = 60;   // ~2.0 s per s
 inline constexpr uint32_t kBenchmarkMaxWarmupFrames = 3600;
 inline constexpr uint32_t kBenchmarkMaxMeasureFrames = 36000;
 inline constexpr int kBenchmarkMinScale = 1;
-inline constexpr int kBenchmarkMaxScale = 4;
+inline constexpr int kBenchmarkMaxScale = 8;
 
 namespace detail {
 
@@ -71,7 +71,7 @@ inline std::vector<int> bench_sanitize_scales(const std::vector<int> &raw) {
         const int clamped = std::clamp(s, kBenchmarkMinScale, kBenchmarkMaxScale);
         if (std::find(out.begin(), out.end(), clamped) == out.end()) out.push_back(clamped);
     }
-    if (out.empty()) out = {1, 2, 3, 4};
+    if (out.empty()) out = {1, 2, 3, 4, 6, 8};
     return out;
 }
 
@@ -111,7 +111,7 @@ inline const char *bench_first_env(const char *a, const char *b) {
 } // namespace detail
 
 struct BenchmarkConfig {
-    std::vector<int> scales = {1, 2, 3, 4};
+    std::vector<int> scales = {1, 2, 3, 4, 6, 8};
     uint32_t warmup_frames = kBenchmarkDefaultWarmupFrames;
     uint32_t measure_frames = kBenchmarkDefaultMeasureFrames;
     double target_budget_ms = kBenchmarkDefaultBudgetMs;
@@ -141,7 +141,7 @@ struct BenchmarkConfig {
                 if (std::find(parsed.begin(), parsed.end(), clamped) == parsed.end()) parsed.push_back(clamped);
             }
         }
-        if (parsed.empty()) return {1, 2, 3, 4};
+        if (parsed.empty()) return {1, 2, 3, 4, 6, 8};
         return parsed;
     }
 

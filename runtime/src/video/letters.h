@@ -110,8 +110,10 @@ std::vector<Placed> write(const std::vector<Letter> &letters, Atlas &atlas, Look
 float word_width(const std::string &text, float capital);
 
 // A word in the heavy one, its ink from `start` to `end` when the letters can be squeezed or stretched that much, on the
-// line `foot`: how much of each pixel of `cover` (width x height) it covers.
-void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
+// line `foot`: how much of each pixel of `cover` (width x height) it covers. `fill`: a word too short for it is stretched
+// a little more, its letters spread, and it is kept in the middle.
+void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height,
+               bool fill = false);
 // The same in the game's own letters, moved apart to fill the place.
 void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
 // Whether the font of these has every letter of a text.

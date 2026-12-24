@@ -6,8 +6,21 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 ## [Non publié]
 
+### Modifié
+- **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
+  - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
+  - Un bouton coupe le son, à côté du volume.
+  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d'origine, Fluide ou Limité à 30.
+  - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
+  - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
+  - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
+  - Le succès « Pro du double écran » se gagne en plaçant le petit écran où on veut (clic droit).
+- **Éteints, le code est gardé** : le mode photo et les replays (`NTR_PHOTO_REPLAY=1` pour les tests), l'interface « Nouvelle » (`NTR_INTERFACE=native`), les textures HD (`NTR_REDRAWN=1`).
+- **Retirés du menu** : filtre d'écran, deuxième fenêtre, inversion des écrans (F4 marche toujours), lissage des textures (la 3DS le fait elle-même), le « i » à côté des langues de la communauté (il reste dans le launcher).
+
 ### Ajouté
-- **Les mots des menus en net aussi** (feuille de route 4.3 ; « Police du jeu » : *Originale HD* ou *Nette*) : les boutons, les titres, les listes et les bandeaux des matchs (mi-temps, fin du match, défi), le clavier du nom et les textes du début qui sont des images dans le jeu sont écrits avec ses lettres, aux mêmes places et couleurs, en français, anglais et allemand. Avec *Originale*, les lettres du jeu restent, même avec les textures HD. Détails : `docs/REDRAWN-PICTURES.md`. Test `test_letters`.
+- **Tes touches aussi en espagnol et en italien** (feuille de route 7.6 ; cartouche EN/ES/IT des *Ogres attaquent !*) : les phrases et les images du jeu qui parlent du stylet ou des boutons de la 3DS montrent tes touches ou ta manette, comme en anglais, en français et en allemand. Une phrase oubliée des tirs directs est ajoutée dans les cinq langues, et le bouton « Classements » de la page Records montre enfin ta touche.
+- **Les mots des menus en net aussi** (feuille de route 4.3 ; « Police du jeu » : *Originale HD* ou *Nette*) : les boutons, les titres, les listes et les bandeaux des matchs (mi-temps, fin du match, défi), le clavier du nom, les textes du début, les noms des équipes, les grands noms des techniques et des tactiques et le total des duels (« Avantage final ») qui sont des images dans le jeu sont écrits avec ses lettres, aux mêmes places et couleurs, en français, anglais et allemand. Avec *Originale*, les lettres du jeu restent, même avec les textures HD. Détails : `docs/REDRAWN-PICTURES.md`. Test `test_letters`.
 - **La langue du PC au tout premier démarrage** (feuille de route 7.6) : quand IE3 démarre sans aucun réglage, le menu prend la langue du PC si c'est une des 6, sinon l'anglais, et le jeu la suit si la cartouche l'a. Des réglages déjà faits ne changent pas. Sans le launcher, la langue du menu est maintenant gardée d'un démarrage à l'autre. Test `test_ie_config`.
 - **La police du jeu en HD** (feuille de route 4.3 ; Pause › Affichage : « Police du jeu ») : les textes gardent les lettres du jeu, avec la même forme et à la même place, mais dessinées en contours nets à la taille de la fenêtre. Au choix : *Originale*, *Originale HD* (au départ) ou *Nette* (une autre police, plus simple) ; `[video] text_font = ds`, `game_hd` ou `sharp`. La résolution 3D « Auto » commence à ×4 et descend si le PC ne suit pas. « Textures HD » (`hd_textures`), à part et désactivé au départ, redessine les images 2D avec des contours lissés : sans lui, elles gardent leurs pixels. Détails : `docs/REDRAWN-PICTURES.md`. Test `test_letters`.
 - **Le choix de l'interface, comme sur IE1 et IE2** (feuille de route 7.6 ; Pause › Affichage, tout en haut : « Interface du jeu ») : *Originale* (les écrans et la boîte de dialogue de la console, au départ) ou *Nouvelle* (nos pages, nos dialogues et notre affichage des matchs), à changer quand on veut, sans rien perdre ; `[video] interface = original` ou `native`. Il remplace « Nouveaux écrans (essai) » et `native_screens`, qui n'est plus lu.
