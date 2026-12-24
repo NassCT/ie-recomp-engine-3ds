@@ -487,6 +487,7 @@ struct KnownSheet {
     letters::Sheet sheet;
 };
 std::unordered_map<uint32_t, KnownSheet> sheets; // by address
+std::unordered_map<uint64_t, std::shared_ptr<const letters::Font>> fonts; // by the hash of all that is not their pixels
 
 DrawRec cur;
 bool cur_skip = true;
@@ -828,7 +829,7 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 }
 
 // The pictures drawn again lately: the steps of a character follow each other at one address.
-constexpr size_t REDRAWN_MAX_BYTES = 64u << 20;
+constexpr size_t REDRAWN_MAX_BYTES = 128u << 20;
 struct Redrawn {
     std::vector<uint8_t> rgba;
     uint64_t last_used = 0;
@@ -976,17 +977,23 @@ letters::Sheet font_sheet(const Texture &t) {
         uint32_t pixels = 0, each = 0, count = 0;
         if (!letters::sheets_of(file, kHeader, pixels, each, count) || back < pixels || (back - pixels) % each || (back - pixels) / each >= count) break;
         const int number = int((back - pixels) / each);
-        for (const auto &[at, other] : sheets) // read once for all its sheets
-            if (other.sheet.font && at + uint32_t(number) * each == t.addr + uint32_t(other.sheet.number) * each) k.sheet = {other.sheet.font, number};
-        if (!k.sheet.font) {
-            const uint32_t size = uint32_t(std::min<uint64_t>(pixels + uint64_t(each) * count + 0x20000, 0x400000));
-            const uint8_t *whole = phys(t.addr - back, size);
-            if (whole) k.sheet = {letters::read_font(whole, size), number};
-            if (k.sheet.font)
-                LOG("letters: a font of the game, cells of %dx%d, capitals of %.1f, written in ours", k.sheet.font->cell_w, k.sheet.font->cell_h,
-                    double(k.sheet.font->capital));
+        // up to the end of its tables, or of the memory that is there
+        const uint64_t needed = pixels + uint64_t(each) * count;
+        const uint8_t *whole = nullptr;
+        uint32_t size = 0;
+        for (uint32_t tables = 0x20000; needed < 0x800000 && !whole && tables; tables = tables > 0x1000 ? tables / 2 : 0)
+            size = uint32_t(needed) + tables, whole = phys(t.addr - back, size);
+        if (!whole) break;
+        const uint64_t which = hash_bytes(whole, pixels) ^ hash_bytes(whole + needed, size_t(size - needed)) * 31;
+        auto font = fonts.find(which);
+        if (font == fonts.end()) {
+            if (fonts.size() > 64) fonts.clear();
+            font = fonts.emplace(which, letters::read_font(whole, size)).first;
+            if (font->second)
+                LOG("letters: a font of the game, cells of %dx%d, capitals of %.1f, written in ours", font->second->cell_w, font->second->cell_h, double(font->second->capital));
         }
-        if (k.sheet.font && (uint32_t(k.sheet.font->sheet_w) != t.width || uint32_t(k.sheet.font->sheet_h) != t.height)) k.sheet = {};
+        k.sheet = {font->second, number};
+        if (k.sheet.font && (uint32_t(k.sheet.font->sheet_w) != t.width || uint32_t(k.sheet.font->sheet_h) != t.height || number >= k.sheet.font->sheets)) k.sheet = {};
         break;
     }
     return k.sheet;
@@ -1885,7 +1892,7 @@ void shutdown() {
     redrawn_bytes = 0;
     redrawn_too_big = false;
     atlas.clear();
-    sheets.clear();
+    sheets.clear(), fonts.clear();
     if (atlas_tex) SDL_ReleaseGPUTexture(dev, atlas_tex), atlas_tex = nullptr;
     dumped.clear();
     reset_hud_state();
@@ -2671,18 +2678,19 @@ bool read_letter(const DrawRec &d, const GpuVertex *v, letters::Letter &out) {
     const letters::Font &font = *d.sheet.font;
     float u[6], t[6], x[6], y[6]; // pixels of the sheet, pixels of the target
     for (int i = 0; i < 6; i++) {
-        if (std::fabs(v[i].pos[3] - 1) > 1e-4f) return false;
+        if (!(std::fabs(v[i].pos[3] - 1) <= 1e-4f)) return false;
         u[i] = v[i].tc01[0] * float(font.sheet_w), t[i] = (1 - v[i].tc01[1]) * float(font.sheet_h);
         x[i] = d.viewport.x + (v[i].pos[0] + 1) / 2 * d.viewport.w, y[i] = d.viewport.y + (1 - v[i].pos[1]) / 2 * d.viewport.h;
     }
     const auto [ulo, uhi] = std::minmax_element(u, u + 6);
     const auto [tlo, thi] = std::minmax_element(t, t + 6);
     const float cu = (*ulo + *uhi) / 2 - 1, ct = (*tlo + *thi) / 2 - 1;
-    if (cu < 0 || ct < 0) return false;
+    if (!(cu >= 0 && cu < float(font.sheet_w) && ct >= 0 && ct < float(font.sheet_h))) return false;
     const int column = int(cu) / (font.cell_w + 1), row = int(ct) / (font.cell_h + 1);
     if (column >= font.columns || row >= font.rows) return false;
     const float left = float(column * (font.cell_w + 1) + 1), top = float(row * (font.cell_h + 1) + 1);
     out.target = d.color, out.font = &font, out.glyph = (d.sheet.number * font.rows + row) * font.columns + column;
+    if (size_t(out.glyph) >= font.glyphs.size()) return false;
     // all of its ink, and nothing of the letters around
     const letters::Glyph &g = font.glyphs[size_t(out.glyph)];
     if (!g.code || *ulo > left + g.left + 0.6f || *uhi < left + g.right - 0.6f || *tlo > top + g.top + 0.6f || *thi < top + g.bottom - 0.6f) return false;
@@ -2739,7 +2747,11 @@ void write_letters() {
         }
     }
     if (places.empty()) return;
-    const std::vector<letters::Placed> a = letters::write(now, atlas), b = letters::write(between, atlas);
+    std::vector<letters::Placed> a = letters::write(now, atlas), b = letters::write(between, atlas);
+    if (atlas.full()) { // once more in an empty one, not half of a word in each font
+        atlas.clear();
+        a = letters::write(now, atlas), b = letters::write(between, atlas);
+    }
     std::vector<DrawRec> out;
     out.reserve(batch.size() + places.size());
     size_t next = 0;

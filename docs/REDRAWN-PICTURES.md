@@ -51,7 +51,7 @@ Transparent counts as a colour; its hidden one is replaced by a neighbour's, as 
 | RGB8 or RGB565 from 65,536 pixels up: the pictures of a video | left as it is |
 
 A picture from a texture pack comes first, then the ones with the player's controls (`CONTROL-WORDS.md`), which are
-written over the redrawn picture. The software renderer does not redraw. The last redrawn pictures are kept (64 MB), as the
+written over the redrawn picture. The software renderer does not redraw. The last redrawn pictures are kept (128 MB), as the
 steps of a character follow each other in one place. If the graphics card has no memory for one, the originals come back.
 
 The small screen shown in a corner is first halved when it is drawn at less than half its size, whatever the choice: a
@@ -63,5 +63,5 @@ an empty screen (`black_veil`, `gpu.cpp`), so its frame goes away until the scen
 ## Measured
 
 60 seconds of the same match, 2026-12-24, on a machine without a graphics card: the same frames per second (24.8 to 30);
-memory 951 → 1178 MB (with 96 MB kept instead of 64). The longest wait for pictures, when a duel's scene loads, goes from
+memory 951 → 1178 MB (with 96 MB kept instead of 64, before the pictures of 8 times). The longest wait for pictures, when a duel's scene loads, goes from
 61 to 127 ms.

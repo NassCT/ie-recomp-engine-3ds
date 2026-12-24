@@ -80,6 +80,7 @@ public:
     const Picture *picture(uint32_t code, bool bold, float em, float stretch, int phase);
     void begin();
     void clear();
+    bool full() const { return full_; }
     std::vector<Upload> uploads; // the new ones: the caller takes them
 
 private:

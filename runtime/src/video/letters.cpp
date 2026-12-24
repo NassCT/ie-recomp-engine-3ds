@@ -160,7 +160,7 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     font->sheet_w = f.u16(p.sheets + 24), font->sheet_h = f.u16(p.sheets + 26), font->sheets = int(count);
     const int each = font->columns * font->rows;
     if (each <= 0 || each > 4096 || count > 256 || font->cell_w < 4 || font->cell_h < 4 || (font->sheet_w | font->sheet_h) & 7) return nullptr;
-    if (uint32_t(font->sheet_w * font->sheet_h / 2) > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
+    if (uint32_t(font->sheet_w) * uint32_t(font->sheet_h) / 2 > sheet_bytes || !f.has(pixels, size_t(sheet_bytes) * count)) return nullptr;
     font->glyphs.resize(size_t(each) * count);
 
     // which letter each picture is
@@ -168,6 +168,7 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
     for (int guard = 0; guard < 256 && f.is(at, "CMAP"); guard++) {
         const uint32_t first = f.u16(at + 8), last = f.u16(at + 10), how = f.u16(at + 12), next = f.u32(at + 16);
         const size_t list = at + 20;
+        if (last < first || !f.has(list, how == 1 ? 2 * size_t(last - first + 1) : 2)) break;
         if (how == 0) {
             for (uint32_t c = first; c <= last; c++) name(*font, c, f.u16(list) + c - first);
         } else if (how == 1) {
@@ -176,7 +177,7 @@ std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size) {
             const uint32_t n = f.u16(list);
             for (uint32_t i = 0; i < n; i++) name(*font, f.u16(list + 2 + 4 * i), f.u16(list + 4 + 4 * i));
         }
-        if (!next) break;
+        if (!next || size_t(next - p.base - 8) <= at) break; // they follow each other
         at = next - p.base - 8;
     }
     for (size_t i = 0; i < font->glyphs.size(); i++) {
@@ -226,8 +227,9 @@ const Atlas::Picture *Atlas::picture(uint32_t code, bool bold, float em, float s
     stbtt_GetGlyphBitmapBoxSubpixel(&f.info, glyph, across, down, shift, 0, &x0, &y0, &x1, &y1);
     Picture p;
     p.w = x1 - x0 + 2, p.h = y1 - y0 + 2, p.left = x0 - 1, p.top = y0 - 1;
+    if (p.w > kSide || p.h > kSide) return nullptr;
     if (x_ + p.w > kSide) x_ = 0, y_ += row_, row_ = 0;
-    if (p.w > kSide || y_ + p.h > kSide) {
+    if (y_ + p.h > kSide) {
         full_ = true;
         return nullptr;
     }
