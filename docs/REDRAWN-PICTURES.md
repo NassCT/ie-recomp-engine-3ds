@@ -56,13 +56,14 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. Only the French ones for now.
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 7,670 lines in 2,790 pictures, French, English and German) says for each picture, by its hash,
+(`picture_labels.inc`, about 8,680 lines in 2,900 pictures, French, English and German) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
 and of the special tactics, shown during their scenes, are in the same table (1,105 pictures, `reach`: an outline wider than a
 pixel); those of the techniques have `stroke` 0: Barlow, as on the buttons. So are « Avantage final » and the name of the team
-over the total of a duel (677 pictures; `drop`: the outline has a shadow). Left in pixels:
-the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
+over the total of a duel (677 pictures; `drop`: the outline has a shadow), and the digits (about 80 sheets: levels, FP and TP,
+prices, score, time, stats, duels; each digit keeps its cell). Left in pixels: the score on the board with lamps,
+the words with a key in them (`CONTROL-WORDS.md`), Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
 With the console's own font (`text_font = ds`) the words keep their own letters, whatever the textures are (`hd_textures` only smooths them).
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it
