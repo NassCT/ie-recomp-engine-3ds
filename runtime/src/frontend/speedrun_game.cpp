@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "game/button_play_hook.h"
 #include "ie3_match_memory.h"
 #include "kernel/kernel.h"
 #include "log.h"
@@ -156,7 +157,16 @@ void shutdown() {
 const Timer &timer() { return g.run.timer(); }
 const std::filesystem::path &file() { return g.file; }
 bool timer_on() { return g.run.timer_on(); }
-bool match_view(MatchView &view) { return g.run.match_view(view); }
+bool match_view(MatchView &view) {
+    if (!g.run.match_view(view)) return false;
+    if (int home = 0, away = 0; view.live && view.stats && game::button_play::score_to_tell(home, away)) {
+        static MatchStatsTracker told;
+        told = *view.stats;
+        told.show_goals(home, away);
+        view.stats = &told;
+    }
+    return true;
+}
 bool take_card() { return g.run.take_card(); }
 
 } // namespace frontend::speedrun

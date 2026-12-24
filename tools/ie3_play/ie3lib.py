@@ -13,7 +13,8 @@ from pathlib import Path
 SESS = Path(os.environ.get("IE3_PLAY_SESSION", "ie3-session")).resolve()
 CTL = SESS / "ctl"
 CMD_FILE = CTL / "cmd"
-SAVE_PATH = SESS / "data/saves/ie3ogre/save/ina3O_save.dat"
+# the EN/ES/IT cartridge has a folder of its own
+SAVE_PATH = next((SESS / "data/saves").glob("ie3ogre*/save/ina3O_save.dat"), SESS / "data/saves/ie3ogre/save/ina3O_save.dat")
 
 # Match screens: the scene manager's vtable, then the match's two sub-scenes (play + 0x2C, + 0x30)
 VTS = {

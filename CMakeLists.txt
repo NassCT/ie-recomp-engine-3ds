@@ -1037,6 +1037,20 @@ else()
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
 
+add_executable(test_goal_hold
+    runtime/tests/test_goal_hold.cpp
+)
+target_include_directories(test_goal_hold PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_goal_hold PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_goal_hold PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_goal_hold PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_goal_hold COMMAND test_goal_hold)
+
 add_executable(test_train_rules
     runtime/tests/test_train_rules.cpp
 )

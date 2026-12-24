@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "control_raster.h"
+#include "game/button_play_hook.h"
 #include "game/control_words.h"
 #include "pause_menu_kit.h"
 #include "settings.h"
@@ -629,13 +630,13 @@ bool compose(const words::Request &r, words::Image &im) {
 void update() {
     g_kit = pause_menu::kit();
     if (!g_kit.bold) return; // no menu, no fonts
-    std::array<words::Words, 3> names;
-    static constexpr const char *kCodes[3] = {"en", "fr", "de"}; // words::Language
+    std::array<words::Words, words::kLanguages> names;
+    static constexpr const char *kCodes[words::kLanguages] = {"en", "fr", "de", "es", "it"}; // words::Language
     for (size_t l = 0; l < names.size(); l++)
         for (int b = 0; b < words::kButtons; b++) names[l][size_t(b)] = word(b, kCodes[l]);
     // The pictures also change with the menus' language and the gamepad's letters.
     const std::string look = std::string(ui::language_code()) + (g_kit.pad ? char('0' + g_kit.family) : 'k');
-    words::set_words(!g_kit.stylus, names, look);
+    words::set_words(!g_kit.stylus && game::button_play::playing(), names, look);
     for (const words::Request &r : words::take_requests()) {
         words::Image im;
         if (compose(r, im)) words::finish(r, std::move(im));

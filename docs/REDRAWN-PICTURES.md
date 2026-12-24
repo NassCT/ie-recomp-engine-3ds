@@ -1,11 +1,12 @@
 # The game's texts and pictures drawn sharper
 
-Two settings of Pause › Display, whatever the interface:
+The game font is a setting of Pause › Display. The HD textures left the menu on 2026-12-24 (owner): off, code kept,
+`NTR_REDRAWN=1` shows them.
 
 | Setting | `[video]` | What |
 |---|---|---|
 | Game font | `text_font = ds`, `game_hd` (at the start), `sharp` | The letters of the game's texts: the console's pixels, the game's own letters as clean outlines, or the font of the menus |
-| HD textures | `hd_textures = false` (at the start) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
+| HD textures | none (`NTR_REDRAWN=1`) | Icons, frames, portraits, characters and scenery drawn up to eight times larger with smooth outlines. Off keeps their own pixels |
 
 The keys and their values are those of the DS games. `NTR_TEXT_FONT=ds|game_hd|sharp` and `NTR_REDRAWN=1|0` win over them, to
 compare. A file from before, with `interface = original` and no `text_font`, keeps the console's letters.

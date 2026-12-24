@@ -2,8 +2,9 @@
 
 On a 3DS a match of Inazuma Eleven 3 is played with the stylus: the buttons only move the view, pause, and hold the
 burning phase. Here the keyboard and the gamepad play it, with the same buttons as in the DS games
-(`docs/features/BUTTON-PLAY.md` of the DS engine). It is on by default and has no setting: the stylus and the mouse
-work as before and win over the buttons on the frame they touch. `NTR_BUTTON_PLAY=0` turns it off, to compare.
+(`docs/features/BUTTON-PLAY.md` of the DS engine). It is on by default; Pause › Controls › « Play with the buttons »
+(`[game] button_play = false`) gives the 3DS's way back: stylus or mouse only. The stylus and the mouse work as before
+and win over the buttons on the frame they touch. `NTR_BUTTON_PLAY=0` or `1` wins over the setting, to compare.
 
 ## What the buttons do
 

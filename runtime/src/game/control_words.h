@@ -59,7 +59,8 @@ using Words = std::array<std::string, kButtons>; // in UTF-8, "" when nothing is
 
 // A line of dialogue's fingerprint: its letters, whatever the rows (the game cuts them again).
 uint64_t text_fingerprint(std::string_view text);
-enum class Language : uint8_t { English, French, German }; // the cartridge's (AXGP)
+enum class Language : uint8_t { English, French, German, Spanish, Italian }; // the cartridges' (EN/FR/DE, EN/ES/IT)
+constexpr size_t kLanguages = 5;
 struct Sentence {
     uint64_t fingerprint; // of the original
     Language language;
@@ -76,7 +77,7 @@ std::string cut_rows(std::string_view bytes, int row, int rows, const std::funct
 
 // The player's words now. on = false: the stylus was used last, or nobody plays (a replayed input).
 // In each language: the game's is not always the menus'. look: what else changes the pictures.
-void set_words(bool on, const std::array<Words, 3> &words, const std::string &look);
+void set_words(bool on, const std::array<Words, kLanguages> &words, const std::string &look);
 bool words(Language language, Words &out);
 
 // ---- The pictures ----

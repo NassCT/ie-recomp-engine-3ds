@@ -21,10 +21,11 @@ class ControlWords(unittest.TestCase):
         table = (ROOT / "runtime/src/game/control_words_pictures.inc").read_text(encoding="utf-8")
         self.assertNotIn('"', table)  # numbers and kinds only
 
-    def test_each_sentence_is_ours_in_the_three_languages(self):
+    def test_each_sentence_is_ours_in_the_five_languages(self):
         data = (ROOT / "runtime/src/game/control_words_data.inc").read_text(encoding="utf-8")
-        for language in ("English", "French", "German"):
-            self.assertEqual(data.count(f"Language::{language},"), 22)
+        # the Italian cartridge says the same words twice where the others have two lines
+        for language, lines in {"English": 23, "French": 23, "German": 23, "Spanish": 23, "Italian": 22}.items():
+            self.assertEqual(data.count(f"Language::{language},"), lines)
 
 
 if __name__ == "__main__":

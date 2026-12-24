@@ -6,7 +6,7 @@ controls, as in the DS games (`docs/features/CONTROL-WORDS.md` of the DS engine)
 
 | Where | The game | Here |
 |---|---|---|
-| Dialogues (22 lines, in each of the cartridge's three languages) | "slide the stylus across the Touch Screen", "press the X Button" | a sentence of ours, with the key or the button |
+| Dialogues (23 lines, in the five languages of the European cartridges) | "slide the stylus across the Touch Screen", "press the X Button" | a sentence of ours, with the key or the button |
 | "Get your stylus ready!" before a match | a picture | what each control does in a match |
 | Tutorial cards that name the stylus or a button | a picture | a card of ours: the controls, one or two sentences |
 | Match messages ("Touch to kick the ball!", "…to cancel the pass") | a part of a picture | the same place, our words |
@@ -22,10 +22,11 @@ count. A line of dialogue takes the names of the moment it appears.
 
 By a fingerprint, never by their text or a copy of them:
 
-- `runtime/src/game/control_words_data.inc`: 66 sentences of ours, each with the fingerprint of the line it replaces
-  (its letters, whatever the rows). French says "tu", German "du".
-- `runtime/src/game/control_words_pictures.inc`: the hash of 320 textures (the one the HD textures use) and where a
-  control is in each. Written by `tools/ie3_control_words.py` from your own dump; `--check` says if it is up to date.
+- `runtime/src/game/control_words_data.inc`: 114 sentences of ours, each with the fingerprint of the line it replaces
+  (its letters, whatever the rows). French says "tu", German "du", Spanish "tú",
+  Italian "tu".
+- `runtime/src/game/control_words_pictures.inc`: the hash of 508 textures (the one the HD textures use) and where a
+  control is in each. Written by `tools/ie3_control_words.py` from your own dumps (EN/FR/DE and EN/ES/IT); `--check` says if it is up to date.
 
 So **what a mod or a translation changed is never replaced**: its fingerprint is another one. An HD texture of a mod also
 wins over ours. Ours win over the AI-upscaled ones.
@@ -55,7 +56,7 @@ renderer at its own size.
 
 - The hand that shows where to touch, and the D-pad drawn beside the L and R tabs.
 - Lines of dialogue that only use the word "touch" as a way of speaking.
-- The Spanish and Italian cartridge: its files were not at hand, so its originals are not in the tables and stay.
+- The Japanese cartridge.
 
 ## Tests
 

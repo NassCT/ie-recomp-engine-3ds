@@ -38,6 +38,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.swap_screens == false);
     CHECK(v.pip == true);
     CHECK(v.pip_spot == "bottom-right");
+    CHECK(v.button_play == true);
     CHECK(v.wide_side == "left");
     CHECK(std::fabs(v.pip_x - 70.0f) < 0.01f);
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
@@ -167,8 +168,6 @@ static void test_fps_cap_filter_icons_and_pip() {
     ini.parse(
         "[video]\n"
         "fps_cap = 30\n"
-        "filter = lcd\n"
-        "smooth_textures = true\n"
         "api = opengl\n"
         "pip_spot = custom\n"
         "pip_x = 12.5\n"
@@ -181,8 +180,6 @@ static void test_fps_cap_filter_icons_and_pip() {
 
     IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
     CHECK(v.fps_cap == 30);
-    CHECK(v.filter == "lcd");
-    CHECK(v.smooth_textures == true);
     CHECK(v.api == "opengl");
     CHECK(v.gpu_renderer == false);
     CHECK(v.pip_spot == "custom");
@@ -195,8 +192,6 @@ static void test_fps_cap_filter_icons_and_pip() {
     store_ie_values(ini, v);
     std::string serialized = ini.serialize();
     CHECK(serialized.find("fps_cap = 30\n") != std::string::npos);
-    CHECK(serialized.find("filter = lcd\n") != std::string::npos);
-    CHECK(serialized.find("smooth_textures = true\n") != std::string::npos);
     CHECK(serialized.find("pip_spot = custom\n") != std::string::npos);
     CHECK(serialized.find("pip_size = 44\n") != std::string::npos);
     CHECK(serialized.find("button_icons = playstation\n") != std::string::npos);
@@ -344,9 +339,9 @@ static void test_preserves_comments_and_unknown_keys() {
     struct Asked {
         const char *interface_, *screens, *text_font;
     };
-    // original_hd and new: the names of older files; the console's own screens came with its own letters
+    // the choices of older files: the console's own screens came with its own letters; ours are off now
     for (const Asked &a : {Asked{"original", "original", "ds"}, Asked{"original_hd", "original", "game_hd"},
-                           Asked{"new", "native", "game_hd"}, Asked{"native", "native", "game_hd"}}) {
+                           Asked{"new", "original", "game_hd"}, Asked{"native", "original", "game_hd"}}) {
         ini.set("video", "interface", a.interface_);
         const IeConfigValues read = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
         CHECK(read.screens == a.screens);
@@ -357,7 +352,7 @@ static void test_preserves_comments_and_unknown_keys() {
         IniFile letters;
         letters.parse("[video]\ninterface = original\ntext_font = sharp\nhd_textures = true\n");
         CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "sharp");
-        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures);
+        CHECK(!load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures); // no longer a choice
         letters.set("video", "text_font", "other");
         CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "game_hd");
     }
@@ -369,6 +364,12 @@ static void test_preserves_comments_and_unknown_keys() {
         CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
         older.set("video", "resolution_3d", "2"), older.set("video", "interface", "original");
         CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+        older.erase("video", "interface"), older.set("video", "text_font", "game_hd"); // chosen in this version's menu
+        CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+        for (const char *size : {"6", "8"}) {
+            older.set("video", "resolution_3d", size);
+            CHECK(load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d == std::atoi(size));
+        }
     }
     ini.set("video", "interface", "Original");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
@@ -757,7 +758,6 @@ static void test_older_display_choices() {
                    "pip_spot = custom\npip_x = 12.5\npip_y = 40\npip_size = 44\nwide_side = right\nvolume_note = kept\n"
                    "[audio]\nvolume = 20\n");
     IeConfigValues v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
-    CHECK(v.filter == "nearest");
     CHECK(v.post_aa == "smaa");
     CHECK(v.camera_zoom == 75);
     CHECK(v.pip_spot == "custom" && v.pip_x == 12.5f && v.pip_y == 40.0f && v.pip_size == 44);
@@ -772,11 +772,14 @@ static void test_older_display_choices() {
     CHECK(again.get("video", "pip_size") == "44" && old_file.get("video", "pip_size") == "44");
     CHECK(again.get("audio", "volume") == "20" && old_file.get("audio", "volume") == "20");
     old_file.erase("video", "never_there");
-    CHECK(old_file.get("video", "filter") == "nearest");
-    old_file.parse("[video]\nfilter = linear\n");
-    CHECK(load_ie_values(old_file, 16.0f / 9.0f, 60.0f).filter == "nearest");
-    old_file.parse("[video]\nfilter = LCD\n");
-    CHECK(load_ie_values(old_file, 16.0f / 9.0f, 60.0f).filter == "lcd");
+    // the choices that left the menu go, whatever they said
+    old_file.parse("[video]\nfilter = lcd\nsmooth_textures = true\nhd_textures = true\ninterface = native\n[game]\nbutton_play = false\n");
+    v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
+    CHECK(v.filter == "nearest" && !v.smooth_textures && !v.hd_textures && v.screens == "original");
+    CHECK(!v.button_play);
+    store_ie_values(old_file, v);
+    for (const char *gone : {"filter", "smooth_textures", "hd_textures", "interface"}) CHECK(!old_file.has("video", gone));
+    CHECK(old_file.get("game", "button_play") == "false");
 }
 
 int main() {

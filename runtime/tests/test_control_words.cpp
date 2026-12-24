@@ -52,6 +52,8 @@ void sentences() {
     CHECK(fill("Hold {L}.", w).empty());    // bound to nothing: the original stays
     CHECK(fill("Hold {OTHER}.", w).empty());
     CHECK(game_bytes("Entrée") == "Entr\xBA" "e");
+    CHECK(game_bytes("¿Qué? ¡Sí!") == "\xA5Qu\xBA? \xDFS\xBE!");
+    CHECK(game_bytes("ÑÒÌ") == "\xA9\xAA\xDC"); // the keys of the Spanish and Italian keyboards
     CHECK(game_bytes("\u3042").empty());
     // ten pixels a letter, rows of less than 100, two rows a page
     const auto ten = [](const char *) { return 10; };
@@ -65,7 +67,7 @@ void exchange() {
     const uint64_t hash = pictures().front().hash;
     int decoded = 0;
     const auto decode = [&](uint8_t *to) { decoded++, to[0] = 7; };
-    std::array<Words, 3> names;
+    std::array<Words, kLanguages> names;
     CHECK(!drawn(hash, 2, 2, 1, Style::Squares, decode) && take_requests().empty()); // the stylus: the original
     names[0][kA] = "Space";
     set_words(true, names, "en");
