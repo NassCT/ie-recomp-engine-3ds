@@ -43,7 +43,7 @@ bool all_reached(const Facts& f) {
 
 int main() {
     const Facts f = eleven();
-    {  // an empty place takes nobody; the story's bans hold for both players, unless the game lifts them
+    {  // nobody leaves the pitch for a free place of the bench; the story's bans hold for both players, unless the game lifts them
         CHECK(can_swap(f, 0, 12) && !can_swap(f, 0, 13) && !can_swap(f, 13, 0) && !can_swap(f, 4, 4));
         Facts g = f;
         g.players[3].flags = kNoBench, g.players[12].flags = kNoEleven, g.players[5].flags = kNoSpot;
@@ -145,6 +145,14 @@ int main() {
         CHECK(click(p, g, kFormTactic).sound && p.tactic == 0 && click(p, g, kFormNext).sound && p.tactic == 1 && !click(p, g, kFormTactic + 2).sound);
         CHECK(!press(p, g, kA, 0).sound && !press(p, g, kY, 0).sound && !click(p, g, kFormPick + 2).sound);
         CHECK(press(p, g, kB, 0).leave == Leave::No && mode_of(p) == FormMode::Options);
+    }
+    {  // a free place on the pitch is filled
+        Facts g = f;
+        g.players[0].uid = g.players[4].uid = 0;
+        CHECK(can_swap(g, 11, 0) && can_swap(g, 3, 4) && !can_swap(g, 3, 13) && !can_swap(g, 0, 11) && !can_carry(g, 0));
+        Page p;
+        p.place = 11;
+        CHECK(press(p, g, kA, 0).sound == kSoundOk && click(p, g, kFormPick).swap);
     }
     {  // some cannot keep the goal
         Facts g = f;

@@ -82,9 +82,12 @@ inline bool can_stand(const Player& who, int place, bool free) {
     return !(who.flags & kNoSpot);
 }
 
-// Two players, each allowed in the other's place: an empty place takes nobody.
+// Two players, each allowed in the other's place. A free place is filled on the pitch only: with one left empty there, the
+// game refuses to leave the screen.
 inline bool can_swap(const Facts& f, int a, int b) {
-    return a != b && can_stand(f.players[a], b, f.free) && can_stand(f.players[b], a, f.free);
+    if (a == b || !can_stand(f.players[a], b, f.free)) return false;
+    if (!f.players[b].uid) return b < kFormEleven;
+    return can_stand(f.players[b], a, f.free);
 }
 
 inline bool can_carry(const Facts& f, int place) { return can_stand(f.players[place], -1, f.free); }

@@ -119,7 +119,7 @@ are the items of kind 14 (the screen's list, +1652), taken by `0x135608`; the sp
 record of 20 bytes each (`*(0x08B3D6C0 + 2060)`: kind, cost at +4, name and words in `logic/tacticscmd.STR` at +12 and +14).
 The key player is a flag of the player's record (+0x5A, 0x2000). Who may go where is in the same flags: 0x20 not in the
 eleven, 0x100 not on the bench, 0x200 nowhere else, 1 not in goal. The game checks the team before it closes (`0x1A8690`):
-the page asks it and says so when it refuses.
+the page asks it and says so when it refuses. A place left free is filled on the pitch only, which is what that check asks.
 
 Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
 
