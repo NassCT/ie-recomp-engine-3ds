@@ -306,12 +306,13 @@ request) the same screen has questions of its own: there it stays the game's.
 
 ## The game's settings
 
-"System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on. What holding B does, what the
+"System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on (not over the game's own
+screen, nor in a goal watched again). What holding B does, what the
 sound is set for, and the game's own levels of the music and the effects. With the new screens off, the game's screen opens as before and the
 General page has them too.
 
 They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the
-music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them on the game's next frame and calls what its screen calls:
+music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them while the pause menu stops the game, and on the next frame calls what its screen calls:
 `0x00152408` for the stereo (2 speakers, 7 headphones), 0x17F464 and 0x177EDC of the module for the levels.
 
 ## The field's menu

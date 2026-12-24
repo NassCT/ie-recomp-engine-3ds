@@ -20,11 +20,10 @@ namespace game_settings {
 
 void install(); // before the game starts
 
-// From the window's thread, the pause menu open: as they are, or as they were just asked.
-GameSettings now();
-// For the game's next frame.
+// From the window's thread, the pause menu open: the game is stopped. Its sound follows on its next frame.
+GameSettings now(); // not known while the game's own screen of these settings is open: it would undo a change
 void change(const GameSettings &wanted);
-void state_loaded(); // what was asked was for another state
+void state_loaded();
 
 } // namespace game_settings
 } // namespace game

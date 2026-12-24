@@ -5,6 +5,7 @@
 #include "controls_diagram.h"
 #include "display_preview.h"
 #include "game/game_settings.h"
+#include "goal_replay.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -3068,7 +3069,7 @@ const char *language_row() {
 // The game's own settings, which its menu has in "Paramètres". True when there are.
 bool game_settings_section() {
     game::GameSettings now = game::game_settings::now();
-    if (!now.known) return false;
+    if (!now.known || goal_replay::active()) return false; // a goal watched again is another state of the game
     bool changed = false;
     const auto row = [&](const char *id, const char *name, const char *hint, bool &value, const char *off, const char *on) {
         int chosen = value ? 1 : 0;
@@ -4109,7 +4110,7 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
     g_st.replay_shown = shown;
 }
 void open_photo_page() { g_st.page = kPagePhoto; }
-void open_general_page() { g_st.page = kPageGeneral; }
+void open_general_page() { g_st.page = kPageGeneral, g_st.reset_page_scroll = true; }
 
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
 int chosen_state_slot() { return g_st.chosen_slot; }
@@ -4126,7 +4127,6 @@ void set_open(bool open) {
         g_nav_ring = g_st.last_was_gamepad;
         g_preview_at = {};
         g_st.focus_page = false;
-        g_st.reset_page_scroll = false;
         g_st.slots_stale = true; // a save may have happened since
         if (const char *env_page = std::getenv("NTR_UI_PAGE"); env_page && *env_page) {
             if (std::strcmp(env_page, "states") == 0) g_st.page = kPageStates;
