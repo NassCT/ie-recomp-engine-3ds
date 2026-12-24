@@ -2,6 +2,7 @@
 """Shared helpers to drive a headless IE3 session: send control commands, read game state from RAM.
 
 The session folder (env IE3_PLAY_SESSION) holds: pid, ctl/ (control dir passed as YW2_CONTROL), data/ (--data-dir)."""
+import math
 import os
 import struct
 import sys
@@ -245,19 +246,45 @@ def set_friendship(value):
     return before
 
 
-def kicker_to_ball():
-    """The stylus stroke that puts the player nearest to the ball back on it, on the placement screen of a kick-off or
-    a set piece, whose view is centred on him. A tap on that screen can move him some 12 units away, and the game then
-    refuses to go on."""
+def placement_strokes():
+    """The stylus strokes that let a placement screen go on (kick-off, free kick), where a tap can move a player and
+    the game then refuses to continue. Our kick: our nearest player back on the ball. Theirs: ours who stand too near
+    the ball are carried away from it."""
     live = read_match()
-    ours = [p for p in (live or {"players": {}})["players"].values() if p["team"] == 0 and (p["x"] or p["z"])]
-    if not ours:
+    on = [p for p in (live or {"players": {}})["players"].values() if p["x"] or p["z"]]
+    if not on:
         return []
     bx, bz = live["ball"][:2]
-    p = min(ours, key=lambda q: abs(q["x"] - bx) + abs(q["z"] - bz))
-    dx, dz = (max(-40, min(40, round(d))) for d in (bx - p["x"], bz - p["z"]))
-    return ([f"tap {160 + round(dx * k / 4)} {160 + round(dz * k / 4)} {6 if k == 0 else 4}g" for k in range(5)]
-            + ["wait 20g"])
+    left, top = struct.unpack("<ii", read_bytes(VA_VIEW, 8))
+
+    def touch(x, z):
+        return round((x - left) * 1.25), round((z - 8 - top) * 1.25)
+
+    def free(a, b):  # not on the buttons of the screen: Continue and Menu below, the icons at the sides
+        return 30 <= a <= 285 and 24 <= b <= 188
+
+    def stroke(p, x, z):
+        at = [touch(p["x"] + (x - p["x"]) * k / 4, p["z"] + (z - p["z"]) * k / 4) for k in range(5)]
+        if not (free(*at[0]) and free(*at[4])):
+            return []
+        return [f"tap {a} {b} {6 if k == 0 else 4}g" for k, (a, b) in enumerate(at)] + ["wait 20g"]
+
+    def far(p):
+        return ((p["x"] - bx) ** 2 + (p["z"] - bz) ** 2) ** 0.5
+
+    near = min(on, key=far)
+    if near["team"] == 0 or far(near) > 20:
+        ours = min((p for p in on if p["team"] == 0), key=far)
+        return stroke(ours, bx, bz)
+    out = []
+    for p in sorted((p for p in on if p["team"] == 0 and p["place"] != 1 and far(p) < 100), key=far, reverse=True):
+        start = math.atan2(p["z"] - bz, p["x"] - bx)
+        for turn in range(12):  # straight away from the ball, else the nearest way that stays clear of the buttons
+            way = start + (turn + 1) // 2 * math.pi / 6 * (-1) ** turn
+            if go := stroke(p, bx + 110 * math.cos(way), bz + 110 * math.sin(way)):
+                out += go
+                break
+    return out
 
 
 def force_home_plus1():
@@ -342,6 +369,9 @@ def is_half_time(vt2c, clock):
     """True on the screens of the interval. The same formation screen also comes before some kick-offs (Team D,
     step 61700): the match clock is then still at 0."""
     return vt2c == "HalfTimeResults" or (vt2c == "HalfTimeFormation" and clock > 0)
+
+
+VA_VIEW = 0x08B1E3E4  # field = touch screen / 1.25 + view (docs/BUTTON-PLAY.md)
 
 
 def read_match():
