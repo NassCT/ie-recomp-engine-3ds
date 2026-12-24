@@ -11,6 +11,7 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
   --game2           second game of a story match (project match rule): in the second half, while Raimon is level
                     or behind, the score is put one goal ahead (ie3lib.force_home_plus1), only once the match clock
                     runs again after half-time. Never in game 1.
+  --watch           draws the match (without it the pictures are not drawn until the end)
   --stylus          plays with the stylus alone, as this bot did at first
   --second-half     the match is already in its second half (a session that resumes after half-time)
 """
@@ -25,12 +26,15 @@ def main():
     ap.add_argument("seconds", nargs="?", type=float, default=900)
     ap.add_argument("--swap")
     ap.add_argument("--game2", action="store_true")
+    ap.add_argument("--watch", action="store_true")
     ap.add_argument("--stylus", action="store_true")
     ap.add_argument("--second-half", action="store_true")
     args = ap.parse_args()
     if args.swap:
         m.parse_swap(args.swap)  # checked before the match
 
+    fast = [] if args.watch else ["draw 0"]  # many times faster without a graphics card
+    m.send(fast)
     t0 = time.monotonic()
     lane = k = forced = half_tries = stall = 0
     second_half = args.second_half
@@ -93,9 +97,9 @@ def main():
             resume_timer = None
             m.send(["hold a 3g", "wait 10g", "tap 160 212 3g", "wait 20g"])
         elif vt2c == "MainPlayFormation" and vt30 == "SubPlayActionMini":  # 4v4 before kick-off
-            m.send(["wait 10g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
+            m.send(["draw 1", "wait 14g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
             x, y = m.mini_start_touch(m.CTL / "match_mini.png")
-            m.send([f"tap {x} {y} 4g", "wait 12g"])
+            m.send([f"tap {x} {y} 4g", "wait 12g"] + fast)
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
         elif vt2c == "PlayDialogue":
@@ -129,7 +133,7 @@ def main():
         k += 1
         if k % 40 == 0:
             m.log_state("MATCH")
-    m.send(["wait 20g", "shot match_end"])
+    m.send(["draw 1", "wait 20g", "shot match_end"])
     m.log_state("MATCH_END")
     print("secs", int(time.monotonic() - t0), "forced", forced, "second_half", second_half, flush=True)
 
