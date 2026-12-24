@@ -1,11 +1,11 @@
 // The match our own display reads (game/match_view.h), over a made-up memory laid out as the game's, with the game's
 // functions played by the test: who faces whom, the commands with their cost and why one is refused, the choice between
-// them. And the names of the commands out of the two files (technique_names.h).
+// them. And the names of the commands out of the two files (cartridge_names.h).
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "game/match_view.h"
-#include "game/technique_names.h"
+#include "game/cartridge_names.h"
 
 #include <cstdio>
 #include <map>
@@ -54,7 +54,7 @@ struct Fake final : bp::Memory, Calls {
         w32(kMatch + 0x1FC, kShots), w32(kMatch + 0x200, kDuels), w32(kMatch + 0x204, kBlocks);
         w8(kMatch + 0x2D4, 1);
         w32(0x08B3D6C0 + 0x7D4, kTable);
-        text(0x08B3D6E4, "Raimon"), text(0x08B3D730, "Made-up FC");
+        text(0x08B3D6E4, "Raimon"), text(0x08B3D730, "Made-up FC"), w16(0x08B3D730 + 0x20, 18);
         w8(0x08B40AE8, 2), w8(0x08B40AE9, 1);
         w32(0x08B40A60, 30 * 213 + 18);
         w32(0x08B442E0 + 0x48, 17);
@@ -120,7 +120,7 @@ void test_play() {
     Fake f;
     const Match v = read(f, f, kManager);
     CHECK(v.on && v.play && v.score[0] == 2 && v.score[1] == 1 && v.seconds == 213);
-    CHECK(v.team[0] == "Raimon" && v.team[1] == "Made-up FC" && v.holder == 17);
+    CHECK(v.team[0] == "Raimon" && v.team[1] == "Made-up FC" && v.team_number[1] == 18 && v.holder == 17);
     const Player &p = v.player[1];
     CHECK(p.on && p.name == "Nate" && p.element == 1 && p.shirt == 9 && !p.keeper && p.x == 101 && p.z == 200);
     CHECK(p.fp == 80 && p.fp_max == 90 && p.tp == 30 && p.tp_max == 60 && v.player[0].keeper && !v.player[5].on);
@@ -247,9 +247,13 @@ void test_names() {
     commands[72 + 0x18] = 9; // no such text
     const char name[] = "\xBA" "clair"; // é, in the game's letters
     for (size_t i = 0; i < sizeof name; i++) texts[32 + i] = uint8_t(name[i]);
-    const auto names = game::technique_names::read(commands, texts);
+    const auto names = game::cartridge_names::read_commands(commands, texts);
     CHECK(names.size() == 3 && names[0].empty() && names[1] == "\xC3\xA9" "clair" && names[2].empty());
-    CHECK(game::technique_names::read({}, {}).empty());
+    CHECK(game::cartridge_names::read_commands({}, {}).empty());
+    std::vector<uint8_t> teams(352 * 2);
+    teams[0] = 'A', teams[0x20] = 7, teams[352] = 'B', teams[352 + 0x20] = 0x66, teams[352 + 0x21] = 2;
+    const auto numbers = game::cartridge_names::read_teams(teams);
+    CHECK(numbers.size() == 2 && numbers.at(7) == "A" && numbers.at(0x266) == "B");
 }
 
 } // namespace

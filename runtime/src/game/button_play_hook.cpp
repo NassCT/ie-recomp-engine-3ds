@@ -23,7 +23,7 @@
 #include "match_ai.h"
 #include "match_view.h"
 #include "memory.h"
-#include "technique_names.h"
+#include "cartridge_names.h"
 #include "text_speed.h"
 
 namespace game::button_play {
@@ -192,7 +192,7 @@ void log_match(const match_view::Match &v) {
         int(v.choice.face), v.choice.defending ? " (defending)" : "", who(v.choice.us).c_str(), who(v.choice.them).c_str(), v.choice.form[0],
         v.choice.form[1]);
     for (const auto &c : v.choice.commands)
-        LOG("match:   %d: %d %s kind %d element %d cost %d stage %d%c refusal %d", c.place, c.id, technique_names::name(c.id).c_str(),
+        LOG("match:   %d: %d %s kind %d element %d cost %d stage %d%c refusal %d", c.place, c.id, cartridge_names::command(c.id).c_str(),
             c.kind, c.element, c.cost, c.stage, c.series ? c.series : ' ', int(c.refusal));
 }
 

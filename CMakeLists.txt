@@ -66,8 +66,8 @@ add_library(runtime OBJECT
     runtime/src/game/match_ai.cpp
     runtime/src/game/button_play_hook.cpp
     runtime/src/game/match_view.cpp
-    runtime/src/game/technique_names.cpp
-    runtime/src/game/technique_names_file.cpp
+    runtime/src/game/cartridge_names.cpp
+    runtime/src/game/cartridge_names_file.cpp
     runtime/src/frontend/match_hud.cpp
     runtime/src/game/control_words.cpp
     runtime/src/game/save_file.cpp
@@ -819,7 +819,7 @@ add_test(NAME test_control_words COMMAND test_control_words)
 add_executable(test_match_view
     runtime/tests/test_match_view.cpp
     runtime/src/game/match_view.cpp
-    runtime/src/game/technique_names.cpp
+    runtime/src/game/cartridge_names.cpp
     runtime/src/frontend/ie3_save.cpp
 )
 target_include_directories(test_match_view PRIVATE runtime/src)

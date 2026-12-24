@@ -46,7 +46,7 @@ struct Player {
 enum class Refusal { None, Energy, Partners, Keeper, NotNow };
 
 struct Command {
-    int id = 0;      // record of command.dat, its name too (technique_names.h)
+    int id = 0;      // record of command.dat, its name too (cartridge_names.h)
     int place = 0;   // in the game's list: what take_command wants
     int kind = 0;    // 1-4 the plain ones, then dribble 5, block 6, shoot 7, catch 8
     int element = 0;
@@ -77,6 +77,7 @@ struct Match {
     int score[2] = {0, 0};
     int seconds = 0;
     std::string team[2];     // in the game's bytes
+    int team_number[2] = {0, 0}; // of team.pkb (cartridge_names.h): what the game's scoreboard shows
     int holder = -1;
     float ball_x = 0, ball_z = 0;
     float view_x = 0, view_z = 0; // world units at the left and top of the touch screen

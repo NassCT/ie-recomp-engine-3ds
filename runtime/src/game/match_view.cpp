@@ -13,7 +13,7 @@ using button_play::Memory;
 constexpr uint32_t kRoster = 0x08B1E390u, kBall = 0x08B442E0u, kScore = 0x08B40AE8u, kFrames = 0x08B40A60u;
 constexpr uint32_t kCameraX = 0x08B1E3E4u;
 constexpr uint32_t kRules = 0x08B3D6C0u;       // teams, technique table
-constexpr uint32_t kTeams = 0x24u, kTeamSize = 0x4Cu, kTeamName = 16;
+constexpr uint32_t kTeams = 0x24u, kTeamSize = 0x4Cu, kTeamName = 16, kTeamNumber = 0x20;
 constexpr uint32_t kTechniques = 0x7D4u, kTechniqueSize = 36, kTechniqueCount = 512;
 constexpr uint32_t kMatch = 0x08B1E0C0u;       // a pointer to the match
 constexpr uint32_t kIndexDuel = 0x19Eu, kIndexShot = 0x19Fu, kIndexBlock = 0x1A3u; // signed: which record is in use
@@ -225,6 +225,7 @@ Match read(const Memory &m, Calls &game, uint32_t manager) {
     for (uint32_t t = 0; t < 2; t++) {
         out.score[t] = m.u8(kScore + t);
         out.team[t] = bytes(m, kRules + kTeams + t * kTeamSize, kTeamName);
+        out.team_number[t] = m.u16(kRules + kTeams + t * kTeamSize + kTeamNumber);
     }
     out.seconds = int(m.u32(kFrames) / 30);
     out.holder = int(int32_t(m.u32(kBall + 0x48)));

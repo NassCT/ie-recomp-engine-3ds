@@ -1,8 +1,8 @@
-// The names' two files, found in the running game's cartridge (technique_names.h).
+// The names' files, found in the running game's cartridge (cartridge_names.h).
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
-#include "technique_names.h"
+#include "cartridge_names.h"
 
 #include "dump.h"
 #include "frontend/settings.h"
@@ -13,10 +13,11 @@
 #include <exception>
 #include <thread>
 
-namespace game::technique_names {
+namespace game::cartridge_names {
 namespace {
 
-std::vector<std::string> names; // written once, before `ready`
+std::vector<std::string> commands; // these two are written once, before `ready`
+std::map<int, std::string> teams;
 std::atomic<bool> asked{false}, ready{false};
 
 void load() {
@@ -39,25 +40,33 @@ void load() {
         if (!read_archive(it->second.offset, data.data(), data.size())) data.clear();
         return data;
     };
-    names = read(bytes("command.dat"), bytes("command.STR"));
-    LOG("match: %zu command names (%s)", names.size(), folder.c_str());
+    commands = read_commands(bytes("command.dat"), bytes("command.STR"));
+    teams = read_teams(bytes("team.pkb"));
+    LOG("match: the names of %zu commands and %zu teams (%s)", commands.size(), teams.size(), folder.c_str());
     ready.store(true, std::memory_order_release);
 }
 
-} // namespace
-
-std::string name(int id) {
+bool there() {
     if (!asked.exchange(true, std::memory_order_relaxed)) {
         std::thread([] {
             try {
                 load();
             } catch (const std::exception &e) {
-                LOG("match: the command names cannot be read: %s", e.what());
+                LOG("match: the cartridge's names cannot be read: %s", e.what());
             }
         }).detach();
     }
-    if (!ready.load(std::memory_order_acquire) || id < 0 || size_t(id) >= names.size()) return {};
-    return names[size_t(id)];
+    return ready.load(std::memory_order_acquire);
 }
 
-} // namespace game::technique_names
+} // namespace
+
+std::string command(int id) { return there() && id >= 0 && size_t(id) < commands.size() ? commands[size_t(id)] : std::string(); }
+
+std::string team(int number) {
+    if (!there()) return {};
+    const auto it = teams.find(number);
+    return it == teams.end() ? std::string() : it->second;
+}
+
+} // namespace game::cartridge_names

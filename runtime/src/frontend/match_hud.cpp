@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "match_hud.h"
 
-#include "game/technique_names.h"
+#include "game/cartridge_names.h"
 #include "ie3_save.h"
 #include "ui/ui_lang.h"
 
@@ -136,7 +136,8 @@ void draw_score(const Draw &d, const Plan &p, const Match &m) {
     d.dl->AddRectFilled({cx - in, b.y}, {cx + in, y1}, s.digits);
     d.box({cx - clock / 2, b.y, clock, b.h}, s.panel, 0);
     for (int t = 0; t < 2; t++) {
-        const std::string name = decoded(m.team[t]);
+        std::string name = game::cartridge_names::team(m.team_number[t]);
+        if (name.empty()) name = decoded(m.team[t]);
         const float room = half - in - 2 * slant - 6 * u, x = t ? cx + in + slant : cx - in - slant - room;
         d.text(d.pen.heavy, 19, x, b.y + b.h / 2, s.ink, name.c_str(), room, 0.5f);
         char score[8];
@@ -297,7 +298,7 @@ void draw_command(const Draw &d, const Box &b, const Command &c, const Player *u
     d.dl->AddRectFilled({b.x, b.y}, {b.x + square, b.y + b.h}, own, s.round_plate * u, ImDrawFlags_RoundCornersLeft);
     static const char *const kPlain[9] = {"", "speed", "shield", "boot", "glove", "speed", "shield", "boot", "glove"};
     d.icon(e ? kElementIcon[e] : kPlain[c.kind >= 0 && c.kind <= 8 ? c.kind : 0], b.x + square / 2, b.y + b.h / 2, 26 * u, IM_COL32_WHITE, own);
-    std::string name = game::technique_names::name(c.id);
+    std::string name = game::cartridge_names::command(c.id);
     if (const std::string mark = stage_mark(c); !mark.empty()) name += " " + mark;
     const float x = b.x + square + 10 * u, button = chosen ? 34 * u : 0, room = b.x + b.w - 10 * u - button - x;
     const ImU32 ink = chosen ? s.chosen_ink : can ? s.ink : s.off_ink, soft = chosen ? s.chosen_soft : can ? s.soft : s.reason;
