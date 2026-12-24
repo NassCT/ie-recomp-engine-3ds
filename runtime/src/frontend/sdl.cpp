@@ -130,11 +130,13 @@ void set_match_difficulty(const std::string &chosen) {
         LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
-// NTR_NATIVE_SCREENS=1/0 (as on the DS engine) wins over the setting.
-void set_native_screens(bool chosen) {
-    static const char *const forced = std::getenv("NTR_NATIVE_SCREENS");
-    const bool on = forced ? std::strcmp(forced, "0") != 0 : chosen;
+// Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
+void set_screens(const std::string &chosen) {
+    static const char *const forced = std::getenv("NTR_INTERFACE");
+    const std::string shown = forced ? forced : chosen;
+    const bool on = shown == "new";
     if (game::button_play::native_match.exchange(on) != on) LOG("[screens] our own: %s", on ? "on" : "off");
+    pica::set_redrawn_textures(shown == "original_hd");
 }
 
 void set_current_place(const std::string &place) {
@@ -855,8 +857,15 @@ private:
     std::string pending_toast_;
 } screenshot_writer;
 
-// the hash of what a screen shows (frame_lock held)
+// whether frames[screen] holds what the screen shows (frame_lock held)
+bool has_pixels(int screen) {
+    return !gpu_frame[screen] &&
+           second_win::has_frame_pixels(frames[screen].size(), frame_width[screen], frame_height[screen]);
+}
+
+// the hash of what a screen shows (frame_lock held); 0 when only the GPU has it
 uint64_t frame_hash(int screen) {
+    if (!has_pixels(screen)) return 0;
     return screen_hash(frames[screen].data(), size_t(frame_width[screen]) * frame_height[screen] * 4);
 }
 
@@ -866,6 +875,7 @@ void save_screens(const std::string &file) {
     std::vector<uint8_t> rgba(size_t(w) * h * 4, 0);
     for (size_t i = 0; i < size_t(w) * h; i++) rgba[i * 4 + 3] = 255;
     for (int screen = 0; screen < 2; screen++) {
+        if (!has_pixels(screen)) continue;
         int x0 = (w - frame_width[screen]) / 2, y0 = screen ? frame_height[0] : 0;
         for (int y = 0; y < frame_height[screen]; y++)
             std::memcpy(&rgba[(size_t(y0 + y) * w + x0) * 4], &frames[screen][size_t(y) * frame_width[screen] * 4],
@@ -1422,9 +1432,12 @@ SDL_Texture *halved(SDL_Renderer *renderer, SDL_Texture *t, float shown_w, float
 // The chosen filter, unless the screen is drawn smaller than its native size (native_w x native_h):
 // then linear, so no native texel column or row is skipped (see frontend::present_needs_linear).
 // A x2-x4 frame larger than its area keeps the chosen filter, so 2D sprites and text stay crisp.
-SDL_ScaleMode present_scale_mode(float native_w, float native_h, const SDL_FRect &dst, float px_per_unit) {
-    return present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit) ? SDL_SCALEMODE_LINEAR
-                                                                                           : scale_mode();
+SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, const SDL_FRect &dst, float px_per_unit) {
+    if (present_needs_linear(native_w, native_h, dst.w * px_per_unit, dst.h * px_per_unit)) return SDL_SCALEMODE_LINEAR;
+    const SDL_ScaleMode mode = scale_mode();
+    // the same squares, all of one size
+    if (mode == SDL_SCALEMODE_NEAREST && present_needs_even(frame_h, dst.h * px_per_unit)) return SDL_SCALEMODE_PIXELART;
+    return mode;
 }
 
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
@@ -1752,11 +1765,13 @@ void save_screen_picture(const std::string &path) {
         screen = si.top_3d_draws > 0 && si.bottom_3d_draws == 0 ? 0 : 1;
     }
     std::lock_guard lk(frame_lock);
-    if (!gpu_frame[screen]) {
+    if (has_pixels(screen)) {
         write_png_async(frames[screen], frame_width[screen], frame_height[screen], path);
         return;
     }
-    std::lock_guard tl(thumbnail_lock); // drawn by the GPU: the window reads it at its next frame
+    // Drawn by the GPU: the window reads it at its next frame. Also right after a quick load, which takes the GPU's
+    // picture away: its size is still there, with no pixels behind it.
+    std::lock_guard tl(thumbnail_lock);
     pending_thumbnail = path;
     pending_thumbnail_screen = screen;
 }
@@ -1844,7 +1859,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 const Settings &hs = settings();
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
-                set_native_screens(hs.native_screens);
+                set_screens(hs.screens);
                 if (control.rewinding) speedrun::assist("rewind");
                 if (control.fast_forward.load()) speedrun::assist("fast_forward");
                 speedrun::frame(hs.speedrun_timer, hs.match_stats, hl_mem, hl_new_state, input().buttons,
@@ -1876,6 +1891,7 @@ void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height, boo
     }
     std::lock_guard lk(frame_lock);
     gpu_frame[screen] = texture;
+    frames[screen].clear(); // an older picture, whatever the size
     frame_width[screen] = width, frame_height[screen] = height;
     frame_solid_black[screen] = solid_black;
     frame_dirty[screen] = true;
@@ -1965,6 +1981,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
             ui::set_language_code(s.ui_language);
         }
+        s.screens = "original"; // a scripted run reads the game's own screens
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2202,7 +2219,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? pica::AutoResolution::kStartScale : s.resolution);
-    pica::set_smooth_textures(s.smooth_textures);
+    pica::set_smooth_textures(s.smooths_textures());
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -2597,9 +2614,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (draw_tex) {
             // smoothed edges as in the main window ([video] post_aa)
             const float sub_px = output_pixels_per_unit(sub.renderer);
-            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), dst, sub_px);
             float tw = 0.0f, th = 0.0f;
             SDL_GetTextureSize(draw_tex, &tw, &th);
+            const SDL_ScaleMode mode = present_scale_mode(sub.logical_w, float(SCREEN_HEIGHT), th, dst, sub_px);
             const SDL_FRect src{0.0f, 0.0f, tw, th};
             if (!sub_post.draw(draw_tex, src, dst, sub_px, mode, 1.0f, sec, screen_serial[sec])) {
                 SDL_SetTextureAlphaModFloat(draw_tex, 1.0f);
@@ -2921,6 +2938,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (SDL_GPUTexture *t = pica::gpu::lcd_frame(lcd.address, &gw, &gh, &black)) {
                 std::lock_guard lk(frame_lock);
                 gpu_frame[i] = t;
+                frames[i].clear();
                 frame_width[i] = gw, frame_height[i] = gh;
                 frame_solid_black[i] = black;
                 frame_dirty[i] = true;
@@ -2953,7 +2971,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderTarget(renderer, to);
         const SDL_FRect src = {0, 0, float(from->w), float(from->h)}, dst = {0, 0, float(w), float(h)};
         const SDL_ScaleMode mode =
-            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), dst, 1.0f);
+            present_scale_mode(float(from->w) * SCREEN_HEIGHT / float(from->h), float(SCREEN_HEIGHT), src.h, dst, 1.0f);
         if (!view_post.draw(from, src, dst, 1.0f, mode, 1.0f, screen)) {
             SDL_SetTextureAlphaModFloat(from, 1.0f);
             SDL_SetTextureScaleMode(from, mode);
@@ -2982,7 +3000,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooth_textures),
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d", pica::resolution_scale(), int(s.smooths_textures()),
                       s.widescreen_margin, s.camera_zoom);
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
@@ -3160,7 +3178,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         if (!bench.running()) apply_resolution_setting(false);
-        pica::set_smooth_textures(s.smooth_textures);
+        pica::set_smooth_textures(s.smooths_textures());
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -4710,7 +4728,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        set_native_screens(s.native_screens);
+        set_screens(s.screens);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
         const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
         auto is_ff_held = [&]() -> bool {
@@ -5019,9 +5037,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
@@ -5036,7 +5054,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // the source rect is in native pixels; frames may be rendered larger
             float k = float(t->h) / SCREEN_HEIGHT;
             SDL_FRect src = {layout.src[i].x * k, layout.src[i].y * k, layout.src[i].w * k, layout.src[i].h * k};
-            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, layout.rect[i], px_per_unit);
+            const SDL_ScaleMode mode = present_scale_mode(layout.src[i].w, layout.src[i].h, src.h, layout.rect[i], px_per_unit);
             if (!post_passes.draw(t, src, layout.rect[i], px_per_unit, mode, layout.alpha[i], i, screen_serial[i])) {
                 SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
                 SDL_SetTextureScaleMode(t, mode);
@@ -5334,6 +5352,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
                 if (surface) SDL_DestroySurface(surface);
             }
+        }
+        if (game::pages::settings_asked()) {
+            pause_menu::open_general_page();
+            open_menu();
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
             menu_shot_opened = true;

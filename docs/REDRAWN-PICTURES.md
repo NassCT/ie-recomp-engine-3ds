@@ -2,11 +2,12 @@
 
 The original interface, with the same layout, but sharp: letters, icons, frames, portraits, characters and scenery are
 drawn four times larger with smooth outlines, instead of having their pixels enlarged into squares. It is one of the
-three choices planned for the interface (original, original HD, new). Off by default.
+three choices of « Game interface » (original, original HD, new; `[video] interface = original_hd`), which also sets the 3D
+resolution to Auto when it was 1 or 2.
 
 - Code: `runtime/src/video/redraw.{h,cpp}` (the drawing, no game data), used by `video/gpu/gpu.cpp` when it uploads a
   texture. Test: `test_redraw`.
-- Switch: `pica::set_redrawn_textures(bool)`, at any time; `NTR_REDRAWN=1` or `0` wins over it.
+- Switch: `pica::set_redrawn_textures(bool)`, at any time (called by `set_screens`, `frontend/sdl.cpp`); `NTR_REDRAWN=1` or `0` wins over it.
 - Nothing is stored or shipped: a picture is redrawn from the player's cartridge when the game uses it.
 
 ## How
@@ -32,6 +33,9 @@ steps of a character follow each other in one place. If the graphics card has no
 
 The small screen shown in a corner is first halved when it is drawn at less than half its size, whatever the choice: a
 linear filter alone skipped some of its pixels, and its small names could not be read.
+
+During the 3D scenes of a match the game hides its small screen with a black rectangle over the last picture: it counts as
+an empty screen (`black_veil`, `gpu.cpp`), so its frame goes away until the scene ends.
 
 ## Measured
 

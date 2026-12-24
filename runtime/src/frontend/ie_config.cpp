@@ -413,7 +413,7 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "pip_size = 30\n"
       << "smart_layout = true\n"
       << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 4.\n"
-      << "resolution_3d = 2\n"
+      << "resolution_3d = auto\n"
       << "; 60 FPS frame interpolation on the GPU renderer.\n"
       << "interpolate_3d = false\n"
       << "fullscreen = true\n"
@@ -421,8 +421,9 @@ std::string default_ie3_ini(const std::string &game_title) {
       << "filter = nearest\n"
       << "; Bilinear filtering of the 3D world's textures (menus, HUD and 2D sprites always stay crisp).\n"
       << "smooth_textures = false\n"
-      << "; New screens (test): some of the game's screens drawn by the port for the whole window (the menu, the team's screens, the matches).\n"
-      << "native_screens = false\n"
+      << "; The game's screens: original (the console's own), original_hd (the same ones, drawn again with smooth outlines)\n"
+      << "; or new (the port's own dialogues, menus, pages and matches, for the whole window).\n"
+      << "interface = original_hd\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
@@ -590,7 +591,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     v.smart_layout = ini.get_bool("video", "smart_layout", true);
 
-    std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "2"));
+    std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "auto"));
+    // A file from before the choice of the interface, with the size that came with it: Original HD needs a larger one.
+    if (res == "2" && ini.get("video", "interface", "").empty()) res = "auto";
     if (res == "auto") {
         v.resolution_3d_auto = true;
         v.resolution_3d = 2;
@@ -605,7 +608,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
-    v.native_screens = ini.get_bool("video", "native_screens", false);
+    // native_screens, of older files, was the switch of a test: it says nothing of what is wanted now.
+    const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "original_hd")));
+    v.screens = screens == "original" || screens == "new" ? screens : "original_hd";
 
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
     if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
@@ -740,7 +745,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 4)));
     ini.set("video", "filter", v.filter);
     ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
-    ini.set("video", "native_screens", v.native_screens ? "true" : "false");
+    ini.set("video", "interface", v.screens);
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));

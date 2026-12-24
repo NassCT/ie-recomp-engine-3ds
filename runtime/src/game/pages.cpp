@@ -6,11 +6,9 @@
 #include "blog_page.h"
 #include "pages.h"
 
-#include <cstdlib>
-#include <cstring>
-
 #include "equipment_page.h"
 #include "field_menu.h"
+#include "game_settings.h"
 #include "formation_page.h"
 #include "help_page.h"
 #include "index_page.h"
@@ -22,11 +20,12 @@
 #include "shop_page.h"
 #include "team_page.h"
 #include "techniques_page.h"
+#include "tournament_page.h"
+#include "train_page.h"
 
 namespace game::pages {
 
 void install() {
-    if (const char *asked = std::getenv("NTR_NATIVE_SCREENS"); asked && !std::strcmp(asked, "0")) return;
     team_page::install();
     items_page::install();
     equipment_page::install();
@@ -40,14 +39,18 @@ void install() {
     records_page::install();
     help_page::install();
     shirts_page::install();
+    tournament_page::install();
+    train_page::install();
     field_menu::install();
+    game_settings::install();
 }
 
 void set_on(bool value, bool touch) {
     native::set_on(value);
     field_menu::set_on(touch);
 }
-void state_loaded() { field_menu::state_loaded(); } // the pages see it by themselves
+void state_loaded() { field_menu::state_loaded(), game_settings::state_loaded(); } // the pages see it by themselves
+bool settings_asked() { return field_menu::settings_asked(); }
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {
@@ -64,6 +67,8 @@ bool shown(View &out) {
                : records_page::shown(out.records)      ? Kind::Records
                : help_page::shown(out.help)            ? Kind::Help
                : shirts_page::shown(out.shirts)        ? Kind::Shirts
+               : tournament_page::shown(out.tournament) ? Kind::Tournament
+               : train_page::shown(out.train)          ? Kind::Train
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -85,6 +90,8 @@ void press(const View &view, int area) {
         case Kind::Records: return records_page::press(area);
         case Kind::Help: return help_page::press(area);
         case Kind::Shirts: return shirts_page::press(area);
+        case Kind::Tournament: return tournament_page::press(area);
+        case Kind::Train: return train_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

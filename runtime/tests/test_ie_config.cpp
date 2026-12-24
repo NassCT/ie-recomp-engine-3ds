@@ -42,8 +42,8 @@ static void test_defaults_and_mapping() {
     CHECK(std::fabs(v.pip_x - 70.0f) < 0.01f);
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
     CHECK(v.pip_size == 30);
-    CHECK(v.resolution_3d_auto == false);
-    CHECK(v.resolution_3d == 2);
+    CHECK(v.resolution_3d_auto == true);
+    CHECK(v.screens == "original_hd");
     CHECK(v.filter == "nearest");
     CHECK(v.smooth_textures == false);
     CHECK(v.interpolate_3d == false);
@@ -298,7 +298,7 @@ static void test_preserves_comments_and_unknown_keys() {
         "fullscreen = false\n"
         "resolution_3d = auto\n"
         "smart_layout = false\n"
-        "native_screens = true\n"
+        "native_screens = false\n"
         "post_aa = smaa\n"
         "\n"
         "[custom_section]\n"
@@ -321,7 +321,24 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.resolution_3d_auto == true);
     CHECK(v.resolution_3d == 2);
     CHECK(v.smart_layout == false);
-    CHECK(v.native_screens && !load_ie_values(IniFile{}, 16.0f / 9.0f, 60.0f).native_screens); // off by default
+    CHECK(v.screens == "original_hd"); // the old switch of a test is not followed
+    for (const char *asked : {"original", "original_hd", "new"}) {
+        ini.set("video", "interface", asked);
+        CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == asked);
+    }
+    { // an older file, with the size that came with it, then with a chosen one
+        IniFile older;
+        older.parse("[video]\nresolution_3d = 2\n");
+        CHECK(load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+        older.set("video", "resolution_3d", "1");
+        CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+        older.set("video", "resolution_3d", "2"), older.set("video", "interface", "original");
+        CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+    }
+    ini.set("video", "interface", "Original");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original");
+    ini.set("video", "interface", "other");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).screens == "original_hd");
     CHECK(v.keys_by_position == false);
     CHECK(v.ui_language == "fr");
     CHECK(v.ctr_language == 2);

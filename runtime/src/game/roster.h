@@ -20,7 +20,7 @@ using Memory = button_play::Memory;
 
 constexpr uint32_t kMatch = 0x08B3D6C0u; // the team and its library
 constexpr uint32_t kTeams = kMatch + 0x24u, kTeamSize = 0x4Cu;
-constexpr uint32_t kTeamName = 0, kTeamFormation = 0x22, kTeamCaptain = 0x2E; // of one of the two teams, the first ours
+constexpr uint32_t kTeamName = 0, kTeamFormation = 0x22, kTeamEmblem = 0x2D, kTeamCaptain = 0x2E; // of one of the two teams, the first ours
 
 // A player as their sheet shows them.
 struct Person {

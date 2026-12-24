@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "emblem_view.h"
+
 namespace game {
 
 // What a line is, whatever the game calls it: for its picture.
@@ -28,12 +30,21 @@ struct MenuLine {
     std::vector<MenuLine> lines; // the list it opens; none: a screen of the game
 };
 
+// The team of the wireless games, its line under the cursor.
+struct MenuTeam {
+    bool shown = false;
+    std::string name, title;
+    int level = 0, wins = 0;
+    Emblem emblem;
+};
+
 struct FieldMenuView {
     std::string title;
     std::vector<MenuLine> lines; // the main list, each with its own
     std::vector<int> cursor; // the line chosen in each open list, the main one's first
     std::string points[2]; // the words for the two below: "Prestige", "Friendship"
     uint32_t prestige = 0, friendship = 0;
+    MenuTeam team;
     std::string objective; // of the story, as below the map
     float light = 1; // the screen's own fade, over it all
 };

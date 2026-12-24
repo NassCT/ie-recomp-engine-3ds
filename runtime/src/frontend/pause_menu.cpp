@@ -4,6 +4,8 @@
 #include "achievements.h"
 #include "controls_diagram.h"
 #include "display_preview.h"
+#include "game/game_settings.h"
+#include "goal_replay.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -1114,11 +1116,26 @@ std::vector<std::string> resolution_names(int auto_scale) {
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
 // and with their words.
 
+// Whose screens the game shows.
+bool interface_row() {
+    static const char *const kValues[] = {"original", "original_hd", "new"};
+    Settings &s = settings();
+    section_header(ui::L("INTERFACE"), true);
+    int index = s.screens == "original" ? 0 : s.screens == "original_hd" ? 1 : 2;
+    if (!choice_row("disp_interface", ui::L("Game interface"), index, {ui::L("Original"), ui::L("Original HD"), ui::L("New interface")},
+                    ui::L("Original: the console's screens. Original HD: the same ones, smoothed. New: our own screens. Change at any time, your game stays the same.")))
+        return false;
+    s.screens = kValues[std::clamp(index, 0, 2)];
+    // Its boxes, faces and letters are drawn with the 3D: at twice the console's size there is no room for smooth outlines.
+    if (index == 1 && !s.resolution_auto && s.resolution <= 2) s.resolution_auto = true;
+    return true;
+}
+
 // What changes the picture itself.
 bool picture_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("PICTURE"), true);
+    section_header(ui::L("PICTURE"));
 
     int res_idx = s.resolution_auto ? 0 : std::clamp(s.resolution, 1, 4);
     const int auto_scale = (s.resolution_auto && g_st.auto_res_scale >= 1 && g_st.auto_res_scale <= 4) ? g_st.auto_res_scale : 0;
@@ -1139,8 +1156,13 @@ bool picture_rows() {
         changed = true;
     }
 
-    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
-                          ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."));
+    const bool as_console = s.screens == "original"; // the console's picture, its smoothing with it
+    bool smooth = s.smooths_textures();
+    if (toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), smooth,
+                   as_console ? ui::L("The Original interface keeps the console's own smoothing.")
+                              : ui::L("Blends the pixels of the faces, shirts and grounds of the 3D instead of showing them."),
+                   as_console))
+        s.smooth_textures = smooth, changed = true;
 
     int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
     if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
@@ -1317,8 +1339,6 @@ bool advanced_rows() {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
     }
-    changed |= toggle_row("disp_pages", ui::L("New screens (test)"), s.native_screens,
-                          ui::L("Replaces some of the game's screens with ones drawn for the whole window. For now: the menu, the team's screens and the matches."));
 
     int cap_idx = (s.fps_cap == 30) ? 1 : 0;
     if (choice_row("disp_fps", ui::L("Frame rate"), cap_idx, {ui::L("60 fps"), ui::L("30 fps")},
@@ -1357,7 +1377,8 @@ bool advanced_rows() {
 }
 
 void draw_display_page() {
-    bool changed = picture_rows();
+    bool changed = interface_row();
+    changed |= picture_rows();
     changed |= screens_rows();
     changed |= advanced_rows();
     if (!changed) return;
@@ -3064,11 +3085,30 @@ const char *language_row() {
     return chosen;
 }
 
+// The game's own settings, which its menu has in "Paramètres". True when there are.
+bool game_settings_section() {
+    game::GameSettings now = game::game_settings::now();
+    if (!now.known || goal_replay::active()) return false; // a goal watched again is another state of the game
+    bool changed = false;
+    const auto row = [&](const char *id, const char *name, const char *hint, bool &value, const char *off, const char *on) {
+        int chosen = value ? 1 : 0;
+        if (choice_row(id, name, chosen, {off, on}, hint)) value = chosen == 1, changed = true;
+    };
+    section_header(ui::L("GAME SETTINGS"), true);
+    row("game_listen", ui::L("You listen with"), ui::L("The game sets its stereo sound for it."), now.headphones, ui::L("Speakers"), ui::L("Headphones"));
+    const char *const loud = ui::L("The game's own level, from 0 to 4, under the volume of the Sound page.");
+    changed |= slider_row("game_music", ui::L("Music"), now.music, 0, game::GameSettings::kMostVolume, 1, "", loud);
+    changed |= slider_row("game_effects", ui::L("Sound effects"), now.effects, 0, game::GameSettings::kMostVolume, 1, "", loud);
+    row("game_b", ui::L("Hold B to"), ui::L("Without B, you do the other one. These settings are kept when you save in the game."), now.b_walks, ui::L("Run"), ui::L("Walk"));
+    if (changed) game::game_settings::change(now);
+    return true;
+}
+
 void draw_general_page() {
     Settings &s = settings();
     bool changed = false;
 
-    section_header(ui::L("PORT FEATURES"), true);
+    section_header(ui::L("PORT FEATURES"), !game_settings_section());
 
     static constexpr int kFfSpeeds[] = {2, 3, 4, 6, 8, 10};
     int ff_idx = 2; // default x4
@@ -3692,7 +3732,7 @@ void restore_page() {
         s.resolution = d.resolution_3d;
         s.filter_mode = d.filter;
         s.smooth_textures = d.smooth_textures;
-        s.native_screens = d.native_screens;
+        s.screens = d.screens;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
         s.gpu_renderer = d.gpu_renderer;
@@ -4089,6 +4129,7 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
     g_st.replay_shown = shown;
 }
 void open_photo_page() { g_st.page = kPagePhoto; }
+void open_general_page() { g_st.page = kPageGeneral, g_st.reset_page_scroll = true; }
 
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
 int chosen_state_slot() { return g_st.chosen_slot; }
@@ -4105,7 +4146,6 @@ void set_open(bool open) {
         g_nav_ring = g_st.last_was_gamepad;
         g_preview_at = {};
         g_st.focus_page = false;
-        g_st.reset_page_scroll = false;
         g_st.slots_stale = true; // a save may have happened since
         if (const char *env_page = std::getenv("NTR_UI_PAGE"); env_page && *env_page) {
             if (std::strcmp(env_page, "states") == 0) g_st.page = kPageStates;
@@ -5398,6 +5438,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "records_page.h"
 #include "help_page.h"
 #include "shirts_page.h"
+#include "tournament_page.h"
+#include "train_page.h"
 #include "field_menu.h"
 
 namespace frontend::pause_menu {
@@ -5427,7 +5469,9 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
         case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
         case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
-        case Kind::Menu: area = draw_field_menu(view.menu, mouse, float(w), float(h)); break;
+        case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
+        case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
+        case Kind::Menu: area = draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
     ImGui::Render();

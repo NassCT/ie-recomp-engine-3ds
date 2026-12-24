@@ -19,6 +19,7 @@ void state_loaded();
 // From the window's thread. False: the menu is closed.
 bool shown(FieldMenuView &out);
 void press(int area); // field_menu_view.h
+bool settings_asked(); // once: the line of the settings was chosen, which the pause menu has (game_settings.h)
 
 // The game shows its bag, which the window draws a button for; its light, 0 when there is none.
 float bag();

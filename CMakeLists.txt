@@ -89,12 +89,15 @@ add_library(runtime OBJECT
     runtime/src/game/records_page.cpp
     runtime/src/game/help_page.cpp
     runtime/src/game/shirts_page.cpp
+    runtime/src/game/tournament_page.cpp
+    runtime/src/game/train_page.cpp
     runtime/src/game/save_page.cpp
     runtime/src/game/shop_page.cpp
     runtime/src/game/items_page.cpp
     runtime/src/game/equipment_page.cpp
     runtime/src/game/formation_page.cpp
     runtime/src/game/field_menu.cpp
+    runtime/src/game/game_settings.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
@@ -1019,6 +1022,34 @@ else()
     target_compile_options(test_shop_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_shop_rules COMMAND test_shop_rules)
+
+add_executable(test_train_rules
+    runtime/tests/test_train_rules.cpp
+)
+target_include_directories(test_train_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_train_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_train_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_train_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_train_rules COMMAND test_train_rules)
+
+add_executable(test_tournament_rules
+    runtime/tests/test_tournament_rules.cpp
+)
+target_include_directories(test_tournament_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_tournament_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_tournament_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_tournament_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_tournament_rules COMMAND test_tournament_rules)
 
 add_executable(test_help_rules
     runtime/tests/test_help_rules.cpp

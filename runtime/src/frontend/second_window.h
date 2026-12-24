@@ -184,6 +184,12 @@ struct FocusState {
 // during live resize or GPU resolution scale transitions (H4).
 inline bool valid_frame_dims(int w, int h) { return w > 0 && h > 0 && w <= 16384 && h <= 16384; }
 
+// Whether `bytes` of RGBA pixels hold a whole frame of that size. A frame drawn by the GPU gives its size without
+// its pixels, and its texture can be taken away (a quick load) before the game draws the next one.
+inline bool has_frame_pixels(size_t bytes, int w, int h) {
+    return valid_frame_dims(w, h) && bytes >= size_t(w) * size_t(h) * 4;
+}
+
 inline bool can_present_window(bool minimized, int win_w, int win_h, int out_w, int out_h) {
     return !minimized && win_w > 0 && win_h > 0 && out_w > 0 && out_h > 0;
 }

@@ -84,6 +84,14 @@ void page_portrait(ImDrawList *dl, SDL_Renderer *renderer, const TeamPlayer &p, 
     part(meet, hi.y);
 }
 
+// A team's emblem, whole in a square of `side`.
+void page_emblem(ImDrawList *dl, SDL_Renderer *renderer, const Emblem &e, ImVec2 mid, float side, float light = 1) {
+    SDL_Texture *const picture = page_picture(renderer, e.id, e.picture, e.width, e.height);
+    if (!picture) return;
+    const float most = float(std::max(e.width, e.height)), w = side * float(e.width) / most / 2, h = side * float(e.height) / most / 2;
+    dl->AddImage(as_texture_ref(picture), ImVec2(mid.x - w, mid.y - h), ImVec2(mid.x + w, mid.y + h), ImVec2(0, 0), ImVec2(1, 1), faded(IM_COL32_WHITE, light));
+}
+
 // A gauge: what there is, then what would come. `gain` 0: the gauge alone.
 void page_gauge(ImDrawList *dl, ImVec2 lo, float w, float h, int now, int gain, int most, ImU32 col, float light = 1) {
     const float round = h / 2;

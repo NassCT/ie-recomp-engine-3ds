@@ -101,7 +101,7 @@ int draw_binder_page(SDL_Renderer *renderer, const BinderView &v, const PageMous
             const float face = hi.y - lo.y, at = lo.x + face + U(10), room = hi.x - at - U(6);
             page_face(dl, renderer, who, ImVec2(lo.x + 1, lo.y + 1), ImVec2(lo.x + face, hi.y - 1), U(kTheme.round_line));
             kit_text(dl, g_st.fonts.heavy, 18, at, lo.y + face * 0.33f, kTheme.title, who.name.c_str(), room);
-            const float used_by = kit_text(dl, g_st.fonts.label, 14, at, lo.y + face * 0.72f, kKitPosition[std::clamp(who.position, 0, 4)], kit_position(who.position, false), room * 0.45f);
+            const float used_by = kit_text(dl, g_st.fonts.label, 14, at, lo.y + face * 0.72f, kTheme.position[std::clamp(who.position, 0, 4)], kit_position(who.position, false), room * 0.45f);
             std::snprintf(text, sizeof text, "%s%d", ui::L("Lv."), who.level);
             kit_text(dl, g_st.fonts.label, 14, at + used_by + U(8), lo.y + face * 0.72f, kTheme.soft, text, room - used_by - U(8));
         }

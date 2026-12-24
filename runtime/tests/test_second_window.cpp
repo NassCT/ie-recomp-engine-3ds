@@ -22,6 +22,12 @@ using namespace frontend;
 static bool approx(float a, float b, float eps = 1e-2f) { return std::fabs(a - b) <= eps; }
 
 static void test_screen_assignment_and_main_layout() {
+    // a quick load takes the GPU's picture away: its size (800x480) stays, the pixels are an older 400x240 or none
+    CHECK(second_win::has_frame_pixels(size_t(400) * 240 * 4, 400, 240));
+    CHECK(!second_win::has_frame_pixels(size_t(400) * 240 * 4, 800, 480));
+    CHECK(!second_win::has_frame_pixels(0, 400, 240));
+    CHECK(!second_win::has_frame_pixels(1 << 20, 0, 240));
+
     CHECK(second_win::primary_screen(false) == 1);
     CHECK(second_win::secondary_screen(false) == 0);
     CHECK(second_win::primary_screen(true) == 0);

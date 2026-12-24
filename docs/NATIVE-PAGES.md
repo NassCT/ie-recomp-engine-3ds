@@ -2,11 +2,12 @@
 
 A screen of the game drawn as **one page of the window**, at its real resolution, instead of two enlarged pictures of the
 console. The same pages as in the DS games' engine (IE1, IE2), with the same rules and the same look. Done here: **Players**
-(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts** and the **field's menu** that opens them.
+(the game's "Friends" screen), **Items**, **Equipment**, **Formation**, **Techniques**, **Save**, the **shops**, the **techniques index**, the **players index**, the **blog**, the **records**, the **help**, the **shirts**, the **tournament**, the **training spots** and the **field's menu** that opens them.
 
-Off by default: Pause › Display › Advanced › "New screens (test)", at once and without a restart (`native_screens` under
-`[video]`, the DS games' key). `NTR_NATIVE_SCREENS=0` in the environment keeps the game's screens, to compare. Once
-finished it will be on for everyone, without a setting.
+They are the *New* choice of Pause › Display › « Game interface », changed at once, without a restart; *Original HD* is the one at the start
+(`interface` under `[video]`, the DS games' key): `original` is the console's own screens and dialogue box, `original_hd`
+the same ones drawn again with smooth outlines, `new` ours, with the matches (IE3-MATCH.md) and the dialogue box.
+`NTR_INTERFACE` in the environment wins, to compare; without a window it is `original` unless that one is given.
 
 ## How it works
 
@@ -41,13 +42,17 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
 | `game/records_page.cpp` | the records |
 | `game/shirts_page.cpp` | the shirts |
+| `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
+| `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
+| `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
+| `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
 | `game/units.cpp` | who the cartridge knows: the players, the people of the story, and their faces |
 | `game/field_menu.cpp`, `field_menu_view.h` | the field's menu: the game's lists, what is left out of its picture, a click: `test_field_menu` |
 | `game/roster.cpp` | the players, techniques, items and teams, read in the game's memory and the cartridge |
 | `game/portrait.cpp`, `outlines.cpp` | the face and shirt of a player, from the cartridge's pictures, drawn larger with smooth edges |
 | `game/cartridge_files.cpp`, `packed_files.cpp` | the files of the game's archive |
-| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
+| `frontend/team_page.h`, `items_page.h`, `equipment_page.h`, `formation_page.h`, `techniques_page.h`, `save_page.h`, `shop_page.h`, `binder_page.h`, `index_page.h`, `blog_page.h`, `records_page.h`, `help_page.h`, `shirts_page.h`, `tournament_page.h`, `train_page.h`, `field_menu.h`, `page_parts.h`, `page_kit.h` | the pages, drawn with Dear ImGui |
 
 The page is shown again after a savestate or a rewind: its state is made anew from the game's list whenever that list is
 not the one it left. The pause menu, the captures (`shot`) and the pause show the page.
@@ -303,6 +308,48 @@ Who tries it on is at +0x144, as a goalkeeper at +0x15D. Trying one on writes th
 without a choice puts +0x28 and +0x2C back from +0x15A and +0x15C. Before some matches with another console (0x0F and 0x1E of the scene manager's
 request) the same screen has questions of its own: there it stays the game's.
 
+## Tournament
+
+"Infos", the last line: a bracket for Asia and for the last four, the two groups between them. The game shows a finished
+picture for each day, `demobg/data/ie03o_tnNN.arc`, and has none of its figures: `tournament_rules.h` has the matches as
+read on the sixteen pictures, and counts the points from them. A mod that draws other pictures is not seen here.
+
+Its screen (class 0x00F3F748) has the number of the table at +0x1C, taken from the story's variable 0x17 (the word at
+0x08B2E060), and its state at +0x24, a byte: 4 while it waits. A, B and the mouse call its own keys function, which leaves.
+The names are those of `logic/team.pkb`, in the game's language, and the emblems those of `emblem_l`. The four teams Japan never
+meets have neither: their names are ours, their emblems cut out of the first picture.
+
+## Training spots
+
+Two screens of the story, one page here: who trains the spot's stat, with its price and how far each can still go, then what
+the training gave, with all the player's stats. The spot is the scenes' argument (`0x08B3D684`), 1 to 9: the seven stats in the sheet's order, then FP
+and TP. Spots 1 to 9 all cost the same: `logic/TokkunData.dat`, its first line, by how many times the player has trained (+0x5D of
+what the save keeps of them, 19 at most); the lines after it are the gains, three for each spot, the second drawn 20 times in a
+hundred and the third 10.
+
+The game asks its question after the choice; the page says before it who is at their best, who is too dear, and, for a player whose points are all given, the
+stat that goes down in exchange (the game's own functions are asked, for one point: `0x14CBEC` how far, `0x14C8E8` whether it takes, `0x280318`
+what the other loses, `0x14CB48` which one).
+
+Who trains (class 0x00F4140C): the state is at +0x10 (6 ready, 7 leaving), what it does at +0x14 (0 the list, 1 the question, 2 a message),
+the players at +0x90, 44 bytes each, their number at +0x24 of it. To pay, the page puts the screen on the last frame of a "yes"
+and lets its own function take the points, tell the story who was chosen and leave.
+
+What it gave (class 0x00F3DE08): the game trains the player as this screen opens, so the page only reads it: who at +0x5C, the
+spot at +0x60, before and after at +0x68 and +0x6C, the same of the stat that went down at +0x70 and +0x74 and its spot at +0x78,
++0x7C as far as they go. Its state is at +0x10, 5 ready, 6 leaving.
+
+## The game's settings
+
+"System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on (not over the game's own
+screen, nor in a goal watched again). What holding B does, what the
+sound is set for, and the game's own levels of the music and the effects. With the game's own screens, the game's screen opens as before and the
+General page has them too.
+
+They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the
+music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them while the pause menu stops the game, and on the next frame calls what its screen calls:
+`0x00152408` for the stereo (2 speakers, 7 headphones), 0x17F464 and 0x177EDC of the module for the levels.
+
 ## The field's menu
 
 The menu of the X button on one page, and a "Menu" button in place of the bag, on the top right corner of the touch
@@ -325,6 +372,11 @@ What the game's code says: the menu is at `0x08B5C42C` (how many lists are open,
 sprites from +0xC, lines at +0xB0, the chosen one at +0xB8). `0x40680` (+ module) runs it, called straight by the field, so the
 hook is on the field's own method for the buttons (`0xF7F00`). `0x173220` opens a list, `0x27C2BC` chooses a line. The bits of
 progress are at `0x08B380A4`, the bag at +0x1AA of the field (`0x08B1E4CC`), the points at `0x08B40F30`, the screen's fade at `0x08B48920`.
+
+The line of the results against friends opens nothing here: the menu shows them itself, in the place of the objective and the points, as in the DS
+games' engine. The team's emblem is the byte at +0x2D of its record; the level is that of the first line-up of the wireless
+games, 1 while it is empty; the record is three words from 0x08B40F3C: matches played, won, all together, from which
+`logic/teamtitle.dat` gives the title.
 
 ## Seen in the game
 
@@ -386,3 +438,10 @@ the records opened from the title's menus (read in the code only).
 
 Shirts, same save: six shirts, five players and the goalkeeper, buttons and mouse, one worn then found again, one left without a change,
 a savestate loaded on the page. French. Not seen: a list longer than the page, the screen before a match with another console.
+
+The game's settings, same save: the line by button and by mouse, the four changed in the pause menu, then read in the game's memory and in its
+sound player. Not seen: the walk itself, the levels by ear, a match.
+
+Tournament, same save: the table of the day beside the game's, then eleven others by their number put in memory; buttons, mouse, a savestate loaded on the
+page. The results against friends: the game's four figures, then a record put in memory for another title. French. Not
+seen: a gamepad, Windows, the three editions, a table given by the story.

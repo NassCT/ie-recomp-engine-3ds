@@ -11,8 +11,6 @@ namespace {
 
 using namespace game; // the pages' numbers and what they show (game/team_view.h)
 
-constexpr ImU32 kKitDark = rgba(8, 18, 46);
-
 struct KitState {
     std::map<uint32_t, SDL_Texture *> pictures;
     PageMouse mouse;
@@ -53,7 +51,7 @@ bool kit_zone(ImVec2 lo, ImVec2 hi, int area) {
 void kit_tag(ImDrawList *dl, float x, float cy, float w, float css, ImU32 col, const char *text) {
     const float h = U(css * 1.5f);
     fill_slanted(dl, ImVec2(x, cy - h / 2), ImVec2(x + w, cy + h / 2), kSkew, col, col, -1, U(2));
-    kit_text(dl, g_st.fonts.label, css, x + U(3), cy, kKitDark, text, w - U(6), 0.5f);
+    kit_text(dl, g_st.fonts.label, css, x + U(3), cy, kTheme.dark, text, w - U(6), 0.5f);
 }
 
 SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const TeamPicture &picture, int w, int h) {
@@ -84,7 +82,7 @@ void kit_gauge(ImDrawList *dl, float x, float y, float w, const char *label, int
     at += kit_text(dl, g_st.fonts.heavy, 21, at, cy, IM_COL32_WHITE, text, w * 0.4f) + U(5);
     kit_text(dl, g_st.fonts.text, 15, at, cy + U(1), kMute, of, x + w - at);
     const ImVec2 lo(x, y + U(26));
-    fill_slanted(dl, lo, ImVec2(x + w, lo.y + U(6)), kSkew, rgba(255, 255, 255, 0.10f), rgba(255, 255, 255, 0.10f));
+    fill_slanted(dl, lo, ImVec2(x + w, lo.y + U(6)), kSkew, kTheme.track, kTheme.track);
     if (now > 0 && most > 0) fill_slanted(dl, lo, ImVec2(x + w * float(now) / float(most), lo.y + U(6)), kSkew, col, col);
 }
 
@@ -194,15 +192,12 @@ private:
 };
 
 // The names every screen gives to the same things.
-constexpr ImU32 kKitPosition[5] = {rgba(120, 140, 180), rgba(255, 181, 46), rgba(79, 208, 106), rgba(58, 176, 255), rgba(255, 98, 112)};
-constexpr ImU32 kKitKind[6] = {rgba(120, 140, 180), rgba(58, 176, 255), rgba(79, 208, 106),
-                               rgba(255, 98, 112),  rgba(255, 181, 46), rgba(190, 150, 255)};
 
 // The game's letter after a technique's name (TeamTechnique::sign), and the room it takes.
 float kit_sign(ImDrawList *dl, char sign, float x, float cy, float css) {
     if (!sign) return 0;
     const char text[2] = {sign, 0};
-    kit_text(dl, g_st.fonts.heavy, css, x + U(4), cy - U(6), kKitKind[sign == 'C' ? 1 : sign == 'L' ? 2 : 3], text, U(14));
+    kit_text(dl, g_st.fonts.heavy, css, x + U(4), cy - U(6), kTheme.kind[sign == 'C' ? 1 : sign == 'L' ? 2 : 3], text, U(14));
     return U(16);
 }
 const char *kit_position(int position, bool whole) {
