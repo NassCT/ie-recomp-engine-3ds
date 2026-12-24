@@ -9,6 +9,7 @@
 #include <array>
 #include <cstring>
 
+#include "european_letters.h"
 #include "sprites.h"
 
 namespace game::dialogue_view {
@@ -23,11 +24,11 @@ constexpr uint32_t kRubySprite = kWindow + 0x34F8u, kTextSprite = kWindow + 0x34
 constexpr uint32_t kStep = kWindow + 0x370Du; // of the printer
 constexpr uint8_t kWriting = 3, kWritten = 4;
 constexpr uint32_t kPageLetters = kWindow + 0x3712u, kShownLetters = kWindow + 0x3714u;
-constexpr uint32_t kAnswersTexture = kWindow + 0x6724u, kAnswerCount = kWindow + 0x6728u;
+constexpr uint32_t kAnswersTexture = kWindow + 0x6724u, kAnswerCount = kWindow + 0x6728u, kAnswerChosen = kWindow + 0x6729u;
 constexpr uint32_t kWindowEnd = 0x6730u;
 
 // The parts of the main sprite.
-constexpr int kPartName = 1, kPartArrow = 3, kPartFaces = 6, kPartFacesEnd = 14;
+constexpr int kPartName = 1, kPartArrow = 3, kPartFaces = 6, kPartFacesEnd = 14, kPartAnswers = 14;
 
 int half(const Memory &m, uint32_t at) { return int16_t(m.u16(at)); }
 
@@ -44,6 +45,17 @@ struct Glyph {
     Letter letter;
 };
 
+// The letter as Unicode has it. The game takes its bytes as Shift-JIS: a European letter comes out as a narrow katakana,
+// the German sharp s as {, and some punctuation in its wide form.
+std::string plain(const std::string &letter) {
+    if (letter == "{") return "\xC3\x9F";
+    if (letter.size() != 3 || (uint8_t(letter[0]) != 0xEF && uint8_t(letter[0]) != 0xE3)) return letter;
+    const uint32_t c = uint32_t(uint8_t(letter[0]) & 15) << 12 | uint32_t(uint8_t(letter[1]) & 63) << 6 | (uint8_t(letter[2]) & 63);
+    if (c >= 0xFF61 && c <= 0xFF9F && kEuCharsetHigh[c - 0xFF61]) return kEuCharsetHigh[c - 0xFF61];
+    if (c >= 0xFF01 && c <= 0xFF5E) return std::string(1, char(c - 0xFEE0));
+    return c == 0x3000 ? " " : letter;
+}
+
 std::vector<Glyph> read_letters(const Memory &m, const Sprites &s, uint32_t letters, int texture, int limit) {
     std::vector<Glyph> out;
     Sprites::Texture t;
@@ -55,6 +67,7 @@ std::vector<Glyph> read_letters(const Memory &m, const Sprites &s, uint32_t lett
         g.y = int16_t(m.u16(at + 6));
         for (uint32_t k = 0; k < 4 && m.u8(at + 0x10 + k); k++) g.letter.text += char(m.u8(at + 0x10 + k));
         if (g.letter.text.empty()) break;
+        g.letter.text = plain(g.letter.text);
         g.letter.rgb = uint32_t(m.u8(at + 0x14)) << 16 | uint32_t(m.u8(at + 0x15)) << 8 | m.u8(at + 0x16);
         out.push_back(std::move(g));
     }
@@ -170,7 +183,7 @@ uint64_t content(const Memory &m, const Sprites::Texture &t) { // hash_bytes (vi
     return h;
 }
 
-bool read_answers(const Memory &m, const Sprites &s, int language, View &out) {
+bool read_answers(const Memory &m, const Sprites &s, int sprite, int language, View &out) {
     const int count = int8_t(m.u8(kAnswerCount));
     const uint32_t number = m.u32(kAnswersTexture);
     const Answers *found = nullptr;
@@ -181,12 +194,15 @@ bool read_answers(const Memory &m, const Sprites &s, int language, View &out) {
         for (const Answers &a : kAnswers)
             if (picture && a.picture == picture) found = &a;
     }
-    if (!found || count < 1 || count > 5) return false;
+    Sprites::Part part;
+    if (!found || count < 1 || count > 5 || !s.part(sprite, kPartAnswers, part)) return false;
     const auto &words = language == kFrench ? found->french : language == kGerman ? found->german : language == kItalian ? found->italian
                       : language == kSpanish ? found->spanish : found->english;
     for (int i = 0; i < count; i++) {
         if (!words[size_t(i)]) return false;
-        out.answers.emplace_back(words[size_t(i)]);
+        // one under the other, their place is that of the last one's corner; in DS pixels, 256 x 192
+        const float x = part.x - float(part.w) / 2, y = part.y - float(part.h) + (float(i) + 0.5f) * float(part.h) / float(count);
+        out.answers.push_back({words[size_t(i)], std::clamp(int(x * 1.25f), 0, 319), std::clamp(int(y * 1.25f), 0, 239)});
     }
     out.chosen = std::clamp<int>(int8_t(m.u8(kAnswerChosen)), 0, count - 1);
     return true;
@@ -226,7 +242,7 @@ bool read(const Memory &m, uint32_t letters, int language, View &out) {
     if ((m.u32(kFlags) & kOpening) && out.face.rgba.empty()) out.name.clear();
     if (m.u32(kFlags) & kChoosing) {
         out.waiting = false;
-        if (!read_answers(m, s, language, out)) return false;
+        if (!read_answers(m, s, main, language, out)) return false;
     }
     return true;
 }

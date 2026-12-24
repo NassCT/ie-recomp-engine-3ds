@@ -21,14 +21,11 @@
 namespace game::dialogue_view {
 namespace {
 
-constexpr uint32_t kLayer = 0x0016F654u;    // draws the pictures of the sprites, once a screen
-constexpr uint32_t kEventPad = 0x00CE11BCu; // (the manager of the events, pressed, held)
-constexpr uint32_t kVideo = 0x002B24E0u;    // a pointer to what stands for the DS's video memory: +0x18, the letters
-constexpr uint32_t kPressA = 1;
+constexpr uint32_t kLayer = 0x0016F654u; // draws the pictures of the sprites, once a screen
+constexpr uint32_t kVideo = 0x002B24E0u; // a pointer to what stands for the DS's video memory: +0x18, the letters
 
 const GameMemory memory;
 std::atomic<bool> on{false};
-std::atomic<int> clicked{-1};
 bool ours = false; // the game's thread: the box was read, the game's own is left out
 
 std::mutex lock;
@@ -50,16 +47,8 @@ void update() {
     if (ours) std::swap(view, now);
 }
 
-bool on_call(Ctx *ctx, uint32_t target, RecompFn) {
-    if (target == kLayer) {
-        update();
-    } else if (const int answer = clicked.exchange(-1); answer >= 0 && ours) {
-        View now;
-        if (read(memory, letters(), int(hle::console_identity().language), now) && answer < int(now.answers.size())) {
-            *mem::ptr(kAnswerChosen) = uint8_t(answer);
-            ctx->r[1] |= kPressA;
-        }
-    }
+bool on_call(Ctx *, uint32_t, RecompFn) {
+    update();
     return false;
 }
 
@@ -68,7 +57,7 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn) {
 void install() {
     const char *off = std::getenv("NTR_DIALOGUE_BOX");
     if (off && std::strcmp(off, "0") == 0) return;
-    kernel::add_call_hook({kLayer, kEventPad}, on_call); // before the hook that leaves the sprites out
+    kernel::add_call_hook({kLayer}, on_call); // before the hook that leaves the sprites out
     hidden_sprites::add_source([](std::vector<int> &out) {
         if (ours) sprites(memory, out);
     });
@@ -83,7 +72,5 @@ bool shown(View &out) {
     out = view;
     return true;
 }
-
-void choose(int answer) { clicked.store(answer, std::memory_order_relaxed); }
 
 } // namespace game::dialogue_view

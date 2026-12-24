@@ -205,6 +205,7 @@ yet seen in game: a split on an 11v11 match won and the card (the logic is in `t
 | « Paused » title and « Press … to resume » | yes | yes | same |
 | FPS in the window title, [<< rewinding], [>> fast forward], [A turbo] | yes | yes | same |
 | Window icon from the cartridge | yes | yes | same |
+| The story's dialogue box drawn by the port (name, face, text, answers), dark theme | yes | yes | fixed: `docs/DIALOGUE-BOX.md` |
 
 ## Count
 

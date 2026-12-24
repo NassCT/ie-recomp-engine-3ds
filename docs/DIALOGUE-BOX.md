@@ -20,16 +20,18 @@ cartridge's. Only the drawing changes.
 - **The badge.** A key with a bolt on the bottom right corner, always there: blue while the letters come or an answer is
   asked, orange and blinking when a button goes on, with that button above it. Its brightness is that of the game's arrow.
 - **Answers.** In the game they are only pictures, seven in all; their words are in `dialogue_view.cpp`, known by the
-  content of the texture. A plate each, the chosen one yellow with its button. A click or the stylus on one is that
-  answer; the places of the game's own answers are not clickable.
+  content of the texture. A plate each, the chosen one yellow with its button. A click or the stylus on one is given to
+  the game as the stylus on its own; the places of the game's answers, which are not seen, are not clickable.
 
 `NTR_DIALOGUE_BOX=0` keeps the game's box, to compare.
 
 ## Where the game's box stays
 
 - An answer picture or a face that is not known (a mod's, for the answers).
-- The touch screen in the second window or not shown, the photo mode, a goal replay.
-- A run without a window, the pictures of the quick saves and the control folder's `shot` (`wshot` has the box).
+- The touch screen in the second window or not shown, a goal replay, a run without a window.
+
+A photo (photo mode) and the picture of a quick save made during a dialogue have no box at all: they take the game's
+picture. A screenshot has ours.
 
 ## In memory
 
@@ -41,13 +43,13 @@ Addresses of the running game (`ina_main3ogre.cro` at `0x00C6B000`). Window = ev
 | Texture of "Yes / No" | +0x24 |
 | Sprites: name, arrow, faces and answers; box; ruby; text | +0x2E, +0x30, +0x34F8, +0x34FC (s16) |
 | Textures of the name and of the text | +0x32, +0x3500 (s16) |
-| The whole line, UTF-8 or Shift-JIS as the game holds it | +0x3508 |
+| The whole line, in the bytes of the game's font | +0x3508 |
 | Step of the printer | +0x370D: 1 starts, 3 writes, 4 has written |
 | Letters of the page, letters shown | +0x3712, +0x3714 (s16) |
 | Answers: texture, how many, chosen | +0x6724, +0x6728, +0x6729 |
 | List of the sprites (`game/sprites.h`) | `*0x08B1E220`: textures at +8 (60 bytes each), sprites at +0x20 (32 bytes, parts of 0xAC) |
 | Parts of the main sprite | 1 name, 2 tab, 3 arrow, 6-9 first face, 10-13 second face, 14 answers |
-| Letters | `*0x002B24E0` +0x18 is the start of what stands for the DS's video memory; there, at the texture's place, 32 bytes a letter: "GTSH", x, y, +0x10 the letter in UTF-8, +0x14 its colour |
+| Letters | `*0x002B24E0` +0x18 is the start of what stands for the DS's video memory; there, at the texture's place, 32 bytes a letter: "GTSH", x, y, +0x10 the letter in UTF-8 (a European one as a narrow katakana, `game/european_letters.h`), +0x14 its colour |
 | Drawing functions, called through pointers | `0x0016F654` the sprites' pictures (a layer of its own), `0x00163DFC` the letters of a part (r4), `0x0016330C` the colour under a part (r4) |
 
 Of two faces the brightest is who speaks. The face is 16 colours, a picture and what is put over it (eyes, mouth), with

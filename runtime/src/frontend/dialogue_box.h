@@ -180,7 +180,7 @@ void draw_dialogue(ImDrawList *dl, SDL_Renderer *renderer, const game::dialogue_
     if (!view.answers.empty()) { // a plate for each answer, the chosen one a little wider
         const float item = U(58), gap = U(8), count = float(view.answers.size());
         float w = U(300);
-        for (const std::string &a : view.answers) w = std::max(w, text_size(g_st.fonts.heavy, 22, a.c_str()).x + U(96));
+        for (const auto &a : view.answers) w = std::max(w, text_size(g_st.fonts.heavy, 22, a.text.c_str()).x + U(96));
         w = std::min(w, width);
         const ImVec2 a(hi.x - w, lo.y - (item + gap) * count + gap - U(26));
         for (int i = 0; i < int(view.answers.size()); i++) {
@@ -192,7 +192,7 @@ void draw_dialogue(ImDrawList *dl, SDL_Renderer *renderer, const game::dialogue_
                 draw_control_key(dl, x, (p.y + q.y) / 2, key);
                 x += key.width + U(14);
             }
-            line_in(dl, g_st.fonts.heavy, 22, x, (p.y + q.y) / 2, chosen ? kTheme.on_ink : kTheme.title, view.answers[size_t(i)].c_str(),
+            line_in(dl, g_st.fonts.heavy, 22, x, (p.y + q.y) / 2, chosen ? kTheme.on_ink : kTheme.title, view.answers[size_t(i)].text.c_str(),
                     q.x - x - U(14));
             answers.push_back({p.x, p.y, q.x - p.x, q.y - p.y});
         }
