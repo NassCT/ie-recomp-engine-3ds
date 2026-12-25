@@ -5,6 +5,7 @@
 #include "frontend/frontend.h"
 #include "frontend/handoff.h"
 #include "game/one_eye.h"
+#include "game/save_store.h"
 #include "game_code.h"
 #include "kernel/kernel.h"
 #include "loader.h"
@@ -139,6 +140,7 @@ int main(int argc, char **argv) {
                      "usage: %s [--launcher | --play] [--headless] [--benchmark] [--data-dir <dir>] "
                      "[--shots-dir <dir> | --captures-dir <dir>] [--config <file.ini>] [--module-dir <dir>] "
                      "[--mods <mod1,mod2>] [--update <update (.cia/.cxi)>] "
+                     "[--check-save <ina3?_save.dat>] "
                      "[your decrypted game dump (.3ds/.cci/.cxi/.cia)]\n",
                      argv[0]);
     };
@@ -193,6 +195,10 @@ int main(int argc, char **argv) {
                 std::fprintf(stderr, "%s isn't a decrypted update IE Recomp can read\n", v);
                 return 1;
             }
+        } else if (std::strcmp(arg, "--check-save") == 0) { // no game, no window (game/save_store.h)
+            const char *v = next_val(arg);
+            if (!v) return 2;
+            return game::check_save(v);
         } else if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
             print_usage(stdout);
             return 0;
