@@ -11,7 +11,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
   - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
   - Un bouton coupe le son, à côté du volume.
-  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d'origine, Fluide ou Limité à 30.
+  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d’origine, Fluide, Sans limite ou Limité à 30.
   - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
   - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
   - Les noms des touches sont traduits dans la page Commandes, et les textes longs tiennent dans les cartes des sauvegardes rapides et sur la console dessinée.
