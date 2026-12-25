@@ -15,6 +15,7 @@ Each triangle is cut into 16 whose new corners lie on a curved PN triangle (Vlac
 
 - The game sends a model in hundreds of strips of a few triangles, and the shape of one depends on its neighbours. So a command list is read twice: once to know where its triangles are, with nothing drawn and everything it changed put back, then to draw it. The vertices are worked out once for both.
 - Two triangles that turn by more than 50° keep a sharp side between them (`kCrease`). A side that would bend by less than half a pixel stays straight (`kSeen`). A side is curved once for all the triangles that have it, so no gap opens.
+- A new corner moves over the picture, but keeps the depth the flat model has there, in this triangle or the one across the side. So a crest laid on a shirt stays before it, and the ground of a crater before the pitch below. The game measures depth by `w` (the depth map register), so `w` is set too, not only `z / w`. Past the edge of the flat model there is no such depth: the corner has its own.
 - The black outline is a second, larger model that the game draws inside out: it is rounded in the same way, and still follows the first one.
 - All the triangles of a draw are cut, or none, and a draw that was cut goes on being cut for 600 lists: the 60 pictures a second of the GPU renderer match a draw to the same one of the picture before by its number of triangles.
 - Only what has a perspective and a depth test.

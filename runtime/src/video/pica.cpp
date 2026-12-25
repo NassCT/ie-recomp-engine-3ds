@@ -600,8 +600,7 @@ void put_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
 void rounding::show(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     static round_models::Models::Pieces p;
     const Vertex *v[3] = {&v0, &v1, &v2}, *corner[std::size(p.corner)];
-    const float *clip[3] = {&v0.a[POS], &v1.a[POS], &v2.a[POS]};
-    models.cut(triangle++, rows, clip, p);
+    models.cut(triangle++, rows, p);
     for (size_t i = 0; i < std::size(p.corner); i++) {
         const auto &c = p.corner[i];
         if (c.same >= 0) {

@@ -49,6 +49,7 @@ inline constexpr double kSeen = 0.5;    // pixels: a side that would bend by les
 inline constexpr double kCrease = 50.0; // degrees between two triangles from which their side stays sharp
 inline constexpr double kJoin = 0.004;  // of a model's mean side: corners closer than this are the same one
 inline constexpr uint32_t kMost = 128;  // triangles around a corner
+inline constexpr double kOut = 0.3;     // of a triangle's size: how far past its sides its plane is still followed
 inline constexpr int kRemember = 600;   // lists: a draw that was cut goes on being cut
 
 inline bool invert(const Rows &in, double out[4][4]) {
@@ -149,8 +150,8 @@ public:
         uint8_t of[kPieces][3];
     };
 
-    // The pieces of triangle `n` of the draw last asked for, whose corners are at `clip`, seen through the projection `rows`.
-    void cut(uint32_t n, const Rows &rows, const float *const clip[3], Pieces &out) const {
+    // The pieces of triangle `n` of the draw last asked for, seen through the projection `rows`.
+    void cut(uint32_t n, const Rows &rows, Pieces &out) const {
         const Face &t = faces_[draws_[next_].first_face + n];
         const Vec p[3] = {points_[t.point[0]], points_[t.point[1]], points_[t.point[2]]};
         // The control points of side k, near its corners k and k + 1.
@@ -162,8 +163,16 @@ public:
             sum = sum + near_from[k] + near_to[k];
         }
         const Vec middle = sum * (1.0 / 6) + (sum * (1.0 / 6) - (p[0] + p[1] + p[2]) * (1.0 / 3)) * 0.5;
-        // What the clip z and w gain with the place, and the way the viewer looks.
-        const Vec deeper{rows[2][0], rows[2][1], rows[2][2]}, deeper_w{rows[3][0], rows[3][1], rows[3][2]}, ahead = unit(deeper_w);
+        // The flat triangles over the picture: this one, then those across its sides.
+        Plane plane[4];
+        plane[0] = seen_flat(t, rows);
+        bool at_edge = false; // a next one looks the other way
+        for (int k = 0; k < 3; k++) {
+            const Edge &e = edges_[t.edge[k]];
+            if (!e.shared) continue;
+            plane[k + 1] = seen_flat(faces_[t.point[(k + 2) % 3] == e.far ? e.face[1] : e.face[0]], rows);
+            at_edge |= plane[k + 1].area * plane[0].area <= 0;
+        }
 
         uint8_t slot[kCut + 1][kCut + 1];
         int count = 0;
@@ -194,13 +203,32 @@ public:
                     }
                 }
                 for (size_t r = 0; r < 4; r++) g.clip[r] = at.x * rows[r][0] + at.y * rows[r][1] + at.z * rows[r][2] + rows[r][3];
-                // Its depth is the one of the flat triangle there, as much farther as the surface bulges: what the game put
-                // on it stays seen.
-                double z = 0, depth_w = 0;
-                for (int k = 0; k < 3; k++) z += w[k] * double(clip[k][2]), depth_w += w[k] * double(clip[k][3]);
-                const double bulge = length(at - (p[0] * w[0] + p[1] * w[1] + p[2] * w[2]));
-                z += bulge * dot(deeper, ahead), depth_w += bulge * length(deeper_w);
-                if (depth_w > 0 && g.clip[3] > 0) g.clip[2] = z / depth_w * g.clip[3];
+                // Its depth is the one the flat model has at that place of the picture, there in this triangle or in the next
+                // one: what the game put on it stays seen, and what it hid stays hidden, though the surface has moved.
+                if (!(g.clip[3] > 0)) continue;
+                const double px = g.clip[0] / g.clip[3], py = g.clip[1] / g.clip[3];
+                const Plane *on = &plane[0];
+                double out_by = 1e9;
+                bool edge = at_edge;
+                const auto consider = [&](const Plane &one) {
+                    if (const double by = one.outside(px, py); by < out_by) on = &one, out_by = by;
+                };
+                if (side >= 0 && edges_[t.edge[side]].shared) {
+                    // The triangle across has this corner too: both must find the very same place, or a gap could open.
+                    const bool first = t.point[(side + 2) % 3] == edges_[t.edge[side]].far;
+                    edge = plane[side + 1].area * plane[0].area <= 0;
+                    consider(plane[first ? 0 : side + 1]), consider(plane[first ? side + 1 : 0]);
+                } else {
+                    consider(plane[0]);
+                    for (int k = 1; k < 4 && out_by > 0; k++)
+                        if (plane[k].area * plane[0].area > 0) consider(plane[k]);
+                }
+                // Past the edge of the flat model there was nothing: its own depth, or what is behind would come before it.
+                if (out_by > (edge ? 1e-6 : kOut)) continue;
+                // Both z / w and w: the game measures its depth with one or the other.
+                const double w_there = 1 / on->at(on->near, px, py), z_there = on->at(on->z, px, py);
+                if (out_by > 1e-6 && w_there < g.clip[3]) continue; // a little past its sides: the farther of the two
+                g.clip[0] = px * w_there, g.clip[1] = py * w_there, g.clip[2] = z_there * w_there, g.clip[3] = w_there;
             }
         }
         int n_piece = 0;
@@ -214,6 +242,34 @@ public:
     }
 
 private:
+    // A flat triangle over the picture; its depth goes straight across the screen.
+    struct Plane {
+        double x[3], y[3], z[3], near[3]; // z / w, 1 / w
+        double area = 0;
+        bool seen = false;                // all of it before the viewer
+
+        void parts(double px, double py, double part[3]) const {
+            px -= x[0], py -= y[0];
+            part[1] = (px * (y[2] - y[0]) - (x[2] - x[0]) * py) / area, part[2] = ((x[1] - x[0]) * py - px * (y[1] - y[0])) / area;
+            part[0] = 1 - part[1] - part[2];
+        }
+        // How far out of it a place is, in parts of its size; 0: in it.
+        double outside(double px, double py) const {
+            if (!seen || area == 0) return 1e9;
+            double part[3];
+            parts(px, py, part);
+            return std::max(0.0, -std::min({part[0], part[1], part[2]}));
+        }
+        // What z or near is at a place.
+        double at(const double (&v)[3], double px, double py) const {
+            if (area == 0) return (v[0] + v[1] + v[2]) / 3;
+            const double least = std::min({v[0], v[1], v[2]}), most = std::max({v[0], v[1], v[2]});
+            double part[3];
+            parts(px, py, part);
+            // seen from the side, it runs away
+            return std::clamp(v[0] * part[0] + v[1] * part[1] + v[2] * part[2], least - std::min(most - least, std::fabs(least) / 2), 2 * most - least);
+        }
+    };
     struct Projection {
         Rows rows;
         uint32_t target;
@@ -236,7 +292,10 @@ private:
     struct Edge {
         uint32_t a = 0, b = 0; // points, a < b
         Vec near_a, near_b;    // the control points of the curve
-        int sides = 0;
+        int sides = 0;         // the triangles that have it
+        uint32_t face[2] = {}; // the first of them, and one that goes elsewhere if it is `shared`
+        uint32_t far = 0;      // the third point of the first
+        bool shared = false;
         uint32_t projection = 0;
         bool curved = false;
     };
@@ -254,6 +313,19 @@ private:
     double half_[2] = {200, 120};
 
     static bool flat(const Face &t) { return dot(t.normal, t.normal) < 0.5; } // no area
+
+    Plane seen_flat(const Face &t, const Rows &rows) const {
+        Plane to;
+        double w[3];
+        for (int k = 0; k < 3; k++) {
+            const Vec &at = points_[t.point[k]];
+            const auto row = [&](size_t r) { return at.x * rows[r][0] + at.y * rows[r][1] + at.z * rows[r][2] + rows[r][3]; };
+            w[k] = row(3), to.x[k] = row(0) / w[k], to.y[k] = row(1) / w[k], to.z[k] = row(2) / w[k], to.near[k] = 1 / w[k];
+        }
+        to.seen = w[0] > 0 && w[1] > 0 && w[2] > 0;
+        if (to.seen) to.area = (to.x[1] - to.x[0]) * (to.y[2] - to.y[0]) - (to.x[2] - to.x[0]) * (to.y[1] - to.y[0]);
+        return to;
+    }
 
     // The corners at the same place are one point.
     void join() {
@@ -378,7 +450,10 @@ private:
                 const Vec from_p = control(points_[p], points_[q], t.at[k]), from_q = control(points_[q], points_[p], t.at[j]);
                 e.near_a = e.near_a + (p < q ? from_p : from_q);
                 e.near_b = e.near_b + (p < q ? from_q : from_p);
-                e.sides++;
+                // The same triangle again (a light laid over it) is no neighbour.
+                const uint32_t me = uint32_t(&t - faces_.data()), far = t.point[(k + 2) % 3];
+                if (e.sides++ == 0) e.face[0] = e.face[1] = me, e.far = far;
+                else if (!e.shared && far != e.far) e.face[1] = me, e.shared = true;
             }
         }
         for (Edge &e : edges_) {

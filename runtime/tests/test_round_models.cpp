@@ -64,21 +64,26 @@ static void test_ball() {
     Models m;
     give(m, s);
     double worst = 0, flat_worst = 0;
+    int inside = 0; // the ball: at the flat model's depth
     std::map<std::array<long, 3>, std::vector<Vec>> on_sides; // the new corners of each side, by the side's middle
     for (uint32_t d = 0; d < s.triangles.size(); d++) {
         uint32_t n = 0;
         CHECK(m.cuts(d, n) && n == 1);
-        std::array<float, 4> c[3];
-        for (size_t k = 0; k < 3; k++) c[k] = clip(s.triangles[d][k]);
-        const float *of[3] = {c[0].data(), c[1].data(), c[2].data()};
         Models::Pieces out;
-        m.cut(0, kRows, of, out);
+        m.cut(0, kRows, out);
         for (const auto &g : out.corner) {
             if (g.same >= 0) continue;
             const Vec p = back(g.clip);
             const auto &t = s.triangles[d];
-            worst = std::max(worst, std::fabs(length(p - middle) - 5));
-            flat_worst = std::max(flat_worst, 5 - length(t[0] * g.part[0] + t[1] * g.part[1] + t[2] * g.part[2] - middle));
+            const Vec flat = t[0] * g.part[0] + t[1] * g.part[1] + t[2] * g.part[2] - middle, round = middle + unit(flat) * 5;
+            // it is seen where the ball's point is
+            worst = std::max(worst, length(round - unit(p) * dot(round, unit(p))));
+            flat_worst = std::max(flat_worst, 5 - length(flat));
+            // but as far as the flat model, or as the ball past its edge: both its measures of depth
+            const double far = length(p - middle);
+            CHECK(far > 4 && far < 5.3);
+            inside += far < 4.9;
+            CHECK(std::fabs(g.clip[2] - (0.01f * p.z + 0.5)) < 1e-6);
             for (size_t k = 0; k < 3; k++) {
                 if (g.part[k] != 0) continue;
                 const Vec h = t[(k + 1) % 3] + t[(k + 2) % 3];
@@ -86,7 +91,8 @@ static void test_ball() {
             }
         }
     }
-    CHECK(flat_worst > 0.5 && worst < 0.2); // on the ball, or nearly
+    CHECK(flat_worst > 0.5 && worst < 0.2);
+    CHECK(inside > 100);
     // no gap: the two triangles of a side have the same corners on it
     for (const auto &[side, points] : on_sides) {
         CHECK(points.size() == 6);
