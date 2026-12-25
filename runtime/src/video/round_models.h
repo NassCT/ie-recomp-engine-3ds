@@ -127,6 +127,9 @@ public:
             if (draw.cut) seen_[draw.key] = lists_;
             else if (const auto it = seen_.find(draw.key); it != seen_.end()) draw.cut = lists_ - it->second < kRemember;
         }
+        for (size_t d = 0; d + 1 < draws_.size(); d++)
+            for (uint32_t i = draws_[d].first_face; i < draws_[d + 1].first_face && !draws_[d].cut; i++)
+                for (uint32_t e : faces_[i].edge) edges_[e].whole = true;
         if (seen_.size() > 20000) std::erase_if(seen_, [&](const auto &s) { return lists_ - s.second >= kRemember; });
         next_ = 0;
     }
@@ -153,6 +156,8 @@ public:
     // The pieces of triangle `n` of the draw last asked for, seen through the projection `rows`.
     void cut(uint32_t n, const Rows &rows, Pieces &out) const {
         const Face &t = faces_[draws_[next_].first_face + n];
+        // A strip goes on to the next one by triangles that have a point twice: they are nothing, and their pieces too.
+        const bool nothing = t.point[0] == t.point[1] || t.point[1] == t.point[2] || t.point[2] == t.point[0];
         const Vec p[3] = {points_[t.point[0]], points_[t.point[1]], points_[t.point[2]]};
         // The control points of side k, near its corners k and k + 1.
         Vec near_from[3], near_to[3], sum;
@@ -188,11 +193,15 @@ public:
                     w[k] = double(part[k]) / kCut, g.part[k] = float(w[k]);
                     if (part[k] == kCut) g.same = k;
                 }
-                if (g.same >= 0) continue; // a corner of the game, as it came
-                Vec at;
                 int side = -1;
                 for (int k = 0; k < 3; k++)
                     if (part[(k + 2) % 3] == 0) side = k;
+                // A side that a triangle left whole has too is straight, but on the grid of the pixels the new corners would
+                // not be quite on its line, and leave holes: they go to its ends.
+                if (g.same < 0 && side >= 0 && edges_[t.edge[side]].whole) g.same = part[side] >= part[(side + 1) % 3] ? side : (side + 1) % 3;
+                if (nothing) g.same = 0;
+                if (g.same >= 0) continue; // a corner of the game, as it came
+                Vec at;
                 if (side >= 0) {
                     const Edge &e = edges_[t.edge[side]];
                     at = on_edge(e, e.a == t.point[side] ? part[(side + 1) % 3] : part[side]);
@@ -306,6 +315,7 @@ private:
         bool shared = false;
         uint32_t projection = 0;
         bool curved = false;
+        bool whole = false;    // a triangle that is not cut has it
     };
 
     std::vector<Projection> projections_;

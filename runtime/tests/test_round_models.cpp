@@ -146,6 +146,59 @@ static void test_ball() {
     corners_of(waist, 0.9, middle);
 }
 
+static void test_whole_neighbour() {
+    // a sheet that bends, then goes on flat: where the triangles that are cut meet the others, no new corner
+    Shape s;
+    const auto at = [](int i, int j) {
+        const double a = std::min(i, 5) * 0.25;
+        return Vec{std::sin(a) * 4 + std::max(i - 5, 0) * 2 * std::cos(1.25), std::cos(a) * 4 - std::max(i - 5, 0) * 2 * std::sin(1.25), -20.0 - j};
+    };
+    for (int i = 0; i < 9; i++)
+        for (int j = 0; j < 3; j++) {
+            s.triangles.push_back({at(i, j), at(i + 1, j), at(i, j + 1)});
+            s.triangles.push_back({at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
+        }
+    Models m;
+    give(m, s);
+    std::vector<Models::Pieces> pieces(s.triangles.size());
+    std::vector<bool> cut(s.triangles.size());
+    for (uint32_t d = 0; d < s.triangles.size(); d++) {
+        uint32_t n = 0;
+        cut[d] = m.cuts(d, n);
+        if (cut[d]) m.cut(0, kRows, pieces[d]);
+    }
+    const auto same = [](const Vec &a, const Vec &b) { return length(a - b) < 1e-9; };
+    int met = 0;
+    for (size_t d = 0; d < cut.size(); d++)
+        for (size_t o = 0; o < cut.size(); o++) {
+            if (!cut[d] || cut[o]) continue;
+            for (size_t k = 0; k < 3; k++) {
+                int common = 0;
+                for (const Vec &q : s.triangles[o]) common += same(q, s.triangles[d][(k + 1) % 3]) || same(q, s.triangles[d][(k + 2) % 3]);
+                if (common < 2) continue;
+                met++;
+                for (int i = 0; i <= kCut; i++)
+                    for (int j = 0, c = i * (kCut + 1) - i * (i - 1) / 2; j <= kCut - i; j++, c++)
+                        if ((k == 0 ? kCut - i - j : k == 1 ? i : j) == 0) CHECK(pieces[d].corner[c].same >= 0 && pieces[d].corner[c].same != int(k));
+            }
+        }
+    CHECK(met >= 3);
+}
+
+static void test_strip_joint() {
+    // a triangle with a point twice, between two strips of a ball: all its pieces are one point
+    Shape s = ball({0, 0, -40}, 5);
+    const size_t joint = s.triangles.size();
+    s.triangles.push_back({s.triangles[20][0], s.triangles[20][1], s.triangles[20][0]});
+    Models m;
+    give(m, s);
+    uint32_t n = 0;
+    CHECK(m.cuts(uint32_t(joint), n));
+    Models::Pieces out;
+    m.cut(0, kRows, out);
+    for (const auto &of : out.of) CHECK(out.corner[of[0]].same == 0 && out.corner[of[1]].same == 0 && out.corner[of[2]].same == 0);
+}
+
 static void test_behind() {
     // a hollow of the ground that goes on behind the viewer
     Shape s;
@@ -235,6 +288,8 @@ static void test_clean_texture() {
 int main() {
     test_ball();
     test_behind();
+    test_whole_neighbour();
+    test_strip_joint();
     test_flat_and_sharp();
     test_steady();
     test_clean_texture();
