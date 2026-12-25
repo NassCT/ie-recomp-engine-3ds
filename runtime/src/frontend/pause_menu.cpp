@@ -1263,13 +1263,13 @@ bool picture_rows() {
 
     // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
     std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
-    if (s.gpu_renderer) rates.insert(rates.begin() + 1, ui::L("Smooth"));
+    if (s.gpu_renderer) rates.insert(rates.begin() + 1, {ui::L("Smooth"), ui::L("Unlimited")});
     const int cap = int(rates.size()) - 1;
-    int rate = s.fps_cap == 30 ? cap : s.gpu_renderer && s.frame_interpolation ? 1 : 0;
+    int rate = s.fps_cap == 30 ? cap : !s.gpu_renderer || !s.frame_interpolation ? 0 : s.fps_cap == 0 ? 2 : 1;
     if (choice_row("disp_rate", ui::L("Pictures per second"), rate, rates,
-                   ui::L("Smooth: the 3D moves 60 times a second instead of 30, one picture later. 30 at most: for tools such as Lossless Scaling."))) {
-        s.fps_cap = rate == cap ? 30 : 60;
-        s.frame_interpolation = rate != cap && rate == 1;
+                   ui::L("Smooth: the 3D follows your screen (60, 120, 144 Hz) instead of moving 30 times a second. Unlimited: as many pictures as your PC makes, which works harder. 30 at most: for tools such as Lossless Scaling."))) {
+        s.fps_cap = rate == cap ? 30 : rate == 2 ? 0 : 60; // 0: unlimited
+        s.frame_interpolation = rate != cap && rate != 0;
         changed = true;
     }
 
