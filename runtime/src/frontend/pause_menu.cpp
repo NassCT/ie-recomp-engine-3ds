@@ -1208,7 +1208,7 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
 }
 
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
-// and with their words. Whose screens the game shows, the HD textures, the screen filter, the second window and the
+// and with their words. Whose screens the game shows, the HD textures, the screen filter and the
 // swapped screens have no row any more (owner, 2026-12-24); F4 still swaps, NTR_INTERFACE=native still shows ours.
 
 // What changes the picture itself.
@@ -1233,11 +1233,11 @@ bool picture_rows() {
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
-    bool edges = on_gpu && s.post_aa == "smaa";
-    if (toggle_row("disp_aa", ui::L("Edge smoothing"), edges,
-                   on_gpu ? ui::L("Softens the jagged outlines of the 3D. The textures are always smoothed, as on the 3DS.")
+    int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
+    if (choice_row("disp_aa", ui::L("3D smoothing"), smoothing, {ui::L("Off"), ui::L("Edges")},
+                   on_gpu ? ui::L("Edges softens the jagged outlines. The textures are always smoothed, as on the 3DS.")
                           : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
-        s.post_aa = edges ? "smaa" : "off";
+        s.post_aa = smoothing == 1 ? "smaa" : "off";
         changed = true;
     }
 
@@ -1255,11 +1255,11 @@ bool picture_rows() {
 
     static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
     int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
-    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original HD"), ui::L("Sharp")},
-                   ui::L("Original: the 3DS's letters. Original HD: the same ones, sharp at your screen's resolution. Sharp: another font, simpler.")))
+    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original, sharp"), ui::L("Modern")},
+                   ui::L("Original: the 3DS's letters, pixel for pixel. Original, sharp: the same ones, sharp at your screen's resolution. Modern: another font, simpler.")))
         s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
-                          ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, std::max(100, s.camera_zoom), 5, "%",
+                          ui::L("Pulls the camera back in the towns to show more of the place, with Widescreen on. 100 is the game's own view."));
     return changed;
 }
 
@@ -1293,6 +1293,9 @@ bool screens_rows() {
     // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
     // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
     if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
+
+    changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
+                          ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
     // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
     if (!s.second_window && !wide) {
@@ -1486,14 +1489,7 @@ void draw_sound_page() {
     changed |= volume_row();
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
-    changed |= toggle_row("snd_mono", ui::L("Mono audio"), s.mono, ui::L("Mixes left and right sound channels into mono."));
-
-    int lat_idx = std::clamp(s.audio_latency, 0, 2);
-    if (choice_row("snd_lat", ui::L("Audio buffering"), lat_idx, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
-                   ui::L("Audio buffer size: choose High if you hear crackles on a busy PC."))) {
-        s.audio_latency = lat_idx;
-        changed = true;
-    }
+    // [audio] mono and latency have no row, as on DS: the file alone has them.
 
     if (changed) {
         s.save();

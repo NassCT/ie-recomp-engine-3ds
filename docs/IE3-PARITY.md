@@ -37,7 +37,7 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 ## Display
 
 Since 2026-12-24 a choice of three or more is a list that opens, in both engines, and the HD textures, screen filter,
-second window, swap and interface choices left the menu (owner; F4 still swaps the screens).
+swap and interface choices left the menu (owner; F4 still swaps the screens).
 
 Since 2026-12-23 the page has the DS page's three parts, in its order and with its words (DS branch
 `night-display`): the picture, the screens, then what most players never need.
@@ -46,15 +46,16 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 |---|---|---|---|---|
 | **PICTURE** 3D resolution | Auto, DS original, 512 × 384… up to ×8 | Auto, Original 3DS, 800 × 480… up to ×8 | same | same help and same largest size |
 | 3D drawn by (processor / graphics card) | yes | none | 3DS | IE3's 3D is drawn by the graphics card; Renderer is the only choice |
-| Edge smoothing | Off / On | Off / On | fixed | was Off / FXAA / SMAA; On is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
-| Texture smoothing | yes | no choice | 3DS | the 3DS smooths its textures itself; the text under Edge smoothing says so |
+| 3D smoothing | Off, Edges, Textures and mixes | Off, Edges | 3DS | the same list; Edges is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
+| Texture smoothing | yes | no choice | 3DS | the 3DS smooths its textures itself; the text under 3D smoothing says so |
 | Screen filter, HD textures | removed | removed | same | the keys leave an older file at its first save |
 | Pictures per second (Original, Smooth, 30 at most) | yes | yes | same | was « 3D at 60 fps » and « Frame rate »; still kept in `interpolate_3d` and `fps_cap` |
-| Camera zoom | none | 60–120 %, 90 by default | IE3 only | see below |
+| Game font | Original, Modern | Original; Original, sharp (default); Modern | 3DS | `ds`, `game_hd`, `sharp`: the 3DS's letters have clean outlines of their own, the DS's do not |
+| Camera zoom | 60–100 %, 100 by default | same | fixed | IE3 started at 90: an older file's 90 becomes 100 once (`zoom_starts_at`), another value stays; see below |
 | HUD size | none | removed | fixed | see below |
 | Upscaling (FSR 1) | removed | removed | fixed | the key leaves an older file at its first save |
 | Live preview of the picture | yes | yes | fixed | the frame the menu opened on, drawn again as photo mode does (`video/gx_capture.h`, `frontend/display_preview.h`); same keys and texts (a match is flat on the 3DS: the page says to open it in a town). Seen in the game on Linux (Vulkan and software renderers); not yet on Windows. No « too much for your PC » remark: the time to replay a frame is not the game's |
-| **SCREENS** Display mode, Widescreen, Screen layout, Window size, Pixel-perfect | yes | yes | same | layout only with Widescreen off; Window size and Pixel-perfect only where they act |
+| **SCREENS** Display mode, Widescreen, Second window, Screen layout, Window size, Pixel-perfect | yes | yes | same | the second window has the top screen on IE3, the bottom one on DS (the one the main window leaves); layout only with Widescreen off; Window size and Pixel-perfect only where they act |
 | Small screen: place, size, side | removed | removed | fixed | the mouse does it: right button held to move, wheel for the size, double right click to put it back; kept in `pip_spot`, `pip_x`, `pip_y`, `pip_size`. The yellow sentence stays right under Widescreen |
 | Small screen on / off | none | removed from the menu | fixed | `pip = false` is still read (the launcher has the switch); « Restore this page » shows the small screen again |
 | Small screen out of the way: up during a dialogue, the field's menu, a match's commands; 4:3 menus beside it | yes (2026-12-23) | yes | fixed | `SmallScreenLift`, `raised_pip`, `beside_pip` (`screen_layout.h`); what is open is read in the game's memory (`button_play::reading`). IE3 hides an empty small screen at once, the DS fades it |
@@ -73,9 +74,8 @@ the size stays 100 %; an older `hud_size` is ignored, then leaves the file.
 **Camera zoom works in the towns only, with Widescreen on**: the 3D is drawn smaller about the middle of
 the screen, so more of the town shows. The field of a match is flat: nothing changes there. Its limit: the
 marks the game places over the 3D (speech bubbles) stay where they were, so they leave the character's
-head, more so near the edges. The DS engine would have the same limit, and more: its towns are on the
-touch screen, where the game compares the stylus with the character's place by its own camera, and it
-only draws what its own camera sees.
+head, more so near the edges. The DS engine changes the game's own
+camera instead (its `GRAPHICS.md`).
 
 ## Sound
 
@@ -84,8 +84,7 @@ only draws what its own camera sees.
 | Volume, Mute, Mute in the background | yes | yes | same | volume 35 by default |
 | Sound smoothing (Off (DS), Linear, Cubic) | yes | no | 3DS | the 3DS DSP chooses its own interpolation per voice; the DS option emulates the DS mixer's lack of it |
 | Native sound (test), Music reverb | yes | no | 3DS | they belong to the DS sound engine being rewritten |
-| Mono audio | no | yes | IE3 only | worth adding to the DS engine: useful to who hears with one ear |
-| Audio buffering | no | yes | IE3 only | |
+| Mono audio, Audio buffering | no | removed from the menu | fixed | same menu in the three games (2026-12-25); `[audio] mono` and `latency` of the file still work |
 
 ## Controls
 

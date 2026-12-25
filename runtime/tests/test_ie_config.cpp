@@ -52,6 +52,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.interpolate_3d == false);
     CHECK(v.api == "auto");
     CHECK(v.gpu_renderer == true);
+    CHECK(v.camera_zoom == 100);
     CHECK(v.volume == 35);
     CHECK(v.mute == false);
     CHECK(v.mute_unfocused == false);
@@ -782,7 +783,29 @@ static void test_older_display_choices() {
     CHECK(old_file.get("game", "button_play") == "false");
 }
 
+// The camera zoom started at 90 until 2026-12-25: an untouched one goes to 100 once, a choice stays.
+static void test_older_camera_zoom() {
+    const auto zoom = [](const char *text) {
+        IniFile ini;
+        ini.parse(text);
+        return load_ie_values(ini, 16.0f / 9.0f, 60.0f).camera_zoom;
+    };
+    CHECK(zoom("[video]\ncamera_zoom = 90\n") == 100);
+    CHECK(zoom("[video]\ncamera_zoom = 80\n") == 80);
+    CHECK(zoom("[video]\ncamera_zoom = 110\n") == 110);
+    CHECK(zoom("[video]\n") == 100);
+
+    // A 90 chosen since is kept.
+    IniFile ini;
+    ini.parse("[video]\ncamera_zoom = 90\n");
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    v.camera_zoom = 90;
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).camera_zoom == 90);
+}
+
 int main() {
+    test_older_camera_zoom();
     test_older_display_choices();
     test_defaults_and_mapping();
     test_display_extras_and_stylus();

@@ -14,9 +14,12 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
   - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
   - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
-  - Le succès « Pro du double écran » se gagne en plaçant le petit écran où on veut (clic droit).
+  - Le succès « Pro du double écran » se gagne aussi en plaçant le petit écran où on veut (clic droit).
+  - Le zoom caméra part de 100, la vue du jeu, et va jusqu'à 60. Un fichier resté à 90, l'ancienne valeur de départ, passe à 100 une seule fois ; un autre choix ne change pas.
+  - « Lissage de la 3D » (Désactivé ou Contours) remplace « Lissage des contours ». Les polices s'appellent « Originale », « Originale, nette » et « Moderne » ; leur dessin ne change pas.
+  - « Son mono » et « Mémoire tampon audio » ne sont plus dans le menu, comme sur IE1 et IE2 ; le fichier de réglages les garde (`[audio] mono` et `latency`).
 - **Éteints, le code est gardé** : le mode photo et les replays (`NTR_PHOTO_REPLAY=1` pour les tests), l'interface « Nouvelle » (`NTR_INTERFACE=native`), les textures HD (`NTR_REDRAWN=1`).
-- **Retirés du menu** : filtre d'écran, deuxième fenêtre, inversion des écrans (F4 marche toujours), lissage des textures (la 3DS le fait elle-même), le « i » à côté des langues de la communauté (il reste dans le launcher).
+- **Retirés du menu** : filtre d'écran, inversion des écrans (F4 marche toujours), lissage des textures (la 3DS le fait elle-même), le « i » à côté des langues de la communauté (il reste dans le launcher).
 
 ### Ajouté
 - **Tes touches aussi en espagnol et en italien** (feuille de route 7.6 ; cartouche EN/ES/IT des *Ogres attaquent !*) : les phrases et les images du jeu qui parlent du stylet ou des boutons de la 3DS montrent tes touches ou ta manette, comme en anglais, en français et en allemand. Une phrase oubliée des tirs directs est ajoutée dans les cinq langues, et le bouton « Classements » de la page Records montre enfin ta touche.
