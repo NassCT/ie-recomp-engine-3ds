@@ -1188,12 +1188,27 @@ bool slider_row(const char *id, const char *label, int &value, int min_v, int ma
     return changed;
 }
 
+// A key as the menu names it, in its language (the DS engine's key_label).
+std::string key_label(int scancode) {
+    const std::string name = key_display_name(scancode);
+    static const std::pair<const char *, const char *> kNames[] = {
+        {"Up", "\xE2\x86\x91"}, {"Down", "\xE2\x86\x93"}, {"Left", "\xE2\x86\x90"}, {"Right", "\xE2\x86\x92"},
+        {"Left Alt", "Alt"}, {"Right Alt", "Alt Gr"}, {"Return", "Enter"}, {"Escape", "Esc"},
+        {"PageUp", "Page Up"}, {"PageDown", "Page Down"}, {"CapsLock", "Caps Lock"}};
+    for (const auto &[sdl, ours] : kNames)
+        if (name == sdl) return ui::L(ours);
+    if (name.rfind("Keypad ", 0) == 0) return ui::L("Num ") + name.substr(7);
+    for (const char *same : {"Space", "Backspace", "Left Shift", "Right Shift", "Left Ctrl", "Right Ctrl", "Delete", "Insert", "Home", "End"})
+        if (name == same) return ui::L(same);
+    return name;
+}
+
 std::string format_key_list(const std::vector<int> &list) {
     if (list.empty()) return "-";
     std::string out;
     for (int sc : list) {
         if (!out.empty()) out += ", ";
-        out += key_display_name(sc);
+        out += key_label(sc);
     }
     return out;
 }
@@ -1585,7 +1600,7 @@ float binding_chips(const char *id, bool is_shortcut, int index, bool is_pad, bo
     int remove = -1;
     for (size_t i = 0; i < list.size(); i++) {
         const bool this_one = waiting && g_st.capture_slot == int(i);
-        const std::string name = is_pad ? pad_label_for_family(list[i], fam) : key_display_name(list[i]);
+        const std::string name = is_pad ? pad_label_for_family(list[i], fam) : key_label(list[i]);
         const char *shown = this_one ? wait_text : name.c_str();
         const float cw = text_size(g_st.fonts.label, 12.5f, shown).x;
         ImGui::PushID(int(i));
@@ -1655,7 +1670,7 @@ std::string short_key_label(int scancode) {
     case SDL_SCANCODE_LEFT: return "\xE2\x86\x90";  // ←
     case SDL_SCANCODE_RIGHT: return "\xE2\x86\x92"; // →
     case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER: return "Enter";
+    case SDL_SCANCODE_KP_ENTER: return ui::L("Enter");
     case SDL_SCANCODE_BACKSPACE: return "Bksp";
     case SDL_SCANCODE_LSHIFT: return "LShift";
     case SDL_SCANCODE_RSHIFT: return "RShift";
@@ -1663,10 +1678,10 @@ std::string short_key_label(int scancode) {
     case SDL_SCANCODE_RCTRL: return "RCtrl";
     case SDL_SCANCODE_LALT: return "LAlt";
     case SDL_SCANCODE_RALT: return "RAlt";
-    case SDL_SCANCODE_ESCAPE: return "Esc";
-    case SDL_SCANCODE_SPACE: return "Space";
+    case SDL_SCANCODE_ESCAPE: return ui::L("Esc");
+    case SDL_SCANCODE_SPACE: return ui::L("Space");
     case SDL_SCANCODE_TAB: return "Tab";
-    default: return key_display_name(scancode);
+    default: return key_label(scancode);
     }
 }
 
@@ -2578,7 +2593,7 @@ void draw_3ds_diagram(bool is_pad) {
                 active_ctrl >= C_CIRCLE_UP && active_ctrl <= C_CIRCLE_RIGHT) {
                 cur_bind = ui::L("Left stick");
             }
-            const char *hint = ui::L("Click a binding to change it, or Clear to remove it.");
+            const char *hint = ui::L("Choose a button to change it.");
             const float title_px = diagram_font_px(g_st.fonts.heavy, 18.0f, sc);
             const float bind_px = diagram_font_px(g_st.fonts.bold, 14.0f, sc);
             const float hint_px = diagram_font_px(g_st.fonts.text, 12.8f, sc);
@@ -3552,7 +3567,10 @@ void draw_states_page() {
         dl->PushClipRect(lo, ImVec2(hi.x - U(10), hi.y), true);
         text_at(dl, g_st.fonts.label, 14, ImVec2(lo.x + U(12), lo.y + thumb_h + U(8)), st.text.empty() ? kMute : kInk,
                 title.c_str());
-        text_at(dl, g_st.fonts.text, 12, ImVec2(lo.x + U(12), lo.y + thumb_h + U(28)), kMute, sub.c_str());
+        // a long translation is drawn smaller rather than cut
+        const float sub_px = text_px(g_st.fonts.text, 12), sub_w = text_size(g_st.fonts.text, 12, sub.c_str()).x;
+        dl->AddText(g_st.fonts.text, sub_px * std::clamp((card_w - U(24)) / std::max(sub_w, 1.0f), 0.75f, 1.0f),
+                    ImVec2(lo.x + U(12), lo.y + thumb_h + U(28)), kMute, sub.c_str());
         dl->PopClipRect();
         // the buttons, sharing the width by the length of their labels (between 40 and 60 %)
         ImGui::PushID(number);
@@ -3942,7 +3960,7 @@ void footer(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float side) {
         std::string menu_keys;
         for (int sc : settings().shortcut_keys[0]) {
             menu_keys += (menu_keys.empty() ? "" : " / ") +
-                         (sc == SDL_SCANCODE_ESCAPE ? std::string(ui::L("Esc")) : key_display_name(sc));
+                         key_label(sc);
         }
         if (menu_keys.empty()) menu_keys = ui::L("Esc");
         x += draw_key(dl, x, cy, menu_keys.c_str()) + U(7);

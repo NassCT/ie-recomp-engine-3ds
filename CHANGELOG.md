@@ -13,6 +13,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d'origine, Fluide ou Limité à 30.
   - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
   - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
+  - Les noms des touches sont traduits dans la page Commandes, et les textes longs tiennent dans les cartes des sauvegardes rapides et sur la console dessinée.
   - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
   - Le succès « Pro du double écran » se gagne aussi en plaçant le petit écran où on veut (clic droit).
   - Le zoom caméra part de 100, la vue du jeu, et va jusqu'à 60. Un fichier resté à 90, l'ancienne valeur de départ, passe à 100 une seule fois ; un autre choix ne change pas.
