@@ -2248,8 +2248,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
 
     // apply the settings
-    bool hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
-    if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+    bool hw_vsync = false, free_running = false;
+    const auto apply_vsync = [&] {
+        hw_vsync = s.vsync && !free_running && SDL_SetRenderVSync(renderer, 1);
+        if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+    };
+    apply_vsync();
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
@@ -2693,6 +2697,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Texture *lcd_mask = nullptr;
     uint64_t next_present_ns = 0;
     uint64_t last_present_ns = 0;
+    // The in-between frames ([video] interpolate_3d): one for each refresh of the screen or, without a
+    // limit (fps_cap = unlimited), as many as the PC draws; the window then does not wait for the screen,
+    // but only as long as there are such frames. A window nobody sees gets the usual 60.
+    const auto sync_picture_rate = [&] {
+        const bool unlimited = s.fps_cap == 0 && s.frame_interpolation;
+        const bool seen = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
+        static const char *const test_rate = std::getenv("YW2_RATE");
+        pica::set_picture_rate(!seen ? 60.0 : test_rate ? std::atof(test_rate) : unlimited ? 1000.0 : double(disp_hz));
+        const bool free = unlimited && pica::picture_rate() > 0;
+        if (free == free_running) return;
+        free_running = free;
+        apply_vsync();
+        next_present_ns = last_present_ns = 0;
+    };
     bool pip_dragging = false, pip_moved = false;
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
     uint64_t pip_edit_hold_until = 0;
@@ -3213,8 +3231,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
         SDL_SetWindowFullscreen(window, s.fullscreen);
-        hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
-        if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+        apply_vsync();
         next_present_ns = 0;
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
@@ -4204,8 +4221,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     display_metrics(window, disp_aspect, disp_hz);
                     s.sync_effective_display(disp_aspect, disp_hz);
                     pica::set_widescreen_margin(s.widescreen_margin);
-                    hw_vsync = s.vsync && SDL_SetRenderVSync(renderer, 1);
-                    if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+                    apply_vsync();
                     next_present_ns = 0;
                     last_present_ns = 0;
                     auto_prev_present_ns = 0;
@@ -4902,11 +4918,24 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
+        sync_picture_rate();
         const uint64_t render_start_ns = SDL_GetTicksNS();
         sync_accessibility(); // the pause menu's General page may have changed it
         bool need_layout = false;
         {
+            // more than 60 pictures a second: the ones for this moment, whatever the last VBlank gave
+            SDL_GPUTexture *now[2] = {};
+            int nw[2] = {}, nh[2] = {};
+            bool black[2] = {};
+            for (int i = 0; i < 2; i++) now[i] = pica::gpu::screen_frame_now(i, &nw[i], &nh[i], &black[i]);
             std::lock_guard lk(frame_lock);
+            for (int i = 0; i < 2; i++) {
+                if (!now[i] || !gpu_frame[i] || gpu_frame[i] == now[i]) continue;
+                gpu_frame[i] = now[i];
+                frame_width[i] = nw[i], frame_height[i] = nh[i];
+                frame_solid_black[i] = black[i];
+                frame_dirty[i] = true;
+            }
             for (int i = 0; i < 2; i++) {
                 if (!frame_dirty[i]) continue;
                 screen_serial[i]++;
@@ -5791,11 +5820,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 else
                     next_present_ns += kCap30Ns;
             } else {
-                const uint64_t target_ns = ff_active ? (kCap60Ns / uint64_t(ff_speed)) : kCap60Ns;
+                const double rate = paused || ff_active ? 0.0 : pica::picture_rate();
+                const uint64_t target_ns = ff_active ? (kCap60Ns / uint64_t(ff_speed))
+                                           : rate    ? uint64_t(1e9 / rate)
+                                                     : kCap60Ns;
                 if (next_present_ns == 0 || last_present_ns > next_present_ns + target_ns * 2)
                     next_present_ns = frame_start_ns + target_ns;
                 else
                     next_present_ns += target_ns;
+                // (a picture that took long is not made up for: the next ones would show nothing new)
+                if (rate) next_present_ns = std::max(next_present_ns, last_present_ns);
                 if (last_present_ns < next_present_ns) SDL_DelayNS(next_present_ns - last_present_ns);
             }
         }

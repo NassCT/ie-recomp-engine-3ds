@@ -422,7 +422,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "smart_layout = true\n"
       << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 8.\n"
       << "resolution_3d = auto\n"
-      << "; 60 FPS frame interpolation on the GPU renderer.\n"
+      << "; In-between frames on the GPU renderer: one picture for each refresh of the screen (60, 120, 144 Hz...).\n"
       << "interpolate_3d = false\n"
       << "fullscreen = true\n"
       << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
@@ -431,7 +431,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
-      << "; Presentation frame rate cap: 60 (default) or 30 (for external frame generation tools).\n"
+      << "; Pictures a second: 60 (default: the game's own, or the screen's with interpolate_3d), 30 (for external\n"
+      << "; frame generation tools) or unlimited (with interpolate_3d: as many as the PC draws, without VSync).\n"
       << "fps_cap = 60\n"
       << "; Camera zoom in the towns, with widescreen: 60 to 120 percent. Less shows more of the place; 100 is the\n"
       << "; game's own view. zoom_starts_at: written by the game (the zoom started at 90 in older files).\n"
@@ -547,7 +548,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
 
     std::string cap = trim_ascii(ini.get("video", "fps_cap", "60"));
-    v.fps_cap = (cap == "30") ? 30 : 60;
+    v.fps_cap = cap == "30" ? 30 : cap == "unlimited" ? 0 : 60;
 
     std::string ws = to_lower_ascii(ini.get("video", "widescreen", "auto"));
     if (ws == "16:10" || ws == "16:9" || ws == "21:9") {
@@ -735,7 +736,7 @@ void store_accessibility(IniFile &ini, const IeConfigValues &v) {
 void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
     ini.set("video", "vsync", v.vsync_mode);
-    ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : "60");
+    ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : v.fps_cap == 0 ? "unlimited" : "60");
     ini.set("video", "widescreen", v.widescreen_mode);
     ini.set("video", "layout", v.layout);
     ini.set("video", "second_window", v.second_window ? "true" : "false");

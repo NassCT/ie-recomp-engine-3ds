@@ -92,7 +92,7 @@ struct IeConfigValues {
     bool fullscreen = true;
     std::string vsync_mode = "auto";           // auto, on, off
     bool effective_vsync = true;
-    int fps_cap = 60;                          // 60 (default) or 30
+    int fps_cap = 60;                          // 60 (default), 30 or 0 ("unlimited")
     std::string widescreen_mode = "auto";      // auto, 16:10, 16:9, 21:9, off
     std::string effective_widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
     bool effective_widescreen = true;

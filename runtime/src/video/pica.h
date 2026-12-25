@@ -90,6 +90,10 @@ void set_hud_scale(float scale);
 void set_camera_zoom(float zoom);
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60
 void set_frame_interpolation(bool on);
+// how many pictures a second it then makes, on a screen faster than 60 Hz: one for each refresh (below
+// 70, one in-between frame as at 60 Hz). picture_rate: what it makes at the moment, 0 for the latter
+void set_picture_rate(double rate);
+double picture_rate();
 // F10: saving each new texture the game uses, for HD texture packs (see gpu.cpp); returns whether on
 bool toggle_texture_dump();
 // after a GX MemoryFill of [start, end): clears the matching widescreen shadow too

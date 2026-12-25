@@ -41,7 +41,7 @@ bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) {}
 void vblank() {}
-SDL_GPUTexture *top_frame(int *, int *, bool *) { return nullptr; }
+SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace pica::gpu
 

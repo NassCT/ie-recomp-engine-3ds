@@ -56,7 +56,7 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. That is for French; the others have their lines in `picture_labels` (below).
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 19,000 lines in 5,490 pictures, French, English, German, Spanish and Italian, for the three versions of IE3) says for each picture, by its hash,
+(`picture_labels.inc`, about 19,300 lines in 5,500 pictures, French, English, German, Spanish and Italian, for the three versions of IE3) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
 and of the special tactics, shown during their scenes, are in the same table (1,848 pictures, `reach`: an outline wider than a
@@ -66,7 +66,8 @@ prices, score, time, stats, duels; each digit keeps its cell), "Niv." / "Lv." an
 (415 pages, about 2,940 lines) has smoothed letters over a picture: `soft`. What has a share of the letters' colour (a fifth of the way
 from the one behind, `ground`; with an outline, what is on the way from the outline to the letters) is taken out with the pixels around it, the row goes on from one side of the hole to the other, and the colours come from the table. The small
 screens shown inside these pages mostly keep their pixels. The tails of « g » and « p » are shortened to the room
-the game's have, so none reaches the next button of its sheet. The titles drawn as logos ("BUT !",
+the game's have, so none reaches the next button of its sheet. The letters of the
+badges ("GK", "PR", "Max"), whose strokes are more than 0.3 times as wide as a capital is tall, are widened up to 1.5 times. The titles drawn as logos ("BUT !",
 "Victoire !", "Remplacement", the badge "TS" that fills up in a match, the balloons over the players) are `logo` lines: their whole place is
 emptied, or painted in the colour `ground`, then the words are written in Barlow in the colours of the table, one for each row, leaning by `lean`,
 with a second outline (`rim`, `rim_reach`) under the letters of all the lines of the picture. Three outlines are two lines of the same words; letters that overlap are a line each.

@@ -8,6 +8,7 @@
 #include "video/picture_lines.h"
 #include "video/picture_words.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -268,6 +269,17 @@ void test_lines() {
     for (int i = 0; i < 200 * 60; i++)
         if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
     check(std::abs(from - 20) <= 2 && std::abs(to - 180) <= 2, "a spaced word fills its place");
+    // widened first when asked to: the strokes too, so the same place holds more ink
+    const auto inked = [&] { return std::count_if(cover.begin(), cover.end(), [](uint8_t c) { return c > 60; }); };
+    std::fill(cover.begin(), cover.end(), uint8_t(0));
+    letters::draw_spaced("MF", 40, 20, 110, 50, cover, 200, 60);
+    const auto apart = inked();
+    std::fill(cover.begin(), cover.end(), uint8_t(0));
+    letters::draw_spaced("MF", 40, 20, 110, 50, cover, 200, 60, 1.5f);
+    from = 200, to = 0;
+    for (int i = 0; i < 200 * 60; i++)
+        if (cover[size_t(i)] > 60) from = std::min(from, i % 200), to = std::max(to, i % 200 + 1);
+    check(inked() > apart * 11 / 10 && std::abs(from - 20) <= 2 && std::abs(to - 110) <= 2, "the letters of a badge widen to fill it");
 
     std::fill(cover.begin(), cover.end(), uint8_t(0));
     letters::draw_word("Card", 40, 30, 150, 50, cover, 200, 60, true);
