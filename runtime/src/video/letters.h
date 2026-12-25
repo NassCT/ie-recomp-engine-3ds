@@ -111,15 +111,15 @@ float word_width(const std::string &text, float capital);
 
 // A word in the heavy one, its ink from `start` to `end` when the letters can be squeezed or stretched that much, on the
 // line `foot`: how much of each pixel of `cover` (width x height) it covers. `fill`: a word too short for it is stretched
-// a little more, its letters spread, and it is kept in the middle.
+// a little more, its letters spread, and it is kept in the middle; `title`: squeezed, stretched and spread as much as it takes.
 void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height,
-               bool fill = false);
+               bool fill = false, bool title = false);
 // The same in the game's own letters, moved apart to fill the place.
 void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height);
 // Whether the font of these has every letter of a text.
 bool can_write(const std::string &text);
-// How wide a stroke of these is, with capitals that high.
-float stroke(float capital);
+// How wide a stroke of these is, with capitals that high; `heavy`: of the heavy one.
+float stroke(float capital, bool heavy = false);
 // Letters and what is around them up to `reach`, with a smooth edge.
 std::vector<uint8_t> widened(const std::vector<uint8_t> &cover, int width, int height, float reach);
 

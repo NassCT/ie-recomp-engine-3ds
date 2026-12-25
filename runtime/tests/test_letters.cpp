@@ -288,12 +288,12 @@ void test_labels() {
         const auto lines = picture_labels::find(p.hash);
         found &= lines.size() == p.lines && !lines.empty();
         for (const picture_labels::Line &l : lines) {
-            placed &= l.words > 0 && l.inks > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && l.foot <= l.bottom + 1;
+            placed &= l.words > 0 && l.inks > 0 && l.capital > 3 && l.top < l.bottom && l.foot > l.top && (l.logo || l.foot <= l.bottom + 1);
             for (const picture_labels::Word &w : picture_labels::words(l)) {
                 placed &= w.start < w.end;
                 written &= letters::can_write(w.text);
             }
-            if (!plain && l.around == 0xFF && l.reach == 4 && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
+            if (!plain && !l.logo && l.around == 0xFF && l.reach == 4 && l.inks == 1 && l.words == 1 && l.top > 3 && picture_labels::words(l)[0].start > 3 &&
                 std::strlen(picture_labels::words(l)[0].text) > 4)
                 plain = &l;
         }
@@ -382,6 +382,31 @@ void test_labels() {
     const std::vector<uint8_t> none = picture_labels::without({&big, 1}, game, width, height);
     const uint8_t *shade = &none[size_t(plain->bottom * width + word.start) * 4];
     check(shade[1] == 90 && shade[2] == 0, "the game's shadow is taken out too");
+
+    // a title: nothing of the game's is left in its place, and it has the colours of the table, two outlines, and leans
+    picture_labels::Line title = *plain;
+    title.logo = true, title.stroke = 0, title.rim_reach = 8, title.rim = 0xFF00FF;
+    fill(large);
+    std::vector<uint8_t> other = game; // whatever the picture holds
+    for (size_t i = 0; i < other.size(); i += 4) other[i] = 12, other[i + 2] = 34;
+    picture_labels::write({&title, 1}, other.data(), large.data(), width, height, kScale);
+    const auto count = [&](uint32_t colour) {
+        int n = 0;
+        for (size_t i = 0; i < large.size(); i += 4) n += (uint32_t(large[i]) << 16 | uint32_t(large[i + 1]) << 8 | large[i + 2]) == colour;
+        return n;
+    };
+    check(count(ink) > 100 && count(title.edge) > 20 && count(title.rim) > 20, "a title has its colours and its two outlines");
+    const std::vector<uint8_t> straight = large;
+    title.lean = 8;
+    fill(large);
+    picture_labels::write({&title, 1}, other.data(), large.data(), width, height, kScale);
+    check(large != straight && count(ink) > 100, "it can lean");
+    const auto middle = [&](const std::vector<uint8_t> &of) { return &of[size_t((title.top + title.bottom) / 2 * width + (word.start + word.end) / 2) * 4]; };
+    check(middle(picture_labels::without({&title, 1}, other, width, height))[3] == 0, "its place is emptied");
+    title.ground = 0x102030;
+    const std::vector<uint8_t> painted = picture_labels::without({&title, 1}, other, width, height);
+    check(middle(painted)[0] == 0x10 && middle(painted)[2] == 0x30 && middle(painted)[3] == 255, "or painted in the colour behind it");
+    check(painted[0] == 12 && painted[3] == 255, "and nothing else");
 }
 
 } // namespace
