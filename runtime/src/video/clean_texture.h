@@ -376,9 +376,18 @@ inline void give_back_holes(Picture& out, const Picture& in, const Wrap& wrap) {
     }
 }
 
+// A glow or a smoke, that goes from nothing to full by degrees. Its shades are not speckles, and it has no sides: it is
+// only enlarged, or it would become a plate with steps around it.
+inline bool by_degrees(const Picture& in) {
+    const auto drawn = std::count_if(in.px.begin(), in.px.end(), [](const Pixel& p) { return p.a > 0; });
+    const auto part = std::count_if(in.px.begin(), in.px.end(), [](const Pixel& p) { return p.a > 0 && p.a < 31; });
+    return part * 4 > drawn;
+}
+
 inline Picture clean(const Picture& in, const Wrap& wrap) {
     const std::vector<Flow> flow = flow_of(in, wrap);
     Picture out = enlarge(in, flow, wrap);
+    if (by_degrees(in)) return out;
     give_back_holes(out, in, wrap);
     out = calm(out, wrap);
     const std::vector<Range> range = ranges_of(in, wrap);

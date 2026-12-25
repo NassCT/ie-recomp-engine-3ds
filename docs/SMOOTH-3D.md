@@ -21,7 +21,7 @@ Each triangle is cut into 16 whose new corners lie on a curved PN triangle (Vlac
 
 ## Cleaner textures
 
-How a texture is cleaned is written in the DS engine's document; the file is the same. Here:
+How a texture is cleaned is written in the DS engine's document; the file is the same. A glow or a smoke, that fades by degrees, is only enlarged. Here:
 
 - Two threads make the pictures. A texture is the game's until its clean one is ready. They are kept by content, up to 96 MB. A texture whose content changed in the last 16 command lists waits.
 - The game's models are drawn without looking at the transparency of their textures, and their empty pixels have a color: the lines between the fingers. The picture made for such a draw has all its pixels full, unless its combiner makes a color of the transparency (`ignores_alpha`).
