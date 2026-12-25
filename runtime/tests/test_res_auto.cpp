@@ -338,6 +338,7 @@ void test_high_refresh_auto_resolution_feeder() {
 void test_slow_pictures_step_down() {
     const auto play = [](pica::AutoResolution &ar, uint64_t &now, int seconds, uint64_t cmd_ns, uint64_t scaled_at_x1) {
         frontend::AutoResolutionFeeder feeder;
+        feeder.judge_pictures = true;
         feeder.reset(0, 0);
         pica::FrameTiming ft{};
         for (int tick = 1; tick <= seconds * 60; tick++) {
@@ -375,6 +376,27 @@ void test_slow_pictures_step_down() {
     other.configure(now, 2);
     play(other, now, 30, 28 * kMs, 1 * kMs);
     CHECK(other.scale() == 2);
+
+    // `count` pictures of 15 ms (x2) for each one shown, on a 20 Hz screen; then one of 28 ms, drawn by a graphics card
+    const auto held = [](bool judge, uint64_t count, uint64_t picture_ns) {
+        pica::AutoResolution ar;
+        uint64_t now = 10 * pica::AutoResolution::kSecond;
+        ar.configure(now, 2);
+        frontend::AutoResolutionFeeder feeder;
+        feeder.judge_pictures = judge;
+        feeder.reset(0, 0);
+        pica::FrameTiming ft{};
+        for (int tick = 1; tick <= 20 * 20; tick++) {
+            now += 50 * kMs;
+            ft.serial += count, ft.scale = ar.scale(), ft.drew_3d = true;
+            ft.work_ns = count * picture_ns, ft.scaled_ns = ft.work_ns - kMs, ft.cmd_ns = kMs;
+            feeder.observe(ar, now, ft, tick, ar.scale(), 500'000ull, 50 * kMs, 50 * kMs, 50 * kMs, /*hw_vsync=*/true);
+        }
+        return ar.scale() == 2;
+    };
+    CHECK(held(true, 2, 15 * kMs));
+    CHECK(held(false, 1, 30 * kMs));
+    CHECK(!held(true, 1, 30 * kMs));
 }
 
 } // namespace

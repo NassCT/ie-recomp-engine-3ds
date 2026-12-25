@@ -21,6 +21,7 @@ struct AutoResolutionFeeder {
     uint64_t last_pica_serial = 0;
     int last_top_frames = 0;
     uint64_t pending_stall_ns = 0;
+    bool judge_pictures = false; // the processor draws: each picture's own time counts too, not only the average
 
     void reset(uint64_t pica_serial, int top_frames) {
         last_pica_serial = pica_serial;
@@ -42,6 +43,7 @@ struct AutoResolutionFeeder {
             return false;
         }
 
+        const uint64_t pictures = std::max<uint64_t>(1, ft.serial - last_pica_serial); // `ft` adds up their times
         last_pica_serial = ft.serial;
         last_top_frames = cur_top_frames;
         const uint64_t eff_elapsed = std::max(present_elapsed_ns, pending_stall_ns);
@@ -64,8 +66,9 @@ struct AutoResolutionFeeder {
             scaled_ns = 0;
             drew_3d = false;
         }
-        return ar.frame(now_ns, work_ns, scaled_ns, drew_3d, shown_scale, budget_ns, has_pica ? ft.work_ns : 0,
-                        has_pica ? ft.scaled_ns : 0);
+        return ar.frame(now_ns, work_ns, scaled_ns, drew_3d, shown_scale, budget_ns,
+                        has_pica && judge_pictures ? ft.work_ns / pictures : 0,
+                        has_pica && judge_pictures ? ft.scaled_ns / pictures : 0);
     }
 };
 

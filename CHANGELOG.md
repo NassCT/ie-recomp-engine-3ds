@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **Plus rapide sur un PC modeste** (feuille de route 7.7) : les formes 3D des gros plans et des techniques se calculent environ deux fois plus vite, et l'image dessinée par le processeur demande 15 à 20 % de temps en moins. L'image ne change pas d'un octet sur onze enregistrements. Détails : `docs/development/RENDERER-BENCH.md`.
 - **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
   - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
   - Un bouton coupe le son, à côté du volume.
@@ -97,6 +98,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Résolution 3D « Auto » sur un PC sans Vulkan** : elle partait à ×4 et restait trop haute, avec 7 images par seconde en ville sur deux cœurs. Elle part maintenant à ×1 et ne monte que si le processeur suit (18 images par seconde au même endroit).
 - **Manette branchée pendant le jeu** : une manette branchée ou reconnectée après le lancement marchait dans le jeu mais pas dans le menu Pause. Toutes les manettes branchées y marchent maintenant.
 - **Menu Pause à la manette** : X (Carré) ne renvoie plus le curseur tout en haut du menu, et changer un bouton dans Commandes garde la place : le bouton choisi ne fait plus rien d'autre (A redemandait un bouton, B quittait la page).
 - **Textes des menus** : en français, une ligne ne commence plus par « ; » ou « : » ; en japonais, les phrases remplissent la ligne au lieu de passer d'un bloc à la suivante ; en espagnol, le texte d'une sauvegarde rapide vide n'est plus coupé.
