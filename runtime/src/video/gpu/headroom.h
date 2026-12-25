@@ -33,7 +33,7 @@ public:
         if (!on) level_ = None, since_up_ = kTrial, rest_ = left_ = 0; // chosen again: tried again
         if (++count_ < kWindow && started_) return false;
         const uint64_t time = now - now_, waited = idle - idle_;
-        const bool judged = started_ && time < 3'000'000'000ull; // (not over a pause)
+        const bool judged = started_ && time < 5'000'000'000ull; // (not over a pause; slow motion takes four)
         count_ = 0, now_ = now, idle_ = idle, started_ = true;
         if (!judged || !on || !time) return false;
         share_ = double(waited) / double(time);
