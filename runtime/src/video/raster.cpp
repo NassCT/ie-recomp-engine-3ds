@@ -655,7 +655,6 @@ template <class T> struct alignas(16) Lane {
 using Pixels = Lane<Rgba>;
 
 inline uint32_t load32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
-inline Rgba from_abgr(uint32_t v) { return {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)}; }
 
 inline uint32_t load_depth(uint32_t format, const uint8_t *p) {
     return format == 0 ? load16(p) : format == 3 ? load32(p) & 0xFFFFFFu : p[0] | (p[1] << 8) | (uint32_t(p[2]) << 16);
@@ -745,20 +744,14 @@ void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int k
             out[i] = {};
             continue;
         }
-        Rgba c00, c10, c01, c11;
         if (x[i] >= 0 && x[i] + 1 < w && y[i] >= 0 && y[i] + 1 < h) {
-            const Rgba *r0 = t.decoded + size_t(y[i]) * t.width + size_t(x[i]), *r1 = r0 + t.width;
-            c00 = r0[0], c10 = r0[1], c01 = r1[0], c11 = r1[1];
+            const Rgba *row = t.decoded + size_t(y[i]) * t.width + size_t(x[i]);
+            mix_four(row, row + t.width, fx[i], fy[i], &out[i]);
         } else {
-            c00 = texel(t, x[i], y[i]), c10 = texel(t, x[i] + 1, y[i]);
-            c01 = texel(t, x[i], y[i] + 1), c11 = texel(t, x[i] + 1, y[i] + 1);
+            const Rgba row[2] = {texel(t, x[i], y[i]), texel(t, x[i] + 1, y[i])};
+            const Rgba under[2] = {texel(t, x[i], y[i] + 1), texel(t, x[i] + 1, y[i] + 1)};
+            mix_four(row, under, fx[i], fy[i], &out[i]);
         }
-        const int wx = fx[i], wy = fy[i];
-        const int w00 = (256 - wx) * (256 - wy), w10 = wx * (256 - wy), w01 = (256 - wx) * wy, w11 = wx * wy;
-        out[i] = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 32768) >> 16),
-                  uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 32768) >> 16),
-                  uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 32768) >> 16),
-                  uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 32768) >> 16)};
     }
 }
 
@@ -1035,15 +1028,17 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
     const uint32_t bpp = st.color_bpp, format = st.color_format;
     if (!st.fast_opaque) {
         Pixels dst;
-        if (format == FB_RGBA8)
-            for (int i = 0; i < n; i++) dst[i] = from_abgr(load32(st.color + index[i] * 4));
-        else
+        if (format == FB_RGBA8) {
+            for (int i = 0; i < n; i++) std::memcpy(&dst[i], st.color + index[i] * 4, 4);
+            for (int i = 0; i < n; i += 4) store_bytes(&dst[i], reverse_words(load_bytes(&dst[i])));
+        } else
             for (int i = 0; i < n; i++) dst[i] = fb_decode(format, st.color + index[i] * bpp);
         merge_span(st, n, color, dst);
     }
-    if (format == FB_RGBA8)
-        for (int i = 0; i < n; i++) fb_encode(FB_RGBA8, color[i], st.color + index[i] * 4);
-    else
+    if (format == FB_RGBA8) {
+        for (int i = 0; i < n; i += 4) store_bytes(&color[i], reverse_words(load_bytes(&color[i])));
+        for (int i = 0; i < n; i++) std::memcpy(st.color + index[i] * 4, &color[i], 4);
+    } else
         for (int i = 0; i < n; i++) fb_encode(format, color[i], st.color + index[i] * bpp);
 }
 

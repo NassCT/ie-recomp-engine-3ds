@@ -1296,6 +1296,11 @@ void resume_loaded() {
     kk.current = nullptr;
     if (cur && cur->state != ThreadState::Dead) cur->state = ThreadState::Ready;
     switch_to(cur && cur->state != ThreadState::Dead ? cur : pick_next());
+    // The state may come from between a timer that made a thread of higher priority ready and the running thread
+    // handing over: that request is part of it. Without it, a loop that waits for that thread (the main thread
+    // spinning until the next V-blank) would never end, as an event can't make ready a thread that already is.
+    Thread *best = pick_next();
+    if (kk.current && best && best->priority < kk.current->priority) store_preempt(1u);
     kk.timer_cv.notify_all();
 }
 

@@ -50,7 +50,9 @@ Same conditions; before is the version of 2026-12-24, and the milliseconds are f
 | Match, duel (60) | 13.6 → 10.2 ms | 66 → 55 ms |
 | Town | 7.4 → 6.2 ms | 47 → 40 ms |
 
-A match played by the bot, no window, two cores, pictures drawn by the processor at ×1, three runs of 75 s each: 20.5 pictures a second before, 23.9 after. The runs are not the same match. For a million indices, close-ups took about 380 ms of vertices before and 180 ms after.
+A match played by the bot, no window, two cores, pictures drawn by the processor at ×1, six runs of 75 s each: 21.9 pictures a second on average before (18.5 to 24.3), 24.2 after (20.8 to 26.6). The runs are not the same match. A million indices took 445 ms of vertices before and 232 ms after. The longest techniques still go down to 10 pictures a second: they fill the screen many times over with see-through layers.
+
+With smooth textures (`--smooth 1`), mixing the four texels with vectors (`mix_four`) takes another 8 to 13 % off the pixels: town 39.1 → 34.1 ms, a long technique 176 → 163 ms. What is left is spread over the whole span loop, no line above 7 %.
 
 ## Automatic resolution without a graphics card
 
