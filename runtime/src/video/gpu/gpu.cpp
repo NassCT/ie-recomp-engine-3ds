@@ -319,7 +319,7 @@ struct CleanTexture {
     std::shared_ptr<const clean_pictures::Picture> of;
     SDL_GPUTexture *tex;
     uint64_t last_used;
-    bool opaque;
+    bool opaque, lost; // lost: its upload failed
 };
 std::unordered_map<const clean_pictures::Picture *, CleanTexture> clean_textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
@@ -939,8 +939,9 @@ const CleanTexture *clean_texture_for(const Texture &t, uint64_t hash) {
         SDL_GPUTexture *made = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
         if (!made) return nullptr;
         texture_uploads.push_back({made, of->rgba, w, h});
-        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, is_opaque(of->rgba)}).first;
+        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, is_opaque(of->rgba), false}).first;
     }
+    if (std::exchange(it->second.lost, false)) texture_uploads.push_back({it->second.tex, of->rgba, t.width * clean_pictures::kZoom, t.height * clean_pictures::kZoom});
     it->second.last_used = use_clock;
     return &it->second;
 }
@@ -967,7 +968,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (fresh) known->second = hash_bytes(t.data, t.bytes);
     uint64_t h = known->second;
     namespace words = game::control_words;
-    if (clean_pictures::wanted(t) && !hd_texture(h) && words::spots(h).empty()) {
+    if (clean_pictures::wanted(t) && !hd_texture(h)) {
         if (const CleanTexture *clean = clean_texture_for(t, h)) {
             if (controls_out) *controls_out = true;
             if (opaque_out) *opaque_out = clean->opaque;
@@ -1291,7 +1292,7 @@ void trim_caches(uint64_t idle) {
         }
     }
     std::erase_if(clean_textures, [&](const auto &c) {
-        if (use_clock - c.second.last_used <= idle) return false;
+        if (use_clock - c.second.last_used <= (c.second.of.use_count() == 1 ? 0 : idle)) return false; // 1: put out of the store
         SDL_ReleaseGPUTexture(dev, c.second.tex);
         return true;
     });
@@ -1331,6 +1332,8 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
+        for (auto &u : texture_uploads)
+            for (auto &[of, c] : clean_textures) c.lost |= c.tex == u.tex;
         atlas.clear();
         for (auto &l : surface_loads) l.surface->reload = true;
         texture_uploads.clear(), surface_loads.clear();
@@ -2911,6 +2914,8 @@ void flush() {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
+        for (auto &u : texture_uploads)
+            for (auto &[of, c] : clean_textures) c.lost |= c.tex == u.tex;
         for (auto &l : surface_loads) l.surface->reload = true;
         atlas.clear();
         texture_uploads.clear(), surface_loads.clear(), depth_clears.clear();

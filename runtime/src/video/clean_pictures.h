@@ -24,6 +24,7 @@ struct Picture {
 };
 
 bool on();
+void next_list(); // a command list begins
 void set(bool on, bool wait = false); // `wait`: made at once (tools, tests)
 
 // Whether the draw that begins (its registers are set) is one whose texture `t` may be cleaned: the 3D of a scene, and
@@ -31,7 +32,7 @@ void set(bool on, bool wait = false); // `wait`: made at once (tools, tests)
 bool wanted(const Texture &t);
 
 // The clean picture of `t`, or null while there is none (never for a character of the
-// towns, whose pixels are drawn one by one). `hash`: of its content. `decode` gives its pixels (4 bytes each)
+// towns, whose pixels are drawn one by one, nor for what shows the player's keys). `hash`: of its content. `decode` gives its pixels (4 bytes each)
 // and is only called for a new one. One thread at a time (the GPU's).
 std::shared_ptr<const Picture> find(const Texture &t, uint64_t hash, const std::function<void(uint8_t *)> &decode);
 

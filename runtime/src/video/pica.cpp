@@ -1,5 +1,6 @@
 // PICA200 command processor: register writes from command lists, shader uploads, vertex
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
+#include "clean_pictures.h"
 #include "gx_capture.h"
 #include "internal.h"
 #include "pica.h"
@@ -568,7 +569,7 @@ void begin_draw() {
     if (looking) {
         const uint64_t what = uint64_t(regs[TEX0_ADDR]) << 32 ^ uint64_t(regs[VERTEX_COUNT]) << 24 ^ regs[INDEX_BUFFER] ^
                               uint64_t(regs[ATTR_LOADER]) * 0x9E3779B97F4A7C15ull ^ uint64_t(regs[VERTEX_OFFSET]) << 16;
-        models.draw(draws, rows, regs[COLOR_ADDR], what);
+        wanted = models.draw(draws, rows, regs[COLOR_ADDR], what);
     } else {
         cut = models.cuts(draws, triangles);
         if (cut) pieces.clear(), pieces.reserve(size_t(triangles) * std::size(round_models::Models::Pieces{}.corner));
@@ -1349,6 +1350,7 @@ FrameTiming take_frame_timing() {
 
 void run_command_list(uint32_t addr, uint32_t size) {
     auto t0 = std::chrono::steady_clock::now();
+    clean_pictures::next_list();
     if (gpu::active()) gpu::begin_list();
     else tex_cache_begin_list();
     if (rounding::enabled && !draws_off.load(std::memory_order_relaxed)) look_at_command_list(addr, size);

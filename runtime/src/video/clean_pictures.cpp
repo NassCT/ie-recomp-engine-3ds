@@ -3,6 +3,7 @@
 #include "clean_pictures.h"
 
 #include "clean_texture.h"
+#include "game/control_words.h"
 #include "photo_camera.h"
 
 #include <condition_variable>
@@ -91,12 +92,27 @@ struct Workers {
 bool ignores_alpha() {
     const uint32_t test = regs[ALPHA_TEST];
     if ((test & 1) && ((test >> 4) & 7) != 1) return false;
-    return !((regs[COLOR_OP] >> 8) & 1) || (regs[BLEND_FUNC] & 0x00FF0007) == 0x00010000;
+    if (((regs[COLOR_OP] >> 8) & 1) && (regs[BLEND_FUNC] & 0x00FF0007) != 0x00010000) return false;
+    // nor may a stage of the combiner make a color of it: only the alpha of the vertices and of the constants
+    for (const uint32_t stage : {0x0C0u, 0x0C8u, 0x0D0u, 0x0D8u, 0x0F0u, 0x0F8u})
+        for (int s = 0; s < 12; s += 4) {
+            const uint32_t source = (regs[stage] >> s) & 15, part = (regs[stage + 1] >> s) & 15;
+            if ((part == 2 || part == 3) && source > 2 && source != 14) return false;
+        }
+    return true;
 }
 
 std::unordered_map<uint64_t, std::shared_ptr<Picture>> pictures;
 size_t bytes = 0;
 uint64_t clock = 0;
+
+// What was last at an address, and since which command list: a texture the game changes all the time is not worth a picture.
+struct Still {
+    uint64_t key, since;
+};
+std::unordered_map<uint32_t, Still> stills;
+uint64_t lists = 0;
+constexpr uint64_t kStill = 16;
 
 } // namespace
 
@@ -106,6 +122,8 @@ void set(bool on, bool wait) {
     enabled.store(on, std::memory_order_relaxed);
     at_once = wait;
 }
+
+void next_list() { lists++; }
 
 bool wanted(const Texture &t) {
     if (!on() || !t.data || t.width * t.height > kLargest) return false;
@@ -123,6 +141,13 @@ std::shared_ptr<const Picture> find(const Texture &t, uint64_t hash, const std::
         it->second->last_used = clock;
         return it->second->ready.load(std::memory_order_acquire) ? it->second : nullptr;
     }
+    if (!at_once) {
+        if (stills.size() > 8192) stills.clear();
+        Still &still = stills.try_emplace(t.addr, Still{key, lists}).first->second;
+        if (still.key != key) still = {key, lists};
+        if (lists - still.since < kStill) return nullptr;
+    }
+    if (!game::control_words::spots(hash).empty()) return nullptr; // it shows our keys, which change
     // A character of the towns, of pixels drawn one by one: two triangles that are not a strip. A model has a few such parts
     // too, but others with the same texture.
     if (t.format == 2 && ((regs[PRIMITIVE_CONFIG] >> 8) & 3) != 1 && regs[VERTEX_COUNT] <= 6) return nullptr;

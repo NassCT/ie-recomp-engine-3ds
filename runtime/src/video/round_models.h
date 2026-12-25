@@ -48,6 +48,7 @@ inline constexpr int kPieces = kCut * kCut;
 inline constexpr double kSeen = 0.5;    // pixels: a side that would bend by less stays straight
 inline constexpr double kCrease = 50.0; // degrees between two triangles from which their side stays sharp
 inline constexpr double kJoin = 0.004;  // of a model's mean side: corners closer than this are the same one
+inline constexpr uint32_t kMost = 128;  // triangles around a corner
 inline constexpr int kRemember = 600;   // lists: a draw that was cut goes on being cut
 
 inline bool invert(const Rows &in, double out[4][4]) {
@@ -83,14 +84,17 @@ public:
     }
 
     // A draw with a perspective. `target`: what it draws to; `key`: what it draws, the same in the next frame.
-    void draw(uint32_t index, const Rows &rows, uint32_t target, uint64_t key) {
+    // False: left out.
+    bool draw(uint32_t index, const Rows &rows, uint32_t target, uint64_t key) {
         uint32_t p = 0;
         while (p < projections_.size() && (projections_[p].target != target || projections_[p].rows != rows)) p++;
         if (p == projections_.size()) {
             projections_.push_back({rows, target, {}, false});
             projections_[p].ok = invert(rows, projections_[p].back);
         }
+        if (!projections_[p].ok) return false;
         draws_.push_back({index, p, uint32_t(place_.size()), uint32_t(faces_.size()), key, false});
+        return true;
     }
     // The next corner of the draw, in clip space.
     void corner(const float clip[4]) {
@@ -98,7 +102,8 @@ public:
         double v[3] = {};
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 4; c++) v[r] += b[r][c] * double(clip[c]);
-        place_.push_back({v[0], v[1], v[2]});
+        const bool sound = std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+        place_.push_back(sound ? Vec{v[0], v[1], v[2]} : Vec{});
     }
     // A triangle between three corners of the draw.
     void triangle(uint32_t a, uint32_t b, uint32_t c) {
@@ -118,8 +123,7 @@ public:
             Draw &draw = draws_[d];
             for (uint32_t i = draw.first_face; i < draws_[d + 1].first_face && !draw.cut; i++)
                 for (uint32_t e : faces_[i].edge) draw.cut |= edges_[e].curved;
-            if (!projections_[draw.projection].ok) draw.cut = false;
-            else if (draw.cut) seen_[draw.key] = lists_;
+            if (draw.cut) seen_[draw.key] = lists_;
             else if (const auto it = seen_.find(draw.key); it != seen_.end()) draw.cut = lists_ - it->second < kRemember;
         }
         if (seen_.size() > 20000) std::erase_if(seen_, [&](const auto &s) { return lists_ - s.second >= kRemember; });
@@ -334,6 +338,10 @@ private:
         const double limit = std::cos(kCrease * 3.14159265358979323846 / 180);
         for (Face &t : faces_) {
             for (int k = 0; k < 3; k++) {
+                if (first_around_[t.point[k] + 1] - first_around_[t.point[k]] > kMost) { // no model: things thrown to one place
+                    t.at[k] = t.normal;
+                    continue;
+                }
                 Vec sum;
                 for (uint32_t n = first_around_[t.point[k]]; n < first_around_[t.point[k] + 1]; n++) {
                     const Face &o = faces_[around_[n] / 3];

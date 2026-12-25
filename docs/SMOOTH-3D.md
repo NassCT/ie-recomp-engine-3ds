@@ -23,8 +23,8 @@ Each triangle is cut into 16 whose new corners lie on a curved PN triangle (Vlac
 
 How a texture is cleaned is written in the DS engine's document; the file is the same. Here:
 
-- Two threads make the pictures. A texture is the game's until its clean one is ready. They are kept by content, up to 96 MB.
-- The game's models are drawn without looking at the transparency of their textures, and their empty pixels have a color: the lines between the fingers. The picture made for such a draw has all its pixels full (`ignores_alpha`).
+- Two threads make the pictures. A texture is the game's until its clean one is ready. They are kept by content, up to 96 MB. A texture whose content changed in the last 16 command lists waits.
+- The game's models are drawn without looking at the transparency of their textures, and their empty pixels have a color: the lines between the fingers. The picture made for such a draw has all its pixels full, unless its combiner makes a color of the transparency (`ignores_alpha`).
 - Left as they are: menus and other flat drawings, letters, the characters of the towns (their pixels are the game's look), textures over 256 x 256, pictures of an HD pack and those that show our keys.
 
 ## Seeing it
