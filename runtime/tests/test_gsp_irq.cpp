@@ -66,6 +66,7 @@ Thread *current_thread() { return nullptr; }
 void release_cpu() {}
 void reacquire_cpu(std::unique_lock<std::mutex> &, Thread *) {}
 void schedule_periodic(const char *, uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+uint64_t idle_ns() { return 0; }
 void object_ref(state::Io &, std::shared_ptr<Object> &) {}
 } // namespace kernel
 
@@ -130,7 +131,7 @@ void take_pass_counts(int *passes, int *flushes) {
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) {}
-void vblank() {}
+void vblank(uint64_t) {}
 SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu

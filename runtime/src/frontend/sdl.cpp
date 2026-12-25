@@ -5820,7 +5820,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 else
                     next_present_ns += kCap30Ns;
             } else {
-                const double rate = paused || ff_active ? 0.0 : pica::picture_rate();
+                const double rate = paused || ff_active || !pica::pictures_move() ? 0.0 : pica::picture_rate();
                 const uint64_t target_ns = ff_active ? (kCap60Ns / uint64_t(ff_speed))
                                            : rate    ? uint64_t(1e9 / rate)
                                                      : kCap60Ns;

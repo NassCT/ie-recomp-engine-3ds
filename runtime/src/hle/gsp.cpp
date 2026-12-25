@@ -362,7 +362,7 @@ struct Gsp : Service {
         vblank_started = true;
         kernel::schedule_periodic("gsp.vblank", VBLANK_NS, [this] {
             savestate::rewind_frame(frontend::rewind_held()); // the rewind's clock: 60 Hz
-            pica::gpu::vblank();
+            pica::gpu::vblank(kernel::idle_ns());
             apply_swaps();
             present();
             raise(PDC0);

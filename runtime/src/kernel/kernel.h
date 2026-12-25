@@ -423,6 +423,9 @@ bool is_paused();
 // for the GPU stays at the door while the caller holds gx_lock). False when not known at once: ask again.
 bool is_stopped();
 void note_stopped(bool stopped); // the running thread waits, outside of the kernel's own waits (kernel lock held)
+// Real time during which every thread of the game waited, and none for the renderer or the disk, since
+// the start: a game that has none left does not keep its speed
+uint64_t idle_ns();
 void set_speed(int scale);
 int speed();
 // slow motion (goal replays): the game's clock runs at 1/divisor of real time (1 to 8); not

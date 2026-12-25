@@ -129,6 +129,7 @@ Thread *current_thread() { return nullptr; }
 void release_cpu() {}
 void reacquire_cpu(std::unique_lock<std::mutex> &, Thread *) {}
 void schedule_periodic(const char *, uint64_t, std::function<void()> fn) { g_vblank_cb = std::move(fn); }
+uint64_t idle_ns() { return 0; }
 GuestCpu *cpu_of(const Ctx *) { return nullptr; }
 int cpu_index(const GuestCpu *) { return -1; }
 GuestCpu *cpu_at(int) { return nullptr; }
@@ -204,7 +205,7 @@ bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memory_order_relaxed); }
-void vblank() {}
+void vblank(uint64_t) {}
 SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu

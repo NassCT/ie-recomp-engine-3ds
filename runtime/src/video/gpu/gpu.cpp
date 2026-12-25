@@ -17,6 +17,7 @@
 // make an in-between frame shown one VBlank before the game's own (through a short queue). On a screen
 // faster than 60 Hz there are more of them, one for each refresh (smooth_clock.h).
 #include "gpu.h"
+#include "headroom.h"
 #include "blend_const.h"
 #include "in_flight.h"
 #include "shader_select.h"
@@ -1539,6 +1540,8 @@ void apply_pending_invalidations() {
 std::atomic<bool> interp_wanted{false};
 uint64_t last_trimmed_clock = 0;
 std::atomic<uint64_t> vblanks{0};
+std::atomic<int> room{Headroom::None};   // how many in-between frames the PC has time for (headroom.h)
+std::atomic<bool> any_moving{false};     // a screen shows in-between frames at the moment
 constexpr double kVblankNs = 16715000; // as in hle/gsp.cpp
 std::atomic<double> rate_wanted{0}; // pictures a second (set_picture_rate)
 std::atomic<double> rate_shown{0};  // those made now, for the other threads (0: one in-between frame, at a VBlank)
@@ -1968,7 +1971,8 @@ void plan_between(Motion &m) {
     const double asked = rate_wanted.load(std::memory_order_acquire);
     SDL_LockMutex(lcd_lock);
     // (from its second frame on: what it takes is not known before)
-    const double rate = m.on && !fixed_clock && asked >= SmoothClock::kFrom && m.target_bytes > 0
+    const double rate = m.on && !fixed_clock && asked >= SmoothClock::kFrom && m.target_bytes > 0 &&
+                                room.load() == Headroom::All
                             ? smooth_rate.choose(std::min(asked, SmoothClock::kMost), m.clock.too_many(), m.no_memory)
                             : 0;
     const bool changed = rate != m.clock.rate();
@@ -1995,10 +1999,10 @@ void end_interp_frame(Motion &m) {
     m.seen_3d = m.lost_3d = 0;
     m.serial++;
     m.right_eye = m.had_right_eye, m.had_right_eye = false;
-    bool want = interp_wanted.load();
+    const bool chosen = interp_wanted.load(), want = chosen && room.load() != Headroom::None;
     if (m.on && !want) release_twins(m), m.last.clear();
     if (m.no_memory && !m.clock.rate()) m.given_up = true; // not even one: none until it is chosen again
-    if (!want) m.given_up = false;
+    if (!chosen) m.given_up = false;
     m.on = want && !m.given_up;
     // a game drawing every VBlank (movies, some menus) has no gap to fill
     m.cadence = 0.75f * m.cadence + 0.25f * float(std::min<uint64_t>(std::max<uint64_t>(interval, 1), 4));
@@ -3569,11 +3573,26 @@ void invalidate(uint32_t addr, uint32_t size) {
     SDL_UnlockMutex(lcd_lock);
 }
 
-void vblank() {
-    vblanks++;
+void vblank(uint64_t idle_ns) {
+    const uint64_t count = ++vblanks;
     if (!ok.load(std::memory_order_acquire)) return;
+    static const bool fixed_clock = std::getenv("YW2_FIXED_CLOCK") != nullptr; // speed does not count
+    static Headroom headroom;
+    if (fixed_clock) {
+        room = Headroom::All;
+    } else if (headroom.vblank(SDL_GetTicksNS(), idle_ns, interp_wanted.load(std::memory_order_acquire))) {
+        static const char *const kNames[] = {"none", "one between two frames", "all those asked for"};
+        LOG("[video] smooth 3D: the game waits %.0f%% of the time; in-between pictures: %s", headroom.share() * 100,
+            kNames[headroom.level()]);
+    }
+    if (!fixed_clock) room = headroom.level();
     SDL_LockMutex(lcd_lock);
-    for (Motion &m : motion) advance_queue(m);
+    bool moves = false;
+    for (Motion &m : motion) {
+        advance_queue(m);
+        moves |= m.on && m.moving && count - m.queue.last_push < 8;
+    }
+    any_moving = moves;
     SDL_UnlockMutex(lcd_lock);
 }
 
@@ -3651,6 +3670,7 @@ double picture_rate() { // (a screen the game no longer draws keeps its own)
     if (!gpu::interp_wanted.load(std::memory_order_acquire) || wanted < gpu::SmoothClock::kFrom) return 0;
     return std::min(wanted, gpu::rate_shown.load(std::memory_order_acquire));
 }
+bool pictures_move() { return gpu::any_moving.load(std::memory_order_acquire); }
 bool toggle_texture_dump() {
     bool cur = gpu::dumping.load(std::memory_order_relaxed);
     while (!gpu::dumping.compare_exchange_weak(cur, !cur, std::memory_order_acq_rel)) {}

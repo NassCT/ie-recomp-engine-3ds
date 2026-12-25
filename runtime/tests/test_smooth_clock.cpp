@@ -3,6 +3,7 @@
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
+#include "video/gpu/headroom.h"
 #include "video/gpu/smooth_clock.h"
 
 #include <cstdio>
@@ -129,5 +130,26 @@ int main() {
     bool too_many = false;
     for (int i = 0; i < 200; i++) clock.plan(), clock.came(i * 3.0), too_many |= clock.too_many();
     CHECK(too_many);
+    // the game's speed first: no pictures without time left, and not tried again too soon
+    using pica::gpu::Headroom;
+    Headroom room;
+    uint64_t now = 0, idle = 0;
+    const auto second = [&](double share) {
+        for (int i = 0; i < 60; i++) now += uint64_t(kVblank), idle += uint64_t(kVblank * share), room.vblank(now, idle, true);
+    };
+    for (int i = 0; i < 20; i++) second(0.0);
+    CHECK(room.level() == Headroom::None);
+    for (int i = 0; i < 5; i++) second(0.4);
+    CHECK(room.level() == Headroom::All);
+    for (int i = 0; i < 20; i++) second(0.12); // little, but enough
+    CHECK(room.level() == Headroom::All);
+    for (int i = 0; i < 5; i++) second(0.0); // a load
+    CHECK(room.level() == Headroom::None);
+    for (int i = 0; i < 5; i++) second(0.4);
+    CHECK(room.level() == Headroom::All);
+    int with = 0;
+    for (int i = 0; i < 1200; i++) second(room.level() ? 0.0 : 0.3), with += room.level() != Headroom::None;
+    std::printf("a PC too slow for them: %d seconds of 1200 with in-between pictures\n", with);
+    CHECK(with < 40);
     std::puts("smooth clock: ok");
 }
