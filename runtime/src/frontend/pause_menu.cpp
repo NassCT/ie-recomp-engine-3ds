@@ -1454,8 +1454,10 @@ bool advanced_rows() {
     bool changed = false;
     section_header(ui::L("ADVANCED"));
 
+    const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0; // drawn by the graphics card only
     changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
-                          ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels."));
+                          on_gpu ? ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels.")
+                                 : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu);
     int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
     if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
                    ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
