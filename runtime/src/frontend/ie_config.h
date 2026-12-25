@@ -117,7 +117,7 @@ struct IeConfigValues {
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
-    int camera_zoom = 90;                      // 60..120
+    int camera_zoom = 100;                     // 60..120
     std::string post_aa = "off";               // off, smaa (GPU renderer)
     bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                      // 1..4: window size in stacked and side-by-side

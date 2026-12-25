@@ -138,9 +138,11 @@ bool read(const uint8_t *rgba, int width, int height, Name &out) {
     // the colour whose shapes are letters
     std::vector<Shape> best;
     uint32_t ink = 0;
+    size_t most_letters = 0;
     for (const auto &[c, n] : count) {
         std::vector<Shape> found = shapes(pixels, width, height, c);
-        if (found.size() > best.size()) best = std::move(found), ink = c;
+        const size_t letters = size_t(std::count_if(found.begin(), found.end(), [](const Shape &s) { return !std::strchr(".-'", s.text[0]); }));
+        if (letters > most_letters) best = std::move(found), most_letters = letters, ink = c;
     }
     int written = 0;
     for (const Shape &s : best)
@@ -236,17 +238,30 @@ bool read(const uint8_t *rgba, int width, int height, Name &out) {
         const bool wide = 2 * (s.end - s.start) > 3 * (s.bottom - s.top);
         const bool dot = std::strchr(".-'", s.text[0]) && !s.text[1] && !(team && wide); // the same dot, at three heights
         const std::string text = !dot ? s.text : s.bottom >= out.foot - (capital > 12) ? "." : s.bottom >= middle ? "-" : "'";
-        if (!i || s.start - best[i - 1].end >= apart + (out.words.back().text == "l")) out.words.push_back({"", s.start, s.end});
+        const int gap = i ? s.start - best[i - 1].end : 0;
+        const std::string before = i ? out.words.back().text : "";
+        // a narrow space before a capital, but none after « d' » nor before a full stop
+        const bool letter_i = text == "l" && i + 2 < best.size() && best[i + 1].text == std::string("l") && best[i + 2].text == std::string("l"); // Illusoria
+        const bool capital_next = i && ((text[0] >= 'A' && text[0] <= 'Z') || letter_i) && before.back() >= 'a' && before.back() <= 'z';
+        const bool spanish = best.front().text == std::string("i") && best.back().text == std::string("!"); // « ¡Vamos! », whose mark reads as an i
+        const bool joined = i && (text == "." || (before.back() == '\'' && before.size() > 1 && before[before.size() - 2] != 's') || (spanish && (i == 1 || text == "!")));
+        const int space = capital_next ? 1 + (before.size() < 4) : before == "Colpo" ? 2 : apart + (before == "l"); // Colpo delle Sette Spade, squeezed
+        if (!i || (!joined && gap >= space)) out.words.push_back({"", s.start, s.end});
         out.words.back().text += text, out.words.back().end = s.end;
     }
     // the same strokes, two letters: a capital I and an l, a capital O and a zero
     for (Word &w : out.words) {
         std::string &t = w.text;
+        if (t == "\xC3\x81ngei") t = "\xC3\x81ngel"; // two slips of the drawings of the Spanish game
+        if (t == "Megalodo\xC5\x84") t = "Megalod\xC3\xB3n";
+        if (t == "ll" && (&w == &out.words.front() || (&w)[-1].text == "Schema") && &w != &out.words.back() && (&w)[1].text[0] >= 'A' && (&w)[1].text[0] <= 'Z') t = "Il"; // Il Regno, Schema Il Regno, but Raimon II Formation
+        if (t[0] == 'i' && (t.size() == 1 ? out.words.back().text.back() == '!' : t[1] >= 'A' && t[1] <= 'Z')) t.replace(0, 1, "\xC2\xA1"); // ¡Vamos!
         if (t.find_first_not_of('l') == std::string::npos) std::fill(t.begin(), t.end(), 'I'); // II, III
         if (t.size() > 2 && t.back() == 'l' && std::all_of(t.begin(), t.end() - 1, [](char c) { return c >= 'A' && c <= 'Z'; })) t.back() = 'I'; // FFI
         for (size_t k = 0; k + 1 < t.size(); k++) {
             const bool first_one = !k || t[k - 1] == '\'' || t[k - 1] == '-';
             const char next = t[k + 1], after = next == '\'' && k + 2 < t.size() ? t[k + 2] : 'a'; // l'Alliance, but I'm
+            if (next == 'l' && k + 2 < t.size() && std::strchr("aeiou", t[k + 2])) continue; // llamas
             if (t[k] == 'l' && first_one && (!std::strchr("aeiouy'\xC3", next) || std::strchr("mv", after))) t[k] = 'I';
             if (t[k] == '0' && next >= 'a' && next <= 'z') t[k] = 'O';
         }

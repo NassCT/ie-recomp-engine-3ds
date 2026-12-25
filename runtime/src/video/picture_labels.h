@@ -29,6 +29,8 @@ struct Line {
     bool smooth;            // drawn smoothed: the first colour is the one of the letters, the others their sides
     uint8_t reach = 4;      // how far the colour around them goes, in quarters of a pixel
     uint32_t drop = 0;      // the colour of its own shadow, a pixel down and right; 0: none
+    bool soft = false;      // smoothed on what is behind (the help): its colours are those of its rows, from the top
+    uint32_t ground = 0;    // of a smoothed one: about the colour behind it
 };
 struct Picture {
     uint64_t hash;

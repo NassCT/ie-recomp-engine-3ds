@@ -407,6 +407,7 @@ std::map<int, std::pair<int, int>> sent(const std::vector<game::match_ai::Write>
 void test_match_difficulty() {
     using namespace game::match_ai;
     CHECK(level_from_text("hard") == kHard && level_from_text("expert") == kExpert && level_from_text("") == kNormal);
+    Given given;
     Fake m; // ours attack the goal at the top
     m.w32(kManager + 0x30, 0x15001800);
     m.w32(0x15001800, 0x00F3D9C8);
@@ -420,34 +421,61 @@ void test_match_difficulty() {
     m.player(19, 430, 300, 4);
     for (int id = 16; id < 20; id++) m.w8(0x15010300 + uint32_t(id) * 0x1000 + 0x1C, 0x2D);
     m.ball(300, 400, 1);
-    CHECK(frame(m, kManager, kNormal).empty()); // the original game: nothing is touched
-    auto to = sent(frame(m, kManager, kHard));
+    CHECK(frame(m, kManager, kNormal, given).empty()); // the original game: nothing is touched
+    auto to = sent(frame(m, kManager, kHard, given));
     CHECK(to.size() == 3 && !to.count(16));
     CHECK(to[17] == std::make_pair(300, 394));       // onto the holder, goal-side
     CHECK(to[18].second < 300 && to[18].second > 270); // between our forward and their goal
     m.w8(0x15010300 + 17 * 0x1000 + 0x1C, 0x18);     // a dribble: not an ordinary run
-    CHECK(!sent(frame(m, kManager, kHard)).count(17));
+    CHECK(!sent(frame(m, kManager, kHard, given)).count(17));
     m.w8(0x15010300 + 17 * 0x1000 + 0x1C, 0x2D);
     m.ball(300, 380, -1); // a loose ball: one goes for it, two in expert
-    to = sent(frame(m, kManager, kHard));
+    to = sent(frame(m, kManager, kHard, given));
     CHECK(to.size() == 1 && to[17] == std::make_pair(300, 380));
-    CHECK(sent(frame(m, kManager, kExpert)).size() == 2);
+    CHECK(sent(frame(m, kManager, kExpert, given)).size() == 2);
     m.ball(210, 250, 18); // theirs: the most advanced runs ahead of the ball
-    to = sent(frame(m, kManager, kHard));
+    to = sent(frame(m, kManager, kHard, given));
     CHECK(to.size() == 1 && to.count(17) && to[17].second > 250);
     m.scene(kAction, 0x0B); // a duel's menu: nobody is moved
-    CHECK(sent(frame(m, kManager, kExpert)).empty());
+    CHECK(sent(frame(m, kManager, kExpert, given)).empty());
 
     // the stats, 0x74 to 0x7A, from the player's own, 0x7B to 0x81: the rivals' only, once and for all
     const uint32_t rival = 0x15010000 + 17 * 0x1000, mine = 0x15010000 + 1 * 0x1000;
     for (uint32_t k = 0; k < 7; k++) m.w8(rival + 0x74 + k, 40), m.w8(rival + 0x7B + k, 40), m.w8(mine + 0x7B + k, 40);
     m.w8(rival + 0x76, 60); // a bonus of his gear, above
     for (int twice = 0; twice < 2; twice++) {
-        const auto writes = frame(m, kManager, kExpert);
+        const auto writes = frame(m, kManager, kExpert, given);
         CHECK(writes.size() == (twice ? 0u : 6u));
         for (const Write &w : writes) m.w8(w.address, w.value);
     }
-    CHECK(m.u8(rival + 0x74) == 48 && m.u8(rival + 0x76) == 60 && m.u8(rival + 0x7B) == 40 && m.u8(mine + 0x74) == 0);
+    CHECK(m.u8(rival + 0x74) == 56 && m.u8(rival + 0x76) == 60 && m.u8(rival + 0x7B) == 40 && m.u8(mine + 0x74) == 0);
+
+    // our team is much stronger: the rivals are brought to a share of it
+    const auto play = [&](int level) {
+        for (const Write &w : frame(m, kManager, level, given)) m.w8(w.address, w.value);
+    };
+    for (uint32_t k = 0; k < 7; k++) m.w8(mine + 0x7B + k, 120);
+    play(kHard);
+    CHECK(m.u8(rival + 0x74) == 108 && m.u8(rival + 0x76) == 108);
+    play(kExpert);
+    CHECK(m.u8(rival + 0x74) == 144);
+    play(kHard); // a lower level chosen during the match
+    CHECK(m.u8(rival + 0x74) == 108 && m.u8(rival + 0x7A) == 108);
+    play(kNormal);
+    CHECK(m.u8(rival + 0x74) == 40 && m.u8(rival + 0x76) == 60 && m.u8(rival + 0x7A) == 40); // his gear's bonus too
+    // our strongest goes out during the match: the stats he had come back all the same
+    play(kExpert);
+    for (uint32_t k = 0; k < 7; k++) m.w8(mine + 0x7B + k, 90);
+    play(kNormal);
+    CHECK(m.u8(rival + 0x74) == 40 && m.u8(rival + 0x76) == 60);
+    // a savestate of expert, opened at normal in another run: his own
+    play(kExpert);
+    given = {};
+    play(kNormal);
+    CHECK(m.u8(rival + 0x74) == 40 && m.u8(rival + 0x7A) == 40);
+    m.w8(rival + 0x76, 60);
+    CHECK(frame(m, kManager, kNormal, given).empty());
+    CHECK(rival_stat(64, tuning(kExpert), 35, 64) == 90); // stronger than us: their percentage alone
 }
 
 void test_text_speed() {

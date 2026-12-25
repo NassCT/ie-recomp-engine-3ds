@@ -365,6 +365,17 @@ constexpr ImGuiButtonFlags kNavButton = ImGuiButtonFlags_EnableNav;
 // see nav_ring.h; a menu opened with Esc has no frame, one opened with a gamepad has it
 bool g_nav_ring = false;
 bool nav_focused() { return ImGui::IsItemFocused() && GImGui->NavCursorVisible && g_nav_ring; }
+// ImGui moves the cursor to another window at a press of X / Square (Alt on a keyboard), its own window switch, and
+// so back to the top of the menu: those keys are held in our name, which leaves IsKeyPressed as it is.
+void keep_window_keys() {
+    for (const ImGuiKey key : {ImGuiKey_NavGamepadMenu, ImGuiKey_LeftAlt, ImGuiKey_RightAlt})
+        if (!ImGui::GetKeyData(key)->Down) ImGui::SetKeyOwner(key, ImHashStr("window keys"));
+}
+// The button just given to a binding does nothing else until it is released: A asked again, B went back.
+void lock_gamepad_keys() {
+    for (int key = ImGuiKey_Gamepad_BEGIN; key < ImGuiKey_Gamepad_END; key++)
+        ImGui::SetKeyOwner(ImGuiKey(key), ImHashStr("binding"), ImGuiInputFlags_LockUntilRelease);
+}
 
 void focus_ring(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float t) {
     if (!nav_focused()) return;
@@ -1208,7 +1219,7 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
 }
 
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
-// and with their words. Whose screens the game shows, the HD textures, the screen filter, the second window and the
+// and with their words. Whose screens the game shows, the HD textures, the screen filter and the
 // swapped screens have no row any more (owner, 2026-12-24); F4 still swaps, NTR_INTERFACE=native still shows ours.
 
 // What changes the picture itself.
@@ -1233,11 +1244,11 @@ bool picture_rows() {
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
-    bool edges = on_gpu && s.post_aa == "smaa";
-    if (toggle_row("disp_aa", ui::L("Edge smoothing"), edges,
-                   on_gpu ? ui::L("Softens the jagged outlines of the 3D. The textures are always smoothed, as on the 3DS.")
+    int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
+    if (choice_row("disp_aa", ui::L("3D smoothing"), smoothing, {ui::L("Off"), ui::L("Edges")},
+                   on_gpu ? ui::L("Edges softens the jagged outlines. The textures are always smoothed, as on the 3DS.")
                           : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
-        s.post_aa = edges ? "smaa" : "off";
+        s.post_aa = smoothing == 1 ? "smaa" : "off";
         changed = true;
     }
 
@@ -1255,11 +1266,11 @@ bool picture_rows() {
 
     static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
     int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
-    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original HD"), ui::L("Sharp")},
-                   ui::L("Original: the 3DS's letters. Original HD: the same ones, sharp at your screen's resolution. Sharp: another font, simpler.")))
+    if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original, sharp"), ui::L("Modern")},
+                   ui::L("Original: the 3DS's letters, pixel for pixel. Original, sharp: the same ones, sharp at your screen's resolution. Modern: another font, simpler.")))
         s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
-                          ui::L("Pulls the 3D camera back in widescreen to show more of the scene."));
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, std::max(100, s.camera_zoom), 5, "%",
+                          ui::L("Pulls the camera back in the towns to show more of the place, with Widescreen on. 100 is the game's own view."));
     return changed;
 }
 
@@ -1293,6 +1304,9 @@ bool screens_rows() {
     // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
     // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
     if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
+
+    changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
+                          ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
     // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
     if (!s.second_window && !wide) {
@@ -1486,14 +1500,7 @@ void draw_sound_page() {
     changed |= volume_row();
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
-    changed |= toggle_row("snd_mono", ui::L("Mono audio"), s.mono, ui::L("Mixes left and right sound channels into mono."));
-
-    int lat_idx = std::clamp(s.audio_latency, 0, 2);
-    if (choice_row("snd_lat", ui::L("Audio buffering"), lat_idx, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
-                   ui::L("Audio buffer size: choose High if you hear crackles on a busy PC."))) {
-        s.audio_latency = lat_idx;
-        changed = true;
-    }
+    // [audio] mono and latency have no row, as on DS: the file alone has them.
 
     if (changed) {
         s.save();
@@ -1978,15 +1985,31 @@ void draw_3ds_diagram(bool is_pad) {
     ImGui::PopItemFlag();
 
     // Pass 1b: Callout badges (mouse clickable AND keyboard/gamepad focusable in column order)
+    // Up and Down stay in their column, as on DS: rows that overlap a little across the two
+    // columns made Down go from one side of the drawing to the other.
+    static int focused_side = 0; // -1 left, 1 right, 0 none (the last frame's)
+    const ImGuiContext &nav = *GImGui;
+    const int keep_side =
+        nav.NavMoveScoringItems && (nav.NavMoveDir == ImGuiDir_Up || nav.NavMoveDir == ImGuiDir_Down) ? focused_side : 0;
+    focused_side = 0;
+    float left = lay.callouts[0].badge.cx(), right = left;
+    for (const DiagramCallout &c : lay.callouts) {
+        left = std::min(left, c.badge.cx());
+        right = std::max(right, c.badge.cx());
+    }
     for (int i = 0; i < CONTROL_COUNT; ++i) {
         const DiagramCallout &c = lay.callouts[i];
+        const int side = c.badge.cx() < (left + right) / 2 ? -1 : 1;
         char id_lbl[32];
         std::snprintf(id_lbl, sizeof id_lbl, "##3ds_lbl_%d", c.control);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, keep_side != 0 && side != keep_side);
         ImGui::SetCursorScreenPos(ImVec2(c.badge.x, c.badge.y));
         if (ImGui::InvisibleButton(id_lbl, ImVec2(c.badge.w, c.badge.h), kNavButton)) {
             clicked_ctrl = c.control;
         }
+        ImGui::PopItemFlag();
         if (ImGui::IsItemHovered()) hovered_ctrl = c.control;
+        if (ImGui::IsItemFocused()) focused_side = side;
         if (nav_focused()) {
             focused_badge_ctrl = c.control;
             g_st.diagram_selected = c.control;
@@ -4050,6 +4073,7 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
     ImGui_ImplSDLRenderer3_Init(renderer);
     g_st.renderer = renderer;
     g_st.initialized = true;
+    gamepads_changed();
 }
 
 namespace {
@@ -4183,6 +4207,10 @@ void track_input_device(const SDL_Event &e) {
     }
 }
 
+void gamepads_changed() {
+    if (g_st.initialized) ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
+}
+
 void set_connected_gamepad_type(SDL_GamepadType type) {
     if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
 }
@@ -4302,6 +4330,7 @@ bool handle_event(const SDL_Event &e) {
             }
             s.save();
             g_st.capturing = false;
+            lock_gamepad_keys();
             return true;
         }
         if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 20000) {
@@ -4326,6 +4355,7 @@ bool handle_event(const SDL_Event &e) {
                 }
                 s.save();
                 g_st.capturing = false;
+                lock_gamepad_keys();
                 return true;
             }
         }
@@ -4346,6 +4376,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
 
     const ImVec2 screen{float(win_w), float(win_h)};
 
@@ -4701,6 +4732,14 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
     ImGui::PopItemFlag();
     ImGui::Dummy(ImVec2(1, U(16)));
+    // The arrows bring the chosen item well inside the page, as on DS, with a row's height more
+    // on each side: its description stayed under the edge.
+    if (ImGuiWindow *page = ImGui::GetCurrentWindow(); g.NavJustMovedToId != 0 && g.NavWindow == page) {
+        ImRect rect = ImGui::WindowRectRelToAbs(page, page->NavRectRel[ImGuiNavLayer_Main]);
+        rect.Min.y -= U(44);
+        rect.Max.y += U(44);
+        ImGui::ScrollToRect(page, rect, ImGuiScrollFlags_KeepVisibleEdgeY | ImGuiScrollFlags_NoScrollParent);
+    }
     // For tests: NTR_UI_SCROLL=<percent> keeps the page scrolled that far down.
     if (const char *scroll = std::getenv("NTR_UI_SCROLL"); scroll && *scroll) {
         ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atoi(scroll)) / 100.0f);
@@ -5113,6 +5152,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
 
     const ImVec2 screen{float(win_w), float(win_h)};
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -5275,6 +5315,7 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     const ImVec2 screen{float(win_w), float(win_h)};
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(screen);
@@ -5321,6 +5362,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     const ImVec2 screen{float(win_w), float(win_h)};
     g_u = std::clamp(std::min(screen.x / 1240, screen.y / 700), 0.5f, 3.0f) * g_ui_scale;
     if (d.visible) {
@@ -5520,6 +5562,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     int area = -1;
     switch (view.kind) {
         case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;

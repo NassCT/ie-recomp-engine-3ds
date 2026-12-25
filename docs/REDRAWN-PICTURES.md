@@ -44,7 +44,7 @@ unless HD textures are on. The names of the special techniques are pictures of 1
 of a duel show them. `picture_words` reads one letter by letter, by the hash of each shape (`picture_letters.inc`), and
 writes it again in Barlow Semi Condensed Bold, the nearest to these letters, with its colours, its shadow and its outline; a badge after it stays. On Team
 Ogre Attacks! (English, French, German) 2363 of 2406 are read, and those of nearly all special tactics; the others (words that touch, « Up a tree! ») are only
-redrawn. Spanish and Italian: the accents they alone have are not known yet.
+redrawn. On its Spanish and Italian cartridge 3,664 of the 3,669 names (techniques and teams) are read.
 
 The names of the teams are pictures as well, in five sizes: before a match, over a formation, at the foot of the screen, on the
 scoreboard and in a penalty shoot-out. They have one outline, of one or two pixels, and no shadow under the letters; over a
@@ -53,16 +53,21 @@ others are empty). `Name::drop` and `Name::reach` say how they are drawn.
 
 Whole sentences are pictures too: the order over the buttons of a duel (a sheet of 19 lines) and « Oui » / « Non ».
 `picture_lines` knows such a sheet by its hash and holds the text of its lines; their width, colours and shading are read in
-the picture. Only the French ones for now.
+the picture. That is for French; the others have their lines in `picture_labels` (below).
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 7,670 lines in 2,790 pictures, French, English and German) says for each picture, by its hash,
+(`picture_labels.inc`, about 17,000 lines in 5,150 pictures, French, English, German, Spanish and Italian) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
-and of the special tactics, shown during their scenes, are in the same table (1,105 pictures, `reach`: an outline wider than a
+and of the special tactics, shown during their scenes, are in the same table (1,848 pictures, `reach`: an outline wider than a
 pixel); those of the techniques have `stroke` 0: Barlow, as on the buttons. So are « Avantage final » and the name of the team
-over the total of a duel (677 pictures; `drop`: the outline has a shadow). Left in pixels:
-the words with a key in them (`CONTROL-WORDS.md`), the small badges of the positions (FW, Gar...), which go with numbers in pixels, Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
+over the total of a duel (1,129 pictures; `drop`: the outline has a shadow), and the digits (about 80 sheets: levels, FP and TP,
+prices, score, time, stats, duels; each digit keeps its cell), "Niv." / "Lv." and the small « Avantage » of a duel, in Barlow too. The help
+(415 pages, about 2,940 lines) has smoothed letters over a picture: `soft`. What has a share of the letters' colour (a fifth of the way
+from the one behind, `ground`; with an outline, what is on the way from the outline to the letters) is taken out with the pixels around it, the row goes on from one side of the hole to the other, and the colours come from the table. The small
+screens shown inside these pages mostly keep their pixels. The tails of « g » and « p » are shortened to the room
+the game's have, so none reaches the next button of its sheet. Left in pixels: the score on the board with lamps,
+the words with a key in them (`CONTROL-WORDS.md`), Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
 With the console's own font (`text_font = ds`) the words keep their own letters, whatever the textures are (`hd_textures` only smooths them).
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it

@@ -399,11 +399,13 @@ struct DuelCalls final : match_duel::Calls {
 void play_harder(Ctx *ctx) {
     const uint32_t manager = ctx->r[0];
     const int level = match_ai::level.load(std::memory_order_relaxed);
-    if (level == match_ai::kNormal || !memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
-    for (const match_ai::Write &w : match_ai::frame(memory, manager, level)) {
+    if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
+    static match_ai::Given given;
+    for (const match_ai::Write &w : match_ai::frame(memory, manager, level, given)) {
         if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
         else mem::write32(w.address, w.value);
     }
+    if (level == match_ai::kNormal) return;
     static const bool duels = [] { // 0: the game's own choice, to compare
         const char *v = std::getenv("NTR_MATCH_DUELS");
         return !(v && v[0] == '0');

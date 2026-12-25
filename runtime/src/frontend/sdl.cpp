@@ -3965,7 +3965,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             apply_layout();
             s.save();
-            achievements::manager().unlock("second_window_pro"); // was opening the second window, no longer offered
+            achievements::manager().unlock("second_window_pro"); // also earned by opening the second window
             return true;
         }
         case SDL_EVENT_MOUSE_WHEEL: {
@@ -4218,6 +4218,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         pads.push_back(g);
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                     }
+                pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
             }
@@ -4229,6 +4230,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     return true;
                 });
                 if (!pads.empty()) pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(pads.front()));
+                pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
             }
