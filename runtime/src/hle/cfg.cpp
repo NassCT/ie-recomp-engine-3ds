@@ -57,7 +57,7 @@ struct Cfg : Service {
         blocks[0x000A0002] = {console_identity().language};           // language
         blocks[0x000B0000] = {0, 0, 0, console_identity().country};   // country info
         blocks[0x000C0000] = std::vector<uint8_t>(0xC0, 0);           // parental controls: none
-        blocks[0x000D0000] = bytes_of<uint16_t>({0x7F, 0x7F});        // EULA version accepted
+        blocks[0x000D0000] = {0x7F, 0x7F, 0x7F, 0x7F};                // network agreement: version accepted, latest seen
         blocks[0x000F0004] = {0, 0, 0, 0};                            // system model: 3DS
         // console unique id (twice) and its random number: games tell consoles apart by it, and
         // two windows playing together must not look like the same console (see platform.h)

@@ -240,6 +240,7 @@ struct WithoutKernelLock {
 struct File : Service {
     // RomFS-backed (read-only: the game's, or its update's) or a host file
     bool romfs = false, update = false;
+    bool icon = false; // the game's own name and icons (with `romfs`: read only, from the cartridge)
     bool is_save_archive = false;
     bool has_nonzero_write = false;
     uint64_t bytes_written = 0;
@@ -255,6 +256,7 @@ struct File : Service {
     // game's own save is not part of a savestate)
     void state(state::Io &io) override {
         io.flag(romfs);
+        io.flag(icon);
         io.flag(update);
         io.flag(is_save_archive);
         io.flag(has_nonzero_write);
@@ -296,6 +298,7 @@ struct File : Service {
     }
 
     uint64_t size() {
+        if (icon) return dump().icon().size();
         if (romfs) return update ? dump().update_romfs_size() : dump().romfs_size();
         std::lock_guard lk(host_files_lock);
         if (stored) return stored->bytes.size();
@@ -317,7 +320,11 @@ struct File : Service {
             uint64_t got = 0;
             if (len) {
                 mem::before_host_write(dest, len); // the OS may read straight into it
-                if (romfs) {
+                if (icon) {
+                    const std::vector<uint8_t> &data = dump().icon();
+                    got = offset < data.size() ? std::min<uint64_t>(len, data.size() - offset) : 0;
+                    if (got) std::memcpy(mem::ptr(dest), data.data() + offset, size_t(got));
+                } else if (romfs) {
                     const bool is_update = update;
                     if (req.lock && req.lock->owns_lock()) {
                         // Perform read-only RomFS host I/O into a local buffer outside k().lock so
@@ -780,8 +787,15 @@ struct FsUser : Service {
             uint32_t type = 0;
             if (path.data.size() >= 4) std::memcpy(&type, path.data.data(), 4);
             if (type == 5 && !dump().has_update()) return ERR_FILE_NOT_FOUND;
+            if (type == 2 && path.data.size() >= 12 && std::memcmp(&path.data[4], "icon\0\0\0", 8) == 0 &&
+                !dump().icon().empty()) { // the game reads there which network agreement it asks for
+                f->romfs = f->icon = true;
+                *out = f;
+                return kernel::RESULT_OK;
+            }
             if (type != 0 && type != 5) {
-                LOG("fs: NCCH content type %u not supported", type);
+                LOG("fs: NCCH content type %u not supported (%zu bytes: %.8s)", type, path.data.size(),
+                    path.data.size() >= 12 ? std::string(path.data.begin() + 4, path.data.begin() + 12).c_str() : "");
                 return ERR_FILE_NOT_FOUND;
             }
             f->romfs = true, f->update = type == 5;
