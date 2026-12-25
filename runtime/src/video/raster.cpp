@@ -108,6 +108,7 @@ struct State {
     bool stencil = false;
     uint32_t stencil_func = 0, stencil_ops = 0;
     uint8_t stencil_ref = 0, stencil_mask = 0, stencil_write = 0;
+    bool early_stencil = false; // a pixel that fails the stencil or the depth test leaves nothing behind
     bool blend = false;
     bool fast_opaque = false;
     BlendFast blend_fast = BlendFast::General;
@@ -536,6 +537,8 @@ struct Triangle {
     int64_t e_a16[3], e_b16[3];
     float inv_area;
     bool small; // the edge values inside it fit 32 bits
+    bool flat;  // of one color, `color` at each pixel
+    Rgba color;
     int minx, maxx, miny, maxy;
 };
 
@@ -548,6 +551,20 @@ struct Draw {
 };
 std::vector<Draw> batch;
 int64_t batch_pixels = 0;
+
+// The color of a triangle whose vertices have the same one. The pixels' is worked out from weights and a perspective divide,
+// off by some millionths: too little to change the byte (u8_of) unless the color is almost halfway between two.
+bool flat_color(const Vertex &a, const Vertex &b, const Vertex &c, Rgba &color) {
+    if (std::memcmp(&a.a[COLOR], &b.a[COLOR], 4 * sizeof(float)) != 0 ||
+        std::memcmp(&a.a[COLOR], &c.a[COLOR], 4 * sizeof(float)) != 0)
+        return false;
+    for (int i = 0; i < 4; i++) {
+        const float f = a.a[COLOR + i] * 255.0f;
+        if (!(f >= 0.0f && f <= 255.0f) || std::fabs(f - std::floor(f) - 0.5f) < 0.01f) return false;
+    }
+    color = {u8_of(a.a[COLOR]), u8_of(a.a[COLOR + 1]), u8_of(a.a[COLOR + 2]), u8_of(a.a[COLOR + 3])};
+    return true;
+}
 
 bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, Triangle &t) {
     if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y) ||
@@ -638,7 +655,6 @@ template <class T> struct alignas(16) Lane {
 using Pixels = Lane<Rgba>;
 
 inline uint32_t load32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
-inline Rgba from_abgr(uint32_t v) { return {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)}; }
 
 inline uint32_t load_depth(uint32_t format, const uint8_t *p) {
     return format == 0 ? load16(p) : format == 3 ? load32(p) & 0xFFFFFFu : p[0] | (p[1] << 8) | (uint32_t(p[2]) << 16);
@@ -728,20 +744,14 @@ void sample_span(const Texture &t, bool linear, const Weights &px, int ku, int k
             out[i] = {};
             continue;
         }
-        Rgba c00, c10, c01, c11;
         if (x[i] >= 0 && x[i] + 1 < w && y[i] >= 0 && y[i] + 1 < h) {
-            const Rgba *r0 = t.decoded + size_t(y[i]) * t.width + size_t(x[i]), *r1 = r0 + t.width;
-            c00 = r0[0], c10 = r0[1], c01 = r1[0], c11 = r1[1];
+            const Rgba *row = t.decoded + size_t(y[i]) * t.width + size_t(x[i]);
+            mix_four(row, row + t.width, fx[i], fy[i], &out[i]);
         } else {
-            c00 = texel(t, x[i], y[i]), c10 = texel(t, x[i] + 1, y[i]);
-            c01 = texel(t, x[i], y[i] + 1), c11 = texel(t, x[i] + 1, y[i] + 1);
+            const Rgba row[2] = {texel(t, x[i], y[i]), texel(t, x[i] + 1, y[i])};
+            const Rgba under[2] = {texel(t, x[i], y[i] + 1), texel(t, x[i] + 1, y[i] + 1)};
+            mix_four(row, under, fx[i], fy[i], &out[i]);
         }
-        const int wx = fx[i], wy = fy[i];
-        const int w00 = (256 - wx) * (256 - wy), w10 = wx * (256 - wy), w01 = (256 - wx) * wy, w11 = wx * wy;
-        out[i] = {uint8_t((c00.r * w00 + c10.r * w10 + c01.r * w01 + c11.r * w11 + 32768) >> 16),
-                  uint8_t((c00.g * w00 + c10.g * w10 + c01.g * w01 + c11.g * w11 + 32768) >> 16),
-                  uint8_t((c00.b * w00 + c10.b * w10 + c01.b * w01 + c11.b * w11 + 32768) >> 16),
-                  uint8_t((c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11 + 32768) >> 16)};
     }
 }
 
@@ -932,16 +942,27 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
             store(&z.v[i], truncate(d * most_z));
         }
     }
-    if (st.depth && st.depth_test && !st.stencil) {
+    if (st.depth && (st.stencil ? st.early_stencil : st.depth_test)) {
         // which of below, equal and above pass, by the test's function
         static constexpr uint8_t PASSES[8] = {0, 7, 2, 5, 1, 3, 4, 6};
-        const uint32_t passes = PASSES[st.depth_func & 7];
+        const auto pass = [](uint32_t passes, uint32_t a, uint32_t b) { return (passes >> (int(a >= b) + int(a > b))) & 1u; };
+        const uint32_t passes = st.depth_test ? PASSES[st.depth_func & 7] : 7u;
         Lane<uint8_t> which;
         int m = 0;
-        for (int i = 0; i < n; i++) {
-            const uint32_t stored = load_depth(st.depth_format, st.depth + index[i] * st.depth_bpp), mine = uint32_t(z[i]);
-            which[m] = uint8_t(i);
-            m += int((passes >> (int(mine >= stored) + int(mine > stored))) & 1u);
+        if (st.stencil) {
+            const uint32_t stencil_passes = PASSES[st.stencil_func & 7], ref = st.stencil_ref & st.stencil_mask;
+            for (int i = 0; i < n; i++) {
+                const uint32_t stored = load32(st.depth + index[i] * 4);
+                which[m] = uint8_t(i);
+                m += int(pass(passes, uint32_t(z[i]), stored & 0xFFFFFFu) &
+                         pass(stencil_passes, ref, (stored >> 24) & st.stencil_mask));
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                const uint32_t stored = load_depth(st.depth_format, st.depth + index[i] * st.depth_bpp);
+                which[m] = uint8_t(i);
+                m += int(pass(passes, uint32_t(z[i]), stored));
+            }
         }
         if (!m) return;
         if (m != n) {
@@ -955,7 +976,10 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
 
     Pixels primary, tex[3], light[2], color;
     if (!divided && (st.use_primary || st.lighting || st.sample_tex[0] || st.sample_tex[1] || st.sample_tex[2])) px.divide();
-    if (st.use_primary)
+    if (st.use_primary && t.flat) {
+        const B16 flat = splat_word(word_of(t.color));
+        for (int i = 0; i < n; i += 4) store_bytes(&primary[i], flat);
+    } else if (st.use_primary)
         for (int i = 0; i < n; i += 4)
             store_bytes(&primary[i], pack_rgba(color_byte(px.attribute(i, 0)), color_byte(px.attribute(i, 1)),
                                                color_byte(px.attribute(i, 2)), color_byte(px.attribute(i, 3))));
@@ -981,33 +1005,40 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
     if (result != &color) std::memcpy(color.v, result->v, size_t(n) * sizeof(Rgba));
     if (st.fog && st.fog_lut) fog_span(st, n, depth, color);
 
-    if (st.alpha_test || st.stencil) {
+    if (st.alpha_test || (st.stencil && !st.early_stencil)) {
         int m = 0;
         for (int i = 0; i < n; i++) {
             if (st.alpha_test && !test(st.alpha_func, color[i].a, st.alpha_ref)) continue;
-            if (st.stencil && !stencil_pass(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]))) continue;
+            if (st.stencil && !st.early_stencil && !stencil_pass(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]))) continue;
             index[m] = index[i], z[m] = z[i], color[m] = color[i];
             m++;
         }
         if (!m) return;
         n = m;
     }
-    if (st.depth && st.depth_write && !st.stencil)
+    if (st.depth && st.depth_write && (!st.stencil || st.early_stencil))
         for (int i = 0; i < n; i++) write_depth_val(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]));
+    if (const uint32_t op = (st.stencil_ops >> 8) & 7; st.early_stencil && op && st.stencil_write)
+        for (int i = 0; i < n; i++) {
+            uint8_t &to = st.depth[index[i] * 4 + 3];
+            to = uint8_t((to & ~st.stencil_write) | (stencil_op(op, to, st.stencil_ref) & st.stencil_write));
+        }
     if (!st.color) return;
 
     const uint32_t bpp = st.color_bpp, format = st.color_format;
     if (!st.fast_opaque) {
         Pixels dst;
-        if (format == FB_RGBA8)
-            for (int i = 0; i < n; i++) dst[i] = from_abgr(load32(st.color + index[i] * 4));
-        else
+        if (format == FB_RGBA8) {
+            for (int i = 0; i < n; i++) std::memcpy(&dst[i], st.color + index[i] * 4, 4);
+            for (int i = 0; i < n; i += 4) store_bytes(&dst[i], reverse_words(load_bytes(&dst[i])));
+        } else
             for (int i = 0; i < n; i++) dst[i] = fb_decode(format, st.color + index[i] * bpp);
         merge_span(st, n, color, dst);
     }
-    if (format == FB_RGBA8)
-        for (int i = 0; i < n; i++) fb_encode(FB_RGBA8, color[i], st.color + index[i] * 4);
-    else
+    if (format == FB_RGBA8) {
+        for (int i = 0; i < n; i += 4) store_bytes(&color[i], reverse_words(load_bytes(&color[i])));
+        for (int i = 0; i < n; i++) std::memcpy(st.color + index[i] * 4, &color[i], 4);
+    } else
         for (int i = 0; i < n; i++) fb_encode(format, color[i], st.color + index[i] * bpp);
 }
 
@@ -1112,10 +1143,12 @@ void latch_output_merger() {
     cur.write_mask = (dm >> 8) & 0xF;
     cur.depth_max = cur.depth_format == 0 ? 0xFFFF : 0xFFFFFF;
     uint32_t s = regs[STENCIL_TEST];
-    cur.stencil = cur.depth_format == 3 && (s & 1);
+    cur.stencil = cur.depth && cur.depth_format == 3 && (s & 1);
     cur.stencil_func = (s >> 4) & 7, cur.stencil_ref = uint8_t(s >> 16), cur.stencil_mask = uint8_t(s >> 24);
     cur.stencil_write = can_write ? uint8_t(s >> 8) : 0;
     cur.stencil_ops = regs[STENCIL_OP];
+    cur.early_stencil = cur.stencil && (!cur.stencil_write || ((cur.stencil_func == 1 || (cur.stencil_ops & 7) == 0) &&
+                                                               ((cur.stencil_ops >> 4) & 7) == 0));
     cur.blend = (regs[COLOR_OP] >> 8) & 1;
     cur.blend_cfg = regs[BLEND_FUNC];
     uint32_t b = regs[BLEND_COLOR];
@@ -1481,7 +1514,9 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     for (int i = 0; i < n; i++) s[i] = project(in[i]);
     for (int i = 1; i + 1 < n; i++) {
         triangles.emplace_back();
-        if (!setup(s[0], s[i], s[i + 1], triangles.back())) triangles.pop_back();
+        Triangle &t = triangles.back();
+        if (!setup(s[0], s[i], s[i + 1], t)) triangles.pop_back();
+        else t.flat = cur.use_primary && flat_color(in[0], in[i], in[i + 1], t.color);
     }
 }
 

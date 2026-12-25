@@ -52,6 +52,11 @@ inline F4 times(F4 a, F4 b) {
 }
 inline F4 one_if_ge(F4 a, F4 b) { return {_mm_and_ps(_mm_cmpge_ps(a.v, b.v), _mm_set1_ps(1.0f))}; }
 inline F4 one_if_lt(F4 a, F4 b) { return {_mm_and_ps(_mm_cmplt_ps(a.v, b.v), _mm_set1_ps(1.0f))}; }
+// a bit a float
+inline uint32_t bits_eq(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmpeq_ps(a.v, b.v))); }
+inline uint32_t bits_lt(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmplt_ps(a.v, b.v))); }
+inline uint32_t bits_le(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmple_ps(a.v, b.v))); }
+inline bool any_nan(F4 a) { return _mm_movemask_ps(_mm_cmpunord_ps(a.v, a.v)) != 0; }
 inline void transpose(F4 &a, F4 &b, F4 &c, F4 &d) { _MM_TRANSPOSE4_PS(a.v, b.v, c.v, d.v); }
 
 inline I4 load(const int32_t *p) { return {_mm_loadu_si128(reinterpret_cast<const __m128i *>(p))}; }
@@ -118,6 +123,24 @@ inline B16 add_signed(B16 a, B16 b) { // a + b - 128, within 0..255
         return _mm_sub_epi16(_mm_add_epi16(x, y), _mm_set1_epi16(128)); // the pack clamps
     });
 }
+inline B16 reverse_words(B16 a) { // the four bytes of each pixel, last first
+    const __m128i pairs = _mm_or_si128(_mm_slli_epi16(a.v, 8), _mm_srli_epi16(a.v, 8));
+    return {_mm_or_si128(_mm_slli_epi32(pairs, 16), _mm_srli_epi32(pairs, 16))};
+}
+// two pixels of a row and the two under them, mixed: `x` and `y` go to the right and down, in 256ths; rounded
+inline void mix_four(const void *row, const void *under, int x, int y, void *out) {
+    const __m128i zero = _mm_setzero_si128(), left = _mm_set1_epi16(int16_t(256 - x)), right = _mm_set1_epi16(int16_t(x));
+    const __m128i across = _mm_unpacklo_epi64(left, right);
+    const auto mix_row = [&](const void *p) { // 0..65280, less 32768 to fit a signed word
+        const __m128i two = _mm_unpacklo_epi8(_mm_loadl_epi64(static_cast<const __m128i *>(p)), zero);
+        const __m128i m = _mm_mullo_epi16(two, across);
+        return _mm_xor_si128(_mm_add_epi16(m, _mm_unpackhi_epi64(m, m)), _mm_set1_epi16(INT16_MIN));
+    };
+    const __m128i sum = _mm_madd_epi16(_mm_unpacklo_epi16(mix_row(row), mix_row(under)), _mm_set1_epi32((y << 16) | (256 - y)));
+    const __m128i r = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 256 + 32768)), 16);
+    const int32_t word = _mm_cvtsi128_si32(_mm_packus_epi16(_mm_packs_epi32(r, r), zero));
+    std::memcpy(out, &word, sizeof word);
+}
 
 #else
 
@@ -166,6 +189,17 @@ inline F4 times(F4 a, F4 b) {
 }
 inline F4 one_if_ge(F4 a, F4 b) { return detail::each<F4>(4, [&](int i) { return a.v[i] >= b.v[i] ? 1.0f : 0.0f; }); }
 inline F4 one_if_lt(F4 a, F4 b) { return detail::each<F4>(4, [&](int i) { return a.v[i] < b.v[i] ? 1.0f : 0.0f; }); }
+namespace detail {
+template <class F> inline uint32_t bits(F &&f) {
+    uint32_t r = 0;
+    for (int i = 0; i < 4; i++) r |= uint32_t(f(i)) << i;
+    return r;
+}
+} // namespace detail
+inline uint32_t bits_eq(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] == b.v[i]; }); }
+inline uint32_t bits_lt(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] < b.v[i]; }); }
+inline uint32_t bits_le(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] <= b.v[i]; }); }
+inline bool any_nan(F4 a) { return bits_eq(a, a) != 0xFu; }
 inline void transpose(F4 &a, F4 &b, F4 &c, F4 &d) {
     F4 *r[4] = {&a, &b, &c, &d};
     for (int i = 0; i < 4; i++)
@@ -234,6 +268,16 @@ inline B16 add_signed(B16 a, B16 b) {
         const int s = a.v[i] + b.v[i] - 128;
         return uint8_t(s < 0 ? 0 : s > 255 ? 255 : s);
     });
+}
+inline B16 reverse_words(B16 a) {
+    return detail::each<B16>(16, [&](int i) { return a.v[i ^ 3]; });
+}
+inline void mix_four(const void *row, const void *under, int x, int y, void *out) {
+    const uint8_t *a = static_cast<const uint8_t *>(row), *b = static_cast<const uint8_t *>(under);
+    uint8_t r[4];
+    for (int k = 0; k < 4; k++)
+        r[k] = uint8_t(((a[k] * (256 - x) + a[k + 4] * x) * (256 - y) + (b[k] * (256 - x) + b[k + 4] * x) * y + 32768) >> 16);
+    std::memcpy(out, r, sizeof r);
 }
 
 #endif

@@ -151,9 +151,12 @@ void set_pictures(const Settings &s) {
 }
 
 // Where the automatic 3D resolution starts. The letters and the HD textures are drawn with the 3D: they start at the
-// size nearest to a 1080p window's, and a PC that does not keep up goes down from there.
+// size nearest to a 1080p window's, and a PC that does not keep up goes down from there. Without a graphics card that
+// can draw the game, the processor draws it all, the console's letters too: at the console's size first, and more if
+// it has the time.
 constexpr int kSharpLettersScale = 4;
 int auto_start_scale(const Settings &s) {
+    if (!pica::gpu::active()) return 1;
     return s.hd_textures || text_font(s) != "ds" ? kSharpLettersScale : pica::AutoResolution::kStartScale;
 }
 
@@ -5766,6 +5769,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                              present_elapsed_ns, budget_ns, hw_vsync, work_ns, scaled_ns);
                 perf_frame(work_ns, present_elapsed_ns, budget_ns);
             }
+            auto_res_feeder.judge_pictures = !pica::gpu::active();
             if (auto_res_feeder.observe(auto_res, last_present_ns, ft, cur_top, pica::resolution_scale(),
                                         pre_present_ns, sdl_total_present_ns, present_elapsed_ns, budget_ns,
                                         hw_vsync)) {

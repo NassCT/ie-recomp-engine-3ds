@@ -333,6 +333,72 @@ void test_high_refresh_auto_resolution_feeder() {
     }
 }
 
+// A game slowed down to 8 pictures a second by a 3D scale too large: the console shows each of them seven or eight times,
+// so the renderer looks half idle. Measured in IE3 with the software renderer, on two cores, at x2.
+void test_slow_pictures_step_down() {
+    const auto play = [](pica::AutoResolution &ar, uint64_t &now, int seconds, uint64_t cmd_ns, uint64_t scaled_at_x1) {
+        frontend::AutoResolutionFeeder feeder;
+        feeder.judge_pictures = true;
+        feeder.reset(0, 0);
+        pica::FrameTiming ft{};
+        for (int tick = 1; tick <= seconds * 60; tick++) {
+            now += kPeriod60;
+            const uint64_t scaled = scaled_at_x1 * uint64_t(ar.scale() * ar.scale());
+            const int every = scaled + cmd_ns > 60 * kMs ? 8 : scaled + cmd_ns > 30 * kMs ? 4 : 2;
+            ft.work_ns = ft.scaled_ns = ft.cmd_ns = 0;
+            if (tick % every == 0) {
+                ft.serial++, ft.scale = ar.scale(), ft.drew_3d = true;
+                ft.work_ns = scaled + cmd_ns, ft.scaled_ns = scaled, ft.cmd_ns = cmd_ns;
+            }
+            feeder.observe(ar, now, ft, tick, ar.scale(), 500'000ull, kPeriod60, kPeriod60, kPeriod60, /*hw_vsync=*/true);
+        }
+    };
+    uint64_t now = 10 * pica::AutoResolution::kSecond;
+    pica::AutoResolution ar;
+    ar.configure(now, 2);
+    play(ar, now, 15, 4 * kMs, 17 * kMs); // 72 ms a picture at x2, 21 ms at x1
+    CHECK(ar.scale() == 1);
+    play(ar, now, 120, 4 * kMs, 17 * kMs); // and x2 is not tried again: it would not fit
+    CHECK(ar.scale() == 1);
+
+    // a processor with the time for it goes up, one step at a time
+    pica::AutoResolution fast;
+    now = 10 * pica::AutoResolution::kSecond;
+    fast.configure(now, 1);
+    play(fast, now, 15, 1 * kMs, 2 * kMs);
+    CHECK(fast.scale() == 2);
+    play(fast, now, 60, 1 * kMs, 2 * kMs);
+    CHECK(fast.scale() == 3); // 33 ms a picture at x4
+
+    // slow for something else than the 3D scale: a lower one would not help
+    pica::AutoResolution other;
+    now = 10 * pica::AutoResolution::kSecond;
+    other.configure(now, 2);
+    play(other, now, 30, 28 * kMs, 1 * kMs);
+    CHECK(other.scale() == 2);
+
+    // `count` pictures of 15 ms (x2) for each one shown, on a 20 Hz screen; then one of 28 ms, drawn by a graphics card
+    const auto held = [](bool judge, uint64_t count, uint64_t picture_ns) {
+        pica::AutoResolution ar;
+        uint64_t now = 10 * pica::AutoResolution::kSecond;
+        ar.configure(now, 2);
+        frontend::AutoResolutionFeeder feeder;
+        feeder.judge_pictures = judge;
+        feeder.reset(0, 0);
+        pica::FrameTiming ft{};
+        for (int tick = 1; tick <= 20 * 20; tick++) {
+            now += 50 * kMs;
+            ft.serial += count, ft.scale = ar.scale(), ft.drew_3d = true;
+            ft.work_ns = count * picture_ns, ft.scaled_ns = ft.work_ns - kMs, ft.cmd_ns = kMs;
+            feeder.observe(ar, now, ft, tick, ar.scale(), 500'000ull, 50 * kMs, 50 * kMs, 50 * kMs, /*hw_vsync=*/true);
+        }
+        return ar.scale() == 2;
+    };
+    CHECK(held(true, 2, 15 * kMs));
+    CHECK(held(false, 1, 30 * kMs));
+    CHECK(!held(true, 1, 30 * kMs));
+}
+
 } // namespace
 
 int main() {
@@ -343,6 +409,7 @@ int main() {
     test_restart_and_shown_scale_mismatch();
     test_vsync_aware_work_accounting();
     test_high_refresh_auto_resolution_feeder();
+    test_slow_pictures_step_down();
     std::printf("test_res_auto: ok\n");
     return 0;
 }

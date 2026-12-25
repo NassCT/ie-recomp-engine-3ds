@@ -163,9 +163,15 @@ extern ShaderSetup vs;
 void prepare_shader(const ShaderSetup &s);
 // runs the vertex shader from `entry` on input registers v0-v15, writing o0-o15
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]);
-// The same for four vertices at once: a register is four components of four floats, one a vertex. `s` must be `vs`,
-// prepared. False (and `out` means nothing) when the four do not go the same way: run_shader does them.
-bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4], simd::F4 out[16][4]);
+// The same for a block of vertices at once: a component of a register is a row of floats, one a vertex.
+constexpr int SHADER_BLOCK = 16; // a multiple of 4
+struct alignas(16) ShaderRegisters {
+    float v[16][4][SHADER_BLOCK];
+};
+// `groups` groups of four vertices, from the group `first` of the rows. `s` must be `vs`, prepared. False (and `out`
+// means nothing there) when they do not all go the same way: fewer of them may, and run_shader does them one by one.
+bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegisters &in, ShaderRegisters &out, int first,
+                      int groups);
 
 // A texture unit's configuration, latched at draw time
 struct Texture {

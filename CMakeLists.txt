@@ -336,6 +336,7 @@ add_executable(test_kernel_fs
     ${FIBER_SOURCES}
     runtime/src/kernel/kernel.cpp
     runtime/src/kernel/svc.cpp
+    runtime/src/hle/apt.cpp
     runtime/src/hle/fs.cpp
     runtime/src/hle/task.cpp
     runtime/src/frontend/ie3_save.cpp
@@ -344,6 +345,7 @@ add_executable(test_kernel_fs
     runtime/src/game/save_vault.cpp
 )
 target_include_directories(test_kernel_fs PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_kernel_fs PRIVATE CLOCKWORK_NO_SDL)
 target_link_libraries(test_kernel_fs PRIVATE Threads::Threads)
 if(WIN32)
     target_compile_definitions(test_kernel_fs PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -537,6 +539,18 @@ else()
     target_link_libraries(test_nav_ring PRIVATE m)
 endif()
 add_test(NAME test_nav_ring COMMAND test_nav_ring)
+
+add_executable(test_text_lines
+    runtime/tests/test_text_lines.cpp
+)
+target_include_directories(test_text_lines PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_text_lines PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_text_lines PRIVATE -Wall -Wextra)
+    target_link_libraries(test_text_lines PRIVATE m)
+endif()
+add_test(NAME test_text_lines COMMAND test_text_lines)
 
 add_executable(test_display_preview
     runtime/tests/test_display_preview.cpp
