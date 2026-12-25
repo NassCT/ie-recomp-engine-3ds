@@ -41,7 +41,7 @@ Processor renderer, ×1, four shared cores, best of 30, whole recordings of 24 c
 
 | Recording | As it is | Rounder models |
 |---|---|---|
-| Technique « Tornade noire » | 19 ms | 61 ms |
+| Technique « Tornade noire » | 19 ms | 54 ms |
 | Technique « Passage en force » | 23 ms | 73 ms |
 | Town | 50 ms | 85 ms |
 
