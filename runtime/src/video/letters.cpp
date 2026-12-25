@@ -376,6 +376,9 @@ std::vector<uint8_t> widened(const std::vector<uint8_t> &ink, int w, int h, floa
         for (int x = 0; x < w; x++) {
             const uint8_t v = ink[size_t(y) * size_t(w) + size_t(x)];
             if (!v) continue;
+            // in the middle of the ink, a pixel next to it is closer to all that is around
+            const uint8_t *p = &ink[size_t(y) * size_t(w) + size_t(x)];
+            if (v == 255 && x > 0 && y > 0 && x + 1 < w && y + 1 < h && p[-1] == 255 && p[1] == 255 && p[-w] == 255 && p[w] == 255) continue;
             for (const Step &s : ring) {
                 const int tx = x + s.x, ty = y + s.y;
                 if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
