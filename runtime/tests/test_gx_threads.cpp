@@ -160,7 +160,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = *flushes = 0; }
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) {}
-void vblank() {}
+void vblank(uint64_t) {}
 SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu

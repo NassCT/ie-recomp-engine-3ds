@@ -33,6 +33,7 @@ std::shared_ptr<Object> process_object() {
 }
 
 const auto start_time = std::chrono::steady_clock::now();
+std::atomic<uint64_t> idle_total{0};
 
 struct LookupCacheEntry {
     uint32_t addr = 0;
@@ -136,10 +137,23 @@ void wait_if_paused(std::unique_lock<std::mutex> &lk, bool runs = true) {
     if (runs) k().current_stopped = false;
 }
 
+// Counts the time every thread of the game waits, for idle_ns. Under k().lock, after each change of
+// `current` or `released`.
+void note_idle() {
+    static uint64_t since = 0; // 0: not idle
+    const bool idle = !k().current && k().released == 0;
+    if (idle == (since != 0)) return;
+    const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - start_time).count()) + 1;
+    if (!idle) idle_total.fetch_add(now - since, std::memory_order_relaxed);
+    since = idle ? now : 0;
+}
+
 void switch_to(Thread *next) {
     if (k().current && k().current != next) k().current->ctx.excl_valid = 0;
     if (next) next->ctx.excl_valid = 0;
     k().current = next;
+    note_idle();
     store_preempt(k().paused.load(std::memory_order_acquire) ? 1u : 0u); // the best ready thread runs now
     if (next) {
         next->state = ThreadState::Running;
@@ -460,6 +474,8 @@ bool fixed_clock() {
     return fixed;
 }
 
+uint64_t idle_ns() { return idle_total.load(std::memory_order_relaxed); }
+
 uint64_t ticks() {
     if (fixed_clock()) return k().virtual_ticks.load(std::memory_order_acquire);
     for (;;) {
@@ -593,11 +609,13 @@ void release_cpu() {
     cur->state = ThreadState::Waiting; // on no wait object: only reacquire_cpu makes it ready
     cur->wait_id = k().next_wait_id++; // so the timeout of an earlier wait that ended early can't wake it
     k().released++;
+    note_idle();
     switch_to(pick_next());
 }
 
 void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
     k().released--;
+    note_idle();
     t->state = ThreadState::Ready;
     if (!k().current) switch_to(pick_next());
     else if (t->priority < k().current->priority) store_preempt(1u);

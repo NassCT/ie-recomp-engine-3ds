@@ -76,6 +76,13 @@ Image round_trip(const Image &image) {
 void images_come_back(int argc, char **argv) {
     std::mt19937 random(3);
     CHECK(round_trip(Image(kImageSize, 0)) == Image(kImageSize, 0));
+    // the first files called the player's school "join_level"
+    Image pupil = save_with(5);
+    pupil[0x11F8 + 0x6C + 0x4B] = 33;
+    std::string old = encode(pupil, {});
+    int renamed = 0;
+    for (size_t at = 0; (at = old.find("\"school\"", at)) != std::string::npos; renamed++) old.replace(at, 8, "\"join_level\"");
+    CHECK(renamed > 0 && decode(old).status == DecodeStatus::Ok && decode(old).image == pupil);
     CHECK(round_trip(Image(kImageSize, 0xFF)) == Image(kImageSize, 0xFF));
     for (int n = 0; n < 40; n++) {
         Image d = save_with(uint32_t(n));
@@ -308,6 +315,26 @@ void damaged(const fs::path &base) {
         put(f.dat, dat.substr(0, n));
         CHECK(f.open().source == Source::Repaired && f.kept("damaged", dat.substr(0, n)));
         f.settled(image);
+    }
+    {
+        Folder f(base, "changed"); // another .dat came while the game ran, and the disk has no room to keep it yet
+        SaveVault v(f.dat);
+        std::string error;
+        CHECK(v.commit(image, {}, error));
+        const Image other = save_with(77);
+        put(f.dat, other);
+        put(f.dat.parent_path() / "history", std::string("x")); // no copy can be kept
+        for (int n = 0; n < 2; n++) CHECK(!v.commit(save_with(78), {}, error) && !error.empty());
+        CHECK(get(f.dat) == std::string(other.begin(), other.end()));
+        fs::remove(f.dat.parent_path() / "history");
+        CHECK(v.commit(save_with(78), {}, error) && f.kept("replaced", std::string(other.begin(), other.end())));
+        f.settled(save_with(78));
+    }
+    {
+        Folder f(base, "lost"); // cut, and nothing else: a new game, which the player is told
+        put(f.dat, dat.substr(0, 100));
+        const SaveVault::Opened o = f.open();
+        CHECK(o.source == Source::None && o.lost && f.kept("damaged", dat.substr(0, 100)));
     }
     Image wrong = image;
     wrong[0x2000] ^= 1;

@@ -50,13 +50,15 @@ public:
         Source source = Source::None;
         Image image;                    // empty for Source::None
         std::vector<std::string> notes; // for the log, in plain English
+        bool lost = false;              // a new game because the save is damaged and has no good copy
     };
     // Reads the save and puts the two files in step again.
     Opened open();
 
     // Writes a complete save. True when our file is safely written; `error` is set when that or the
-    // export did not work.
-    bool commit(const Image &image, const SaveInfo &info, std::string &error);
+    // export did not work. A .dat that another program put there since is kept in the history first
+    // (`notes`, for the log); as long as it cannot be kept, nothing is written.
+    bool commit(const Image &image, const SaveInfo &info, std::string &error, std::vector<std::string> *notes = nullptr);
 
     // A copy of the save just written in the history: `name` without its extension; only the `keep`
     // newest copies stay. Returns the names of the copies, oldest first.
@@ -76,7 +78,8 @@ private:
     bool write_ours(const Image &image, const SaveInfo &info, std::string &error);
     bool write_console(const Image &image, std::string &error);
     std::string console_print();
-    void set_aside(const std::filesystem::path &file, const char *why, std::vector<std::string> &notes);
+    // false: the file is there and could not be kept
+    bool set_aside(const std::filesystem::path &file, const char *why, std::vector<std::string> &notes);
     bool newest_copy(Image &image, std::string &name) const;
 
     std::filesystem::path console_, ours_, part_;
