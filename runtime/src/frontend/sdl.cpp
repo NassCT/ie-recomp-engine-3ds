@@ -2325,15 +2325,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // 30 seconds while it lasts, and once when the save is written at last. It is tried again every 5 seconds, away from
     // the picture: a disk can take its time to refuse.
     uint64_t refused_told = 0, refused_tried = 0, close_asked = 0; // when (ms), 0: not
+    uint32_t refused_written = 0;
     static std::atomic<bool> refused_trying{false};
     auto refused_save_tick = [&](bool hidden) { // `hidden`: no message can be seen now
         const uint64_t now = std::max<uint64_t>(SDL_GetTicks(), 1);
+        if (close_asked && now - close_asked > 3000 && !pause_menu::is_open()) close_asked = 0; // the player stayed
         if (!hle::fs::save_refused()) {
-            if (refused_told && !hidden) show_message(ui::L("Your save is written now."), 4000), refused_told = 0;
+            if (refused_told && !hidden) {
+                if (hle::fs::refused_saves_written() != refused_written) show_message(ui::L("Your save is written now."), 4000);
+                refused_told = 0; // else the game deleted that save
+            }
+            if (!refused_told) refused_written = hle::fs::refused_saves_written();
             refused_tried = close_asked = 0;
             return;
         }
-        if (!hidden && close_asked && now - close_asked > 3000) close_asked = 0; // the player stayed
         if (!hidden && (!refused_told || now - refused_told >= 30000)) {
             show_message(ui::L("Your save could not be written: the disk may be full. Make room and keep the game open, it tries again by itself."),
                          10000);
@@ -3190,18 +3195,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         preview_st.asked = std::max<uint64_t>(SDL_GetTicks(), 1);
     };
 
-    // The window is closed while the disk refuses the last save: Quit's question first, once. Closing the window again goes
-    // through. SDL says the same close twice (the window's, then the program's): both within a second count for one.
-    auto hold_close = [&] {
-        if (termination_requested || !hle::fs::save_refused()) return false;
-        const uint64_t now = std::max<uint64_t>(SDL_GetTicks(), 1);
-        if (close_asked) return now - close_asked < 1000;
-        close_asked = now;
-        if (!paused) open_menu();
-        pause_menu::ask_quit();
-        return true;
-    };
-
     // the pause shortcut: pauses, freezes on a double press, resumes (as on DS, run_pause)
     auto on_pause_shortcut = [&] {
         const uint64_t now = SDL_GetTicksNS();
@@ -3550,6 +3543,23 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         photo_st.base[0] = photo_st.base[1] = {};
         session::event("photo mode closed");
         set_game_paused(false);
+    };
+    // The window is closed while the disk refuses the last save: Quit's question first, once. Closing the window again goes
+    // through. SDL says the same close twice (the window's, then the program's): both within a second count for one.
+    auto hold_close = [&] {
+        if (termination_requested || !hle::fs::save_refused()) return false;
+        const uint64_t now = std::max<uint64_t>(SDL_GetTicks(), 1);
+        if (close_asked) return now - close_asked < 1000;
+        close_asked = now;
+        photo_st.asked = 0;
+        close_photo();
+        if (!paused) open_menu();
+        else if (!pause_menu::is_open()) { // the pause without its menu
+            freeze_view = false, back_to_freeze = true;
+            pause_menu::set_open(true);
+        }
+        pause_menu::ask_quit();
+        return true;
     };
     // Photo mode opens on the next frame, whose GPU work is kept for the free camera.
     auto open_photo = [&] {
@@ -4640,6 +4650,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             show_message(std::move(completed_toast));
         }
         refused_save_tick(paused);
+        if (!paused) {
+            if (const game::SaveNews news = game::take_save_news(); news == game::SaveNews::Repaired)
+                show_message(ui::L("Your save was damaged: the last good copy was taken back."), 10000);
+            else if (news == game::SaveNews::Lost)
+                show_message(ui::L("Your save is damaged and there is no good copy of it. The file was put aside in the save's history folder."), 15000);
+        }
 
         // smart layout: follow what the game shows, once it has shown it for a few frames (standalone Clockwork only)
         if (!paused && !s.ie_ini_active && !s.second_window && s.single_screen && s.smart_layout) {

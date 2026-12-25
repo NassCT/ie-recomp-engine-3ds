@@ -37,5 +37,6 @@ void set_save_store(SaveStore *store);
 // them; retry_refused_saves() hands them to the store again. Any thread, without the kernel lock.
 bool save_refused();
 void retry_refused_saves();
+uint32_t refused_saves_written(); // how many were written after all
 
 } // namespace hle::fs

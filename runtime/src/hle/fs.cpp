@@ -193,9 +193,10 @@ struct StoredSave {
 std::map<stdfs::path, std::weak_ptr<StoredSave>> stored_saves;
 // The saves the disk refused (full, unplugged...), kept after the game closed them to be written again.
 std::map<stdfs::path, std::shared_ptr<StoredSave>> refused_saves; // host_files_lock
+std::atomic<uint32_t> refused_written{0};
 
-// Hands what the game wrote to the store. True when nothing is left to write.
-bool commit_stored(const std::shared_ptr<StoredSave> &shared) {
+// Hands what the game wrote to the store. True when nothing is left to write; `wrote`: this call wrote it.
+bool commit_stored(const std::shared_ptr<StoredSave> &shared, bool *wrote = nullptr) {
     StoredSave &save = *shared;
     std::lock_guard one(save.commit_lock);
     std::vector<uint8_t> bytes;
@@ -214,7 +215,8 @@ bool commit_stored(const std::shared_ptr<StoredSave> &shared) {
         return false;
     }
     save.committed = version;
-    if (save.version == version) refused_saves.erase(save.path);
+    if (wrote) *wrote = true;
+    if (save.version == version && refused_saves.erase(save.path)) refused_written++;
     return true;
 }
 
@@ -223,12 +225,12 @@ void forget_refused(const stdfs::path &path) {
     std::shared_ptr<StoredSave> save;
     {
         std::lock_guard lk(host_files_lock);
-        const auto it = refused_saves.find(path);
-        if (it == refused_saves.end()) return;
-        save = it->second;
+        if (const auto it = stored_saves.find(path); it != stored_saves.end()) save = it->second.lock();
     }
-    std::lock_guard one(save->commit_lock); // after a write under way
+    if (!save) return;
+    std::lock_guard one(save->commit_lock); // after a write under way, which can still be refused
     std::lock_guard lk(host_files_lock);
+    if (!refused_saves.contains(path)) return;
     save->committed = save->version;
     refused_saves.erase(path);
 }
@@ -1147,6 +1149,8 @@ bool save_refused() {
     return !refused_saves.empty();
 }
 
+uint32_t refused_saves_written() { return refused_written.load(); }
+
 void retry_refused_saves() {
     std::vector<std::shared_ptr<StoredSave>> saves;
     {
@@ -1154,7 +1158,8 @@ void retry_refused_saves() {
         for (const auto &[path, save] : refused_saves) saves.push_back(save);
     }
     for (const auto &save : saves) {
-        if (!commit_stored(save)) continue;
+        bool wrote = false;
+        if (!commit_stored(save, &wrote) || !wrote) continue; // not a save deleted meanwhile
         uint64_t size = 0;
         {
             std::lock_guard lk(host_files_lock);

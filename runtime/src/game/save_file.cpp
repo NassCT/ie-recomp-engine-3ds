@@ -377,7 +377,9 @@ bool write_record(const Json &value, const Record &record, Image &image, size_t 
     if (!value.is_object()) return false;
     for (const auto &[name, member] : value.obj) {
         if (slotted && name == "slot") continue;
-        const Field *f = find_field(record.fields, record.field_count, name);
+        // "join_level": what the first files called the player's school (until 2026-12-24)
+        const bool old_name = name == "join_level" && std::strcmp(record.name, "player") == 0;
+        const Field *f = find_field(record.fields, record.field_count, old_name ? "school" : name);
         if (!f) {
             error = std::string("unknown field ") + record.name + "." + name;
             return false;

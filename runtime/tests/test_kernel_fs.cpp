@@ -1646,9 +1646,32 @@ void test_save_store() {
     CHECK(hle::fs::save_refused());
     refuse(false);
     same('c');
+    std::ofstream(dat, std::ios::binary) << std::string(65536, 'x'); // the player put another save there meanwhile
     hle::fs::retry_refused_saves();
-    CHECK(!hle::fs::save_refused() && told == 1);
+    CHECK(!hle::fs::save_refused() && told == 1 && hle::fs::refused_saves_written() == 1);
     same('d');
+    int kept_x = 0;
+    for (const auto &e : stdfs::directory_iterator(dat.parent_path() / "history" / "ina3O_save.dat"))
+        kept_x += e.path().filename().string().starts_with("replaced-") && file(e.path())[0] == 'x';
+    CHECK(kept_x == 1);
+    // refused, then deleted by the game: it does not come back
+    const auto drop = [&] {
+        f = open();
+        refuse(true);
+        std::memset(mem::ptr(WHOLE), 'z', 65536);
+        CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 65536u, 0u, 0u, WHOLE}) != kernel::RESULT_OK);
+        run(*f, {(0x0808u << 16)});
+        f = nullptr;
+        refuse(false);
+        CHECK(hle::fs::save_refused());
+        CHECK(run(*fs_svc, {(0x0804u << 16) | (5u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 0u, PATH}, out) == kernel::RESULT_OK);
+        CHECK(!hle::fs::save_refused());
+        hle::fs::retry_refused_saves();
+        CHECK(!stdfs::exists(dat) && hle::fs::refused_saves_written() == 1);
+    };
+    drop();
+    CHECK(run(*fs_svc, {(0x0808u << 16) | (8u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 0u, 65536u, 0u, 0u,
+                        PATH}) == kernel::RESULT_OK);
     CHECK(write_all('e') == kernel::RESULT_OK && told == 3); // at the write, and when it is closed
     same('e');
     hle::fs::set_save_write_callback(nullptr);
