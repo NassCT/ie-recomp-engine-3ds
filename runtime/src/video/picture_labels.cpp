@@ -251,10 +251,13 @@ static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, in
     // heavier letters than those of our font: drawn a little smaller, then widened
     const bool heavy = line.logo || !line.stroke;
     const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital, heavy)) / 2;
-    const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / (line.logo ? 24 : 8)) : 0;
+    // the letters of a badge ("GK", "MF") are as wide as they are tall: ours widen too, instead of standing apart
+    const bool badge = float(line.stroke) > 1.2f * float(line.capital);
+    const float widest = badge ? 1.5f : 1.0f;
+    const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / (line.logo ? 24 : badge ? 13 : 8)) : 0;
     for (const Word &word : texts) {
         const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
-        if (!heavy) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+        if (!heavy) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, widest);
         else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true, line.logo);
     }
     if (reach > 0) cover = letters::widened(cover, w, h, reach);
