@@ -95,6 +95,8 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Manette branchée pendant le jeu** : une manette branchée ou reconnectée après le lancement marchait dans le jeu mais pas dans le menu Pause. Toutes les manettes branchées y marchent maintenant.
+- **Menu Pause à la manette** : X (Carré) ne renvoie plus le curseur tout en haut du menu, et changer un bouton dans Commandes garde la place : le bouton choisi ne fait plus rien d'autre (A redemandait un bouton, B quittait la page).
 - **Menu pause aux flèches et à la manette** (feuille de route 1.8.b) : le réglage choisi se voit en entier avec sa description, et haut et bas restent dans la même colonne du dessin de la 3DS, comme sur IE1 et IE2.
 - **Un but n'est plus dévoilé avant d'être marqué** : le jeu compte le but dès que le tir est décidé, près de dix secondes avant la fin de sa scène. Le score affiché sur Discord et dans les statistiques du match attend maintenant l'annonce du jeu, comme la proposition de revoir le but. Test `test_goal_hold`.
 - Sous Linux, chaque retour en arrière laissait de la mémoire occupée (jusqu'à 3 Go après une longue

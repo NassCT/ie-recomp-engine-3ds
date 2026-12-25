@@ -365,6 +365,17 @@ constexpr ImGuiButtonFlags kNavButton = ImGuiButtonFlags_EnableNav;
 // see nav_ring.h; a menu opened with Esc has no frame, one opened with a gamepad has it
 bool g_nav_ring = false;
 bool nav_focused() { return ImGui::IsItemFocused() && GImGui->NavCursorVisible && g_nav_ring; }
+// ImGui moves the cursor to another window at a press of X / Square (Alt on a keyboard), its own window switch, and
+// so back to the top of the menu: those keys are held in our name, which leaves IsKeyPressed as it is.
+void keep_window_keys() {
+    for (const ImGuiKey key : {ImGuiKey_NavGamepadMenu, ImGuiKey_LeftAlt, ImGuiKey_RightAlt})
+        if (!ImGui::GetKeyData(key)->Down) ImGui::SetKeyOwner(key, ImHashStr("window keys"));
+}
+// The button just given to a binding does nothing else until it is released: A asked again, B went back.
+void lock_gamepad_keys() {
+    for (int key = ImGuiKey_Gamepad_BEGIN; key < ImGuiKey_Gamepad_END; key++)
+        ImGui::SetKeyOwner(ImGuiKey(key), ImHashStr("binding"), ImGuiInputFlags_LockUntilRelease);
+}
 
 void focus_ring(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float t) {
     if (!nav_focused()) return;
@@ -4062,6 +4073,7 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
     ImGui_ImplSDLRenderer3_Init(renderer);
     g_st.renderer = renderer;
     g_st.initialized = true;
+    gamepads_changed();
 }
 
 namespace {
@@ -4195,6 +4207,10 @@ void track_input_device(const SDL_Event &e) {
     }
 }
 
+void gamepads_changed() {
+    if (g_st.initialized) ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
+}
+
 void set_connected_gamepad_type(SDL_GamepadType type) {
     if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
 }
@@ -4314,6 +4330,7 @@ bool handle_event(const SDL_Event &e) {
             }
             s.save();
             g_st.capturing = false;
+            lock_gamepad_keys();
             return true;
         }
         if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 20000) {
@@ -4338,6 +4355,7 @@ bool handle_event(const SDL_Event &e) {
                 }
                 s.save();
                 g_st.capturing = false;
+                lock_gamepad_keys();
                 return true;
             }
         }
@@ -4358,6 +4376,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
 
     const ImVec2 screen{float(win_w), float(win_h)};
 
@@ -5133,6 +5152,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
 
     const ImVec2 screen{float(win_w), float(win_h)};
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -5295,6 +5315,7 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     const ImVec2 screen{float(win_w), float(win_h)};
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(screen);
@@ -5341,6 +5362,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     const ImVec2 screen{float(win_w), float(win_h)};
     g_u = std::clamp(std::min(screen.x / 1240, screen.y / 700), 0.5f, 3.0f) * g_ui_scale;
     if (d.visible) {
@@ -5540,6 +5562,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    keep_window_keys();
     int area = -1;
     switch (view.kind) {
         case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
