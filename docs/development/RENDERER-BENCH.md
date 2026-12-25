@@ -54,6 +54,19 @@ A match played by the bot, no window, two cores, pictures drawn by the processor
 
 With smooth textures (`--smooth 1`), mixing the four texels with vectors (`mix_four`) takes another 8 to 13 % off the pixels: town 39.1 → 34.1 ms, a long technique 176 → 163 ms. What is left is spread over the whole span loop, no line above 7 %.
 
+## One eye instead of two (2026-12-25)
+
+The top screen of the console has a picture for each eye. The main loop of IE3's main module draws both, always, with the 3D slider at 0 too: in a duel, some 900 draws for the left eye and the same 900 for the right one, which nothing shows. Before each picture the loop asks one of the game's functions whether to leave it out; `game/one_eye.cpp` answers yes for the right eye's. The game's own work on that picture goes too. `YW2_BOTH_EYES=1` draws both again, to compare.
+
+A match played with random buttons from the same savestate, no window, two cores, pictures drawn by the processor at ×1; the time for 20 refreshes of the console's screen, on average:
+
+| Moment | Both eyes | One |
+|---|---|---|
+| Play on the pitch (136 and 327 samples) | 393 ms | 343 ms |
+| Duels and techniques (120 and 70) | 894 ms | 474 ms |
+
+The runs are not the same match, so the shares are rough. In the town and in 13 screens of the menu, drawn by Vulkan, the pictures are the same both ways, but for what moves (the emblem on the ground, the player, an achievement's banner). The recordings of `bench_gx` made before hold both eyes.
+
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.

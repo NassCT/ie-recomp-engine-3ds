@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **Une image dessinée au lieu de deux** (feuille de route 7.7) : l'écran du haut de la 3DS a une image par œil, et le jeu dessinait toujours les deux, en ville, dans les menus et pendant les matchs, alors que rien ne montre celle de l'œil droit. Elle n'est plus dessinée. L'image affichée ne change pas. Sur 2 cœurs sans carte graphique, les gros plans des duels demandent presque deux fois moins de temps. Détails : `docs/development/RENDERER-BENCH.md`.
 - **Plus rapide sur un PC modeste** (feuille de route 7.7) : les formes 3D des gros plans et des techniques se calculent environ deux fois plus vite, et l'image dessinée par le processeur demande 15 à 20 % de temps en moins. L'image ne change pas d'un octet sur onze enregistrements. Détails : `docs/development/RENDERER-BENCH.md`.
 - **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
   - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
