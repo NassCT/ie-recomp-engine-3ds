@@ -365,6 +365,22 @@ void test_replay() {
     CHECK(l.frame(m, kManager, press(kUp)).view.area.id == 0x1A);
 }
 
+void test_shot_power() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x30, 1); // the shot, four strengths, OK, and the arrow back
+    m.area(0, 0x01, 0, 20, 139, 39);
+    for (int i = 0; i < 4; i++) m.area(1 + i, uint8_t(0x28 + i), 15 + 2 * i, 20, 17, 39);
+    m.area(5, 0x02, 25, 20, 59, 35);
+    m.area(6, 0x03, 28, 17, 29, 29);
+    CHECK(l.frame(m, kManager, press(kA)).view.area.id == 0x02); // A again shoots
+    l.frame(m, kManager, {});
+    CHECK(l.frame(m, kManager, press(kLeft)).view.area.id == 0x2B);
+    l.frame(m, kManager, {});
+    const Result r = l.frame(m, kManager, press(kB));
+    CHECK(r.action.kind == Action::Press && r.action.x > 280 && r.action.y < 200);
+}
+
 void test_teams() {
     Fake m;
     Logic l;
@@ -584,6 +600,7 @@ int main() {
     test_placement();
     test_select();
     test_replay();
+    test_shot_power();
     test_teams();
     test_elsewhere();
     test_text_speed();
