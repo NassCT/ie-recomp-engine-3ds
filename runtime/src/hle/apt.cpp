@@ -28,6 +28,7 @@ constexpr uint32_t SIGNAL_WAKEUP = 1;
 constexpr uint32_t SIGNAL_REQUEST = 2;
 constexpr uint32_t SIGNAL_RESPONSE = 3;
 constexpr uint32_t SIGNAL_WAKEUP_BY_EXIT = 10;
+constexpr uint32_t SIGNAL_WAKEUP_BY_CANCEL = 12;
 
 constexpr uint32_t APPID_ERROR = 0x406; // shows an error message or the network agreement
 constexpr uint32_t ERROR_RETURN_CODE = 0xEE8; // in its parameter
@@ -246,23 +247,26 @@ struct Apt : Service {
         case 0x0017: // FinishPreloadingLibraryApplet(app id)
         case 0x0018: // PrepareToStartLibraryApplet(app id)
             LOG_IPC("APT library/app prep %#06x (app %#x)", req.id(), req.arg(0));
-            if (req.id() != 0x0015) applet = req.arg(0);
+            if (req.id() == 0x0018) applet = req.arg(0);
             req.reply(1, 0);
             break;
-        case 0x001E: { // StartLibraryApplet(app id, parameter size, handle, parameter): over at once, its parameter
-                       // given back as it came. (Told that it was cancelled, the game would leave for the HOME Menu.)
-            const uint32_t app_id = req.arg(0), size = std::min<uint32_t>(req.arg(1), 0x1000), from = req.arg(5);
+        case 0x001E: { // StartLibraryApplet(app id, parameter size, handle, parameter): over at once. The error
+                       // page ends as read, its parameter given back: told that it was cancelled, the game leaves for the
+                       // HOME Menu. The others (keyboard, Mii...) have nothing true to give back: cancelled.
+            const uint32_t app_id = req.arg(0), from = req.arg(5);
+            const bool error_page = app_id == APPID_ERROR;
+            const uint32_t size = error_page ? std::min<uint32_t>(req.arg(1), 0x1000) : 0;
             applet_data.assign(size, 0);
             for (uint32_t i = 0; i < size && from; i++)
                 if (mem::is_committed(from + i)) applet_data[i] = *mem::ptr(from + i);
-            if (app_id == APPID_ERROR && size >= ERROR_RETURN_CODE + 4)
+            if (size >= ERROR_RETURN_CODE + 4)
                 std::memcpy(&applet_data[ERROR_RETURN_CODE], &ERROR_RETURN_SUCCESS, 4);
             uint32_t words[2] = {};
             std::memcpy(words, applet_data.data(), std::min<size_t>(size, sizeof words));
             LOG("apt: library applet %#x (%u bytes: %08x %08x): not here, over at once", app_id, size, words[0], words[1]);
             req.reply(1, 0);
             applet = 0;
-            send_parameter({app_id, SIGNAL_WAKEUP_BY_EXIT, 0, size});
+            send_parameter({app_id, error_page ? SIGNAL_WAKEUP_BY_EXIT : SIGNAL_WAKEUP_BY_CANCEL, 0, size});
             break;
         }
         case 0x0031: { // PrepareToDoApplicationJump(flags, title id low, high, media type)
@@ -311,6 +315,8 @@ struct Apt : Service {
             break;
         }
         case 0x003B: // CancelLibraryApplet(exiting): none running
+            applet = 0;
+            [[fallthrough]];
         case 0x003C: // SendDspSleep
         case 0x003D: // SendDspWakeUp
         case 0x003F: // ReplySleepNotificationComplete
