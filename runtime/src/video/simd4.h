@@ -52,6 +52,11 @@ inline F4 times(F4 a, F4 b) {
 }
 inline F4 one_if_ge(F4 a, F4 b) { return {_mm_and_ps(_mm_cmpge_ps(a.v, b.v), _mm_set1_ps(1.0f))}; }
 inline F4 one_if_lt(F4 a, F4 b) { return {_mm_and_ps(_mm_cmplt_ps(a.v, b.v), _mm_set1_ps(1.0f))}; }
+// a bit a float
+inline uint32_t bits_eq(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmpeq_ps(a.v, b.v))); }
+inline uint32_t bits_lt(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmplt_ps(a.v, b.v))); }
+inline uint32_t bits_le(F4 a, F4 b) { return uint32_t(_mm_movemask_ps(_mm_cmple_ps(a.v, b.v))); }
+inline bool any_nan(F4 a) { return _mm_movemask_ps(_mm_cmpunord_ps(a.v, a.v)) != 0; }
 inline void transpose(F4 &a, F4 &b, F4 &c, F4 &d) { _MM_TRANSPOSE4_PS(a.v, b.v, c.v, d.v); }
 
 inline I4 load(const int32_t *p) { return {_mm_loadu_si128(reinterpret_cast<const __m128i *>(p))}; }
@@ -166,6 +171,17 @@ inline F4 times(F4 a, F4 b) {
 }
 inline F4 one_if_ge(F4 a, F4 b) { return detail::each<F4>(4, [&](int i) { return a.v[i] >= b.v[i] ? 1.0f : 0.0f; }); }
 inline F4 one_if_lt(F4 a, F4 b) { return detail::each<F4>(4, [&](int i) { return a.v[i] < b.v[i] ? 1.0f : 0.0f; }); }
+namespace detail {
+template <class F> inline uint32_t bits(F &&f) {
+    uint32_t r = 0;
+    for (int i = 0; i < 4; i++) r |= uint32_t(f(i)) << i;
+    return r;
+}
+} // namespace detail
+inline uint32_t bits_eq(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] == b.v[i]; }); }
+inline uint32_t bits_lt(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] < b.v[i]; }); }
+inline uint32_t bits_le(F4 a, F4 b) { return detail::bits([&](int i) { return a.v[i] <= b.v[i]; }); }
+inline bool any_nan(F4 a) { return bits_eq(a, a) != 0xFu; }
 inline void transpose(F4 &a, F4 &b, F4 &c, F4 &d) {
     F4 *r[4] = {&a, &b, &c, &d};
     for (int i = 0; i < 4; i++)

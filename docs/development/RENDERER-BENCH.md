@@ -20,8 +20,8 @@ A recording holds pictures and models of the game: keep it out of the repository
 
 ## How it draws
 
-- `video/shader.cpp`: the vertex program, four vertices at a time (`run_shader4`). When the four do not take the same branch it says so and `run_shader` does them one by one.
-- `video/raster.cpp`: each row of a triangle is drawn by spans of 32 pixels at most (`shade_span`): weights and depth, depth test, attributes, textures, lighting, combiner, fog, then the target. Each step runs over the whole span before the next.
+- `video/shader.cpp`: the vertex program, sixteen vertices at a time (`run_shader_block`). When they do not all take the same branch it says so; `shade_all` (`pica.cpp`) then tries them four by four, and `run_shader` does the last ones one by one. The worker threads only take a share of draws of 4096 vertices or more: waking them costs more than a smaller draw.
+- `video/raster.cpp`: each row of a triangle is drawn by spans of 32 pixels at most (`shade_span`): weights and depth, depth test, attributes, textures, lighting, combiner, fog, then the target. Each step runs over the whole span before the next. With a stencil test, hidden pixels are dropped before the textures too, when the test and the depth test change nothing where they fail (`early_stencil`). A triangle whose corners share a color has it worked out once (`flat_color`).
 - `video/simd4.h`: the four floats or sixteen bytes at a time those use: SSE2, or plain loops elsewhere (macOS on ARM). No fused multiply-add and no approximate reciprocal, so the result is the same bits on every machine.
 - `shade_pixel` is the plain version, one pixel after the other. Only the tests draw with it (`set_reference_raster`).
 
@@ -39,3 +39,19 @@ Four cores shared with other work, one thread, 3DS resolution, best of 4 runs, o
 | Technique animation (160) | 405 ms | 222 ms |
 
 The bytes are the same on nine recordings, at ×1, at ×2 with the wide picture, and with smooth textures.
+
+## Numbers (2026-12-25)
+
+Same conditions; before is the version of 2026-12-24, and the milliseconds are for the whole recording. The bytes are the same on eleven recordings, at ×1 and at ×2 with the wide picture and smooth textures.
+
+| Recording (GPU commands) | Vertices | Whole recording |
+|---|---|---|
+| Match, technique (40) | 31.6 → 24.0 ms | 92 → 75 ms |
+| Match, duel (60) | 13.6 → 10.2 ms | 66 → 55 ms |
+| Town | 7.4 → 6.2 ms | 47 → 40 ms |
+
+A match played by the bot, no window, two cores, pictures drawn by the processor at ×1, three runs of 75 s each: 20.5 pictures a second before, 23.9 after. The runs are not the same match. For a million indices, close-ups took about 380 ms of vertices before and 180 ms after.
+
+## Automatic resolution without a graphics card
+
+When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.

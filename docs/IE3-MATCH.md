@@ -155,7 +155,7 @@ yet seen in game.
 ## The match difficulty
 
 `game/match_ai.{h,cpp}`, the design of the DS engine's `match_ai.cpp`. `[game] match_difficulty` = `normal`, `hard`,
-`expert` (`NTR_MATCH_DIFFICULTY` for a test), Pause › General. On each frame of open play of a match of 11, on the
+`expert` (`NTR_MATCH_DIFFICULTY` for a test), Pause › General. On each frame of open play, in a match of 11 or of four, on the
 game's thread, the place of some orders is written, only for rivals who are not the keeper and only in an ordinary run
 (`0x0B`, `0x02`, `0x0E`, `0x2D`, `0x2F`):
 
@@ -183,6 +183,17 @@ Measured on 2026-12-24, a friendly match of a finished save (our eleven's kick 7
 | Normal | 3-0, 2-0 | 7-1, 4-3 |
 | Hard | 1-1, 2-1 | 3-4, 5-5 |
 | Expert | 1-3, 1-3 | 2-5, 1-10 |
+
+Matches of four (2026-12-25): one random battle of Liocott Island from the same savestate, ten times a level, our side
+played by `tools/ie3_play/mini.py`'s rules (first goal wins, 0-0 when the time is up).
+
+| Level | Won | Drawn | Lost | Duels a match |
+|---|---|---|---|---|
+| Normal | 10 | 0 | 0 | 0 |
+| Hard | 7 | 2 | 1 | 3.4 |
+| Expert | 4 | 3 | 3 | 4.6 |
+
+The field is read in the game, `0x08B44340` + 0xDC: its left, top, right and bottom, 20.12 (64, 25, 448, 375 in a battle).
 
 ## The match shown by the port
 
