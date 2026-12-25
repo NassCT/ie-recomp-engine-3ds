@@ -56,7 +56,7 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. That is for French; the others have their lines in `picture_labels` (below).
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 18,600 lines in 5,450 pictures, French, English, German, Spanish and Italian) says for each picture, by its hash,
+(`picture_labels.inc`, about 19,000 lines in 5,490 pictures, French, English, German, Spanish and Italian, for the three versions of IE3) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
 and of the special tactics, shown during their scenes, are in the same table (1,848 pictures, `reach`: an outline wider than a
