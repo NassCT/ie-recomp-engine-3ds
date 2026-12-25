@@ -264,6 +264,10 @@ SaveVault::Opened SaveVault::open() {
     if (our_bytes && !ours_good) out.notes.push_back(utf8_string(ours_.filename()) + ": " + ours.error);
     // Nothing but that commit may have happened: the .dat is still the one it was replacing.
     const bool cut_commit = ours_good && part && *part == std::to_string(image_checksum(ours.image)) + " " + print_;
+    // Not one byte in the .dat, while our file is there and is not that of an empty save: what a power
+    // cut leaves, not a choice. The game's own delete writes both files, and leaves a header.
+    const bool zeroed = console_whole && our_bytes && !(ours_good && image_blank(ours.image)) &&
+                        std::all_of(console.begin(), console.end(), [](uint8_t b) { return b == 0; });
 
     const auto take = [&](Source source, const Image &image) {
         out.source = source;
@@ -285,7 +289,7 @@ SaveVault::Opened SaveVault::open() {
         if (our_bytes) {
             removed(out.notes);
         }
-    } else if (console_whole && image_usable(console)) {
+    } else if (console_whole && image_usable(console) && !zeroed) {
         // Whatever the .dat holds is the player's choice.
         take(Source::Import, console);
         if (our_bytes) set_aside(ours_, ours_good ? "replaced" : "damaged", out.notes);

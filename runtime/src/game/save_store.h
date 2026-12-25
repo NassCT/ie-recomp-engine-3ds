@@ -9,12 +9,17 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace game {
 
 // Takes the save file over, before the game starts. `engine` is the version written in the files.
 void install_save_store(const std::string &engine);
+
+// `clockwork --check-save <file>`, for the launcher's Repair: what the start of a game does to the save, without a game. The
+// process's exit code: 0, the save is whole now; 1, it is damaged and has no good copy; 2, this is not a save's name.
+int check_save(const std::filesystem::path &path);
 
 // What the save on the disk holds, since it was last opened or written: the game's own memory of it goes back in time with
 // a savestate, and the game is not told when it could not be written. From any thread.
