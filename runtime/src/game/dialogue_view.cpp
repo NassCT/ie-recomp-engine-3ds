@@ -214,13 +214,13 @@ bool read_answers(const Memory &m, const Sprites &s, int sprite, int language, V
 
 } // namespace
 
-bool read(const Memory &m, uint32_t letters, int language, View &out) {
+Box look(const Memory &m, uint32_t letters, int language, View &out) {
     out = {};
-    if (!open(m)) return false;
+    if (!open(m)) return Box::Closed;
     const Sprites s(m);
     const int main = half(m, kMainSprite);
     Sprites::Part part;
-    if (!s.visible(main) || !s.visible(half(m, kBoxSprite))) return false; // not there yet
+    if (!s.visible(main) || !s.visible(half(m, kBoxSprite))) return Box::Away;
 
     if (s.part(main, kPartName, part) && part.visible)
         for (const Glyph &g : read_letters(m, s, letters, half(m, kNameTexture), 16)) out.name += g.letter.text;
@@ -230,7 +230,7 @@ bool read(const Memory &m, uint32_t letters, int language, View &out) {
     if (step == kWriting || step == kWritten) {
         const int total = std::clamp(half(m, kPageLetters), 0, 256);
         const std::vector<Glyph> page = read_letters(m, s, letters, half(m, kTextTexture), total);
-        if (int(page.size()) != total) return false;
+        if (int(page.size()) != total) return Box::Unknown;
         for (const Glyph &g : page) {
             if (out.rows.empty() || g.y != page[size_t(&g - page.data()) - 1].y) out.rows.emplace_back();
             out.rows.back().push_back(g.letter);
@@ -241,14 +241,14 @@ bool read(const Memory &m, uint32_t letters, int language, View &out) {
             out.beat = std::clamp((float(part.light()) / float(3 * std::max(part.alpha, 1)) - 16.0f) / 15.0f, 0.0f, 1.0f);
         }
     }
-    if (!read_face(m, s, main, out.face, out.face_in)) return false;
+    if (!read_face(m, s, main, out.face, out.face_in)) return Box::Unknown;
     // The face comes a little after the box: the name waits for it, it is beside it.
     if ((m.u32(kFlags) & kOpening) && out.face.rgba.empty()) out.name.clear();
     if (m.u32(kFlags) & kChoosing) {
         out.waiting = false;
-        if (!read_answers(m, s, main, language, out)) return false;
+        if (!read_answers(m, s, main, language, out)) return Box::Unknown;
     }
-    return true;
+    return Box::Read;
 }
 
 void sprites(const Memory &m, std::vector<int> &out) {

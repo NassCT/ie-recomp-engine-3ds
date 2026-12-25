@@ -27,7 +27,7 @@ constexpr int kStill = 12; // pictures without a move
 
 const GameMemory memory;
 std::atomic<bool> on{false};
-bool ours = false; // the game's thread: the box was read, the game's own is left out
+bool ours = false; // the game's thread: the game's own box is left out
 
 std::mutex lock;
 View view;
@@ -41,8 +41,11 @@ uint32_t letters() {
 
 void update() {
     static View now; // its room is kept from one picture to the next
-    ours = on.load(std::memory_order_relaxed) && read(memory, letters(), int(hle::console_identity().language), now);
-    if (ours) { // in a match the game may leave the face half out of its screen: it is not sliding in, show it
+    static Turn turn;
+    const bool wanted = on.load(std::memory_order_relaxed);
+    const Turn::Draw draw = turn.next(wanted ? look(memory, letters(), int(hle::console_identity().language), now) : Box::Closed);
+    ours = draw != Turn::Draw::Game;
+    if (draw == Turn::Draw::Now) { // in a match the game may leave the face half out of its screen: it is not sliding in, show it
         static float last = 1;
         static int still = 0;
         still = now.face_in > 0 && now.face_in < 1 && now.face_in == last ? std::min(still + 1, kStill) : 0;
@@ -50,9 +53,9 @@ void update() {
         if (still == kStill) now.face_in = 1;
     }
     std::lock_guard lk(lock);
-    view_open = ours;
+    view_open = draw == Turn::Draw::Now || draw == Turn::Draw::Last;
     view_frame = frontend::game_frame_count();
-    if (ours) std::swap(view, now);
+    if (draw == Turn::Draw::Now) std::swap(view, now);
 }
 
 } // namespace
