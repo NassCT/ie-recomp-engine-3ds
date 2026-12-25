@@ -538,6 +538,18 @@ else()
 endif()
 add_test(NAME test_nav_ring COMMAND test_nav_ring)
 
+add_executable(test_text_lines
+    runtime/tests/test_text_lines.cpp
+)
+target_include_directories(test_text_lines PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_text_lines PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_text_lines PRIVATE -Wall -Wextra)
+    target_link_libraries(test_text_lines PRIVATE m)
+endif()
+add_test(NAME test_text_lines COMMAND test_text_lines)
+
 add_executable(test_display_preview
     runtime/tests/test_display_preview.cpp
 )

@@ -97,6 +97,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ### Corrigé
 - **Manette branchée pendant le jeu** : une manette branchée ou reconnectée après le lancement marchait dans le jeu mais pas dans le menu Pause. Toutes les manettes branchées y marchent maintenant.
 - **Menu Pause à la manette** : X (Carré) ne renvoie plus le curseur tout en haut du menu, et changer un bouton dans Commandes garde la place : le bouton choisi ne fait plus rien d'autre (A redemandait un bouton, B quittait la page).
+- **Textes des menus** : en français, une ligne ne commence plus par « ; » ou « : » ; en japonais, les phrases remplissent la ligne au lieu de passer d'un bloc à la suivante ; en espagnol, le texte d'une sauvegarde rapide vide n'est plus coupé.
 - **Menu pause aux flèches et à la manette** (feuille de route 1.8.b) : le réglage choisi se voit en entier avec sa description, et haut et bas restent dans la même colonne du dessin de la 3DS, comme sur IE1 et IE2.
 - **Un but n'est plus dévoilé avant d'être marqué** : le jeu compte le but dès que le tir est décidé, près de dix secondes avant la fin de sa scène. Le score affiché sur Discord et dans les statistiques du match attend maintenant l'annonce du jeu, comme la proposition de revoir le but. Test `test_goal_hold`.
 - Sous Linux, chaque retour en arrière laissait de la mémoire occupée (jusqu'à 3 Go après une longue

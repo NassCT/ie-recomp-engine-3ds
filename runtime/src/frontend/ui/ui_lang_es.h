@@ -1052,7 +1052,7 @@ inline constexpr UiText kUiSpanish[] = {
     {"Nothing in the bag for this place.",
      "No hay nada en la bolsa para este hueco."},
     {"Nothing saved here yet",
-     "Todavía no hay nada guardado aquí"},
+     "Todavía no hay nada aquí"},
     {"Nothing to sell.",
      "Nada que vender."},
     {"Now",

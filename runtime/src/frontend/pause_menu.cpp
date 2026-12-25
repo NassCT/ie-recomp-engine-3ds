@@ -14,6 +14,7 @@
 #include "speedrun_game.h"
 #include "ui/fonts_embedded.h"
 #include "ui/icons_embedded.h"
+#include "ui/text_lines.h"
 #include "ui/ui_lang.h"
 #include "ui/ui_text.h"
 
@@ -33,6 +34,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -184,12 +186,19 @@ float text_px(const ImFont *font, float css) {
     return std::max(U(css) * boost, floor_px) * line_per_em(font);
 }
 
+std::string in_lines(ImFont *font, float px, const char *text, float wrap) {
+    return text_lines::wrapped(text, wrap,
+                               [&](const char *a, const char *b) { return font->CalcTextSizeA(px, FLT_MAX, 0.0f, a, b).x; });
+}
+
 ImVec2 text_size(ImFont *font, float css, const char *text, float wrap = 0.0f) {
-    return font->CalcTextSizeA(text_px(font, css), FLT_MAX, wrap, text, nullptr);
+    const float px = text_px(font, css);
+    return font->CalcTextSizeA(px, FLT_MAX, 0.0f, wrap > 0.0f ? in_lines(font, px, text, wrap).c_str() : text);
 }
 
 void text_at(ImDrawList *dl, ImFont *font, float css, ImVec2 pos, ImU32 col, const char *text, float wrap = 0.0f) {
-    dl->AddText(font, text_px(font, css), pos, col, text, nullptr, wrap);
+    const float px = text_px(font, css);
+    dl->AddText(font, px, pos, col, wrap > 0.0f ? in_lines(font, px, text, wrap).c_str() : text);
 }
 
 void load_fonts(float scale) {
@@ -1710,33 +1719,9 @@ std::string fit_utf8_text(ImFont *font, float px, const std::string &src, float 
 float draw_centered_wrapped(ImDrawList *dl, ImFont *font, float px, float cx, float top_y, float max_w, ImU32 col,
                             const char *text, bool dry_run = false) {
     if (!text || !*text || max_w <= 4.0f) return 0.0f;
-    const std::string s(text);
-    // Word-wrap on ASCII spaces when available; fall back to ImGui wrap for CJK strings without spaces.
-    if (s.find(' ') == std::string::npos) {
-        const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, max_w, text);
-        if (!dry_run) {
-            const float x = (ts.x < max_w) ? (cx - ts.x * 0.5f) : (cx - max_w * 0.5f);
-            dl->AddText(font, px, ImVec2(x, top_y), col, text, nullptr, max_w);
-        }
-        return ts.y;
-    }
     std::vector<std::string> lines;
-    std::string cur;
-    size_t pos = 0;
-    while (pos < s.size()) {
-        size_t sp = s.find(' ', pos);
-        if (sp == std::string::npos) sp = s.size();
-        std::string word = s.substr(pos, sp - pos);
-        std::string cand = cur.empty() ? word : (cur + " " + word);
-        if (!cur.empty() && font->CalcTextSizeA(px, FLT_MAX, 0.0f, cand.c_str()).x > max_w) {
-            lines.push_back(cur);
-            cur = word;
-        } else {
-            cur = std::move(cand);
-        }
-        pos = (sp < s.size()) ? (sp + 1) : s.size();
-    }
-    if (!cur.empty()) lines.push_back(cur);
+    std::istringstream cut(in_lines(font, px, text, max_w));
+    for (std::string line; std::getline(cut, line);) lines.push_back(line);
     const float line_h = font->CalcTextSizeA(px, FLT_MAX, 0.0f, "Ag").y;
     const float step = line_h * 1.08f;
     float y = top_y;
