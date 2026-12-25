@@ -32,6 +32,8 @@ and win over the buttons on the frame they touch. `NTR_BUTTON_PLAY=0` or `1` win
 | After a goal | D-pad, A | Return to the match first, then Watch again | the screen's own touch handler |
 | Duel, shot, defence, techniques | D-pad, A | a yellow frame on the commands; A takes it | the screen's own touch handler |
 | | X / B | the techniques / back, when the screen has them | the screen's own touch handler |
+| Strength of a shot | A, left, B | the frame starts on OK; left goes to the strengths; B goes back | the same |
+| Special tactics (TS) | left / right, A, B | the next one, take the one shown, back | the same: it takes a touch where the tactic is drawn, though its list of areas has it off the screen |
 
 A yellow arrow marks the player the buttons move. A strip outside the picture says what each button does now, with the
 key or the gamepad button bound to it; a window with no free place shows none rather than cover the game.

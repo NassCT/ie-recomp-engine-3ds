@@ -384,6 +384,28 @@ void test_shot_power() {
     CHECK(r.action.kind == Action::Press && r.action.x > 280 && r.action.y < 200);
 }
 
+void test_tactics() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x1A, 0x4F); // the special tactics: two arrows, Cancel, and the one shown, « hidden » for the list
+    const uint32_t sub = 0x15030000;
+    m.w32(kManager + 0x30, sub);
+    m.w32(sub, 0x00F3E298);
+    m.area(0, 0x03, 28, 21, 29, 29);
+    m.area(1, 0x2D, 3, 25, 199, 39, 1, 5);
+    m.area(2, 0x10, 0, 20, 24, 39);
+    m.area(3, 0x11, 23, 20, 24, 39);
+    Result r = l.frame(m, kManager, press(kA));
+    CHECK(r.action.kind == Action::Press && r.action.x == 129 && r.action.y == 219 && r.view.area.id == 0x2D);
+    CHECK((r.taken & (kA | kB | kLeft)) == (kA | kB | kLeft));
+    r = l.frame(m, kManager, press(kRight));
+    CHECK(r.action.kind == Action::Press && r.action.x > 230 && r.view.area.id == 0x2D);
+    CHECK(l.frame(m, kManager, press(0, kRight)).action.kind == Action::None); // held: once
+    l.frame(m, kManager, {});
+    CHECK(l.frame(m, kManager, press(kLeft)).action.x < 30);
+    CHECK(l.frame(m, kManager, press(kB)).action.x > 280);
+}
+
 void test_teams() {
     Fake m;
     Logic l;
@@ -604,6 +626,7 @@ int main() {
     test_select();
     test_replay();
     test_shot_power();
+    test_tactics();
     test_teams();
     test_elsewhere();
     test_text_speed();

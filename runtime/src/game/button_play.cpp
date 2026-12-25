@@ -39,6 +39,11 @@ constexpr int kAreaReturn = 0x1B;
 // The strength of a shot: four steps beside the command, then OK, and the arrow back to the commands.
 // The frame starts on OK, so that A twice shoots.
 constexpr int kAreaPower = 0x28, kAreaOk = 0x02, kAreaBack = 0x03;
+// The special tactics (TS): one shown at a time between two arrows, and Cancel. The game keeps the place of the one shown
+// off the screen in its list of areas, and still takes a touch where it is drawn.
+constexpr uint32_t kClassTactics = 0x00F3E298u, kStateTactics = 0x1A;
+constexpr int kAreaCancel = 0x03, kAreaLeft = 0x10, kAreaRight = 0x11;
+constexpr Area kTactic{0x2D, 30, 200, 229, 239};
 constexpr uint32_t kStatePlay = 4, kStateReplay = 0x3D;
 // The placement waits for the player: only then does the game let the stylus take one of ours. +0x31: not yet.
 constexpr uint32_t kStateFree = 0x0E, kSceneClosed = 0x31u;
@@ -416,6 +421,28 @@ void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
     out.log = text("place %d,%d", int(x), int(z));
 }
 
+// The direction goes through the tactics, A takes the one shown, B leaves.
+void Logic::tactics(const std::vector<Area> &areas, const Pad &pad, Result &out) {
+    double dx = 0, dz = 0;
+    const bool aimed = direction(pad, dx, dz);
+    const Area *take = pad.down & kA                                   ? &kTactic
+                       : pad.down & kB                                 ? find(areas, kAreaCancel)
+                       : aimed && !steered_ && std::fabs(dx) > std::fabs(dz) ? find(areas, dx < 0 ? kAreaLeft : kAreaRight)
+                                                                       : nullptr;
+    steered_ = aimed;
+    choices_ = 0;
+    out.taken = kA | kB | kX | kY | kDirections;
+    out.view.screen = Screen::Choice;
+    out.view.choice = true;
+    out.view.area = kTactic;
+    out.view.hints.push_back({"A", "Choose"});
+    out.view.hints.push_back({"B", "Back"});
+    if (take) {
+        press(out, *take);
+        out.log = text("tactics: %02x", unsigned(take->id));
+    }
+}
+
 Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     Result out;
     if (!heap(m, manager, 0x38)) return reset(), out;
@@ -435,6 +462,15 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const bool look = (pad.held & (action ? kY : kL)) != 0; // the directions move the view, as on the console
     const uint32_t directions = look ? 0 : uint32_t(kDirections);
     std::vector<Area> areas = read_areas(m);
+
+    if (type == kClassAction && state == kStateTactics) {
+        const uint32_t sub = m.u32(manager + kManagerSub);
+        if (heap(m, sub, 4) && m.u32(sub) == kClassTactics) {
+            placed_ = -1, going_ = {}, chase_ = 0;
+            tactics(areas, pad, out);
+            return out;
+        }
+    }
 
     const bool placing = type == kClassPlacement && state == kStateFree && !m.u8(scene + kSceneClosed) && !areas.empty();
     if (!placing) placed_ = -1, going_ = {};
