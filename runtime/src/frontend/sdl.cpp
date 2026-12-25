@@ -2257,7 +2257,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
-    pica::set_smooth_textures(s.smooths_textures());
+    pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -3095,7 +3095,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int screen = top_3d == bottom_3d ? layout.first : bottom_3d ? 1 : 0;
         out.has_3d = top_3d || bottom_3d;
         char text[160];
-        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d font %s hd %d", pica::resolution_scale(), int(s.smooths_textures()),
+        std::snprintf(text, sizeof text, "x%d smooth %d margin %d zoom %d font %s hd %d", pica::resolution_scale(), int(s.smooth_textures),
                       s.widescreen_margin, s.camera_zoom, s.text_font.c_str(), int(s.hd_textures));
         if (preview_st.drawn != text) {
             preview_st.drawn = text;
@@ -3272,7 +3272,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         last_present_ns = 0;
         pica::set_widescreen_margin(s.widescreen_margin);
         if (!bench.running()) apply_resolution_setting(false);
-        pica::set_smooth_textures(s.smooths_textures());
+        pica::set_smooth_textures(s.smooth_textures);
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);

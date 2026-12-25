@@ -1244,8 +1244,8 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
 }
 
 // The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
-// and with their words. Whose screens the game shows, the HD textures, the screen filter and the
-// swapped screens have no row any more (owner, 2026-12-24); F4 still swaps, NTR_INTERFACE=native still shows ours.
+// and with their words. What a player changes first comes first, the rest is under ADVANCED: nothing is
+// left out to make the page shorter (owner, 2026-12-25). Whose screens the game shows has no row: NTR_INTERFACE=native.
 
 // What changes the picture itself.
 bool picture_rows() {
@@ -1270,12 +1270,15 @@ bool picture_rows() {
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
     int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
-    if (choice_row("disp_aa", ui::L("3D smoothing"), smoothing, {ui::L("Off"), ui::L("Edges")},
-                   on_gpu ? ui::L("Edges softens the jagged outlines. The textures are always smoothed, as on the 3DS.")
+    if (choice_row("disp_aa", ui::L("Edge smoothing"), smoothing, {ui::L("Off"), "SMAA"},
+                   on_gpu ? ui::L("Softens the jagged edges of the 3D.")
                           : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
         s.post_aa = smoothing == 1 ? "smaa" : "off";
         changed = true;
     }
+
+    changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
+                          ui::L("As on the 3DS: blends the pixels of the 3D, the characters included. Off: they stay sharp."));
 
     // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
     std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
@@ -1296,7 +1299,7 @@ bool picture_rows() {
     if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original, sharp"), ui::L("Modern")},
                    ui::L("Original: the 3DS's letters, pixel for pixel. Original, sharp: the same ones, sharp at your screen's resolution. Modern: another font, simpler.")))
         s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, std::max(100, s.camera_zoom), 5, "%",
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
                           ui::L("Pulls the camera back in the towns to show more of the place, with Widescreen on. 100 is the game's own view."));
     return changed;
 }
@@ -1349,6 +1352,8 @@ bool screens_rows() {
             changed = true;
         }
     }
+    changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
+                          ui::L("The top and bottom screens trade places (F4 during the game)."));
     // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
     // multiples of them, and the picture enlarged by whole multiples only.
     const std::string layout = s.layout_in_use();
@@ -1449,6 +1454,15 @@ bool advanced_rows() {
     bool changed = false;
     section_header(ui::L("ADVANCED"));
 
+    changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
+                          ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels."));
+    int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
+    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
+                   ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
+        s.filter_mode = flt_idx == 1 ? "lcd" : "nearest";
+        changed = true;
+    }
+
     int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
     if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
                    ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
@@ -1527,7 +1541,14 @@ void draw_sound_page() {
     changed |= volume_row();
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
-    // [audio] mono and latency have no row, as on DS: the file alone has them.
+    // [audio] mono has no row (owner, 2026-12-25): the file alone has it.
+    section_header(ui::L("ADVANCED"));
+    int buffering = std::clamp(s.audio_latency, 0, 2);
+    if (choice_row("snd_lat", ui::L("Audio buffering"), buffering, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
+                   ui::L("Audio buffer size: choose High if you hear crackles on a busy PC."))) {
+        s.audio_latency = buffering;
+        changed = true;
+    }
 
     if (changed) {
         s.save();

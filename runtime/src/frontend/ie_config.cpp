@@ -424,6 +424,12 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "resolution_3d = auto\n"
       << "; In-between frames on the GPU renderer: one picture for each refresh of the screen (60, 120, 144 Hz...).\n"
       << "interpolate_3d = false\n"
+      << "; What the picture is shown through: nearest (the game's pixels) or lcd (the lines of the 3DS's screen).\n"
+      << "filter = nearest\n"
+      << "; Bilinear filtering of the 3D's textures, the characters of the towns included (menus stay crisp).\n"
+      << "smooth_textures = false\n"
+      << "; The 2D pictures drawn again larger, with smooth outlines.\n"
+      << "hd_textures = false\n"
       << "fullscreen = true\n"
       << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
       << "text_font = game_hd\n"
@@ -614,6 +620,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
 
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
+    v.filter = to_lower_ascii(ini.get("video", "filter", "nearest")) == "lcd" ? "lcd" : "nearest";
+    v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
+    v.hd_textures = ini.get_bool("video", "hd_textures", false);
     // An older file may have a choice of screens; ours are off now (NTR_INTERFACE=native shows them).
     const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "")));
     // An older file that asks for the console's screens as they are asks for its letters too.
@@ -757,13 +766,16 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 8)));
     ini.set("video", "text_font", v.text_font);
+    ini.set("video", "filter", v.filter);
+    ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
+    ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "zoom_starts_at", "100");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save
-    for (const char *gone : {"hud_size", "filter", "smooth_textures", "interface", "hd_textures"}) ini.erase("video", gone);
+    for (const char *gone : {"hud_size", "interface"}) ini.erase("video", gone);
     ini.erase("video", "upscaler");
     ini.set("video", "integer_scale", v.integer_scale ? "true" : "false");
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));

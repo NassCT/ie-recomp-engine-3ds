@@ -19,10 +19,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
   - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
   - Le succès « Pro du double écran » se gagne aussi en plaçant le petit écran où on veut (clic droit).
   - Le zoom caméra part de 100, la vue du jeu, et va jusqu'à 60. Un fichier resté à 90, l'ancienne valeur de départ, passe à 100 une seule fois ; un autre choix ne change pas.
-  - « Lissage de la 3D » (Désactivé ou Contours) remplace « Lissage des contours ». Les polices s'appellent « Originale », « Originale, nette » et « Moderne » ; leur dessin ne change pas.
-  - « Son mono » et « Mémoire tampon audio » ne sont plus dans le menu, comme sur IE1 et IE2 ; le fichier de réglages les garde (`[audio] mono` et `latency`).
-- **Éteints, le code est gardé** : le mode photo et les replays (`NTR_PHOTO_REPLAY=1` pour les tests), l'interface « Nouvelle » (`NTR_INTERFACE=native`), les textures HD (`NTR_REDRAWN=1`).
-- **Retirés du menu** : filtre d'écran, inversion des écrans (F4 marche toujours), lissage des textures (la 3DS le fait elle-même), le « i » à côté des langues de la communauté (il reste dans le launcher).
+  - Les polices s'appellent « Originale », « Originale, nette » et « Moderne » ; leur dessin ne change pas.
+  - « Son mono » n'est plus dans le menu, comme sur IE1 et IE2 ; le fichier de réglages le garde (`[audio] mono`).
+- **Éteints, le code est gardé** : le mode photo et les replays (`NTR_PHOTO_REPLAY=1` pour les tests), l'interface « Nouvelle » (`NTR_INTERFACE=native`).
+- **Retiré du menu** : le « i » à côté des langues de la communauté (il reste dans le launcher).
+- **Des réglages rangés, pas retirés** (feuille de route 7.6, demande de Nass) : « Lissage des contours » (SMAA), « Lissage des textures » et « Inverser les écrans » sont dans Affichage ; « Textures HD », « Filtre d'écran » et, page Son, « Mémoire tampon audio » sont dans Avancé. Les personnages des villes sont nets au départ : leurs pixels ne sont fondus, comme sur la 3DS, qu'avec « Lissage des textures ».
 
 ### Ajouté
 - **Afficher les FPS** (feuille de route 7.6, demande de Nass, comme sur IE1 et IE2 ; Pause › Affichage, `[video] show_fps`, éteint au départ) : les images par seconde dans le coin en haut à gauche du jeu, visibles aussi en plein écran. Avec « Fluide » ou « Sans limite », le chiffre, comme celui du titre de la fenêtre, compte aussi les images ajoutées.

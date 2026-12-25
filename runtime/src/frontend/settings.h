@@ -91,8 +91,6 @@ struct Settings {
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
-    // The console's picture has the console's smoothing: the game asks for it itself.
-    bool smooths_textures() const { return smooth_textures || screens == "original"; }
     bool resolution_auto = false;
     int resolution = 1; // internal resolution of the 3D render targets, times native (1-8)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)

@@ -36,8 +36,9 @@ section), IE3 keeps the glossary's word: the DS side is the one to fix.
 
 ## Display
 
-Since 2026-12-24 a choice of three or more is a list that opens, in both engines, and the HD textures, screen filter,
-swap and interface choices left the menu (owner; F4 still swaps the screens).
+Since 2026-12-24 a choice of three or more is a list that opens, in both engines, and the interface choice
+left the menu. Since 2026-12-25 nothing else is left out to make the page shorter (owner): what most players never need is
+under Advanced.
 
 Since 2026-12-23 the page has the DS page's three parts, in its order and with its words (DS branch
 `night-display`): the picture, the screens, then what most players never need.
@@ -46,9 +47,9 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 |---|---|---|---|---|
 | **PICTURE** 3D resolution | Auto, DS original, 512 × 384… up to ×8 | Auto, Original 3DS, 800 × 480… up to ×8 | same | same help and same largest size |
 | 3D drawn by (processor / graphics card) | yes | none | 3DS | IE3's 3D is drawn by the graphics card; Renderer is the only choice |
-| 3D smoothing | Off, Edges, Textures and mixes | Off, Edges | 3DS | the same list; Edges is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
-| Texture smoothing | yes | no choice | 3DS | the 3DS smooths its textures itself; the text under 3D smoothing says so |
-| Screen filter, HD textures | removed | removed | same | the keys leave an older file at its first save |
+| Edge smoothing | Off, SMAA, Strong (graphics card) | Off, SMAA | 3DS | `post_aa = smaa`; an older `fxaa` becomes `smaa` |
+| Texture smoothing | yes, off at first | yes, off at first | same | off keeps the characters of the towns sharp; on is the 3DS's own look |
+| Screen filter, HD textures | under Advanced | under Advanced | same | |
 | Pictures per second (Original, Smooth, Unlimited, 30 at most) | yes | yes | same | was « 3D at 60 fps » and « Frame rate »; still kept in `interpolate_3d` and `fps_cap` |
 | Game font | Original, Modern | Original; Original, sharp (default); Modern | 3DS | `ds`, `game_hd`, `sharp`: the 3DS's letters have clean outlines of their own, the DS's do not |
 | Camera zoom | 60–100 %, 100 by default | same | fixed | IE3 started at 90: an older file's 90 becomes 100 once (`zoom_starts_at`), another value stays; see below |

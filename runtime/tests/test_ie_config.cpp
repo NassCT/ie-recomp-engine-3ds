@@ -360,7 +360,7 @@ static void test_preserves_comments_and_unknown_keys() {
         IniFile letters;
         letters.parse("[video]\ninterface = original\ntext_font = sharp\nhd_textures = true\n");
         CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "sharp");
-        CHECK(!load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures); // no longer a choice
+        CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).hd_textures);
         letters.set("video", "text_font", "other");
         CHECK(load_ie_values(letters, 16.0f / 9.0f, 60.0f).text_font == "game_hd");
     }
@@ -784,13 +784,15 @@ static void test_older_display_choices() {
     CHECK(again.get("video", "pip_size") == "44" && old_file.get("video", "pip_size") == "44");
     CHECK(again.get("audio", "volume") == "20" && old_file.get("audio", "volume") == "20");
     old_file.erase("video", "never_there");
-    // the choices that left the menu go, whatever they said
+    // our own screens left the menu, whatever the file said; the other choices stay
     old_file.parse("[video]\nfilter = lcd\nsmooth_textures = true\nhd_textures = true\ninterface = native\n[game]\nbutton_play = false\n");
     v = load_ie_values(old_file, 16.0f / 9.0f, 60.0f);
-    CHECK(v.filter == "nearest" && !v.smooth_textures && !v.hd_textures && v.screens == "original");
+    CHECK(v.filter == "lcd" && v.smooth_textures && v.hd_textures && v.screens == "original");
     CHECK(!v.button_play);
     store_ie_values(old_file, v);
-    for (const char *gone : {"filter", "smooth_textures", "hd_textures", "interface"}) CHECK(!old_file.has("video", gone));
+    CHECK(!old_file.has("video", "interface"));
+    CHECK(old_file.get("video", "filter") == "lcd" && old_file.get("video", "smooth_textures") == "true" &&
+          old_file.get("video", "hd_textures") == "true");
     CHECK(old_file.get("game", "button_play") == "false");
 }
 
