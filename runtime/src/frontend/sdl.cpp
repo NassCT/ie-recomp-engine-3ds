@@ -181,16 +181,19 @@ void (*game_start)(const char *dump);
 std::string gpu_description; // the GPU in use, for the log and the launcher
 std::string game_path;
 
-// YW2_DUMP_FRAMES=<dir>[:every]: saves screens as PNG (for headless testing)
+// YW2_DUMP_FRAMES=<dir>[:every[:from-to]]: saves screens as PNG (for headless testing); only those frames, if given
 struct FrameDump {
     std::string dir;
-    int every = 60;
+    int every = 60, from = 0, to = 0x7FFFFFFF;
     int count[2] = {0, 0};
 
     FrameDump() {
         const char *env = std::getenv("YW2_DUMP_FRAMES");
         if (!env || !*env) return;
         dir = env;
+        if (const auto colon = dir.rfind(':'); colon != std::string::npos && colon > 1 && std::sscanf(dir.c_str() + colon + 1, "%d-%d", &from, &to) == 2)
+            dir.resize(colon);
+        else from = 0, to = 0x7FFFFFFF;
         if (auto colon = dir.rfind(':'); colon != std::string::npos && colon > 1) {
             every = std::max(1, std::atoi(dir.c_str() + colon + 1));
             dir.resize(colon);
@@ -200,7 +203,7 @@ struct FrameDump {
     void frame(int screen, const uint8_t *rgba, int width, int height) {
         if (dir.empty()) return;
         int n = count[screen]++;
-        if (n % every) return;
+        if (n % every || n < from || n > to) return;
         SDL_Surface *s = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
                                                const_cast<uint8_t *>(rgba), width * 4);
         if (!s) return;

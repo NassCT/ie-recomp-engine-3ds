@@ -159,7 +159,7 @@ python3 tools/check_package.py --git                     # no game data tracked
 | Variable | Effect |
 |---|---|
 | `YW2_HEADLESS=1` | no window, software renderer |
-| `YW2_DUMP_FRAMES=dir:n` | writes `top_<i>.png` and `bottom_<i>.png` every n frames |
+| `YW2_DUMP_FRAMES=dir:n` | writes `top_<i>.png` and `bottom_<i>.png` every n frames; `dir:n:from-to`: only of those frames |
 | `YW2_FRAME_HASHES=file[:n]` | writes `<top\|bottom> <frame> <hash>` every n frames (default 300): a 64-bit FNV-1a of the screen |
 | `YW2_PRESS=a@600,touch:160:118@900` | presses buttons or touches the bottom screen at given frames |
 | `YW2_CONTROL=dir` | plays the commands appended to `dir/cmd`, one a line (see below); works with no window |
