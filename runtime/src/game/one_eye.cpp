@@ -47,7 +47,7 @@ uint32_t question() { // 0: not found
 void install() {
     if (std::getenv("YW2_BOTH_EYES")) return; // both, as the game does, to compare
     if (const uint32_t at = question()) kernel::add_call_hook({at}, on_question);
-    else LOG("one eye: not found in this edition; the game draws both pictures");
+    else LOG("one eye: unknown edition; the game draws both pictures");
 }
 
 } // namespace game::one_eye
