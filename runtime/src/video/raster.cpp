@@ -108,6 +108,7 @@ struct State {
     bool stencil = false;
     uint32_t stencil_func = 0, stencil_ops = 0;
     uint8_t stencil_ref = 0, stencil_mask = 0, stencil_write = 0;
+    bool early_stencil = false; // a pixel that fails the stencil or the depth test leaves nothing behind
     bool blend = false;
     bool fast_opaque = false;
     BlendFast blend_fast = BlendFast::General;
@@ -932,16 +933,27 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
             store(&z.v[i], truncate(d * most_z));
         }
     }
-    if (st.depth && st.depth_test && !st.stencil) {
+    if (st.depth && (st.stencil ? st.early_stencil : st.depth_test)) {
         // which of below, equal and above pass, by the test's function
         static constexpr uint8_t PASSES[8] = {0, 7, 2, 5, 1, 3, 4, 6};
-        const uint32_t passes = PASSES[st.depth_func & 7];
+        const auto pass = [](uint32_t passes, uint32_t a, uint32_t b) { return (passes >> (int(a >= b) + int(a > b))) & 1u; };
+        const uint32_t passes = st.depth_test ? PASSES[st.depth_func & 7] : 7u;
         Lane<uint8_t> which;
         int m = 0;
-        for (int i = 0; i < n; i++) {
-            const uint32_t stored = load_depth(st.depth_format, st.depth + index[i] * st.depth_bpp), mine = uint32_t(z[i]);
-            which[m] = uint8_t(i);
-            m += int((passes >> (int(mine >= stored) + int(mine > stored))) & 1u);
+        if (st.stencil) {
+            const uint32_t stencil_passes = PASSES[st.stencil_func & 7], ref = st.stencil_ref & st.stencil_mask;
+            for (int i = 0; i < n; i++) {
+                const uint32_t stored = load32(st.depth + index[i] * 4);
+                which[m] = uint8_t(i);
+                m += int(pass(passes, uint32_t(z[i]), stored & 0xFFFFFFu) &
+                         pass(stencil_passes, ref, (stored >> 24) & st.stencil_mask));
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                const uint32_t stored = load_depth(st.depth_format, st.depth + index[i] * st.depth_bpp);
+                which[m] = uint8_t(i);
+                m += int(pass(passes, uint32_t(z[i]), stored));
+            }
         }
         if (!m) return;
         if (m != n) {
@@ -981,19 +993,24 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
     if (result != &color) std::memcpy(color.v, result->v, size_t(n) * sizeof(Rgba));
     if (st.fog && st.fog_lut) fog_span(st, n, depth, color);
 
-    if (st.alpha_test || st.stencil) {
+    if (st.alpha_test || (st.stencil && !st.early_stencil)) {
         int m = 0;
         for (int i = 0; i < n; i++) {
             if (st.alpha_test && !test(st.alpha_func, color[i].a, st.alpha_ref)) continue;
-            if (st.stencil && !stencil_pass(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]))) continue;
+            if (st.stencil && !st.early_stencil && !stencil_pass(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]))) continue;
             index[m] = index[i], z[m] = z[i], color[m] = color[i];
             m++;
         }
         if (!m) return;
         n = m;
     }
-    if (st.depth && st.depth_write && !st.stencil)
+    if (st.depth && st.depth_write && (!st.stencil || st.early_stencil))
         for (int i = 0; i < n; i++) write_depth_val(st, st.depth + index[i] * st.depth_bpp, uint32_t(z[i]));
+    if (const uint32_t op = (st.stencil_ops >> 8) & 7; st.early_stencil && op && st.stencil_write)
+        for (int i = 0; i < n; i++) {
+            uint8_t &to = st.depth[index[i] * 4 + 3];
+            to = uint8_t((to & ~st.stencil_write) | (stencil_op(op, to, st.stencil_ref) & st.stencil_write));
+        }
     if (!st.color) return;
 
     const uint32_t bpp = st.color_bpp, format = st.color_format;
@@ -1112,10 +1129,12 @@ void latch_output_merger() {
     cur.write_mask = (dm >> 8) & 0xF;
     cur.depth_max = cur.depth_format == 0 ? 0xFFFF : 0xFFFFFF;
     uint32_t s = regs[STENCIL_TEST];
-    cur.stencil = cur.depth_format == 3 && (s & 1);
+    cur.stencil = cur.depth && cur.depth_format == 3 && (s & 1);
     cur.stencil_func = (s >> 4) & 7, cur.stencil_ref = uint8_t(s >> 16), cur.stencil_mask = uint8_t(s >> 24);
     cur.stencil_write = can_write ? uint8_t(s >> 8) : 0;
     cur.stencil_ops = regs[STENCIL_OP];
+    cur.early_stencil = cur.stencil && (!cur.stencil_write || ((cur.stencil_func == 1 || (cur.stencil_ops & 7) == 0) &&
+                                                               ((cur.stencil_ops >> 4) & 7) == 0));
     cur.blend = (regs[COLOR_OP] >> 8) & 1;
     cur.blend_cfg = regs[BLEND_FUNC];
     uint32_t b = regs[BLEND_COLOR];
