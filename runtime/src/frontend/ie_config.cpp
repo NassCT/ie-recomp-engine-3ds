@@ -433,8 +433,10 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "vsync = auto\n"
       << "; Presentation frame rate cap: 60 (default) or 30 (for external frame generation tools).\n"
       << "fps_cap = 60\n"
-      << "; How much of the 3D scene widescreen shows (percent; less shows more of it).\n"
-      << "camera_zoom = 90\n"
+      << "; Camera zoom in the towns, with widescreen: 60 to 120 percent. Less shows more of the place; 100 is the\n"
+      << "; game's own view. zoom_starts_at: written by the game (the zoom started at 90 in older files).\n"
+      << "camera_zoom = 100\n"
+      << "zoom_starts_at = 100\n"
       << "; Anti-aliasing of the finished picture: off or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
       << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
@@ -622,7 +624,10 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     v.gpu_renderer = (v.api != "opengl" && v.api != "d3d11");
 
-    v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 90);
+    v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 100);
+    // Every file had 90 before the zoom started at the game's own view (owner, 2026-12-25): that old default goes,
+    // another value stays, and so does a 90 chosen since.
+    if (v.camera_zoom == 90 && !ini.has("video", "zoom_starts_at")) v.camera_zoom = 100;
     const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
     v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
@@ -750,6 +755,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
+    ini.set("video", "zoom_starts_at", "100");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save
     for (const char *gone : {"hud_size", "filter", "smooth_textures", "interface", "hd_textures"}) ini.erase("video", gone);

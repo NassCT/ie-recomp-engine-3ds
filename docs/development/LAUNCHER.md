@@ -101,7 +101,8 @@ Defaults match the project's rules across launcher and engines:
     (disabled under `YW2_FIXED_CLOCK=1`, headless mode, pause, or fast-forward).
   - `filter = nearest` (`nearest`, `lcd`; `linear` and `sharp` of older files read as `nearest`), `post_aa = off`
     (`off`, `smaa`; `fxaa` reads as `smaa`), `interpolate_3d = false`, `api = auto`
-    (`auto`, `vulkan`, `d3d12`, `d3d11`, `metal`, `opengl`), `camera_zoom = 90`. `hud_size` and `upscaler` are gone.
+    (`auto`, `vulkan`, `d3d12`, `d3d11`, `metal`, `opengl`), `camera_zoom = 100` (with
+    `zoom_starts_at`, which tells a 90 chosen by the player from the default of older files). `hud_size` and `upscaler` are gone.
 - **Audio (`[audio]`)**: `volume = 35`, `mute = false`, `mute_unfocused = false`, `mono = false`, `latency = 1`
   (`0` = 50 ms, `1` = 67 ms, `2` = 100 ms). Driven by adaptive `AudioPacer` (`±0.5%` drift correction, 4–5 ms linear
   anti-click fades on pause/resume/fast-forward, mirrored underrun tail, RecompLauncher-safe telemetry logs).

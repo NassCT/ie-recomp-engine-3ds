@@ -22,6 +22,7 @@ import time
 import ie3lib as m
 
 
+PLAY_CLOCK = 0x08B40A60  # docs/IE3-MATCH.md
 SHOT_Z = 330  # the rival's goal line is near z 40, the middle of the pitch near 390; a kick from 328 was a shot
 
 
@@ -41,7 +42,8 @@ def main():
     fast = [] if args.watch else ["draw 0"]  # many times faster without a graphics card
     m.send(fast)
     t0 = time.monotonic()
-    lane = k = forced = half_tries = stall = 0
+    lane = k = forced = half_tries = 0
+    moved = t0
     second_half = args.second_half
     # The score is only corrected once the second half has kicked off: the match clock must move in open play
     # after half-time (the screens between the halves already report MainPlayAction).
@@ -62,10 +64,10 @@ def main():
         if score != last_score:
             last_score = score
             m.log_state("SCORE", st)
-        if st["lt_timer"] != last_timer:
-            last_timer, stall = st["lt_timer"], 0
-        else:
-            stall += 1
+        clock, now = m.read_u32(PLAY_CLOCK), time.monotonic()
+        if clock != last_timer:
+            last_timer, moved = clock, now
+        stall = int((now - moved) / 0.5)  # half seconds the match clock has stood still
         vt2c, vt30 = st["vt2c"], st["vt30"]
         if second_half and not kicked_off and vt2c == "MainPlayAction":
             if resume_timer is None:
@@ -126,11 +128,11 @@ def main():
             m.send(["tap 60 218 3g", "wait 10g"])
         elif vt2c == "MainPlayEvent3D":
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
-        elif stall >= (12 if args.stylus else 6):  # the clock stands still in open play: a window the bot doesn't know
+        elif stall >= 12:  # the clock stands still in open play: a window the bot doesn't know
             m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
                     "wait 8g", "hold left 4g", "wait 8g", "hold a 3g", "wait 8g"])  # left, A: a penalty of ours
             m.log_state("UNSTALL", st)
-            stall = 0
+            moved = time.monotonic()
         elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},
                                                   args.feed)) is not None:
             if way:
