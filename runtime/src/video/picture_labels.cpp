@@ -117,8 +117,22 @@ static void join(const std::vector<uint8_t> &gone, std::vector<uint8_t> &rgba, i
             const uint8_t *before = x > 0 ? row + 4 * (x - 1) : end < width ? row + 4 * end : nullptr, *after = end < width ? row + 4 * end : before;
             if (!before) break;
             const std::array<int, 4> a{before[0], before[1], before[2], before[3]}, b{after[0], after[1], after[2], after[3]};
+            const auto apart = [](const std::array<int, 4> &p, const std::array<int, 4> &q) { return std::abs(p[0] - q[0]) + std::abs(p[1] - q[1]) + std::abs(p[2] - q[2]) + std::abs(p[3] - q[3]); };
+            // The point of a star on one side is not what is behind the word: then all of it is like the side also found above, all along.
+            const std::array<int, 4> *only = nullptr;
+            int like_a = 0, like_b = 0;
+            for (int quarter = 1; quarter <= 3 && apart(a, b) > 180; quarter++)
+                for (int up = y - 1, i = x + (end - x) * quarter / 4; up >= 0; up--)
+                    if (!gone[size_t(up) * size_t(width) + size_t(i)]) {
+                        const uint8_t *q = &rgba[4 * (size_t(up) * size_t(width) + size_t(i))];
+                        const std::array<int, 4> above{q[0], q[1], q[2], q[3]};
+                        like_a += apart(above, b) > 180 && apart(above, a) < 90, like_b += apart(above, a) > 180 && apart(above, b) < 90;
+                        break;
+                    }
+            if (like_a == 3) only = &a;
+            if (like_b == 3) only = &b;
             for (int i = x; i < end; i++)
-                for (size_t c = 0; c < 4; c++) row[4 * size_t(i) + c] = uint8_t(a[c] + (b[c] - a[c]) * (i - x + 1) / (end - x + 1));
+                for (size_t c = 0; c < 4; c++) row[4 * size_t(i) + c] = uint8_t(only ? (*only)[c] : a[c] + (b[c] - a[c]) * (i - x + 1) / (end - x + 1));
             x = end;
         }
 }
@@ -251,10 +265,13 @@ static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, in
     // heavier letters than those of our font: drawn a little smaller, then widened
     const bool heavy = line.logo || !line.stroke;
     const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital, heavy)) / 2;
-    const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / (line.logo ? 24 : 8)) : 0;
+    // the letters of a badge ("GK", "MF") are as wide as they are tall: ours widen too, instead of standing apart
+    const bool badge = float(line.stroke) > 1.2f * float(line.capital);
+    const float widest = badge ? 1.5f : 1.0f;
+    const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / (line.logo ? 24 : badge ? 13 : 8)) : 0;
     for (const Word &word : texts) {
         const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
-        if (!heavy) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+        if (!heavy) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, widest);
         else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true, line.logo);
     }
     if (reach > 0) cover = letters::widened(cover, w, h, reach);
