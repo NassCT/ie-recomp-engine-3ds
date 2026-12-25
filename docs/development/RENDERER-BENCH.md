@@ -20,7 +20,7 @@ A recording holds pictures and models of the game: keep it out of the repository
 
 ## How it draws
 
-- `video/shader.cpp`: the vertex program, four vertices at a time (`run_shader4`). When the four do not take the same branch it says so and `run_shader` does them one by one.
+- `video/shader.cpp`: the vertex program, four vertices at a time . When the four do not take the same branch it says so and `run_shader` does them one by one.
 - `video/raster.cpp`: each row of a triangle is drawn by spans of 32 pixels at most (`shade_span`): weights and depth, depth test, attributes, textures, lighting, combiner, fog, then the target. Each step runs over the whole span before the next.
 - `video/simd4.h`: the four floats or sixteen bytes at a time those use: SSE2, or plain loops elsewhere (macOS on ARM). No fused multiply-add and no approximate reciprocal, so the result is the same bits on every machine.
 - `shade_pixel` is the plain version, one pixel after the other. Only the tests draw with it (`set_reference_raster`).

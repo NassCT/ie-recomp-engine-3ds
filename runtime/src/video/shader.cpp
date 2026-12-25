@@ -9,6 +9,7 @@
 #include "simd4.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -26,7 +27,7 @@ inline float mul(float a, float b) {
 }
 
 // LITP's limits. std::fmax(-0.0f, 0.0f) may give either zero, and compilers do not give the same one in run_shader and
-// run_shader4: here it is always +0. A NaN gives the lower limit, as std::fmax does.
+// run_shader_block: here it is always +0. A NaN gives the lower limit, as std::fmax does.
 inline float positive(float x) { return x > 0.0f ? x : 0.0f; }
 inline float exponent(float x) { return x > -127.9961f ? (x < 127.9961f ? x : 127.9961f) : -127.9961f; }
 
@@ -455,17 +456,130 @@ void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 ou
     warned = true;
 }
 
-// The same program on four vertices: each register component is four floats, one a vertex, so a swizzle costs
-// nothing. The four must go the same way through the program; where a test of the vertices' own values sends them apart
-// (rare: the games' programs branch on uniforms), it gives up and run_shader does them one by one.
-bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4], simd::F4 out[16][4]) {
+// ---- the same program on a block of vertices ----
+//
+// A register component is a row of floats, one a vertex, so a swizzle costs nothing and an instruction is looked up once
+// for the whole block. The vertices must go the same way through the program; where a test of their own values sends them
+// apart (rare: the games' programs branch on uniforms), it gives up, and shade_all tries fewer of them.
+
+namespace {
+
+using simd::F4;
+
+// a register component, from the block's first vertex: one value a vertex, or (step 0) the same four for all
+struct Row {
+    const float *p;
+    size_t step;
+    F4 at(int group) const { return simd::load(p + size_t(group) * step); }
+};
+
+struct Components {
+    int count;
+    uint8_t c[4];
+};
+constexpr std::array<Components, 16> components_of() { // x is the mask's high bit
+    std::array<Components, 16> t{};
+    for (uint32_t mask = 0; mask < 16; mask++)
+        for (uint8_t c = 0; c < 4; c++)
+            if (mask & (8u >> c)) t[mask].c[t[mask].count++] = c;
+    return t;
+}
+constexpr std::array<Components, 16> COMPONENTS = components_of();
+
+using Register = float[4][SHADER_BLOCK];
+
+// f(a, b, c) for N components. All of a group is read before any of it is written: a source may be the destination.
+template <int N, class F>
+inline void each_n(const uint8_t *comp, const Row a[4], const Row b[4], const Row c[4], float *const d[4], int groups, F &&f) {
+    for (int g = 0; g < groups; g++) {
+        F4 r[N];
+        for (int k = 0; k < N; k++) r[k] = f(a[comp[k]].at(g), b[comp[k]].at(g), c[comp[k]].at(g));
+        for (int k = 0; k < N; k++) simd::store(d[comp[k]] + 4 * g, r[k]);
+    }
+}
+template <class F>
+inline void each_component(uint32_t mask, const Row a[4], const Row b[4], const Row c[4], float *const d[4], int groups, F &&f) {
+    const Components &m = COMPONENTS[mask & 0xF];
+    switch (m.count) {
+    case 1: return each_n<1>(m.c, a, b, c, d, groups, f);
+    case 2: return each_n<2>(m.c, a, b, c, d, groups, f);
+    case 3: return each_n<3>(m.c, a, b, c, d, groups, f);
+    case 4: return each_n<4>(m.c, a, b, c, d, groups, f);
+    default: return;
+    }
+}
+
+// one value f(group), written to every component asked for
+template <class F> inline void one_value(uint32_t mask, float *const d[4], int groups, F &&f) {
+    const Components &m = COMPONENTS[mask & 0xF];
+    for (int g = 0; g < groups; g++) {
+        const F4 r = f(g);
+        for (int k = 0; k < m.count; k++) simd::store(d[m.c[k]] + 4 * g, r);
+    }
+}
+
+// The PICA's product (0 * infinity is 0) only differs from the processor's where that one is a NaN: checked on the result.
+inline F4 product_sum(F4 a, F4 b, F4 c, bool minus) {
+    const F4 r = minus ? a * b - c : a * b + c;
+    if (simd::any_nan(r)) [[unlikely]] return minus ? simd::times(a, b) - c : simd::times(a, b) + c;
+    return r;
+}
+inline F4 product(F4 a, F4 b) {
+    const F4 r = a * b;
+    if (simd::any_nan(r)) [[unlikely]] return simd::times(a, b);
+    return r;
+}
+template <int N> inline F4 dot(const Row a[4], const Row b[4], int g) {
+    F4 r = a[0].at(g) * b[0].at(g);
+    for (int c = 1; c < N; c++) r = r + a[c].at(g) * b[c].at(g);
+    if (simd::any_nan(r)) [[unlikely]] {
+        r = simd::times(a[0].at(g), b[0].at(g));
+        for (int c = 1; c < N; c++) r = r + simd::times(a[c].at(g), b[c].at(g));
+    }
+    return r;
+}
+
+inline F4 each_lane(F4 a, float (*f)(float)) {
+    float v[4];
+    simd::store(v, a);
+    for (float &x : v) x = f(x);
+    return simd::load(v);
+}
+
+// a bit a vertex
+inline uint32_t compare_row(const Row &a, const Row &b, uint32_t op, int groups) {
+    uint32_t bits = 0;
+    for (int g = 0; g < groups; g++) {
+        const F4 x = a.at(g), y = b.at(g);
+        uint32_t r;
+        switch (op) {
+        case 0: r = simd::bits_eq(x, y); break;
+        case 1: r = ~simd::bits_eq(x, y) & 0xFu; break;
+        case 2: r = simd::bits_lt(x, y); break;
+        case 3: r = simd::bits_le(x, y); break;
+        case 4: r = simd::bits_lt(y, x); break;
+        case 5: r = simd::bits_le(y, x); break;
+        default: r = 0xFu;
+        }
+        bits |= r << (4 * g);
+    }
+    return bits;
+}
+
+} // namespace
+
+bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegisters &in, ShaderRegisters &out, int first,
+                      int groups) {
     using namespace simd;
     if (&s != &vs || g_decoded_version != s.code_version) return false;
-    F4 tmp[16][4];
-    for (auto &t : tmp) t[0] = t[1] = t[2] = splat(0.0f), t[3] = splat(1.0f);
-    int32_t addr[2][4] = {}; // a0.x and a0.y of each vertex
-    int32_t loop = 0;        // aL
-    bool cond[2][4] = {};
+    alignas(16) Register tmp[16];
+    std::memset(tmp, 0, sizeof tmp);
+    for (Register &t : tmp) std::fill(std::begin(t[3]), std::end(t[3]), 1.0f);
+    const uint32_t all = (1u << (4 * groups)) - 1u; // a bit a vertex
+    int32_t addr[2][SHADER_BLOCK] = {};             // a0.x and a0.y of each vertex
+    bool addr_same[2] = {true, true};
+    int32_t loop = 0; // aL
+    uint32_t cond[2] = {0, 0};
     Frame stack[16];
     int sp = 0;
     uint32_t pc = entry;
@@ -474,45 +588,48 @@ bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4],
         static const float ones[4] = {1, 1, 1, 1};
         return uint32_t(index) < 96u ? s.f[index].v : ones;
     };
-    // component sw[c] of a source, for the components asked for
-    const auto read = [&](uint32_t reg, uint32_t idx, const uint8_t sw[4], bool negative, uint32_t need, F4 r[4]) {
+    struct Scratch {
+        alignas(16) float v[4][SHADER_BLOCK];
+    } scratch[3];
+    // a source's components, swizzled, for those asked for
+    const auto read = [&](uint32_t reg, uint32_t idx, const uint8_t sw[4], bool negative, uint32_t need, Scratch &hold, Row r[4]) {
+        const Components &m = COMPONENTS[need & 0xF];
         if (reg < 0x20) {
-            const F4 *v = reg < 0x10 ? in[reg] : tmp[reg - 0x10];
-            for (int c = 0; c < 4; c++)
-                if (need & (8u >> c)) r[c] = v[sw[c]];
+            const auto *v = reg < 0x10 ? in.v[reg] : tmp[reg - 0x10];
+            const size_t from = reg < 0x10 ? size_t(4 * first) : 0;
+            for (int k = 0; k < m.count; k++) r[m.c[k]] = {v[sw[m.c[k]]] + from, 4};
         } else {
             const int32_t base = int32_t(reg) - 0x20;
-            const int32_t *a = idx == 1 || idx == 2 ? addr[idx - 1] : nullptr;
-            if (!a || (a[0] == a[1] && a[0] == a[2] && a[0] == a[3])) {
-                const float *u = uniform(base + (a ? a[0] : idx == 3 ? loop : 0));
-                for (int c = 0; c < 4; c++)
-                    if (need & (8u >> c)) r[c] = splat(u[sw[c]]);
-            } else {
-                F4 v[4];
-                for (int k = 0; k < 4; k++) v[k] = load(uniform(base + a[k]));
-                transpose(v[0], v[1], v[2], v[3]);
-                for (int c = 0; c < 4; c++)
-                    if (need & (8u >> c)) r[c] = v[sw[c]];
+            const int a = idx == 1 || idx == 2 ? int(idx) - 1 : -1;
+            if (a < 0 || addr_same[a]) {
+                const float *u = uniform(base + (a >= 0 ? addr[a][0] : idx == 3 ? loop : 0));
+                for (int k = 0; k < m.count; k++) {
+                    const int c = m.c[k];
+                    store(hold.v[c], negative ? negate(splat(u[sw[c]])) : splat(u[sw[c]]));
+                    r[c] = {hold.v[c], 0};
+                }
+                return;
             }
+            for (int g = 0; g < groups; g++) {
+                F4 v[4];
+                for (int k = 0; k < 4; k++) v[k] = load(uniform(base + addr[a][4 * g + k]));
+                transpose(v[0], v[1], v[2], v[3]);
+                for (int k = 0; k < m.count; k++) store(hold.v[m.c[k]] + 4 * g, v[sw[m.c[k]]]);
+            }
+            for (int k = 0; k < m.count; k++) r[m.c[k]] = {hold.v[m.c[k]], 4};
         }
         if (negative)
-            for (int c = 0; c < 4; c++)
-                if (need & (8u >> c)) r[c] = negate(r[c]);
+            for (int k = 0; k < m.count; k++) {
+                const int c = m.c[k];
+                for (int g = 0; g < groups; g++) store(hold.v[c] + 4 * g, negate(r[c].at(g)));
+                r[c] = {hold.v[c], 4};
+            }
     };
-    // 1 or 0 when the four agree, -1 when they do not
+    // 1 or 0 when the vertices agree, -1 when they do not
     const auto eval_cond = [&](uint8_t aux) {
-        int yes = 0;
-        for (int k = 0; k < 4; k++) {
-            const bool x = bool((aux >> 3) & 1) == cond[0][k], y = bool((aux >> 2) & 1) == cond[1][k];
-            yes += (aux & 3) == 0 ? x || y : (aux & 3) == 1 ? x && y : (aux & 3) == 2 ? x : y;
-        }
-        return yes == 4 ? 1 : yes == 0 ? 0 : -1;
-    };
-    const auto each = [](F4 a, auto &&f) {
-        float v[4];
-        store(v, a);
-        for (float &x : v) x = f(x);
-        return load(v);
+        const uint32_t x = (aux >> 3) & 1 ? cond[0] : ~cond[0], y = (aux >> 2) & 1 ? cond[1] : ~cond[1];
+        const uint32_t yes = ((aux & 3) == 0 ? x | y : (aux & 3) == 1 ? x & y : (aux & 3) == 2 ? x : y) & all;
+        return yes == all ? 1 : yes == 0 ? 0 : -1;
     };
     const auto push = [&](Frame f) {
         if (sp < 16) stack[sp++] = f;
@@ -533,95 +650,110 @@ bool run_shader4(const ShaderSetup &s, uint32_t entry, const simd::F4 in[16][4],
         const DecodedInsn &di = g_decoded[pc & 4095];
         if (di.flags & F_ARITH) {
             const uint32_t mask = di.mask;
-            // which components of the operands the operation reads
-            uint32_t need = mask, need_b = mask;
-            bool one = false; // one value, written to every component asked for
-            switch (di.op) {
-            case 0x01: need = need_b = 0xE, one = true; break;
-            case 0x02: need = need_b = 0xF, one = true; break;
-            case 0x03:
-            case 0x18: need = 0xE, need_b = 0xF, one = true; break;
-            case 0x04:
-            case 0x19: need = 0x6, need_b = 0x5; break;
-            case 0x05:
-            case 0x06:
-            case 0x0E:
-            case 0x0F: need = 0x8, one = true; break;
-            case 0x07: need = 0xD; break;
-            case 0x12: need = mask & 0xC; break;
-            case 0x2E:
-            case 0x2F: need = need_b = 0xC; break;
-            default: break;
-            }
-            F4 a[4] = {}, b[4] = {}, r[4];
-            read(di.s1, di.idx1, di.sw1, di.flags & F_NEG1, need, a);
-            if (di.flags & F_HAS_S2) read(di.s2, di.idx2, di.sw2, di.flags & F_NEG2, need_b, b);
-            const auto all = [&](auto &&f) {
-                for (int c = 0; c < 4; c++)
-                    if (mask & (8u >> c)) r[c] = f(a[c], b[c]);
+            float *d[4];
+            for (int c = 0; c < 4; c++) d[c] = di.dest < 0x10 ? out.v[di.dest][c] + 4 * first : tmp[di.dest - 0x10][c];
+            Row a[4], b[4], c3[4];
+            // `need`: which components of the operands the operation reads
+            const auto read_a = [&](uint32_t need) { read(di.s1, di.idx1, di.sw1, di.flags & F_NEG1, need, scratch[0], a); };
+            const auto read_ab = [&](uint32_t need, uint32_t need_b) {
+                read_a(need);
+                read(di.s2, di.idx2, di.sw2, di.flags & F_NEG2, need_b, scratch[1], b);
             };
-            bool write = true;
+            const auto both = [&](auto &&f) {
+                read_ab(mask, mask);
+                each_component(mask, a, b, b, d, groups, [&](F4 x, F4 y, F4) { return f(x, y); });
+            };
+            const auto from_x = [&](auto &&f) {
+                read_a(0x8);
+                one_value(mask, d, groups, [&](int g) { return f(a[0].at(g)); });
+            };
             switch (di.op) {
-            case 0x00: all([](F4 x, F4 y) { return x + y; }); break;
-            case 0x01: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]); break;
-            case 0x02: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]) + times(a[3], b[3]); break;
-            case 0x03:
-            case 0x18: r[0] = times(a[0], b[0]) + times(a[1], b[1]) + times(a[2], b[2]) + b[3]; break;
-            case 0x04:
-            case 0x19: r[0] = splat(1.0f), r[1] = times(a[1], b[1]), r[2] = a[2], r[3] = b[3]; break;
-            case 0x05: r[0] = each(a[0], [](float x) { return std::exp2(x); }); break;
-            case 0x06: r[0] = each(a[0], [](float x) { return std::log2(x); }); break;
-            case 0x07: {
-                float x[4], w[4];
-                store(x, a[0]), store(w, a[3]);
-                for (int k = 0; k < 4; k++) cond[0][k] = x[k] >= 0.0f, cond[1][k] = w[k] >= 0.0f;
-                r[0] = each(a[0], positive);
-                r[1] = each(a[1], exponent);
-                r[2] = splat(0.0f), r[3] = each(a[3], positive);
+            case 0x00: both([](F4 x, F4 y) { return x + y; }); break;
+            case 0x01:
+                read_ab(0xE, 0xE);
+                one_value(mask, d, groups, [&](int g) { return dot<3>(a, b, g); });
                 break;
-            }
-            case 0x08: all([](F4 x, F4 y) { return times(x, y); }); break;
+            case 0x02:
+                read_ab(0xF, 0xF);
+                one_value(mask, d, groups, [&](int g) { return dot<4>(a, b, g); });
+                break;
+            case 0x03:
+            case 0x18:
+                read_ab(0xE, 0xF);
+                one_value(mask, d, groups, [&](int g) { return dot<3>(a, b, g) + b[3].at(g); });
+                break;
+            case 0x04:
+            case 0x19:
+                read_ab(0x6, 0x5);
+                for (int g = 0; g < groups; g++) {
+                    const F4 r[4] = {splat(1.0f), times(a[1].at(g), b[1].at(g)), a[2].at(g), b[3].at(g)};
+                    for (int c = 0; c < 4; c++)
+                        if (mask & (8u >> c)) store(d[c] + 4 * g, r[c]);
+                }
+                break;
+            case 0x05: from_x([](F4 x) { return each_lane(x, [](float v) { return std::exp2(v); }); }); break;
+            case 0x06: from_x([](F4 x) { return each_lane(x, [](float v) { return std::log2(v); }); }); break;
+            case 0x07:
+                read_a(0xD);
+                {
+                    const float zeros[4] = {};
+                    const Row zero{zeros, 0};
+                    cond[0] = compare_row(a[0], zero, 5, groups), cond[1] = compare_row(a[3], zero, 5, groups);
+                }
+                for (int g = 0; g < groups; g++) {
+                    const F4 r[4] = {each_lane(a[0].at(g), positive), each_lane(a[1].at(g), exponent), splat(0.0f),
+                                     each_lane(a[3].at(g), positive)};
+                    for (int c = 0; c < 4; c++)
+                        if (mask & (8u >> c)) store(d[c] + 4 * g, r[c]);
+                }
+                break;
+            case 0x08: both([](F4 x, F4 y) { return product(x, y); }); break;
             case 0x09:
-            case 0x1A: all([](F4 x, F4 y) { return one_if_ge(x, y); }); break;
+            case 0x1A: both([](F4 x, F4 y) { return one_if_ge(x, y); }); break;
             case 0x0A:
-            case 0x1B: all([](F4 x, F4 y) { return one_if_lt(x, y); }); break;
-            case 0x0B: all([&](F4 x, F4) { return each(x, [](float v) { return std::floor(v); }); }); break;
-            case 0x0C: all([](F4 x, F4 y) { return most(x, y); }); break;
-            case 0x0D: all([](F4 x, F4 y) { return least(x, y); }); break;
-            case 0x0E: r[0] = splat(1.0f) / a[0]; break;
-            case 0x0F: r[0] = splat(1.0f) / root(a[0]); break;
+            case 0x1B: both([](F4 x, F4 y) { return one_if_lt(x, y); }); break;
+            case 0x0B:
+                read_a(mask);
+                each_component(mask, a, a, a, d, groups, [](F4 x, F4, F4) {
+                    return each_lane(x, [](float v) { return std::floor(v); });
+                });
+                break;
+            case 0x0C: both([](F4 x, F4 y) { return most(x, y); }); break;
+            case 0x0D: both([](F4 x, F4 y) { return least(x, y); }); break;
+            case 0x0E: from_x([](F4 x) { return splat(1.0f) / x; }); break;
+            case 0x0F: from_x([](F4 x) { return splat(1.0f) / root(x); }); break;
             case 0x12:
+                read_a(mask & 0xC);
                 for (int c = 0; c < 2; c++) {
                     if (!(mask & (8u >> c))) continue;
-                    float v[4];
-                    store(v, a[c]);
-                    for (int k = 0; k < 4; k++)
-                        addr[c][k] = std::isfinite(v[k]) ? int32_t(std::clamp(v[k], -128.0f, 127.0f)) : 0;
+                    addr_same[c] = true;
+                    for (int g = 0; g < groups; g++) {
+                        float v[4];
+                        store(v, a[c].at(g));
+                        for (int k = 0; k < 4; k++) {
+                            const int32_t to = std::isfinite(v[k]) ? int32_t(std::clamp(v[k], -128.0f, 127.0f)) : 0;
+                            addr[c][4 * g + k] = to;
+                            addr_same[c] &= to == addr[c][0];
+                        }
+                    }
                 }
-                write = false;
                 break;
-            case 0x13: all([](F4 x, F4) { return x; }); break;
+            case 0x13:
+                read_a(mask);
+                each_component(mask, a, a, a, d, groups, [](F4 x, F4, F4) { return x; });
+                break;
             case 0x2E:
-            case 0x2F: {
-                float x[2][4], y[2][4];
-                for (int c = 0; c < 2; c++) store(x[c], a[c]), store(y[c], b[c]);
-                for (int k = 0; k < 4; k++)
-                    cond[0][k] = compare(x[0][k], y[0][k], di.num), cond[1][k] = compare(x[1][k], y[1][k], di.aux);
-                write = false;
+            case 0x2F:
+                read_ab(0xC, 0xC);
+                cond[0] = compare_row(a[0], b[0], di.num, groups), cond[1] = compare_row(a[1], b[1], di.aux, groups);
                 break;
-            }
             default:
                 if (di.op < 0x30) return false; // unknown: run_shader says so
-                F4 c3[4] = {};
-                read(di.s3, di.idx3, di.sw3, false, mask, c3);
-                for (int c = 0; c < 4; c++)
-                    if (mask & (8u >> c))
-                        r[c] = di.flags & F_NEG3 ? times(a[c], b[c]) - c3[c] : times(a[c], b[c]) + c3[c];
-            }
-            if (write) {
-                F4 *dst = di.dest < 0x10 ? out[di.dest] : tmp[di.dest - 0x10];
-                for (int c = 0; c < 4; c++)
-                    if (mask & (8u >> c)) dst[c] = one ? r[0] : r[c];
+                read_ab(mask, mask);
+                read(di.s3, di.idx3, di.sw3, false, mask, scratch[2], c3);
+                if (di.flags & F_NEG3)
+                    each_component(mask, a, b, c3, d, groups, [](F4 x, F4 y, F4 z) { return product_sum(x, y, z, true); });
+                else each_component(mask, a, b, c3, d, groups, [](F4 x, F4 y, F4 z) { return product_sum(x, y, z, false); });
             }
             pc++;
             continue;
