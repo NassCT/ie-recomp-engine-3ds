@@ -647,15 +647,15 @@ void draw_word(const std::string &text, float capital, float start, float end, f
     draw(text, Face::Bold, em, start, stretch, apart, foot, cover, width, height);
 }
 
-void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height) {
+void draw_spaced(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height, float widest) {
     if (!face(Face::Game).ok) return;
     const Pen pen = pen_of(text, Face::Game);
     const float em = capital / kGameCapital, natural = (pen.last - pen.first) * em;
     if (natural <= 0) return;
-    const float apart = pen.at.size() > 1 ? std::max(0.0f, end - start - natural) / float(pen.at.size() - 1) : 0;
+    const float apart = pen.at.size() > 1 ? std::max(0.0f, end - start - natural * widest) / float(pen.at.size() - 1) : 0;
     // thin letters alone (an "I" or "il" is one pixel wide a letter in the game) keep their shape
     const float least = natural < 0.35f * capital * float(pen.at.size()) ? 0.9f : 0.42f;
-    const float stretch = std::clamp((end - start) / natural, least, 1.0f), left = start + std::min(0.0f, (end - start - natural * stretch) / 2);
+    const float stretch = std::clamp((end - start) / natural, least, widest), left = start + std::min(0.0f, (end - start - natural * stretch) / 2);
     draw(text, Face::Game, em, left, stretch, apart, foot, cover, width, height);
 }
 
