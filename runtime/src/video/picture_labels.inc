@@ -16450,7 +16450,7 @@ constexpr Word kWords[] = {
     {28, 68, "Vantaggio"},
     {56, 80, "totale"},
     {2, 36, "¡Fallaste!"},
-    {9, 29, "¡Mia!"},
+    {9, 29, "¡Mía!"},
     {7, 32, "¡Pasa!"},
     {7, 31, "¡Aquí!"},
     {11, 27, "¡Uy!"},

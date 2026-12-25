@@ -27,7 +27,13 @@ void raise(std::vector<uint8_t> &to, const std::vector<uint8_t> &from, int w, in
     for (int y = std::max(0, -dy); y < std::min(h, h - dy); y++) {
         uint8_t *a = to.data() + size_t(y) * size_t(w) + first;
         const uint8_t *b = from.data() + size_t(y + dy) * size_t(w) + size_t(first + dx);
-        for (int i = 0; i < count; i++) a[i] = std::max(a[i], b[i]);
+        int i = 0;
+        for (uint8_t one[16], two[16]; i + 16 <= count; i += 16) { // sixteen at once, which the compiler does in one step
+            std::memcpy(one, a + i, 16), std::memcpy(two, b + i, 16);
+            for (int k = 0; k < 16; k++) one[k] = one[k] > two[k] ? one[k] : two[k];
+            std::memcpy(a + i, one, 16);
+        }
+        for (; i < count; i++) a[i] = std::max(a[i], b[i]);
     }
 }
 
@@ -255,10 +261,10 @@ static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, in
     if (!line.soft) shorten_tails(cover, w, h, (line.foot - top) * scale, (line.bottom - top) * scale);
     if (line.lean) lean(cover, w, h, float((line.foot - top) * scale), float(line.lean) / 4 / float(line.capital));
 
-    const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
+    const std::vector<uint8_t> behind = parts & kLetters ? around(cover, w, h, scale, line.around, line.reach) : std::vector<uint8_t>();
     const std::vector<uint8_t> second = line.rim_reach && parts & kRim ? around(cover, w, h, scale, 0xFF, line.reach + line.rim_reach) : std::vector<uint8_t>();
     std::vector<uint8_t> shadow(line.drop ? behind.size() : 0);
-    if (line.drop) raise(shadow, behind, w, h, -scale, -scale);
+    if (line.drop && !behind.empty()) raise(shadow, behind, w, h, -scale, -scale);
     const auto rgb = [](uint32_t c) { return std::array{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
     const std::array<float, 3> edge = rgb(line.edge), drop = rgb(line.drop), rim = rgb(line.rim);
     for (int y = 0; y < h; y++) {
