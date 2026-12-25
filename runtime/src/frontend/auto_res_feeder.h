@@ -64,7 +64,8 @@ struct AutoResolutionFeeder {
             scaled_ns = 0;
             drew_3d = false;
         }
-        return ar.frame(now_ns, work_ns, scaled_ns, drew_3d, shown_scale, budget_ns);
+        return ar.frame(now_ns, work_ns, scaled_ns, drew_3d, shown_scale, budget_ns, has_pica ? ft.work_ns : 0,
+                        has_pica ? ft.scaled_ns : 0);
     }
 };
 
