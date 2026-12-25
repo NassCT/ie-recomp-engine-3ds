@@ -546,6 +546,75 @@ inline F4 each_lane(F4 a, float (*f)(float)) {
     return simd::load(v);
 }
 
+// what an instruction reads from, for a block
+struct Sources {
+    const ShaderSetup &s;
+    const ShaderRegisters &in;
+    size_t from; // of the block's first vertex, in the rows of `in`
+    int groups;
+    alignas(16) Register tmp[16];
+    int32_t addr[2][SHADER_BLOCK] = {}; // a0.x and a0.y of each vertex
+    bool addr_same[2] = {true, true};
+    int32_t loop = 0; // aL
+
+    Sources(const ShaderSetup &setup, const ShaderRegisters &inputs, int first, int count)
+        : s(setup), in(inputs), from(size_t(4 * first)), groups(count) {
+        const F4 zero = simd::splat(0.0f), one = simd::splat(1.0f);
+        for (Register &t : tmp)
+            for (int c = 0; c < 4; c++)
+                for (int g = 0; g < groups; g++) simd::store(t[c] + 4 * g, c == 3 ? one : zero);
+    }
+};
+struct Scratch {
+    alignas(16) float v[4][SHADER_BLOCK];
+};
+
+// A source's components, swizzled; at least those of `need`. Not in line: the loop below calls it from everywhere, and
+// is run for draws of four vertices as well.
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void read_source(const Sources &x, uint32_t reg, uint32_t idx, const uint8_t sw[4], bool negative, uint32_t need, Scratch &hold,
+                 Row r[4]) {
+    using namespace simd;
+    const Components &m = COMPONENTS[need & 0xF];
+    if (reg < 0x20) {
+        const float(*v)[SHADER_BLOCK] = reg < 0x10 ? x.in.v[reg] : x.tmp[reg - 0x10];
+        const size_t from = reg < 0x10 ? x.from : 0;
+        for (int c = 0; c < 4; c++) r[c] = {v[sw[c]] + from, 4};
+    } else {
+        const auto uniform = [&](int32_t index) -> const float * {
+            static const float ones[4] = {1, 1, 1, 1};
+            return uint32_t(index) < 96u ? x.s.f[index].v : ones;
+        };
+        const int32_t base = int32_t(reg) - 0x20;
+        const int a = idx == 1 || idx == 2 ? int(idx) - 1 : -1;
+        if (a < 0 || x.addr_same[a]) {
+            const float *u = uniform(base + (a >= 0 ? x.addr[a][0] : idx == 3 ? x.loop : 0));
+            for (int c = 0; c < 4; c++) {
+                store(hold.v[c], splat(negative ? -u[sw[c]] : u[sw[c]]));
+                r[c] = {hold.v[c], 0};
+            }
+            return;
+        }
+        for (int g = 0; g < x.groups; g++) {
+            F4 v[4];
+            for (int k = 0; k < 4; k++) v[k] = load(uniform(base + x.addr[a][4 * g + k]));
+            transpose(v[0], v[1], v[2], v[3]);
+            for (int c = 0; c < 4; c++) store(hold.v[c] + 4 * g, v[sw[c]]);
+        }
+        for (int c = 0; c < 4; c++) r[c] = {hold.v[c], 4};
+    }
+    if (negative)
+        for (int k = 0; k < m.count; k++) {
+            const int c = m.c[k];
+            for (int g = 0; g < x.groups; g++) store(hold.v[c] + 4 * g, negate(r[c].at(g)));
+            r[c] = {hold.v[c], 4};
+        }
+}
+
 // a bit a vertex
 inline uint32_t compare_row(const Row &a, const Row &b, uint32_t op, int groups) {
     uint32_t bits = 0;
@@ -572,59 +641,14 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
                       int groups) {
     using namespace simd;
     if (&s != &vs || g_decoded_version != s.code_version) return false;
-    alignas(16) Register tmp[16];
-    std::memset(tmp, 0, sizeof tmp);
-    for (Register &t : tmp) std::fill(std::begin(t[3]), std::end(t[3]), 1.0f);
+    Sources x(s, in, first, groups);
     const uint32_t all = (1u << (4 * groups)) - 1u; // a bit a vertex
-    int32_t addr[2][SHADER_BLOCK] = {};             // a0.x and a0.y of each vertex
-    bool addr_same[2] = {true, true};
-    int32_t loop = 0; // aL
     uint32_t cond[2] = {0, 0};
     Frame stack[16];
     int sp = 0;
     uint32_t pc = entry;
 
-    const auto uniform = [&](int32_t index) -> const float * {
-        static const float ones[4] = {1, 1, 1, 1};
-        return uint32_t(index) < 96u ? s.f[index].v : ones;
-    };
-    struct Scratch {
-        alignas(16) float v[4][SHADER_BLOCK];
-    } scratch[3];
-    // a source's components, swizzled, for those asked for
-    const auto read = [&](uint32_t reg, uint32_t idx, const uint8_t sw[4], bool negative, uint32_t need, Scratch &hold, Row r[4]) {
-        const Components &m = COMPONENTS[need & 0xF];
-        if (reg < 0x20) {
-            const auto *v = reg < 0x10 ? in.v[reg] : tmp[reg - 0x10];
-            const size_t from = reg < 0x10 ? size_t(4 * first) : 0;
-            for (int k = 0; k < m.count; k++) r[m.c[k]] = {v[sw[m.c[k]]] + from, 4};
-        } else {
-            const int32_t base = int32_t(reg) - 0x20;
-            const int a = idx == 1 || idx == 2 ? int(idx) - 1 : -1;
-            if (a < 0 || addr_same[a]) {
-                const float *u = uniform(base + (a >= 0 ? addr[a][0] : idx == 3 ? loop : 0));
-                for (int k = 0; k < m.count; k++) {
-                    const int c = m.c[k];
-                    store(hold.v[c], negative ? negate(splat(u[sw[c]])) : splat(u[sw[c]]));
-                    r[c] = {hold.v[c], 0};
-                }
-                return;
-            }
-            for (int g = 0; g < groups; g++) {
-                F4 v[4];
-                for (int k = 0; k < 4; k++) v[k] = load(uniform(base + addr[a][4 * g + k]));
-                transpose(v[0], v[1], v[2], v[3]);
-                for (int k = 0; k < m.count; k++) store(hold.v[m.c[k]] + 4 * g, v[sw[m.c[k]]]);
-            }
-            for (int k = 0; k < m.count; k++) r[m.c[k]] = {hold.v[m.c[k]], 4};
-        }
-        if (negative)
-            for (int k = 0; k < m.count; k++) {
-                const int c = m.c[k];
-                for (int g = 0; g < groups; g++) store(hold.v[c] + 4 * g, negate(r[c].at(g)));
-                r[c] = {hold.v[c], 4};
-            }
-    };
+    Scratch scratch[3];
     // 1 or 0 when the vertices agree, -1 when they do not
     const auto eval_cond = [&](uint8_t aux) {
         const uint32_t x = (aux >> 3) & 1 ? cond[0] : ~cond[0], y = (aux >> 2) & 1 ? cond[1] : ~cond[1];
@@ -639,7 +663,7 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
         while (sp > 0 && pc == stack[sp - 1].final_pc) {
             Frame &f = stack[sp - 1];
             if (f.loop) {
-                loop += f.increment;
+                x.loop += f.increment;
                 if (f.repeat-- == 0) pc = f.return_pc, sp--;
                 else pc = f.loop_pc;
             } else {
@@ -651,13 +675,13 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
         if (di.flags & F_ARITH) {
             const uint32_t mask = di.mask;
             float *d[4];
-            for (int c = 0; c < 4; c++) d[c] = di.dest < 0x10 ? out.v[di.dest][c] + 4 * first : tmp[di.dest - 0x10][c];
+            for (int c = 0; c < 4; c++) d[c] = di.dest < 0x10 ? out.v[di.dest][c] + 4 * first : x.tmp[di.dest - 0x10][c];
             Row a[4], b[4], c3[4];
             // `need`: which components of the operands the operation reads
-            const auto read_a = [&](uint32_t need) { read(di.s1, di.idx1, di.sw1, di.flags & F_NEG1, need, scratch[0], a); };
+            const auto read_a = [&](uint32_t need) { read_source(x, di.s1, di.idx1, di.sw1, di.flags & F_NEG1, need, scratch[0], a); };
             const auto read_ab = [&](uint32_t need, uint32_t need_b) {
                 read_a(need);
-                read(di.s2, di.idx2, di.sw2, di.flags & F_NEG2, need_b, scratch[1], b);
+                read_source(x, di.s2, di.idx2, di.sw2, di.flags & F_NEG2, need_b, scratch[1], b);
             };
             const auto both = [&](auto &&f) {
                 read_ab(mask, mask);
@@ -726,14 +750,14 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
                 read_a(mask & 0xC);
                 for (int c = 0; c < 2; c++) {
                     if (!(mask & (8u >> c))) continue;
-                    addr_same[c] = true;
+                    x.addr_same[c] = true;
                     for (int g = 0; g < groups; g++) {
                         float v[4];
                         store(v, a[c].at(g));
                         for (int k = 0; k < 4; k++) {
                             const int32_t to = std::isfinite(v[k]) ? int32_t(std::clamp(v[k], -128.0f, 127.0f)) : 0;
-                            addr[c][4 * g + k] = to;
-                            addr_same[c] &= to == addr[c][0];
+                            x.addr[c][4 * g + k] = to;
+                            x.addr_same[c] &= to == x.addr[c][0];
                         }
                     }
                 }
@@ -750,7 +774,7 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
             default:
                 if (di.op < 0x30) return false; // unknown: run_shader says so
                 read_ab(mask, mask);
-                read(di.s3, di.idx3, di.sw3, false, mask, scratch[2], c3);
+                read_source(x, di.s3, di.idx3, di.sw3, false, mask, scratch[2], c3);
                 if (di.flags & F_NEG3)
                     each_component(mask, a, b, c3, d, groups, [](F4 x, F4 y, F4 z) { return product_sum(x, y, z, true); });
                 else each_component(mask, a, b, c3, d, groups, [](F4 x, F4 y, F4 z) { return product_sum(x, y, z, false); });
@@ -804,7 +828,7 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
         }
         case 0x29: {
             const uint8_t *iu = s.i[di.aux & 3];
-            loop = iu[1];
+            x.loop = iu[1];
             push({dst + 1, dst + 1, pc + 1, iu[0], iu[2], true});
             pc++;
             continue;

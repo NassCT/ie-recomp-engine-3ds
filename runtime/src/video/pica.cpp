@@ -276,8 +276,8 @@ Vertex shade(const Vec4 attrs[16], const OutputMap &map) {
 template <class IndexOf>
 void shade_all(const VertexLoader &loader, const OutputMap &map, size_t n, IndexOf &&index_of, Vertex *to) {
     using namespace simd;
-    ShaderRegisters in, out;
-    std::memset(&in, 0, sizeof in); // the registers nothing is loaded into
+    static thread_local ShaderRegisters in = {}; // the registers nothing is loaded into stay zero
+    ShaderRegisters out;
     static constexpr uint8_t IN_ORDER[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     const uint8_t *dst = map.identity_inputs ? IN_ORDER : map.input_dst;
     const uint32_t attributes = map.identity_inputs ? std::min(loader.attr_count, 12u) : map.inputs;
@@ -288,7 +288,8 @@ void shade_all(const VertexLoader &loader, const OutputMap &map, size_t n, Index
         // the last group is filled up with the last vertex again
         loader.read_rows(4 * groups, [&](int v) { return index_of(k + size_t(std::min(v, count - 1))); }, attributes, dst, in);
         for (uint32_t r = 0; r < 16; r++)
-            if ((map.mask >> r) & 1) std::memset(out.v[r], 0, sizeof out.v[r]); // what the program does not write
+            if ((map.mask >> r) & 1) // what the program does not write
+                for (auto &row : out.v[r]) std::fill_n(row, 4 * groups, 0.0f);
         const bool all = together && run_shader_block(vs, map.entry, in, out, 0, groups);
         together = all || n < 64; // a program that sends its vertices different ways may do it again
         for (int g = 0; g < groups; g++) {
@@ -319,6 +320,7 @@ void shade_all(const VertexLoader &loader, const OutputMap &map, size_t n, Index
             for (int v = 0; v < count; v++) to[k + size_t(v)].a[e.sem] = row[v];
         }
     }
+    for (uint32_t i = 0; i < attributes; i++) std::memset(in.v[dst[i]], 0, sizeof in.v[0]);
 }
 
 // Widescreen: whether a draw fills the screen can only be told from all of its triangles (a
