@@ -328,11 +328,14 @@ void test_placement() {
     CHECK(r.action.kind == Action::None && r.view.choice && r.view.area.id == 0x01 && !r.view.marker);
     // X: next to the ball, in 15 steps; Y: 56 away from it
     r = l.frame(m, kManager, press(kX));
-    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 256 && r.action.y == 226); // 240 to 216
-    int steps = 1;
-    for (; steps < 30 && l.frame(m, kManager, {}).action.kind == Action::Move; steps++) {
+    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 256 && r.action.y == 226); // 240 to 204
+    int steps = 1, feet = 0;
+    for (; steps < 30; steps++) {
+        r = l.frame(m, kManager, {});
+        if (r.action.kind != Action::Move) break;
+        feet = r.action.y + 12;
     }
-    CHECK(steps == 15);
+    CHECK(steps == 15 && feet >= 200 && feet < 212); // the ball is at 200
     r = l.frame(m, kManager, press(kY));
     CHECK(r.action.kind == Action::Move && r.action.y == int(std::lround(240 + 56.0 / 15)) - 12);
     r = l.frame(m, kManager, press(kA)); // Start still answers
@@ -363,6 +366,44 @@ void test_replay() {
     CHECK(l.frame(m, kManager, press(kA)).view.area.id == 0x1B);
     l.frame(m, kManager, {});
     CHECK(l.frame(m, kManager, press(kUp)).view.area.id == 0x1A);
+}
+
+void test_shot_power() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x30, 1); // the shot, four strengths, OK, and the arrow back
+    m.area(0, 0x01, 0, 20, 139, 39);
+    for (int i = 0; i < 4; i++) m.area(1 + i, uint8_t(0x28 + i), 15 + 2 * i, 20, 17, 39);
+    m.area(5, 0x02, 25, 20, 59, 35);
+    m.area(6, 0x03, 28, 17, 29, 29);
+    CHECK(l.frame(m, kManager, press(kA)).view.area.id == 0x02); // A again shoots
+    l.frame(m, kManager, {});
+    CHECK(l.frame(m, kManager, press(kLeft)).view.area.id == 0x2B);
+    l.frame(m, kManager, {});
+    const Result r = l.frame(m, kManager, press(kB));
+    CHECK(r.action.kind == Action::Press && r.action.x > 280 && r.action.y < 200);
+}
+
+void test_tactics() {
+    Fake m;
+    Logic l;
+    m.scene(kAction, 0x1A, 0x4F); // the special tactics: two arrows, Cancel, and the one shown, « hidden » for the list
+    const uint32_t sub = 0x15030000;
+    m.w32(kManager + 0x30, sub);
+    m.w32(sub, 0x00F3E298);
+    m.area(0, 0x03, 28, 21, 29, 29);
+    m.area(1, 0x2D, 3, 25, 199, 39, 1, 5);
+    m.area(2, 0x10, 0, 20, 24, 39);
+    m.area(3, 0x11, 23, 20, 24, 39);
+    Result r = l.frame(m, kManager, press(kA));
+    CHECK(r.action.kind == Action::Press && r.action.x == 129 && r.action.y == 219 && r.view.area.id == 0x2D);
+    CHECK((r.taken & (kA | kB | kLeft)) == (kA | kB | kLeft));
+    r = l.frame(m, kManager, press(kRight));
+    CHECK(r.action.kind == Action::Press && r.action.x > 230 && r.view.area.id == 0x2D);
+    CHECK(l.frame(m, kManager, press(0, kRight)).action.kind == Action::None); // held: once
+    l.frame(m, kManager, {});
+    CHECK(l.frame(m, kManager, press(kLeft)).action.x < 30);
+    CHECK(l.frame(m, kManager, press(kB)).action.x > 280);
 }
 
 void test_teams() {
@@ -584,6 +625,8 @@ int main() {
     test_placement();
     test_select();
     test_replay();
+    test_shot_power();
+    test_tactics();
     test_teams();
     test_elsewhere();
     test_text_speed();

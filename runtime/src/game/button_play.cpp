@@ -36,6 +36,14 @@ constexpr uint32_t kClassTeams = 0x00F4014Cu;
 constexpr int kAreaNext = 0x0A, kAreaStart = 0x01;
 // After a goal: Watch again above Return to the match, which the frame starts on.
 constexpr int kAreaReturn = 0x1B;
+// The strength of a shot: four steps beside the command, then OK, and the arrow back to the commands.
+// The frame starts on OK, so that A twice shoots.
+constexpr int kAreaPower = 0x28, kAreaOk = 0x02, kAreaBack = 0x03;
+// The special tactics (TS): one shown at a time between two arrows, and Cancel. The game keeps the place of the one shown
+// off the screen in its list of areas, and still takes a touch where it is drawn.
+constexpr uint32_t kClassTactics = 0x00F3E298u, kStateTactics = 0x1A;
+constexpr int kAreaCancel = 0x03, kAreaLeft = 0x10, kAreaRight = 0x11;
+constexpr Area kTactic{0x2D, 30, 200, 229, 239};
 constexpr uint32_t kStatePlay = 4, kStateReplay = 0x3D;
 // The placement waits for the player: only then does the game let the stylus take one of ours. +0x31: not yet.
 constexpr uint32_t kStateFree = 0x0E, kSceneClosed = 0x31u;
@@ -273,6 +281,7 @@ bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad,
     for (const int id : kTechniques)
         if (const Area *a = in_action ? find(areas, id) : nullptr) techniques = a;
     const bool shown = techniques && techniques->id == kTechniques[0] && !find(areas, kDuelFirst) && !find(areas, kDuelSecond);
+    const Area *back = shown ? techniques : in_action && find(areas, kAreaPower) ? find(areas, kAreaBack) : nullptr;
     const Area *chosen = key == choices_ ? find(areas, choice_) : nullptr;
     if (!chosen) {
         double best = 1e9;
@@ -301,11 +310,11 @@ bool Logic::choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad,
     out.view.choice = true;
     out.view.area = *chosen;
     out.view.hints.push_back({"A", "Choose"});
-    if (shown) out.view.hints.push_back({"B", "Back"});
-    else if (techniques) out.view.hints.push_back({"X", "Techniques"});
+    if (back) out.view.hints.push_back({"B", "Back"});
+    if (techniques && !shown) out.view.hints.push_back({"X", "Techniques"});
     const Area *take = pad.down & kA                ? chosen
                        : pad.down & kX              ? techniques
-                       : shown && (pad.down & kB) ? techniques
+                       : pad.down & kB              ? back
                                                     : nullptr;
     if (take) {
         press(out, *take);
@@ -366,7 +375,7 @@ bool Logic::place(const Memory &m, const Pad &pad, bool look, Result &out) {
         if (me >= 0) {
             const Player &p = f.p[me];
             const double d = std::max(1.0, std::hypot(p.x - f.bx, p.z - f.bz));
-            going_ = {me, 15, f.bx, f.bz + 16};
+            going_ = {me, 15, f.bx, f.bz + 4}; // the game wants him nearer than 12, else it refuses to go on
             if (pad.down & kY) going_.x = p.x + (p.x - f.bx) / d * 56, going_.z = p.z + (p.z - f.bz) / d * 56;
             out.log = text(pad.down & kY ? "placement: %d away from the ball" : "placement: %d next to the ball", me);
         }
@@ -412,6 +421,28 @@ void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
     out.log = text("place %d,%d", int(x), int(z));
 }
 
+// The direction goes through the tactics, A takes the one shown, B leaves.
+void Logic::tactics(const std::vector<Area> &areas, const Pad &pad, Result &out) {
+    double dx = 0, dz = 0;
+    const bool aimed = direction(pad, dx, dz);
+    const Area *take = pad.down & kA                                   ? &kTactic
+                       : pad.down & kB                                 ? find(areas, kAreaCancel)
+                       : aimed && !steered_ && std::fabs(dx) > std::fabs(dz) ? find(areas, dx < 0 ? kAreaLeft : kAreaRight)
+                                                                       : nullptr;
+    steered_ = aimed;
+    choices_ = 0;
+    out.taken = kA | kB | kX | kY | kDirections;
+    out.view.screen = Screen::Choice;
+    out.view.choice = true;
+    out.view.area = kTactic;
+    out.view.hints.push_back({"A", "Choose"});
+    out.view.hints.push_back({"B", "Back"});
+    if (take) {
+        press(out, *take);
+        out.log = text("tactics: %02x", unsigned(take->id));
+    }
+}
+
 Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     Result out;
     if (!heap(m, manager, 0x38)) return reset(), out;
@@ -432,6 +463,15 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const uint32_t directions = look ? 0 : uint32_t(kDirections);
     std::vector<Area> areas = read_areas(m);
 
+    if (type == kClassAction && state == kStateTactics) {
+        const uint32_t sub = m.u32(manager + kManagerSub);
+        if (heap(m, sub, 4) && m.u32(sub) == kClassTactics) {
+            placed_ = -1, going_ = {}, chase_ = 0;
+            tactics(areas, pad, out);
+            return out;
+        }
+    }
+
     const bool placing = type == kClassPlacement && state == kStateFree && !m.u8(scene + kSceneClosed) && !areas.empty();
     if (!placing) placed_ = -1, going_ = {};
 
@@ -445,7 +485,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         const Action moved = out.action;
         if (action)
             std::erase_if(areas, [](const Area &a) { return a.id >= kAreaTimeout && a.id <= kAreaTactics; });
-        const int first = !action ? kAreaStart : state == kStateReplay ? kAreaReturn : -1;
+        const int first = !action ? kAreaStart : state == kStateReplay ? kAreaReturn : find(areas, kAreaPower) ? kAreaOk : -1;
         Pad p = pad;
         if (look) p.held &= ~uint32_t(kDirections), p.x = p.y = 0;
         if (choose(areas, state * 256 + m.u8(scene + kSceneStep) + (action ? 0 : 0x10000), p, out, action, first)) {

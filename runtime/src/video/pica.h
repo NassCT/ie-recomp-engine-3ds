@@ -94,6 +94,7 @@ void set_frame_interpolation(bool on);
 // 70, one in-between frame as at 60 Hz). picture_rate: what it makes at the moment, 0 for the latter
 void set_picture_rate(double rate);
 double picture_rate();
+bool pictures_move(); // there are in-between pictures now: else the window has nothing new past 60 a second
 // F10: saving each new texture the game uses, for HD texture packs (see gpu.cpp); returns whether on
 bool toggle_texture_dump();
 // after a GX MemoryFill of [start, end): clears the matching widescreen shadow too

@@ -37,7 +37,7 @@ void before_cpu_read(uint32_t addr, uint32_t size);
 void invalidate(uint32_t addr, uint32_t size);
 
 // a VBlank: the screens' next frames while interpolating (see "frame interpolation" in gpu.cpp)
-void vblank();
+void vblank(uint64_t idle_ns); // the time the game spent waiting (kernel::idle_ns)
 // a screen's frame for this VBlank while interpolating (whichever LCD framebuffer the game shows);
 // null otherwise. 0: the top screen, 1: the bottom one
 SDL_GPUTexture *screen_frame(int screen, int *width, int *height, bool *solid_black = nullptr);

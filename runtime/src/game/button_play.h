@@ -118,6 +118,7 @@ public:
     void reset() { *this = Logic{}; }
 
 private:
+    void tactics(const std::vector<Area> &areas, const Pad &pad, Result &out);
     bool choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action,
                 int first = -1);
 
