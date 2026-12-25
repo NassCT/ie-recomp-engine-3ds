@@ -33,4 +33,9 @@ public:
 };
 void set_save_store(SaveStore *store);
 
+// The disk refused the last save (full, unplugged...). Its bytes are kept, and the game goes on with
+// them; retry_refused_saves() hands them to the store again. Any thread, without the kernel lock.
+bool save_refused();
+void retry_refused_saves();
+
 } // namespace hle::fs

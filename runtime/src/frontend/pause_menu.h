@@ -107,6 +107,7 @@ void refresh_state_slots();
 // The Photo page: why the goal replay cannot start now ("" when it can), and the page shown next
 void set_replay_unavailable(const std::string &why);
 void open_photo_page();
+void ask_quit(); // the question of Quit: at once in the open menu, else as soon as it opens
 void open_general_page(); // which has the game's own settings, at its top
 
 bool is_open();
