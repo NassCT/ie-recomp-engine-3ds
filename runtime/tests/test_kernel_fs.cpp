@@ -1620,6 +1620,31 @@ void test_save_store() {
 
 } // namespace
 
+// A loaded state where a thread of higher priority was ready but not yet running: the running thread must be asked
+// to hand over (IE3 stopped for good in a loop waiting for the V-blank). Last: it empties the kernel.
+void test_loaded_state_keeps_the_handover_request() {
+    if (kernel::fixed_clock()) return; // its loops always ask
+    const auto load = [](int32_t other_priority) {
+        auto &k = kernel::k();
+        std::unique_lock lk(k.lock);
+        kernel::retire_all();
+        auto running = kernel::create_thread(0, 0, GUEST_SCRATCH_BASE + 0x4000u, 0x30, /*spawn_host=*/false);
+        auto other = kernel::create_thread(0, 0, GUEST_SCRATCH_BASE + 0x8000u, other_priority, /*spawn_host=*/false);
+        CHECK(running && other);
+        running->state = kernel::ThreadState::Running;
+        k.current = running.get();
+        kernel::resume_loaded();
+        CHECK(k.current == running.get());
+        CHECK(other->state == kernel::ThreadState::Ready);
+        const uint32_t asked = recomp_load_preempt(recomp_preempt_flag);
+        kernel::retire_all(); // before the lock goes: neither thread has guest code to run
+        return asked != 0u;
+    };
+    CHECK(load(0x1a));
+    CHECK(!load(0x30));
+    CHECK(!load(0x31));
+}
+
 int main() {
     test_memory_safety_before_and_after_init();
     test_fs_hardening();
@@ -1633,6 +1658,7 @@ int main() {
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();
+    test_loaded_state_keeps_the_handover_request();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }
