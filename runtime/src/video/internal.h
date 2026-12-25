@@ -179,6 +179,7 @@ struct Texture {
     uint32_t addr = 0, bytes = 0;  // GPU physical address and size of the texel data
     uint32_t width = 0, height = 0, format = 0, wrap_s = 0, wrap_t = 0;
     bool mag_linear = false, min_linear = false;
+    bool clean = false; // clean_pictures.h: its pixels are ours, always smoothed
     bool pow2_w = false, pow2_h = false;
     bool border_s = false, border_t = false;
     Rgba border{};
@@ -250,7 +251,7 @@ inline Rgba sample_texture_cached(const Texture &t, float u, float v) {
     else if (tt > 1e6f) tt = 1e6f;
 
     const int w = int(t.width), h = int(t.height);
-    if (!(t.mag_linear && smooth_textures())) {
+    if (!(t.clean || (t.mag_linear && smooth_textures()))) {
         const int x = floor_clamped_i(s), y = floor_clamped_i(tt);
         if (uint32_t(x) < t.width && uint32_t(y) < t.height) return dec[size_t(y) * t.width + size_t(x)];
         if ((t.border_s && (x < 0 || x >= w)) || (t.border_t && (y < 0 || y >= h))) return t.border;

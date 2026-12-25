@@ -10,6 +10,7 @@
 // linear RGBA8, no-op TEV stages are compacted, opaque pixels use early depth rejection, and
 // a command list's draws are rasterized in parallel by a thread pool (controllable via
 // YW2_3D_THREADS) over interleaved 8-row strips so every pixel sees its triangles in exact order.
+#include "clean_pictures.h"
 #include "internal.h"
 #include "pica.h"
 
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace pica {
@@ -991,10 +993,10 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
             store_bytes(&primary[i], pack_rgba(color_byte(px.attribute(i, 0)), color_byte(px.attribute(i, 1)),
                                                color_byte(px.attribute(i, 2)), color_byte(px.attribute(i, 3))));
     const bool smooth = smooth_textures();
-    if (st.sample_tex[0]) sample_span(st.tex[0], st.tex[0].mag_linear && smooth, px, 4, 5, st.tex0_projected ? 10 : -1, tex[0]);
-    if (st.sample_tex[1]) sample_span(st.tex[1], st.tex[1].mag_linear && smooth, px, 6, 7, -1, tex[1]);
+    if (st.sample_tex[0]) sample_span(st.tex[0], st.tex[0].clean || (st.tex[0].mag_linear && smooth), px, 4, 5, st.tex0_projected ? 10 : -1, tex[0]);
+    if (st.sample_tex[1]) sample_span(st.tex[1], st.tex[1].clean || (st.tex[1].mag_linear && smooth), px, 6, 7, -1, tex[1]);
     if (st.sample_tex[2])
-        sample_span(st.tex[2], st.tex[2].mag_linear && smooth, px, st.tex2_uses_tex1 ? 6 : 8, st.tex2_uses_tex1 ? 7 : 9,
+        sample_span(st.tex[2], st.tex[2].clean || (st.tex[2].mag_linear && smooth), px, st.tex2_uses_tex1 ? 6 : 8, st.tex2_uses_tex1 ? 7 : 9,
                     -1, tex[2]);
     if (st.lighting) {
         Lane<float> q[7];
@@ -1205,6 +1207,25 @@ void latch_rasterizer() {
     }
 }
 
+// The clean picture of a texture (clean_pictures.h) in its place, once there is one: only larger, for the sampler.
+void use_clean(Texture &t) {
+    struct Known {
+        std::shared_ptr<const Rgba[]> of;
+        uint64_t hash;
+    };
+    static std::unordered_map<const Rgba *, Known> known; // by the decoded picture, kept so that its address stays its own
+    if (!t.decoded) return;
+    if (known.size() > 512) known.clear();
+    auto [it, fresh] = known.try_emplace(t.decoded);
+    if (fresh) it->second = {t.decoded_owner, hash_bytes(t.data, t.bytes)};
+    const auto clean = clean_pictures::find(t, it->second.hash, [&](uint8_t *rgba) { std::memcpy(rgba, t.decoded, size_t(t.width) * t.height * 4); });
+    if (!clean) return;
+    t.decoded_owner = std::shared_ptr<const Rgba[]>(clean, reinterpret_cast<const Rgba *>(clean->rgba.data()));
+    t.decoded = t.decoded_owner.get();
+    t.clean = true;
+    t.width *= clean_pictures::kZoom, t.height *= clean_pictures::kZoom;
+}
+
 void latch_tev() {
     uint32_t buffer_config = regs[TEV_BUFFER_CONFIG];
     bool any_buffer_read = false;
@@ -1296,6 +1317,7 @@ void latch_tev() {
     for (int u = 0; u < 3; u++) {
         cur.sample_tex[u] = (used[3 + u] || lighting_reads_tex) && cur.tex[u].data;
         if (cur.sample_tex[u]) ensure_decoded_texture(cur.tex[u]);
+        if (cur.sample_tex[u] && clean_pictures::wanted(cur.tex[u])) use_clean(cur.tex[u]);
     }
 }
 

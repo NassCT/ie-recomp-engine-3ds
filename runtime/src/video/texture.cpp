@@ -614,7 +614,7 @@ Rgba sample_texture(const Texture &t, float u, float v) {
     float s = u * float(t.width), tt = v * float(t.height);
     if (!std::isfinite(s) || !std::isfinite(tt)) return {0, 0, 0, 0};
     s = std::clamp(s, -1e6f, 1e6f), tt = std::clamp(tt, -1e6f, 1e6f);
-    if (!(t.mag_linear && smooth_textures())) return fetch_fallback(t, int(std::floor(s)), int(std::floor(tt)));
+    if (!(t.clean || (t.mag_linear && smooth_textures()))) return fetch_fallback(t, int(std::floor(s)), int(std::floor(tt)));
 
     s -= TEXEL_CENTRE, tt -= TEXEL_CENTRE;
     float fs = std::floor(s), ft = std::floor(tt);

@@ -157,6 +157,7 @@ add_library(runtime OBJECT
     runtime/src/video/picture_lines.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -372,6 +373,7 @@ add_executable(test_video_cro
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
 )
 target_include_directories(test_video_cro PRIVATE runtime/src runtime/include)
@@ -658,6 +660,7 @@ add_executable(test_pica_padded_targets
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -755,6 +758,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/video/shader.cpp
         runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+        runtime/src/video/clean_pictures.cpp
         runtime/src/video/raster.cpp
         runtime/src/video/widescreen.cpp
     )
@@ -786,6 +790,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )

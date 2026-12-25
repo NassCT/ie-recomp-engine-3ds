@@ -24,6 +24,7 @@
 #include "log.h"
 #include "memory.h"
 #include "mods.h"
+#include "video/clean_pictures.h"
 #include "video/upscale.h"
 #include "platform.h"
 #include "video/pica.h"
@@ -313,6 +314,14 @@ struct TexKeyHash {
     }
 };
 std::unordered_map<TexKey, CachedTexture, TexKeyHash> textures;
+// The clean pictures drawn with (clean_pictures.h). Each keeps its picture, so that its address stays its own.
+struct CleanTexture {
+    std::shared_ptr<const clean_pictures::Picture> of;
+    SDL_GPUTexture *tex;
+    uint64_t last_used;
+    bool opaque;
+};
+std::unordered_map<const clean_pictures::Picture *, CleanTexture> clean_textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
 // a dozen draws a frame, and hashing its half a megabyte for each was most of a draw's setup. The
 // game doesn't change a texture in the middle of a list; anything that writes guest memory here
@@ -914,6 +923,28 @@ const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, 
     return r.rgba;
 }
 
+bool is_opaque(const std::vector<uint8_t> &rgba) {
+    size_t i = 3;
+    while (i < rgba.size() && rgba[i] == 255) i += 4;
+    return i >= rgba.size();
+}
+
+// The clean picture of a texture of a 3D scene (clean_pictures.h), or null: the game's is drawn.
+const CleanTexture *clean_texture_for(const Texture &t, uint64_t hash) {
+    auto of = clean_pictures::find(t, hash, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+    if (!of) return nullptr;
+    auto it = clean_textures.find(of.get());
+    if (it == clean_textures.end()) {
+        const uint32_t w = t.width * clean_pictures::kZoom, h = t.height * clean_pictures::kZoom;
+        SDL_GPUTexture *made = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        if (!made) return nullptr;
+        texture_uploads.push_back({made, of->rgba, w, h});
+        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, is_opaque(of->rgba)}).first;
+    }
+    it->second.last_used = use_clock;
+    return &it->second;
+}
+
 SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
                             uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr, // controls_out: ours, or redrawn
                             bool *opaque_out = nullptr) {
@@ -935,9 +966,16 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     auto [known, fresh] = list_hashes.try_emplace((uint64_t(t.addr) << 32) ^ t.bytes);
     if (fresh) known->second = hash_bytes(t.data, t.bytes);
     uint64_t h = known->second;
+    namespace words = game::control_words;
+    if (clean_pictures::wanted(t) && !hd_texture(h) && words::spots(h).empty()) {
+        if (const CleanTexture *clean = clean_texture_for(t, h)) {
+            if (controls_out) *controls_out = true;
+            if (opaque_out) *opaque_out = clean->opaque;
+            return clean->tex;
+        }
+    }
     const TexKey key{t.addr, t.width, t.height, t.format};
     auto it = textures.find(key);
-    namespace words = game::control_words;
     const uint32_t words_version = words::version();
     const bool again = redrawn_textures() && !redrawn_too_big; // read once: it can change at any time
     const bool letters = text_look() != TextLook::Console;
@@ -1008,9 +1046,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
         if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
     }
-    size_t i = 3;
-    while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
-    it->second.opaque = i >= u.rgba.size();
+    it->second.opaque = is_opaque(u.rgba);
     if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1254,6 +1290,11 @@ void trim_caches(uint64_t idle) {
             ++it;
         }
     }
+    std::erase_if(clean_textures, [&](const auto &c) {
+        if (use_clock - c.second.last_used <= idle) return false;
+        SDL_ReleaseGPUTexture(dev, c.second.tex);
+        return true;
+    });
     std::erase_if(surfaces, [&](const std::unique_ptr<Surface> &s) {
         if (use_clock - s->last_used <= idle || s->drawn) return false;
         SDL_ReleaseGPUTexture(dev, s->tex);
@@ -1897,8 +1938,10 @@ void shutdown() {
     for (auto &[key, c] : textures)
         if (c.tex) SDL_ReleaseGPUTexture(dev, c.tex);
     for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
+    for (auto &[of, c] : clean_textures) SDL_ReleaseGPUTexture(dev, c.tex);
     replaced_textures.clear();
     textures.clear();
+    clean_textures.clear();
 
     for (auto &s : surfaces) {
         if (s->tex) SDL_ReleaseGPUTexture(dev, s->tex);
