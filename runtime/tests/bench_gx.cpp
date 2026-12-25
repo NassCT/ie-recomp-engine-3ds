@@ -3,7 +3,7 @@
 // docs/development/RENDERER-BENCH.md
 //
 //   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
-//   [--clean-textures] (docs/SMOOTH-3D.md)
+//   [--clean-textures] [--round-models] (docs/SMOOTH-3D.md)
 //   bench_gx <file.gxcap> --photo <yaw,pitch,roll,right,up,forward,zoom,hide 2D> <picture>: through photo mode's
 //   camera, the two screens in <picture>0.ppm and <picture>1.ppm
 //
@@ -105,6 +105,7 @@ int main(int argc, char **argv) {
         else if (a == "--margin") margin = std::atoi(next());
         else if (a == "--threads") threads = std::atoi(next());
         else if (a == "--repeat") repeat = std::max(1, std::atoi(next()));
+        else if (a == "--round-models") pica::set_round_models(true);
         else if (a == "--clean-textures") pica::clean_pictures::set(true, true);
         else if (a == "--smooth") smooth = std::atoi(next()) != 0;
         else if (a == "--sums") sums = next();

@@ -745,6 +745,15 @@ else()
 endif()
 add_test(NAME test_photo_camera COMMAND test_photo_camera)
 
+add_executable(test_round_models runtime/tests/test_round_models.cpp)
+target_include_directories(test_round_models PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_round_models PRIVATE /W4)
+else()
+    target_compile_options(test_round_models PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_round_models COMMAND test_round_models)
+
 # the software renderer against its plain references; the second time with simd4.h's loops, as on a processor without SSE2
 foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
     add_executable(${equiv}

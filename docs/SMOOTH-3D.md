@@ -1,0 +1,47 @@
+# Rounder models, cleaner textures
+
+Two experiments, **off, and in no menu**, the same as on the DS engine (its `docs/graphics/SMOOTH-3D.md`). They are set by the environment; only `1` turns them on:
+
+| Variable | What it does | Code |
+|---|---|---|
+| `NTR_SMOOTH_MODELS=1` | the models follow a curved surface: heads, balls and arms are round | `video/round_models.h`, `rounding` in `video/pica.cpp` |
+| `NTR_CLEAN_TEXTURES=1` | the textures of the models and of the scenery are drawn again 4 times larger, without staircases or speckles | `video/clean_texture.h`, `video/clean_pictures.cpp` |
+
+Both work with the graphics card's renderer and with the processor's. Nothing of the game is changed or stored: all is made while playing, from what the game sends to its GPU. The picture the game itself could read back in memory has them too when the processor draws at the size of the 3DS; whether it ever reads it is not checked.
+
+## Rounder models
+
+Each triangle is cut into 16 whose new corners lie on a curved PN triangle (Vlachos et al. 2001). The game sends no normals, so they are found again: the corners go back in space through the inverse of the projection (constants 86 to 89 of the vertex programs, as for the photo mode), those at the same place are joined, and each gets the mean of the triangles around it.
+
+- The game sends a model in hundreds of strips of a few triangles, and the shape of one depends on its neighbours. So a command list is read twice: once to know where its triangles are, with nothing drawn and everything it changed put back, then to draw it. The vertices are worked out once for both.
+- Two triangles that turn by more than 50° keep a sharp side between them (`kCrease`). A side that would bend by less than half a pixel stays straight (`kSeen`). A side is curved once for all the triangles that have it, so no gap opens.
+- The black outline is a second, larger model that the game draws inside out: it is rounded in the same way, and still follows the first one.
+- All the triangles of a draw are cut, or none, and a draw that was cut goes on being cut for 600 lists: the 60 pictures a second of the GPU renderer match a draw to the same one of the picture before by its number of triangles.
+- Only what has a perspective and a depth test.
+
+## Cleaner textures
+
+How a texture is cleaned is written in the DS engine's document; the file is the same. Here:
+
+- Two threads make the pictures. A texture is the game's until its clean one is ready. They are kept by content, up to 96 MB.
+- The game's models are drawn without looking at the transparency of their textures, and their empty pixels have a color: the lines between the fingers. The picture made for such a draw has all its pixels full (`ignores_alpha`).
+- Left as they are: menus and other flat drawings, letters, the characters of the towns (their pixels are the game's look), textures over 256 x 256, pictures of an HD pack and those that show our keys.
+
+## Seeing it
+
+```
+NTR_SMOOTH_MODELS=1 NTR_CLEAN_TEXTURES=1 clockwork --play <dump>
+bench_gx <recording>.gxcap --scale 4 --round-models --clean-textures --photo 0,0,0,0,0,0,1,0 <picture>
+```
+
+## Cost
+
+Processor renderer, ×1, four shared cores, best of 30, whole recordings of 24 commands (120 for the town). The ratios are worth more than the milliseconds:
+
+| Recording | As it is | Rounder models |
+|---|---|---|
+| Technique « Tornade noire » | 19 ms | 54 ms |
+| Technique « Passage en force » | 23 ms | 73 ms |
+| Town | 50 ms | 85 ms |
+
+At ×4 « Tornade noire » goes from 157 to 210 ms, and to 243 ms with cleaner textures too. It is not measured on a player's PC, nor on a real graphics card.

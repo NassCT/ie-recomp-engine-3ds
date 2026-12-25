@@ -76,6 +76,8 @@ int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
+// Rounder 3D models (round_models.h; experiment, off: NTR_SMOOTH_MODELS=1). Not while a list is drawn.
+void set_round_models(bool on);
 // The game's own pictures drawn again, up to four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
 // Can change at any time. NTR_REDRAWN=1 or 0 wins.
 enum class TextLook { Console, Game, Sharp }; // [video] text_font: ds, game_hd, sharp
