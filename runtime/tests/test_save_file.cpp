@@ -346,6 +346,26 @@ void damaged(const fs::path &base) {
         f.settled(image);
     }
     {
+        Folder f(base, "zeros"); // a power cut: the size is right and nothing was written
+        CHECK(f.commit(image));
+        put(f.dat, Image(kImageSize, 0));
+        CHECK(f.open().source == Source::Repaired && f.kept("damaged", std::string(kImageSize, '\0')));
+        f.settled(image);
+        SaveVault v(f.dat); // and our file with it
+        std::string error;
+        v.keep_copy("20261222-100000", 3, error);
+        put(f.dat, Image(kImageSize, 0));
+        put(f.ours, std::string(500, '\0'));
+        CHECK(f.open().image == image);
+        f.settled(image);
+    }
+    {
+        Folder f(base, "zeros-alone"); // a game that was never saved
+        put(f.dat, Image(kImageSize, 0));
+        CHECK(f.open().source == Source::Import);
+        f.settled(Image(kImageSize, 0));
+    }
+    {
         Folder f(base, "both");
         SaveVault v(f.dat);
         std::string error;

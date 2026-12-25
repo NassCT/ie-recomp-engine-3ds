@@ -151,4 +151,13 @@ void install_save_store(const std::string &engine) {
     hle::fs::set_save_store(store);
 }
 
+int check_save(const std::filesystem::path &path) {
+    if (!Store({}).owns(path)) return 2;
+    const SaveVault::Opened opened = SaveVault(path).open();
+    for (const std::string &note : opened.notes) LOG("[save] %s", note.c_str());
+    // Read again from the disk: what could not be written is not repaired.
+    const SaveVault::Opened again = SaveVault(path).open();
+    return again.source == SaveVault::Source::Ours && image_usable(again.image) ? 0 : 1;
+}
+
 } // namespace game
