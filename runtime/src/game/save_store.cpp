@@ -9,6 +9,7 @@
 #include "log.h"
 #include "save_vault.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -62,6 +63,10 @@ public:
         if (opened.source != SaveVault::Source::Ours && opened.source != SaveVault::Source::None) {
             LOG("[save] %s: %s", path.filename().string().c_str(), source_name(opened.source));
         }
+        if (opened.lost) { // the game opens it several times: said once
+            if (!lost_told_) news_ = SaveNews::Lost;
+            lost_told_ = true;
+        } else if (opened.source == SaveVault::Source::Repaired) news_ = SaveNews::Repaired;
         keep_summary(opened.image);
         if (opened.image.size() != kImageSize) return false;
         bytes = std::move(opened.image);
@@ -72,7 +77,9 @@ public:
         std::lock_guard lk(lock_);
         SaveVault &v = vault(path);
         std::string error;
-        const bool ok = v.commit(bytes, {time_text("%Y-%m-%dT%H:%M:%SZ"), "game", engine_}, error);
+        std::vector<std::string> notes;
+        const bool ok = v.commit(bytes, {time_text("%Y-%m-%dT%H:%M:%SZ"), "game", engine_}, error, &notes);
+        for (const std::string &note : notes) LOG("[save] %s", note.c_str());
         if (!error.empty()) LOG("[save] %s", error.c_str());
         disk_.failed = !ok;
         if (ok) keep_summary(bytes);
@@ -100,6 +107,8 @@ public:
         return disk_;
     }
 
+    SaveNews take_news() { return news_.exchange(SaveNews::None); }
+
     bool hidden(const std::string &name) const override { return SaveVault::companion(name); }
 
 private:
@@ -116,6 +125,8 @@ private:
 
     std::mutex lock_;
     SaveOnDisk disk_;
+    std::atomic<SaveNews> news_{SaveNews::None};
+    bool lost_told_ = false;
     std::map<std::filesystem::path, SaveVault> vaults_;
     std::string engine_, last_stamp_;
     int same_second_ = 1;
@@ -127,6 +138,7 @@ namespace {
 Store *store = nullptr; // never freed: a guest thread may still save while the process ends
 }
 
+SaveNews take_save_news() { return store ? store->take_news() : SaveNews::None; }
 SaveOnDisk save_on_disk() { return store ? store->on_disk() : SaveOnDisk{}; }
 
 void install_save_store(const std::string &engine) {

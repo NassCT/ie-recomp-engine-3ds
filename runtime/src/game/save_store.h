@@ -25,4 +25,9 @@ struct SaveOnDisk {
 };
 SaveOnDisk save_on_disk();
 
+// What the player has to know of the save just read, once: it was damaged, and a good copy was taken back, or there was none
+// (a new game; the damaged file is in the history folder).
+enum class SaveNews { None, Repaired, Lost };
+SaveNews take_save_news();
+
 } // namespace game

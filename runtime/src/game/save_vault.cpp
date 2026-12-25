@@ -187,15 +187,15 @@ std::string SaveVault::console_print() {
     return print_;
 }
 
-void SaveVault::set_aside(const fs::path &file, const char *why, std::vector<std::string> &notes) {
+bool SaveVault::set_aside(const fs::path &file, const char *why, std::vector<std::string> &notes) {
     const std::optional<std::string> bytes = read_file(file);
-    if (!bytes) return;
+    if (!bytes) return !is_file(file);
     const std::string stem = std::string(why) + "-" + now("%Y%m%d-%H%M%S");
     fs::path to;
     for (int n = 1; n < 1000; n++) {
         to = history_dir() / (stem + (n > 1 ? "-" + std::to_string(n) : "") + utf8_string(file.extension()));
         if (!is_file(to)) break;
-        if (read_file(to) == bytes) return; // the same thing is kept already
+        if (read_file(to) == bytes) return true; // the same thing is kept already
     }
     std::string error;
     if (write_file(to, bytes->data(), bytes->size(), error)) {
@@ -203,7 +203,7 @@ void SaveVault::set_aside(const fs::path &file, const char *why, std::vector<std
                         utf8_string(to.filename()));
     } else {
         notes.push_back(error);
-        return;
+        return false;
     }
     // One of these for each edit, import or download: the oldest of the same kind go.
     std::vector<fs::path> kept;
@@ -220,6 +220,7 @@ void SaveVault::set_aside(const fs::path &file, const char *why, std::vector<std
         return key(a) < key(b);
     });
     for (size_t k = 0; k + kSetAsideKept < kept.size(); k++) fs::remove(kept[k], ec);
+    return true;
 }
 
 // The newest copy of the history that still reads, set-aside files left out.
@@ -307,6 +308,7 @@ SaveVault::Opened SaveVault::open() {
         } else {
             set_aside(console_, "damaged", out.notes);
             out.notes.push_back("the .dat is damaged and there is no copy: new game");
+            out.lost = true;
         }
         if (our_bytes) set_aside(ours_, "damaged", out.notes);
     }
@@ -327,9 +329,20 @@ SaveVault::Opened SaveVault::open() {
     return out;
 }
 
-bool SaveVault::commit(const Image &image, const SaveInfo &info, std::string &error) {
+bool SaveVault::commit(const Image &image, const SaveInfo &info, std::string &error, std::vector<std::string> *notes) {
     error.clear();
-    const std::string mark = std::to_string(image_checksum(image)) + " " + console_print();
+    const std::string seen = print_, there = console_print();
+    // Another .dat was put there while the game was running: it is replaced, but kept in the history.
+    if (!seen.empty() && there != seen) {
+        std::vector<std::string> kept;
+        if (!set_aside(console_, "replaced", kept)) {
+            print_ = seen; // the next commit tries again
+            error = kept.empty() ? "the .dat changed and cannot be read" : kept.back();
+            return false;
+        }
+        if (notes) *notes = std::move(kept);
+    }
+    const std::string mark = std::to_string(image_checksum(image)) + " " + there;
     // 1. the note that a commit of this content began, 2. our file, 3. the export, 4. the note goes.
     // Cut after 1: the note names a file that is not there yet, the old save stays. Cut after 2:
     // open() sees the note and finishes the export, unless the .dat was changed in between.
