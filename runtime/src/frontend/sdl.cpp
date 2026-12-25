@@ -2318,7 +2318,35 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // Localized HUD toast shown briefly over the bottom edge (screenshots, etc.)
     std::string message;
     uint64_t message_until = 0;
-    auto show_message = [&](std::string text) { message = std::move(text), message_until = SDL_GetTicks() + 2800; };
+    auto show_message = [&](std::string text, uint64_t ms = 2800) {
+        message = std::move(text), message_until = SDL_GetTicks() + ms;
+    };
+    // The disk refused the game's save (full, unplugged...), which the game may not say: the player is told, again every
+    // 30 seconds while it lasts, and once when the save is written at last. It is tried again every 5 seconds, away from
+    // the picture: a disk can take its time to refuse.
+    uint64_t refused_told = 0, refused_tried = 0, close_asked = 0; // when (ms), 0: not
+    static std::atomic<bool> refused_trying{false};
+    auto refused_save_tick = [&](bool hidden) { // `hidden`: no message can be seen now
+        const uint64_t now = std::max<uint64_t>(SDL_GetTicks(), 1);
+        if (!hle::fs::save_refused()) {
+            if (refused_told && !hidden) show_message(ui::L("Your save is written now."), 4000), refused_told = 0;
+            refused_tried = close_asked = 0;
+            return;
+        }
+        if (!hidden && close_asked && now - close_asked > 3000) close_asked = 0; // the player stayed
+        if (!hidden && (!refused_told || now - refused_told >= 30000)) {
+            show_message(ui::L("Your save could not be written: the disk may be full. Make room and keep the game open, it tries again by itself."),
+                         10000);
+            refused_told = now;
+        }
+        if (!refused_tried) refused_tried = now;
+        if (now - refused_tried < 5000 || refused_trying.exchange(true)) return;
+        refused_tried = now;
+        std::thread([] {
+            hle::fs::retry_refused_saves();
+            refused_trying.store(false);
+        }).detach();
+    };
 
     SDL_Texture *textures[2];
     for (int i = 0; i < 2; i++) {
@@ -3160,6 +3188,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         pica::gx_capture::request();
         preview_st.asked = std::max<uint64_t>(SDL_GetTicks(), 1);
+    };
+
+    // The window is closed while the disk refuses the last save: Quit's question first, once. Closing the window again goes
+    // through. SDL says the same close twice (the window's, then the program's): both within a second count for one.
+    auto hold_close = [&] {
+        if (termination_requested || !hle::fs::save_refused()) return false;
+        const uint64_t now = std::max<uint64_t>(SDL_GetTicks(), 1);
+        if (close_asked) return now - close_asked < 1000;
+        close_asked = now;
+        if (!paused) open_menu();
+        pause_menu::ask_quit();
+        return true;
     };
 
     // the pause shortcut: pauses, freezes on a double press, resumes (as on DS, run_pause)
@@ -4204,6 +4244,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         while (SDL_PollEvent(&e)) {
             pause_menu::track_input_device(e);
             if (e.type == SDL_EVENT_QUIT) {
+                if (hold_close()) continue;
                 clean_shutdown(0, termination_requested ? "terminated by signal" : "closed the window");
             }
             if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
@@ -4212,6 +4253,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     continue;
                 }
                 if (e.window.windowID == main_win_id) {
+                    if (hold_close()) continue;
                     clean_shutdown(0, "closed the window");
                 }
                 continue;
@@ -4597,6 +4639,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (std::string completed_toast; screenshot_writer.take_toast(completed_toast)) {
             show_message(std::move(completed_toast));
         }
+        refused_save_tick(paused);
 
         // smart layout: follow what the game shows, once it has shown it for a few frames (standalone Clockwork only)
         if (!paused && !s.ie_ini_active && !s.second_window && s.single_screen && s.smart_layout) {

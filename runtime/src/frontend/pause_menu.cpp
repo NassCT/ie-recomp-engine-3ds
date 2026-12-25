@@ -6,6 +6,7 @@
 #include "display_preview.h"
 #include "game/game_settings.h"
 #include "goal_replay.h"
+#include "hle/fs.h"
 #include "video/pica.h"
 #include "mods.h"
 #include "nav_ring.h"
@@ -4006,10 +4007,15 @@ void draw_confirm_modal() {
     const char *title = kind == ConfirmModal::Restart ? ui::L("Restart")
                         : kind == ConfirmModal::Quit  ? ui::L("Quit the game")
                                                       : ui::L("Restore this page");
-    const char *question = kind == ConfirmModal::Restart
-                               ? ui::L("Go back to the title screen? Progress since the last save will be lost.")
-                           : kind == ConfirmModal::Quit ? ui::L("Close the game? Progress since the last save will be lost.")
-                                                        : ui::L("Put this page's settings back to their defaults?");
+    const bool refused = hle::fs::save_refused(); // the disk did not take the last save
+    const char *question =
+        kind == ConfirmModal::Restart
+            ? refused ? ui::L("Go back to the title screen? Your last save could not be written: it will be lost.")
+                      : ui::L("Go back to the title screen? Progress since the last save will be lost.")
+        : kind == ConfirmModal::Quit
+            ? refused ? ui::L("Close the game? Your last save could not be written: it will be lost.")
+                      : ui::L("Close the game? Progress since the last save will be lost.")
+            : ui::L("Put this page's settings back to their defaults?");
     const char *yes = kind == ConfirmModal::Restart ? ui::L("Restart")
                       : kind == ConfirmModal::Quit  ? ui::L("Quit")
                                                     : ui::L("Restore");
@@ -4225,6 +4231,10 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
     g_st.replay_shown = shown;
 }
 void open_photo_page() { g_st.page = kPagePhoto; }
+void ask_quit() {
+    g_st.confirm_modal = ConfirmModal::Quit;
+    g_st.open_confirm_popup = true;
+}
 void open_general_page() { g_st.page = kPageGeneral, g_st.reset_page_scroll = true; }
 
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
