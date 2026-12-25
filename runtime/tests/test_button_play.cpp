@@ -621,6 +621,27 @@ void test_second_way() {
     m.scene(kAction, 0x0B, 0x0C);
     l.frame(m, kManager, {});
     CHECK(!l.stopped() && l.second_way);
+
+    // L let go before A and the direction: the run is finished, and what is still held does not replace it
+    m.scene(kAction, 4, 0);
+    live(l, m, {});
+    for (int i = 0; i < 20; i++) l.frame(m, kManager, press(0, kL));
+    l.frame(m, kManager, press(kA, kL));
+    for (int i = 0; i < 4; i++) l.frame(m, kManager, press(0, kL | kA | kLeft));
+    r = l.frame(m, kManager, press(0, kA | kLeft));
+    CHECK(!l.stopped() && r.action.kind == Action::Path && !r.action.first && r.action.player == 1);
+    CHECK(live(l, m, press(0, kA | kLeft)).action.kind == Action::None);
+    CHECK(live(l, m, press(0, kLeft)).action.kind == Action::None);
+    live(l, m, {});
+    CHECK(live(l, m, press(0, kLeft)).action.kind == Action::Run);
+
+    // the older way chosen in the menu while the match waits: it goes on
+    live(l, m, {});
+    l.frame(m, kManager, press(kL)), l.frame(m, kManager, {});
+    CHECK(l.stopped());
+    l.second_way = false;
+    l.frame(m, kManager, {});
+    CHECK(!l.stopped());
 }
 
 } // namespace

@@ -163,6 +163,8 @@ private:
     bool orders_ = false, l_down_ = false;
     int l_frames_ = 0, steer_frames_ = 0;
     bool drawing_ = false; // A held during the orders: the end of the run being drawn, the last place given to the game
+    uint32_t drawn_ = 0;      // the players given a run during the orders (bits)
+    bool keep_runs_ = false;  // the orders just ended with something still held
     double pen_x_ = 0, pen_z_ = 0, point_x_ = 0, point_z_ = 0;
 };
 

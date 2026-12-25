@@ -7,6 +7,20 @@
 namespace ntr {
 
 inline constexpr UiText kUiPtBr[] = {
+    {"Before",
+     "Anterior"},
+    {"Match with the buttons",
+     "Partida com os botões"},
+    {"New (trial)",
+     "Novo (teste)"},
+    {"New: our player is picked and stops by himself, a white arrow shows who gets the pass, and L stops the match to draw the runs. Before: the older way.",
+     "Novo: nosso jogador é escolhido e para sozinho, uma seta branca mostra quem recebe o passe, e L para a partida para traçar as corridas. Anterior: o modo antigo."},
+    {"Orders",
+     "Ordens"},
+    {"Path",
+     "Traçar"},
+    {"Play",
+     "Jogar"},
     {"\n\nDump your cartridge without modifications.",
      "\n\nFaça o dump do seu cartucho sem modificações."},
     {"\nExpected: ",

@@ -421,7 +421,7 @@ struct Logic::Moment {
     const std::vector<Area> &areas;
     const Goal &goal;
     int kicker;
-    bool holding, has_goal, near_goal, look, waits, aimed; // `waits`: a restart or a penalty, nobody runs
+    bool holding, has_goal, near_goal, look, waits, can_stop, aimed; // `waits`: a restart or a penalty, nobody runs; `can_stop`: not a shoot-out
     double dx, dz;
 };
 
@@ -482,6 +482,7 @@ void Logic::give_orders(const Moment &now, const Pad &pad, Result &out) {
     if ((pad.down & kA) && !drawing_) {
         if (now.waits) return; // the kicker of a restart keeps his order
         drawing_ = true;
+        drawn_ |= 1u << me;
         pen_x_ = f.p[me].x, pen_z_ = f.p[me].z;
         place(pen_x_, pen_z_, true);
     } else if (drawing_) {
@@ -512,14 +513,25 @@ void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
     const Field &f = now.f;
     // L: held as long as the orders last, or a tap to begin and a tap to end.
     const bool l = pad.held & kL, was = orders_;
-    out.taken |= kL;
-    if (l && !l_down_) orders_ = !orders_, l_frames_ = 0;
+    if (now.can_stop) out.taken |= kL;
+    if (!now.can_stop) orders_ = false;
+    else if (l && !l_down_) orders_ = !orders_, l_frames_ = 0;
     else if (l) l_frames_++;
     else if (l_down_ && orders_ && l_frames_ > 15) orders_ = false;
     l_down_ = l;
     if (orders_ != was) {
+        const bool unfinished = !orders_ && drawing_ && ours(f, selected_) && std::hypot(pen_x_ - point_x_, pen_z_ - point_z_) >= 6;
         drawing_ = false, ran_ = -1, hand_ = 0;
         out.log = orders_ ? "orders, the match waits" : "the match goes on";
+        if (orders_) drawn_ = 0;
+        else keep_runs_ = drawn_ != 0;
+        if (unfinished) { // L let go before A: the end of the run
+            out.action = {};
+            out.action.kind = Action::Path;
+            out.action.player = selected_;
+            out.action.world_x = fixed(pen_x_), out.action.world_z = fixed(pen_z_);
+            return;
+        }
     }
     if (orders_) {
         out.taken |= kDirections;
@@ -552,7 +564,7 @@ void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
         out.view.hints.push_back({"A", "Go for the ball"});
         out.view.hints.push_back({"X", "Switch player"});
     }
-    out.view.hints.push_back({"L", "Orders"});
+    if (now.can_stop) out.view.hints.push_back({"L", "Orders"});
     if (timeout) out.view.hints.push_back({"SELECT", "Time-out"});
 
     if (kicker >= 0 && (pad.down & (kA | kB))) {
@@ -597,7 +609,9 @@ void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
         out.log = text("player %d", selected_);
         return;
     }
-    if (me < 0 || set_piece || now.look || now.waits) return;
+    // What was held to draw a run does not replace it as the match goes on: let go first.
+    if (!now.aimed && !(pad.held & kA)) keep_runs_ = false;
+    if (me < 0 || set_piece || now.look || now.waits || (keep_runs_ && (drawn_ >> me & 1))) return;
     if (!now.holding && me == f.receiver) return; // he goes for the pass by himself
     if (now.aimed) {
         run(out, me, f.p[me].x + now.dx * 48, f.p[me].z + now.dz * 48);
@@ -699,7 +713,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     if (timeout) out.taken |= kSelect;
     double dx = 0, dz = 0;
     const bool aimed = !look && direction(pad, dx, dz);
-    if (!second_way) steered_ = aimed;
+    if (!second_way) steered_ = aimed, orders_ = drawing_ = false; // changed in the menu while the match waited
     Goal there;
     const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
     if (second_way) {
@@ -707,7 +721,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
         const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
         const uint32_t restart = match && m.readable(match + kRestart, 1) ? m.u8(match + kRestart) : 0;
         const bool waits = restart && (f.holder < 0 || restart == kPenalty || restart == kPenaltyOther);
-        open_play({f, areas, there, kicker, holding, has_goal, near_goal, look, waits, aimed, dx, dz}, pad, out);
+        open_play({f, areas, there, kicker, holding, has_goal, near_goal, look, waits, type == kClassAction, aimed, dx, dz}, pad, out);
         steered_ = aimed;
         return out;
     }

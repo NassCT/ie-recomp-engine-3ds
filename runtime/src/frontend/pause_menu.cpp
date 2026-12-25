@@ -3856,6 +3856,7 @@ void restore_page() {
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();
+        if (g_st.cb.on_controls_reset) g_st.cb.on_controls_reset();
         break;
     case kPagePhoto:
         s.photo_size = d.photo_size;

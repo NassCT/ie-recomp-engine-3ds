@@ -3346,6 +3346,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int replay_speed = 100;      // its speed: 100, 50 or 25 %
 
     std::vector<SDL_Gamepad *> pads;
+    menu_cb.on_controls_reset = [&] { // the defaults have the Nintendo letters
+        if (!pads.empty()) follow_letters(pads.back());
+    };
 
     // ---- Photo mode (as on DS, roadmap 7.6): the game stopped on the picture on screen, with
     // our overlays hidden; contrast, saturation, brightness, vignette and tones; the touch screen
