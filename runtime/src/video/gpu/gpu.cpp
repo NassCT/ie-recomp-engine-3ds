@@ -1597,6 +1597,10 @@ struct Queue {
     bool shown = false;     // the game shows this queue at the moment (screen_frame)
 
     void reset() { ready.clear(), latest = -1, priming = true; }
+    void drop() {
+        for (SDL_GPUTexture *t : tex) retire_lcd_texture_locked(t);
+        tex.clear(), solid_black.clear(), w = h = next = 0, reset();
+    }
     int take_slot() {
         // `latest` and the one before it may still be on the screen
         while (ready.size() + 3 > tex.size() && !ready.empty()) latest = ready.front().slot, ready.pop_front();
@@ -1632,9 +1636,12 @@ struct Motion {
     SmoothClock clock;               // off (rate 0): one in-between frame, shown at a VBlank. Under lcd_lock
     SmoothClock::Plan between;       // the in-between frames of the frame being drawn
     Queue queue;                     // under lcd_lock
-    double target_px = 0, screen_px = 0; // of its last frame
+    double target_bytes = 0, screen_px = 0; // one in-between frame's targets, and the screen's (last frame)
+    double drawn_bytes = 0;                 // targets that got in-between frames in this one
+    bool no_memory = false;                 // the graphics card had none left for this frame's
+    bool given_up = false;                  // nor for a single one
 
-    size_t mids() const { return moving ? size_t(between.count) : 0; }
+    size_t mids() const { return moving && !no_memory ? size_t(between.count) : 0; }
 };
 Motion motion[2]; // top, bottom
 
@@ -1722,7 +1729,7 @@ FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t 
 
 bool twin_live(const Surface *s) {
     const Motion &m = motion[s->twin_of];
-    return m.moving && s->twin_frame == m.serial && s->twins.size() >= m.mids();
+    return m.mids() && s->twin_frame == m.serial && s->twins.size() >= m.mids();
 }
 
 // `out` (a copy of `now`) moved `t` of the way from `last` to `now`: position, and the normal
@@ -1854,12 +1861,21 @@ void sync_twins(SDL_GPUCommandBuffer *cmd, const std::vector<Surface *> &reloade
     if (copy.empty()) return;
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
     for (Surface *s : copy) {
-        const size_t mids = motion[s->twin_of].mids();
-        while (s->twins.size() < mids)
-            s->twins.push_back(s->depth
-                                   ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
-                                   : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER));
+        Motion &mo = motion[s->twin_of];
+        const size_t mids = mo.mids();
+        while (s->twins.size() < mids) {
+            const auto format = s->depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            SDL_GPUTexture *t = try_make_texture(s->tw, s->th, format,
+                                                 s->depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+                                                          : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            if (!t) {
+                mo.no_memory = true; // (this frame goes without, and plan_between makes fewer)
+                break;
+            }
+            s->twins.push_back(t);
+        }
+        if (mo.no_memory) continue;
+        if (s->twin_frame != mo.serial) mo.drawn_bytes += double(s->tw) * s->th * 4;
         for (size_t m = 0; m < mids; m++) {
             SDL_GPUTextureLocation from{}, to{};
             from.texture = s->tex, to.texture = s->twins[m];
@@ -1868,6 +1884,8 @@ void sync_twins(SDL_GPUCommandBuffer *cmd, const std::vector<Surface *> &reloade
         s->twin_frame = motion[s->twin_of].serial;
     }
     SDL_EndGPUCopyPass(pass);
+    for (DrawRec &d : batch)
+        if (motion[screen_of(d.color)].no_memory) d.mids = 0;
 }
 
 void release_twins(const Motion &m) {
@@ -1919,11 +1937,16 @@ struct SmoothRate {
         const double per_vblank = rate * kVblankNs / 1e9;
         double sum = 0;
         for (const Motion &m : motion)
-            sum += (per_vblank * SmoothClock::kFrame + 1) * m.target_px * 8 + (per_vblank * 6.5 + 4) * m.screen_px * 4;
+            sum += (per_vblank * SmoothClock::kFrame + 1) * m.target_bytes + (per_vblank * 6.5 + 4) * m.screen_px * 4;
         return sum;
     }
-    double choose(double asked, bool too_many) {
+    double choose(double asked, bool too_many, bool no_memory) {
         if (asked != wanted) wanted = now = asked, rest = 0;
+        if (no_memory) {
+            rest = kLongestRest, again = vblanks.load() + rest;
+            now = lower(now);
+            LOG("[video] smooth 3D: no graphics memory left; %.0f a second for now", now ? now : 60.0);
+        }
         if (too_many && now > 0) {
             rest = rest ? std::min(rest * 2, kLongestRest) : kFirstRest;
             again = vblanks.load() + rest;
@@ -1944,8 +1967,9 @@ void plan_between(Motion &m) {
     static const bool fixed_clock = std::getenv("YW2_FIXED_CLOCK") != nullptr; // the VBlanks don't follow the time
     const double asked = rate_wanted.load(std::memory_order_acquire);
     SDL_LockMutex(lcd_lock);
-    const double rate = m.on && !fixed_clock && asked >= SmoothClock::kFrom
-                            ? smooth_rate.choose(std::min(asked, SmoothClock::kMost), m.clock.too_many())
+    // (from its second frame on: what it takes is not known before)
+    const double rate = m.on && !fixed_clock && asked >= SmoothClock::kFrom && m.target_bytes > 0
+                            ? smooth_rate.choose(std::min(asked, SmoothClock::kMost), m.clock.too_many(), m.no_memory)
                             : 0;
     const bool changed = rate != m.clock.rate();
     if (changed) {
@@ -1957,7 +1981,8 @@ void plan_between(Motion &m) {
     if (rate) m.between = m.clock.plan();
     else m.between = SmoothClock::Plan{}, m.between.count = 1, m.between.at[0] = 0.5f; // halfway: a frame every second VBlank
     SDL_UnlockMutex(lcd_lock);
-    if (changed) release_twins(m);
+    if (changed || m.no_memory) release_twins(m);
+    m.no_memory = false;
 }
 
 // a screen's frame is done: the next one is interpolated from it
@@ -1972,10 +1997,20 @@ void end_interp_frame(Motion &m) {
     m.right_eye = m.had_right_eye, m.had_right_eye = false;
     bool want = interp_wanted.load();
     if (m.on && !want) release_twins(m), m.last.clear();
-    m.on = want;
+    if (m.no_memory && !m.clock.rate()) m.given_up = true; // not even one: none until it is chosen again
+    if (!want) m.given_up = false;
+    m.on = want && !m.given_up;
     // a game drawing every VBlank (movies, some menus) has no gap to fill
     m.cadence = 0.75f * m.cadence + 0.25f * float(std::min<uint64_t>(std::max<uint64_t>(interval, 1), 4));
     m.moving = m.on && m.cadence > 1.5f;
+    if (m.drawn_bytes > 0) m.target_bytes = m.drawn_bytes;
+    m.drawn_bytes = 0;
+    // (those of targets no longer drawn to: another resolution)
+    for (auto &s : surfaces)
+        if (!s->twins.empty() && &motion[s->twin_of] == &m && m.serial > s->twin_frame + 60) {
+            for (SDL_GPUTexture *t : s->twins) SDL_ReleaseGPUTexture(dev, t);
+            s->twins.clear();
+        }
     plan_between(m);
     static const bool stats = std::getenv("YW2_FPS") != nullptr;
     if (stats && m.on && ++interp_stats.frames == 300) {
@@ -3373,16 +3408,22 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     std::vector<SDL_GPUTexture *> q_mid_tex;
     if (queue) {
         const size_t size = queue_size(mo->clock);
-        mo->target_px = double(src->tw) * src->th, mo->screen_px = double(w) * h;
+        mo->screen_px = double(w) * h;
         if (q.w != w || q.h != h || q.tex.size() != size) {
             for (auto *&t : q.tex) retire_lcd_texture_locked(t);
             q.tex.assign(size, nullptr), q.solid_black.assign(size, 0);
             for (auto *&t : q.tex) {
-                t = make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+                t = try_make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+                if (!t) mo->no_memory = true;
+                if (!t) break;
             }
             q.w = w, q.h = h, q.next = 0, q.reset();
+            if (mo->no_memory) q.drop(), queue = mid = false; // this frame is shown as the game made it
         }
+    }
+    if (mo && !mo->on && !q.tex.empty()) q.drop();
+    if (queue) {
         for (int m = 0; mid && m < mo->between.count; m++) {
             qmids.push_back(q.take_slot());
             q_mid_tex.push_back(q.tex[size_t(qmids.back())]);
@@ -3605,7 +3646,11 @@ void release_lcd_texture(SDL_GPUTexture *texture) {
 namespace pica {
 void set_frame_interpolation(bool on) { gpu::interp_wanted.store(on, std::memory_order_release); }
 void set_picture_rate(double rate) { gpu::rate_wanted.store(rate, std::memory_order_release); }
-double picture_rate() { return gpu::rate_shown.load(std::memory_order_acquire); }
+double picture_rate() { // (a screen the game no longer draws keeps its own)
+    const double wanted = gpu::rate_wanted.load(std::memory_order_acquire);
+    if (!gpu::interp_wanted.load(std::memory_order_acquire) || wanted < gpu::SmoothClock::kFrom) return 0;
+    return std::min(wanted, gpu::rate_shown.load(std::memory_order_acquire));
+}
 bool toggle_texture_dump() {
     bool cur = gpu::dumping.load(std::memory_order_relaxed);
     while (!gpu::dumping.compare_exchange_weak(cur, !cur, std::memory_order_acq_rel)) {}
