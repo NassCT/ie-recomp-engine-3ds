@@ -1611,6 +1611,71 @@ void test_save_store() {
     f = nullptr;
     same('c');
 
+    // The disk refuses the save (here a file stands where its folder was): the game is told, the old save stays whole, and
+    // the refused one is written once the disk takes it, though the game closed it long ago.
+    constexpr uint32_t WHOLE = GUEST_SCRATCH_BASE + 0x100000u;
+    mem::commit(WHOLE, 65536);
+    const auto write_all = [&](char byte) {
+        std::memset(mem::ptr(WHOLE), byte, 65536);
+        f = open();
+        const uint32_t result = run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 65536u, 0u, 0u, WHOLE});
+        run(*f, {(0x0808u << 16)});
+        f = nullptr;
+        return result;
+    };
+    const stdfs::path folder = dat.parent_path(), away = folder.parent_path() / "away";
+    const auto refuse = [&](bool on) {
+        if (on) {
+            stdfs::rename(folder, away);
+            std::ofstream(folder) << "x";
+        } else {
+            stdfs::remove(folder);
+            stdfs::rename(away, folder);
+        }
+    };
+    static std::atomic<int> told{0};
+    hle::fs::set_save_write_callback([](const stdfs::path &, uint64_t bytes) { told += bytes == 65536; });
+    f = open(); // the game has its save open while the disk goes away
+    refuse(true);
+    std::memset(mem::ptr(WHOLE), 'd', 65536);
+    CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 65536u, 0u, 0u, WHOLE}) != kernel::RESULT_OK);
+    CHECK(run(*f, {(0x0808u << 16)}) == kernel::RESULT_OK);
+    f = nullptr;
+    CHECK(hle::fs::save_refused() && told == 0);
+    hle::fs::retry_refused_saves();
+    CHECK(hle::fs::save_refused());
+    refuse(false);
+    same('c');
+    std::ofstream(dat, std::ios::binary) << std::string(65536, 'x'); // the player put another save there meanwhile
+    hle::fs::retry_refused_saves();
+    CHECK(!hle::fs::save_refused() && told == 1 && hle::fs::refused_saves_written() == 1);
+    same('d');
+    int kept_x = 0;
+    for (const auto &e : stdfs::directory_iterator(dat.parent_path() / "history" / "ina3O_save.dat"))
+        kept_x += e.path().filename().string().starts_with("replaced-") && file(e.path())[0] == 'x';
+    CHECK(kept_x == 1);
+    // refused, then deleted by the game: it does not come back
+    const auto drop = [&] {
+        f = open();
+        refuse(true);
+        std::memset(mem::ptr(WHOLE), 'z', 65536);
+        CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 65536u, 0u, 0u, WHOLE}) != kernel::RESULT_OK);
+        run(*f, {(0x0808u << 16)});
+        f = nullptr;
+        refuse(false);
+        CHECK(hle::fs::save_refused());
+        CHECK(run(*fs_svc, {(0x0804u << 16) | (5u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 0u, PATH}, out) == kernel::RESULT_OK);
+        CHECK(!hle::fs::save_refused());
+        hle::fs::retry_refused_saves();
+        CHECK(!stdfs::exists(dat) && hle::fs::refused_saves_written() == 1);
+    };
+    drop();
+    CHECK(run(*fs_svc, {(0x0808u << 16) | (8u << 6) | 2u, 0u, lo, hi, 3u, uint32_t(name.size() + 1), 0u, 65536u, 0u, 0u,
+                        PATH}) == kernel::RESULT_OK);
+    CHECK(write_all('e') == kernel::RESULT_OK && told == 3); // at the write, and when it is closed
+    same('e');
+    hle::fs::set_save_write_callback(nullptr);
+
     // the game formats its save: a new folder, the last save in the history
     CHECK(run(*fs_svc, format) == kernel::RESULT_OK);
     CHECK(!stdfs::exists(dat) && !stdfs::exists(ours));
