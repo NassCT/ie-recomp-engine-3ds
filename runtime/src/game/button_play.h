@@ -70,10 +70,11 @@ struct Area {
 
 // What the game is asked for on this frame.
 struct Action {
-    enum Kind { None, Run, Kick, Press, Move, Command } kind = None;
-    int player = -1;            // Run, Move
+    enum Kind { None, Run, Kick, Press, Move, Command, Path } kind = None;
+    int player = -1;            // Run, Move, Path
+    bool first = false;         // Path: his drawn run is forgotten, else a place is added to it
     int place = -1;             // Command: in the game's list (match_view.h)
-    int32_t world_x = 0, world_z = 0; // Run, Kick: a place of the field (20.12)
+    int32_t world_x = 0, world_z = 0; // Run, Kick, Path: a place of the field (20.12)
     int x = 0, y = 0;           // Press: the point (320 x 240). Move: where the stylus holds him (field units; the view may
                                 // still move before the game looks at it)
 };
@@ -81,7 +82,7 @@ struct Action {
 enum class Screen { None, Play, Choice };
 
 struct Hint {
-    const char *button; // "A", "B", "X", "Y", "R", "SELECT"
+    const char *button; // "A", "B", "X", "Y", "L", "R", "SELECT"
     const char *text;   // English, the key of the interface's translations
 };
 
@@ -91,6 +92,8 @@ struct View {
     bool marker = false;
     int player = -1; // the one they move on the field, a roster id
     int marker_x = 0, marker_y = 0;
+    bool target = false; // the team-mate a pass would go to
+    int target_x = 0, target_y = 0;
     bool choice = false;
     bool tap = false; // the game waits for a tap anywhere, which A gives
     Area area{};
@@ -115,11 +118,25 @@ class Logic {
 public:
     // One frame of the game, on its input. `scene` is the play manager.
     Result frame(const Memory &m, uint32_t manager, const Pad &pad);
-    void reset() { *this = Logic{}; }
+    void reset() {
+        const bool way = second_way;
+        *this = Logic{};
+        second_way = way;
+    }
+
+    // The second way to play a match, as in the DS games ([game] button_style; docs/BUTTON-PLAY.md): our player is picked
+    // by himself and stops with the direction, the team-mate a pass goes to is shown, L stops the match to draw the runs.
+    bool second_way = false;
+    bool stopped() const { return orders_; } // the match waits for the orders
 
 private:
     bool choose(const std::vector<Area> &areas, uint32_t key, const Pad &pad, Result &out, bool in_action,
                 int first = -1);
+
+    struct Moment; // what open play has read of this frame
+    void open_play(const Moment &now, const Pad &pad, Result &out);
+    void pick_defender(const Moment &now, bool aimed);
+    void give_orders(const Moment &now, const Pad &pad, Result &out);
 
     void field_choice(const Memory &m, const Pad &pad, Result &out);
 
@@ -138,6 +155,15 @@ private:
     uint32_t choices_ = 0; // which set of areas `choice_` belongs to
     int choice_ = 0;
     bool steered_ = false; // a direction was held on the last frame
+
+    int hand_ = 0;         // frames left of a choice made with X
+    uint32_t tried_ = 0;   // the players X has picked during it (bits)
+    int ran_ = -1;         // the player running where the direction points: he stops with it
+    int target_ = -1;      // the team-mate a pass goes to
+    bool orders_ = false, l_down_ = false;
+    int l_frames_ = 0, steer_frames_ = 0;
+    bool drawing_ = false; // A held during the orders: the end of the run being drawn, the last place given to the game
+    double pen_x_ = 0, pen_z_ = 0, point_x_ = 0, point_z_ = 0;
 };
 
 } // namespace game::button_play

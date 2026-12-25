@@ -401,6 +401,7 @@ void Settings::load() {
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "ui_language") ui_language = v; // one the menu lacks shows English
         else if (k == "button_play") button_play = b;
+        else if (k == "button_style") button_style = v == "first" ? "first" : "second";
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
@@ -505,6 +506,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     language = v.ctr_language;
     text_speed = v.text_speed;
     button_play = v.button_play;
+    button_style = v.button_style;
     match_difficulty = v.match_difficulty;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
@@ -604,6 +606,7 @@ void Settings::save() const {
         v.ctr_language = language;
         v.text_speed = normalize_text_speed(text_speed);
         v.button_play = button_play;
+        v.button_style = button_style;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
@@ -720,6 +723,7 @@ void Settings::save() const {
           << "language=" << language << "\n"
           << "ui_language=" << ui_language << "\n"
           << "button_play=" << button_play << "\n"
+          << "button_style=" << button_style << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"

@@ -48,6 +48,11 @@ constexpr uint32_t kTouchDispatch = 0x00C9A23Cu; // (manager, {u16 x, y, touchin
 constexpr uint32_t kEventPad = 0x00CE11BCu, kStylusLifted = 0x4000u;
 constexpr uint32_t kKick = 0x00D312D8u;          // (scene, x, y, world x, world z, from the shoot button)
 constexpr uint32_t kStartRun = 0x00EED184u;      // (match, player): the action of a run drawn by the stylus
+constexpr uint32_t kForgetRun = 0x00DF6738u;     // (player): his drawn run
+constexpr uint32_t kInField = 0x00EF3FC4u;       // (match, player, x, z, to x, to z): the nearest place he may run to
+// Open play asks its scene for "something of yours is on" (a dialogue) before each part of a frame of the match
+// (0x00D2B8F0, 0x00D2BEBC, 0x00D35E38), and lets it wait: the same answer holds it while L gives the orders.
+constexpr uint32_t kSceneWaits = 0x00DE26B8u, kPlayScene = 0x00F3DEF8u;
 constexpr uint32_t kHeld = 0x00E1E4D0u;          // (placement, x, y): what the stylus does there, first the player it holds
 constexpr uint32_t kPlayManager = 0x00F3CCA4u;   // the class of the matches' screen manager
 constexpr uint32_t kMatch = 0x08B1E0C0u;         // a pointer to the match
@@ -163,6 +168,30 @@ void start_run(Ctx *ctx, const Action &a) {
     }
 }
 
+// One more place of the run the stylus draws, as the game's own handler adds it (0x00E06828): ten at most, inside the
+// field, never the last one twice. The game draws the arrow.
+void draw_run(Ctx *ctx, const Action &a) {
+    const uint32_t roster = memory.u32(kRoster), list = memory.u32(roster + 8), match = memory.u32(kMatch);
+    const uint32_t player = memory.u32(list + 4 * uint32_t(a.player));
+    if (a.first) {
+        call_game(ctx, kForgetRun, {player, 0, 0, 0, 0, 0});
+        return;
+    }
+    const uint32_t motion = memory.u32(player + 0x88), count = memory.u8(motion + 0x85);
+    if (count >= 10) return;
+    GuestCalls game(ctx); // room for the place
+    const uint32_t at = game.scratch();
+    mem::write32(at, uint32_t(a.world_x));
+    mem::write32(at + 4, uint32_t(a.world_z));
+    game.call(kInField, {match, player, uint32_t(a.world_x), uint32_t(a.world_z), at, at + 4});
+    const uint32_t x = memory.u32(at), z = memory.u32(at + 4), place = motion + 0x34 + 8 * count;
+    if (count && memory.u32(place - 8) == x && memory.u32(place - 4) == z) return;
+    mem::write32(place, x);
+    mem::write32(place + 4, z);
+    *mem::ptr(motion + 0x85) = uint8_t(count + 1);
+    game.call(kStartRun, {match, player});
+}
+
 // The placement keeps what the stylus holds: +0x0F down, +0x10 our player (-1: none), +0x1C begun, +0x20 where,
 // +0x28 what else it could be (0: nothing). Set for one call of its routine, then as with the stylus up.
 void move_player(Ctx *ctx, uint32_t scene, const Action &a) {
@@ -225,6 +254,9 @@ void on_pad(Ctx *ctx) {
     pad.held = split_select(ctx->r[2], select);
     pad.x = float(in.circle_x) / 156.0f;
     pad.y = -float(in.circle_y) / 156.0f;
+    static uint32_t loads_met = 0;
+    if (const uint32_t loads = savestate::loads(); loads != loads_met) logic.reset(), loads_met = loads; // the orders of before
+    logic.second_way = second_way.load(std::memory_order_relaxed);
     Result r = logic.frame(memory, manager, pad);
     const int clicked = in.command != clicked_before ? int(in.command) - 1 : -1;
     clicked_before = in.command;
@@ -315,6 +347,8 @@ bool on_touch(Ctx *ctx, RecompFn fn) {
         press_y = a.y * 4 / 5;
     } else if (!busy && a.kind == Action::Run) {
         start_run(ctx, a);
+    } else if (!busy && a.kind == Action::Path) {
+        draw_run(ctx, a);
     } else if (!busy && a.kind == Action::Kick) {
         const int x = (a.world_x >> 12) - int32_t(memory.u32(kCameraX));
         const int z = (a.world_z >> 12) - int32_t(memory.u32(kCameraZ));
@@ -431,8 +465,15 @@ bool on_volume(Ctx *ctx) {
     return true;
 }
 
+bool hold_match(Ctx *ctx) {
+    if (!logic.stopped() || !playing() || memory.u32(ctx->r[0]) != kPlayScene) return false;
+    ctx->r[0] = 1;
+    return true;
+}
+
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == music_volume::kSetVolume) return on_volume(ctx);
+    if (target == kSceneWaits) return hold_match(ctx);
     if (target == kPadDispatch) play_harder(ctx);
     if (target == kEventPad) {
         if (playing() && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
@@ -478,7 +519,7 @@ bool reading() { // from the window's thread: a value read in the middle of a ch
 
 void install() {
     installed.store(true, std::memory_order_release);
-    kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad, music_volume::kSetVolume}, on_call);
+    kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad, kSceneWaits, music_volume::kSetVolume}, on_call);
 }
 
 match_view::Match match_shown(int &line) {

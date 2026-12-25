@@ -134,6 +134,7 @@ struct IeConfigValues {
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
     bool button_play = true;         // the matches with the buttons (game/button_play.h)
+    std::string button_style = "second"; // second (on trial) or first
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;

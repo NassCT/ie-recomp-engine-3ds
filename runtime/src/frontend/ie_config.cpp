@@ -462,6 +462,9 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "rewind_seconds = 30\n"
       << "; The matches with the buttons (move, pass, shoot); false: with the stylus or the mouse, as on the 3DS.\n"
       << "button_play = true\n"
+      << "; The way they are played: second (on trial: our player is picked and stops by himself, L stops the match for\n"
+      << "; the orders) or first (the one of before).\n"
+      << "button_style = second\n"
       << "; How fast the letters of a dialogue appear: game (the original), fast or instant (a page at once).\n"
       << "text_speed = game\n"
       << "; Match difficulty: normal (the original game), hard or expert (the rival team presses, marks, makes\n"
@@ -648,6 +651,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
     v.button_play = ini.get_bool("game", "button_play", true);
+    v.button_style = to_lower_ascii(trim_ascii(ini.get("game", "button_style", "second"))) == "first" ? "first" : "second";
     v.text_speed = normalize_text_speed(ini.get("game", "text_speed", "game"));
     v.match_difficulty = normalize_match_difficulty(ini.get("game", "match_difficulty", "normal"));
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
@@ -771,6 +775,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("game", "language", v.game_language);
     ini.set("game", "button_play", v.button_play ? "true" : "false");
+    ini.set("game", "button_style", v.button_style);
     ini.set("game", "text_speed", normalize_text_speed(v.text_speed));
     ini.set("game", "match_difficulty", normalize_match_difficulty(v.match_difficulty));
     ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));

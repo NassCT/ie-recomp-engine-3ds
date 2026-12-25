@@ -7,6 +7,10 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **Une nouvelle façon de jouer les matchs avec les boutons, comme sur IE1 et IE2** (demande de Nass, essai ; Pause › Commandes › « Match avec les boutons », `[game] button_style`). L'ancienne reste, au choix.
+  - Le joueur s'arrête quand on lâche le stick. Sans le ballon, le mieux placé est choisi tout seul ; celui qui va recevoir une passe l'est tout de suite.
+  - Une flèche blanche montre qui recevra la passe.
+  - L arrête le match : on passe d'un joueur à l'autre avec le stick, et A tenu trace sa course, avec la flèche verte du jeu. En relâchant L, tout le monde part. La Frénésie reste sur R.
 - **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
   - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
   - Un bouton coupe le son, à côté du volume.

@@ -2669,6 +2669,14 @@ void draw_controls_page() {
     if (toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
                    ui::L("On: the buttons do what the stylus does, matches included (move, pass, shoot). Off: as on the 3DS, a match is played with the stylus or the mouse.")))
         s.save();
+    if (s.button_play) {
+        int way = s.button_style == "first" ? 1 : 0;
+        if (choice_row("ctrl_button_style", ui::L("Match with the buttons"), way, {ui::L("New (trial)"), ui::L("Before")},
+                       ui::L("New: our player is picked and stops by himself, a white arrow shows who gets the pass, and L stops the match to draw the runs. Before: the older way."))) {
+            s.button_style = way ? "first" : "second";
+            s.save();
+        }
+    }
 
     const bool is_pad = g_st.controls_tab == 1;
     section_header(ui::L("3DS BUTTONS"));
@@ -3843,6 +3851,7 @@ void restore_page() {
         s.cursor_speed = d.cursor_speed;
         s.cursor_acceleration = d.cursor_acceleration;
         s.button_play = d.button_play;
+        s.button_style = d.button_style;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
         s.save();

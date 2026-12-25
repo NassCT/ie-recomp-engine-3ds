@@ -122,6 +122,7 @@ struct Settings {
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
     bool button_play = true;         // [game] the matches with the buttons; false: with the stylus, as on the console
+    std::string button_style = "second"; // [game] the way they are played: second (on trial) or first (game/button_play.h)
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time
