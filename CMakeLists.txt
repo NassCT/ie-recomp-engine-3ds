@@ -635,6 +635,15 @@ else()
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
 
+add_executable(test_smooth_clock runtime/tests/test_smooth_clock.cpp)
+target_include_directories(test_smooth_clock PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_smooth_clock PRIVATE /W4)
+else()
+    target_compile_options(test_smooth_clock PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_smooth_clock COMMAND test_smooth_clock)
+
 add_executable(test_pica_padded_targets
     runtime/tests/test_pica_padded_targets.cpp
     runtime/src/log.cpp

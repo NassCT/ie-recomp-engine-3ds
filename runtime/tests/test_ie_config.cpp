@@ -212,6 +212,13 @@ static void test_fps_cap_filter_icons_and_pip() {
         "button_icons = bogus\n");
     IeConfigValues fb = load_ie_values(bad, 16.0f / 9.0f, 60.0f);
     CHECK(fb.fps_cap == 60);
+    // no limit, kept as written
+    IniFile free;
+    free.parse("[video]\nfps_cap = unlimited\n");
+    const IeConfigValues fv = load_ie_values(free, 16.0f / 9.0f, 60.0f);
+    CHECK(fv.fps_cap == 0);
+    store_ie_values(free, fv);
+    CHECK(free.serialize().find("fps_cap = unlimited\n") != std::string::npos);
     CHECK(fb.api == "vulkan");
     CHECK(fb.gpu_renderer == true);
     CHECK(fb.pip_spot == "bottom-right");

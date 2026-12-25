@@ -36,11 +36,14 @@ void before_cpu_read(uint32_t addr, uint32_t size);
 // the CPU wrote to [addr, addr + size): GPU copies of that memory must be reloaded
 void invalidate(uint32_t addr, uint32_t size);
 
-// a VBlank: the top screen's next frame while interpolating (see "frame interpolation" in gpu.cpp)
+// a VBlank: the screens' next frames while interpolating (see "frame interpolation" in gpu.cpp)
 void vblank();
-// the top screen's frame for this VBlank while interpolating (whichever LCD framebuffer the game
-// shows); null otherwise
-SDL_GPUTexture *top_frame(int *width, int *height, bool *solid_black = nullptr);
+// a screen's frame for this VBlank while interpolating (whichever LCD framebuffer the game shows);
+// null otherwise. 0: the top screen, 1: the bottom one
+SDL_GPUTexture *screen_frame(int screen, int *width, int *height, bool *solid_black = nullptr);
+// its picture for the refresh being drawn, on a screen faster than 60 Hz (set_picture_rate), while the
+// game shows its 3D; null otherwise. Asked for once for each picture of the window
+SDL_GPUTexture *screen_frame_now(int screen, int *width, int *height, bool *solid_black);
 
 // the latest GPU-rendered image in an LCD framebuffer (upright, screen orientation), if any
 SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_black = nullptr);

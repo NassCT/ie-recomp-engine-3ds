@@ -14,11 +14,13 @@
 //
 // Frame interpolation (see the section below): the games draw at 30 fps; each draw is also drawn a
 // second time, halfway between its place in the last frame and this one, into twin surfaces, which
-// make an in-between frame shown one VBlank before the game's own (through a short queue).
+// make an in-between frame shown one VBlank before the game's own (through a short queue). On a screen
+// faster than 60 Hz there are more of them, one for each refresh (smooth_clock.h).
 #include "gpu.h"
 #include "blend_const.h"
 #include "in_flight.h"
 #include "shader_select.h"
+#include "smooth_clock.h"
 
 #include "game/control_words.h"
 #include "log.h"
@@ -136,9 +138,10 @@ struct Surface {
     uint64_t guest_hash;
     uint64_t verified_gen = 0; // list_gen when guest_hash was last verified unchanged
     uint64_t last_used;        // use_clock when last drawn to or sampled
-    // frame interpolation: the same image as drawn halfway between the last frame and this one
-    // (same size and format), holding this frame's in-between image when twin_frame is the frame
-    SDL_GPUTexture *twin = nullptr;
+    // frame interpolation: the same image as drawn between the last frame and this one, one for each
+    // in-between frame (same size and format), holding this frame's images when twin_frame is the frame
+    std::vector<SDL_GPUTexture *> twins;
+    int twin_of = 0; // the screen whose frame it is (motion)
     uint64_t twin_frame = UINT64_MAX;
 
     uint32_t bpp() const { return depth ? (format == 0 ? 2 : format == 3 ? 4 : 3) : fb_bpp(format); }
@@ -463,9 +466,13 @@ struct DrawRec {
     float depth_map[4];
     uint32_t first, count;
     // frame interpolation: the draw across frames (see match_key), its triangles before culling, and
-    // where its in-between vertices are (in `vertices`, after the batch's own)
+    // where its in-between vertices are (in `vertices`, after the batch's own), for each of the
+    // in-between frames, `mids` of them. The triangles that face away are kept too (`hidden`): others
+    // do halfway, on something that turns
     uint64_t match = 0;
-    uint32_t tris = 0, ifirst = 0;
+    uint32_t tris = 0, hfirst = 0, hcount = 0, cull = 0;
+    size_t mids = 0;
+    uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
     bool interpolated = false;
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
@@ -516,6 +523,9 @@ float refit_ax = 1, refit_bx = 0, refit_ay = 1, refit_by = 0;
 // per triangle in `vertices`: its index among its draw's triangles before culling, which is the
 // same from frame to frame while the vertex count after culling isn't (frame interpolation)
 std::vector<uint32_t> tri_ids;
+bool cur_hidden = false;             // the current draw's culled triangles are kept here
+std::vector<GpuVertex> hidden;
+std::vector<uint32_t> hidden_ids;    // as tri_ids
 
 // decodes a guest color buffer to RGBA rows in memory order
 std::vector<uint8_t> read_guest(const Surface &s) {
@@ -1257,7 +1267,7 @@ void trim_caches(uint64_t idle) {
     std::erase_if(surfaces, [&](const std::unique_ptr<Surface> &s) {
         if (use_clock - s->last_used <= idle || s->drawn) return false;
         SDL_ReleaseGPUTexture(dev, s->tex);
-        if (s->twin) SDL_ReleaseGPUTexture(dev, s->twin);
+        for (SDL_GPUTexture *t : s->twins) SDL_ReleaseGPUTexture(dev, t);
         return true;
     });
     std::erase_if(staging_pool, [&](const StagingTex &e) {
@@ -1516,19 +1526,22 @@ void apply_pending_invalidations() {
 // each frame as a copy of its surface, before the frame first draws to it.
 //
 // The game keeps 30 fps on average, but its frames don't land on the VBlanks evenly: one done just
-// after a VBlank takes three, the next one then only one. So the top screen's frames (in-between
-// and the game's, alternately) go through a short queue, one per VBlank (TopQueue), which rides
+// after a VBlank takes three, the next one then only one. So the screen's frames (in-between
+// and the game's, alternately) go through a short queue, one per VBlank (Queue), which rides
 // out a late frame, whichever framebuffer the game put them in.
+//
+// On a screen faster than 60 Hz (or with no limit, see set_picture_rate), the same is done with several
+// in-between frames, each drawn for the moment it is shown at, and the queue goes on with the screen's
+// refreshes instead of the VBlanks: see smooth_clock.h, which counts the time, and screen_frame_now.
+//
+// Each screen by itself (Motion): Inazuma Eleven 3 shows its towns and pitches on the bottom one.
 
 std::atomic<bool> interp_wanted{false};
-bool interp_on = false;    // recording frames (the setting, as of the frame being drawn)
-bool interp_this = false;  // this frame gets an in-between frame: the last one took two VBlanks
-uint64_t frame_serial = 0; // top-screen frames done, for Surface::twin_frame
 uint64_t last_trimmed_clock = 0;
 std::atomic<uint64_t> vblanks{0};
-uint64_t last_frame_vblank = 0;
-float cadence = 1;               // VBlanks per top-screen frame, averaged
-constexpr float INTERP_T = 0.5f; // halfway: a frame every second VBlank
+constexpr double kVblankNs = 16715000; // as in hle/gsp.cpp
+std::atomic<double> rate_wanted{0}; // pictures a second (set_picture_rate)
+std::atomic<double> rate_shown{0};  // those made now, for the other threads (0: one in-between frame, at a VBlank)
 constexpr float JUMP = 0.5f;     // mean movement (in clip-space units) past which a draw jumped
 
 // a frame's draws as drawn: for each, by match key (draws alike share one), its triangles before
@@ -1536,22 +1549,24 @@ constexpr float JUMP = 0.5f;     // mean movement (in clip-space units) past whi
 struct FrameRecord {
     struct Draw {
         uint32_t tris, slots; // count, and its first entry in `slots`
+        uint32_t order;       // its place among the frame's draws
         float cx, cy;         // its vertices' mean place in normalized device coordinates
         bool taken = false;   // matched to a draw of the next frame
     };
     std::unordered_map<uint64_t, std::vector<Draw>> draws;
     std::vector<int32_t> slots;
     std::vector<GpuVertex> verts;
-    void clear() { draws.clear(), slots.clear(), verts.clear(); }
+    uint32_t count = 0;  // draws
+    uint32_t follow = 0; // the draw of the frame before that comes after the last one matched
+    void clear() { draws.clear(), slots.clear(), verts.clear(), count = follow = 0; }
 };
-FrameRecord last_frame, this_frame;
-int moved_3d = 0, jumped_3d = 0; // this frame's matched 3D draws, and those that jumped
 // for YW2_FPS: in-between frames made, and draws drawn into them (matched to last frame's, jumped)
 struct InterpStats {
     int frames = 0, mids = 0, draws = 0, matched = 0, jumped = 0;
     int intervals[4] = {}; // frames that took 1, 2, 3, 4+ VBlanks
-    int not_planned = 0, no_twin = 0, cut = 0; // top frames without an in-between one, by why
-    std::atomic<int> repeats{0}, dropped{0};   // VBlanks that showed nothing new; frames dropped to catch up
+    int not_planned = 0, no_twin = 0, cut = 0; // frames without an in-between one, by why
+    // VBlanks (or refreshes, see SmoothClock) that showed nothing new; frames dropped to catch up; new ones shown
+    std::atomic<int> repeats{0}, dropped{0}, shown{0};
 
     void reset() {
         frames = mids = draws = matched = jumped = 0;
@@ -1559,14 +1574,80 @@ struct InterpStats {
         not_planned = no_twin = cut = 0;
         repeats.store(0, std::memory_order_relaxed);
         dropped.store(0, std::memory_order_relaxed);
+        shown.store(0, std::memory_order_relaxed);
     }
 } interp_stats;
+
+// A screen's frames while interpolating, shown one per VBlank (see above). It keeps `depth`
+// frames ready after the game adds its own: three at 30 fps (the next VBlank's, the in-between one
+// and the game's), so a frame that comes a VBlank late still finds one; one at 60 fps
+struct Queue {
+    struct Ready {
+        int slot;
+        int64_t tick; // of `smooth`, when it is on: when it is shown
+    };
+    std::vector<SDL_GPUTexture *> tex;
+    std::vector<char> solid_black;
+    int w = 0, h = 0, next = 0, latest = -1;
+    std::deque<Ready> ready;
+    size_t depth = 1;
+    bool priming = true;    // ran dry: waits for `depth` frames before going on
+    uint64_t last_push = 0; // `vblanks` when a frame last came
+    uint32_t addr = 0;      // the LCD framebuffer the game put its last frame in
+    bool shown = false;     // the game shows this queue at the moment (screen_frame)
+
+    void reset() { ready.clear(), latest = -1, priming = true; }
+    int take_slot() {
+        // `latest` and the one before it may still be on the screen
+        while (ready.size() + 3 > tex.size() && !ready.empty()) latest = ready.front().slot, ready.pop_front();
+        const int slot = next;
+        next = (next + 1) % int(tex.size());
+        return slot;
+    }
+    // everything due at `tick`; false: nothing new
+    bool go_to(int64_t tick) {
+        bool any = false;
+        for (; !ready.empty() && ready.front().tick <= tick; ready.pop_front()) latest = ready.front().slot, any = true;
+        return any;
+    }
+    // a picture due at `tick`, in place of what was planned from there on
+    void add(int slot, int64_t tick) {
+        while (!ready.empty() && ready.back().tick >= tick) ready.pop_back();
+        ready.push_back({slot, tick});
+    }
+};
+
+// What moves on one screen of the console. The top one also has the pictures drawn for neither.
+struct Motion {
+    bool on = false;         // recording frames (the setting, as of the frame being drawn)
+    bool moving = false;     // this frame gets in-between frames: the last ones took two VBlanks
+    // the console's 3D: the same frame drawn again for the right eye, which nothing shows
+    bool right_eye = false;      // being drawn now, as the last frame had one
+    bool had_right_eye = false;  // this frame
+    uint64_t serial = 0;     // frames done, for Surface::twin_frame
+    uint64_t last_vblank = 0;
+    float cadence = 1;       // VBlanks per frame, averaged
+    FrameRecord last, now;
+    int seen_3d = 0, lost_3d = 0;    // this frame's 3D draws, and those that jumped or were not there before
+    SmoothClock clock;               // off (rate 0): one in-between frame, shown at a VBlank. Under lcd_lock
+    SmoothClock::Plan between;       // the in-between frames of the frame being drawn
+    Queue queue;                     // under lcd_lock
+    double target_px = 0, screen_px = 0; // of its last frame
+
+    size_t mids() const { return moving ? size_t(between.count) : 0; }
+};
+Motion motion[2]; // top, bottom
+
+int screen_of(const Surface *s) { return s->screen == ScreenKind::Bottom ? 1 : 0; }
+
+// whether what is drawn to it now takes part, with the triangles that face away
+bool keeps_hidden(const Surface *s) { return motion[screen_of(s)].on && !motion[screen_of(s)].right_eye; }
 
 uint64_t mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x9E3779B97F4A7C15ull + (h >> 29); }
 
 // the current draw in any frame: what it draws to and with, and its triangles before culling.
 // Draws alike (ground tiles, people sharing a model) share a key, and each is matched to the one
-// nearest it last frame (see centroid): by their order, one coming into view or leaving it would
+// nearest it last frame (see nearest_last): by their order, one coming into view or leaving it would
 // pair every draw after it with its neighbour, drawn stretched halfway between the two
 uint64_t match_key(const DrawRec &d) {
     uint64_t h = mix(mix(mix(1, d.color->addr), cur_tex0), cur_tris);
@@ -1586,22 +1667,63 @@ void centroid(const GpuVertex *v, uint32_t count, float &cx, float &cy) {
     cx = n ? float(x / n) : 0.0f, cy = n ? float(y / n) : 0.0f;
 }
 
-// last frame's draw like `key` nearest (cx, cy) with `tris` triangles, not matched yet; null: none
-FrameRecord::Draw *nearest_last(uint64_t key, uint32_t tris, float cx, float cy) {
+// how far a vertex went on screen from one frame to the next; negative: behind the eye in one of them.
+// A vertex next to the eye (ground under the camera) lands far off the screen, where a small step is a
+// huge one, and would make its whole draw look like it jumped (then drawn where it is now, cracks open
+// against its neighbours): counted at the edge
+float went(const GpuVertex &a, const GpuVertex &b) {
+    if (a.pos[3] <= 1e-4f || b.pos[3] <= 1e-4f) return -1;
+    const auto on_screen = [](float c, float w) { return std::clamp(c / w, -1.5f, 1.5f); };
+    return std::fabs(on_screen(a.pos[0], a.pos[3]) - on_screen(b.pos[0], b.pos[3])) +
+           std::fabs(on_screen(a.pos[1], a.pos[3]) - on_screen(b.pos[1], b.pos[3]));
+}
+
+using Triangles = std::vector<std::pair<uint32_t, const GpuVertex *>>; // of a draw: index and vertices
+
+const GpuVertex *triangle_of(const FrameRecord &frame, const FrameRecord::Draw &draw, uint32_t id) {
+    const int32_t slot = frame.slots[draw.slots + id];
+    return slot < 0 ? nullptr : &frame.verts[size_t(slot)];
+}
+
+// last frame's draw like `key` that this one comes from, not matched yet; null: none. The game draws its
+// models piece by piece, in the same order from one frame to the next: the draw that follows the last one
+// matched, unless another is much nearer (`follow`: its place). Nearest alone, by the vertices, would
+// swap the pieces of two balls, or two tiles of the ground that both leave the screen
+FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, float cx, float cy,
+                                const Triangles &tris, uint32_t &follow) {
     auto it = last_frame.draws.find(key);
     if (it == last_frame.draws.end()) return nullptr;
-    FrameRecord::Draw *best = nullptr;
-    float best_d = 0;
-    for (FrameRecord::Draw &c : it->second) {
-        if (c.taken || c.tris != tris) continue;
-        float d = (c.cx - cx) * (c.cx - cx) + (c.cy - cy) * (c.cy - cy);
-        if (!best || d < best_d) best = &c, best_d = d;
+    FrameRecord::Draw *best = nullptr, *next = nullptr;
+    size_t left = 0;
+    for (FrameRecord::Draw &c : it->second)
+        if (!c.taken && c.tris == count) left++, best = &c;
+    if (left > 1) {
+        best = nullptr;
+        float best_d = 0, next_d = 0;
+        const size_t step = std::max<size_t>(1, tris.size() / 8); // enough of them to tell
+        for (FrameRecord::Draw &c : it->second) {
+            if (c.taken || c.tris != count) continue;
+            float sum = 0;
+            int n = 0;
+            for (size_t i = 0; i < tris.size(); i += step) {
+                const GpuVertex *l = triangle_of(last_frame, c, tris[i].first);
+                for (int k = 0; l && k < 3; k++)
+                    if (const float far = went(l[k], tris[i].second[k]); far >= 0) sum += far, n++;
+            }
+            const float d = n ? sum / float(n) : std::fabs(c.cx - cx) + std::fabs(c.cy - cy);
+            if (!best || d < best_d) best = &c, best_d = d;
+            if (c.order == follow) next = &c, next_d = d;
+        }
+        if (next && next_d <= JUMP && next_d <= 4 * best_d + 0.05f) best = next;
     }
-    if (best) best->taken = true;
+    if (best) best->taken = true, follow = best->order + 1;
     return best;
 }
 
-bool twin_live(const Surface *s) { return s->twin && s->twin_frame == frame_serial; }
+bool twin_live(const Surface *s) {
+    const Motion &m = motion[s->twin_of];
+    return m.moving && s->twin_frame == m.serial && s->twins.size() >= m.mids();
+}
 
 // `out` (a copy of `now`) moved `t` of the way from `last` to `now`: position, and the normal
 // quaternion and view vector that light it
@@ -1616,59 +1738,95 @@ void lerp_vertex(GpuVertex &out, const GpuVertex &last, const GpuVertex &now, fl
     for (int c = 0; c < 3; c++) out.view[c] = last.view[c] + (now.view[c] - last.view[c]) * t;
 }
 
-// records the batch's draws for the next frame and, in a frame that gets an in-between frame,
+// whether a triangle faces away, as in triangle()
+bool faces_away(uint32_t cull, const GpuVertex *v) {
+    if (cull != 1 && cull != 2) return false;
+    for (int i = 0; i < 3; i++)
+        if (!(std::isfinite(v[i].pos[3]) && v[i].pos[3] > 0)) return false;
+    const auto at = [&](int i, int c) { return v[i].pos[c] / v[i].pos[3]; };
+    const float area = (at(1, 0) - at(0, 0)) * (at(2, 1) - at(0, 1)) - (at(1, 1) - at(0, 1)) * (at(2, 0) - at(0, 0));
+    return cull == 1 ? area >= 0 : area <= 0;
+}
+
+// records the batch's draws for the next frame and, in a frame that gets in-between frames,
 // appends their in-between vertices to `vertices`
 void interpolate_batch() {
     std::vector<GpuVertex> mid;
+    Triangles tris; // hidden or not
     for (DrawRec &d : batch) {
+        Motion &mo = motion[screen_of(d.color)];
+        if (!mo.on || mo.right_eye) continue;
+        FrameRecord &this_frame = mo.now, &last_frame = mo.last;
+        const SmoothClock::Plan &between = mo.between;
+        // in the game's order, which is the one to draw in (a letter's own come first, for write_letters)
+        tris.clear();
+        for (uint32_t v = 0; v < d.count; v += 3) tris.push_back({tri_ids[(d.first + v) / 3], &vertices[d.first + v]});
+        for (uint32_t v = 0; v < d.hcount; v += 3) tris.push_back({hidden_ids[(d.hfirst + v) / 3], &hidden[d.hfirst + v]});
+        if (d.count && d.hcount && !d.sheet.font)
+            std::inplace_merge(tris.begin(), tris.begin() + d.count / 3, tris.end(),
+                               [](const auto &a, const auto &b) { return a.first < b.first; });
         uint32_t slots = uint32_t(this_frame.slots.size());
         this_frame.slots.resize(slots + d.tris, -1);
-        for (uint32_t v = d.first; v < d.first + d.count; v += 3) {
-            this_frame.slots[slots + tri_ids[v / 3]] = int32_t(this_frame.verts.size());
-            this_frame.verts.insert(this_frame.verts.end(), vertices.begin() + v, vertices.begin() + v + 3);
+        for (const auto &[id, v] : tris) {
+            this_frame.slots[slots + id] = int32_t(this_frame.verts.size());
+            this_frame.verts.insert(this_frame.verts.end(), v, v + 3);
         }
         float cx, cy;
-        centroid(&vertices[d.first], d.count, cx, cy);
-        this_frame.draws[d.match].push_back({d.tris, slots, cx, cy});
-        // the bottom screen shows the game's frames as they come
-        d.interpolated = interp_this && d.color->screen != ScreenKind::Bottom;
+        if (d.count) centroid(&vertices[d.first], d.count, cx, cy);
+        else centroid(&hidden[d.hfirst], d.hcount, cx, cy);
+        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy});
+        d.interpolated = mo.moving;
         if (!d.interpolated) continue;
-        d.ifirst = uint32_t(vertices.size() + mid.size());
-        size_t at = mid.size();
-        mid.insert(mid.end(), vertices.begin() + d.first, vertices.begin() + d.first + d.count);
+        d.mids = mo.mids();
+        // drawn where it is now
+        const auto stay = [&] {
+            for (size_t m = 0; m < d.mids; m++) {
+                d.ifirst[m] = m ? d.ifirst[0] : uint32_t(vertices.size() + mid.size()), d.icount[m] = d.count;
+                // (letters are written one by one: each frame has its own)
+                if (m && d.sheet.font) d.ifirst[m] = uint32_t(vertices.size() + mid.size());
+                if (!m || d.sheet.font) mid.insert(mid.end(), vertices.begin() + d.first, vertices.begin() + d.first + d.count);
+            }
+        };
         interp_stats.draws++;
-        const FrameRecord::Draw *was = nearest_last(d.match, d.tris, cx, cy);
-        if (!was) continue;
+        const FrameRecord::Draw *was = nearest_last(last_frame, d.match, d.tris, cx, cy, tris, this_frame.follow);
+        const bool deep = std::fabs(tris[0].second->pos[3] - 1.0f) > 1e-4f;
+        if (!was) {
+            mo.seen_3d += deep, mo.lost_3d += deep;
+            stay();
+            continue;
+        }
         interp_stats.matched++;
-        auto last_slot = [&](uint32_t v) { return last_frame.slots[was->slots + tri_ids[v / 3]]; };
         bool perspective = false;
         double moved = 0;
-        int n = 0;
-        for (uint32_t v = d.first; v < d.first + d.count; v += 3) {
-            int32_t s = last_slot(v);
-            if (s < 0) continue;
+        int n = 0, pairs = 0;
+        for (const auto &[id, v] : tris) {
+            const GpuVertex *l = triangle_of(last_frame, *was, id);
+            if (!l) continue;
             for (int k = 0; k < 3; k++) {
-                const GpuVertex &a = last_frame.verts[size_t(s) + k], &b = vertices[v + k];
+                const GpuVertex &a = l[k], &b = v[k];
+                pairs++;
                 perspective |= std::fabs(b.pos[3] - 1.0f) > 1e-4f;
-                if (a.pos[3] <= 1e-4f || b.pos[3] <= 1e-4f) continue;
-                // movement on screen: a vertex next to the eye (ground under the camera) lands far
-                // off it, where a small step is a huge one, and would make its whole draw look like
-                // it jumped (then drawn where it is now, cracks open against its neighbours)
-                auto on_screen = [](float c, float w) { return std::clamp(c / w, -1.5f, 1.5f); };
-                moved += std::fabs(on_screen(a.pos[0], a.pos[3]) - on_screen(b.pos[0], b.pos[3])) +
-                         std::fabs(on_screen(a.pos[1], a.pos[3]) - on_screen(b.pos[1], b.pos[3]));
-                n++;
+                if (const float far = went(a, b); far >= 0) moved += far, n++;
             }
         }
-        bool jumped = n && moved / n > JUMP;
-        if (perspective) moved_3d++, jumped_3d += jumped;
+        // (one that was all behind the eye comes from another shot, or right past it: nowhere to come from)
+        bool jumped = n ? moved / n > JUMP : pairs > 0;
+        if (perspective) mo.seen_3d++, mo.lost_3d += jumped;
         interp_stats.jumped += jumped;
-        if (jumped) continue;
-        for (uint32_t v = d.first; v < d.first + d.count; v += 3) {
-            int32_t s = last_slot(v);
-            if (s < 0) continue;
-            for (int k = 0; k < 3; k++)
-                lerp_vertex(mid[at + (v - d.first) + k], last_frame.verts[size_t(s) + k], vertices[v + k], INTERP_T);
+        if (jumped) {
+            stay();
+            continue;
+        }
+        for (size_t m = 0; m < d.mids; m++) {
+            d.ifirst[m] = uint32_t(vertices.size() + mid.size());
+            for (const auto &[id, v] : tris) {
+                GpuVertex t[3] = {v[0], v[1], v[2]};
+                if (const GpuVertex *l = triangle_of(last_frame, *was, id))
+                    for (int k = 0; k < 3; k++) lerp_vertex(t[k], l[k], v[k], between.at[m]);
+                if (faces_away(d.cull, t)) continue;
+                mid.insert(mid.end(), t, t + 3);
+            }
+            d.icount[m] = uint32_t(vertices.size() + mid.size()) - d.ifirst[m];
         }
     }
     vertices.insert(vertices.end(), mid.begin(), mid.end());
@@ -1686,48 +1844,53 @@ void sync_twins(SDL_GPUCommandBuffer *cmd, const std::vector<Surface *> &reloade
         if (twin_live(s)) add(s);
     for (const DrawRec &d : batch)
         if (d.interpolated) {
-            if (!twin_live(d.color)) add(d.color);
-            if (d.depth && !twin_live(d.depth)) add(d.depth);
+            const int of = screen_of(d.color);
+            for (Surface *s : {d.color, d.depth}) {
+                if (!s) continue;
+                if (s->twin_of != of) s->twin_of = of, s->twin_frame = UINT64_MAX;
+                if (!twin_live(s)) add(s);
+            }
         }
     if (copy.empty()) return;
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
     for (Surface *s : copy) {
-        if (!s->twin)
-            s->twin = s->depth ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
-                               : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                                              SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-        SDL_GPUTextureLocation from{}, to{};
-        from.texture = s->tex, to.texture = s->twin;
-        SDL_CopyGPUTextureToTexture(pass, &from, &to, s->tw, s->th, 1, false);
-        s->twin_frame = frame_serial;
+        const size_t mids = motion[s->twin_of].mids();
+        while (s->twins.size() < mids)
+            s->twins.push_back(s->depth
+                                   ? make_texture(s->tw, s->th, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
+                                   : make_texture(s->tw, s->th, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER));
+        for (size_t m = 0; m < mids; m++) {
+            SDL_GPUTextureLocation from{}, to{};
+            from.texture = s->tex, to.texture = s->twins[m];
+            SDL_CopyGPUTextureToTexture(pass, &from, &to, s->tw, s->th, 1, false);
+        }
+        s->twin_frame = motion[s->twin_of].serial;
     }
     SDL_EndGPUCopyPass(pass);
 }
 
-void release_twins() {
-    for (auto &s : surfaces)
-        if (s->twin) SDL_ReleaseGPUTexture(dev, s->twin), s->twin = nullptr;
+void release_twins(const Motion &m) {
+    for (auto &s : surfaces) {
+        if (&motion[s->twin_of] != &m) continue;
+        for (SDL_GPUTexture *t : s->twins) SDL_ReleaseGPUTexture(dev, t);
+        s->twins.clear();
+    }
 }
 
-// The top screen's frames while interpolating, shown one per VBlank (see above). It keeps `depth`
-// frames ready after the game adds its own: three at 30 fps (the next VBlank's, the in-between one
-// and the game's), so a frame that comes a VBlank late still finds one; one at 60 fps
-struct TopQueue {
-    SDL_GPUTexture *tex[8] = {};
-    bool solid_black[8] = {};
-    int w = 0, h = 0, next = 0, latest = -1;
-    std::deque<int> ready;
-    size_t depth = 1;
-    bool priming = true;    // ran dry: waits for `depth` frames before going on
-    uint64_t last_push = 0; // `vblanks` when a frame last came
-    uint32_t addr = 0;      // the LCD framebuffer the game put its last frame in
-
-    void reset() { ready.clear(), latest = -1, priming = true; }
-} top_queue; // under lcd_lock
+// textures the queue needs: all that can wait, the one being shown and those being drawn
+size_t queue_size(const SmoothClock &clock) { return clock.rate() ? size_t(std::ceil(6.5 / clock.step())) + 4 : 8; }
 
 // a VBlank: the next frame in the queue, if it's going
-void advance_top_queue() {
-    TopQueue &q = top_queue;
+void advance_queue(Motion &m) {
+    Queue &q = m.queue;
+    if (m.clock.rate()) {
+        const uint64_t ns = SDL_GetTicksNS();
+        m.clock.vblank(ns);
+        // the window takes them at its own pace (screen_frame_now); when it does not, they still go on
+        q.go_to(int64_t(std::floor((m.clock.now(ns) - 3) / m.clock.step())));
+        return;
+    }
     if (q.ready.empty()) {
         if (q.latest >= 0 && !q.priming) interp_stats.repeats++;
         q.priming = true;
@@ -1736,40 +1899,105 @@ void advance_top_queue() {
     if (q.priming && q.ready.size() < q.depth) return;
     q.priming = false;
     while (q.ready.size() > q.depth) q.ready.pop_front(), interp_stats.dropped++; // fell behind
-    q.latest = q.ready.front();
+    q.latest = q.ready.front().slot;
     q.ready.pop_front();
 }
 
-// a top-screen frame is done: the next one is interpolated from it
-void end_interp_frame() {
-    uint64_t now = vblanks.load(), interval = now - last_frame_vblank;
-    last_frame_vblank = now;
+// How many pictures a second: those asked for (set_picture_rate), fewer for a while when the frames
+// come late with so many, or when they would take too much of the graphics card's memory.
+struct SmoothRate {
+    static constexpr uint64_t kFirstRest = 600, kLongestRest = 18000; // VBlanks: 10 s, 5 min
+    static constexpr double kMostBytes = double(1u << 30);
+    double wanted = 0, now = 0;
+    uint64_t rest = 0, again = 0;
+
+    static double lower(double rate) {
+        const double next = rate > 240 ? 240 : rate / 2;
+        return next >= SmoothClock::kFrom ? next : 0;
+    }
+    static double bytes(double rate) {
+        const double per_vblank = rate * kVblankNs / 1e9;
+        double sum = 0;
+        for (const Motion &m : motion)
+            sum += (per_vblank * SmoothClock::kFrame + 1) * m.target_px * 8 + (per_vblank * 6.5 + 4) * m.screen_px * 4;
+        return sum;
+    }
+    double choose(double asked, bool too_many) {
+        if (asked != wanted) wanted = now = asked, rest = 0;
+        if (too_many && now > 0) {
+            rest = rest ? std::min(rest * 2, kLongestRest) : kFirstRest;
+            again = vblanks.load() + rest;
+            now = lower(now);
+            LOG("[video] smooth 3D: the pictures came late; %.0f a second for the next %.0f s", now ? now : 60.0,
+                double(rest) / 60);
+        } else if (now < wanted && vblanks.load() >= again) {
+            now = wanted;
+        }
+        double fits = now;
+        while (fits > 0 && bytes(fits) > kMostBytes) fits = lower(fits);
+        return fits;
+    }
+} smooth_rate;
+
+// after a frame: how the next one is shown
+void plan_between(Motion &m) {
+    static const bool fixed_clock = std::getenv("YW2_FIXED_CLOCK") != nullptr; // the VBlanks don't follow the time
+    const double asked = rate_wanted.load(std::memory_order_acquire);
+    SDL_LockMutex(lcd_lock);
+    const double rate = m.on && !fixed_clock && asked >= SmoothClock::kFrom
+                            ? smooth_rate.choose(std::min(asked, SmoothClock::kMost), m.clock.too_many())
+                            : 0;
+    const bool changed = rate != m.clock.rate();
+    if (changed) {
+        m.clock.configure(rate, kVblankNs);
+        rate_shown.store(std::max(motion[0].clock.rate(), motion[1].clock.rate()), std::memory_order_release);
+        m.queue.reset();
+    }
+    if (rate && !m.moving) m.clock.leave();
+    if (rate) m.between = m.clock.plan();
+    else m.between = SmoothClock::Plan{}, m.between.count = 1, m.between.at[0] = 0.5f; // halfway: a frame every second VBlank
+    SDL_UnlockMutex(lcd_lock);
+    if (changed) release_twins(m);
+}
+
+// a screen's frame is done: the next one is interpolated from it
+void end_interp_frame(Motion &m) {
+    uint64_t now = vblanks.load(), interval = now - m.last_vblank;
+    m.last_vblank = now;
     interp_stats.intervals[std::min<uint64_t>(std::max<uint64_t>(interval, 1), 4) - 1]++;
-    std::swap(last_frame, this_frame);
-    this_frame.clear();
-    moved_3d = jumped_3d = 0;
-    frame_serial++;
+    std::swap(m.last, m.now);
+    m.now.clear();
+    m.seen_3d = m.lost_3d = 0;
+    m.serial++;
+    m.right_eye = m.had_right_eye, m.had_right_eye = false;
     bool want = interp_wanted.load();
-    if (interp_on && !want) release_twins(), last_frame.clear();
-    interp_on = want;
+    if (m.on && !want) release_twins(m), m.last.clear();
+    m.on = want;
     // a game drawing every VBlank (movies, some menus) has no gap to fill
-    cadence = 0.75f * cadence + 0.25f * float(std::min<uint64_t>(std::max<uint64_t>(interval, 1), 4));
-    interp_this = interp_on && cadence > 1.5f;
+    m.cadence = 0.75f * m.cadence + 0.25f * float(std::min<uint64_t>(std::max<uint64_t>(interval, 1), 4));
+    m.moving = m.on && m.cadence > 1.5f;
+    plan_between(m);
     static const bool stats = std::getenv("YW2_FPS") != nullptr;
-    if (stats && interp_on && ++interp_stats.frames == 150) {
+    if (stats && m.on && ++interp_stats.frames == 300) {
         InterpStats &s = interp_stats;
         LOG("interpolation: %d in-between frames for %d frames; draws %d, matched %d, jumped %d; VBlanks per frame "
-            "1:%d 2:%d 3:%d 4+:%d; skipped: not planned %d, no twin %d, cut %d; VBlanks repeated %d, frames dropped %d",
+            "1:%d 2:%d 3:%d 4+:%d; skipped: not planned %d, no twin %d, cut %d; VBlanks repeated %d, frames dropped %d; "
+            "%.0f a second, %d shown",
             s.mids, s.frames, s.draws, s.matched, s.jumped, s.intervals[0], s.intervals[1], s.intervals[2],
             s.intervals[3], s.not_planned, s.no_twin, s.cut, s.repeats.load(std::memory_order_relaxed),
-            s.dropped.load(std::memory_order_relaxed));
+            s.dropped.load(std::memory_order_relaxed), rate_shown.load() ? rate_shown.load() : 60.0,
+            s.shown.load(std::memory_order_relaxed));
         interp_stats.reset();
     }
 }
 
-void discard_interp_frame() {
-    this_frame.clear();
-    moved_3d = jumped_3d = 0;
+// the frame of the right eye is done: it takes no part in this
+void discard_interp_frame(Motion &m) {
+    m.right_eye = false, m.had_right_eye = true;
+    m.now.clear();
+    for (auto &[key, draws] : m.last.draws)
+        for (FrameRecord::Draw &d : draws) d.taken = false; // (the first time, its draws were matched)
+    m.seen_3d = m.lost_3d = 0;
 }
 
 void cleanup_init_resources() {
@@ -1902,7 +2130,7 @@ void shutdown() {
 
     for (auto &s : surfaces) {
         if (s->tex) SDL_ReleaseGPUTexture(dev, s->tex);
-        if (s->twin) SDL_ReleaseGPUTexture(dev, s->twin);
+        for (SDL_GPUTexture *t : s->twins) SDL_ReleaseGPUTexture(dev, t);
     }
     surfaces.clear();
 
@@ -1919,11 +2147,13 @@ void shutdown() {
             for (auto *&t : f.tex)
                 if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
         lcd.clear();
-        for (auto *&t : top_queue.tex)
-            if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
-        top_queue.w = top_queue.h = top_queue.next = 0;
-        top_queue.addr = 0;
-        top_queue.reset();
+        for (Motion &m : motion) {
+            for (SDL_GPUTexture *t : m.queue.tex)
+                if (t) SDL_ReleaseGPUTexture(dev, t);
+            m = Motion{};
+        }
+        smooth_rate = SmoothRate{};
+        rate_shown = 0;
         for (SDL_GPUTexture *t : retired_lcd_textures)
             if (t) SDL_ReleaseGPUTexture(dev, t);
         retired_lcd_textures.clear();
@@ -1937,10 +2167,8 @@ void shutdown() {
     texture_uploads.clear();
     surface_loads.clear();
     depth_clears.clear();
-    tri_ids.clear();
+    tri_ids.clear(), hidden.clear(), hidden_ids.clear();
     list_hashes.clear();
-    last_frame.clear();
-    this_frame.clear();
     hd_files.clear();
     hd_loaded.clear();
     hd_lru.clear();
@@ -1957,9 +2185,6 @@ void shutdown() {
     lut_upload = false;
     lut_version_done = ~0u;
     std::memset(fog_done, 0xFF, sizeof fog_done);
-    interp_on = interp_this = false;
-    moved_3d = jumped_3d = 0;
-    frame_serial = 0;
     use_clock = 0;
     last_trimmed_clock = 0;
     list_gen = 1;
@@ -2012,7 +2237,9 @@ void begin_draw() {
     int s = d.color->scale, m = d.color->margin;
     const uint32_t vis_h = d.color->vis_height ? d.color->vis_height : h;
     cur_ky = m ? float(vis_h) / float(vis_h + 2u * uint32_t(m)) : 1.0f;
-    cur_cull = regs[CULL_MODE] & 3;
+    cur_cull = d.cull = regs[CULL_MODE] & 3;
+    cur_hidden = keeps_hidden(d.color);
+    d.hfirst = uint32_t(hidden.size()), d.hcount = 0;
     cur_tex0 = regs[TEX0_ADDR];
     cur_tris = 0;
 
@@ -2305,15 +2532,18 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         if (!full_screen && !perspective) shift = float(draw_anchor) * (1.0f - cur_ky);
     }
     // cull (mode 1 keeps clockwise, 2 counter-clockwise), when the triangle is in front
+    bool away = false;
     if (cur_cull == 1 || cur_cull == 2) {
         float w0 = v0.a[POS + 3], w1 = v1.a[POS + 3], w2 = v2.a[POS + 3];
         if (std::isfinite(w0) && std::isfinite(w1) && std::isfinite(w2) && w0 > 0 && w1 > 0 && w2 > 0) {
             float x0 = v0.a[POS] / w0, y0 = v0.a[POS + 1] / w0, x1 = v1.a[POS] / w1, y1 = v1.a[POS + 1] / w1;
             float x2 = v2.a[POS] / w2, y2 = v2.a[POS + 1] / w2;
             float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-            if ((cur_cull == 1 && area >= 0) || (cur_cull == 2 && area <= 0)) return;
+            if ((cur_cull == 1 && area >= 0) || (cur_cull == 2 && area <= 0)) away = true;
         }
     }
+    if (away && !cur_hidden) return;
+    std::vector<GpuVertex> &into = away ? hidden : vertices;
     for (int i = 0; i < 3; i++) {
         const float *a = v[i]->a;
         GpuVertex g;
@@ -2323,9 +2553,9 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         g.tc01[0] = a[TEX0], g.tc01[1] = a[TEX0 + 1], g.tc01[2] = a[TEX1], g.tc01[3] = a[TEX1 + 1];
         g.tc2w[0] = a[TEX2], g.tc2w[1] = a[TEX2 + 1], g.tc2w[2] = a[TEX0_W], g.tc2w[3] = 0;
         g.view[0] = a[VIEW], g.view[1] = a[VIEW + 1], g.view[2] = a[VIEW + 2], g.view[3] = 0;
-        vertices.push_back(g);
+        into.push_back(g);
     }
-    tri_ids.push_back(tri);
+    (away ? hidden_ids : tri_ids).push_back(tri);
 }
 
 // HUD size: shrinks the top screen's HUD, meaning 2D at the screen's edges (dialogue boxes, the
@@ -2696,6 +2926,7 @@ void scale_hud(uint32_t first, uint32_t count, float k) {
 void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
+    cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
     if (cur.count && cur.color->screen == ScreenKind::Top && cur_ky != 1.0f && draw_geom.valid) {
         // rough place: an element that moves a little (a bar filling) is still the same one
         uint64_t qx = uint64_t(int((draw_geom.xlo + 2.0f) * 10.0f)), qy = uint64_t(int((draw_geom.ylo + 2.0f) * 10.0f));
@@ -2705,7 +2936,7 @@ void end_draw() {
     float hud = hud_scale();
     if (cur.count && hud != 1.0f && cur.color->screen == ScreenKind::Top && top_has_3d())
         scale_hud(cur.first, cur.count, hud);
-    if (cur.count) {
+    if (cur.count || cur.hcount) { // (all of it hidden: for the in-between frames)
         cur.tris = cur_tris, cur.match = match_key(cur);
         batch.push_back(cur);
     }
@@ -2794,23 +3025,36 @@ void write_letters() {
         uint32_t offset; // in vertices, from the draw's first
     };
     std::vector<Place> places;
-    std::vector<letters::Letter> now, between; // the game's frame, and the one in between
+    const size_t mids = std::max(motion[0].mids(), motion[1].mids());
+    std::vector<letters::Letter> now;                       // the game's frame
+    std::vector<std::vector<letters::Letter>> then(mids);   // and those in between
+    std::vector<letters::Letter> read(mids);
     for (size_t i = 0; i < batch.size(); i++) {
         const DrawRec &d = batch[i];
         for (uint32_t at = 0; d.sheet.font && at + 6 <= d.count;) {
-            letters::Letter a, b;
-            const bool ok = read_letter(d, &vertices[d.first + at], a) && (!d.interpolated || read_letter(d, &vertices[d.ifirst + at], b));
-            if (ok) places.push_back({i, at}), now.push_back(a), between.push_back(b);
+            letters::Letter a;
+            bool ok = read_letter(d, &vertices[d.first + at], a);
+            for (size_t m = 0; m < mids; m++) {
+                read[m] = {};
+                if (m < d.mids) ok = ok && at + 6 <= d.icount[m] && read_letter(d, &vertices[d.ifirst[m] + at], read[m]);
+            }
+            if (ok) {
+                places.push_back({i, at}), now.push_back(a);
+                for (size_t m = 0; m < mids; m++) then[m].push_back(read[m]);
+            }
             at += ok ? 6 : 3;
         }
     }
     if (places.empty()) return;
     const letters::Look look = text_look() == TextLook::Sharp ? letters::Look::Sharp : letters::Look::Game;
-    std::vector<letters::Placed> a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
-    if (atlas.full()) { // once more in an empty one, not half of a word in each font
-        atlas.clear();
-        a = letters::write(now, atlas, look), b = letters::write(between, atlas, look);
-    }
+    std::vector<letters::Placed> a;
+    std::vector<std::vector<letters::Placed>> b(mids);
+    const auto write_all = [&] {
+        a = letters::write(now, atlas, look);
+        for (size_t m = 0; m < mids; m++) b[m] = letters::write(then[m], atlas, look);
+    };
+    write_all();
+    if (atlas.full()) atlas.clear(), write_all(); // once more in an empty one, not half of a word in each font
     std::vector<DrawRec> out;
     out.reserve(batch.size() + places.size());
     size_t next = 0;
@@ -2820,13 +3064,21 @@ void write_letters() {
         const auto add = [&](uint32_t to, bool ours) {
             if (to == from) return;
             DrawRec part = d;
-            part.first += from, part.ifirst += from, part.count = to - from;
+            part.first += from, part.count = to - from;
+            if (from || to != d.count) // (else whole, with what else turned to face us)
+                for (size_t m = 0; m < d.mids; m++) {
+                    const uint32_t end = std::min(to, d.icount[m]), at = std::min(from, end);
+                    part.ifirst[m] += at, part.icount[m] = end - at;
+                }
             if (ours) part.tex[0] = atlas_tex, part.samp[0] = linear_clamp;
             from = to;
             out.push_back(std::move(part));
         };
         for (; next < places.size() && places[next].draw == i;) {
-            const auto good = [&](size_t k) { return k < places.size() && places[k].draw == i && a[k].ours && (!d.interpolated || b[k].ours); };
+            const auto good = [&](size_t k) {
+                return k < places.size() && places[k].draw == i && a[k].ours &&
+                       std::all_of(b.begin(), b.begin() + ptrdiff_t(d.mids), [&](const auto &in) { return in[k].ours; });
+            };
             if (!good(next)) {
                 next++;
                 continue;
@@ -2836,11 +3088,13 @@ void write_letters() {
             uint32_t end = at;
             for (; good(next) && places[next].offset == end; next++, end += 6) {
                 put_letter(d, &vertices[d.first + end], a[next]);
-                if (d.interpolated) put_letter(d, &vertices[d.ifirst + end], b[next]);
+                for (size_t m = 0; m < d.mids; m++)
+                    put_letter(d, &vertices[d.ifirst[m] + end], b[m][next]);
             }
             add(end, true);
         }
         add(d.count, false);
+        if (!d.count) out.push_back(d); // hidden now, not in between
     }
     batch = std::move(out);
     for (letters::Atlas::Upload &u : atlas.uploads) {
@@ -2859,7 +3113,7 @@ void flush() {
         return;
     flush_count++;
     anchor_groups(); // before the vertices go to the GPU
-    if (interp_on) interpolate_batch();
+    if (motion[0].on || motion[1].on) interpolate_batch();
     write_letters();
     std::vector<Surface *> reloaded;
     for (auto &l : surface_loads) reloaded.push_back(l.surface);
@@ -2871,7 +3125,7 @@ void flush() {
         for (auto &l : surface_loads) l.surface->reload = true;
         atlas.clear();
         texture_uploads.clear(), surface_loads.clear(), depth_clears.clear();
-        batch.clear(), vertices.clear(), tri_ids.clear(), placed.clear();
+        batch.clear(), vertices.clear(), tri_ids.clear(), hidden.clear(), hidden_ids.clear(), placed.clear();
         settle_candidates();
         return;
     }
@@ -2880,11 +3134,13 @@ void flush() {
     upload_pending(cmd, &vbuf);
     clear_new_depth(cmd);
     if (!vbuf) batch.clear(); // out of GPU memory: this batch is lost
-    if (interp_this) sync_twins(cmd, reloaded);
+    const size_t mids = std::max(motion[0].mids(), motion[1].mids());
+    if (mids) sync_twins(cmd, reloaded);
     SDL_GPURenderPass *pass = nullptr;
     Surface *bc = nullptr, *bd = nullptr;
     PassState pass_state;
     for (const DrawRec &d : batch) {
+        if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
         d.color->solid_black = black_veil(d);
@@ -2894,16 +3150,16 @@ void flush() {
         SDL_DrawGPUPrimitives(pass, d.count, 1, d.first, 0);
     }
     if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
-    // the in-between frame: the same draws into the twins, sampling what this frame drew in between
-    if (interp_this) {
-        std::unordered_map<SDL_GPUTexture *, SDL_GPUTexture *> twin;
+    // the in-between frames: the same draws into the twins, sampling what this frame drew in between
+    for (size_t m = 0; m < mids; m++) {
+        std::unordered_map<SDL_GPUTexture *, SDL_GPUTexture *> twins[2]; // of each screen's frame
         for (auto &s : surfaces)
-            if (twin_live(s.get())) twin[s->tex] = s->twin;
+            if (twin_live(s.get()) && m < motion[s->twin_of].mids()) twins[s->twin_of][s->tex] = s->twins[m];
         SDL_GPUTexture *bound_color = nullptr, *bound_depth = nullptr;
         PassState twin_state;
         for (const DrawRec &d : batch) {
-            if (!d.interpolated) continue;
-            SDL_GPUTexture *color = d.color->twin, *depth = d.depth ? d.depth->twin : nullptr;
+            if (m >= d.mids || !d.icount[m]) continue;
+            SDL_GPUTexture *color = d.color->twins[m], *depth = d.depth ? d.depth->twins[m] : nullptr;
             if (!pass || bound_color != color || bound_depth != depth) {
                 if (pass) SDL_EndGPURenderPass(pass);
                 SDL_GPUColorTargetInfo ct{};
@@ -2920,19 +3176,20 @@ void flush() {
             }
             SDL_GPUTextureSamplerBinding tex[4] = {{d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]},
                                                    {lut_tex, nearest_clamp}};
+            const auto &twin = twins[screen_of(d.color)];
             for (int i = 0; i < 3; i++)
                 if (auto it = twin.find(tex[i].texture); it != twin.end()) tex[i].texture = it->second;
             bind_draw_state(cmd, pass, twin_state, vbuf, d, tex);
-            SDL_DrawGPUPrimitives(pass, d.count, 1, d.ifirst, 0);
+            SDL_DrawGPUPrimitives(pass, d.icount[m], 1, d.ifirst[m], 0);
         }
-        if (pass) SDL_EndGPURenderPass(pass);
+        if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
     }
     submit(cmd);
     for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
     replaced_textures.clear();
     batch.clear();
     vertices.clear();
-    tri_ids.clear();
+    tri_ids.clear(), hidden.clear(), hidden_ids.clear();
     placed.clear();
     settle_candidates(); // their vertices are gone
     if (use_clock - last_trimmed_clock >= 120) last_trimmed_clock = use_clock, trim_caches(600); // ~10 s unused
@@ -2963,7 +3220,9 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             dt.load_op = dt.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
             dt.store_op = dt.stencil_store_op = SDL_GPU_STOREOP_STORE;
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, nullptr, 0, &dt));
-            if (twin_live(s.get())) dt.texture = s->twin, SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, nullptr, 0, &dt));
+            if (twin_live(s.get()))
+                for (SDL_GPUTexture *t : s->twins)
+                    dt.texture = t, SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, nullptr, 0, &dt));
         } else {
             uint8_t bytes[4];
             std::memcpy(bytes, &value, 4);
@@ -2977,7 +3236,9 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             ct.clear_color = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f};
             ct.load_op = SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE;
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
-            if (twin_live(s.get())) ct.texture = s->twin, SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
+            if (twin_live(s.get()))
+                for (SDL_GPUTexture *t : s->twins)
+                    ct.texture = t, SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
         }
     }
     if (cmd) submit(cmd);
@@ -3000,12 +3261,16 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         hud_boxes.clear(), settle_candidates();
         if (!right_eye) use_clock++;
     }
+    Motion *const mo = top ? &motion[0] : scr == ScreenKind::Bottom ? &motion[1] : nullptr;
+    const auto frame_done = [&] {
+        if (mo) end_interp_frame(*mo);
+        else if (right_eye) discard_interp_frame(motion[0]);
+    };
     // YW2_TEST_READBACK: every frame goes GPU -> guest memory -> CPU transfer (tests readback)
     static const bool test_readback = std::getenv("YW2_TEST_READBACK") != nullptr;
     if (test_readback) {
         before_cpu_read(in, in_w * in_h * 4);
-        if (top) end_interp_frame();
-        else if (right_eye) discard_interp_frame();
+        frame_done();
         return false;
     }
     uint32_t p = to_physical(in);
@@ -3048,8 +3313,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     // it (e.g. a MemoryFill-only black bottom screen during a top-screen Hissatsu), fall back to
     // guest memory so the LCD adopts the exact native aspect ratio immediately.
     if (!src || !to_lcd || (src->margin != cur_margin && !src->drawn)) {
-        if (top) end_interp_frame();
-        else if (right_eye) discard_interp_frame();
+        frame_done();
         return false;
     }
     flush();
@@ -3071,8 +3335,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
                 : calc_lcd_blit_dims(src->width, src->height, src->vis_height, src->scale, src->margin, out_w, out_h, flags);
     int w = dims.width, h = dims.height; // upright: visible rows of the output become columns
     if (w <= 0 || h <= 0) {
-        if (top) end_interp_frame();
-        else if (right_eye) discard_interp_frame();
+        frame_done();
         return false;
     }
     SDL_GPUTexture *rows_tex = nullptr;
@@ -3081,8 +3344,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         src_th = out_h * uint32_t(src->scale);
         rows_tex = acquire_staging_tex(src->tw, src_th);
         if (!rows_tex) {
-            if (top) end_interp_frame();
-            else if (right_eye) discard_interp_frame();
+            frame_done();
             return false;
         }
     }
@@ -3100,34 +3362,38 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     int slot = f.next;
     f.next = (f.next + 1) % 3;
     SDL_GPUTexture *lcd_target = f.tex[slot];
-    // while interpolating, the top screen's frames also go to its queue: an in-between frame, unless
-    // the camera cut (most of the 3D jumped)
-    bool queue = top && interp_on;
-    bool mid = queue && !row_off && interp_this && twin_live(src) && !(jumped_3d * 2 > moved_3d);
-    TopQueue &q = top_queue;
-    int qslot = -1, qmid = -1;
-    SDL_GPUTexture *q_mid_tex = nullptr, *q_slot_tex = nullptr;
+    // while interpolating, the screen's frames also go to its queue: the in-between ones, unless
+    // the camera cut (most of the 3D is elsewhere, or new)
+    bool queue = mo && mo->on;
+    bool mid = queue && !row_off && mo->moving && twin_live(src) && !(mo->lost_3d * 2 > mo->seen_3d);
+    Queue &q = mo ? mo->queue : motion[0].queue;
+    int qslot = -1;
+    SDL_GPUTexture *q_slot_tex = nullptr;
+    std::vector<int> qmids;
+    std::vector<SDL_GPUTexture *> q_mid_tex;
     if (queue) {
-        if (q.w != w || q.h != h) {
+        const size_t size = queue_size(mo->clock);
+        mo->target_px = double(src->tw) * src->th, mo->screen_px = double(w) * h;
+        if (q.w != w || q.h != h || q.tex.size() != size) {
+            for (auto *&t : q.tex) retire_lcd_texture_locked(t);
+            q.tex.assign(size, nullptr), q.solid_black.assign(size, 0);
             for (auto *&t : q.tex) {
-                retire_lcd_texture_locked(t);
                 t = make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
             }
-            q.w = w, q.h = h, q.reset();
+            q.w = w, q.h = h, q.next = 0, q.reset();
         }
-        if (mid) {
-            qmid = q.next, q.next = (q.next + 1) % 8;
-            q_mid_tex = q.tex[qmid];
+        for (int m = 0; mid && m < mo->between.count; m++) {
+            qmids.push_back(q.take_slot());
+            q_mid_tex.push_back(q.tex[size_t(qmids.back())]);
         }
-        qslot = q.next, q.next = (q.next + 1) % 8;
-        q_slot_tex = q.tex[qslot];
+        qslot = q.take_slot();
+        q_slot_tex = q.tex[size_t(qslot)];
     }
     if (!lcd_target) {
         SDL_UnlockMutex(lcd_lock);
         release_staging_busy(rows_tex);
-        if (top) end_interp_frame();
-        else if (right_eye) discard_interp_frame();
+        frame_done();
         return false;
     }
     ++lcd_blits_in_flight;
@@ -3139,8 +3405,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         --lcd_blits_in_flight;
         SDL_UnlockMutex(lcd_lock);
         release_staging_busy(rows_tex);
-        if (top) end_interp_frame();
-        else if (right_eye) discard_interp_frame();
+        frame_done();
         return false;
     }
     // the rows shown, copied into a texture of their own (GPU to GPU), which the blit reads whole
@@ -3168,7 +3433,8 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         SDL_EndGPURenderPass(pass);
     };
     blit(shown, lcd_target);
-    if (mid && q_mid_tex) blit(src->twin, q_mid_tex);
+    for (size_t m = 0; m < q_mid_tex.size(); m++)
+        if (q_mid_tex[m]) blit(src->twins[m], q_mid_tex[m]);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
     submit(cmd);
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
@@ -3179,33 +3445,40 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         it->second.solid_black[slot] = is_black;
         it->second.latest = slot;
     }
-    if (queue && q_slot_tex && q.tex[qslot] == q_slot_tex && (!mid || (q_mid_tex && q.tex[qmid] == q_mid_tex))) {
-        if (mid) interp_stats.mids++;
-        else if (!interp_this) interp_stats.not_planned++;
+    // (another thread may have dropped them meanwhile: invalidate)
+    bool kept = queue && q_slot_tex && size_t(qslot) < q.tex.size() && q.tex[size_t(qslot)] == q_slot_tex;
+    for (size_t m = 0; kept && m < qmids.size(); m++) kept = q_mid_tex[m] && q.tex[size_t(qmids[m])] == q_mid_tex[m];
+    if (kept) {
+        if (mid) interp_stats.mids += int(qmids.size());
+        else if (!mo->moving) interp_stats.not_planned++;
         else if (!twin_live(src)) interp_stats.no_twin++;
         else interp_stats.cut++;
-        if (!interp_this) { // a frame every VBlank: shown at the next one
+        q.solid_black[size_t(qslot)] = is_black;
+        for (int m : qmids) q.solid_black[size_t(m)] = is_black;
+        if (mo->clock.rate()) {
+            const double now = mo->clock.now(SDL_GetTicksNS());
+            if (!mo->moving) { // a frame every VBlank: shown at once
+                q.add(qslot, int64_t(std::floor(now / mo->clock.step())));
+            } else {
+                int64_t tick = mo->between.first + mo->clock.came(now);
+                for (int m : qmids) q.add(m, tick++);
+                // (without in-between frames, the game's from the first on; else after them, until the
+                // next frame's first)
+                q.add(qslot, tick);
+            }
+        } else if (!mo->moving) { // a frame every VBlank: shown at the next one
             q.ready.clear(), q.depth = 1;
+            q.ready.push_back({qslot, 0});
         } else {
             q.depth = 3;
+            q.ready.push_back({mid ? qmids[0] : qslot, 0}); // no in-between frame: the game's, twice
+            q.ready.push_back({qslot, 0});
         }
-        if (mid) {
-            q.solid_black[qmid] = is_black;
-            q.ready.push_back(qmid);
-        } else if (interp_this) {
-            q.ready.push_back(qslot); // no in-between frame: the game's, twice
-        }
-        q.solid_black[qslot] = is_black;
-        q.ready.push_back(qslot);
         q.last_push = vblanks.load(), q.addr = out;
     }
     SDL_UnlockMutex(lcd_lock);
-    if (top) {
-        end_interp_frame();
-        finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
-    } else if (right_eye) {
-        discard_interp_frame();
-    }
+    frame_done();
+    if (top) finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
     return true;
 }
 
@@ -3250,8 +3523,8 @@ void invalidate(uint32_t addr, uint32_t size) {
             ++it;
         }
     }
-    if (top_queue.addr == addr || (size > 0 && top_queue.addr >= addr && uint64_t(top_queue.addr) < inv_end))
-        top_queue.reset();
+    for (Motion &m : motion)
+        if (m.queue.addr == addr || (size > 0 && m.queue.addr >= addr && uint64_t(m.queue.addr) < inv_end)) m.queue.reset();
     SDL_UnlockMutex(lcd_lock);
 }
 
@@ -3259,20 +3532,40 @@ void vblank() {
     vblanks++;
     if (!ok.load(std::memory_order_acquire)) return;
     SDL_LockMutex(lcd_lock);
-    advance_top_queue();
+    for (Motion &m : motion) advance_queue(m);
     SDL_UnlockMutex(lcd_lock);
 }
 
-SDL_GPUTexture *top_frame(int *width, int *height, bool *solid_black) {
+SDL_GPUTexture *screen_frame(int screen, int *width, int *height, bool *solid_black) {
     if (solid_black) *solid_black = false;
     if (!ok.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);
     SDL_GPUTexture *t = nullptr;
-    const TopQueue &q = top_queue;
+    Motion &m = motion[screen & 1];
+    Queue &q = m.queue;
     // only while the game's frames keep coming (not when it shows something drawn by the CPU)
     if (interp_wanted.load(std::memory_order_acquire) && q.latest >= 0 && vblanks.load() - q.last_push < 8) {
-        t = q.tex[q.latest], *width = q.w, *height = q.h;
-        if (solid_black) *solid_black = q.solid_black[q.latest];
+        t = q.tex[size_t(q.latest)], *width = q.w, *height = q.h;
+        if (solid_black) *solid_black = q.solid_black[size_t(q.latest)];
+    }
+    q.shown = t != nullptr;
+    SDL_UnlockMutex(lcd_lock);
+    return t;
+}
+
+SDL_GPUTexture *screen_frame_now(int screen, int *width, int *height, bool *solid_black) {
+    if (!ok.load(std::memory_order_acquire) || !rate_shown.load(std::memory_order_acquire)) return nullptr;
+    SDL_LockMutex(lcd_lock);
+    SDL_GPUTexture *t = nullptr;
+    Motion &m = motion[screen & 1];
+    Queue &q = m.queue;
+    if (m.clock.rate() && q.shown) {
+        const bool any = q.go_to(m.clock.show(m.clock.now(SDL_GetTicksNS())));
+        any ? interp_stats.shown++ : interp_stats.repeats++;
+        if (q.latest >= 0) {
+            t = q.tex[size_t(q.latest)], *width = q.w, *height = q.h;
+            *solid_black = q.solid_black[size_t(q.latest)];
+        }
     }
     SDL_UnlockMutex(lcd_lock);
     return t;
@@ -3311,6 +3604,8 @@ void release_lcd_texture(SDL_GPUTexture *texture) {
 
 namespace pica {
 void set_frame_interpolation(bool on) { gpu::interp_wanted.store(on, std::memory_order_release); }
+void set_picture_rate(double rate) { gpu::rate_wanted.store(rate, std::memory_order_release); }
+double picture_rate() { return gpu::rate_shown.load(std::memory_order_acquire); }
 bool toggle_texture_dump() {
     bool cur = gpu::dumping.load(std::memory_order_relaxed);
     while (!gpu::dumping.compare_exchange_weak(cur, !cur, std::memory_order_acq_rel)) {}
