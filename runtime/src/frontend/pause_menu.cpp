@@ -1288,6 +1288,8 @@ bool picture_rows() {
         s.frame_interpolation = rate != cap && rate != 0;
         changed = true;
     }
+    changed |= toggle_row("disp_show_fps", ui::L("Show the FPS"), s.show_fps,
+                          ui::L("The pictures per second, in the top left corner while you play."));
 
     static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
     int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
@@ -3802,6 +3804,7 @@ void restore_page() {
         s.fullscreen = d.fullscreen;
         s.vsync_mode = d.vsync_mode;
         s.fps_cap = d.fps_cap;
+        s.show_fps = d.show_fps;
         s.widescreen_mode = d.widescreen_mode;
         s.screen_layout = d.layout;
         s.second_window = d.second_window;
@@ -4954,8 +4957,8 @@ float card_shown() {
 
 // The timer in a corner (0 top left, 1 top right, 2 bottom left, 3 bottom right): the run's in-game
 // time coloured against the personal best, the last split and its delta, ASSISTED when rewind, fast
-// forward, savestates or cheats were used (the DS engine's speedrun_overlay).
-void draw_speedrun_overlay(ImDrawList *dl, ImVec2 screen, const speedrun::Timer &timer, int corner) {
+// forward, savestates or cheats were used (the DS engine's speedrun_overlay). Gives its foot.
+float draw_speedrun_overlay(ImDrawList *dl, ImVec2 screen, const speedrun::Timer &timer, int corner) {
     const float saved_u = g_u;
     g_u = std::clamp(screen.y / 620, 0.55f, 2.4f); // a little smaller than the notices
     const float pad = U(8);
@@ -5004,6 +5007,7 @@ void draw_speedrun_overlay(ImDrawList *dl, ImVec2 screen, const speedrun::Timer 
         if (ds.x) text_at(dl, g_st.fonts.heavy, 11.5f, ImVec2(hi.x - pad - ds.x, ly), delta_ink, delta_text.c_str());
     }
     g_u = saved_u;
+    return hi.y;
 }
 
 // The card after the final whistle, at the top centre; `shown` 0..1 (the DS engine's match_stats_card).
@@ -5034,10 +5038,24 @@ void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v
     g_u = saved_u;
 }
 
+double g_fps_counter = -1; // set_fps_counter
+
+// The pictures per second, under the speedrun timer when it has the same corner (the DS engine's fps_counter).
+void draw_fps_counter(ImDrawList *dl, float top) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%.0f FPS", g_fps_counter);
+    const float pad = U(6);
+    const ImVec2 t = text_size(g_st.fonts.heavy, 12, text), lo(U(10), top);
+    dl->AddRectFilled(lo, ImVec2(lo.x + t.x + pad * 2, lo.y + t.y + pad), rgba(6, 14, 40, 0.72f), U(3));
+    text_at(dl, g_st.fonts.heavy, 12, ImVec2(lo.x + pad, lo.y + pad / 2), IM_COL32_WHITE, text);
+}
+
 int corner_index(const std::string &corner) {
     return corner == "top_right" ? 1 : corner == "bottom_left" ? 2 : corner == "bottom_right" ? 3 : 0;
 }
 } // namespace
+
+void set_fps_counter(double fps) { g_fps_counter = fps; }
 
 bool hud_speedrun_wanted() {
     if (speedrun::take_card()) g_card_since = SDL_GetTicksNS();
@@ -5153,7 +5171,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const bool show_timer = speedrun::timer_on();
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
-        (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 &&
+        (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 && g_fps_counter < 0 &&
          g_st.button_hints.empty() && !g_st.match.shown()))
         return;
 
@@ -5179,7 +5197,9 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     if (g_st.match.shown()) draw_match(dl, renderer, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
-    if (show_timer) draw_speedrun_overlay(dl, screen, speedrun::timer(), corner_index(settings().speedrun_corner));
+    const int corner = corner_index(settings().speedrun_corner);
+    const float timer_foot = show_timer ? draw_speedrun_overlay(dl, screen, speedrun::timer(), corner) : 0;
+    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10));
     if (card > 0) {
         speedrun::MatchView v;
         if (speedrun::match_view(v)) draw_match_card(dl, screen, v, card);

@@ -2450,9 +2450,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     // The main window's title shows the frame rate, refreshed once a second, and what the shortcuts
     // are doing, as on the DS games: "<title> - 30.0 fps [>> fast forward]". The rate counts the
-    // pictures the game drew on the top screen.
+    // pictures shown, the in-between ones too, on the screen that has the most; fast forward, those
+    // the game drew. The counter over the game ([video] show_fps) always gives the pictures shown.
     double title_fps = -1.0; // < 0: not measured yet
+    double shown_fps = -1.0;
     int fps_frames_mark = 0;
+    uint64_t fps_shown_mark[2] = {0, 0};
     uint64_t fps_mark_ns = 0;
     auto update_window_titles = [&] {
         std::string main_t = title;
@@ -5447,6 +5450,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!paused) game::match_hide::on.store(match_drawn, std::memory_order_relaxed);
             pause_menu::set_match(match_scene);
             const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
+            const bool fps_shown = s.show_fps && shown_fps >= 0 && !photo_st.active;
+            pause_menu::set_fps_counter(fps_shown ? shown_fps : -1);
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
             Rect hints_area{};
@@ -5473,7 +5478,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool hints_shown = !button_hints.empty();
             pause_menu::set_button_hints(std::move(button_hints), hints_area.x, hints_area.y, hints_area.w, hints_area.h);
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn || fps_shown) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -5722,13 +5727,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         {
             const uint64_t now = SDL_GetTicksNS();
             const int frames = top_frames.load(std::memory_order_relaxed);
-            if (!fps_mark_ns) {
+            const auto mark = [&] {
                 fps_mark_ns = now;
                 fps_frames_mark = frames;
+                for (int i = 0; i < 2; i++) fps_shown_mark[i] = screen_serial[i];
+            };
+            if (!fps_mark_ns || paused) { // the menu's pictures are not the game's
+                mark();
             } else if (now - fps_mark_ns >= 1'000'000'000ull) {
-                title_fps = double(frames - fps_frames_mark) * 1e9 / double(now - fps_mark_ns);
-                fps_mark_ns = now;
-                fps_frames_mark = frames;
+                const uint64_t shown = std::max(screen_serial[0] - fps_shown_mark[0], screen_serial[1] - fps_shown_mark[1]);
+                shown_fps = double(shown) * 1e9 / double(now - fps_mark_ns);
+                title_fps = ff_active ? double(frames - fps_frames_mark) * 1e9 / double(now - fps_mark_ns) : shown_fps;
+                mark();
                 update_window_titles();
             }
         }

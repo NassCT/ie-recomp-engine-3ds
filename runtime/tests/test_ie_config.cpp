@@ -390,6 +390,8 @@ static void test_preserves_comments_and_unknown_keys() {
     v.volume = 60;
     v.widescreen_mode = "21:9";
     v.fps_cap = 30;
+    CHECK(!v.show_fps); // off at first
+    v.show_fps = true;
     v.resolution_3d = 4; // even if runtime scale changed dynamically, auto must stay "auto" on disk
     v.keyboard["A"] = {"Space", "V"};
     store_ie_values(ini, v);
@@ -402,6 +404,7 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(out.find("resolution_3d = auto\n") != std::string::npos);
     CHECK(out.find("widescreen = 21:9\n") != std::string::npos);
     CHECK(out.find("fps_cap = 30\n") != std::string::npos);
+    CHECK(out.find("show_fps = true\n") != std::string::npos);
     CHECK(out.find("by_position = false\n") != std::string::npos);
     CHECK(out.find("A = Space, V\n") != std::string::npos);
 
@@ -416,6 +419,7 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v2.effective_widescreen == true);
     CHECK(v2.effective_widescreen_margin == 120);
     CHECK(v2.fps_cap == 30);
+    CHECK(v2.show_fps);
     CHECK(v2.keys_by_position == false);
     CHECK(v2.keyboard["A"].size() == 2 && v2.keyboard["A"][0] == "Space" && v2.keyboard["A"][1] == "V");
 

@@ -461,6 +461,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     vsync_mode = v.vsync_mode;
     vsync = v.effective_vsync;
     fps_cap = v.fps_cap;
+    show_fps = v.show_fps;
     widescreen_mode = v.widescreen_mode;
     widescreen_shape = v.effective_widescreen_shape;
     widescreen_margin = v.effective_widescreen_margin;
@@ -562,6 +563,7 @@ void Settings::save() const {
         v.vsync_mode = vsync_mode;
         v.effective_vsync = vsync;
         v.fps_cap = (fps_cap == 30 || fps_cap == 0) ? fps_cap : 60;
+        v.show_fps = show_fps;
         v.widescreen_mode = widescreen_mode;
         v.effective_widescreen_shape = widescreen_shape;
         v.effective_widescreen = widescreen;
