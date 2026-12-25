@@ -523,7 +523,7 @@ void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
     }
     if (orders_) {
         out.taken |= kDirections;
-        out.view.hints = {{"A", "Draw a run"}, {"B", "Erase"}, {"L", "Back to the match"}};
+        out.view.hints = {{"A", "Path"}, {"B", "Erase"}, {"L", "Play"}};
         give_orders(now, pad, out);
         return;
     }
