@@ -625,8 +625,6 @@ inline constexpr UiText kUiPl[] = {
      "Czas gry"},
     {"Points",
      "Punkty"},
-    {"Port features and notifications",
-     "Funkcje portu i powiadomienia"},
     {"Preparing the game data",
      "Przygotowanie danych gry"},
     {"Press ",

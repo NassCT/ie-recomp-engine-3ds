@@ -182,8 +182,8 @@ The free camera and the larger photo (`video/gx_capture.{h,cpp}`, `video/photo_c
 
 | Item | DS | IE3 | Status | Note |
 |---|---|---|---|---|
-| General › SPEEDRUN: « Speedrun timer » (off), « Timer corner », the note on L + R + Select and assisted runs | yes | yes | fixed | same place (after « Match statistics »), same texts in the 6 languages (English says « quick saves », the glossary's word); Solo only (IE3 has no online play yet) |
-| General › « Match statistics » (on) | yes | yes | fixed | |
+| Misc › SPEEDRUN: « Speedrun timer » (off), « Timer corner », the note on L + R + Select and assisted runs | yes | yes | fixed | same place (after « Match statistics »), same texts in the 6 languages (English says « quick saves », the glossary's word); Solo only (IE3 has no online play yet) |
+| Misc › « Match statistics » (on) | yes | yes | fixed | |
 | `[ui]` keys `speedrun_timer`, `speedrun_corner`, `match_stats` | yes | yes | fixed | same keys and defaults |
 | The timer in a corner: in-game time, last split and its delta, LiveSplit colours, ASSISTED / STOPPED | yes | yes | fixed | the DS drawing (`pause_menu.cpp`, `draw_speedrun_overlay`); checked in game (capture) |
 | In-game time | DS frames (59.8261/s) | 3DS frames (59.831/s) | fixed | from the game's own clock (kernel ticks, 4 481 136 a frame); the pause menu stops it; a goal replay's time and a clock jump (a state loaded with its clock) are not counted |

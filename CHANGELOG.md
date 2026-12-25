@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **Une page « Divers »** (demande de Nass ; menu Pause), comme sur IE1 et IE2 : les notifications de succès, les statistiques de match et le chrono quittent Général.
 - **Une nouvelle façon de jouer les matchs avec les boutons, comme sur IE1 et IE2** (demande de Nass, essai ; Pause › Commandes › « Match avec les boutons », `[game] button_style = second`). **Éteinte au départ.**
   - Le joueur s'arrête quand on lâche le stick. Sans le ballon, le mieux placé est choisi tout seul ; celui qui va recevoir une passe l'est tout de suite.
   - Une flèche blanche montre qui recevra la passe.

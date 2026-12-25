@@ -105,7 +105,7 @@ enum class ConfirmModal { None, Restart, Quit, Restore };
 // The pages, in the side menu's order: GAME (Quick saves, Photo, Achievements, and as on the DS games
 // Match once a match was played and Speedrun with the timer on), then SETTINGS.
 enum Page : int {
-    kPageStates, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMods,
+    kPageStates, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMisc, kPageMods,
     kPageAchievements, kPageMatch, kPageSpeedrun, kPagePhoto, kPageCount
 };
 
@@ -3285,10 +3285,6 @@ void draw_general_page() {
         changed = true;
     }
 
-    changed |= toggle_row("gen_ach", ui::L("Achievement notifications"), s.achievement_popups,
-                          ui::L("A notice in the corner of the screen when you unlock an achievement."));
-    changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
-                          ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
     static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
     int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
     if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
@@ -3297,14 +3293,25 @@ void draw_general_page() {
         s.text_speed = kTextSpeeds[text_speed];
         changed = true;
     }
-    changed |= speedrun_section(); // Solo only: IE3 has no online play
-
     // Discord Rich Presence is always on with no option to disable it.
     changed |= accessibility_section();
     if (changed) {
         s.save();
         if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
     }
+}
+
+// --- Misc (as on the DS games): the notices and the timer.
+void draw_misc_page() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("NOTIFICATIONS"), true);
+    changed |= toggle_row("gen_ach", ui::L("Achievement notifications"), s.achievement_popups,
+                          ui::L("A notice in the corner of the screen when you unlock an achievement."));
+    changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
+                          ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
+    changed |= speedrun_section(); // Solo only: IE3 has no online play
+    if (changed) s.save();
 }
 
 // --- Photo & replays (the DS engine's Photo page): photo mode and the last goal's replay, with
@@ -3764,7 +3771,8 @@ constexpr NavEntry kNavEntries[kPageCount] = {
     {kPageStates, "Quick saves", "save"},
     {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
     {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
-    {kPageMods, "Mods", "mods"},                   {kPageAchievements, "Achievements", "trophy"},
+    {kPageMisc, "Misc", "star"},                   {kPageMods, "Mods", "mods"},
+    {kPageAchievements, "Achievements", "trophy"},
     {kPageMatch, "Match", "info"},                 {kPageSpeedrun, "Speedrun", "refresh"},
     {kPagePhoto, "Photo", "play"},
 };
@@ -3815,7 +3823,8 @@ PageHead page_head() {
     case kPageDisplay: return {ui::L("Display"), ui::L("Everything applies right away"), true};
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
     case kPageControls: return {ui::L("Controls"), ui::L("The 3DS buttons and the port's shortcuts"), true};
-    case kPageGeneral: return {ui::L("General"), ui::L("Port features and notifications"), true};
+    case kPageGeneral: return {ui::L("General"), ui::L("Port features and language"), true};
+    case kPageMisc: return {ui::L("Misc"), ui::L("The notices and the timer"), true};
     default:
         if (const mods::ModInfo *mod = shown_mod()) { // a mod's options: its name and version, as on DS
             static std::string version;
@@ -3895,16 +3904,19 @@ void restore_page() {
         s.replay_speed = d.replay_speed;
         s.save();
         break;
+    case kPageMisc:
+        s.achievement_popups = d.achievement_popups;
+        s.match_stats = d.match_stats;
+        s.speedrun_timer = d.speedrun_timer;
+        s.speedrun_corner = d.speedrun_corner;
+        s.save();
+        break;
     case kPageGeneral:
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
-        s.achievement_popups = d.achievement_popups;
-        s.match_stats = d.match_stats;
-        s.speedrun_timer = d.speedrun_timer;
-        s.speedrun_corner = d.speedrun_corner;
         s.color_filter = d.color_filter;
         s.color_strength = d.color_strength;
         s.ui_scale = d.ui_scale;
@@ -4309,6 +4321,7 @@ void set_open(bool open) {
             else if (std::strcmp(env_page, "match") == 0) g_st.page = kPageMatch;
             else if (std::strcmp(env_page, "speedrun") == 0) g_st.page = kPageSpeedrun;
             else if (std::strcmp(env_page, "general") == 0) g_st.page = kPageGeneral;
+            else if (std::strcmp(env_page, "misc") == 0) g_st.page = kPageMisc;
             else if (std::strcmp(env_page, "photo") == 0) g_st.page = kPagePhoto;
             else if (std::strcmp(env_page, "mods") == 0) {
                 g_st.page = kPageMods;
@@ -4785,6 +4798,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     case kPageSound: draw_sound_page(); break;
     case kPageControls: draw_controls_page(); break;
     case kPageGeneral: draw_general_page(); break;
+    case kPageMisc: draw_misc_page(); break;
     default: draw_mods_page(); break;
     }
     ImGui::PopItemFlag();
