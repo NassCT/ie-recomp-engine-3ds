@@ -328,11 +328,14 @@ void test_placement() {
     CHECK(r.action.kind == Action::None && r.view.choice && r.view.area.id == 0x01 && !r.view.marker);
     // X: next to the ball, in 15 steps; Y: 56 away from it
     r = l.frame(m, kManager, press(kX));
-    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 256 && r.action.y == 226); // 240 to 216
-    int steps = 1;
-    for (; steps < 30 && l.frame(m, kManager, {}).action.kind == Action::Move; steps++) {
+    CHECK(r.action.kind == Action::Move && r.action.player == 1 && r.action.x == 256 && r.action.y == 226); // 240 to 204
+    int steps = 1, feet = 0;
+    for (; steps < 30; steps++) {
+        r = l.frame(m, kManager, {});
+        if (r.action.kind != Action::Move) break;
+        feet = r.action.y + 12;
     }
-    CHECK(steps == 15);
+    CHECK(steps == 15 && feet >= 200 && feet < 212); // the ball is at 200
     r = l.frame(m, kManager, press(kY));
     CHECK(r.action.kind == Action::Move && r.action.y == int(std::lround(240 + 56.0 / 15)) - 12);
     r = l.frame(m, kManager, press(kA)); // Start still answers

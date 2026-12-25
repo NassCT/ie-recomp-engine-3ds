@@ -370,7 +370,7 @@ bool Logic::place(const Memory &m, const Pad &pad, bool look, Result &out) {
         if (me >= 0) {
             const Player &p = f.p[me];
             const double d = std::max(1.0, std::hypot(p.x - f.bx, p.z - f.bz));
-            going_ = {me, 15, f.bx, f.bz + 16};
+            going_ = {me, 15, f.bx, f.bz + 4}; // the game wants him nearer than 12, else it refuses to go on
             if (pad.down & kY) going_.x = p.x + (p.x - f.bx) / d * 56, going_.z = p.z + (p.z - f.bz) / d * 56;
             out.log = text(pad.down & kY ? "placement: %d away from the ball" : "placement: %d next to the ball", me);
         }
