@@ -49,7 +49,7 @@ Since 2026-12-23 the page has the DS page's three parts, in its order and with i
 | 3D smoothing | Off, Edges, Textures and mixes | Off, Edges | 3DS | the same list; Edges is SMAA (`post_aa = smaa`), an older `fxaa` becomes `smaa` |
 | Texture smoothing | yes | no choice | 3DS | the 3DS smooths its textures itself; the text under 3D smoothing says so |
 | Screen filter, HD textures | removed | removed | same | the keys leave an older file at its first save |
-| Pictures per second (Original, Smooth, 30 at most) | yes | yes | same | was « 3D at 60 fps » and « Frame rate »; still kept in `interpolate_3d` and `fps_cap` |
+| Pictures per second (Original, Smooth, Unlimited, 30 at most) | yes | yes | same | was « 3D at 60 fps » and « Frame rate »; still kept in `interpolate_3d` and `fps_cap` |
 | Game font | Original, Modern | Original; Original, sharp (default); Modern | 3DS | `ds`, `game_hd`, `sharp`: the 3DS's letters have clean outlines of their own, the DS's do not |
 | Camera zoom | 60–100 %, 100 by default | same | fixed | IE3 started at 90: an older file's 90 becomes 100 once (`zoom_starts_at`), another value stays; see below |
 | HUD size | none | removed | fixed | see below |

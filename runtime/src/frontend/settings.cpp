@@ -171,7 +171,7 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
         vsync = auto_vsync_for_refresh(display_refresh_hz);
     }
 
-    fps_cap = (fps_cap == 30) ? 30 : 60;
+    fps_cap = (fps_cap == 30 || fps_cap == 0) ? fps_cap : 60;
 
     if (second_window) {
         single_screen = false;
@@ -561,7 +561,7 @@ void Settings::save() const {
         v.fullscreen = fullscreen;
         v.vsync_mode = vsync_mode;
         v.effective_vsync = vsync;
-        v.fps_cap = (fps_cap == 30) ? 30 : 60;
+        v.fps_cap = (fps_cap == 30 || fps_cap == 0) ? fps_cap : 60;
         v.widescreen_mode = widescreen_mode;
         v.effective_widescreen_shape = widescreen_shape;
         v.effective_widescreen = widescreen;

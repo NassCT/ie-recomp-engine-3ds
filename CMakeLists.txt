@@ -337,6 +337,7 @@ add_executable(test_kernel_fs
     ${FIBER_SOURCES}
     runtime/src/kernel/kernel.cpp
     runtime/src/kernel/svc.cpp
+    runtime/src/hle/apt.cpp
     runtime/src/hle/fs.cpp
     runtime/src/hle/task.cpp
     runtime/src/frontend/ie3_save.cpp
@@ -345,6 +346,7 @@ add_executable(test_kernel_fs
     runtime/src/game/save_vault.cpp
 )
 target_include_directories(test_kernel_fs PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_kernel_fs PRIVATE CLOCKWORK_NO_SDL)
 target_link_libraries(test_kernel_fs PRIVATE Threads::Threads)
 if(WIN32)
     target_compile_definitions(test_kernel_fs PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -647,6 +649,15 @@ else()
     target_compile_options(test_gpu_in_flight PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
+
+add_executable(test_smooth_clock runtime/tests/test_smooth_clock.cpp)
+target_include_directories(test_smooth_clock PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_smooth_clock PRIVATE /W4)
+else()
+    target_compile_options(test_smooth_clock PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_smooth_clock COMMAND test_smooth_clock)
 
 add_executable(test_pica_padded_targets
     runtime/tests/test_pica_padded_targets.cpp

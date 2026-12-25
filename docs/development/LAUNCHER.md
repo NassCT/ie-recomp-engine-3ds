@@ -84,7 +84,7 @@ missing option values exit cleanly with usage diagnostics.
 Defaults match the project's rules across launcher and engines:
 
 - **Display (`[video]`)**:
-  - `fullscreen = true`, `vsync = auto` (`auto`, `on`, `off`), `fps_cap = 60` (`60` default, or `30` for external frame
+  - `fullscreen = true`, `vsync = auto` (`auto`, `on`, `off`), `fps_cap = 60` (`60` default, `unlimited` (smooth 3D past the display's rate, no vsync), or `30` for external frame
     generation tools; disables `interpolate_3d` when set to `30`).
   - `widescreen = auto` (`auto`, `16:10`, `16:9`, `21:9`, `off`). Auto thresholds match the DS engine: `< 1.50` `off`,
     `[1.50, 1.68)` `16:10` (margin `0`, native 5:3), `[1.68, 2.05)` `16:9` (margin `14`, 428 columns), `>= 2.05` `21:9`
