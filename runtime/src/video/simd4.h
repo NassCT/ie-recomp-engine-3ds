@@ -123,6 +123,24 @@ inline B16 add_signed(B16 a, B16 b) { // a + b - 128, within 0..255
         return _mm_sub_epi16(_mm_add_epi16(x, y), _mm_set1_epi16(128)); // the pack clamps
     });
 }
+inline B16 reverse_words(B16 a) { // the four bytes of each pixel, last first
+    const __m128i pairs = _mm_or_si128(_mm_slli_epi16(a.v, 8), _mm_srli_epi16(a.v, 8));
+    return {_mm_or_si128(_mm_slli_epi32(pairs, 16), _mm_srli_epi32(pairs, 16))};
+}
+// two pixels of a row and the two under them, mixed: `x` and `y` go to the right and down, in 256ths; rounded
+inline void mix_four(const void *row, const void *under, int x, int y, void *out) {
+    const __m128i zero = _mm_setzero_si128(), left = _mm_set1_epi16(int16_t(256 - x)), right = _mm_set1_epi16(int16_t(x));
+    const __m128i across = _mm_unpacklo_epi64(left, right);
+    const auto mix_row = [&](const void *p) { // 0..65280, less 32768 to fit a signed word
+        const __m128i two = _mm_unpacklo_epi8(_mm_loadl_epi64(static_cast<const __m128i *>(p)), zero);
+        const __m128i m = _mm_mullo_epi16(two, across);
+        return _mm_xor_si128(_mm_add_epi16(m, _mm_unpackhi_epi64(m, m)), _mm_set1_epi16(INT16_MIN));
+    };
+    const __m128i sum = _mm_madd_epi16(_mm_unpacklo_epi16(mix_row(row), mix_row(under)), _mm_set1_epi32((y << 16) | (256 - y)));
+    const __m128i r = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 256 + 32768)), 16);
+    const int32_t word = _mm_cvtsi128_si32(_mm_packus_epi16(_mm_packs_epi32(r, r), zero));
+    std::memcpy(out, &word, sizeof word);
+}
 
 #else
 
@@ -250,6 +268,16 @@ inline B16 add_signed(B16 a, B16 b) {
         const int s = a.v[i] + b.v[i] - 128;
         return uint8_t(s < 0 ? 0 : s > 255 ? 255 : s);
     });
+}
+inline B16 reverse_words(B16 a) {
+    return detail::each<B16>(16, [&](int i) { return a.v[i ^ 3]; });
+}
+inline void mix_four(const void *row, const void *under, int x, int y, void *out) {
+    const uint8_t *a = static_cast<const uint8_t *>(row), *b = static_cast<const uint8_t *>(under);
+    uint8_t r[4];
+    for (int k = 0; k < 4; k++)
+        r[k] = uint8_t(((a[k] * (256 - x) + a[k + 4] * x) * (256 - y) + (b[k] * (256 - x) + b[k + 4] * x) * y + 32768) >> 16);
+    std::memcpy(out, r, sizeof r);
 }
 
 #endif

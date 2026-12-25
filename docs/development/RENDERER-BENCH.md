@@ -52,6 +52,8 @@ Same conditions; before is the version of 2026-12-24, and the milliseconds are f
 
 A match played by the bot, no window, two cores, pictures drawn by the processor at ×1, three runs of 75 s each: 20.5 pictures a second before, 23.9 after. The runs are not the same match. For a million indices, close-ups took about 380 ms of vertices before and 180 ms after.
 
+With smooth textures (`--smooth 1`), mixing the four texels with vectors (`mix_four`) takes another 8 to 13 % off the pixels: town 39.1 → 34.1 ms, a long technique 176 → 163 ms. What is left is spread over the whole span loop, no line above 7 %.
+
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.
