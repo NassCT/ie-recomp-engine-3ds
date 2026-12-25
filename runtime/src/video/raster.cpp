@@ -537,6 +537,8 @@ struct Triangle {
     int64_t e_a16[3], e_b16[3];
     float inv_area;
     bool small; // the edge values inside it fit 32 bits
+    bool flat;  // of one color, `color` at each pixel
+    Rgba color;
     int minx, maxx, miny, maxy;
 };
 
@@ -549,6 +551,20 @@ struct Draw {
 };
 std::vector<Draw> batch;
 int64_t batch_pixels = 0;
+
+// The color of a triangle whose vertices have the same one. The pixels' is worked out from weights and a perspective divide,
+// off by some millionths: too little to change the byte (u8_of) unless the color is almost halfway between two.
+bool flat_color(const Vertex &a, const Vertex &b, const Vertex &c, Rgba &color) {
+    if (std::memcmp(&a.a[COLOR], &b.a[COLOR], 4 * sizeof(float)) != 0 ||
+        std::memcmp(&a.a[COLOR], &c.a[COLOR], 4 * sizeof(float)) != 0)
+        return false;
+    for (int i = 0; i < 4; i++) {
+        const float f = a.a[COLOR + i] * 255.0f;
+        if (!(f >= 0.0f && f <= 255.0f) || std::fabs(f - std::floor(f) - 0.5f) < 0.01f) return false;
+    }
+    color = {u8_of(a.a[COLOR]), u8_of(a.a[COLOR + 1]), u8_of(a.a[COLOR + 2]), u8_of(a.a[COLOR + 3])};
+    return true;
+}
 
 bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, Triangle &t) {
     if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y) ||
@@ -967,7 +983,10 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
 
     Pixels primary, tex[3], light[2], color;
     if (!divided && (st.use_primary || st.lighting || st.sample_tex[0] || st.sample_tex[1] || st.sample_tex[2])) px.divide();
-    if (st.use_primary)
+    if (st.use_primary && t.flat) {
+        const B16 flat = splat_word(word_of(t.color));
+        for (int i = 0; i < n; i += 4) store_bytes(&primary[i], flat);
+    } else if (st.use_primary)
         for (int i = 0; i < n; i += 4)
             store_bytes(&primary[i], pack_rgba(color_byte(px.attribute(i, 0)), color_byte(px.attribute(i, 1)),
                                                color_byte(px.attribute(i, 2)), color_byte(px.attribute(i, 3))));
@@ -1500,7 +1519,9 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     for (int i = 0; i < n; i++) s[i] = project(in[i]);
     for (int i = 1; i + 1 < n; i++) {
         triangles.emplace_back();
-        if (!setup(s[0], s[i], s[i + 1], triangles.back())) triangles.pop_back();
+        Triangle &t = triangles.back();
+        if (!setup(s[0], s[i], s[i + 1], t)) triangles.pop_back();
+        else t.flat = cur.use_primary && flat_color(in[0], in[i], in[i + 1], t.color);
     }
 }
 
