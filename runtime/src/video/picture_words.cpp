@@ -241,15 +241,20 @@ bool read(const uint8_t *rgba, int width, int height, Name &out) {
         const int gap = i ? s.start - best[i - 1].end : 0;
         const std::string before = i ? out.words.back().text : "";
         // a narrow space before a capital, but none after « d' » nor before a full stop
-        const bool capital_next = text[0] >= 'A' && text[0] <= 'Z' && i && before.back() >= 'a' && before.back() <= 'z';
-        const bool joined = i && (text == "." || (before.back() == '\'' && before.size() > 1 && before[before.size() - 2] != 's'));
-        if (!i || (!joined && gap >= (capital_next ? 2 : apart + (before == "l")))) out.words.push_back({"", s.start, s.end});
+        const bool letter_i = text == "l" && i + 2 < best.size() && best[i + 1].text == std::string("l") && best[i + 2].text == std::string("l"); // Illusoria
+        const bool capital_next = i && ((text[0] >= 'A' && text[0] <= 'Z') || letter_i) && before.back() >= 'a' && before.back() <= 'z';
+        const bool spanish = best.front().text == std::string("i") && best.back().text == std::string("!"); // « ¡Vamos! », whose mark reads as an i
+        const bool joined = i && (text == "." || (before.back() == '\'' && before.size() > 1 && before[before.size() - 2] != 's') || (spanish && (i == 1 || text == "!")));
+        const int space = capital_next ? 1 + (before.size() < 4) : before == "Colpo" ? 2 : apart + (before == "l"); // Colpo delle Sette Spade, squeezed
+        if (!i || (!joined && gap >= space)) out.words.push_back({"", s.start, s.end});
         out.words.back().text += text, out.words.back().end = s.end;
     }
     // the same strokes, two letters: a capital I and an l, a capital O and a zero
     for (Word &w : out.words) {
         std::string &t = w.text;
-        if (t == "ll" && &w != &out.words.back() && (&w)[1].text[0] >= 'A' && (&w)[1].text[0] <= 'Z') t = "Il"; // Il Regno, but Raimon II
+        if (t == "\xC3\x81ngei") t = "\xC3\x81ngel"; // two slips of the drawings of the Spanish game
+        if (t == "Megalodo\xC5\x84") t = "Megalod\xC3\xB3n";
+        if (t == "ll" && (&w == &out.words.front() || (&w)[-1].text == "Schema") && &w != &out.words.back() && (&w)[1].text[0] >= 'A' && (&w)[1].text[0] <= 'Z') t = "Il"; // Il Regno, Schema Il Regno, but Raimon II Formation
         if (t[0] == 'i' && (t.size() == 1 ? out.words.back().text.back() == '!' : t[1] >= 'A' && t[1] <= 'Z')) t.replace(0, 1, "\xC2\xA1"); // ¡Vamos!
         if (t.find_first_not_of('l') == std::string::npos) std::fill(t.begin(), t.end(), 'I'); // II, III
         if (t.size() > 2 && t.back() == 'l' && std::all_of(t.begin(), t.end() - 1, [](char c) { return c >= 'A' && c <= 'Z'; })) t.back() = 'I'; // FFI

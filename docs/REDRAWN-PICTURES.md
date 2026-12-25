@@ -63,7 +63,7 @@ and of the special tactics, shown during their scenes, are in the same table (1,
 pixel); those of the techniques have `stroke` 0: Barlow, as on the buttons. So are « Avantage final » and the name of the team
 over the total of a duel (1,129 pictures; `drop`: the outline has a shadow), and the digits (about 80 sheets: levels, FP and TP,
 prices, score, time, stats, duels; each digit keeps its cell), "Niv." / "Lv." and the small « Avantage » of a duel, in Barlow too. The help
-(415 pages, about 2,930 lines) has smoothed letters over a picture: `soft`. What has a share of the letters' colour (a fifth of the way
+(415 pages, about 2,940 lines) has smoothed letters over a picture: `soft`. What has a share of the letters' colour (a fifth of the way
 from the one behind, `ground`; with an outline, what is on the way from the outline to the letters) is taken out with the pixels around it, the row goes on from one side of the hole to the other, and the colours come from the table. The small
 screens shown inside these pages mostly keep their pixels. The tails of « g » and « p » are shortened to the room
 the game's have, so none reaches the next button of its sheet. Left in pixels: the score on the board with lamps,
