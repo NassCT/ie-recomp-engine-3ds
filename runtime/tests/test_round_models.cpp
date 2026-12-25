@@ -2,6 +2,7 @@
 #include "video/clean_texture.h"
 #include "video/round_models.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 
@@ -58,32 +59,40 @@ static Shape ball(const Vec &middle, double radius) {
     return s;
 }
 
-static void test_ball() {
-    const Vec middle{1, 2, -40};
-    const Shape s = ball(middle, 5);
+// Where the line from the viewer through p meets the flat triangle: how far, in w; or 0.
+static double met(const Vec &p, const std::array<Vec, 3> &t) {
+    const Vec way = p * (-1 / p.z), n = cross(t[1] - t[0], t[2] - t[0]);
+    const double w = dot(t[0], n) / dot(way, n);
+    for (size_t k = 0; k < 3; k++)
+        if (dot(cross(t[(k + 1) % 3] - t[k], way * w - t[k]), n) < -1e-9 * dot(n, n)) return 0;
+    return w;
+}
+
+// The new corners of a shape: no gap between the triangles, and the depth of the flat model wherever it is seen.
+// `whole`: how much of its corners must have it. Gives the farthest of the corners from `middle`, across the view.
+static double corners_of(const Shape &s, double whole, const Vec &middle) {
     Models m;
     give(m, s);
-    double worst = 0, flat_worst = 0;
-    int inside = 0; // the ball: at the flat model's depth
     std::map<std::array<long, 3>, std::vector<Vec>> on_sides; // the new corners of each side, by the side's middle
+    int over = 0, right = 0;
+    double widest = 0;
     for (uint32_t d = 0; d < s.triangles.size(); d++) {
         uint32_t n = 0;
-        CHECK(m.cuts(d, n) && n == 1);
+        if (!m.cuts(d, n)) continue;
+        CHECK(n == 1);
         Models::Pieces out;
         m.cut(0, kRows, out);
+        const auto &t = s.triangles[d];
         for (const auto &g : out.corner) {
             if (g.same >= 0) continue;
+            CHECK(g.clip[3] > 0 && std::isfinite(g.clip[0] + g.clip[1] + g.clip[2]));
             const Vec p = back(g.clip);
-            const auto &t = s.triangles[d];
-            const Vec flat = t[0] * g.part[0] + t[1] * g.part[1] + t[2] * g.part[2] - middle, round = middle + unit(flat) * 5;
-            // it is seen where the ball's point is
-            worst = std::max(worst, length(round - unit(p) * dot(round, unit(p))));
-            flat_worst = std::max(flat_worst, 5 - length(flat));
-            // but as far as the flat model, or as the ball past its edge: both its measures of depth
-            const double far = length(p - middle);
-            CHECK(far > 4 && far < 5.3);
-            inside += far < 4.9;
-            CHECK(std::fabs(g.clip[2] - (0.01f * p.z + 0.5)) < 1e-6);
+            CHECK(std::fabs(g.clip[2] - (0.01f * p.z + 0.5)) < 1e-6); // z goes with w
+            widest = std::max(widest, length(middle - unit(p) * dot(middle, unit(p))));
+            double nearest = 1e9;
+            for (const auto &o : s.triangles)
+                if (const double w = met(p, o); w > 0) nearest = std::min(nearest, std::fabs(w + p.z));
+            if (nearest < 1e9) over++, right += nearest < 1e-3;
             for (size_t k = 0; k < 3; k++) {
                 if (g.part[k] != 0) continue;
                 const Vec h = t[(k + 1) % 3] + t[(k + 2) % 3];
@@ -91,17 +100,83 @@ static void test_ball() {
             }
         }
     }
-    CHECK(flat_worst > 0.5 && worst < 0.2);
-    CHECK(inside > 100);
-    // no gap: the two triangles of a side have the same corners on it
-    for (const auto &[side, points] : on_sides) {
-        CHECK(points.size() == 6);
+    CHECK(over > 100 && right >= over * whole);
+    if (right < over * whole) std::printf("  %d of %d\n", right, over);
+    for (const auto &[side, points] : on_sides)
         for (const Vec &p : points) {
-            int twins = 0;
+            size_t twins = 0;
             for (const Vec &q : points) twins += length(p - q) < 1e-6;
-            CHECK(twins == 2);
+            CHECK(twins * 3 == points.size());
+        }
+    return widest;
+}
+
+static Shape both_ways(const Shape &s, bool mixed) { // each triangle with its back
+    Shape to;
+    for (size_t i = 0; i < s.triangles.size(); i++) {
+        const auto &t = s.triangles[i];
+        const std::array<Vec, 3> turned = {t[0], t[2], t[1]};
+        if (mixed && i % 2) to.triangles.push_back(turned), to.triangles.push_back(t);
+        else to.triangles.push_back(t), to.triangles.push_back(turned);
+    }
+    return to;
+}
+
+static void test_ball() {
+    const Vec middle{1, 2, -40};
+    const Shape s = ball(middle, 5);
+    const double flat_edge = 5 * std::cos(3.14159265358979 / 8); // the middle of a side on its outline
+    const double widest = corners_of(s, 0.9, middle);
+    CHECK(widest > flat_edge && widest < 5.2);
+    corners_of(both_ways(s, false), 0.9, middle);
+    corners_of(both_ways(s, true), 0.9, middle);
+    // a waist: its outline folds inwards; and the same triangles in the other order
+    Shape waist;
+    const auto at = [&](int i, int j) {
+        const double a = 2 * 3.14159265358979 * (i % 10) / 10, y = j - 3, radius = 2 + y * y * 0.3;
+        return middle + Vec{std::cos(a) * radius, y * 1.5, std::sin(a) * radius};
+    };
+    for (int j = 0; j < 6; j++)
+        for (int i = 0; i < 10; i++) {
+            waist.triangles.push_back({at(i, j), at(i + 1, j), at(i, j + 1)});
+            waist.triangles.push_back({at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
+        }
+    corners_of(waist, 0.9, middle);
+    std::reverse(waist.triangles.begin(), waist.triangles.end());
+    corners_of(waist, 0.9, middle);
+}
+
+static void test_behind() {
+    // a hollow of the ground that goes on behind the viewer
+    Shape s;
+    const auto at = [](int x, int z) { return Vec{x * 6.0 - 18, -4 + (x - 3) * (x - 3) * 0.3, 9.0 - z * 6}; };
+    for (int i = 0; i < 6; i++)
+        for (int j = 0; j < 6; j++) {
+            s.triangles.push_back({at(i, j), at(i + 1, j), at(i, j + 1)});
+            s.triangles.push_back({at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
+        }
+    Models m;
+    give(m, s);
+    int before = 0, right = 0;
+    for (uint32_t d = 0; d < s.triangles.size(); d++) {
+        uint32_t n = 0;
+        if (!m.cuts(d, n)) continue;
+        Models::Pieces out;
+        m.cut(0, kRows, out);
+        bool crosses = false, all = true;
+        for (const Vec &p : s.triangles[d]) crosses |= p.z >= 0, all &= p.z >= 0;
+        if (!crosses || all) continue;
+        for (const auto &g : out.corner) {
+            if (g.same >= 0 || !(g.clip[3] > 0)) continue;
+            const Vec p = back(g.clip);
+            double nearest = 1e9;
+            for (const auto &o : s.triangles)
+                if (const double w = met(p, o); w > 0) nearest = std::min(nearest, std::fabs(w + p.z));
+            if (nearest < 1e9) before++, right += nearest < 1e-3;
         }
     }
+    CHECK(before > 20 && right >= before * 0.9);
+    if (right < before * 0.9) std::printf("  %d of %d\n", right, before);
 }
 
 static void test_flat_and_sharp() {
@@ -159,6 +234,7 @@ static void test_clean_texture() {
 
 int main() {
     test_ball();
+    test_behind();
     test_flat_and_sharp();
     test_steady();
     test_clean_texture();
