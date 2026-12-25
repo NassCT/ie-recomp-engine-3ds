@@ -123,6 +123,7 @@ struct Settings {
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
     bool button_play = true;         // [game] the matches with the buttons; false: with the stylus, as on the console
+    std::string button_style = "first"; // [game] the way they are played: first, or second (on trial) (game/button_play.h)
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time
@@ -133,6 +134,7 @@ struct Settings {
     bool speedrun_timer = false;          // [ui] the speedrun timer, Solo only (as on DS)
     std::string speedrun_corner = "top_left"; // [ui] where it sits: top_left, top_right, bottom_left, bottom_right
     bool keys_by_position = true;
+    bool pad_by_label = true;             // [gamepad] A, B, X, Y follow the letters of the gamepad, until moved by hand
 
     // [accessibility] (the DS games' section, same keys, all off by default)
     std::string color_filter = "off";     // off, protanopia, deuteranopia, tritanopia
@@ -178,6 +180,8 @@ struct Settings {
     void reset_controls();
     void reset_ie_controls();
     void sync_primary_bindings();
+    // A gamepad is plugged in, whose A is on the right (Nintendo) or not: true when A, B, X and Y were moved to its letters
+    bool follow_pad_letters(bool nintendo);
     void sync_effective_display(float display_aspect, float display_refresh_hz);
     // the layout in use: Single screen with its small screen while Widescreen is on (as on DS)
     std::string layout_in_use() const {

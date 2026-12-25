@@ -57,6 +57,7 @@ struct Callbacks {
     std::function<Preview()> preview;
     std::function<void()> on_display_changed;
     std::function<void()> on_audio_changed;
+    std::function<void()> on_controls_reset;
     std::function<void()> on_language_changed;
     std::function<BenchmarkUi()> benchmark_status;
     std::function<void()> benchmark_start;

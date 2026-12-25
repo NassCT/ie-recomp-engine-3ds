@@ -24,6 +24,8 @@ void install();
 // The setting, from the window; playing() adds NTR_BUTTON_PLAY, which wins.
 inline std::atomic<bool> wanted{true};
 bool playing();
+// Which way a match is played ([game] button_style): the second one, or the first (button_play.h).
+inline std::atomic<bool> second_way{true};
 
 // What to show over the bottom screen now; Screen::None outside a match, or while the mouse touches.
 View shown();

@@ -7,6 +7,7 @@
 #include "look.h"
 #include "ui/ui_lang.h"
 
+#include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
 

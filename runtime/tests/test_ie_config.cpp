@@ -63,7 +63,8 @@ static void test_defaults_and_mapping() {
     CHECK(v.button_icons == "auto");
     CHECK(v.achievement_popups == true);
     CHECK(v.keys_by_position == true);
-    CHECK(v.keyboard["A"].size() == 1 && v.keyboard["A"][0] == "V");
+    CHECK((v.keyboard["A"] == std::vector<std::string>{"V", "J"} && v.keyboard["L"] == std::vector<std::string>{"Q", "Space"}));
+    CHECK(v.pad_by_label);
     CHECK(v.keyboard["SELECT"].size() == 3);
     CHECK(v.keyboard["CIRCLE_UP"].size() == 1 && v.keyboard["CIRCLE_UP"][0] == "W");
     CHECK(v.keyboard["menu"].size() == 1 && v.keyboard["menu"][0] == "Escape");
@@ -815,7 +816,25 @@ static void test_older_camera_zoom() {
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60.0f).camera_zoom == 90);
 }
 
+// The keys of the right hand reach a file from before them once, and only when nothing was changed.
+void test_second_keys() {
+    const std::string old = "[keyboard]\nA = V\nB = C\nX = X\nY = Z\nL = Q\nR = E\n";
+    IniFile ini;
+    ini.parse(old);
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK((v.keyboard["A"] == std::vector<std::string>{"V", "J"} && v.keyboard["R"] == std::vector<std::string>{"E", "O"}));
+    IniFile taken;
+    taken.parse(old + "pause = K\n");
+    v = load_ie_values(taken, 16.0f / 9.0f, 60.0f);
+    CHECK((v.keyboard["A"] == std::vector<std::string>{"V"} && v.keyboard["R"] == std::vector<std::string>{"E"}));
+    IniFile chosen;
+    chosen.parse(old + "[gamepad]\nby_label = false\n");
+    v = load_ie_values(chosen, 16.0f / 9.0f, 60.0f);
+    CHECK((v.keyboard["A"] == std::vector<std::string>{"V"}) && !v.pad_by_label);
+}
+
 int main() {
+    test_second_keys();
     test_older_camera_zoom();
     test_older_display_choices();
     test_defaults_and_mapping();
