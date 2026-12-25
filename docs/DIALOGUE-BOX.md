@@ -11,7 +11,9 @@ cartridge's. Only the drawing changes.
 - **Read.** `game/dialogue_view.cpp` reads the window's object each time the game draws its sprites: the name, the page
   (rows, colours, letters shown so far), the answers and the one chosen, the pixels of the face.
 - **Left out of the picture.** `game/hidden_sprites.cpp` passes over the sprites of the box in the game's own drawing
-  functions, only when all of it was read. The game's memory is as it was after each call, so quick saves and the
+  functions, from the first picture to the last. A page or a face that cannot be read for a moment does not bring it
+  back: the port's keeps what it had, and only after half a second (30 pictures) is the game's shown, until it closes
+  (`Turn`). `NTR_INTERFACE_AUDIT=1` logs each picture in which the game's own is drawn. The game's memory is as it was after each call, so quick saves and the
   rewind know nothing of it. Any other part of the display the port draws itself can add its sprites
   (`hidden_sprites::add_source`).
 - **Drawn.** `frontend/dialogue_box.h`, in the colours, corners and slant of `frontend/look.h`, over the touch screen

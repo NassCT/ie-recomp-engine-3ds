@@ -15,6 +15,9 @@ void install();
 // (off at the start, and where the port shows none: no window, a layout without the touch screen).
 void set_on(bool on);
 
+// A quick save was loaded: another box may be on the screen.
+void state_loaded();
+
 // What the box shows now; false when it is closed, or the game's own is there. From the window's thread.
 bool shown(View &out);
 

@@ -25,4 +25,8 @@ using Source = void (*)(std::vector<int> &sprites);
 using Reader = void (*)(Ctx *ctx);
 void add_source(Source source, Reader read = nullptr);
 
+// For the tests: told, once a picture of each screen, the sprites whose pictures the game is about to draw.
+using Watcher = void (*)(const std::vector<int> &drawn);
+void set_watcher(Watcher watcher);
+
 } // namespace game::hidden_sprites

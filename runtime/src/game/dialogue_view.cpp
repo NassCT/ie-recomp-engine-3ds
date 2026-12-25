@@ -220,7 +220,8 @@ Box look(const Memory &m, uint32_t letters, int language, View &out) {
     const Sprites s(m);
     const int main = half(m, kMainSprite);
     Sprites::Part part;
-    if (!s.visible(main) || !s.visible(half(m, kBoxSprite))) return Box::Away;
+    if (!s.visible(half(m, kBoxSprite))) return Box::Away;
+    if (!s.visible(main)) return Box::Unknown; // the box without what it says: not for long
 
     if (s.part(main, kPartName, part) && part.visible)
         for (const Glyph &g : read_letters(m, s, letters, half(m, kNameTexture), 16)) out.name += g.letter.text;

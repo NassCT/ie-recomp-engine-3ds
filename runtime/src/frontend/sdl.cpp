@@ -4896,6 +4896,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
         if (savestate::take_loaded()) {
             game::pages::state_loaded();
+            game::dialogue_view::state_loaded();
             std::lock_guard lk(audio_lock);
             restart_audio_locked(); // what was queued belongs to the game before the load
         }
