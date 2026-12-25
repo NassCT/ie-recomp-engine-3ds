@@ -13,7 +13,8 @@ python3 tools/ie3_technique.py build  <your dump.3ds> dawn/ <data>/mods/yin-yang
 ```
 
 - `effects/<n>/<picture>.png`: change them in an editor that keeps transparency and save them at the same size.
-  The same picture can be in several effects of the film: `colour` with only its name paints all of them.
+  The same picture can be in several effects of the film: `colour` with only its name paints all of them, always from the game's
+  own picture (`original/`): paint first, retouch by hand after.
 - `technique.json`: a new `"name"` changes the tables (`command.STR`), the menu pictures and the film's title, in
   every language of the cartridge.
 - `title.png`: the name shown during the film. Left as it is, a new name is written with the letters of the

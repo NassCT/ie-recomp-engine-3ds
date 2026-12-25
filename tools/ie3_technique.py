@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 NassCT
+# SPDX-License-Identifier: MIT
 """ie3_technique.py: the look of a special technique as pictures, and the pictures back as a mod.
 
     ie3_technique.py list   <rom>                                  # every technique: number, name, pictures
@@ -23,6 +25,7 @@ import json
 import re
 import struct
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -291,10 +294,12 @@ def cmd_export(source: Source, args: argparse.Namespace) -> int:
     for key, stored in read_pack(*source.effects()):
         if key // 100 != scene:
             continue
-        d, out = lz10_decompress(stored), folder / "effects" / str(key % 100)
-        out.mkdir(parents=True, exist_ok=True)
+        d = lz10_decompress(stored)
         for tex in effect_textures(d):
-            ie3_images.write_png(out / f"{picture_name(tex)}.png", ie3_images.decode_texture(d, tex))
+            for top in ("effects", "original"):
+                out = folder / top / str(key % 100)
+                out.mkdir(parents=True, exist_ok=True)
+                ie3_images.write_png(out / f"{picture_name(tex)}.png", ie3_images.decode_texture(d, tex))
             pictures += 1
     if not pictures:
         raise SystemExit(f"{t['name']}: no picture found in its film")
@@ -335,11 +340,17 @@ def cmd_colour(args: argparse.Namespace) -> int:
     if not paths:
         raise SystemExit(f"no picture {name} in {args.folder}/effects")
     for path in paths:
-        im = ie3_images.read_png(path)
+        first = Path(args.folder) / "original" / path.parent.name / path.name  # so that painting twice is the same
+        im = ie3_images.read_png(first if first.exists() else path)
         paint(im, _colour(args.dark), _colour(args.light))
         ie3_images.write_png(path, im)
         print(path)
     return 0
+
+
+def _seen(im: Image) -> list[tuple[int, ...]]:
+    """What the eye sees of a title: an editor may save other colours under transparent pixels."""
+    return [(p[0] >> 3, p[1] >> 3, p[2] >> 3) if p[3] > 127 else () for p in im.px]
 
 
 def cmd_build(source: Source, args: argparse.Namespace) -> int:
@@ -352,10 +363,7 @@ def cmd_build(source: Source, args: argparse.Namespace) -> int:
     if mod.exists() and any(mod.iterdir()) and not (mod / "mod.ini").exists():
         raise SystemExit(f"{mod} is not a mod: choose an empty or new folder")
 
-    def put(path: str, data: bytes) -> None:
-        out = mod / "include" / path
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data)
+    files: dict[str, bytes | None] = {}  # archive path -> new content, None: the game's own again
 
     # the effects: the mod's own file when it already changes a technique
     base, changed = f"{source.tree}/{EFFECTS}", 0
@@ -379,22 +387,32 @@ def cmd_build(source: Source, args: argparse.Namespace) -> int:
         entries[k] = (key, lz10_compress(bytes(d)) if changed > before else originals[key])
     if changed or all(p.exists() for p in kept):
         for e, data in zip((".pkh", ".pkb"), write_pack(pkh, entries)):
-            put(base + e, data)
+            files[base + e] = data
 
     # the name in the tables and the menus, then the title of the film
     title = ie3_images.read_png(folder / "title.png") if (folder / "title.png").exists() else None
     first = source.title(source.tables.lang, n)
-    drawn = title is not None and (first is None or title.px != first[2].px)
+    drawn = title is not None and (first is None or _seen(title) != _seen(first[2]))
     renamed = bool(name) and name != old["name"]
-    if renamed:
-        for lang in source.langs:
-            tables = ie3_data.Tables.load(source.arc, lang, source.tree)
+    for lang in source.langs:
+        path = ie3_data.table_path(lang, source.tree, "command.STR")
+        held = mod / "include" / path
+        tables = ie3_data.Tables.load(source.arc, lang, source.tree)
+        for kind in ("command_technique", "command_technique_grey"):
+            files[ie3_images.picture_path(lang, source.tree, kind, n)] = None
+        files[source.title_path(lang, n)] = None
+        if not renamed and not held.exists():
+            continue
+        strings = bytearray(held.read_bytes() if held.exists() else tables.strs)
+        at = ie3_data._u16(tables.command, n * ie3_data.COMMAND + 0x18) * ie3_data.COMMAND_STR
+        strings[at : at + ie3_data.COMMAND_STR] = tables.strs[at : at + ie3_data.COMMAND_STR]
+        if renamed:
             edits = {"techniques": [{"id": n, "name": name}]}
-            strings = bytearray(kept_strings.read_bytes() if (kept_strings := mod / "include" / ie3_data.table_path(
-                lang, source.tree, "command.STR")).exists() else tables.strs)
             ie3_data.write_technique_name(tables.command, strings, edits["techniques"][0])
-            put(ie3_data.table_path(lang, source.tree, "command.STR"), bytes(strings))
-            ie3_images.build_pictures(source.arc, tables, edits, mod)
+            with tempfile.TemporaryDirectory() as tmp:
+                for rel in ie3_images.build_pictures(source.arc, tables, edits, Path(tmp)):
+                    files[rel.removeprefix("include/")] = (Path(tmp) / rel).read_bytes()
+        files[path] = bytes(strings) if bytes(strings) != tables.strs else None
     if renamed and not drawn and first is not None:
         titles = [(t["name"], got[2]) for t in source.techniques if t["name"] and set(t["name"]) & set(name)
                   and (got := source.title(source.tables.lang, t["id"]))]
@@ -407,7 +425,16 @@ def cmd_build(source: Source, args: argparse.Namespace) -> int:
                 b, tex, _ = got
                 data = bytearray(b)
                 ie3_images.encode_texture(data, tex, title, ie3_images.clear_colour(b, tex))
-                put(source.title_path(lang, n), bytes(data))
+                files[source.title_path(lang, n)] = bytes(data)
+
+    # nothing is written before everything is ready: an error leaves the mod as it was
+    for path, content in files.items():
+        out = mod / "include" / path
+        if content is None:
+            out.unlink(missing_ok=True)
+        else:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(content)
     mod.mkdir(parents=True, exist_ok=True)
     if not (mod / "mod.ini").exists():
         (mod / "mod.ini").write_text(f"[mod]\nname = {name}\nversion = 1.0\nauthor = {args.author}\n"
@@ -425,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("rom", help=rom)
     p.add_argument("technique", help="its number or its name")
     p.add_argument("folder")
-    p = sub.add_parser("colour", help="paint one picture between two colours")
+    p = sub.add_parser("colour", help="paint one picture, as the game has it, between two colours")
     p.add_argument("folder")
     p.add_argument("picture", help="02 (in every effect) or 1/02 (in one)")
     p.add_argument("dark", help="colour of the darkest pixel, RRGGBB")

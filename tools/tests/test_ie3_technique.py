@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -79,6 +80,39 @@ class Effect(unittest.TestCase):
             for bad in (["03", "102030", "ffffff"], ["02", "red", "ffffff"]):
                 with self.assertRaises(SystemExit):
                     t.main(["colour", tmp, *bad])
+
+
+    def test_painting_twice_is_the_same(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for top in ("effects", "original"):
+                (Path(tmp) / top / "1").mkdir(parents=True)
+                im.write_png(Path(tmp) / top / "1" / "02.png", im.Image(8, 8, [(0, 0, k * 4, 255) for k in range(64)]))
+            seen = []
+            for _ in range(2):
+                t.main(["colour", tmp, "02", "4E4236", "040208"])
+                seen.append(im.read_png(Path(tmp) / "effects" / "1" / "02.png").px)
+            self.assertEqual(seen[0], seen[1])
+
+
+class EditorPng(unittest.TestCase):
+    def png(self, depth, kind, row, *extra):
+        def chunk(k, d):
+            return struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+
+        head = struct.pack(">IIBBBBB", 3, 1, depth, kind, 0, 0, 0)
+        body = chunk(b"IHDR", head) + b"".join(chunk(k, d) for k, d in extra) + chunk(b"IDAT", zlib.compress(b"\0" + row))
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "a.png"
+            p.write_bytes(b"\x89PNG\r\n\x1a\n" + body + chunk(b"IEND", b""))
+            return im.read_png(p).px
+
+    def test_a_small_palette(self):
+        px = self.png(4, 3, b"\x01\x20", (b"PLTE", bytes(range(9))), (b"tRNS", b"\0"))
+        self.assertEqual(px, [(0, 1, 2, 0), (3, 4, 5, 255), (6, 7, 8, 255)])
+
+    def test_a_transparent_colour(self):
+        px = self.png(8, 2, bytes((1, 2, 3, 4, 5, 6, 1, 2, 3)), (b"tRNS", struct.pack(">3H", 1, 2, 3)))
+        self.assertEqual([p[3] for p in px], [0, 255, 0])
 
 
 class Title(unittest.TestCase):
