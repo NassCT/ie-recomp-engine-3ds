@@ -197,6 +197,14 @@ static void test_strip_joint() {
     Models::Pieces out;
     m.cut(0, kRows, out);
     for (const auto &of : out.of) CHECK(out.corner[of[0]].same == 0 && out.corner[of[1]].same == 0 && out.corner[of[2]].same == 0);
+    // a thin one, whose two corners are only near each other, is still painted
+    s.triangles.back()[2] = s.triangles[20][0] + Vec{0, 0.0005, 0};
+    give(m, s);
+    CHECK(m.cuts(uint32_t(joint), n));
+    m.cut(0, kRows, out);
+    bool one = false, other = false;
+    for (const auto &c : out.corner) one |= c.same == 1, other |= c.same == 2;
+    CHECK(one && other);
 }
 
 static void test_behind() {

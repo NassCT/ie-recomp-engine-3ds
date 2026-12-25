@@ -156,8 +156,6 @@ public:
     // The pieces of triangle `n` of the draw last asked for, seen through the projection `rows`.
     void cut(uint32_t n, const Rows &rows, Pieces &out) const {
         const Face &t = faces_[draws_[next_].first_face + n];
-        // A strip goes on to the next one by triangles that have a point twice: they are nothing, and their pieces too.
-        const bool nothing = t.point[0] == t.point[1] || t.point[1] == t.point[2] || t.point[2] == t.point[0];
         const Vec p[3] = {points_[t.point[0]], points_[t.point[1]], points_[t.point[2]]};
         // The control points of side k, near its corners k and k + 1.
         Vec near_from[3], near_to[3], sum;
@@ -199,7 +197,7 @@ public:
                 // A side that a triangle left whole has too is straight, but on the grid of the pixels the new corners would
                 // not be quite on its line, and leave holes: they go to its ends.
                 if (g.same < 0 && side >= 0 && edges_[t.edge[side]].whole) g.same = part[side] >= part[(side + 1) % 3] ? side : (side + 1) % 3;
-                if (nothing) g.same = 0;
+                if (t.nothing) g.same = 0;
                 if (g.same >= 0) continue; // a corner of the game, as it came
                 Vec at;
                 if (side >= 0) {
@@ -304,6 +302,7 @@ private:
         Vec normal;          // of its plane, unit
         double angle[3];     // at each corner
         Vec at[3];           // the normal of the surface at each corner, for this face
+        bool nothing = false; // it has a corner twice, as the game joins two strips: its pieces are nothing too
     };
     struct Edge {
         uint32_t a = 0, b = 0; // points, a < b
@@ -407,6 +406,12 @@ private:
             for (uint32_t i = draws_[d].first_face; i < draws_[d + 1].first_face; i++) {
                 Face &t = faces_[i];
                 t.projection = draws_[d].projection;
+                // The very same place: two corners that are only near each other leave a thin triangle, to be painted.
+                const auto twice = [&](int k, int l) {
+                    const Vec &u = place_[draws_[d].first_corner + t.point[k]], &v = place_[draws_[d].first_corner + t.point[l]];
+                    return u.x == v.x && u.y == v.y && u.z == v.z;
+                };
+                t.nothing = twice(0, 1) || twice(1, 2) || twice(2, 0);
                 for (uint32_t &q : t.point) q = point[draws_[d].first_corner + q];
                 const Vec p0 = points_[t.point[0]], p1 = points_[t.point[1]], p2 = points_[t.point[2]];
                 t.normal = unit(cross(p1 - p0, p2 - p0));
