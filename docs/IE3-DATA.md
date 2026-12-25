@@ -202,3 +202,31 @@ Some screens do not write these names: they show pictures made when the game was
 techniques in the menus, the teams on the « VS » screen, the scoreboard and the penalty screen).
 `apply` redraws those pictures for every renamed technique and team (`--no-pictures` to skip):
 see [`IE3-IMAGES.md`](IE3-IMAGES.md).
+
+## Formations, matches, match rules, shops and items
+
+The launcher's editor reads and changes these (`src-tauri/src/editor_3ds_tables.rs`); `tools/ie3_data.py` does not yet.
+`fmt.pkb` and `games.dat` are one for every language (`<tree>/data_iz/logic/`), the others are per language. `item.dat`,
+`shop.dat` and `ShopName.dat` are in [`IE3-WORLD.md`](IE3-WORLD.md).
+
+| Table | Records | Layout |
+|---|---|---|
+| `fmt.pkb` | 64 × 1568 | As Inazuma Eleven 2's: name (Shift-JIS) at 5, 11 places of 136 bytes from 0x40 (role, then points of two s32 from +8, 0 to 4095). Roles: 1 goalkeeper, 2 and 5 defenders, 3, 6, 7 and 8 midfielders, 4 forward (read from the names, "4-4-2"…; which wide or deep place each one is, is not checked). Formations 50 to 64 are those of matches of four |
+| `games.dat` | 1025 × 48 (512 in the tree `inazuma3`) | As Inazuma Eleven 2's up to 0x0B and from 0x10. In between: u16 at 0x0C (not known), the half the match starts in at **0x0E**, the opponent filter at **0x0F** (0x0C and 0x0D on DS) |
+| `gamerule.dat` | 256 × 72 | As Inazuma Eleven 2's; every 4th record is used |
+| `itemsortlist.dat` | u16 each | The order of the items in the game's lists. A shop that sells an item missing from it shows an empty line at 0 |
+
+The match being played: its `games.dat` record is copied to `0x08B3D97C`, its rule to `0x08B3D9AC`.
+
+Checked in the game (Team Ogre Attacks!, match 8 of the story, 2026-12-25), each beside the same match without the change:
+
+- opponent (0x00): another team, its badge, name and players; level (0x03): the same players from FP 73 to 116 with 60 for 11;
+  field (0x04): grass for earth; the places of the formation at the kick-off;
+- first half (rule 0x08) of 600: it ends at 11:58 on the clock, as on DS a little after the ten minutes;
+- a shop's goods and an item's price: bought at the new price.
+
+**The script of a match (0x14) belongs to its opponent.** The scenes of a story match name players of the team: with another
+opponent the game stops at the kick-off (a null player at `ina_main3ogre+0x3a8d8`). With `0x0206F390`, the script of the 145
+friendly matches, the same match is played (`0x0206F3F4` for matches of four).
+
+Not checked: music (0x12), the half the match starts in, the filter, the objectives, what an item gives back.
