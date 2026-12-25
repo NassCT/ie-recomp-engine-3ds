@@ -614,10 +614,100 @@ void test_music_volume() {
     CHECK(!apply(waiting(m, 0x02000007, kRequest))); // both are there
 }
 
+// The second way ([game] button_style = second): he stops with the direction, the pass is shown, L stops the match.
+void test_second_way() {
+    Fake m;
+    Logic l;
+    l.second_way = true;
+    Result r = live(l, m, {});
+    CHECK(r.view.marker && r.view.player == 1 && r.view.target && r.taken & kL && !(r.taken & kR));
+    r = live(l, m, press(0, kRight));
+    CHECK(r.action.kind == Action::Run && r.action.player == 1 && r.action.world_x == (256 + 48) << 12);
+    CHECK(r.view.target_x == int((330 - 100) * 1.25)); // the one on that side
+    r = live(l, m, {});
+    CHECK(r.action.kind == Action::Run && r.action.world_x == 256 << 12 && r.action.world_z == 240 << 12); // he stops
+    CHECK(live(l, m, {}).action.kind == Action::None);
+    r = live(l, m, press(kA, kLeft));
+    CHECK(r.action.kind == Action::Kick && r.action.world_x == 180 << 12);
+
+    // their ball: the best placed is picked by himself; X gives another, who stays; A goes for the ball while held
+    m.ball(190, 200, 17);
+    r = live(l, m, {});
+    CHECK(r.view.player == 2 && !r.view.target);
+    live(l, m, press(kX));
+    r = live(l, m, {});
+    CHECK(r.view.player == 1);
+    r = live(l, m, press(0, kA));
+    CHECK(r.action.kind == Action::Run && r.action.player == 1 && r.action.world_x == 190 << 12);
+    CHECK(live(l, m, {}).action.kind == Action::Run && live(l, m, {}).action.kind == Action::None);
+    m.ball(320, 215, -1, 3); // a pass flies to 3: he is ours at once, and goes for it by himself
+    r = live(l, m, press(0, kUp));
+    CHECK(r.view.player == 3 && r.action.kind == Action::None);
+
+    // L held: the orders, until it is let go
+    m.ball(256, 240, 1);
+    for (int i = 0; i < 20; i++) r = l.frame(m, kManager, press(0, kL));
+    CHECK(l.stopped() && r.action.kind == Action::None && !r.view.target);
+    CHECK((r.taken & (kA | kB | kUp | kL)) == (kA | kB | kUp | kL));
+    r = l.frame(m, kManager, press(0, kL | kRight));
+    CHECK(r.view.player == 3);
+    r = l.frame(m, kManager, press(kA, kL));
+    CHECK(r.action.kind == Action::Path && r.action.first && r.action.player == 3);
+    int places = 0;
+    for (int i = 0; i < 20; i++) {
+        r = l.frame(m, kManager, press(0, kL | kA | kLeft));
+        if (r.action.kind != Action::Path) continue;
+        places++;
+        CHECK(!r.action.first && r.action.player == 3);
+    }
+    CHECK(places == 2);
+    r = l.frame(m, kManager, press(0, kL));
+    CHECK(r.action.kind == Action::Path && r.action.world_x == (330 - 60) << 12); // the end of it
+    r = l.frame(m, kManager, press(kB, kL));
+    CHECK(r.action.kind == Action::Path && r.action.first);
+    l.frame(m, kManager, {});
+    CHECK(!l.stopped());
+
+    // a tap begins, a tap ends; the play stopping ends them too; a restart's kicker keeps his order
+    l.frame(m, kManager, press(kL)), l.frame(m, kManager, {});
+    CHECK(l.stopped());
+    m.w32(0x08B1E0C0, 0x15005000), m.w8(0x15005000 + 0x1A8, 4);
+    CHECK(l.frame(m, kManager, press(kA)).action.kind == Action::None);
+    m.w8(0x15005000 + 0x1A8, 0);
+    l.frame(m, kManager, press(kL)), l.frame(m, kManager, {});
+    CHECK(!l.stopped());
+    l.frame(m, kManager, press(kL));
+    m.scene(kAction, 0x0B, 0x0C);
+    l.frame(m, kManager, {});
+    CHECK(!l.stopped() && l.second_way);
+
+    // L let go before A and the direction: the run is finished, and what is still held does not replace it
+    m.scene(kAction, 4, 0);
+    live(l, m, {});
+    for (int i = 0; i < 20; i++) l.frame(m, kManager, press(0, kL));
+    l.frame(m, kManager, press(kA, kL));
+    for (int i = 0; i < 4; i++) l.frame(m, kManager, press(0, kL | kA | kLeft));
+    r = l.frame(m, kManager, press(0, kA | kLeft));
+    CHECK(!l.stopped() && r.action.kind == Action::Path && !r.action.first && r.action.player == 1);
+    CHECK(live(l, m, press(0, kA | kLeft)).action.kind == Action::None);
+    CHECK(live(l, m, press(0, kLeft)).action.kind == Action::None);
+    live(l, m, {});
+    CHECK(live(l, m, press(0, kLeft)).action.kind == Action::Run);
+
+    // the older way chosen in the menu while the match waits: it goes on
+    live(l, m, {});
+    l.frame(m, kManager, press(kL)), l.frame(m, kManager, {});
+    CHECK(l.stopped());
+    l.second_way = false;
+    l.frame(m, kManager, {});
+    CHECK(!l.stopped());
+}
+
 } // namespace
 
 int main() {
     test_play();
+    test_second_way();
     test_defence();
     test_set_piece();
     test_penalty();

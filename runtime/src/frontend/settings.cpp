@@ -126,11 +126,25 @@ void Settings::reset_controls() {
     shortcut_pad[SC_GOAL_REPLAY] = {};
 }
 
+bool Settings::follow_pad_letters(bool nintendo) {
+    static constexpr int kButtons[4] = {C_A, C_B, C_X, C_Y};
+    static constexpr int kPlaces[2][4] = {
+        {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH},
+        {SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_WEST}};
+    if (!pad_by_label) return false;
+    for (int i = 0; i < 4; i++) // only from the other gamepad's places: any other choice is the player's
+        if (pad_list[kButtons[i]] != std::vector<int>{kPlaces[!nintendo][i]}) return false;
+    for (int i = 0; i < 4; i++) pad_list[kButtons[i]] = {kPlaces[nintendo][i]};
+    sync_primary_bindings();
+    return true;
+}
+
 void Settings::reset_ie_controls() {
     IniFile defaults;
     defaults.parse(default_ie3_ini("Inazuma Eleven 3"));
     IeConfigValues v = load_ie_values(defaults, 16.0f / 9.0f, 60.0f);
     keys_by_position = true;
+    pad_by_label = true;
     for (int i = 0; i < CONTROL_COUNT; i++) {
         key_list[i].clear();
         for (const std::string &name : v.keyboard[CONTROL_IE_KEYS[i]]) {
@@ -401,6 +415,7 @@ void Settings::load() {
         else if (k == "language") language = std::clamp(std::atoi(v.c_str()), 1, 5);
         else if (k == "ui_language") ui_language = v; // one the menu lacks shows English
         else if (k == "button_play") button_play = b;
+        else if (k == "button_style") button_style = v == "second" ? "second" : "first";
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
@@ -506,6 +521,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     language = v.ctr_language;
     text_speed = v.text_speed;
     button_play = v.button_play;
+    button_style = v.button_style;
     match_difficulty = v.match_difficulty;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
@@ -516,6 +532,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     speedrun_timer = v.speedrun_timer;
     speedrun_corner = v.speedrun_corner;
     keys_by_position = v.keys_by_position;
+    pad_by_label = v.pad_by_label;
     color_filter = v.color_filter;
     color_strength = v.color_strength;
     ui_scale = v.ui_scale;
@@ -606,6 +623,7 @@ void Settings::save() const {
         v.ctr_language = language;
         v.text_speed = normalize_text_speed(text_speed);
         v.button_play = button_play;
+        v.button_style = button_style;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
@@ -617,6 +635,7 @@ void Settings::save() const {
         v.speedrun_timer = speedrun_timer;
         v.speedrun_corner = normalize_speedrun_corner(speedrun_corner);
         v.keys_by_position = keys_by_position;
+        v.pad_by_label = pad_by_label;
         v.color_filter = color_filter;
         v.color_strength = color_strength;
         v.ui_scale = ui_scale;
@@ -722,6 +741,7 @@ void Settings::save() const {
           << "language=" << language << "\n"
           << "ui_language=" << ui_language << "\n"
           << "button_play=" << button_play << "\n"
+          << "button_style=" << button_style << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"

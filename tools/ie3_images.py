@@ -261,7 +261,7 @@ def write_png(path: Path, im: Image) -> None:
 
 
 def read_png(path: Path) -> Image:
-    """8-bit PNG: grey, RGB, palette, grey+alpha or RGBA, not interlaced."""
+    """PNG of up to 8 bits a channel: grey, RGB, palette, grey+alpha or RGBA, not interlaced."""
     d = path.read_bytes()
     if d[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"{path}: not a PNG")
@@ -281,11 +281,12 @@ def read_png(path: Path) -> Image:
             idat += data
         elif kind == b"IEND":
             break
-    if depth != 8 or inter or ctype not in (0, 2, 3, 4, 6):
-        raise ValueError(f"{path}: only 8-bit, non-interlaced PNGs are read")
+    small = depth in (1, 2, 4) and ctype in (0, 3)  # several pixels in a byte
+    if not (depth == 8 or small) or inter or ctype not in (0, 2, 3, 4, 6):
+        raise ValueError(f"{path}: only non-interlaced PNGs of 8 bits or less a channel are read")
     ch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
     raw = zlib.decompress(bytes(idat))
-    stride = w * ch
+    stride = (w * ch * depth + 7) // 8
     rows, prev, at = [], bytearray(stride), 0
     for _ in range(h):
         f, line = raw[at], bytearray(raw[at + 1 : at + 1 + stride])
@@ -304,14 +305,20 @@ def read_png(path: Path) -> Image:
                 line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
         rows.append(line)
         prev = line
+    if small:
+        scale = 255 // ((1 << depth) - 1) if ctype == 0 else 1
+        rows = [bytes((line[x * depth // 8] >> (8 - depth - x * depth % 8) & (1 << depth) - 1) * scale for x in range(w)) for line in rows]
+    clear = None  # the colour a grey or RGB picture calls transparent
+    if trns and ctype in (0, 2):
+        clear = bytes(v * (scale if small else 1) & 255 for v in struct.unpack(f">{ch}H", trns[: 2 * ch]))
     px = []
     for line in rows:
         for x in range(w):
             v = line[x * ch : (x + 1) * ch]
             if ctype == 0:
-                px.append((v[0], v[0], v[0], 255))
+                px.append((v[0], v[0], v[0], 0 if bytes(v) == clear else 255))
             elif ctype == 2:
-                px.append((v[0], v[1], v[2], 255))
+                px.append((v[0], v[1], v[2], 0 if bytes(v) == clear else 255))
             elif ctype == 3:
                 k = v[0]
                 px.append((plte[3 * k], plte[3 * k + 1], plte[3 * k + 2], trns[k] if k < len(trns) else 255))

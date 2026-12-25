@@ -33,13 +33,14 @@ struct DefaultBinding {
     const char *gamepad;
 };
 
+// A, B, X, Y, L and R have a second key for the right hand, beside W A S D, as on the DS games.
 constexpr DefaultBinding kDefaultBindings[] = {
-    {"A", "V", "east"},
-    {"B", "C", "south"},
-    {"X", "X", "north"},
-    {"Y", "Z", "west"},
-    {"L", "Q", "leftshoulder"},
-    {"R", "E", "rightshoulder"},
+    {"A", "V, J", "east"},
+    {"B", "C, K", "south"},
+    {"X", "X, I", "north"},
+    {"Y", "Z, U", "west"},
+    {"L", "Q, Space", "leftshoulder"},
+    {"R", "E, O", "rightshoulder"},
     // ZL and ZR have no controller default: the triggers hold fast-forward (R2) and rewind (L2) as on
     // the DS games, and IE3 never reads ZL / ZR (they come from ir:rst, the Circle Pad Pro and New 3DS
     // service, which the game does not open; an Old 3DS's HID never reports them)
@@ -471,6 +472,9 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "rewind_seconds = 30\n"
       << "; The matches with the buttons (move, pass, shoot); false: with the stylus or the mouse, as on the 3DS.\n"
       << "button_play = true\n"
+      << "; The way they are played: second (on trial: our player is picked and stops by himself, L stops the match for\n"
+      << "; the orders) or first (the one of before).\n"
+      << "button_style = first\n"
       << "; How fast the letters of a dialogue appear: game (the original), fast or instant (a page at once).\n"
       << "text_speed = game\n"
       << "; Match difficulty: normal (the original game), hard or expert (the rival team presses, marks, makes\n"
@@ -528,14 +532,30 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; puts the stylus down at the cursor (moving it meanwhile drags), touch_tap taps there.\n"
       << "; cursor_speed: 1 to 10; cursor_acceleration: slower near the middle of the stick, faster when\n"
       << "; it stays pushed all the way.\n"
+      << "; by_label: A, B, X and Y take the places of these letters on the gamepad plugged in, until they are moved.\n"
       << "[gamepad]\n";
     for (const DefaultBinding &b : kDefaultBindings) {
         s << b.name << (b.gamepad[0] ? std::string(" = ") + b.gamepad : " =") << "\n";
     }
-    s << "cursor_stick = right\n"
+    s << "by_label = true\n"
+      << "cursor_stick = right\n"
       << "cursor_speed = 4\n"
       << "cursor_acceleration = true\n";
     return s.str();
+}
+
+// A file from before the second keys: it gets them when its six buttons still have the keys of then, and these are free.
+static void add_second_keys(IeConfigValues &v) {
+    static constexpr const char *kKeys[][3] = {{"A", "V", "J"}, {"B", "C", "K"}, {"X", "X", "I"},
+                                               {"Y", "Z", "U"}, {"L", "Q", "Space"}, {"R", "E", "O"}};
+    for (const auto &[button, key, fresh] : kKeys) {
+        const std::vector<std::string> &now = v.keyboard[button];
+        if (now.size() != 1 || to_lower_ascii(now[0]) != to_lower_ascii(key)) return;
+        for (const auto &[action, names] : v.keyboard)
+            for (const std::string &name : names)
+                if (to_lower_ascii(name) == to_lower_ascii(fresh)) return;
+    }
+    for (const auto &[button, key, fresh] : kKeys) v.keyboard[button].push_back(fresh);
 }
 
 IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float display_refresh_hz) {
@@ -661,6 +681,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
     v.button_play = ini.get_bool("game", "button_play", true);
+    v.button_style = to_lower_ascii(trim_ascii(ini.get("game", "button_style", "first"))) == "second" ? "second" : "first";
     v.text_speed = normalize_text_speed(ini.get("game", "text_speed", "game"));
     v.match_difficulty = normalize_match_difficulty(ini.get("game", "match_difficulty", "normal"));
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
@@ -704,6 +725,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.keyboard[b.name] = parse_binding_list(kb);
         v.gamepad[b.name] = parse_binding_list(gp);
     }
+    v.pad_by_label = ini.get_bool("gamepad", "by_label", true);
+    if (!ini.has("gamepad", "by_label")) add_second_keys(v); // once: the setting came with these keys
     return v;
 }
 
@@ -788,6 +811,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
 
     ini.set("game", "language", v.game_language);
     ini.set("game", "button_play", v.button_play ? "true" : "false");
+    ini.set("game", "button_style", v.button_style);
     ini.set("game", "text_speed", normalize_text_speed(v.text_speed));
     ini.set("game", "match_difficulty", normalize_match_difficulty(v.match_difficulty));
     ini.set("game", "fast_forward_speed", std::to_string(clamp_fast_forward_speed(v.fast_forward_speed)));
@@ -810,6 +834,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
         if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
             ini.set("gamepad", b.name, join_binding_list(it->second));
     }
+    ini.set("gamepad", "by_label", v.pad_by_label ? "true" : "false");
     ini.set("gamepad", "cursor_stick", v.cursor_stick);
     ini.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
     ini.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");
@@ -843,6 +868,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
             if (auto it = v.gamepad.find(b.name); it != v.gamepad.end())
                 other.set("gamepad", b.name, join_binding_list(it->second));
         }
+        other.set("gamepad", "by_label", v.pad_by_label ? "true" : "false");
         other.set("gamepad", "cursor_stick", v.cursor_stick);
         other.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
         other.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");

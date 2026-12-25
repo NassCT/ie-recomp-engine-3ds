@@ -61,6 +61,10 @@ def main(argv):
         keys = {lang: set(c[1]) for lang, c in catalogues.items()}
         if any(k != keys["fr"] for k in keys.values()):
             raise SystemExit("the catalogues do not list the same keys")
+        for path in sorted(UI.glob("ui_lang_*.h")):  # the community ones too
+            listed = [k.encode("utf-8") for k in read(path.stem[len("ui_lang_"):])[1]]
+            if listed != sorted(listed):
+                raise SystemExit(f"{path.name}: not in the order of its keys")
         print(f"{len(keys['fr'])} keys in each catalogue")
         return 0
     if len(argv) != 1:

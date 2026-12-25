@@ -3,6 +3,7 @@
 #include "button_play.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 
@@ -214,7 +215,7 @@ void press(Result &out, const Area &a) {
 }
 
 // The team-mate a pass goes to: the one in the direction held, else the one nearest to their goal.
-int pass_target(const Field &f, int from, bool aimed, double dx, double dz) {
+int pass_target(const Field &f, int from, bool aimed, double dx, double dz, int before = -1) {
     double gx = 0, gz = 0, best = -1e9;
     const bool has_goal = behind_keeper(f, gx, gz);
     int to = -1;
@@ -230,6 +231,7 @@ int pass_target(const Field &f, int from, bool aimed, double dx, double dz) {
         } else if (has_goal) {
             score = (std::hypot(f.p[from].x - gx, f.p[from].z - gz) - std::hypot(f.p[i].x - gx, f.p[i].z - gz)) * 2 - d;
         }
+        if (i == before) score += 24; // the one shown stays when another is hardly better
         if (score > best) best = score, to = i;
     }
     return to;
@@ -421,6 +423,217 @@ void Logic::field_choice(const Memory &m, const Pad &pad, Result &out) {
     out.log = text("place %d,%d", int(x), int(z));
 }
 
+// --- The second way to play a match -------------------------------------------------------------------
+
+struct Logic::Moment {
+    const Field &f;
+    const std::vector<Area> &areas;
+    const Goal &goal;
+    int kicker;
+    bool holding, has_goal, near_goal, look, waits, can_stop, aimed; // `waits`: a restart or a penalty, nobody runs; `can_stop`: not a shoot-out
+    double dx, dz;
+};
+
+namespace {
+
+// Our player in the direction pushed, seen from `from`.
+int player_towards(const Field &f, int from, double dx, double dz) {
+    int next = -1;
+    double best = 1e9;
+    for (int i = 0; i < kPlayers; i++) {
+        if (i == from || !ours(f, i) || f.p[i].keeper) continue;
+        const double vx = f.p[i].x - f.p[from].x, vz = f.p[i].z - f.p[from].z;
+        const double along = vx * dx + vz * dz, across = std::fabs(vx * dz - vz * dx);
+        if (along < 4 || across > along * 1.5) continue;
+        if (along + 1.5 * across < best) best = along + 1.5 * across, next = i;
+    }
+    return next;
+}
+
+} // namespace
+
+// Without the ball: the one a pass flies to, else the best placed between the ball and our goal. The one we have stays
+// unless another is clearly nearer, much nearer while the direction moves him, and for a while after X.
+void Logic::pick_defender(const Moment &now, bool aimed) {
+    const Field &f = now.f;
+    if (ours(f, f.receiver)) {
+        selected_ = f.receiver, hand_ = 0;
+        return;
+    }
+    if (hand_ > 0) hand_--;
+    else tried_ = 0;
+    double x = f.bx, z = f.bz;
+    if (f.holder >= 0 && now.has_goal) z += now.goal.z > z ? -20 : 20;
+    const int best = nearest_ours(f, x, z, -1), me = selected_;
+    if (best < 0 || best == me) return;
+    if (ours(f, me) && !f.p[me].keeper) {
+        const double gain = std::hypot(f.p[me].x - x, f.p[me].z - z) - std::hypot(f.p[best].x - x, f.p[best].z - z);
+        if (hand_ > 0 || gain < (aimed ? 110 : 24)) return;
+    }
+    selected_ = best;
+}
+
+// The match waits. The direction goes from one of our players to another; A held with it draws his run, as the stylus
+// does (the game shows it); B forgets it.
+void Logic::give_orders(const Moment &now, const Pad &pad, Result &out) {
+    const Field &f = now.f;
+    int &me = selected_;
+    if (!ours(f, me) || f.p[me].keeper) me = nearest_ours(f, f.bx, f.bz, -1);
+    if (me < 0) return;
+    const auto place = [&](double x, double z, bool first) {
+        out.action = {};
+        out.action.kind = Action::Path;
+        out.action.player = me;
+        out.action.first = first;
+        out.action.world_x = fixed(x), out.action.world_z = fixed(z);
+        point_x_ = x, point_z_ = z;
+    };
+    if ((pad.down & kA) && !drawing_) {
+        if (now.waits) return; // the kicker of a restart keeps his order
+        drawing_ = true;
+        drawn_ |= 1u << me;
+        pen_x_ = f.p[me].x, pen_z_ = f.p[me].z;
+        place(pen_x_, pen_z_, true);
+    } else if (drawing_) {
+        const double step = std::hypot(pen_x_ - point_x_, pen_z_ - point_z_);
+        if (!(pad.held & kA)) {
+            if (step >= 6) place(pen_x_, pen_z_, false);
+            drawing_ = false;
+            out.log = text("run of %d drawn", me);
+        } else if (now.aimed) {
+            pen_x_ += now.dx * 3, pen_z_ += now.dz * 3;
+            if (step >= 22) place(pen_x_, pen_z_, false);
+        }
+    } else if (pad.down & kB) {
+        place(f.p[me].x, f.p[me].z, true);
+    } else if (now.aimed) { // one player a push, then one every 12 frames
+        steer_frames_ = steered_ ? steer_frames_ + 1 : 0;
+        if (steer_frames_ == 0 || (steer_frames_ >= 24 && steer_frames_ % 12 == 0))
+            if (const int next = player_towards(f, me, now.dx, now.dz); next >= 0) me = next;
+    }
+    const double x = (drawing_ ? pen_x_ : f.p[me].x) - f.cx, z = (drawing_ ? pen_z_ : f.p[me].z) - f.cz;
+    out.given = (x < 40 ? kLeft : x > 216 ? kRight : 0u) | (z < 48 ? kUp : z > 152 ? kDown : 0u); // the view follows
+    out.view.player = me;
+    out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
+    out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
+}
+
+void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
+    const Field &f = now.f;
+    // L: held as long as the orders last, or a tap to begin and a tap to end.
+    const bool l = pad.held & kL, was = orders_;
+    if (now.can_stop) out.taken |= kL;
+    if (!now.can_stop) orders_ = false;
+    else if (l && !l_down_) orders_ = !orders_, l_frames_ = 0;
+    else if (l) l_frames_++;
+    else if (l_down_ && orders_ && l_frames_ > 15) orders_ = false;
+    l_down_ = l;
+    if (orders_ != was) {
+        const bool unfinished = !orders_ && drawing_ && ours(f, selected_) && std::hypot(pen_x_ - point_x_, pen_z_ - point_z_) >= 6;
+        drawing_ = false, ran_ = -1, hand_ = 0;
+        out.log = orders_ ? "orders, the match waits" : "the match goes on";
+        if (orders_) drawn_ = 0;
+        else keep_runs_ = drawn_ != 0;
+        if (unfinished) { // L let go before A: the end of the run
+            out.action = {};
+            out.action.kind = Action::Path;
+            out.action.player = selected_;
+            out.action.world_x = fixed(pen_x_), out.action.world_z = fixed(pen_z_);
+            return;
+        }
+    }
+    if (orders_) {
+        out.taken |= kDirections;
+        out.view.hints = {{"A", "Path"}, {"B", "Erase"}, {"L", "Play"}};
+        give_orders(now, pad, out);
+        return;
+    }
+
+    if (now.holding) selected_ = f.holder;
+    else pick_defender(now, now.aimed);
+    const int me = selected_, kicker = now.kicker;
+    const bool set_piece = still_ >= 4;
+    if (me >= 0) {
+        out.view.marker = true, out.view.player = me;
+        out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
+        out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
+    }
+    target_ = kicker < 0 ? -1 : pass_target(f, kicker, now.aimed, now.dx, now.dz, target_);
+    if (kicker >= 0 && target_ < 0 && set_piece) target_ = pass_target(f, kicker, false, 0, 0);
+    if (target_ >= 0) {
+        out.view.target = true;
+        out.view.target_x = int((f.p[target_].x - f.cx) * kScale);
+        out.view.target_y = int((f.p[target_].z - f.cz) * kScale);
+    }
+    const Area *shot = find(now.areas, kAreaShoot), *timeout = find(now.areas, kAreaTimeout);
+    if (kicker >= 0) {
+        out.view.hints.push_back({"A", "Pass"});
+        if (now.near_goal || shot) out.view.hints.push_back({"B", "Shoot"});
+    } else {
+        out.view.hints.push_back({"A", "Go for the ball"});
+        out.view.hints.push_back({"X", "Switch player"});
+    }
+    if (now.can_stop) out.view.hints.push_back({"L", "Orders"});
+    if (timeout) out.view.hints.push_back({"SELECT", "Time-out"});
+
+    if (kicker >= 0 && (pad.down & (kA | kB))) {
+        ran_ = -1;
+        if (pad.down & kA) {
+            if (target_ < 0) return;
+            kick(out, f.p[target_].x, f.p[target_].z);
+            out.log = text("pass %d to %d", kicker, target_);
+        } else if (shot) {
+            press(out, *shot);
+            out.log = "shot (the game's button)";
+        } else if (now.has_goal) {
+            kick(out, now.goal.x, now.goal.z);
+            out.log = text("%s by %d", now.near_goal ? "shot" : "long ball", kicker);
+        }
+        return;
+    }
+    if (timeout && (pad.down & kSelect)) {
+        press(out, *timeout);
+        out.log = "time-out";
+        return;
+    }
+    if (const Area *tactics = now.holding && (pad.down & kX) ? find(now.areas, kAreaTactics) : nullptr) {
+        press(out, *tactics);
+        out.log = "tactics";
+        return;
+    }
+    if (kicker < 0 && (pad.down & kX) && me >= 0) {
+        int next = now.aimed ? player_towards(f, me, now.dx, now.dz) : -1;
+        if (next < 0) { // the next one nearest to the ball, four of them in turn
+            tried_ |= 1u << me;
+            if (std::popcount(tried_) >= 4) tried_ = 1u << me;
+            double best = 1e9;
+            for (int i = 0; i < kPlayers; i++) {
+                if (!ours(f, i) || f.p[i].keeper || (tried_ >> i & 1)) continue;
+                const double d = std::hypot(f.p[i].x - f.bx, f.p[i].z - f.bz);
+                if (d < best) best = d, next = i;
+            }
+        }
+        if (next >= 0) selected_ = next;
+        hand_ = 150, ran_ = -1;
+        out.log = text("player %d", selected_);
+        return;
+    }
+    // What was held to draw a run does not replace it as the match goes on: let go first.
+    if (!now.aimed && !(pad.held & kA)) keep_runs_ = false;
+    if (me < 0 || set_piece || now.look || now.waits || (keep_runs_ && (drawn_ >> me & 1))) return;
+    if (!now.holding && me == f.receiver) return; // he goes for the pass by himself
+    if (now.aimed) {
+        run(out, me, f.p[me].x + now.dx * 48, f.p[me].z + now.dz * 48);
+        ran_ = me;
+    } else if (!now.holding && (pad.held & kA)) { // as long as A is held
+        run(out, me, f.bx, f.bz);
+        ran_ = me;
+    } else if (ran_ == me) {
+        run(out, me, f.p[me].x, f.p[me].z); // he stops with the direction
+        ran_ = -1;
+    }
+}
+
 // The direction goes through the tactics, A takes the one shown, B leaves.
 void Logic::tactics(const std::vector<Area> &areas, const Pad &pad, Result &out) {
     double dx = 0, dz = 0;
@@ -477,6 +690,8 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
 
     if (!action || state != kStatePlay) {
         chase_ = 0;
+        orders_ = drawing_ = false, ran_ = target_ = -1;
+        l_down_ = pad.held & kL; // held since before the play: not a tap
         if (placing && place(m, pad, look, out)) {
             choices_ = 0;
             steered_ = true;
@@ -525,8 +740,8 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     const bool holding = ours(f, f.holder);
     // Our player with the ball, or about to get it: the game takes his next kick before the ball is there.
     const int kicker = holding ? f.holder : ours(f, f.receiver) ? f.receiver : -1;
-    if (holding) selected_ = f.holder;
-    if (!ours(f, selected_) || (f.p[selected_].keeper && !holding)) selected_ = nearest_ours(f, f.bx, f.bz, -1);
+    if (holding && !orders_) selected_ = f.holder;
+    if (!ours(f, selected_) || (f.p[selected_].keeper && !holding && selected_ != f.receiver)) selected_ = nearest_ours(f, f.bx, f.bz, -1);
     const int me = selected_;
     if (me >= 0) {
         out.view.marker = true;
@@ -538,9 +753,18 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     if (timeout) out.taken |= kSelect;
     double dx = 0, dz = 0;
     const bool aimed = !look && direction(pad, dx, dz);
-    steered_ = aimed;
+    if (!second_way) steered_ = aimed, orders_ = drawing_ = false; // changed in the menu while the match waited
     Goal there;
     const bool has_goal = goal(m, f, there), near_goal = has_goal && in_range(there, f, kicker);
+    if (second_way) {
+        // As the first way below: nobody runs while a restart waits for its kicker, nor in a penalty.
+        const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0;
+        const uint32_t restart = match && m.readable(match + kRestart, 1) ? m.u8(match + kRestart) : 0;
+        const bool waits = restart && (f.holder < 0 || restart == kPenalty || restart == kPenaltyOther);
+        open_play({f, areas, there, kicker, holding, has_goal, near_goal, look, waits, type == kClassAction, aimed, dx, dz}, pad, out);
+        steered_ = aimed;
+        return out;
+    }
     if (kicker >= 0) {
         out.view.hints.push_back({"A", "Pass"});
         if (near_goal || find(areas, kAreaShoot)) out.view.hints.push_back({"B", "Shoot"});

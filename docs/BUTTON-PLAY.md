@@ -35,6 +35,33 @@ and win over the buttons on the frame they touch. `NTR_BUTTON_PLAY=0` or `1` win
 | Strength of a shot | A, left, B | the frame starts on OK; left goes to the strengths; B goes back | the same |
 | Special tactics (TS) | left / right, A, B | the next one, take the one shown, back | the same: it takes a touch where the tactic is drawn, though its list of areas has it off the screen |
 
+That table is the **first way** (`[game] button_style = first`). The one on at the start. Open play has a second one,
+below, off until chosen; every other line of the table is the same in both.
+
+### The second way to play a match
+
+`[game] button_style = second` (Pause › Controls › « Match with the buttons »). The same as in the DS games, whose notes say
+why (`docs/features/BUTTON-PLAY.md` of the DS engine): one player moved directly, plus the match stopped for the orders.
+
+| Button | Our ball | Their ball |
+|---|---|---|
+| circle pad, D-pad | the holder runs that way, and **stops when it is released** | the player with the yellow arrow, the same |
+| A | pass to the team-mate under the **white arrow** (the one in the direction held) | held: he goes for the ball as long as it is held |
+| B | shot | |
+| X | the T of the team tactics | another player: the one in the direction held, else the next one nearest to the ball |
+| **L** held, or a tap to begin and another to end | **orders**: the match waits | the same |
+| Y held, Select, R held | the view, the time-out, the burning phase (L no longer starts it) | the same |
+
+- Without the ball our player is picked by himself: the one a pass flies to, else the best placed between the ball and our
+  goal, with a margin so that he does not change while the direction moves him, nor just after X.
+- **Orders**: a push of the direction goes to the next player that way; A held with the direction draws his run (the green
+  arrow is the game's own); B erases it; the view follows. When L ends, everybody goes.
+- **The stop is the game's own.** The play scene asks itself (its virtual method +0x5C, `0x00DE26B8`) whether something has
+  the screen before each part of a frame of the match (`0x00D2B8F0`, `0x00D2BEBC`, `0x00D35E38`); not 0, nobody moves and
+  the clock waits, as during a dialogue. The hook answers 1 while the orders last.
+- **The run drawn is the game's own**: the places are added as its stylus handler does (`0x00E06828`): kept inside the field by
+  `0x00EF3FC4`, ten at most, never the last one twice, then `0x00EED184`; `0x00DF6738` forgets a run.
+
 A yellow arrow marks the player the buttons move. A strip outside the picture says what each button does now, with the
 key or the gamepad button bound to it; a window with no free place shows none rather than cover the game.
 
@@ -118,6 +145,10 @@ never goes on. The game's own kick (0x00D312D8) refuses in 4 and in 8, so nobody
 
 Without any quick load, that weak script took 1.4 goals a match in Normal (5 matches) and 2.8 in Expert (4); shots of
 the rival, by our statistics: 5.8 and 8 a match.
+
+2026-12-25, the second way, a match of 11 of the epilogue (chapter 11): the kick-off, passes and duels with A; the holder
+runs with the direction and stops 7 units after it is released; L stops the match (nobody moved and the clock stayed for more
+than 120 frames), a run of the holder drawn left then up shows its green arrow, and he follows it once L ends the orders.
 
 ## Tests
 

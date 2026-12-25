@@ -1533,26 +1533,39 @@ void draw_stylus_cursor(SDL_Renderer *r, const StylusCursor &st, bool mouse_touc
     SDL_SetRenderDrawBlendMode(r, prev_blend);
 }
 
+// A, B, X and Y as printed on the gamepad just plugged in ([gamepad] by_label; written in the settings, so that the menu,
+// the hints and the launcher show the same). Not for a virtual one: a test names the places itself.
+void follow_letters(SDL_Gamepad *pad) {
+    if (SDL_IsJoystickVirtual(SDL_GetGamepadID(pad))) return;
+    const bool nintendo = SDL_GetGamepadButtonLabel(pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
+    if (!settings().follow_pad_letters(nintendo)) return;
+    LOG("[config] gamepad: A, B, X and Y follow its letters (A = %s)", nintendo ? "east" : "south");
+    settings().save();
+}
+
 // What the buttons of a match act on (game/button_play.h), over the bottom screen drawn at `dst`: an
-// arrow over the player they move, a frame around the button they would press.
+// arrow over the player they move, a smaller white one over the one a pass goes to, a frame around the button they would press.
 void draw_button_play(SDL_Renderer *r, const game::button_play::View &v, const SDL_FRect &dst, float src_x, float src_w) {
-    if (!r || (!v.marker && !v.choice) || !(dst.h > 0) || !(src_w > 0)) return;
+    if (!r || (!v.marker && !v.target && !v.choice) || !(dst.h > 0) || !(src_w > 0)) return;
     const float kx = dst.w / src_w, ky = dst.h / float(SCREEN_HEIGHT);
     const float left = dst.x + ((src_w - float(BOTTOM_WIDTH)) / 2 - src_x) * kx;
     SDL_BlendMode prev_blend = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(r, &prev_blend);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     const SDL_FColor dark = {0.024f, 0.055f, 0.157f, 1}, yellow = {1, 0.83f, 0.23f, 1};
-    if (v.marker && v.marker_x >= -8 && v.marker_x < BOTTOM_WIDTH + 8 && v.marker_y >= 0 && v.marker_y < SCREEN_HEIGHT + 30) {
-        const float x = left + float(v.marker_x) * kx, y = dst.y + (float(v.marker_y) - 42) * ky, w = 6 * ky;
+    const auto over = [&](int at_x, int at_y, float size, SDL_FColor inside) {
+        if (at_x < -8 || at_x >= BOTTOM_WIDTH + 8 || at_y < 0 || at_y >= SCREEN_HEIGHT + 30) return;
+        const float x = left + float(at_x) * kx, y = dst.y + (float(at_y) - 42) * ky, w = size * ky;
         const auto arrow = [&](float grow, SDL_FColor c) {
             const SDL_Vertex t[3] = {{{x - w - grow, y - w * 1.6f - grow * 0.7f}, c, {}},
                                      {{x + w + grow, y - w * 1.6f - grow * 0.7f}, c, {}},
                                      {{x, y + grow * 1.6f}, c, {}}};
             SDL_RenderGeometry(r, nullptr, t, 3, nullptr, 0);
         };
-        if (y - w * 1.6f >= dst.y) arrow(1.5f * ky, dark), arrow(0, yellow);
-    }
+        if (y - w * 1.6f >= dst.y) arrow(1.5f * ky, dark), arrow(0, inside);
+    };
+    if (v.target) over(v.target_x, v.target_y, 4.5f, {1, 1, 1, 1});
+    if (v.marker) over(v.marker_x, v.marker_y, 6, yellow);
     if (v.choice) {
         const auto frame = [&](float inset, float thick, SDL_FColor c) {
             const float x0 = left + float(std::max(v.area.x0, 0)) * kx + inset, y0 = dst.y + float(std::max(v.area.y0, 0)) * ky + inset;
@@ -1884,6 +1897,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
                 game::button_play::wanted.store(hs.button_play, std::memory_order_relaxed);
+                game::button_play::second_way.store(hs.button_style != "first", std::memory_order_relaxed);
                 set_screens(hs.screens);
                 set_pictures(hs);
                 if (control.rewinding) speedrun::assist("rewind");
@@ -3388,6 +3402,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int replay_speed = 100;      // its speed: 100, 50 or 25 %
 
     std::vector<SDL_Gamepad *> pads;
+    menu_cb.on_controls_reset = [&] { // the defaults have the Nintendo letters
+        if (!pads.empty()) follow_letters(pads.back());
+    };
 
     // ---- Photo mode (as on DS, roadmap 7.6): the game stopped on the picture on screen, with
     // our overlays hidden; contrast, saturation, brightness, vignette and tones; the touch screen
@@ -3866,6 +3883,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) {
                 pads.push_back(g);
                 pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+                follow_letters(g);
             }
         SDL_free(ids);
     }
@@ -4291,6 +4309,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
                         pads.push_back(g);
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+                        follow_letters(g);
                     }
                 pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);
@@ -4854,6 +4873,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
         game::button_play::wanted.store(s.button_play, std::memory_order_relaxed);
+        game::button_play::second_way.store(s.button_style != "first", std::memory_order_relaxed);
         set_screens(s.screens);
         set_pictures(s);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
@@ -4896,6 +4916,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
         if (savestate::take_loaded()) {
             game::pages::state_loaded();
+            game::dialogue_view::state_loaded();
             std::lock_guard lk(audio_lock);
             restart_audio_locked(); // what was queued belongs to the game before the load
         }
@@ -5472,7 +5493,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 hints_area = free_band({0, score, float(ww), float(wh) - score}, layout.as_result(), on_window);
                 if (hints_area.w > 0)
                     for (const auto &h : button_view.hints)
-                        for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"R", C_R}, {"SELECT", C_SELECT}})
+                        for (const auto &[name, control] : {std::pair{"A", C_A}, {"B", C_B}, {"X", C_X}, {"Y", C_Y}, {"L", C_L}, {"R", C_R}, {"SELECT", C_SELECT}})
                             if (std::strcmp(h.button, name) == 0) button_hints.emplace_back(control, h.text);
             }
             const bool hints_shown = !button_hints.empty();

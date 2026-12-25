@@ -52,9 +52,36 @@ enum Language : int { kEnglish = 1, kFrench = 2, kGerman = 3, kItalian = 4, kSpa
 // The window's object: in the manager of the events (button_play_hook.cpp).
 constexpr uint32_t kEvents = 0x08B2BC0Cu, kEventsClass = 0x00F3CE30u, kWindow = kEvents + 0x26B4u;
 
-// The box as it is; false when it is closed, or when something in it is not known (the game's own is then shown).
+// Closed: the game has no window. Away: it has one, but not on the screen (not there yet, or the face still sliding out
+// after the box). Unknown: something in it could not be read. Read: `out` is what it says.
+enum class Box { Closed, Away, Unknown, Read };
+
 // `letters`: where the video memory's letters are (hook), 0 when it is not known yet.
-bool read(const button_play::Memory &memory, uint32_t letters, int language, View &out);
+Box look(const button_play::Memory &memory, uint32_t letters, int language, View &out);
+inline bool read(const button_play::Memory &memory, uint32_t letters, int language, View &out) {
+    return look(memory, letters, language, out) == Box::Read;
+}
+
+// What is on the screen while the window is open: the port's box, or the game's own. The game is often between two
+// states for a picture or two (a page not written whole, a face not loaded): its box is not brought back for that. It is
+// when nothing can be read for longer, and then until the window closes, so that they never take turns.
+class Turn {
+public:
+    enum class Draw { Game, Nothing, Last, Now }; // the game's box, no box, the last one read, the one just read
+    Draw next(Box box) {
+        if (box == Box::Closed) return unknown_ = 0, had_ = false, Draw::Game;
+        if (unknown_ > kPatience) return Draw::Game;
+        if (box == Box::Unknown) return ++unknown_ > kPatience ? Draw::Game : had_ ? Draw::Last : Draw::Nothing;
+        unknown_ = 0;
+        had_ = box == Box::Read;
+        return had_ ? Draw::Now : Draw::Nothing;
+    }
+
+private:
+    static constexpr int kPatience = 30; // pictures
+    int unknown_ = 0;
+    bool had_ = false;
+};
 
 // The sprites the box is made of, none when it is closed.
 void sprites(const button_play::Memory &memory, std::vector<int> &out);

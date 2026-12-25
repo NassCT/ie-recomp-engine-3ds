@@ -135,6 +135,7 @@ struct IeConfigValues {
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
     bool button_play = true;         // the matches with the buttons (game/button_play.h)
+    std::string button_style = "first"; // first, or second (on trial)
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;
@@ -165,6 +166,7 @@ struct IeConfigValues {
     // [keyboard] & [gamepad] (raw name lists, e.g. "W, Up" or "east")
     bool keys_by_position = true;
     // [gamepad] stylus cursor: the stick that moves it over the touch screen, its speed, its acceleration
+    bool pad_by_label = true;             // A, B, X, Y follow the letters of the gamepad plugged in, until moved by hand
     std::string cursor_stick = "right";   // right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;

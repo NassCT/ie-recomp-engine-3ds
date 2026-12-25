@@ -208,6 +208,26 @@ void answers() {
     CHECK(!read(m, kVideo, kFrench, v));
 }
 
+// The game's own box never shows for the picture or two in which something of it cannot be read.
+void turns() {
+    using Draw = Turn::Draw;
+    Turn t;
+    CHECK(t.next(Box::Closed) == Draw::Game && t.next(Box::Away) == Draw::Nothing && t.next(Box::Unknown) == Draw::Nothing);
+    CHECK(t.next(Box::Read) == Draw::Now && t.next(Box::Unknown) == Draw::Last && t.next(Box::Read) == Draw::Now);
+    CHECK(t.next(Box::Away) == Draw::Nothing && t.next(Box::Unknown) == Draw::Nothing && t.next(Box::Closed) == Draw::Game);
+    t.next(Box::Read);
+    int kept = 0;
+    while (kept < 1000 && t.next(Box::Unknown) == Draw::Last) kept++;
+    CHECK(kept == 30);                                                              // not read for long: the game's own box,
+    CHECK(t.next(Box::Read) == Draw::Game && t.next(Box::Away) == Draw::Game);      // until the window closes
+    CHECK(t.next(Box::Closed) == Draw::Game && t.next(Box::Read) == Draw::Now);
+    Fake m;
+    View v;
+    CHECK(look(m, 0, kEnglish, v) == Box::Unknown);
+    m.w32(kWindow + 8, 0);
+    CHECK(look(m, kVideo, kEnglish, v) == Box::Closed);
+}
+
 } // namespace
 
 int main() {
@@ -215,6 +235,7 @@ int main() {
     not_ours();
     faces();
     answers();
+    turns();
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("dialogue view: OK\n");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
