@@ -18,7 +18,8 @@ namespace game {
 void install_save_store(const std::string &engine);
 
 // `clockwork --check-save <file>`, for the launcher's Repair: what the start of a game does to the save, without a game. The
-// process's exit code: 0, the save is whole now; 1, it is damaged and has no good copy; 2, this is not a save's name.
+// process's exit code: 0, the save is whole now; 1, it is damaged and has no good copy; 2, this is not a save's name; 3, a good copy
+// could not be written.
 int check_save(const std::filesystem::path &path);
 
 // What the save on the disk holds, since it was last opened or written: the game's own memory of it goes back in time with

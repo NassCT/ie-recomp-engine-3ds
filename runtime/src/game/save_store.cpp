@@ -157,7 +157,8 @@ int check_save(const std::filesystem::path &path) {
     for (const std::string &note : opened.notes) LOG("[save] %s", note.c_str());
     // Read again from the disk: what could not be written is not repaired.
     const SaveVault::Opened again = SaveVault(path).open();
-    return again.source == SaveVault::Source::Ours && image_usable(again.image) ? 0 : 1;
+    if (again.source == SaveVault::Source::Ours && image_usable(again.image)) return 0;
+    return image_usable(opened.image) ? 3 : 1;
 }
 
 } // namespace game

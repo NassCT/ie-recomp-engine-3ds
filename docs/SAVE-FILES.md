@@ -30,7 +30,7 @@ save goes to the history and the history stays.
 
 `clockwork --check-save <ina3?_save.dat>` does what the start of a game does to these files, without a game or a window:
 a cut commit is finished, a damaged `.dat` taken back. It answers 0 when the save is whole after that, 1 when no good
-copy was found. The launcher's Repair uses it.
+copy was found, 3 when one was found and could not be written. The launcher's Repair uses it.
 
 `NTR_SAVE_FORMAT=console` goes back to the `.dat` alone, written in place.
 
