@@ -94,6 +94,9 @@ void dismiss_modal();
 void track_input_device(const SDL_Event &e);
 // Records the connected controller type so button_icons = auto picks Xbox/PlayStation/Nintendo labels.
 void set_connected_gamepad_type(SDL_GamepadType type);
+// A gamepad was plugged in or out. The game's events reach ImGui only with the menu open:
+// without this, it keeps the gamepads of its first frame. All of them move the menu.
+void gamepads_changed();
 
 // Quick saves page: the slot the shortcuts use (yellow), the slot a SaveState / LoadState /
 // DeleteState action is for, and a fresh read of the slots (after a save or an erase)

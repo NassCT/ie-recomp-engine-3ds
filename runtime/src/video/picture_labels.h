@@ -30,7 +30,12 @@ struct Line {
     uint8_t reach = 4;      // how far the colour around them goes, in quarters of a pixel
     uint32_t drop = 0;      // the colour of its own shadow, a pixel down and right; 0: none
     bool soft = false;      // smoothed on what is behind (the help): its colours are those of its rows, from the top
-    uint32_t ground = 0;    // of a smoothed one: about the colour behind it
+    uint32_t ground = 0;    // of a smoothed one: about the colour behind it; of a logo: that colour (0: nothing is)
+    // A title drawn as a logo, alone in its place: all of it is taken out, and its colours are those of its rows, from the top.
+    bool logo = false;
+    int8_t lean = 0;        // how much farther right the top of a capital is, in quarters of a pixel (its words are where they are at the foot)
+    uint8_t rim_reach = 0;  // a second outline, that much wider than the first
+    uint32_t rim = 0;       // its colour
 };
 struct Picture {
     uint64_t hash;

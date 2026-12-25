@@ -376,6 +376,9 @@ std::vector<uint8_t> widened(const std::vector<uint8_t> &ink, int w, int h, floa
         for (int x = 0; x < w; x++) {
             const uint8_t v = ink[size_t(y) * size_t(w) + size_t(x)];
             if (!v) continue;
+            // in the middle of the ink, a pixel next to it is closer to all that is around
+            const uint8_t *p = &ink[size_t(y) * size_t(w) + size_t(x)];
+            if (v == 255 && x > 0 && y > 0 && x + 1 < w && y + 1 < h && p[-1] == 255 && p[1] == 255 && p[-w] == 255 && p[w] == 255) continue;
             for (const Step &s : ring) {
                 const int tx = x + s.x, ty = y + s.y;
                 if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
@@ -622,9 +625,9 @@ bool can_write(const std::string &text) {
     return std::all_of(pen.at.begin(), pen.at.end(), [](const auto &letter) { return stbtt_FindGlyphIndex(&face(Face::Game).info, int(letter.first)) != 0; });
 }
 
-float stroke(float capital) {
-    const Shape l = shape('l', Face::Game);
-    return (l.right - l.left) * capital / kGameCapital;
+float stroke(float capital, bool heavy) {
+    const Shape l = shape('l', heavy ? Face::Bold : Face::Game);
+    return (l.right - l.left) * capital / (heavy ? kCapital : kGameCapital);
 }
 
 float word_width(const std::string &text, float capital) {
@@ -633,13 +636,13 @@ float word_width(const std::string &text, float capital) {
     return std::max(0.0f, pen.last - pen.first) * capital / kCapital;
 }
 
-void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height, bool fill) {
+void draw_word(const std::string &text, float capital, float start, float end, float foot, std::vector<uint8_t> &cover, int width, int height, bool fill, bool title) {
     if (!face(Face::Bold).ok) return;
     const float em = capital / kCapital, natural = word_width(text, capital);
     if (natural <= 0) return;
-    const float stretch = std::clamp((end - start) / natural, 0.55f, fill ? 1.35f : 1.25f), left = end - start - natural * stretch;
+    const float stretch = std::clamp((end - start) / natural, title ? 0.35f : 0.55f, title ? 1.45f : fill ? 1.35f : 1.25f), left = end - start - natural * stretch;
     const size_t letters = pen_of(text, Face::Bold).at.size();
-    const float apart = fill && left > 0 && letters > 1 ? std::min(left / float(letters - 1), 0.1f * capital) : 0;
+    const float apart = fill && left > 0 && letters > 1 ? std::min(left / float(letters - 1), (title ? 0.5f : 0.1f) * capital) : 0;
     if (fill) start += std::max(0.0f, left - apart * float(letters - 1)) / 2;
     draw(text, Face::Bold, em, start, stretch, apart, foot, cover, width, height);
 }
