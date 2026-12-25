@@ -3851,6 +3851,7 @@ void restore_page() {
         s.cursor_speed = d.cursor_speed;
         s.cursor_acceleration = d.cursor_acceleration;
         s.button_play = d.button_play;
+        s.pad_by_label = d.pad_by_label;
         s.button_style = d.button_style;
         if (s.ie_ini_active) s.reset_ie_controls();
         else s.reset_controls();
@@ -4298,6 +4299,11 @@ void set_open(bool open) {
     }
 }
 
+// A, B, X or Y placed by hand on the gamepad: they no longer follow its letters
+static void placed_by_hand(Settings &s, int control) {
+    if (control == C_A || control == C_B || control == C_X || control == C_Y) s.pad_by_label = false;
+}
+
 bool is_capturing_binding() { return g_st.open && g_st.capturing; }
 
 bool handle_event(const SDL_Event &e) {
@@ -4335,6 +4341,7 @@ bool handle_event(const SDL_Event &e) {
                 apply_captured_binding(s.shortcut_pad[g_st.capture_index], code, g_st.capture_slot);
             } else {
                 apply_captured_binding(s.pad_list[g_st.capture_index], code, g_st.capture_slot);
+                placed_by_hand(s, g_st.capture_index);
                 s.sync_primary_bindings();
             }
             s.save();
@@ -4360,6 +4367,7 @@ bool handle_event(const SDL_Event &e) {
                     apply_captured_binding(s.shortcut_pad[g_st.capture_index], code, g_st.capture_slot);
                 } else {
                     apply_captured_binding(s.pad_list[g_st.capture_index], code, g_st.capture_slot);
+                    placed_by_hand(s, g_st.capture_index);
                     s.sync_primary_bindings();
                 }
                 s.save();

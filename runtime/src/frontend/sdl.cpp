@@ -1530,6 +1530,16 @@ void draw_stylus_cursor(SDL_Renderer *r, const StylusCursor &st, bool mouse_touc
     SDL_SetRenderDrawBlendMode(r, prev_blend);
 }
 
+// A, B, X and Y as printed on the gamepad just plugged in ([gamepad] by_label; written in the settings, so that the menu,
+// the hints and the launcher show the same). Not for a virtual one: a test names the places itself.
+void follow_letters(SDL_Gamepad *pad) {
+    if (SDL_IsJoystickVirtual(SDL_GetGamepadID(pad))) return;
+    const bool nintendo = SDL_GetGamepadButtonLabel(pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
+    if (!settings().follow_pad_letters(nintendo)) return;
+    LOG("[config] gamepad: A, B, X and Y follow its letters (A = %s)", nintendo ? "east" : "south");
+    settings().save();
+}
+
 // What the buttons of a match act on (game/button_play.h), over the bottom screen drawn at `dst`: an
 // arrow over the player they move, a smaller white one over the one a pass goes to, a frame around the button they would press.
 void draw_button_play(SDL_Renderer *r, const game::button_play::View &v, const SDL_FRect &dst, float src_x, float src_w) {
@@ -3797,6 +3807,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) {
                 pads.push_back(g);
                 pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+                follow_letters(g);
             }
         SDL_free(ids);
     }
@@ -4221,6 +4232,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
                         pads.push_back(g);
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
+                        follow_letters(g);
                     }
                 pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);

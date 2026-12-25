@@ -126,11 +126,25 @@ void Settings::reset_controls() {
     shortcut_pad[SC_GOAL_REPLAY] = {};
 }
 
+bool Settings::follow_pad_letters(bool nintendo) {
+    static constexpr int kButtons[4] = {C_A, C_B, C_X, C_Y};
+    static constexpr int kPlaces[2][4] = {
+        {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH},
+        {SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_WEST}};
+    if (!pad_by_label) return false;
+    for (int i = 0; i < 4; i++) // only from the other gamepad's places: any other choice is the player's
+        if (pad_list[kButtons[i]] != std::vector<int>{kPlaces[!nintendo][i]}) return false;
+    for (int i = 0; i < 4; i++) pad_list[kButtons[i]] = {kPlaces[nintendo][i]};
+    sync_primary_bindings();
+    return true;
+}
+
 void Settings::reset_ie_controls() {
     IniFile defaults;
     defaults.parse(default_ie3_ini("Inazuma Eleven 3"));
     IeConfigValues v = load_ie_values(defaults, 16.0f / 9.0f, 60.0f);
     keys_by_position = true;
+    pad_by_label = true;
     for (int i = 0; i < CONTROL_COUNT; i++) {
         key_list[i].clear();
         for (const std::string &name : v.keyboard[CONTROL_IE_KEYS[i]]) {
@@ -517,6 +531,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     speedrun_timer = v.speedrun_timer;
     speedrun_corner = v.speedrun_corner;
     keys_by_position = v.keys_by_position;
+    pad_by_label = v.pad_by_label;
     color_filter = v.color_filter;
     color_strength = v.color_strength;
     ui_scale = v.ui_scale;
@@ -618,6 +633,7 @@ void Settings::save() const {
         v.speedrun_timer = speedrun_timer;
         v.speedrun_corner = normalize_speedrun_corner(speedrun_corner);
         v.keys_by_position = keys_by_position;
+        v.pad_by_label = pad_by_label;
         v.color_filter = color_filter;
         v.color_strength = color_strength;
         v.ui_scale = ui_scale;
