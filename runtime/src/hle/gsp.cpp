@@ -297,12 +297,12 @@ struct Gsp : Service {
             if (!lcd[screen].addr) continue;
             int gw, gh;
             bool gpu_black = false;
-            SDL_GPUTexture *frame = screen == 0 ? pica::gpu::top_frame(&gw, &gh, &gpu_black) : nullptr;
+            SDL_GPUTexture *frame = pica::gpu::screen_frame(screen, &gw, &gh, &gpu_black);
             const bool from_queue = frame != nullptr;
             if (!frame) frame = pica::gpu::lcd_frame(lcd[screen].addr, &gw, &gh, &gpu_black);
             if (frame) {
                 note_shown(screen, {lcd[screen].addr, lcd[screen].format & 7u, lcd[screen].stride, gw, gh,
-                                    from_queue ? "GPU (3D at 60 fps queue)" : "GPU",
+                                    from_queue ? "GPU (in-between frames)" : "GPU",
                                     gpu_black, false});
                 frontend::present_gpu(screen, frame, gw, gh, gpu_black);
                 lcd_dirty[screen].store(false, std::memory_order_release);

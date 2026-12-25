@@ -47,6 +47,7 @@ void format_short_name_83(const std::string &name, uint8_t stem_out[8], uint8_t 
 
 namespace hle {
 void register_fs();
+void register_apt();
 }
 
 // ---- minimal runtime stubs for standalone CLOCKWORK_TESTS_ONLY linking ----
@@ -138,6 +139,7 @@ Dump &dump() {
 
 namespace platform {
 std::filesystem::path state_dir() { return g_test_state_dir; }
+std::filesystem::path data_dir() { return g_test_state_dir; }
 std::filesystem::path game_dir(uint64_t) { return g_test_state_dir / "game"; }
 bool ie_recomp_mode() { return g_test_ie_recomp_mode; }
 } // namespace platform
@@ -159,6 +161,9 @@ void Request::push_static_buffer(Response &, uint32_t, const void *, uint32_t) {
 uint32_t Request::static_buffer_size(uint32_t) const { return 0; }
 void register_dynamic(const char *, std::shared_ptr<Service> (*)()) {}
 void service_ref(state::Io &, std::shared_ptr<Service> &) {}
+bool is_valid_shared_font(const std::vector<uint8_t> &) { return false; }
+bool relocate_shared_font(std::vector<uint8_t> &, uint32_t) { return false; }
+std::vector<uint8_t> synthesize_shared_font() { return {}; }
 } // namespace hle
 
 // ---- synthetic guest code table for live svcCreateThread / svcExitThread tests ----
@@ -1617,8 +1622,75 @@ void test_save_store() {
     hle::fs::set_save_store(nullptr);
     stdfs::remove_all(g_test_state_dir, ec);
 }
+// A library applet (the network agreement of IE3's StreetPass page): the game waits until it is registered, asks it for a
+// block to keep the screens in, starts it, and waits for its end. Each wait had no end when the answer never came.
+void test_library_applet_answers() {
+    constexpr uint32_t ERROR_APPLET = 0x406, SCREENS = GUEST_SCRATCH_BASE + 0x700u, PARAMETER = GUEST_SCRATCH_BASE + 0x1000u;
+    hle::register_apt();
+    auto apt = hle::get_service("APT:U");
+    CHECK(apt != nullptr);
+    uint32_t out[64]{};
+    const auto call = [&](const std::vector<uint32_t> &words) {
+        uint32_t cmd[64]{};
+        for (size_t i = 0; i < words.size() && i < 64; i++) cmd[i] = words[i];
+        hle::Request req{};
+        req.cmd = cmd;
+        std::memcpy(req.in, cmd, sizeof cmd);
+        apt->handle(req);
+        std::memcpy(out, cmd, sizeof cmd);
+        return cmd[1];
+    };
+    const auto registered = [&] { return call({0x00090040u, ERROR_APPLET}) == kernel::RESULT_OK && out[2] == 1; };
+
+    CHECK(!registered());
+    CHECK(call({0x00180040u, ERROR_APPLET}) == kernel::RESULT_OK); // PrepareToStartLibraryApplet
+    CHECK(registered());
+
+    mem::write32(SCREENS, 0x9C000u);
+    CHECK(call({0x000C0104u, 0x300u, ERROR_APPLET, 2u, 0x20u, 0u, 0u, (0x20u << 14) | 2u, SCREENS}) == kernel::RESULT_OK);
+    for (uint32_t receive : {0x000E0080u, 0x000D0080u}) { // a glance, whose handle the game closes, then for good
+        CHECK(call({receive, 0x300u, 0x20u}) == kernel::RESULT_OK);
+        CHECK(out[2] == ERROR_APPLET && out[3] == 3u); // its response
+        auto block = kernel::get<kernel::SharedMemory>(out[6]);
+        CHECK(block != nullptr && block->size == 0x9C000u);
+        kernel::close_handle(out[6]);
+    }
+
+    mem::write32(PARAMETER, 2u); // the agreement
+    mem::write32(PARAMETER + 0xEE8u, 0u);
+    CHECK(call({0x001E0084u, ERROR_APPLET, 0xF80u, 0u, 0u, (0xF80u << 14) | 2u, PARAMETER}) == kernel::RESULT_OK);
+    CHECK(!registered());
+    CHECK(call({0x000D0080u, 0x300u, 0xF80u}) == kernel::RESULT_OK);
+    CHECK(out[2] == ERROR_APPLET && out[3] == 10u && out[4] == 0xF80u); // over, its parameter given back
+    CHECK(call({0x000D0080u, 0x300u, 0xF80u}) != kernel::RESULT_OK);    // once
+}
 
 } // namespace
+
+// A loaded state where a thread of higher priority was ready but not yet running: the running thread must be asked
+// to hand over (IE3 stopped for good in a loop waiting for the V-blank). Last: it empties the kernel.
+void test_loaded_state_keeps_the_handover_request() {
+    if (kernel::fixed_clock()) return; // its loops always ask
+    const auto load = [](int32_t other_priority) {
+        auto &k = kernel::k();
+        std::unique_lock lk(k.lock);
+        kernel::retire_all();
+        auto running = kernel::create_thread(0, 0, GUEST_SCRATCH_BASE + 0x4000u, 0x30, /*spawn_host=*/false);
+        auto other = kernel::create_thread(0, 0, GUEST_SCRATCH_BASE + 0x8000u, other_priority, /*spawn_host=*/false);
+        CHECK(running && other);
+        running->state = kernel::ThreadState::Running;
+        k.current = running.get();
+        kernel::resume_loaded();
+        CHECK(k.current == running.get());
+        CHECK(other->state == kernel::ThreadState::Ready);
+        const uint32_t asked = recomp_load_preempt(recomp_preempt_flag);
+        kernel::retire_all(); // before the lock goes: neither thread has guest code to run
+        return asked != 0u;
+    };
+    CHECK(load(0x1a));
+    CHECK(!load(0x30));
+    CHECK(!load(0x31));
+}
 
 int main() {
     test_memory_safety_before_and_after_init();
@@ -1633,6 +1705,8 @@ int main() {
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();
+    test_library_applet_answers();
+    test_loaded_state_keeps_the_handover_request();
     std::printf("test_kernel_fs: ok\n");
     return 0;
 }

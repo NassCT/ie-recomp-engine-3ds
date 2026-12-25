@@ -167,6 +167,45 @@ struct VertexLoader {
             out[i] = v;
         }
     }
+
+    // The same for `n` vertices, a row a component: attribute i goes to register dst[i].
+    template <class IndexOf>
+    void read_rows(int n, IndexOf &&index_of, uint32_t attributes, const uint8_t dst[16], ShaderRegisters &out) const {
+        for (uint32_t i = 0; i < attributes; i++) {
+            auto &to = out.v[dst[i]];
+            const AttrSource *a = i < attr_count && i < 12 ? &attrs[i] : nullptr;
+            if (!a) { // not loaded: zeros
+                for (auto &row : to) std::fill_n(row, n, 0.0f);
+                continue;
+            }
+            if ((fixed_mask >> i) & 1 || !a->data) {
+                for (int c = 0; c < 4; c++) std::fill_n(to[c], n, fixed_attr[i][c]);
+                continue;
+            }
+            const uint8_t *p[SHADER_BLOCK];
+            for (int v = 0; v < n; v++) p[v] = a->data + size_t(index_of(v)) * a->stride;
+            for (uint32_t c = 0; c < 4; c++) {
+                float *row = to[c];
+                if (c >= a->count) {
+                    std::fill_n(row, n, c == 3 ? 1.0f : 0.0f);
+                    continue;
+                }
+                switch (a->type) {
+                case 0:
+                    for (int v = 0; v < n; v++) row[v] = float(int8_t(p[v][c]));
+                    break;
+                case 1:
+                    for (int v = 0; v < n; v++) row[v] = float(p[v][c]);
+                    break;
+                case 2:
+                    for (int v = 0; v < n; v++) row[v] = float(int16_t(load16(p[v] + 2 * c)));
+                    break;
+                default:
+                    for (int v = 0; v < n; v++) std::memcpy(&row[v], p[v] + 4 * c, 4);
+                }
+            }
+        }
+    }
 };
 
 // ---- vertex shading and primitive assembly ----
@@ -233,58 +272,73 @@ Vertex shade(const Vec4 attrs[16], const OutputMap &map) {
     return v;
 }
 
-// `n` vertices, four at a time where their program allows it; index_of(k): the k-th one's index
+// `n` vertices, a block at a time where their program allows it; index_of(k): the k-th one's index
 template <class IndexOf>
 void shade_all(const VertexLoader &loader, const OutputMap &map, size_t n, IndexOf &&index_of, Vertex *to) {
-    Vec4 attrs[4][16] = {};
-    size_t k = 0;
-    for (bool together = true; k + 4 <= n; k += 4) {
-        for (size_t i = 0; i < 4; i++) loader.read(index_of(k + i), attrs[i]);
-        if (together) {
-            simd::F4 in[16][4] = {}, out[16][4] = {};
-            const uint32_t read = std::min(loader.attr_count, 12u);
-            for (uint32_t i = 0; i < (map.identity_inputs ? read : map.inputs); i++) {
-                simd::F4 *r = in[map.identity_inputs ? i : map.input_dst[i]];
-                for (int v = 0; v < 4; v++) r[v] = simd::load(attrs[v][i].v);
-                simd::transpose(r[0], r[1], r[2], r[3]);
-            }
-            if (run_shader4(vs, map.entry, in, out)) {
-                for (int v = 0; v < 4; v++) to[k + size_t(v)] = Vertex{};
-                for (int i = 0; i < map.count; i++) {
-                    const auto &e = map.entries[i];
-                    float value[4];
-                    simd::store(value, out[e.reg][e.comp]);
-                    for (int v = 0; v < 4; v++) to[k + size_t(v)].a[e.sem] = value[v];
+    using namespace simd;
+    static thread_local ShaderRegisters in = {}; // the registers nothing is loaded into stay zero
+    ShaderRegisters out;
+    static constexpr uint8_t IN_ORDER[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    const uint8_t *dst = map.identity_inputs ? IN_ORDER : map.input_dst;
+    const uint32_t attributes = map.identity_inputs ? std::min(loader.attr_count, 12u) : map.inputs;
+    const F4 one = splat(1.0f);
+    bool together = true;
+    for (size_t k = 0; k < n; k += SHADER_BLOCK) {
+        const int count = int(std::min<size_t>(SHADER_BLOCK, n - k)), groups = (count + 3) / 4;
+        // the last group is filled up with the last vertex again
+        loader.read_rows(4 * groups, [&](int v) { return index_of(k + size_t(std::min(v, count - 1))); }, attributes, dst, in);
+        for (uint32_t r = 0; r < 16; r++)
+            if ((map.mask >> r) & 1) // what the program does not write
+                for (auto &row : out.v[r]) std::fill_n(row, 4 * groups, 0.0f);
+        const bool all = together && run_shader_block(vs, map.entry, in, out, 0, groups);
+        together = all || n < 64; // a program that sends its vertices different ways may do it again
+        for (int g = 0; g < groups; g++) {
+            const int first = 4 * g, last = std::min(first + 4, count);
+            if (!all && !run_shader_block(vs, map.entry, in, out, g, 1)) {
+                for (int v = first; v < last; v++) {
+                    Vec4 one_in[16], one_out[16] = {};
+                    for (int r = 0; r < 16; r++)
+                        for (int c = 0; c < 4; c++) one_in[r][c] = in.v[r][c][v];
+                    run_shader(vs, map.entry, one_in, one_out);
+                    for (int r = 0; r < 16; r++)
+                        for (int c = 0; c < 4; c++) out.v[r][c][v] = one_out[r][c];
                 }
-                for (int v = 0; v < 4; v++) clamp_color(to[k + size_t(v)]);
-                continue;
             }
-            together = false; // this program sends its vertices different ways: one by one
         }
-        for (size_t i = 0; i < 4; i++) to[k + i] = shade(attrs[i], map);
+        for (int v = 0; v < count; v++) to[k + size_t(v)] = Vertex{};
+        for (int i = 0; i < map.count; i++) {
+            const auto &e = map.entries[i];
+            float *row = out.v[e.reg][e.comp];
+            alignas(16) float value[SHADER_BLOCK];
+            if (e.sem >= COLOR && e.sem < COLOR + 4) { // clamp_color
+                for (int g = 0; g < groups; g++) {
+                    const F4 x = load(row + 4 * g);
+                    store(value + 4 * g, least(most(x, negate(x)), one));
+                }
+                row = value;
+            }
+            for (int v = 0; v < count; v++) to[k + size_t(v)].a[e.sem] = row[v];
+        }
     }
-    for (; k < n; k++) {
-        loader.read(index_of(k), attrs[0]);
-        to[k] = shade(attrs[0], map);
-    }
+    for (uint32_t i = 0; i < attributes; i++) std::memset(in.v[dst[i]], 0, sizeof in.v[0]);
 }
 
 // Widescreen: whether a draw fills the screen can only be told from all of its triangles (a
 // tint drawn as a grid of quads, or as a camera-facing quad in 3D), so top-screen draws are
 // collected first and passed on once the draw is complete.
-std::vector<Vertex> deferred; // whole triangles
+std::vector<const Vertex *> deferred; // whole triangles, of the draw's vertices
 bool deferring = false;
 
 // every vertex on the original screen, together spanning its whole width and at least half its
 // height as one mostly solid layer (a sunlight wedge covers ~83% of its bounding box and stops
 // above the "Objective" bar; the bar itself is a thin strip, which keeps its size). The top screen is rotated: clip y runs along its width.
-bool fills_screen(const std::vector<Vertex> &tris) {
+bool fills_screen(const std::vector<const Vertex *> &tris) {
     if (tris.empty()) return false;
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f, area = 0;
     for (size_t i = 0; i + 2 < tris.size(); i += 3) {
         float x[3], y[3];
         for (int k = 0; k < 3; k++) {
-            const float *a = tris[i + size_t(k)].a;
+            const float *a = tris[i + size_t(k)]->a;
             if (a[POS + 3] <= 0) return false;
             x[k] = a[POS] / a[POS + 3], y[k] = a[POS + 1] / a[POS + 3];
             if (std::fabs(x[k]) > 1.02f || std::fabs(y[k]) > 1.02f) return false;
@@ -362,9 +416,10 @@ std::vector<AnchoredBox> anchored; // this frame's, cleared when the top screen'
 // them is part of a centered whole (a talk sprite's body after its face) and stays with it
 std::vector<AnchoredBox> centered;
 
-int side_of(const std::vector<Vertex> &tris) {
+int side_of(const std::vector<const Vertex *> &tris) {
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
-    for (const Vertex &v : tris) {
+    for (const Vertex *t : tris) {
+        const Vertex &v = *t;
         if (std::fabs(v.a[POS + 3] - 1.0f) > 1e-4f) return 0;
         xlo = std::min(xlo, v.a[POS]), xhi = std::max(xhi, v.a[POS]);
         ylo = std::min(ylo, v.a[POS + 1]), yhi = std::max(yhi, v.a[POS + 1]);
@@ -385,7 +440,7 @@ int side_of(const std::vector<Vertex> &tris) {
     if (xhi - xlo > 1.0f && yhi - ylo > 1.0f && tris.size() >= 24) {
         float largest = 0;
         for (size_t i = 0; i + 2 < tris.size(); i += 3) {
-            const float *a = tris[i].a, *b = tris[i + 1].a, *c = tris[i + 2].a;
+            const float *a = tris[i]->a, *b = tris[i + 1]->a, *c = tris[i + 2]->a;
             largest = std::max(largest, std::fabs((b[POS] - a[POS]) * (c[POS + 1] - a[POS + 1]) -
                                                   (b[POS + 1] - a[POS + 1]) * (c[POS] - a[POS])) / 2);
         }
@@ -489,7 +544,7 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     }
     if (PhotoDraw::measuring) PhotoDraw::measure(v0, v1, v2);
     if (!deferring) return draw_triangle(v0, v1, v2);
-    deferred.push_back(v0), deferred.push_back(v1), deferred.push_back(v2);
+    deferred.push_back(&v0), deferred.push_back(&v1), deferred.push_back(&v2);
 }
 
 void start_deferring() {
@@ -513,7 +568,7 @@ void finish_deferring() {
         const int side = side_of(deferred);
         if (is_top) draw_anchor = side;
     }
-    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(deferred[i], deferred[i + 1], deferred[i + 2]);
+    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
     deferred.clear();
     deferring = draw_fills_screen = false;
     draw_anchor = 0;
@@ -522,29 +577,39 @@ void finish_deferring() {
 // triangle lists, strips and fans; strips alternate which buffered vertex is replaced so every
 // triangle keeps the same winding
 struct Assembler {
-    Vertex buffer[2];
+    const Vertex *buffer[2] = {}; // vertices of the draw under way, or `kept`
     int next = 0;
     bool ready = false; // two vertices buffered (strip/fan)
     int list_count = 0;
+    Vertex kept[2];
 
     void reset() { next = 0, ready = false, list_count = 0; }
 
+    // `v` must stay where it is until keep()
     void push(const Vertex &v) {
         uint32_t topology = (regs[PRIMITIVE_CONFIG] >> 8) & 3;
         if (topology == 1 || topology == 2) {
-            if (ready) emit_triangle(buffer[0], buffer[1], v);
-            buffer[next] = v;
+            if (ready) emit_triangle(*buffer[0], *buffer[1], v);
+            buffer[next] = &v;
             ready |= next == 1;
             next = topology == 1 ? 1 - next : 1;
             return;
         }
         // list (and geometry-shader topology, treated as a list without a GS)
         if (list_count < 2) {
-            buffer[list_count++] = v;
+            buffer[list_count++] = &v;
             return;
         }
-        emit_triangle(buffer[0], buffer[1], v);
+        emit_triangle(*buffer[0], *buffer[1], v);
         list_count = 0;
+    }
+
+    // At the end of a draw, whose vertices go: the next one may go on with its last ones.
+    void keep() {
+        Vertex last[2];
+        for (int i = 0; i < 2; i++)
+            if (buffer[i]) last[i] = *buffer[i];
+        for (int i = 0; i < 2; i++) kept[i] = last[i], buffer[i] = &kept[i];
     }
 } assembler;
 
@@ -589,14 +654,16 @@ void draw(bool indexed) {
     }
 
     float w = 1.0f; // of the last vertex: perspective (3D) draws have w != 1
-    // each distinct vertex is shaded once (big draws across the CPU's cores), then the triangles are put together in order
+    // Each distinct vertex is shaded once, then the triangles are put together in order. Only a very big draw goes across
+    // the CPU's cores: a vertex takes some 0.2 us, waking the others 10 to 100 us or more, and a frame has hundreds of draws.
+    constexpr size_t SHARED = 4096;
     static std::vector<Vertex> shaded;
     const auto shade_range = [&](size_t count, auto &&index_of) {
         shaded.resize(count);
         const auto slice = [&](size_t begin, size_t end) {
             shade_all(loader, map, end - begin, [&](size_t k) { return index_of(begin + k); }, shaded.data() + begin);
         };
-        if (n >= 128) worker_pool().run_slices(count, 64, slice);
+        if (count >= SHARED) worker_pool().run_slices(count, SHARED, slice);
         else slice(0, count);
     };
     if (indexed) {
@@ -627,6 +694,7 @@ void draw(bool indexed) {
     time_vertices += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_shade).count();
     vertex_count += n;
     finish_deferring();
+    assembler.keep();
     end_draw();
     log_draw_end(n, indexed, w);
     count_draw(n && std::fabs(w - 1.0f) > 1e-4f);
@@ -696,7 +764,9 @@ void write_fixed_attr(uint32_t value) {
         immediate_count = 0;
         begin_draw();
         prepare_shader(vs);
-        assembler.push(shade(immediate, OutputMap()));
+        const Vertex v = shade(immediate, OutputMap());
+        assembler.push(v);
+        assembler.keep();
         end_draw();
     }
 }

@@ -45,7 +45,7 @@ bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) {}
 void vblank() {}
-SDL_GPUTexture *top_frame(int *, int *, bool *) { return nullptr; }
+SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace pica::gpu
 
@@ -676,7 +676,7 @@ void test_spans_equal_reference() {
     set_raster_threads(0);
 }
 
-void test_four_vertices_equal_one() {
+void test_block_of_vertices_equal_one() {
     using namespace pica;
     uint32_t s = 0x1357924u;
     const auto pick = [&](uint32_t n) { return (next_rng(s) >> 7) % n; };
@@ -708,27 +708,38 @@ void test_four_vertices_equal_one() {
         vs.code[length] = 0x22u << 26;
         prepare_shader(vs);
 
-        Vec4 in[4][16], one[4][16] = {};
-        simd::F4 in4[16][4], out4[16][4] = {};
+        constexpr int kVertices = SHADER_BLOCK;
+        Vec4 in[kVertices][16];
+        ShaderRegisters rows, block = {}, group = {};
         const bool alike = pick(2); // the same values: no reason to part ways
-        for (int i = 0; i < 16; i++) {
-            for (int v = 0; v < 4; v++) in[v][i] = v && alike ? in[0][i] : Vec4{{value(), value(), value(), value()}};
-            for (int v = 0; v < 4; v++) in4[i][v] = simd::load(in[v][i].v);
-            simd::transpose(in4[i][0], in4[i][1], in4[i][2], in4[i][3]);
-        }
-        const bool done = run_shader4(vs, 0, in4, out4);
+        for (int i = 0; i < 16; i++)
+            for (int v = 0; v < kVertices; v++) {
+                in[v][i] = v && alike ? in[0][i] : Vec4{{value(), value(), value(), value()}};
+                for (int c = 0; c < 4; c++) rows.v[i][c][v] = in[v][i][c];
+            }
+        // the whole block, then one of its groups of four
+        const auto same = [&](const ShaderRegisters &out, int from, int to) {
+            for (int v = from; v < to; v++) {
+                Vec4 one[16] = {};
+                run_shader(vs, 0, in[v], one);
+                for (int i = 0; i < 16; i++)
+                    for (int c = 0; c < 4; c++) {
+                        const float f = out.v[i][c][v], g = one[i][c];
+                        CHECK(std::memcmp(&f, &g, 4) == 0 || (f != f && g != g)); // the bits, but for which NaN it is
+                    }
+            }
+        };
+        const int groups = 1 + int(pick(kVertices / 4)), alone = int(pick(kVertices / 4));
+        const bool done = run_shader_block(vs, 0, rows, block, 0, groups);
         CHECK(done || !alike);
-        if (!done) continue;
-        together++;
-        for (int v = 0; v < 4; v++) {
-            run_shader(vs, 0, in[v], one[v]);
-            for (int i = 0; i < 16; i++)
-                for (int c = 0; c < 4; c++) {
-                    float f[4];
-                    simd::store(f, out4[i][c]);
-                    // the bits, but for which NaN it is
-                    CHECK(std::memcmp(&f[v], &one[v][i].v[c], 4) == 0 || (f[v] != f[v] && one[v][i].v[c] != one[v][i].v[c]));
-                }
+        if (done) same(block, 0, 4 * groups), together++;
+        if (run_shader_block(vs, 0, rows, group, alone, 1)) {
+            same(group, 4 * alone, 4 * alone + 4);
+            for (int i = 0; i < 16; i++) // and nothing beside it
+                for (int c = 0; c < 4; c++)
+                    for (int v = 0; v < kVertices; v++) CHECK(v / 4 == alone || group.v[i][c][v] == 0.0f);
+        } else {
+            CHECK(!alike);
         }
     }
     CHECK(together > 1000);
@@ -870,7 +881,7 @@ int main() {
     test_1t_equals_4t_bit_exact();
     test_spans_equal_reference();
     test_vertex_shader_cache_equiv();
-    test_four_vertices_equal_one();
+    test_block_of_vertices_equal_one();
     test_etc1_block_decoder_bit_exact();
     test_draw_log_and_smart_layout_guards();
     std::printf("test_pica_perf_equiv: all checks passed\n");

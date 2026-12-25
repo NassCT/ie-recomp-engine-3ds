@@ -686,6 +686,22 @@ int describe_fault_thread(char *buf, size_t size) {
                          c.r[2], c.r[3], t->last_svc, t->last_svc_addr, t->last_svc_lr);
 }
 
+namespace {
+// Where a thread is called from, innermost first: the words of its stack that follow a call instruction. Some may
+// be leftovers of calls that are over.
+void dump_calls(std::FILE *to, const Thread &t) {
+    const uint32_t sp = t.ctx.r[13] & ~3u;
+    int shown = 0;
+    for (uint32_t at = sp; at < sp + 0x400 && shown < 12 && mem::is_committed(at); at += 4) {
+        const uint32_t to_here = mem::read32(at);
+        if (to_here < mem::CODE_BASE + 4 || to_here >= 0x01000000 || (to_here & 3) || !mem::is_committed(to_here - 4)) continue;
+        const uint32_t call = mem::read32(to_here - 4);
+        if ((call & 0x0F000000) != 0x0B000000 && (call & 0x0FFFFFF0) != 0x012FFF30) continue; // BL, BLX register
+        std::fprintf(to, "%s%08x", shown++ ? " " : " | calls ", to_here);
+    }
+}
+} // namespace
+
 void dump_threads(std::FILE *to) {
     // best effort: a hung thread may hold the lock
     std::unique_lock lk(k().lock, std::try_to_lock);
@@ -702,6 +718,7 @@ void dump_threads(std::FILE *to) {
                 std::fprintf(to, " held by thread %u%s", m->owner->id, m->owner->state == ThreadState::Dead ? " (dead)" : "");
         }
         if (t->arbiter) std::fprintf(to, " | arbiter address %08x", t->arbiter_addr);
+        if (t->state != ThreadState::Dead) dump_calls(to, *t);
         std::fputc('\n', to);
     }
     // what else can keep every thread waiting
@@ -1296,6 +1313,11 @@ void resume_loaded() {
     kk.current = nullptr;
     if (cur && cur->state != ThreadState::Dead) cur->state = ThreadState::Ready;
     switch_to(cur && cur->state != ThreadState::Dead ? cur : pick_next());
+    // The state may come from between a timer that made a thread of higher priority ready and the running thread
+    // handing over: that request is part of it. Without it, a loop that waits for that thread (the main thread
+    // spinning until the next V-blank) would never end, as an event can't make ready a thread that already is.
+    Thread *best = pick_next();
+    if (kk.current && best && best->priority < kk.current->priority) store_preempt(1u);
     kk.timer_cv.notify_all();
 }
 

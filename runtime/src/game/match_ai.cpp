@@ -11,13 +11,15 @@ namespace {
 using button_play::Memory;
 
 // Team Ogre Attacks! (Europe), ina_main3ogre at 0x00C6B000 (docs/IE3-MATCH.md)
+constexpr uint32_t kMatch = 0x08B1E0C0u, kRestart = 0x1A8u; // the kick waited for (docs/IE3-MATCH.md), 0 in play
 constexpr uint32_t kRoster = 0x08B1E390u, kBall = 0x08B442E0u;
 constexpr uint32_t kClassAction = 0x00F3DEF8u, kClassOpenPlay = 0x00F3D9C8u; // the matches of 11
+constexpr uint32_t kClassOpenPlayMini = 0x00F3F4F0u; // the matches of four
 constexpr uint32_t kRecord = 0x68u, kStats = 0x74u, kOwnStats = 0x7Bu, kPlace = 0x84u, kOrder = 0x88u; // of a player
 constexpr uint32_t kOrderCode = 0x1Cu;
 constexpr int kStatCount = 7, kPlayers = 32;
 constexpr uint32_t kStatePlay = 4;
-constexpr double kGoalNear = 30, kGoalFar = 738, kGoalX = 307; // the goal lines, the middle of the field
+constexpr uint32_t kPitch = 0x08B44340u + 0xDCu; // the field of this match: left, top, right, bottom
 
 struct Player {
     bool on = false, rival = false, keeper = false, used = false;
@@ -29,6 +31,20 @@ bool heap(const Memory &m, uint32_t p, uint32_t size) {
     return p >= 0x08000000u && p < 0x20000000u && m.readable(p, size);
 }
 double units(uint32_t v) { return double(int32_t(v)) / 4096.0; }
+
+// The field: its sides, its goal lines, the middle of the goals. That of a match of four is half as long.
+struct Pitch {
+    double left = 76, near = 30, right = 538, far = 738, goal_x = 307;
+};
+
+Pitch pitch(const Memory &m) {
+    Pitch f;
+    if (!m.readable(kPitch, 16)) return f;
+    const double left = units(m.u32(kPitch)), top = units(m.u32(kPitch + 4)), right = units(m.u32(kPitch + 8)),
+                 bottom = units(m.u32(kPitch + 12));
+    if (right - left < 100 || right - left > 1000 || bottom - top < 100 || bottom - top > 2000) return f;
+    return {left, top, right, bottom, (left + right) / 2};
+}
 
 } // namespace
 
@@ -44,6 +60,10 @@ int rival_stat(int own, const Tuning &t, int ours, int theirs) {
     if (t.share > 0 && ours > 0 && theirs > 0) v = std::max(v, (own * ours * t.share + 50 * theirs) / (100 * theirs));
     return std::min(v, 255);
 }
+
+namespace {
+bool open_play(uint32_t c) { return c == kClassOpenPlay || c == kClassOpenPlayMini; }
+} // namespace
 
 bool ordinary_run(uint8_t code) { return code == 0x0B || code == 0x0E || code == 0x2D || code == 0x2F || code == 0x02; }
 
@@ -112,13 +132,16 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
         }
         g = level > kNormal ? Given::One{e, before, made} : Given::One{};
     }
-    if (level <= kNormal || m.u8(manager + 0x34) || m.u32(main) != kClassAction || m.u32(sub) != kClassOpenPlay ||
+    if (level <= kNormal || m.u8(manager + 0x34) || m.u32(main) != kClassAction || !open_play(m.u32(sub)) ||
         m.u8(main + 0x0C) != kStatePlay || keepers[0] < 0 || keepers[1] < 0)
         return out;
+    // A kick-off, a throw-in or a free kick is waited for: nobody runs onto it.
+    if (const uint32_t match = m.readable(kMatch, 4) ? m.u32(kMatch) : 0; heap(m, match, 0x1AC) && m.u8(match + kRestart)) return out;
 
     // The goal each team defends: the one its keeper stands nearer to.
-    const bool low = p[keepers[1]].z < (kGoalNear + kGoalFar) / 2;
-    const double their_goal = low ? kGoalNear : kGoalFar, our_goal = low ? kGoalFar : kGoalNear;
+    const Pitch f = pitch(m);
+    const bool low = p[keepers[1]].z < (f.near + f.far) / 2;
+    const double their_goal = low ? f.near : f.far, our_goal = low ? f.far : f.near;
     const double bx = units(m.u32(kBall)), bz = units(m.u32(kBall + 4));
     const int id = int(int32_t(m.u32(kBall + 0x48)));
     const Player *holder = id >= 0 && id < kPlayers && p[id].on ? &p[id] : nullptr;
@@ -128,8 +151,8 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
         return r.on && r.rival && !r.keeper && !r.used && ordinary_run(m.u8(r.order + kOrderCode));
     };
     const auto send = [&](const Player &r, double x, double z) {
-        x = std::clamp(x, 105.0, 510.0); // inside the field
-        z = std::clamp(z, kGoalNear + 18, kGoalFar - 18);
+        x = std::clamp(x, f.left + 10, f.right - 10); // inside the field
+        z = std::clamp(z, f.near + 18, f.far - 18);
         out.push_back({r.order, uint32_t(int32_t(x * 4096.0)), 4});
         out.push_back({r.order + 4, uint32_t(int32_t(z * 4096.0)), 4});
     };
@@ -155,7 +178,7 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
         });
         for (int k = 0; k < std::min(int(forwards.size()), t.markers); k++) {
             const Player &o = *forwards[size_t(k)];
-            const double dx = kGoalX - o.x, dz = their_goal - o.z, d = std::max(1.0, std::hypot(dx, dz));
+            const double dx = f.goal_x - o.x, dz = their_goal - o.z, d = std::max(1.0, std::hypot(dx, dz));
             if (const Player *r = nearest(o.x, o.z, 180)) send(*r, o.x + dx / d * t.mark_gap, o.z + dz / d * t.mark_gap);
         }
         return out;
@@ -183,8 +206,8 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
         double to_x = runner->x, to_z = runner->z, best = -1e9;
         for (int a = -2; a <= 2; a++)
             for (int b = 1; b <= 3; b++) {
-                const double x = std::clamp(holder->x + 60.0 * a, 110.0, 505.0);
-                const double z = std::clamp(holder->z + ahead * 50 * b, kGoalNear + 28, kGoalFar - 28);
+                const double x = std::clamp(holder->x + 60.0 * a, f.left + 15, f.right - 15);
+                const double z = std::clamp(holder->z + ahead * 50 * b, f.near + 28, f.far - 28);
                 const double score = std::min(open(x, z), 90.0) + 20.0 * b - 0.2 * dist(runner->x, runner->z, x, z);
                 if (score > best) best = score, to_x = x, to_z = z;
             }

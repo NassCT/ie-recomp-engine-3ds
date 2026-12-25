@@ -78,7 +78,7 @@ struct Settings {
     bool single_screen = false, second_window = false, swap_screens = false, picture_in_picture = true;
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
-    int fps_cap = 60; // 60 (default) or 30
+    int fps_cap = 60; // 60 (default), 30 or 0 (no limit: as many in-between frames as the PC draws)
     int widescreen_margin = 0; // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string widescreen_shape = "16:9"; // resolved shape: off, 16:10, 16:9, 21:9
     std::string wide_side = "left";        // hybrid: the small screen's side of the window (left, right)

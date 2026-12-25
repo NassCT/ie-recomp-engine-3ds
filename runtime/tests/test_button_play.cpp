@@ -438,6 +438,24 @@ void test_match_difficulty() {
     CHECK(to.size() == 1 && to.count(17) && to[17].second > 250);
     m.scene(kAction, 0x0B); // a duel's menu: nobody is moved
     CHECK(sent(frame(m, kManager, kExpert, given)).empty());
+    // a match of four, on its small field: they mark towards its goal, and stay inside
+    m.scene(kAction, 4);
+    m.w32(0x15001800, 0x00F3F4F0);
+    const int field[4] = {64, 25, 448, 375};
+    for (uint32_t k = 0; k < 4; k++) m.w32(0x08B4441C + 4 * k, uint32_t(field[k] * 4096));
+    m.player(0, 212, 365, 1);
+    m.player(1, 300, 250, 2);
+    m.player(2, 60, 200, 3); // near the side
+    m.player(3, 420, 340, 4);
+    m.ball(300, 250, 1);
+    to = sent(frame(m, kManager, kHard, given));
+    CHECK(to.size() >= 2 && !to.count(16));
+    for (const auto &[id, at] : to) CHECK(at.first >= 74 && at.first <= 438 && at.second >= 43 && at.second <= 357);
+    m.ball(20, 200, -1); // out of its left side
+    to = sent(frame(m, kManager, kHard, given));
+    CHECK(to.size() == 1 && to.begin()->second == std::make_pair(74, 200));
+    m.w32(0x15001800, 0x00F3D9C8);
+    m.scene(kAction, 0x0B);
 
     // the stats, 0x74 to 0x7A, from the player's own, 0x7B to 0x81: the rivals' only, once and for all
     const uint32_t rival = 0x15010000 + 17 * 0x1000, mine = 0x15010000 + 1 * 0x1000;
