@@ -124,7 +124,7 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
     join(gone, out, width, height);
     std::fill(gone.begin(), gone.end(), uint8_t(0));
     for (const Line &line : lines)
-        for (const Word &word : line.soft ? std::span<const Word>() : words(line))
+        for (const Word &word : line.soft || line.logo ? std::span<const Word>() : words(line))
             for (int y = std::max(0, line.top - 1); y < std::min(line.bottom + 1, height); y++)
                 for (int x = std::max(0, word.start - 1); x < std::min(word.end + 1, width); x++) {
                     if (!inked(&rgba[4 * at(x, y)], colours(line))) continue;
@@ -143,7 +143,7 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
                 }
     // what is around two letters, between them: it touches neither
     for (const Line &line : lines)
-        for (const Word &word : line.soft || !line.around ? std::span<const Word>() : words(line))
+        for (const Word &word : line.soft || line.logo || !line.around ? std::span<const Word>() : words(line))
             for (int y = std::max(0, line.top - 1); y < std::min(line.bottom + 1, height); y++)
                 for (int x = std::max(1, int(word.start)); x < std::min<int>(word.end, width - 1); x++)
                     if (const uint8_t *q = &rgba[4 * at(x, y)]; q[3] && colour(q) == line.edge && gone[at(x - 1, y)] && gone[at(x + 1, y)]) gone[at(x, y)] = 1;
@@ -158,6 +158,15 @@ std::vector<uint8_t> without(std::span<const Line> lines, const std::vector<uint
             }
             std::memcpy(&out[4 * at(x, y)], from, 4);
         }
+    for (const Line &line : lines) {
+        if (!line.logo) continue;
+        const int margin = (line.reach + line.rim_reach) / 4 + 1 + (line.drop != 0), lean = line.lean ? line.lean / 4 + 1 : 0;
+        for (int y = std::max(0, line.top - margin); y < std::min(height, line.bottom + margin); y++)
+            for (int x = std::max(0, words(line).front().start - margin); x < std::min(width, words(line).back().end + margin + lean); x++) {
+                const std::array<uint8_t, 4> behind{uint8_t(line.ground >> 16), uint8_t(line.ground >> 8), uint8_t(line.ground), uint8_t(line.ground ? 255 : 0)};
+                std::memcpy(&out[4 * at(x, y)], behind.data(), 4);
+            }
+    }
     return out;
 }
 
@@ -180,82 +189,110 @@ static void shorten_tails(std::vector<uint8_t> &cover, int width, int height, in
     }
 }
 
-void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale) {
-    const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
-    for (const Line &line : lines) {
-        const std::span<const Word> texts = words(line);
-        // the colour of each row
-        const int rows = line.bottom - line.top;
-        if (rows <= 0 || line.bottom > height) continue;
-        std::vector<const uint8_t *> row(static_cast<size_t>(rows));
-        std::vector<std::array<uint8_t, 4>> given(line.soft ? static_cast<size_t>(rows) : 0);
-        for (int y = 0; y < rows && line.soft; y++) {
-            const uint32_t c = kInks[line.ink + y * line.inks / rows];
-            given[size_t(y)] = {uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c), 255};
-            row[size_t(y)] = given[size_t(y)].data();
-        }
-        for (int y = 0; y < rows && !line.soft; y++) {
-            int most = 0;
-            for (const uint32_t c : std::span(kInks + line.ink, line.smooth ? 1 : line.inks)) {
-                int same = 0;
-                const uint8_t *one = nullptr;
-                for (const Word &word : texts)
-                    for (int x = word.start; x < std::min<int>(word.end, width); x++)
-                        if (const uint8_t *p = rgba + 4 * at(x, line.top + y); p[3] && colour(p) == c) same++, one = p;
-                if (same > most) most = same, row[size_t(y)] = one;
-            }
-        }
-        for (int y = 1; y < rows; y++) if (!row[size_t(y)]) row[size_t(y)] = row[size_t(y) - 1];
-        for (int y = rows - 2; y >= 0; y--) if (!row[size_t(y)]) row[size_t(y)] = row[size_t(y) + 1];
-        if (!row[0]) continue; // not that picture
-
-        // the letters, in the part of the picture they take: more on each side, for what is around them
-        const int margin = std::max(2, line.reach / 4 + 1) + (line.drop != 0);
-        const int left = std::max(0, int(texts.front().start) - margin), right = std::min(width, int(texts.back().end) + margin);
-        const int top = std::max(0, int(line.top) - margin), bottom = std::min(height, int(line.bottom) + margin);
-        const int w = (right - left) * scale, h = (bottom - top) * scale;
-        std::vector<uint8_t> cover(size_t(w) * size_t(h));
-        // heavier letters than those of our font: drawn a little smaller, then widened
-        const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital)) / 2;
-        const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / 8) : 0;
-        for (const Word &word : texts) {
-            const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
-            if (line.stroke) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
-            else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true);
-        }
-        if (reach > 0) cover = letters::widened(cover, w, h, reach);
-        if (!line.soft) shorten_tails(cover, w, h, (line.foot - top) * scale, (line.bottom - top) * scale);
-
-        const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
-        std::vector<uint8_t> shadow(line.drop ? behind.size() : 0);
-        if (line.drop) raise(shadow, behind, w, h, -scale, -scale);
-        const auto rgb = [](uint32_t c) { return std::array{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
-        const std::array<float, 3> edge = rgb(line.edge), drop = rgb(line.drop);
-        for (int y = 0; y < h; y++) {
-            // between the middles of two of the game's rows
-            const float in = std::clamp((float(y) + 0.5f) / float(scale) + float(top - line.top) - 0.5f, 0.0f, float(rows - 1));
-            const int first = std::min(int(in), std::max(0, rows - 2));
-            const uint8_t *above = row[size_t(first)], *below = row[size_t(std::min(first + 1, rows - 1))];
-            for (int x = 0; x < w; x++) {
-                const float letter = float(cover[size_t(y) * size_t(w) + size_t(x)]) / 255;
-                const int back = behind[size_t(y) * size_t(w) + size_t(x)];
-                const int dark = line.drop ? shadow[size_t(y) * size_t(w) + size_t(x)] : 0;
-                if (letter <= 0 && !back && !dark) continue;
-                uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale + x));
-                const auto over = [&](const std::array<float, 3> &with, float part) {
-                    const float below_it = float(p[3]) / 255 * (1 - part), all = part + below_it;
-                    if (all <= 0) return;
-                    for (int c = 0; c < 3; c++) p[c] = uint8_t(std::lround((with[c] * part + float(p[c]) * below_it) / all));
-                    p[3] = uint8_t(std::lround(all * 255));
-                };
-                if (dark) over(drop, float(dark) / 255);
-                over(edge, float(back) / 255);
-                std::array<float, 3> mix;
-                for (int c = 0; c < 3; c++) mix[c] = float(above[c]) + (float(below[c]) - float(above[c])) * (in - float(first));
-                over(mix, letter);
-            }
+// Leaning letters: each row goes right by its height over the foot.
+static void lean(std::vector<uint8_t> &cover, int width, int height, float foot, float each) {
+    std::vector<uint8_t> row(static_cast<size_t>(width));
+    for (int y = 0; y < height; y++) {
+        uint8_t *to = &cover[size_t(y) * size_t(width)];
+        std::copy(to, to + width, row.begin());
+        const float shift = (foot - float(y) - 0.5f) * each;
+        for (int x = 0; x < width; x++) {
+            const float in = float(x) - shift;
+            const int first = int(std::floor(in));
+            const auto of = [&](int c) { return c >= 0 && c < width ? float(row[size_t(c)]) : 0.0f; };
+            to[x] = uint8_t(std::lround(of(first) + (of(first + 1) - of(first)) * (in - float(first))));
         }
     }
+}
+
+enum Part { kRim = 1, kLetters = 2 };
+
+static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, int width, int height, int scale, int parts) {
+    const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
+    const std::span<const Word> texts = words(line);
+    // the colour of each row
+    const int rows = line.bottom - line.top;
+    if (rows <= 0 || line.bottom > height) return;
+    const bool own = line.soft || line.logo; // colours of its own
+    std::vector<const uint8_t *> row(static_cast<size_t>(rows));
+    std::vector<std::array<uint8_t, 4>> given(own ? static_cast<size_t>(rows) : 0);
+    for (int y = 0; y < rows && own; y++) {
+        const uint32_t c = kInks[line.ink + y * line.inks / rows];
+        given[size_t(y)] = {uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c), 255};
+        row[size_t(y)] = given[size_t(y)].data();
+    }
+    for (int y = 0; y < rows && !own; y++) {
+        int most = 0;
+        for (const uint32_t c : std::span(kInks + line.ink, line.smooth ? 1 : line.inks)) {
+            int same = 0;
+            const uint8_t *one = nullptr;
+            for (const Word &word : texts)
+                for (int x = word.start; x < std::min<int>(word.end, width); x++)
+                    if (const uint8_t *p = rgba + 4 * at(x, line.top + y); p[3] && colour(p) == c) same++, one = p;
+            if (same > most) most = same, row[size_t(y)] = one;
+        }
+    }
+    for (int y = 1; y < rows; y++) if (!row[size_t(y)]) row[size_t(y)] = row[size_t(y) - 1];
+    for (int y = rows - 2; y >= 0; y--) if (!row[size_t(y)]) row[size_t(y)] = row[size_t(y) + 1];
+    if (!row[0]) return; // not that picture
+
+    // the letters, in the part of the picture they take: more on each side, for what is around them
+    const int margin = std::max(2, (line.reach + line.rim_reach) / 4 + 1) + (line.drop != 0) + (std::abs(line.lean) + 3) / 4;
+    const int left = std::max(0, int(texts.front().start) - margin), right = std::min(width, int(texts.back().end) + margin);
+    const int top = std::max(0, int(line.top) - margin), bottom = std::min(height, int(line.bottom) + margin);
+    const int w = (right - left) * scale, h = (bottom - top) * scale;
+    std::vector<uint8_t> cover(size_t(w) * size_t(h));
+    // heavier letters than those of our font: drawn a little smaller, then widened
+    const bool heavy = line.logo || !line.stroke;
+    const float capital = float(line.capital * scale), more = (float(line.stroke * scale) / 4 - letters::stroke(capital, heavy)) / 2;
+    const float reach = !line.stroke ? capital / 43 : more > 0.04f * float(scale) ? std::min(more, capital / (line.logo ? 24 : 8)) : 0;
+    for (const Word &word : texts) {
+        const float from = float((word.start - left) * scale), to = float((word.end - left) * scale), foot = float((line.foot - top) * scale);
+        if (!heavy) letters::draw_spaced(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h);
+        else letters::draw_word(word.text, capital - 2 * reach, from + reach, to - reach, foot - reach, cover, w, h, true, line.logo);
+    }
+    if (reach > 0) cover = letters::widened(cover, w, h, reach);
+    if (!line.soft) shorten_tails(cover, w, h, (line.foot - top) * scale, (line.bottom - top) * scale);
+    if (line.lean) lean(cover, w, h, float((line.foot - top) * scale), float(line.lean) / 4 / float(line.capital));
+
+    const std::vector<uint8_t> behind = around(cover, w, h, scale, line.around, line.reach);
+    const std::vector<uint8_t> second = line.rim_reach && parts & kRim ? around(cover, w, h, scale, 0xFF, line.reach + line.rim_reach) : std::vector<uint8_t>();
+    std::vector<uint8_t> shadow(line.drop ? behind.size() : 0);
+    if (line.drop) raise(shadow, behind, w, h, -scale, -scale);
+    const auto rgb = [](uint32_t c) { return std::array{float(c >> 16 & 255), float(c >> 8 & 255), float(c & 255)}; };
+    const std::array<float, 3> edge = rgb(line.edge), drop = rgb(line.drop), rim = rgb(line.rim);
+    for (int y = 0; y < h; y++) {
+        // between the middles of two of the game's rows
+        const float in = std::clamp((float(y) + 0.5f) / float(scale) + float(top - line.top) - 0.5f, 0.0f, float(rows - 1));
+        const int first = std::min(int(in), std::max(0, rows - 2));
+        const uint8_t *above = row[size_t(first)], *below = row[size_t(std::min(first + 1, rows - 1))];
+        for (int x = 0; x < w; x++) {
+            const float letter = !(parts & kLetters) ? 0.0f : float(cover[size_t(y) * size_t(w) + size_t(x)]) / 255;
+            const int far = second.empty() ? 0 : second[size_t(y) * size_t(w) + size_t(x)];
+            const int back = !(parts & kLetters) ? 0 : behind[size_t(y) * size_t(w) + size_t(x)];
+            const int dark = line.drop && parts & kLetters ? shadow[size_t(y) * size_t(w) + size_t(x)] : 0;
+            if (letter <= 0 && !back && !dark && !far) continue;
+            uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale + x));
+            const auto over = [&](const std::array<float, 3> &with, float part) {
+                const float below_it = float(p[3]) / 255 * (1 - part), all = part + below_it;
+                if (all <= 0) return;
+                for (int c = 0; c < 3; c++) p[c] = uint8_t(std::lround((with[c] * part + float(p[c]) * below_it) / all));
+                p[3] = uint8_t(std::lround(all * 255));
+            };
+            if (dark) over(drop, float(dark) / 255);
+            if (far) over(rim, float(far) / 255);
+            over(edge, float(back) / 255);
+            std::array<float, 3> mix;
+            for (int c = 0; c < 3; c++) mix[c] = float(above[c]) + (float(below[c]) - float(above[c])) * (in - float(first));
+            over(mix, letter);
+        }
+    }
+}
+
+void write(std::span<const Line> lines, const uint8_t *rgba, uint8_t *large, int width, int height, int scale) {
+    // the outer outline of a logo goes under all its letters, which may be a line each
+    for (const Line &line : lines) if (line.rim_reach) write_line(line, rgba, large, width, height, scale, kRim);
+    for (const Line &line : lines) write_line(line, rgba, large, width, height, scale, kLetters);
 }
 
 } // namespace picture_labels

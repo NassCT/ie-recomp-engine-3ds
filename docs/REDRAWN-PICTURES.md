@@ -56,7 +56,7 @@ Whole sentences are pictures too: the order over the buttons of a duel (a sheet 
 the picture. That is for French; the others have their lines in `picture_labels` (below).
 
 The words inside the pictures of the menus (buttons, titles, lists, names of the stadiums) are in `picture_labels`: a table
-(`picture_labels.inc`, about 17,000 lines in 5,150 pictures, French, English, German, Spanish and Italian) says for each picture, by its hash,
+(`picture_labels.inc`, about 18,600 lines in 5,450 pictures, French, English, German, Spanish and Italian) says for each picture, by its hash,
 where a word is, its colours, on which sides its outline or shadow is and how wide its strokes are. The letters and what is
 around them are taken out (the nearest pixel of the row fills the hole), then written in the game's font. The big names of the techniques
 and of the special tactics, shown during their scenes, are in the same table (1,848 pictures, `reach`: an outline wider than a
@@ -66,8 +66,14 @@ prices, score, time, stats, duels; each digit keeps its cell), "Niv." / "Lv." an
 (415 pages, about 2,940 lines) has smoothed letters over a picture: `soft`. What has a share of the letters' colour (a fifth of the way
 from the one behind, `ground`; with an outline, what is on the way from the outline to the letters) is taken out with the pixels around it, the row goes on from one side of the hole to the other, and the colours come from the table. The small
 screens shown inside these pages mostly keep their pixels. The tails of « g » and « p » are shortened to the room
-the game's have, so none reaches the next button of its sheet. Left in pixels: the score on the board with lamps,
-the words with a key in them (`CONTROL-WORDS.md`), Japanese, the long letters of the story, titles drawn as logos ("Victoire !", "Temps mort") and what the table missed.
+the game's have, so none reaches the next button of its sheet. The titles drawn as logos ("BUT !",
+"Victoire !", "Remplacement", the badge "TS" that fills up in a match, the balloons over the players) are `logo` lines: their whole place is
+emptied, or painted in the colour `ground`, then the words are written in Barlow in the colours of the table, one for each row, leaning by `lean`,
+with a second outline (`rim`, `rim_reach`) under the letters of all the lines of the picture. Three outlines are two lines of the same words; letters that overlap are a line each.
+
+Left in pixels: the score on the board with lamps, the words with a key in them (`CONTROL-WORDS.md`), Japanese, the numbers drawn with a brush
+(the levels of the techniques), "GAME OVER", "Verrou" / "Coffre" and the names carved in stone (drawn over a picture), the few vertical words,
+the notices about the other cartridges and the pages on the link between consoles, and the small screens inside the help, which are photographs of a screen, partly hidden.
 With the console's own font (`text_font = ds`) the words keep their own letters, whatever the textures are (`hd_textures` only smooths them).
 
 All this is drawn with the 3D, so its size is that of the 3D: at twice the console's size and then enlarged to the window, it
