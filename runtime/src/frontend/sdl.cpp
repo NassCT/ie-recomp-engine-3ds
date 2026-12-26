@@ -1612,6 +1612,7 @@ void copy_fatal_message(const char *message) {
 
 // Always displays SDL_ShowSimpleMessageBox on the main thread (never from worker/game threads).
 void show_fatal(const char *message) {
+    session::crashed(); // the log's end line, for a stop that is no memory fault (nothing if written)
     const char *msg = message ? message : "The game stopped.";
     const SDL_ThreadID main_id = main_thread_id.load(std::memory_order_acquire);
     if (main_id != 0 && SDL_GetCurrentThreadID() == main_id) {
