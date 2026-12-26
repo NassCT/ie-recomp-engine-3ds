@@ -304,6 +304,8 @@ std::filesystem::path find_definitions_path(const std::filesystem::path &exe_dir
                                             const std::filesystem::path &data_dir) {
     std::vector<std::filesystem::path> candidates;
     if (!exe_dir.empty()) {
+        // The launcher prepares the DS games in the same folder, where "achievements" is theirs.
+        candidates.push_back(exe_dir / "achievements-ie3" / "achievements.json");
         candidates.push_back(exe_dir / "achievements" / "achievements.json");
         if (exe_dir.has_parent_path()) {
             candidates.push_back(exe_dir.parent_path() / "achievements" / "achievements.json");

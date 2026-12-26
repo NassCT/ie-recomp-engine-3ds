@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **IE3 n'efface plus les succès d'Inazuma Eleven 2** : le launcher prépare les trois jeux dans le même dossier. IE3 lit maintenant sa liste dans `achievements-ie3/`, et `achievements/` reste à IE2.
 - **L'Expert est nettement plus fort** (demande de Nass, comme sur IE1 et IE2) : les adversaires ont 80 % de statistiques en plus (40 % avant), et au moins 150 % de celles de ton équipe (120 % avant). En plus, leurs tirs se règlent sur ton gardien et leur gardien sur ton meilleur tireur, même s'ils sont très au-dessus du reste de ton équipe. Normal et Difficile ne changent pas.
 - **Une page « Divers »** (demande de Nass ; menu Pause), comme sur IE1 et IE2 : les notifications de succès, les statistiques de match et le chrono quittent Général.
 - **Une nouvelle façon de jouer les matchs avec les boutons, comme sur IE1 et IE2** (demande de Nass, essai ; Pause › Commandes › « Match avec les boutons », `[game] button_style = second`). **Éteinte au départ.**
