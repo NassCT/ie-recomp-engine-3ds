@@ -543,12 +543,12 @@ class WorkflowPolicyTest(unittest.TestCase):
 
 class DocumentationAndHygieneTest(unittest.TestCase):
     README_EXPECTATIONS = (
-        (ROOT / "README.md", "Preview"),
-        (ROOT / "README.fr.md", "Aperçu"),
-        (DOCS_DIR / "lang" / "README.it.md", "Anteprima"),
-        (DOCS_DIR / "lang" / "README.ja.md", "プレビュー"),
-        (DOCS_DIR / "lang" / "README.es.md", "Vista previa"),
-        (DOCS_DIR / "lang" / "README.de.md", "Vorschau"),
+        (ROOT / "README.md", "Playable"),
+        (ROOT / "README.fr.md", "Jouable"),
+        (DOCS_DIR / "lang" / "README.it.md", "Giocabile"),
+        (DOCS_DIR / "lang" / "README.ja.md", "プレイ可能"),
+        (DOCS_DIR / "lang" / "README.es.md", "Jugable"),
+        (DOCS_DIR / "lang" / "README.de.md", "Spielbar"),
     )
 
     @classmethod
@@ -579,17 +579,17 @@ class DocumentationAndHygieneTest(unittest.TestCase):
                             f"{readme.relative_to(ROOT)} top bar must link to {other.relative_to(ROOT)}",
                         )
 
-    def test_six_readmes_match_dumps_json_preview_and_mit_credits(self):
+    def test_six_readmes_match_dumps_json_status_and_mit_credits(self):
         dumps_data = json.loads((ROOT / "config" / "ie3_eur" / "dumps.json").read_text(encoding="utf-8"))
         entries = dumps_data["dumps"]
         self.assertEqual(len(entries), 6)
 
-        for readme, preview_word in self.README_EXPECTATIONS:
+        for readme, status_word in self.README_EXPECTATIONS:
             rel = readme.relative_to(ROOT).as_posix()
             text = readme.read_text(encoding="utf-8")
             with self.subTest(readme=rel):
-                self.assertIn(preview_word, text, f"{rel} must state Preview status ({preview_word!r})")
-                self.assertIn("0.1.0", text, f"{rel} must note 0.1.0 Preview status")
+                self.assertIn(status_word, text, f"{rel} must state that the game is playable ({status_word!r})")
+                self.assertIn("0.1.0", text, f"{rel} must note version 0.1.0")
                 for entry in entries:
                     self.assertIn(entry["product"], text, f"{rel} missing product code {entry['product']}")
                     self.assertIn(entry["program_id"], text, f"{rel} missing Title ID {entry['program_id']}")
