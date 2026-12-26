@@ -671,6 +671,10 @@ void test_absent_and_malformed_files_are_safe() {
     write_text(kit_root / "achievements" / "achievements.json", "{\"version\":1,\"achievements\":[]}");
     const fs::path found = find_definitions_path(kit_root / "bin", tmp / "empty_data");
     CHECK(found == kit_root / "achievements" / "achievements.json");
+    // In the launcher's folder, "achievements" is Inazuma Eleven 2's: ours comes first.
+    fs::create_directories(kit_root / "achievements-ie3");
+    write_text(kit_root / "achievements-ie3" / "achievements.json", "{\"version\":1,\"achievements\":[]}");
+    CHECK(find_definitions_path(kit_root, tmp / "empty_data") == kit_root / "achievements-ie3" / "achievements.json");
 
     std::error_code ec;
     fs::remove_all(tmp, ec);
