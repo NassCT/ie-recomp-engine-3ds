@@ -983,7 +983,10 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
         for (int i = 0; i < n; i += 4)
             store_bytes(&primary[i], pack_rgba(color_byte(px.attribute(i, 0)), color_byte(px.attribute(i, 1)),
                                                color_byte(px.attribute(i, 2)), color_byte(px.attribute(i, 3))));
-    const bool smooth = smooth_textures();
+    // Not a picture stood up in the 3D world, facing the camera (the characters of the towns; gpu.cpp, faces_camera).
+    const auto as_far = [&](int i) { return std::fabs(t.v[i].inv_w - t.v[0].inv_w) <= 1e-3f * std::fabs(t.v[0].inv_w); };
+    const bool upright = std::fabs(t.v[0].inv_w - 1.0f) > 1e-4f && as_far(1) && as_far(2);
+    const bool smooth = smooth_textures() && (!upright || resolution_scale() == 1);
     if (st.sample_tex[0]) sample_span(st.tex[0], st.tex[0].mag_linear && smooth, px, 4, 5, st.tex0_projected ? 10 : -1, tex[0]);
     if (st.sample_tex[1]) sample_span(st.tex[1], st.tex[1].mag_linear && smooth, px, 6, 7, -1, tex[1]);
     if (st.sample_tex[2])

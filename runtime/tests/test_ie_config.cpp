@@ -38,12 +38,12 @@ static void test_defaults_and_mapping() {
     CHECK(v.swap_screens == false);
     CHECK(v.pip == true);
     CHECK(v.pip_spot == "bottom-right");
-    CHECK(v.button_play == true);
+    CHECK(v.button_play == false); // hidden for now
     CHECK(v.wide_side == "left");
     CHECK(std::fabs(v.pip_x - 70.0f) < 0.01f);
     CHECK(std::fabs(v.pip_y - 65.0f) < 0.01f);
     CHECK(v.pip_size == 30);
-    CHECK(v.resolution_3d_auto == true);
+    CHECK(v.resolution_3d_auto == false && v.resolution_3d == 2);
     CHECK(v.screens == "original");
     CHECK(v.text_font == "game_hd");
     CHECK(v.hd_textures == false);
@@ -59,7 +59,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.ui_language == "en");
     CHECK(v.game_language == "auto");
     CHECK(v.ctr_language == 1);
-    CHECK(v.fast_forward_speed == 4);
+    CHECK(v.fast_forward_speed == 3);
     CHECK(v.button_icons == "auto");
     CHECK(v.achievement_popups == true);
     CHECK(v.keys_by_position == true);
@@ -83,7 +83,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.text_speed == "game" && normalize_text_speed(" Fast") == "fast" && normalize_text_speed("slow") == "game");
     CHECK(v.match_difficulty == "normal" && normalize_match_difficulty(" Expert") == "expert" &&
           normalize_match_difficulty("easy") == "normal");
-    CHECK(v.match_stats && !v.speedrun_timer && v.speedrun_corner == "top_left");
+    CHECK(!v.match_stats && !v.speedrun_timer && v.speedrun_corner == "top_left");
     CHECK(normalize_speedrun_corner(" Bottom_Right ") == "bottom_right" && normalize_speedrun_corner("middle") == "top_left");
     CHECK(normalize_replay_seconds(7) == 6 && normalize_replay_seconds(11) == 10 && normalize_replay_seconds(30) == 15);
     CHECK(normalize_replay_speed(100) == 100 && normalize_replay_speed(40) == 50 && normalize_replay_speed(10) == 25);
@@ -320,6 +320,7 @@ static void test_preserves_comments_and_unknown_keys() {
         "[video]\n"
         "fullscreen = false\n"
         "resolution_3d = auto\n"
+        "defaults_from = 2\n"
         "smart_layout = false\n"
         "native_screens = false\n"
         "post_aa = smaa\n"
@@ -368,7 +369,7 @@ static void test_preserves_comments_and_unknown_keys() {
     { // an older file, with the size that came with it, then with a chosen one
         IniFile older;
         older.parse("[video]\nresolution_3d = 2\n");
-        CHECK(load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
+        CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
         older.set("video", "resolution_3d", "1");
         CHECK(!load_ie_values(older, 16.0f / 9.0f, 60.0f).resolution_3d_auto);
         older.set("video", "resolution_3d", "2"), older.set("video", "interface", "original");
@@ -391,7 +392,7 @@ static void test_preserves_comments_and_unknown_keys() {
     v.volume = 60;
     v.widescreen_mode = "21:9";
     v.fps_cap = 30;
-    CHECK(!v.show_fps); // off at first
+    CHECK(v.show_fps); // on at first
     v.show_fps = true;
     v.resolution_3d = 4; // even if runtime scale changed dynamically, auto must stay "auto" on disk
     v.keyboard["A"] = {"Space", "V"};
@@ -541,9 +542,9 @@ static void test_fast_forward_speed_clamping() {
     CHECK(parse_ff("99") == 10);
     CHECK(parse_ff("99999999999999999999") == 10);
     CHECK(parse_ff("-99999999999999999999") == 2);
-    CHECK(parse_ff("4abc") == 4);
-    CHECK(parse_ff("fast") == 4);
-    CHECK(parse_ff("") == 4);
+    CHECK(parse_ff("4abc") == 3);
+    CHECK(parse_ff("fast") == 3);
+    CHECK(parse_ff("") == 3);
 
     // Out-of-range values written through store_ie_values are clamped into 2..10.
     IniFile out;
@@ -797,6 +798,21 @@ static void test_older_display_choices() {
     CHECK(old_file.get("game", "button_play") == "false");
 }
 
+// The defaults of 2026-12-26: an older file moves once, and what is hidden never stays on.
+static void test_defaults_move_once() {
+    IniFile ini;
+    ini.parse("[video]\nresolution_3d = auto\nshow_fps = false\ninterpolate_3d = true\nfps_cap = 60\n"
+              "[game]\nfast_forward_speed = 4\nbutton_play = true\n[ui]\nmatch_stats = true\nspeedrun_timer = true\n");
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(!v.resolution_3d_auto && v.resolution_3d == 2 && v.show_fps && v.fast_forward_speed == 3);
+    CHECK(v.interpolate_3d && v.fps_cap == 0);
+    CHECK(!v.button_play && !v.match_stats && !v.speedrun_timer);
+    v.resolution_3d_auto = true, v.show_fps = false, v.fast_forward_speed = 4; // chosen since: they stay
+    store_ie_values(ini, v);
+    v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.resolution_3d_auto && !v.show_fps && v.fast_forward_speed == 4);
+}
+
 // The camera zoom started at 90 until 2026-12-25: an untouched one goes to 100 once, a choice stays.
 static void test_older_camera_zoom() {
     const auto zoom = [](const char *text) {
@@ -849,6 +865,7 @@ int main() {
     test_resolve_config_path();
     test_atomic_save_and_control_propagation();
     test_fast_forward_speed_clamping();
+    test_defaults_move_once();
     test_multi_binding_roundtrip();
     test_handoff_win_quoting_and_cli_args();
     test_discord_payload_hygiene();

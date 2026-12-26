@@ -2262,10 +2262,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
 
     // apply the settings
-    bool hw_vsync = false, free_running = false;
+    bool hw_vsync = false, free_running = false, presents_at_once = false;
     const auto apply_vsync = [&] {
         hw_vsync = s.vsync && !free_running && SDL_SetRenderVSync(renderer, 1);
         if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+        // Without a limit the pictures must not wait for the display. SDL's "no vsync" is a mailbox on Direct3D 12 and Vulkan, which
+        // Windows may still empty once per refresh (360 pictures at most on a 360 Hz screen): immediate goes past it, and may tear.
+        SDL_GPUDevice *gpu = SDL_GetGPURendererDevice(renderer);
+        if (!gpu || hw_vsync || (!free_running && !presents_at_once)) return;
+        const bool mailbox = !free_running && SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_MAILBOX);
+        if (!mailbox && !SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) return;
+        presents_at_once = free_running;
+        SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mailbox ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_IMMEDIATE);
     };
     apply_vsync();
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was

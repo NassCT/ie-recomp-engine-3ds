@@ -50,7 +50,7 @@ bool auto_vsync_for_refresh(float refresh_hz);
 
 inline constexpr int kFastForwardMin = 2;
 inline constexpr int kFastForwardMax = 10;
-inline constexpr int kFastForwardDefault = 4;
+inline constexpr int kFastForwardDefault = 3;
 int clamp_fast_forward_speed(int speed);
 
 // Rewind length in seconds (the DS engine's: 10, 30, 60 or 120; 5 to 120 read from the file)
@@ -65,6 +65,8 @@ std::string normalize_color_filter(const std::string &value);
 // the goal replay's settings, to the values the Photo page offers (6, 10, 15 s; 100, 50, 25 %)
 int normalize_replay_seconds(int seconds);
 // [game] text_speed: "fast" or "instant" (any case), else "game"
+// NTR_TRIALS=1: what is hidden for now (the buttons in the matches, the statistics, the timer) is shown and follows the file.
+bool trials_shown();
 std::string normalize_text_speed(const std::string &value);
 // [game] match_difficulty: "hard" or "expert" (any case), else "normal"
 std::string normalize_match_difficulty(const std::string &value);
@@ -93,7 +95,7 @@ struct IeConfigValues {
     std::string vsync_mode = "auto";           // auto, on, off
     bool effective_vsync = true;
     int fps_cap = 60;                          // 60 (default), 30 or 0 ("unlimited")
-    bool show_fps = false;                     // the pictures per second in the top left corner
+    bool show_fps = true;                      // the pictures per second in the top left corner
     std::string widescreen_mode = "auto";      // auto, 16:10, 16:9, 21:9, off
     std::string effective_widescreen_shape = "16:9"; // off, 16:10, 16:9, 21:9
     bool effective_widescreen = true;
@@ -108,7 +110,7 @@ struct IeConfigValues {
     float pip_y = 65.0f;                       // percent (0..100) when pip_spot == "custom"
     int pip_size = 30;                         // percent of canvas height (10..60)
     bool smart_layout = true;
-    bool resolution_3d_auto = true;
+    bool resolution_3d_auto = false;
     int resolution_3d = 2;                     // 1..8
     std::string filter = "nearest";            // nearest, linear, sharp, lcd
     bool smooth_textures = false;              // bilinear texture filtering (false = crisp pixel textures)
@@ -134,7 +136,7 @@ struct IeConfigValues {
     std::string game_language = "auto";        // auto, en, fr, de, it, es
     int ctr_language = 1;                      // 1..5
     std::string text_speed = "game"; // game, fast, instant (game/text_speed.h)
-    bool button_play = true;         // the matches with the buttons (game/button_play.h)
+    bool button_play = false;        // the matches with the buttons (game/button_play.h); hidden for now
     std::string button_style = "first"; // first, or second (on trial)
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
@@ -145,7 +147,7 @@ struct IeConfigValues {
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
-    bool match_stats = true;           // the statistics card after a match (as on the DS games)
+    bool match_stats = false;          // the statistics card after a match (as on the DS games)
     bool speedrun_timer = false;       // the speedrun timer, Solo only (as on the DS games)
     std::string speedrun_corner = "top_left"; // top_left, top_right, bottom_left, bottom_right
 

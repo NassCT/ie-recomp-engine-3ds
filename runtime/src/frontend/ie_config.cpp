@@ -406,6 +406,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; Created on the first run. Delete this file to go back to the defaults.\n"
       << "\n"
       << "[video]\n"
+      << "; Written by the game: which defaults this file was made with. An older file moves to the new ones once.\n"
+      << "defaults_from = 2\n"
       << "; Widescreen: auto, 16:10, 16:9, 21:9 or off. auto picks from your display's aspect ratio.\n"
       << "widescreen = auto\n"
       << "; Screen layout: hybrid (large primary screen beside small secondary screen), stacked, side-by-side or single.\n"
@@ -422,12 +424,12 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "pip_size = 30\n"
       << "smart_layout = true\n"
       << "; Internal 3D resolution scale: auto, or 1 (native 3DS) to 8.\n"
-      << "resolution_3d = auto\n"
+      << "resolution_3d = 2\n"
       << "; In-between frames on the GPU renderer: one picture for each refresh of the screen (60, 120, 144 Hz...).\n"
       << "interpolate_3d = false\n"
       << "; What the picture is shown through: nearest (the game's pixels) or lcd (the lines of the 3DS's screen).\n"
       << "filter = nearest\n"
-      << "; Bilinear filtering of the 3D's textures, the characters of the towns included (menus stay crisp).\n"
+      << "; Bilinear filtering of the 3D's textures (the characters of the towns, which are pictures, and the menus stay crisp).\n"
       << "smooth_textures = false\n"
       << "; The 2D pictures drawn again larger, with smooth outlines.\n"
       << "hd_textures = false\n"
@@ -442,7 +444,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; frame generation tools) or unlimited (with interpolate_3d: as many as the PC draws, without VSync).\n"
       << "fps_cap = 60\n"
       << "; The pictures per second, in the top left corner of the game.\n"
-      << "show_fps = false\n"
+      << "show_fps = true\n"
       << "; Camera zoom in the towns, with widescreen: 60 to 120 percent. Less shows more of the place; 100 is the\n"
       << "; game's own view. zoom_starts_at: written by the game (the zoom started at 90 in older files).\n"
       << "camera_zoom = 100\n"
@@ -465,13 +467,13 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; Console language for European releases: auto, en, fr, de, it or es.\n"
       << "language = auto\n"
       << "; Fast-forward speed multiplier (2..10).\n"
-      << "fast_forward_speed = 4\n"
+      << "fast_forward_speed = 3\n"
       << "; Rewind: holding the \"rewind\" shortcut goes back in time. Keeps up to rewind_seconds seconds\n"
       << "; (5 to 120) in memory; costs a little processor and memory.\n"
       << "rewind = true\n"
       << "rewind_seconds = 30\n"
       << "; The matches with the buttons (move, pass, shoot); false: with the stylus or the mouse, as on the 3DS.\n"
-      << "button_play = true\n"
+      << "button_play = false\n"
       << "; The way they are played: second (on trial: our player is picked and stops by himself, L stops the match for\n"
       << "; the orders) or first (the one of before).\n"
       << "button_style = first\n"
@@ -487,7 +489,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "achievement_popups = true\n"
       << "; A card with the match's statistics after the final whistle (goals, possession...); the pause\n"
       << "; menu shows them too during a match.\n"
-      << "match_stats = true\n"
+      << "match_stats = false\n"
       << "; Speedrun timer (Solo only): in-game time in a corner of the screen, splits at each chapter and\n"
       << "; each match won, a personal best in speedrun/<game>.json (and .lss for LiveSplit). Corner:\n"
       << "; top_left, top_right, bottom_left or bottom_right. L + R + Select held for one second starts a\n"
@@ -577,7 +579,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 
     std::string cap = trim_ascii(ini.get("video", "fps_cap", "60"));
     v.fps_cap = cap == "30" ? 30 : cap == "unlimited" ? 0 : 60;
-    v.show_fps = ini.get_bool("video", "show_fps", false);
+    v.show_fps = ini.get_bool("video", "show_fps", true) || !ini.has("video", "defaults_from"); // off was the default
 
     std::string ws = to_lower_ascii(ini.get("video", "widescreen", "auto"));
     if (ws == "16:10" || ws == "16:9" || ws == "21:9") {
@@ -628,9 +630,11 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
     v.smart_layout = ini.get_bool("video", "smart_layout", true);
 
-    std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "auto"));
-    // A file from before the choice of the interface, with the size that came with it: the HD letters need a larger one.
-    if (res == "2" && !ini.has("video", "interface") && !ini.has("video", "text_font")) res = "auto";
+    // The defaults changed on 2026-12-26 (the owner's choice), and every older file holds the ones before, chosen or not: what is
+    // still at an old default follows, once (defaults_from, which store_ie_values writes).
+    const bool older = !ini.has("video", "defaults_from");
+    std::string res = to_lower_ascii(ini.get("video", "resolution_3d", "2"));
+    if (older && res == "auto") res = "2";
     if (res == "auto") {
         v.resolution_3d_auto = true;
         v.resolution_3d = 2;
@@ -640,6 +644,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
 
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
+    if (v.interpolate_3d && v.fps_cap == 60) v.fps_cap = 0; // "Smooth", gone from the menus: Unlimited is the nearest
     v.filter = to_lower_ascii(ini.get("video", "filter", "nearest")) == "lcd" ? "lcd" : "nearest";
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.hd_textures = ini.get_bool("video", "hd_textures", false);
@@ -680,11 +685,12 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     if (gl == "auto" || gl == "en" || gl == "fr" || gl == "de" || gl == "it" || gl == "es") v.game_language = gl;
     else v.game_language = "auto";
     v.ctr_language = ie_language_to_ctr(v.game_language, v.ui_language);
-    v.button_play = ini.get_bool("game", "button_play", true);
+    v.button_play = ini.get_bool("game", "button_play", false);
     v.button_style = to_lower_ascii(trim_ascii(ini.get("game", "button_style", "first"))) == "second" ? "second" : "first";
     v.text_speed = normalize_text_speed(ini.get("game", "text_speed", "game"));
     v.match_difficulty = normalize_match_difficulty(ini.get("game", "match_difficulty", "normal"));
     v.fast_forward_speed = ini.get_int("game", "fast_forward_speed", kFastForwardMin, kFastForwardMax, kFastForwardDefault);
+    if (older && v.fast_forward_speed == 4) v.fast_forward_speed = kFastForwardDefault;
     v.rewind = ini.get_bool("game", "rewind", true);
     v.rewind_seconds = ini.get_int("game", "rewind_seconds", kRewindSecondsMin, kRewindSecondsMax, kRewindSecondsDefault);
 
@@ -695,8 +701,10 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
         v.button_icons = "auto";
 
     v.achievement_popups = ini.get_bool("ui", "achievement_popups", true);
-    v.match_stats = ini.get_bool("ui", "match_stats", true);
+    v.match_stats = ini.get_bool("ui", "match_stats", false);
     v.speedrun_timer = ini.get_bool("ui", "speedrun_timer", false);
+    // Hidden for now, their code kept: a file that has one on must not leave it on, as no menu could turn it off.
+    if (!trials_shown()) v.button_play = v.match_stats = v.speedrun_timer = false;
     v.speedrun_corner = normalize_speedrun_corner(ini.get("ui", "speedrun_corner", "top_left"));
     v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
     v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
@@ -728,6 +736,11 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.pad_by_label = ini.get_bool("gamepad", "by_label", true);
     if (!ini.has("gamepad", "by_label")) add_second_keys(v); // once: the setting came with these keys
     return v;
+}
+
+bool trials_shown() {
+    const char *asked = std::getenv("NTR_TRIALS");
+    return asked && *asked == '1';
 }
 
 std::string normalize_text_speed(const std::string &value) {
@@ -796,6 +809,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "zoom_starts_at", "100");
+    ini.set("video", "defaults_from", "2");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save
     for (const char *gone : {"hud_size", "interface"}) ini.erase("video", gone);
