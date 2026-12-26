@@ -129,6 +129,7 @@ struct Dsp : Service {
     struct {
         int frames = 0, waits = 0, unanswered = 0;
     } stats; // for RECOMP_TRACE=dsp
+    int late_frames = 0; // of the last 2000, those played without the game's answer
 
     static uint64_t ns_between(uint64_t a, uint64_t b) { return b > a ? b - a : 0; }
     static uint64_t clock_ns() { return kernel::ticks_to_ns(kernel::ticks()); }
@@ -178,7 +179,7 @@ struct Dsp : Service {
             } else {
                 waiting = false;
             }
-            if (free_running || !answered) stats.unanswered++;
+            if (free_running || !answered) stats.unanswered++, late_frames++;
 
             audio::begin_frame();
             pumping = true;
@@ -200,6 +201,12 @@ struct Dsp : Service {
             owed_ns -= FRAME_NS;
             if (++stats.frames == 2000) {
                 now = clock_ns();
+                // the sound went on without the game's next notes: heard as a scrap repeated, with no gap of the
+                // device to show for it. A loading does it too, for a moment.
+                if (late_frames > 100)
+                    LOG("[audio] the game was late with its sound for %d ms of the last 10 s",
+                        int(uint64_t(late_frames) * FRAME_NS / 1'000'000));
+                late_frames = 0;
                 LOG_DSP("2000 audio frames in %.2f s (9.78 s due): waited %d times for the game, played %d frames "
                         "without its answer",
                         double(ns_between(stats_start, now)) / 1e9, stats.waits, stats.unanswered);
