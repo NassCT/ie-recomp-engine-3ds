@@ -158,6 +158,16 @@ def parse_license_spec(spec: str) -> tuple[str, Path]:
     return dst_name, src
 
 
+# The C++ compiler the launcher downloads on Windows to build the game (it reads toolchain.txt).
+LLVM_MINGW_DIR = "llvm-mingw-20260922-ucrt-x86_64"
+WINDOWS_TOOLCHAIN = (
+    f"url=https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/{LLVM_MINGW_DIR}.zip\n"
+    "sha256=e3ad77d117a4bea19a7a3b333341824d79a5a371004a10e25b8504e7b3047666\n"
+    "size=190725905\n"
+    f"dir={LLVM_MINGW_DIR}\n"
+)
+
+
 def build_kit_dir(
     out_dir: Path,
     clockwork: Path,
@@ -190,6 +200,8 @@ def build_kit_dir(
         f"engine=3ds\ngame=ie3_eur\nstem=ie3\nversions={version_spec}\n",
         encoding="utf-8",
     )
+    if clockwork.suffix.lower() == ".exe":
+        (out_dir / "toolchain.txt").write_bytes(WINDOWS_TOOLCHAIN.encode("utf-8"))
     shutil.copy2(repo_root / "config" / "ie3_eur" / "dumps.json", out_dir / "dumps.json")
 
     ach_src = repo_root / "config" / "ie3_eur" / "achievements" / "achievements.json"

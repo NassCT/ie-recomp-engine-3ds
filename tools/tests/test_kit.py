@@ -130,6 +130,7 @@ class KitTest(unittest.TestCase):
                 self.assertTrue((stage / "sdk" / name).is_file(), f"sdk/{name}")
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())
             self.assertTrue((stage / "dumps.json").is_file())
+            self.assertFalse((stage / "toolchain.txt").exists())
             ach_file = stage / "achievements" / "achievements.json"
             self.assertTrue(ach_file.is_file())
             ach_doc = json.loads(ach_file.read_text(encoding="utf-8"))
@@ -154,6 +155,19 @@ class KitTest(unittest.TestCase):
             kit.write_kit_zip(stage, archive)
             problems = check_package.problems_in(check_package.package_names(str(archive)))
             self.assertEqual(problems, [])
+
+    def test_windows_kit_names_its_compiler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cw, ctrx, recomp, _ = self._make_fake_bins(root)
+            exe = cw.rename(cw.with_name("clockwork.exe"))
+            stage = kit.build_kit_dir(root / "kit-3ds", exe, ctrx, recomp, version="0.1.0-test")
+            lines = (stage / "toolchain.txt").read_text(encoding="utf-8").splitlines()
+            values = dict(line.split("=", 1) for line in lines)
+            self.assertEqual(set(values), {"url", "sha256", "size", "dir"})
+            self.assertTrue(values["url"].startswith("https://"))
+            self.assertRegex(values["sha256"], r"^[0-9a-f]{64}$")
+            self.assertGreater(int(values["size"]), 0)
 
     def test_lib_license_auto_discovery_and_explicit_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
