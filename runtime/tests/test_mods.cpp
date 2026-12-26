@@ -293,6 +293,18 @@ void test_music_sad_codec() {
 
 } // namespace
 
+void test_technique_stages() {
+    const auto hide = [](uint8_t v) { return uint8_t(uint8_t(v << 2 | v >> 6) ^ 0xAD); };
+    std::vector<uint8_t> commands(4 * 36, 0), stats(5 * 72, hide(0));
+    commands[2 * 36 + 0x14] = 101, commands[3 * 36 + 0x14] = 1; // 1: does not evolve, 2: V2 and V3, 3: L2 to L5
+    const uint8_t cases[5][3] = {{1, 2, 0}, {2, 5, 3}, {2, 3, 3}, {3, 5, 5}, {9, 2, 0}}; // technique, stage, stage after
+    for (size_t i = 0; i < 5; i++) stats[i * 72 + 57] = hide(cases[i][0]), stats[i * 72 + 56] = hide(cases[i][1]);
+    CHECK(mods::fit_technique_stages(stats, commands) == 3);
+    for (size_t i = 0; i < 5; i++) CHECK(stats[i * 72 + 56] == hide(cases[i][2]) && stats[i * 72 + 57] == hide(cases[i][0]));
+    CHECK(mods::fit_technique_stages(stats, commands) == 0);
+    CHECK(mods::fit_technique_stages(stats, {}) == 0);
+}
+
 int main() {
     test_legacy_scan_discovers_textures_and_hd_textures();
     test_ini_enabled_filtering_order_and_launcher_layout();
@@ -300,6 +312,7 @@ int main() {
     test_options_parse();
     test_option_choices_and_layers();
     test_music_sad_codec();
+    test_technique_stages();
     std::printf("test_mods: all checks passed\n");
     return 0;
 }

@@ -113,4 +113,9 @@ std::vector<std::filesystem::path> chosen_option_folders(const ModInfo &mod, con
 // The mods in use (set by apply), with their options.
 const std::vector<ModInfo> &in_use();
 
+// Puts back to a stage it has every technique that a mod's `unitstat.dat` starts at V2, V3, L2... while the technique
+// (`command.dat`) does not evolve that far: the game stops on one (the launcher's randomizer made some until
+// December 2026). How many were.
+int fit_technique_stages(std::vector<uint8_t> &stats, const std::vector<uint8_t> &commands);
+
 } // namespace mods

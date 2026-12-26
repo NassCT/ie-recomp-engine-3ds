@@ -52,6 +52,11 @@ uint64_t fnv1a(uint64_t h, const void *data, size_t n) {
     return h;
 }
 
+std::vector<uint8_t> file_bytes(const fs::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 // music/<stream>.wav: each WAV is encoded once to a SAD (audio/sad.h) for every stream of the game
 // named <stream> (one per language folder), cached under cache/music/ and keyed on the WAV (path,
 // size, time) and the stream's header, then swapped in like a romfs/ file. The game plays it itself.
@@ -318,6 +323,25 @@ Discovery discover(const fs::path &data_dir, const std::string &game, const fs::
     return out;
 }
 
+int fit_technique_stages(std::vector<uint8_t> &stats, const std::vector<uint8_t> &commands) {
+    // docs/IE3-DATA.md: where a record of unitstat.dat holds each technique's number and its first stage, hidden
+    constexpr size_t kRecord = 72, kCommand = 36, kGroup = 0x14;
+    constexpr size_t kAt[4][3] = {{49, 40, 46}, {51, 52, 48}, {57, 44, 56}, {59, 60, 58}};
+    const auto shown = [](uint8_t b) { b ^= 0xAD; return uint8_t(b >> 2 | b << 6); };
+    if (commands.empty() || commands.size() % kCommand || stats.size() % kRecord) return 0;
+    int mended = 0;
+    for (size_t rec = 0; rec < stats.size(); rec += kRecord)
+        for (const auto &[low, high, stage] : kAt) {
+            const size_t id = shown(stats[rec + low]) | size_t(shown(stats[rec + high])) << 8;
+            const uint8_t group = (id + 1) * kCommand <= commands.size() ? commands[id * kCommand + kGroup] : uint8_t(0);
+            const uint8_t most = group == 0 ? 0 : group < 100 ? 5 : 3; // none; L2 to L5; V2 and V3
+            if (shown(stats[rec + stage]) <= most) continue;
+            stats[rec + stage] = uint8_t(uint8_t(most << 2 | most >> 6) ^ 0xAD);
+            mended++;
+        }
+    return mended;
+}
+
 void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     std::error_code ec;
     fs::create_directories(platform::data_dir() / "mods", ec); // so it's there to find
@@ -430,6 +454,40 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
 
         for (const fs::path &mod : with_romfs)
             for (auto &[path, file] : inside_archives(mod)) take(path, file, mod);
+
+        // a mod's players whose techniques start at a stage they do not have (fit_technique_stages): a mended copy
+        for (auto &[path, src] : inner) {
+            constexpr std::string_view kStats = "/logic/unitstat.dat";
+            if (path.size() < kStats.size() || path.compare(path.size() - kStats.size(), kStats.size(), kStats) != 0) continue;
+            const std::string beside = path.substr(0, path.rfind('/') + 1) + "command.dat";
+            std::vector<uint8_t> commands;
+            if (auto it = inner.find(beside); it != inner.end()) commands = file_bytes(it->second.first);
+            for (const Archive &a : archives) {
+                auto it = a.arc.files.find(beside);
+                if (!commands.empty() || it == a.arc.files.end()) continue;
+                commands.resize(size_t(it->second.size));
+                if (dump.read_romfs(a.file.offset + it->second.offset, commands.data(), commands.size()) != commands.size())
+                    commands.clear();
+            }
+            std::vector<uint8_t> stats = file_bytes(src.first);
+            const int mended = fit_technique_stages(stats, commands);
+            if (!mended) continue;
+            char name[40];
+            std::snprintf(name, sizeof name, "%016llx.dat",
+                          (unsigned long long)fnv1a(0xcbf29ce484222325ull, stats.data(), stats.size()));
+            const fs::path made = platform::data_dir() / "cache" / "mods" / name;
+            if (file_bytes(made) != stats) {
+                fs::create_directories(made.parent_path(), ec);
+                std::ofstream out(made, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char *>(stats.data()), std::streamsize(stats.size()));
+                if (!out.flush()) {
+                    LOG("mods: can't write %s; %s left as it is", made.string().c_str(), path.c_str());
+                    continue;
+                }
+            }
+            LOG("mods: %s: %d techniques put back to a stage they have", path.c_str(), mended);
+            src.first = made.string();
+        }
 
         // every archive holding one of those files gets them (the language archives share paths)
         std::map<std::string, bool> found;

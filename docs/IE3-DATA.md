@@ -73,7 +73,7 @@ byte (the 22 offsets left out below always read 0: high bytes and padding).
 | 57 + 44 × 256 | special technique 3 | |
 | 59 + 60 × 256 | special technique 4 | |
 | 45, 47, 53, 55 | level each technique is learnt at (1: from the start; 100: not by level) | the saves: every technique with level ≤ the player's level is learnt, none above |
-| 46, 48, 56, 58 | one byte per technique (0, 2, 3 or 5) | not known |
+| 46, 48, 56, 58 | the stage each technique starts at (0: the first; 2, 3 or 5: already V2, V3 or L5) | the game's code (`ina_main3ogre` `+0x26EA4`): never one the technique does not have (`command.dat` 0x14), or the game stops |
 | 61, 63, 64, 65, 67, 69, 71 | other values | 63, 71, 67, 65 are the 4 bytes a save copies at player offset 0x60 (`unitstat_aux` of `ie3_save.py`) |
 
 **The offsets are scattered because the game shuffles the record.** Reading one, `ina_main3ogre`
