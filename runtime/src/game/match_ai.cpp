@@ -51,7 +51,7 @@ Pitch pitch(const Memory &m) {
 int level_from_text(const std::string &text) { return text == "hard" ? kHard : text == "expert" ? kExpert : kNormal; }
 
 const Tuning &tuning(int level) { // the DS engine's, measured there (MATCH-AI.md)
-    static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100, 0}, {1, 3, 26, 1, 1, 110, 90}, {2, 4, 18, 2, 2, 140, 120}};
+    static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100, 0, 0}, {1, 3, 26, 1, 1, 110, 90, 0}, {2, 4, 18, 2, 2, 180, 150, 130}};
     return kTuning[std::clamp(level, 0, 2)];
 }
 
@@ -79,6 +79,7 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
 
     // The means of the own stats of the eleven who start, ours and theirs.
     int mean[2][kStatCount] = {};
+    int shot[2] = {}, save[2] = {}; // the best shot (kick, guts) of the field players, the keeper's save (guard, body)
     for (int side = 0; side < 2; side++) {
         int n = 0;
         for (int i = 0; i < 11; i++) {
@@ -86,9 +87,22 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
             if (!heap(m, e, 0x98) || !m.u8(e + kOwnStats)) continue;
             for (uint32_t k = 0; k < kStatCount; k++) mean[side][k] += m.u8(e + kOwnStats + k);
             n++;
+            const auto own = [&](uint32_t k) { return int(m.u8(e + kOwnStats + k)); };
+            const uint32_t record = m.u32(e + kRecord);
+            if (heap(m, record, 0x6C) && m.u8(record + 0x57) == 1) save[side] = (8 * own(3) + 2 * own(1)) / 10;
+            else shot[side] = std::max(shot[side], (8 * own(0) + 2 * own(6)) / 10);
         }
         for (int &sum : mean[side]) sum = n ? sum / n : 0;
     }
+
+    // The means say nothing of a keeper or a striker far above his team: in expert the shots are measured against them.
+    const auto least_stat = [&](int own, const Tuning &at, uint32_t k, bool keeper) {
+        const Tuning goal{0, 0, 0, 0, 0, 100, at.goal, 0};
+        const int v = rival_stat(own, at, mean[0][k], mean[1][k]);
+        if (at.goal > 0 && k == 0 && !keeper) return std::max(v, rival_stat(own, goal, save[0], shot[1]));
+        if (at.goal > 0 && k == 3 && keeper) return std::max(v, rival_stat(own, goal, shot[0], save[1]));
+        return v;
+    };
 
     Player p[kPlayers];
     int keepers[2] = {-1, -1}; // ours, theirs
@@ -118,7 +132,7 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
                 int same = 0;
                 std::array<uint8_t, kStatCount> back = used;
                 for (uint32_t k = 0; k < kStatCount; k++) {
-                    const int own = m.u8(e + kOwnStats + k), least = rival_stat(own, tuning(higher), mean[0][k], mean[1][k]);
+                    const int own = m.u8(e + kOwnStats + k), least = least_stat(own, tuning(higher), k, p[i].keeper);
                     if (least > own && used[k] == least) back[k] = uint8_t(own), same++;
                 }
                 if (same < 5) continue;
@@ -127,7 +141,7 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
             }
         for (uint32_t k = 0; k < kStatCount; k++) {
             const int own = m.u8(e + kOwnStats + k);
-            made[k] = level > kNormal && own ? uint8_t(std::max<int>(before[k], rival_stat(own, t, mean[0][k], mean[1][k]))) : before[k];
+            made[k] = level > kNormal && own ? uint8_t(std::max<int>(before[k], least_stat(own, t, k, p[i].keeper))) : before[k];
             if (made[k] != used[k]) out.push_back({e + kStats + k, made[k], 1});
         }
         g = level > kNormal ? Given::One{e, before, made} : Given::One{};

@@ -165,12 +165,14 @@ game's thread, the place of some orders is written, only for rivals who are not 
 | Our forwards marked, goal-side | 3, at 26 units | 4, at 18 units |
 | Rivals sent to a loose ball | 1 | 2 |
 | Forwards running into space with their ball | 1 | 2 |
-| Stats (+0x74), at least, of their own (+0x7B) | 110 % | 140 % |
-| And at least, for their team's mean, of our eleven's own | 90 % | 120 % |
+| Stats (+0x74), at least, of their own (+0x7B) | 110 % | 180 % |
+| And at least, for their team's mean, of our eleven's own | 90 % | 150 % |
+| And at least, their best shot of our keeper's save, their keeper's save of our best shot | no | 130 % |
 
 They run at their own speed; the game's AI keeps its decisions (pass, shot, duel). Nothing is kept from a frame to the
 next, and *Normal* writes nothing in the orders. The second line of the stats keeps a small team hard to beat for players of
-level 99; the gaps between its players stay. What each rival had before
+level 99; the gaps between its players stay. The third (2026-12-26) is for a keeper or a striker far above his team; a shot counts as
+0.8 kick + 0.2 guts and a save 0.8 guard + 0.2 body, the weights of IE1 and IE2 (not measured on IE3). What each rival had before
 (his gear included) is remembered while the port runs, so a level lowered during a match gives it back. A savestate made
 at a higher level and opened in another run: his own stats, found because five of the seven are exactly the level's. One difference with the DS: a rival whose gear already gives more than the
 percentage gets nothing on top.
