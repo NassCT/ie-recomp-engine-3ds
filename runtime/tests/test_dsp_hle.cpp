@@ -371,6 +371,53 @@ void test_bounded_pcm16_streaming_and_wrap() {
 
 // ---- Test 2: Steep-delta linear & 4-tap interpolation without delta-clamp distortion ----
 
+// A ring the game stops refilling (a slow frame): its last lap is not heard again and again. A loop that never
+// changes goes on, and so does the ring once it is refilled.
+void test_stale_ring_is_silent() {
+    constexpr uint32_t PADDR = 0x20030000u, VADDR = mem::LINEAR_BASE + 0x30000u;
+    constexpr int RING = 1920, LAP = RING / audio::SAMPLES_PER_FRAME;
+    mem::commit(VADDR, 4 * mem::PAGE);
+    auto *ring = reinterpret_cast<int16_t *>(mem::ptr(VADDR));
+    int16_t out[audio::SAMPLES_PER_FRAME * 2];
+    const auto fill = [&](int lap) {
+        for (int i = 0; i < RING; i++) ring[i] = int16_t(500 + (i * 37 + lap * 911) % 9000);
+    };
+    const auto loudest = [&] {
+        int most = 0;
+        for (int16_t v : out) most = std::max(most, std::abs(int(v)));
+        return most;
+    };
+    reset_dsp_ram();
+    fill(0);
+    const uint32_t r = begin_next_region(), c = r + SOURCE_CONFIG;
+    set_mixer(r, 1.0f, 0.0f, 0.0f);
+    put32(c, D_RESET | D_ENABLE | D_RATE | D_GAIN0 | D_EMBEDDED);
+    set_voice_gain(c, 0, 1.0f, 1.0f);
+    putf32(c + 52, 1.0f);
+    mem::ptr(c + 160)[0] = 1;
+    put32dsp(c + 172, PADDR);
+    put32dsp(c + 176, RING);
+    put16(c + 180, (1u << 2) | 1u); // PCM16 mono
+    put16(c + 188, 2u);             // looping
+    put16(c + 190, 1u);
+    run_frame(out);
+    const auto laps = [&](int frames, bool sound) {
+        for (int i = 0; i < frames; i++) {
+            begin_next_region();
+            run_frame(out);
+            CHECK((loudest() > 400) == sound);
+        }
+    };
+    laps(3 * LAP, true); // the same lap from the start: a loop of its own
+    fill(1);
+    laps(LAP - 1, true);
+    begin_next_region(), run_frame(out); // the lap ends within this one
+    begin_next_region(), run_frame(out); // it fades here
+    laps(2 * LAP, false);
+    fill(2);
+    laps(LAP - 1, true);
+}
+
 void test_steep_delta_no_clamp_distortion() {
     constexpr uint32_t PADDR = 0x20080000u;
     constexpr uint32_t VADDR = mem::LINEAR_BASE + 0x80000u;
@@ -965,6 +1012,7 @@ int main() {
     mem::commit(0x1FF00000u, 0x80000u);
 
     test_bounded_pcm16_streaming_and_wrap();
+    test_stale_ring_is_silent();
     test_steep_delta_no_clamp_distortion();
     test_catmull_rom_4tap_smoothness_and_bounds();
     test_bus_summing_no_premature_clipping();
