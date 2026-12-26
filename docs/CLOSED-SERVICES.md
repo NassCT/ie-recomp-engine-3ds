@@ -35,11 +35,11 @@ The module is the same in the six cartridges (`EDITIONS-IE3.md`).
 
 Team Ogre, French, Linux, 2026-12-26, saves of the end of chapter 10:
 
-- Yes: « Données mises à jour », saved; after a restart the gifts are there and the game goes on. The save differs only in the
+- Yes, with a button or with the stylus (the mouse): « Données mises à jour », saved; after a restart the gifts are there and the game goes on. The save differs only in the
   gifts, the news, its counter and its sums.
 - Asked again: « Aucune nouvelle donnée ».
 - No at « Sauvegarder et quitter ? »: the gifts are taken back. No again, then Yes, saves without them: that is how the game's
-  own screens go; asking once more gives them.
+  own screens go (a real download went the same way); asking once more gives them. Its lines in the news stay.
 - The shop, opened from the menu with its number put in memory: 34 lines, the 32 things and its 2 usual ones.
 
 Not seen: one of the 60 players recruited, a thing bought, the other cartridges and languages, Windows.

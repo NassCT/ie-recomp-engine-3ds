@@ -21,7 +21,8 @@ constexpr uint32_t kClass = 0x00F3D860u, kFrame = kModule + 0xA5B14u;
 constexpr uint32_t kSize = 0x220;
 constexpr uint32_t kRunning = 12, kState = 13, kButton = 27; // 4: it runs; a state below; the button being pressed
 constexpr uint32_t kCount = 268, kSaves = 274, kResult = 528, kDownload = 540;
-constexpr uint8_t kQuestion = 0, kNewData = 2, kNothingNew = 10, kYes = 5;
+constexpr uint8_t kQuestion = 0, kNewData = 2, kNothingNew = 10;
+constexpr uint8_t kYes = 4, kYesToo = 5; // the game takes both
 constexpr uint32_t kResultNothing = uint32_t(-400), kCountNothing = 150; // as the game sets them there
 constexpr uint32_t kSetState = kModule + 0x151180u;  // (screen, state)
 
@@ -34,7 +35,8 @@ constexpr uint32_t kGiveCode = 0xE92D4FF0u;   // its first instruction: another 
 bool on_frame(Ctx *ctx, uint32_t, RecompFn) {
     const uint32_t screen = ctx->r[0];
     if (!memory.readable(screen, kSize) || memory.u32(screen) != kClass) return false;
-    if (memory.u8(screen + kRunning) != 4 || memory.u8(screen + kState) != kQuestion || memory.u8(screen + kButton) != kYes) return false;
+    if (memory.u8(screen + kRunning) != 4 || memory.u8(screen + kState) != kQuestion) return false;
+    if (const uint8_t button = memory.u8(screen + kButton); button != kYes && button != kYesToo) return false;
     const uint32_t download = memory.u32(screen + kDownload);
     if (!memory.readable(download, kCopied + 1) || memory.u32(kGive) != kGiveCode) return false;
     const Game game{ctx};
