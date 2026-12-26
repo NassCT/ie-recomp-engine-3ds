@@ -105,6 +105,7 @@ Everything in `build/` and `dump/` stays local on your PC. [`docs/development/DE
 | [Playing the matches with the buttons](docs/BUTTON-PLAY.md) | run, pass, shoot, duels and techniques from the keyboard or a gamepad, through the game's own functions |
 | [Save files](docs/SAVE-FILES.md) | our own readable `.iesave` (history, repair), with the console's `.dat` kept next to it; `tools/ie_save.py` |
 | [IE3 save format & RAM](docs/IE3-SAVE.md) | 65,536-byte 4-CRC32 `ina3{O,B,S}_save.dat` schema, EU/Shift-JIS text encoding, and fixed `ina_main3ogre.cro` RAM addresses |
+| [Closed Nintendo Network](docs/CLOSED-SERVICES.md) | What « Update? » gave (32 things, 60 players), and how the port answers without a connection |
 | [The game's own pictures drawn again](docs/REDRAWN-PICTURES.md) | the original interface, sharp: outlines redrawn four times larger from the player's cartridge |
 | [IE3 techniques](docs/IE3-TECHNIQUES.md) | the pictures of a special technique's film out and back as a mod: `tools/ie3_technique.py` |
 | [IE3 name pictures](docs/IE3-IMAGES.md) | the technique and team names the game shows as pictures; `tools/ie3_images.py` export, import, and new names drawn in the game's style |
