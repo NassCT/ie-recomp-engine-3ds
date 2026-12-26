@@ -261,6 +261,9 @@ file(WRITE "${CMAKE_BINARY_DIR}/clockwork_binary.c"
 add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
 target_include_directories(clockwork PRIVATE runtime/include)
 target_link_libraries(clockwork PRIVATE runtime)
+if(MSVC)
+    target_sources(clockwork PRIVATE runtime/src/clockwork.manifest)
+endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements/achievements.json")
     add_custom_command(TARGET clockwork POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
