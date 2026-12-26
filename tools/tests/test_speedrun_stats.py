@@ -20,8 +20,8 @@ def catalogue(lang):
 class SpeedrunStatsTest(unittest.TestCase):
     def test_settings_as_on_ds(self):
         ini = (FRONT / "ie_config.cpp").read_text(encoding="utf-8")
-        # [ui], the DS games' keys: the timer off by default (Solo only), the card on.
-        for line in ('"match_stats = true\\n"', '"speedrun_timer = false\\n"', '"speedrun_corner = top_left\\n"'):
+        # [ui], the DS games' keys: both off by default (Solo only).
+        for line in ('"match_stats = false\\n"', '"speedrun_timer = false\\n"', '"speedrun_corner = top_left\\n"'):
             self.assertIn(line, ini)
         for key in ("match_stats", "speedrun_timer", "speedrun_corner"):
             self.assertIn(f'ini.set("ui", "{key}"', ini)

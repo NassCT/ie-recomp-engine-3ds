@@ -228,7 +228,7 @@ inline constexpr UiText kUiJapanese[] = {
     {"As it was before",
      "まえのメンバー"},
     {"As on the 3DS: blends the pixels of the grounds and buildings. The characters stay sharp.",
-     "3DSと同じように、地面や家のドットをなめらかにします。キャラクターはくっきりのままです。"},
+     "3DSと同じように、地面やたてもののドットをなめらかにします。キャラクターはくっきりのままです。"},
     {"Asian qualifiers",
      "アジアリーグ"},
     {"Assisted run: it will not be recorded",
