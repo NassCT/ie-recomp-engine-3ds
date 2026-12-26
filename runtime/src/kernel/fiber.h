@@ -51,6 +51,13 @@ uintptr_t region();
 // true when the region sits at its preferred address (savestates then load in another run)
 bool region_fixed();
 
+#ifdef _WIN32
+// Windows only asks SetUnhandledExceptionFilter's filter at the bottom of a thread's own stack: a crash on a
+// fiber's stack would end the program without a word. Every fiber asks this one, with the
+// EXCEPTION_POINTERS; the process then ends. Null: Windows' own way.
+extern long (*crash_filter)(void *exception_pointers);
+#endif
+
 int index_of(const Fiber *f); // -1 for null
 Fiber *at(int index);         // null for a slot not in use
 

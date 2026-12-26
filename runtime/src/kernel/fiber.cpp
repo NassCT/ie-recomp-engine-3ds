@@ -353,8 +353,28 @@ void *initial_frame(Fiber &f) {
 } // namespace
 } // namespace fiber
 
+#ifdef _WIN32
+long (*fiber::crash_filter)(void *) = nullptr;
+#endif
+
+#ifdef _MSC_VER
+namespace {
+long ask_crash_filter(EXCEPTION_POINTERS *info) {
+    return fiber::crash_filter ? fiber::crash_filter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+} // namespace
+#endif
+
 extern "C" void clockwork_fiber_main(fiber::Fiber *f) {
+#ifdef _MSC_VER
+    __try {
+        f->entry(f->arg);
+    } __except (ask_crash_filter(GetExceptionInformation())) {
+        TerminateProcess(GetCurrentProcess(), GetExceptionCode());
+    }
+#else
     f->entry(f->arg);
+#endif
     fatal("a fiber's entry function returned");
 }
 

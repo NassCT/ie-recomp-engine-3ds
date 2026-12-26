@@ -111,6 +111,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Un plantage laisse enfin sa trace sous Windows** : quand il arrivait dans le code du jeu, Windows fermait le programme sans prévenir et le journal s'arrêtait net. La cause, l'endroit et la ligne de fin y sont maintenant écrits. La première ligne de la partie donne aussi le commit du moteur.
 - **Le petit écran ne disparaît plus pour un court passage au noir** : il ne se cache qu'après une seconde.
 - **L'accélération s'entend**, comme dans Inazuma Eleven 1 et 2.
 - **L'image ne saute plus d'un coup** : sous Windows, un écran pouvait être dessiné trop gros pendant une ou deux images.

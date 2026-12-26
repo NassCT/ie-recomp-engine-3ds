@@ -190,6 +190,12 @@ target_link_libraries(runtime PUBLIC Threads::Threads SDL3::SDL3)
 file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CLOCKWORK_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
 target_compile_definitions(runtime PRIVATE CLOCKWORK_VERSION="${CLOCKWORK_VERSION}")
+# and the commit it was built from (as of the last configuration), for the same line
+execute_process(COMMAND git rev-parse --short=8 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    OUTPUT_VARIABLE CLOCKWORK_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE CLOCKWORK_NO_COMMIT)
+if(CLOCKWORK_NO_COMMIT EQUAL 0)
+    set_source_files_properties(runtime/src/frontend/sdl.cpp PROPERTIES COMPILE_DEFINITIONS CLOCKWORK_COMMIT="${CLOCKWORK_COMMIT}")
+endif()
 if(MSVC)
     target_compile_options(runtime PRIVATE /W4 /utf-8)
 else()
@@ -507,6 +513,7 @@ add_executable(test_fault_report
     runtime/src/fault_report.cpp
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/session.cpp
+    ${FIBER_SOURCES}
     runtime/src/log.cpp
 )
 target_include_directories(test_fault_report PRIVATE runtime/src runtime/include)

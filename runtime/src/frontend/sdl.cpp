@@ -421,6 +421,9 @@ void start_session(uint64_t program_id, bool is_headless) {
     o.version = session::build_version(exe_dir);
 #endif
     game::install_save_store(o.version);
+#ifdef CLOCKWORK_COMMIT
+    o.version += " (" CLOCKWORK_COMMIT ")";
+#endif
     game::dialogue_view::install();
     game::pages::install();
     game::button_play::install();

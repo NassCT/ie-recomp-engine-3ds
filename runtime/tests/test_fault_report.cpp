@@ -8,6 +8,7 @@
 #include "frontend/proc_exec.h"
 #include "frontend/session.h"
 #include "game_code.h"
+#include "kernel/fiber.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "memory.h"
@@ -89,6 +90,14 @@ static int crash(const std::filesystem::path &logs) {
     if (mode == "exception") {
         std::thread([] { throw std::runtime_error("no more room"); }).join();
     }
+    if (mode == "fiber" || mode == "fiber-exception") { // where the game's own threads run
+        static fiber::Fiber host;
+        const auto body = [](void *) {
+            if (mode == "fiber") *bad_address = 1;
+            throw std::runtime_error("no more room");
+        };
+        fiber::switch_to(&host, fiber::create(body, nullptr));
+    }
 #ifndef _WIN32
     if (mode == "stack-guard") __stack_chk_fail();
     if (mode == "overflow") {
@@ -143,6 +152,10 @@ int main(int argc, char **argv) {
     CHECK(has(log, "host frame ") && has(log, "reason: crashed"));
     log = log_after(self, "abort");
     CHECK(has(log, "fatal: the program aborted") && has(log, "host frame ") && has(log, "reason: crashed"));
+    log = log_after(self, "fiber");
+    CHECK(has(log, "fatal: host fault") && has(log, "host pc: ") && has(log, "reason: crashed"));
+    log = log_after(self, "fiber-exception");
+    CHECK(has(log, "fatal: ") && has(log, "reason: crashed"));
     log = log_after(self, "exception");
     CHECK(has(log, "fatal: ") && has(log, "reason: crashed"));
 #ifndef _WIN32
