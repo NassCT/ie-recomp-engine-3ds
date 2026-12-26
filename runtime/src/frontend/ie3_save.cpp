@@ -275,6 +275,10 @@ Ie3MemoryState parse_memory_window(const uint8_t *base_08b1e000, size_t size) {
     st.valid = true;
     st.scene_id = base_08b1e000[kVaSceneId - kVaDataBase];
     st.pending_scene_id = base_08b1e000[kVaPendingSceneId - kVaDataBase];
+    // Their marks go a few frames before their mode does.
+    if (st.scene_id == kScenePlay && (st.pending_scene_id == kSceneTitle || base_08b1e000[kVaLinkPlusPlayers - kVaDataBase] ||
+                                      base_08b1e000[kVaLinkPlusItems - kVaDataBase]))
+        st.scene_id = kSceneTitle;
     st.live_chapter = base_08b1e000[kVaLiveChapter - kVaDataBase];
     st.story_step = read_i32le(base_08b1e000 + (kVaStoryStep - kVaDataBase));
     st.battles_4v4_won = read_u32le(base_08b1e000 + (kVaBattles4v4Won - kVaDataBase));

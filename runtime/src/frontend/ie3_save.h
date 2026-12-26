@@ -85,6 +85,9 @@ inline constexpr uint16_t kMatchFlag4v4Bit = 0x4000u;
 inline constexpr uint32_t kVaMatchSecondHalf = 0x08B3D9B0u;
 // The match clock (u32, ie3_match_memory.h): from 0 in each half.
 inline constexpr uint32_t kVaMatchClock = 0x08B40A60u;
+// The lists of « Link + » (game/link_plus.h) run in the mode of the matches: no match, still the title screen's menus.
+inline constexpr uint32_t kVaLinkPlusPlayers = 0x08B40AD7u;
+inline constexpr uint32_t kVaLinkPlusItems = 0x08B40AD8u;
 inline constexpr uint32_t kVaLiveChapter = 0x08B40F66u;
 inline constexpr uint32_t kVaBattles4v4Won = 0x08B40FB0u;
 inline constexpr uint32_t kVaMatches11v11Won = 0x08B41050u;

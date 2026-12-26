@@ -5,6 +5,7 @@
 #include "frontend/frontend.h"
 #include "frontend/handoff.h"
 #include "game/closed_services.h"
+#include "game/link_plus.h"
 #include "game/one_eye.h"
 #include "game/save_store.h"
 #include "game_code.h"
@@ -61,6 +62,7 @@ void game_main(const char *dump_path) {
     kernel::init(game);
     game::one_eye::install();
     game::closed_services::install();
+    game::link_plus::install();
     kernel::run(game);
 }
 

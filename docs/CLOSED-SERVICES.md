@@ -1,4 +1,4 @@
-# What Nintendo Network gave to IE3
+# What Nintendo Network and « Link + » gave to IE3
 
 Title screen, Multiplayer, « Nintendo Network Connection », « Update? ». The service closed in April 2024: the game searched,
 then said that the download had failed. The port answers in its place (`runtime/src/game/closed_services.h`), on the player's
@@ -44,4 +44,28 @@ Team Ogre, French, Linux, 2026-12-26, saves of the end of chapter 10:
 
 Not seen: one of the 60 players recruited, a thing bought, the other cartridges and languages, Windows.
 
-« Link + » of the same menu is another thing (what an owner of another version received) and is not done.
+# « Link + (Ogres) »
+
+Title screen, Multiplayer. With a second console running Lightning Bolt or Bomber, it gave players (« Transfer + ») or items (« Items + »).
+Both lists are on the cartridge; the other console only sent its team, which had to hold given players and techniques. The port
+(`runtime/src/game/link_plus.h`) opens the game's own lists without it, with nothing asked. The game refuses, gives, marks what
+was taken and saves as it always did.
+
+- `logic/premium_item_hurri.dat`: 32 lots, records of 36 bytes: item, count, then 4 (player, level) and 4 (technique, level) asked for.
+- `logic/premiumcondition_hurri.dat`, one per language: 76 players at level 5, records of 64 bytes: player, level, text, the same asks
+  at +28, and at +60 a mark on 3 of them, which the game shows only when `0x08B41A60` + 131 is set (left as it is).
+
+| Address (+ module where under 0x400000) | |
+|---|---|
+| `0x08B40A60` + 26, 27, 119, 120, 121 | wireless, StreetPass, Link + for players, for items, the Ogres' tables |
+| `0x8BD4C`, `0x6D450` | the frame of the title's mode (scene 33: wait for the other console) and of the matches' (scene 50 first; 77 players, 80 items) |
+| `0x175FC8`, `0x1690E0` | asks for a scene, for a mode |
+| `0x1FEFDC`, `0x1FC2F8` | fill the two lists; `0x08B1FAE0` points to the other team, without which they stay empty |
+| `0x08B41A8C` | the items already taken, a bit each |
+
+Seen in the game (Team Ogre, French, Linux, 2026-12-26, a save of chapter 11): the 10 pages of players, two of them recruited, saved; the
+game restarted; the 4 pages of items, one taken, saved; « Continue » goes on; what was taken stays grey; leaving without taking
+leaves the save as it was. Not seen: a full team, the 3 marked players, the other cartridges and languages, Windows.
+
+**StreetPass Challenge** is not done and was hardly studied: it plays the team received from another console. A hint of the game says that it also passes on favourite
+tournaments. No gift of its own was found so far.

@@ -99,6 +99,7 @@ add_library(runtime OBJECT
     runtime/src/game/field_menu.cpp
     runtime/src/game/game_settings.cpp
     runtime/src/game/closed_services.cpp
+    runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
@@ -1276,6 +1277,15 @@ else()
     target_compile_options(test_closed_services PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_closed_services COMMAND test_closed_services)
+
+add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
+target_include_directories(test_link_plus PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_link_plus PRIVATE /W4)
+else()
+    target_compile_options(test_link_plus PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_link_plus COMMAND test_link_plus)
 
 add_executable(test_level5
     runtime/tests/test_level5.cpp

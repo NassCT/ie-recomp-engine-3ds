@@ -347,6 +347,14 @@ void test_memory_window_decoder_and_module_match() {
     write_u16le(ram, kVaMatchFlags - kVaDataBase, 0x0023);
     const Ie3MemoryState st11 = parse_memory_window(ram.data(), ram.size());
     CHECK(st11.valid && !st11.is_4v4);
+
+    // The lists of "Link + " run in the matches' mode without being one
+    for (const uint32_t list : {kVaLinkPlusPlayers, kVaLinkPlusItems}) {
+        ram[list - kVaDataBase] = 1;
+        CHECK(parse_memory_window(ram.data(), ram.size()).scene_id == kSceneTitle);
+        ram[list - kVaDataBase] = 0;
+    }
+    CHECK(parse_memory_window(ram.data(), ram.size()).scene_id == kScenePlay);
 }
 
 } // namespace
