@@ -5754,6 +5754,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 perf_frame(work_ns, present_elapsed_ns, budget_ns);
             }
         }
+        // Not judged now (another window in front, the menu, fast forward): the work of these frames goes, or
+        // the next one judged would count it all (« 2000 ms » in the log, a warning for nothing).
+        if (!bench.running() && (paused || ff_active || !focus.any())) pica::take_frame_timing();
         if (ff_active || rewind_held()) slow_skip = true;
         {
             const uint64_t now = SDL_GetTicksNS();
