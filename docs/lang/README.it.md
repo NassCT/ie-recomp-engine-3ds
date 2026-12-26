@@ -27,7 +27,7 @@ Questo repository ospita il motore 3DS del progetto IE Recomp. **Per giocare, sc
 </p>
 
 > [!NOTE]
-> **Anteprima (`0.1.0`, non ancora pubblicata).** Tutte le **6 cartucce europee** (*Ogre all'attacco!*, *Fuoco Esplosivo* e *Lampo Folgorante* — edizioni `EN / FR / DE` e `EN / ES / IT`) sono verificate dal vivo con audio DSP dal logo Level-5 fino alla schermata del titolo localizzata, Nuova partita, inserimento del nome, inizializzazione del salvataggio e prime scene del Capitolo 1, senza alcun file `shared_font.bin` esterno (font di sistema SIL OFL 1.1 sintetizzato in memoria). La storia di *Team Ogre Attacks!* (`EN / FR / DE`) è stata giocata dall'inizio fino al capitolo 10, l'ultimo, ma non fino alla fine.
+> **Versione `0.1.0`, non ancora pubblicata.** Tutte le **6 cartucce europee** (*Ogre all'attacco!*, *Fuoco Esplosivo* e *Lampo Folgorante* — edizioni `EN / FR / DE` e `EN / ES / IT`) sono verificate dal vivo con audio DSP dal logo Level-5 fino alla schermata del titolo localizzata, Nuova partita, inserimento del nome, inizializzazione del salvataggio e prime scene del Capitolo 1, senza alcun file `shared_font.bin` esterno (font di sistema SIL OFL 1.1 sintetizzato in memoria). La storia di *Team Ogre Attacks!* (`EN / FR / DE`) è stata giocata dall'inizio fino ai titoli di coda.
 >
 > Funzionalità già integrate:
 > - **Video e PICA200:** **Schermo panoramico** dinamico (`Auto`, `16:10`, `16:9`, `21:9`, `Disattivo`) sullo schermo 3D inferiore in esplorazione e partita con promozione automatica dello schermo superiore in panoramico durante tecniche speciali 3D e filmati (menu 2D centrati in 4:3 e tocco preciso), texture pixel nitide predefinite (`smooth_textures = false`), shader GPU opachi Early-Z Vulkan e **Metal MSL 2.3** con buffer persistenti, decodifica ETC1 rapida e ripiego software PICA200 identico al bit, **Risoluzione 3D** fissa (`×1`–`×4`) o `Auto` per il 3D, benchmark 3D integrato (`--benchmark`), limite `30`/`60` fps, filtro schermo `LCD`, **schermo piccolo** trascinabile nascosto automaticamente quando è nero in schermo singolo, e **modalità seconda finestra**.
@@ -39,12 +39,12 @@ Questo repository ospita il motore 3DS del progetto IE Recomp. **Per giocare, sc
 
 | Titolo della cartuccia | Regione · Lingue | Codice prodotto | Title ID | Stato |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks! *(Les Ogres attaquent ! / Team Oger greift an!)* | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Anteprima** (storia giocata fino al cap. 10, non fino alla fine) |
-| Inazuma Eleven 3: Ogre all'attacco! | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Anteprima** (verificato fino al prologo cap. 1) |
-| Inazuma Eleven 3: Bomb Blast *(Feu Explosif / Explosion)* | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Anteprima** (verificato fino al prologo cap. 1) |
-| Inazuma Eleven 3: Fuoco Esplosivo | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Anteprima** (verificato fino al prologo cap. 1) |
-| Inazuma Eleven 3: Lightning Bolt *(Foudre Céleste / Kettenblitz)* | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Anteprima** (verificato fino al prologo cap. 1) |
-| Inazuma Eleven 3: Lampo Folgorante | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Anteprima** (verificato fino al prologo cap. 1) |
+| Inazuma Eleven 3: Team Ogre Attacks! *(Les Ogres attaquent ! / Team Oger greift an!)* | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Giocabile** (storia giocata fino alla fine) |
+| Inazuma Eleven 3: Ogre all'attacco! | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Giocabile** (prime scene del cap. 1 giocate) |
+| Inazuma Eleven 3: Bomb Blast *(Feu Explosif / Explosion)* | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Giocabile** (prime scene del cap. 1 giocate) |
+| Inazuma Eleven 3: Fuoco Esplosivo | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Giocabile** (prime scene del cap. 1 giocate) |
+| Inazuma Eleven 3: Lightning Bolt *(Foudre Céleste / Kettenblitz)* | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Giocabile** (prime scene del cap. 1 giocate) |
+| Inazuma Eleven 3: Lampo Folgorante | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Giocabile** (prime scene del cap. 1 giocate) |
 
 Ogni cartuccia mostra il titolo originale nella lingua attiva. Gli hash SHA-1 verificati sono in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); la documentazione tecnica copre il confronto tra le 6 edizioni ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), il formato dei salvataggi e la RAM live ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) e le mod con pacchetti di texture HD ([`docs/MODS.md`](../MODS.md)); i dati di gioco (statistiche dei giocatori, supertecniche, squadre, `tools/ie3_data.py` con randomizzatore) sono in [`docs/IE3-DATA.md`](../IE3-DATA.md).
 

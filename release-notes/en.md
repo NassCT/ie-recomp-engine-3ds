@@ -8,7 +8,7 @@ and entries in each language file (fr.md…). tools/release_notes.py puts them i
 ## 0.1.0
 
 ### Added
-- **Inazuma Eleven 3 on PC, in Preview**: the launcher prepares the six European cartridges of Bomb Blast, Lightning Bolt and Team Ogre Attacks! from your own decrypted cartridge. "Preview" means that the story has not been checked to its end yet: keep a copy of your save, and tell us about anything that goes wrong.
+- **Inazuma Eleven 3 on PC**: the launcher prepares the six European cartridges of Bomb Blast, Lightning Bolt and Team Ogre Attacks! from your own decrypted cartridge. The story of Team Ogre Attacks! has been played to its credits. Bomb Blast and Lightning Bolt run on the same engine but were tried for a shorter time: keep a copy of your save, and tell us about anything that goes wrong.
 - **The pause menu of the DS games**: the same pages, words and shortcuts as Inazuma Eleven and Inazuma Eleven 2, in six languages: quick saves, rewind, fast-forward up to ×10, auto A, the 3DS controls diagram and the game language (Auto by default).
 - **A sharper picture**: 3D resolution up to ×4 (with an Auto choice), widescreen with one screen large and the other small on top, edge smoothing, crisp 2D sprites and text, and a second window for the other screen. The game tells you when your PC can't keep up with the chosen resolution.
 - **The game's own letters, sharp**: texts and menu words keep the shape and place of the game's font, drawn at your screen's resolution. "Game font" in Pause › Display brings the original pixels back.

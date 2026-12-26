@@ -7,7 +7,7 @@ Une section par version, la plus récente en premier : `## X.Y.Z`, puis `### Ajo
 ## 0.1.0
 
 ### Ajouté
-- **Inazuma Eleven 3 sur PC, en Aperçu** : le launcher prépare les six cartouches européennes de Bomb Blast, Lightning Bolt et Team Ogre Attacks! à partir de ta propre cartouche déchiffrée. « Aperçu » veut dire que l'histoire n'est pas encore vérifiée jusqu'au bout : garde une copie de ta sauvegarde et signale-nous ce qui ne va pas.
+- **Inazuma Eleven 3 sur PC** : le launcher prépare les six cartouches européennes de Bomb Blast, Lightning Bolt et Team Ogre Attacks! à partir de ta propre cartouche déchiffrée. L'histoire de Team Ogre Attacks! a été jouée jusqu'au générique. Bomb Blast et Lightning Bolt tournent avec le même moteur mais ont été essayés moins longtemps : garde une copie de ta sauvegarde et signale-nous ce qui ne va pas.
 - **Le menu pause des jeux DS** : les mêmes pages, les mêmes mots et les mêmes raccourcis qu'Inazuma Eleven et Inazuma Eleven 2, dans les six langues : sauvegardes rapides, retour en arrière, accélération jusqu'à ×10, A automatique, schéma des commandes de la 3DS et langue du jeu (Auto par défaut).
 - **Une image plus nette** : résolution 3D jusqu'à ×4 (avec un choix Auto), écran large avec un écran en grand et l'autre en petit par-dessus, lissage des contours, sprites 2D et texte nets, et une deuxième fenêtre pour l'autre écran. Le jeu te prévient quand ton PC ne suit pas la résolution choisie.
 - **Les lettres du jeu, en net** : les textes et les mots des menus gardent la forme et la place de la police du jeu, dessinés à la résolution de ton écran. « Police du jeu » dans Pause › Affichage remet les pixels d'origine.

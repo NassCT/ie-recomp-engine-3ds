@@ -27,7 +27,7 @@ Dieses Repository enthält die 3DS-Engine des IE-Recomp-Projekts. **Zum Spielen 
 </p>
 
 > [!NOTE]
-> **Vorschau (`0.1.0`, noch nicht veröffentlicht).** Alle **6 europäischen Spielmodule** (*Team Oger greift an!*, *Explosion* und *Kettenblitz* — Ausgaben `EN / FR / DE` und `EN / ES / IT`) wurden live mit DSP-Ton vom Level-5-Logo über den lokalisierten Titelbildschirm, Neues Spiel, Namenseingabe und Spielstand-Anlage bis zu den ersten Szenen von Kapitel 1 getestet — ganz ohne externe `shared_font.bin` (im Speicher erzeugte SIL-OFL-1.1-Systemschrift). Die Story von *Team Oger greift an!* (`EN / FR / DE`) wurde vom Anfang bis ins letzte Kapitel 10 gespielt, aber noch nicht bis zum Ende.
+> **Version `0.1.0`, noch nicht veröffentlicht.** Alle **6 europäischen Spielmodule** (*Team Oger greift an!*, *Explosion* und *Kettenblitz* — Ausgaben `EN / FR / DE` und `EN / ES / IT`) wurden live mit DSP-Ton vom Level-5-Logo über den lokalisierten Titelbildschirm, Neues Spiel, Namenseingabe und Spielstand-Anlage bis zu den ersten Szenen von Kapitel 1 getestet — ganz ohne externe `shared_font.bin` (im Speicher erzeugte SIL-OFL-1.1-Systemschrift). Die Story von *Team Oger greift an!* (`EN / FR / DE`) wurde vom Anfang bis zum Abspann gespielt.
 >
 > Bereits vorhandene Funktionen:
 > - **Video und PICA200:** dynamisches **Breitbild** (`Auto`, `16:10`, `16:9`, `21:9`, `Aus`) auf dem unteren 3D-Bildschirm bei Erkundung und Spielen mit automatischer Umschaltung auf den oberen Bildschirm in Breitbild bei 3D-Spezialtechniken und Zwischensequenzen (2D-Menüs bleiben zentriert in 4:3 mit exakter Touch-Zuordnung), scharfe Pixel-Texturen als Standard (`smooth_textures = false`), opake Early-Z-Vulkan- und native **Metal-MSL-2.3**-Shader mit persistenten Puffern, schneller Block-ETC1-Dekodierung und bitidentischem Software-Fallback, feste (`×1`–`×4`) oder dynamische `Auto`-**3D-Auflösung**, integrierter 3D-Benchmark (`--benchmark`), `30`/`60`-fps-Grenze, `LCD`-Bildschirmfilter, verschiebbares **Bild-in-Bild** mit automatischem Ausblenden bei schwarzem Zweitbild im Einzelbild-Modus, sowie **Zweitfenster-Modus**.
@@ -39,12 +39,12 @@ Dieses Repository enthält die 3DS-Engine des IE-Recomp-Projekts. **Zum Spielen 
 
 | Modultitel | Region · Sprachen | Produktcode | Title ID | Status |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Oger greift an! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Vorschau** (Story bis Kap. 10 gespielt, nicht bis zum Ende) |
-| Inazuma Eleven 3: Team Ogre Attacks! *(¡La amenaza del Ogro! / Ogre all'attacco!)* | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
-| Inazuma Eleven 3: Explosion | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
-| Inazuma Eleven 3: Bomb Blast *(Fuego Explosivo / Fuoco Esplosivo)* | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
-| Inazuma Eleven 3: Kettenblitz | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
-| Inazuma Eleven 3: Lightning Bolt *(Rayo Celeste / Lampo Folgorante)* | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Vorschau** (bis Kap.-1-Prolog geprüft) |
+| Inazuma Eleven 3: Team Oger greift an! | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **Spielbar** (Story bis zum Ende gespielt) |
+| Inazuma Eleven 3: Team Ogre Attacks! *(¡La amenaza del Ogro! / Ogre all'attacco!)* | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **Spielbar** (erste Szenen von Kap. 1 gespielt) |
+| Inazuma Eleven 3: Explosion | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **Spielbar** (erste Szenen von Kap. 1 gespielt) |
+| Inazuma Eleven 3: Bomb Blast *(Fuego Explosivo / Fuoco Esplosivo)* | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **Spielbar** (erste Szenen von Kap. 1 gespielt) |
+| Inazuma Eleven 3: Kettenblitz | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **Spielbar** (erste Szenen von Kap. 1 gespielt) |
+| Inazuma Eleven 3: Lightning Bolt *(Rayo Celeste / Lampo Folgorante)* | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **Spielbar** (erste Szenen von Kap. 1 gespielt) |
 
 Jedes Spielmodul nutzt seinen Originaltitel in der gewählten Modulsprache. Die geprüften SHA-1-Prüfsummen stehen in [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json); die technische Dokumentation umfasst den Vergleich aller 6 Ausgaben ([`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)), das Spielstandformat und die RAM-Adressen ([`docs/IE3-SAVE.md`](../IE3-SAVE.md)) sowie die Anleitung für Mods und HD-Texturpakete ([`docs/MODS.md`](../MODS.md)); die Spieldaten (Werte der Spieler, Spezialtechniken, Teams, `tools/ie3_data.py` mit Randomizer) stehen in [`docs/IE3-DATA.md`](../IE3-DATA.md).
 

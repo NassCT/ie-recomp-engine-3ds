@@ -6,7 +6,7 @@ Ein Abschnitt pro Version, die neueste zuerst. Dieselben Versionen und Einträge
 ## 0.1.0
 
 ### Hinzugefügt
-- **Inazuma Eleven 3 auf dem PC, als Vorschau**: Der Launcher bereitet die sechs europäischen Module von Bomb Blast, Lightning Bolt und Team Ogre Attacks! aus deinem eigenen entschlüsselten Modul vor. „Vorschau“ heißt, dass die Geschichte noch nicht bis zum Ende geprüft ist: Behalte eine Kopie deines Spielstands und melde uns, was nicht stimmt.
+- **Inazuma Eleven 3 auf dem PC**: Der Launcher bereitet die sechs europäischen Module von Bomb Blast, Lightning Bolt und Team Ogre Attacks! aus deinem eigenen entschlüsselten Modul vor. Die Story von Team Ogre Attacks! wurde bis zum Abspann gespielt. Bomb Blast und Lightning Bolt laufen mit derselben Engine, wurden aber kürzer getestet: Behalte eine Kopie deines Spielstands und melde uns, was nicht stimmt.
 - **Das Pausenmenü der DS-Spiele**: dieselben Seiten, Wörter und Kurzbefehle wie Inazuma Eleven und Inazuma Eleven 2, in sechs Sprachen: Schnellspeicherungen, Zurückspulen, Vorspulen bis ×10, Auto-A, das Steuerungsschema des 3DS und die Spielsprache (standardmäßig Auto).
 - **Ein schärferes Bild**: 3D-Auflösung bis ×4 (mit einer Auto-Wahl), Breitbild mit einem großen Bildschirm und dem anderen klein darüber, Kantenglättung, scharfe 2D-Sprites und Texte und ein zweites Fenster für den anderen Bildschirm. Das Spiel sagt dir, wenn dein PC mit der gewählten Auflösung nicht mitkommt.
 - **Die Buchstaben des Spiels, scharf**: Texte und Menüwörter behalten Form und Platz der Spielschrift, gezeichnet in der Auflösung deines Bildschirms. „Spielschrift“ unter Pause › Anzeige bringt die originalen Pixel zurück.

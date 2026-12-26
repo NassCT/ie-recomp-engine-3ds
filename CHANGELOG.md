@@ -109,6 +109,10 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Une sauvegarde rapide faite juste avant de quitter n'est plus perdue** : le jeu finit de l'écrire avant de se fermer ou de redémarrer.
+- **Des réglages illisibles un instant (antivirus) ne sont plus remplacés par ceux par défaut.**
+- **Windows : les dossiers et les mods peuvent porter n'importe quelle lettre** (à partir de Windows 10 1903).
+- **Windows : le kit d'IE3 donne au launcher le compilateur à télécharger**, même sans le kit des jeux DS.
 - **La boîte de dialogue d'origine ne revient plus pendant une image** (IE3, signalé par Nass) quand une page ou un visage n'est pas encore prêt : la nôtre garde sa place.
 - **Sauvegarde abîmée** (feuille de route 2.3, IE3) : un message dit si la dernière bonne copie a été reprise, ou s'il n'y en avait pas. Les copies `.iesave` faites avant le 24 décembre 2026 se relisent.
 - **Disque plein pendant une sauvegarde** (feuille de route 2.3, IE3) : le jeu disait « Sauvegarde effectuée » sans rien écrire. Un message prévient, l'ancienne partie reste entière, la nouvelle s'écrit seule dès qu'il y a de la place ; Quitter, Redémarrer et la croix de la fenêtre préviennent. Une sauvegarde refusée ne compte plus pour les succès.

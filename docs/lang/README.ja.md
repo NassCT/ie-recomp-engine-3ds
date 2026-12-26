@@ -27,7 +27,7 @@
 </p>
 
 > [!NOTE]
-> **プレビュー（`0.1.0`、未公開）。** **欧州版 6 カートリッジすべて**（`EN / FR / DE` 版・`EN / ES / IT` 版）で、レベルファイブのロゴ、各国語タイトル画面、はじめから、名前入力、セーブデータ初期化、第1章冒頭シーンまで DSP 音声付きで実機ダンプ動作を確認済みです。外部の `shared_font.bin` は不要です（メモリ内で合成するクリーンルーム SIL OFL 1.1 フォントを搭載）。*Team Ogre Attacks!*（`EN / FR / DE` 版）のストーリーは最初から最終章の第10章の途中までプレイ済みですが、最後まではまだ確認していません。
+> **バージョン `0.1.0`（未公開）。** **欧州版 6 カートリッジすべて**（`EN / FR / DE` 版・`EN / ES / IT` 版）で、レベルファイブのロゴ、各国語タイトル画面、はじめから、名前入力、セーブデータ初期化、第1章冒頭シーンまで DSP 音声付きで実機ダンプ動作を確認済みです。外部の `shared_font.bin` は不要です（メモリ内で合成するクリーンルーム SIL OFL 1.1 フォントを搭載）。*Team Ogre Attacks!*（`EN / FR / DE` 版）のストーリーは最初からエンディングまでプレイ済みです。
 >
 > 実装済みの主な機能：
 > - **映像と PICA200：** 探索・試合中の下画面 3D と必殺技・ムービー時の上画面 3D 自動昇格に対応する動的 **ワイドスクリーン**（`自動`、`16:10`、`16:9`、`21:9`、`オフ`、2D メニューは 4:3 中央と正確なタッチ座標を維持）、既定でくっきりしたピクセルテクスチャ（`smooth_textures = false`）、常駐バッファと Early-Z 不透明シェーダーを備えた Vulkan / **Metal MSL 2.3** GPU シェーダー、高速ブロック ETC1 とビット完全一致ソフトウェアフォールバック、固定（`×1`〜`×4`）および動的 `自動` の **3D解像度**、内蔵 3D ベンチマーク（`--benchmark`）、`30`/`60` fps 上限、`LCD` 画面フィルター、単画面表示で黒画面を自動で隠す移動可能な **小画面**、**第2ウィンドウモード**。
@@ -39,12 +39,12 @@
 
 | カートリッジ表記（対応版） | 地域・言語 | 製品コード | Title ID | 状態 |
 |---|---|---|---|---|
-| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **プレビュー**（ストーリーは第10章の途中まで確認、最後までは未確認） |
-| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **プレビュー**（第1章冒頭まで確認済み） |
-| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **プレビュー**（第1章冒頭まで確認済み） |
-| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **プレビュー**（第1章冒頭まで確認済み） |
-| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **プレビュー**（第1章冒頭まで確認済み） |
-| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **プレビュー**（第1章冒頭まで確認済み） |
+| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / FR / DE | `CTR-P-AXGP` | `00040000000F7F00` | **プレイ可能** (ストーリーを最後までプレイ済み) |
+| Inazuma Eleven 3: Team Ogre Attacks!（ジ・オーガ） | EUR · EN / ES / IT | `CTR-P-AXGZ` | `00040000000F8000` | **プレイ可能** (第1章冒頭をプレイ済み) |
+| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / FR / DE | `CTR-P-AXBP` | `00040000000F7B00` | **プレイ可能** (第1章冒頭をプレイ済み) |
+| Inazuma Eleven 3: Bomb Blast（ボンバー） | EUR · EN / ES / IT | `CTR-P-AXBZ` | `00040000000F7C00` | **プレイ可能** (第1章冒頭をプレイ済み) |
+| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / FR / DE | `CTR-P-AXSP` | `00040000000F7D00` | **プレイ可能** (第1章冒頭をプレイ済み) |
+| Inazuma Eleven 3: Lightning Bolt（スパーク） | EUR · EN / ES / IT | `CTR-P-AXSZ` | `00040000000F7E00` | **プレイ可能** (第1章冒頭をプレイ済み) |
 
 各カートリッジは選択した言語のオリジナルタイトルを使用します。確認済み SHA-1 ハッシュは [`config/ie3_eur/dumps.json`](../../config/ie3_eur/dumps.json)、6 エディションの構造比較は [`docs/EDITIONS-IE3.md`](../EDITIONS-IE3.md)、セーブデータ仕様と固定 RAM アドレスは [`docs/IE3-SAVE.md`](../IE3-SAVE.md)、HD テクスチャパックと MOD ガイドは [`docs/MODS.md`](../MODS.md)、ゲームデータ（選手の能力値、必殺技、チーム、ランダマイザー付き `tools/ie3_data.py`）は [`docs/IE3-DATA.md`](../IE3-DATA.md) にまとめています。
 
