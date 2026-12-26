@@ -105,7 +105,7 @@ enum class ConfirmModal { None, Restart, Quit, Restore };
 // The pages, in the side menu's order: GAME (Quick saves, Photo, Achievements, and as on the DS games
 // Match once a match was played and Speedrun with the timer on), then SETTINGS.
 enum Page : int {
-    kPageStates, kPageDisplay, kPageSound, kPageControls, kPageGeneral, kPageMisc,
+    kPageStates, kPageGame, kPageDisplay, kPageSound, kPageControls, kPageAccessibility,
     kPageAchievements, kPageMods, kPageMatch, kPageSpeedrun, kPagePhoto, kPageCount
 };
 
@@ -115,7 +115,6 @@ struct State {
     int page = kPageStates;
     int controls_tab = 0; // 0 Keyboard, 1 Gamepad
     bool controls_tab_chosen = false;
-    bool tongues_on_top = true; // the languages are beside the page's title; else in General
     int diagram_selected = C_A;
     std::string game_title;
     std::string active_renderer;
@@ -1079,6 +1078,25 @@ void section_header(const char *title, bool first = false) {
     ImGui::Dummy(ImVec2(1, 0));
 }
 
+// A section that opens and closes with a press on its title.
+bool fold(const char *title, bool &open) {
+    const ImVec2 lo(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + U(12));
+    const ImVec2 ts = text_size(g_st.fonts.heavy, 12.5f, title), hi(lo.x + ts.x + U(34), lo.y + ts.y + U(10));
+    ImGui::SetCursorScreenPos(lo);
+    if (ImGui::InvisibleButton(title, ImVec2(hi.x - lo.x, hi.y - lo.y), kNavButton)) open = !open;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImU32 ink = ImGui::IsItemHovered() ? kInk : kYellow;
+    text_at(dl, g_st.fonts.heavy, 12.5f, ImVec2(lo.x, lo.y + U(5)), ink, title);
+    const ImVec2 c(lo.x + ts.x + U(18), (lo.y + hi.y) / 2);
+    const float r = U(4.5f), up = open ? -1.0f : 1.0f;
+    const ImVec2 arrow[3] = {ImVec2(c.x - r, c.y - r * 0.5f * up), ImVec2(c.x, c.y + r * 0.6f * up), ImVec2(c.x + r, c.y - r * 0.5f * up)};
+    dl->AddPolyline(arrow, 3, ink, 0, U(2));
+    focus_ring(dl, lo, hi, 0);
+    ImGui::SetCursorScreenPos(ImVec2(lo.x, hi.y));
+    ImGui::Dummy(ImVec2(1, 0));
+    return open;
+}
+
 // A light remark (.opt-note).
 void note_box(const char *text) {
     if (!text || !*text) return;
@@ -1177,6 +1195,12 @@ bool choice_row(const char *id, const char *label, int &selected, const std::vec
     return true;
 }
 
+// A setting the other games have: shown for the day IE3 has it too (owner, 2026-12-26).
+void missing_row(const char *name, const char *value) {
+    int only = 0;
+    choice_row(name, name, only, {value}, ui::L("Not in this game yet."), true);
+}
+
 // A slider row; `unit` follows the value after a space ("35 %").
 bool slider_row(const char *id, const char *label, int &value, int min_v, int max_v, int step, const char *unit,
                 const char *hint = nullptr, bool disabled = false) {
@@ -1244,15 +1268,14 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
     return out;
 }
 
-// The Display page has the DS games' three parts (ui.cpp picture_rows, screens_rows, advanced_rows), in their order
-// and with their words. What a player changes first comes first, the rest is under ADVANCED: nothing is
+// The Display page has the DS games' parts (ui.cpp), in their order and with their words. What a player changes first comes first, the rest is under ADVANCED: nothing is
 // left out to make the page shorter (owner, 2026-12-25). Whose screens the game shows has no row: NTR_INTERFACE=native.
 
-// What changes the picture itself.
-bool picture_rows() {
+// How well the picture is drawn.
+bool quality_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("PICTURE"), true);
+    section_header(ui::L("QUALITY"));
 
     // The same sizes as the DS games, and the one in use (5 and 7 only come from the file).
     std::vector<int> steps;
@@ -1281,27 +1304,59 @@ bool picture_rows() {
     changed |= toggle_row("disp_smooth_tex", ui::L("Texture smoothing"), s.smooth_textures,
                           ui::L("As on the 3DS: blends the pixels of the grounds and buildings. The characters stay sharp."));
 
-    // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
-    std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
-    if (s.gpu_renderer) rates.insert(rates.begin() + 1, ui::L("Unlimited"));
-    const int cap = int(rates.size()) - 1;
-    int rate = s.fps_cap == 30 ? cap : !s.gpu_renderer || !s.frame_interpolation ? 0 : 1;
-    if (choice_row("disp_rate", ui::L("Pictures per second"), rate, rates,
-                   ui::L("Unlimited: the 3D moves as smoothly as your PC can, which works harder. 30 at most: for tools such as Lossless Scaling."))) {
-        s.fps_cap = rate == cap ? 30 : rate == 1 ? 0 : 60; // 0: unlimited
-        s.frame_interpolation = rate != cap && rate != 0;
-        changed = true;
-    }
-    changed |= toggle_row("disp_show_fps", ui::L("Show the FPS"), s.show_fps,
-                          ui::L("The pictures per second, in the top left corner while you play."));
+    changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
+                          on_gpu ? ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels.")
+                                 : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu);
+    return changed;
+}
 
+// What it shows.
+bool picture_rows() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("PICTURE"));
+    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
+                          ui::L("In the towns, with Widescreen on: under 100 shows more of the place, over 100 comes closer. 100 is the game's own view."));
     static const char *const kFonts[] = {"ds", "game_hd", "sharp"};
     int font = s.text_font == "ds" ? 0 : s.text_font == "sharp" ? 2 : 1;
     if (choice_row("disp_text_font", ui::L("Game font"), font, {ui::L("Original"), ui::L("Original, sharp"), "Barlow"},
                    ui::L("Original: the 3DS's letters, pixel for pixel. Original, sharp: the same ones, sharp at your screen's resolution. Barlow: this menu's font.")))
         s.text_font = kFonts[std::clamp(font, 0, 2)], changed = true;
-    changed |= slider_row("disp_zoom", ui::L("Camera zoom"), s.camera_zoom, 60, 120, 5, "%",
-                          ui::L("In the towns, with Widescreen on: under 100 shows more of the place, over 100 comes closer. 100 is the game's own view."));
+    int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
+    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
+                   ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
+        s.filter_mode = flt_idx == 1 ? "lcd" : "nearest";
+        changed = true;
+    }
+
+    return changed;
+}
+
+bool smoothness_rows() {
+    Settings &s = settings();
+    bool changed = false;
+    section_header(ui::L("SMOOTHNESS"));
+    // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
+    std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
+    if (s.gpu_renderer) rates.insert(rates.begin() + 1, ui::L("Unlimited"));
+    const int cap = int(rates.size()) - 1;
+    int rate = s.fps_cap == 30 ? cap : !s.gpu_renderer || !s.frame_interpolation ? 0 : 1;
+    if (choice_row("disp_rate", ui::L("Frame rate limit"), rate, rates,
+                   ui::L("Unlimited: the 3D moves as smoothly as your PC can, which works harder. 30 at most: for tools such as Lossless Scaling."))) {
+        s.fps_cap = rate == cap ? 30 : rate == 1 ? 0 : 60; // 0: unlimited
+        s.frame_interpolation = rate != cap && rate != 0;
+        changed = true;
+    }
+    int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
+    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+                   ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
+        s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
+        changed = true;
+    }
+
+    changed |= toggle_row("disp_show_fps", ui::L("Show the FPS"), s.show_fps,
+                          ui::L("The pictures per second, in the top left corner while you play."));
+
     return changed;
 }
 
@@ -1309,14 +1364,10 @@ bool picture_rows() {
 bool screens_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("SCREENS"));
+    section_header(ui::L("WINDOW"), true);
 
-    int fs_idx = s.fullscreen ? 1 : 0;
-    if (choice_row("disp_fs", ui::L("Display mode"), fs_idx, {ui::L("Window"), ui::L("Fullscreen")},
-                   ui::L("Play in a window or on the whole screen (F11 switches during the game)."))) {
-        s.fullscreen = fs_idx == 1;
-        changed = true;
-    }
+    changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen,
+                          ui::L("Off: the game is in a window. F11 switches during the game."));
 
     int ws_idx = (s.widescreen_mode == "16:10") ? 1
                  : (s.widescreen_mode == "16:9") ? 2
@@ -1353,7 +1404,7 @@ bool screens_rows() {
             changed = true;
         }
     }
-    changed |= toggle_row("disp_swap", ui::L("Swap screens"), s.swap_screens,
+    changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
                           ui::L("The top and bottom screens trade places (F4 during the game)."));
     // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
     // multiples of them, and the picture enlarged by whole multiples only.
@@ -1453,25 +1504,8 @@ bool benchmark_row() {
 bool advanced_rows() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("ADVANCED"));
-
-    const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0; // drawn by the graphics card only
-    changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
-                          on_gpu ? ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels.")
-                                 : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu);
-    int flt_idx = s.filter_mode == "lcd" ? 1 : 0;
-    if (choice_row("disp_flt", ui::L("Screen filter"), flt_idx, {ui::L("Pixels"), ui::L("3DS grid")},
-                   ui::L("Pixels shows the 3DS's own, 3DS grid adds the lines of its screen."))) {
-        s.filter_mode = flt_idx == 1 ? "lcd" : "nearest";
-        changed = true;
-    }
-
-    int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
-    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
-                   ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
-        s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
-        changed = true;
-    }
+    static bool open = std::getenv("NTR_UI_ADVANCED") != nullptr; // for the captures
+    if (!fold(ui::L("ADVANCED"), open)) return false;
 
     struct ApiOption {
         const char *value;
@@ -1499,13 +1533,19 @@ bool advanced_rows() {
         s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
         changed = true;
     }
+    missing_row(ui::L("3D drawn by"), ui::L("Processor"));
     changed |= benchmark_row();
     return changed;
 }
 
 void draw_display_page() {
-    bool changed = picture_rows();
-    changed |= screens_rows();
+    bool changed = screens_rows();
+    changed |= quality_rows();
+    changed |= picture_rows();
+    changed |= smoothness_rows();
+    section_header(ui::L("APPEARANCE"));
+    missing_row(ui::L("Theme"), "Inazuma");
+    missing_row(ui::L("Game menus"), ui::L("Original 3DS"));
     changed |= advanced_rows();
     if (!changed) return;
     if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -1517,7 +1557,7 @@ bool volume_row() {
     Settings &s = settings();
     bool changed = false;
     const float button = U(38), gap = U(12);
-    opt(ui::L("Volume"), s.mute ? ui::L("The sound is muted.") : ui::L("The game's volume, from 0 (silent) to 100."),
+    opt(ui::L("Main volume"), s.mute ? ui::L("The sound is muted.") : ui::L("The game's volume, from 0 (silent) to 100."),
         button + gap + U(kSliderW), U(30), [&] {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const bool muted = s.mute;
@@ -1548,14 +1588,14 @@ bool game_setting_row(const char *id, const char *name, const char *hint, bool g
 }
 
 void game_sound_rows() {
-    game_setting_row("game_listen", ui::L("You listen with"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
-                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
     game::GameSettings now = game::game_settings::now();
     if (!now.known || goal_replay::active()) return;
     const char *const loud = ui::L("The game's own level, from 0 to 4, under the volume above. The same as in its menu.");
     bool changed = slider_row("game_music", ui::L("Music"), now.music, 0, game::GameSettings::kMostVolume, 1, "", loud);
     changed |= slider_row("game_effects", ui::L("Sound effects"), now.effects, 0, game::GameSettings::kMostVolume, 1, "", loud);
     if (changed) game::game_settings::change(now);
+    game_setting_row("game_listen", ui::L("Audio output"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
+                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
 }
 
 void hold_b_row() {
@@ -1570,13 +1610,13 @@ void draw_sound_page() {
     section_header(ui::L("SOUND"), true);
 
     changed |= volume_row();
+    game_sound_rows();
+    missing_row(ui::L("Sound quality"), ui::L("Original 3DS"));
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
-    game_sound_rows();
-    // [audio] mono has no row (owner, 2026-12-25): the file alone has it.
-    section_header(ui::L("ADVANCED"));
+    // [audio] mono has no row (owner, 2026-12-25): the file alone has it. Nor the buffer's size, but in trials.
     int buffering = std::clamp(s.audio_latency, 0, 2);
-    if (choice_row("snd_lat", ui::L("Audio buffering"), buffering, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
+    if (trials_shown() && choice_row("snd_lat", ui::L("Audio buffering"), buffering, {ui::L("Low"), ui::L("Normal"), ui::L("High")},
                    ui::L("Audio buffer size: choose High if you hear crackles on a busy PC."))) {
         s.audio_latency = buffering;
         changed = true;
@@ -2682,22 +2722,12 @@ void draw_controls_page() {
         g_st.controls_tab = (active_ui_family() != UiFamily::Keyboard) ? 1 : 0;
     }
 
-    section_header(ui::L("DEVICE"), true);
-
-    int icons_idx = (s.button_icons == "xbox") ? 1
-                    : (s.button_icons == "playstation") ? 2
-                    : (s.button_icons == "nintendo") ? 3
-                    : (s.button_icons == "keyboard") ? 4
-                                                     : 0;
-    if (choice_row("ctrl_icons", ui::L("Button icons"), icons_idx,
-                   {ui::L("Auto"), "Xbox", "PlayStation", "Nintendo", ui::L("Keyboard")},
-                   ui::L("The buttons shown in the menus: the same choice as in the launcher's Settings."))) {
-        static const char *const kIcons[] = {"auto", "xbox", "playstation", "nintendo", "keyboard"};
-        s.button_icons = kIcons[icons_idx];
-        s.save();
+    const bool hold_b = game::game_settings::now().known && !goal_replay::active();
+    if (hold_b) {
+        section_header(ui::L("MOVEMENT"), true);
+        hold_b_row();
     }
-
-    hold_b_row();
+    section_header(ui::L("KEYS"), !hold_b);
 
     // The device whose inputs are listed below, with the controller found (as on the DS menu).
     std::string pad_name;
@@ -2715,13 +2745,6 @@ void draw_controls_page() {
     if (choice_row("ctrl_device", ui::L("Device to set up"), g_st.controls_tab, {ui::L("Keyboard"), ui::L("Controller")}, device_desc.c_str())) {
         g_st.controls_tab_chosen = true;
         g_st.capturing = false;
-    }
-
-    if (g_st.controls_tab == 0) {
-        if (toggle_row("ctrl_by_pos", ui::L("Keys by their place"), s.keys_by_position,
-                       ui::L("On: a key keeps its place whatever the keyboard layout (W A S D are Z Q S D on AZERTY). Off: the letter printed on it."))) {
-            s.save();
-        }
     }
 
     if (trials_shown() && toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
@@ -2799,7 +2822,7 @@ void draw_controls_page() {
         nullptr,
         nullptr,
         nullptr,
-        "Runs the game several times faster while held (the speed is on the General page).",
+        "Runs the game several times faster while held (the speed is on the Game page).",
         "Switches fast-forward on or off.",
         "Goes back in time while held, a few seconds at most.",
         "Keeps the game exactly as it is in the chosen slot; the game's own save is not touched.",
@@ -2829,6 +2852,26 @@ void draw_controls_page() {
     shortcuts(ui::L("SCREEN AND PICTURES"), {SC_FULLSCREEN, SC_SWAP_SCREENS, SC_SCREENSHOT, SC_DEBUG_DUMP});
     if (goal_replay::switched_on()) shortcuts(ui::L("PHOTO MODE"), {SC_PHOTO_MODE, SC_GOAL_REPLAY});
     note_box(ui::L("Click an input to change it, + to add one. Right click, Delete or the controller's X removes the chosen one."));
+    section_header(ui::L("OPTIONS"));
+    int icons_idx = (s.button_icons == "xbox") ? 1
+                    : (s.button_icons == "playstation") ? 2
+                    : (s.button_icons == "nintendo") ? 3
+                    : (s.button_icons == "keyboard") ? 4
+                                                     : 0;
+    if (choice_row("ctrl_icons", ui::L("Button icons"), icons_idx,
+                   {ui::L("Auto"), "Xbox", "PlayStation", "Nintendo", ui::L("Keyboard")},
+                   ui::L("The buttons shown in the menus: the same choice as in the launcher's Settings."))) {
+        static const char *const kIcons[] = {"auto", "xbox", "playstation", "nintendo", "keyboard"};
+        s.button_icons = kIcons[icons_idx];
+        s.save();
+    }
+
+    if (g_st.controls_tab == 0) {
+        if (toggle_row("ctrl_by_pos", ui::L("Keep the place of the keys"), s.keys_by_position,
+                       ui::L("On: a key keeps its place whatever the keyboard layout (W A S D are Z Q S D on AZERTY). Off: the letter printed on it."))) {
+            s.save();
+        }
+    }
 }
 
 void draw_achievement_badge(ImDrawList *dl, ImVec2 lo, float size, bool unlocked, bool secret_locked,
@@ -2860,6 +2903,11 @@ void draw_achievements_page() {
         note_box(ui::L("No achievements found (achievements/achievements.json next to the game)."));
         return;
     }
+
+    if (toggle_row("gen_ach", ui::L("Achievement notifications"), settings().achievement_popups,
+                   ui::L("A notice in the corner of the screen when you unlock an achievement.")))
+        settings().save();
+    ImGui::Dummy(ImVec2(1, U(8)));
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const int unlocked = mgr.unlocked_count();
@@ -2954,10 +3002,22 @@ void draw_achievements_page() {
 
 // [accessibility] (as on the DS games, same rows and texts): colour-vision filters, menu size and
 // contrast, flashes, and presses instead of held keys. True when a value changed.
-bool accessibility_section() {
+void draw_accessibility_page() {
     Settings &s = settings();
     bool changed = false;
-    section_header(ui::L("ACCESSIBILITY"));
+    section_header(ui::L("MENUS"), true);
+    static constexpr int kScales[] = {75, 100, 125, 150, 175, 200};
+    int scale_idx = 1;
+    for (int i = 0; i < 6; i++)
+        if (std::abs(s.ui_scale - kScales[i]) < std::abs(s.ui_scale - kScales[scale_idx])) scale_idx = i;
+    if (choice_row("a11y_scale", ui::L("Menu size"), scale_idx, {"75 %", "100 %", "125 %", "150 %", "175 %", "200 %"},
+                   ui::L("Size of this menu and of the notices; larger than normal, the menu takes the whole window."))) {
+        s.ui_scale = kScales[scale_idx];
+        changed = true;
+    }
+    changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
+                          ui::L("This menu on a plain black frame, with brighter text and a thicker outline."));
+    section_header(ui::L("COLOURS AND FLASHES"));
     static const char *const kFilters[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
     int filter_idx = 0;
     for (int i = 0; i < 4; i++)
@@ -2979,22 +3039,14 @@ bool accessibility_section() {
             changed = true;
         }
     }
-    static constexpr int kScales[] = {75, 100, 125, 150, 175, 200};
-    int scale_idx = 1;
-    for (int i = 0; i < 6; i++)
-        if (std::abs(s.ui_scale - kScales[i]) < std::abs(s.ui_scale - kScales[scale_idx])) scale_idx = i;
-    if (choice_row("a11y_scale", ui::L("Menu size"), scale_idx, {"75 %", "100 %", "125 %", "150 %", "175 %", "200 %"},
-                   ui::L("Size of this menu and of the notices; larger than normal, the menu takes the whole window."))) {
-        s.ui_scale = kScales[scale_idx];
-        changed = true;
-    }
-    changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
-                          ui::L("This menu on a plain black frame, with brighter text and a thicker outline."));
     changed |= toggle_row("a11y_flashes", ui::L("Reduce flashes"), s.reduce_flashes,
                           ui::L("Softens the white flashes of the whole screen (super techniques): the brightness rises a little at a time."));
+    section_header(ui::L("KEYS"));
     changed |= toggle_row("a11y_hold", ui::L("Press instead of hold"), s.hold_toggles,
                           ui::L("The fast-forward and Auto-A keys switch on and off with a press: no key to keep held."));
-    return changed;
+    if (!changed) return;
+    s.save();
+    if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
 }
 
 // --- speedrun timer and match statistics (the DS engine's ui.cpp, same texts) -----------------
@@ -3033,7 +3085,7 @@ const char *assist_reason_text(const std::string &reason) {
     return reason.c_str();
 }
 
-// The General page's SPEEDRUN section: Solo only, off by default.
+// The Game page's SPEEDRUN section: Solo only, off by default.
 bool speedrun_section() {
     Settings &s = settings();
     bool changed = false;
@@ -3231,16 +3283,37 @@ const char *language_row() {
         names.emplace_back(l.name);
         codes.push_back(l.code);
     }
-    return choice_row("language", ui::L("Language"), now, names, ui::L("The pause menu's language. The game's own text follows Game language."))
+    return choice_row("language", ui::L("Menu language"), now, names, ui::L("Also at the top of every page."))
                ? codes[size_t(now)] : nullptr;
 }
 
-void draw_general_page() {
+// The DS games' page of that name.
+void draw_game_page() {
     Settings &s = settings();
     bool changed = false;
 
-    section_header(ui::L("PORT FEATURES"), true);
+    section_header(ui::L("MATCH"), true);
+    static const char *const kDifficulties[] = {"normal", "hard", "expert"};
+    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" ? 2 : 0;
+    if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
+                   {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
+                   ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
+        s.match_difficulty = kDifficulties[difficulty];
+        changed = true;
+    }
 
+    if (trials_shown()) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
+                          ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
+
+    section_header(ui::L("COMFORT"));
+    static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
+    int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
+    if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
+                   {ui::L("As in the game"), ui::L("Fast"), ui::L("Instant")},
+                   ui::L("How fast the letters of a dialogue appear. Instant shows each page at once."))) {
+        s.text_speed = kTextSpeeds[text_speed];
+        changed = true;
+    }
     static constexpr int kFfSpeeds[] = {2, 3, 4, 6, 8, 10};
     int ff_idx = 1; // default x3
     int best_diff = 999;
@@ -3273,18 +3346,14 @@ void draw_general_page() {
         }
     }
 
-    static const char *const kDifficulties[] = {"normal", "hard", "expert"};
-    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" ? 2 : 0;
-    if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
-                   {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
-                   ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
-        s.match_difficulty = kDifficulties[difficulty];
-        changed = true;
-    }
+    section_header(ui::L("ATMOSPHERE"));
+    missing_row(ui::L("Time of day"), ui::L("Default"));
+    missing_row(ui::L("Weather"), ui::L("Default"));
 
-    section_header(ui::L("INTERFACE"));
+    if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
-    if (!g_st.tongues_on_top) { // no room for them beside the title
+    // Discord Rich Presence is always on with no option to disable it.
+    section_header(ui::L("LANGUAGE"));
     if (const char *language = language_row()) choose_languages(language, nullptr);
 
     // in the Language row's order
@@ -3300,35 +3369,10 @@ void draw_general_page() {
         static const char *const kCtr[] = {"auto", "en", "fr", "it", "es", "de"};
         choose_languages(nullptr, kCtr[ctr_idx]);
     }
-    }
-
-    static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
-    int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
-    if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
-                   {ui::L("As in the game"), ui::L("Fast"), ui::L("Instant")},
-                   ui::L("How fast the letters of a dialogue appear. Instant shows each page at once."))) {
-        s.text_speed = kTextSpeeds[text_speed];
-        changed = true;
-    }
-    // Discord Rich Presence is always on with no option to disable it.
-    changed |= accessibility_section();
     if (changed) {
         s.save();
         if (g_st.cb.on_language_changed) g_st.cb.on_language_changed();
     }
-}
-
-// --- Misc (as on the DS games): the notices and the timer.
-void draw_misc_page() {
-    Settings &s = settings();
-    bool changed = false;
-    section_header(ui::L("NOTIFICATIONS"), true);
-    changed |= toggle_row("gen_ach", ui::L("Achievement notifications"), s.achievement_popups,
-                          ui::L("A notice in the corner of the screen when you unlock an achievement."));
-    if (trials_shown()) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
-                          ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
-    if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
-    if (changed) s.save();
 }
 
 // --- Photo & replays (the DS engine's Photo page): photo mode and the last goal's replay, with
@@ -3369,7 +3413,7 @@ void draw_photo_page() {
     }
     int sec_idx = s.replay_seconds <= 6 ? 0 : s.replay_seconds <= 10 ? 1 : 2;
     if (choice_row("photo_seconds", ui::L("Start before the goal"), sec_idx, {"6 s", "10 s", "15 s"},
-                   ui::L("Seconds; the replay needs rewind (General page)."))) {
+                   ui::L("Seconds; the replay needs rewind (Game page)."))) {
         static constexpr int kSeconds[] = {6, 10, 15};
         s.replay_seconds = kSeconds[sec_idx];
         changed = true;
@@ -3786,16 +3830,16 @@ struct NavEntry {
 };
 constexpr NavEntry kNavEntries[kPageCount] = {
     {kPageStates, "Quick saves", "save"},
-    {kPageDisplay, "Display", "monitor"},          {kPageSound, "Sound", "speaker"},
-    {kPageControls, "Controls", "pad"},            {kPageGeneral, "General", "sliders"},
-    {kPageMisc, "Misc", "star"},
+    {kPageGame, "Game", "sliders"},                {kPageDisplay, "Display", "monitor"},
+    {kPageSound, "Sound", "speaker"},              {kPageControls, "Controls", "pad"},
+    {kPageAccessibility, "Accessibility", "eye"},
     {kPageAchievements, "Achievements", "trophy"}, {kPageMods, "Mods", "mods"},
     {kPageMatch, "Match", "info"},                 {kPageSpeedrun, "Speedrun", "refresh"},
     {kPagePhoto, "Photo", "play"},
 };
 // The title over a page, the first of its group; null inside one. The first page of each group is always shown.
 const char *group_title(int page) {
-    return page == kPageStates ? ui::L("GAME") : page == kPageDisplay ? ui::L("SETTINGS") : page == kPageAchievements ? ui::L("EXTRAS") : nullptr;
+    return page == kPageStates ? ui::L("GAME") : page == kPageGame ? ui::L("SETTINGS") : page == kPageAchievements ? ui::L("EXTRAS") : nullptr;
 }
 
 // Match: once a match was played since the game started; Speedrun: with the timer on (Solo only).
@@ -3840,8 +3884,8 @@ PageHead page_head() {
     case kPageDisplay: return {ui::L("Display"), ui::L("Everything applies right away"), true};
     case kPageSound: return {ui::L("Sound"), ui::L("The game's volume"), true};
     case kPageControls: return {ui::L("Controls"), ui::L("The 3DS buttons and the port's shortcuts"), true};
-    case kPageGeneral: return {ui::L("General"), ui::L("Port features and language"), true};
-    case kPageMisc: return {ui::L("Misc"), ui::L("The notices"), true};
+    case kPageGame: return {ui::L("Game"), ui::L("Matches, comfort and language"), true};
+    case kPageAccessibility: return {ui::L("Accessibility"), ui::L("Menus, colours and keys"), true};
     default:
         if (const mods::ModInfo *mod = shown_mod()) { // a mod's options: its name and version, as on DS
             static std::string version;
@@ -3921,26 +3965,25 @@ void restore_page() {
         s.replay_speed = d.replay_speed;
         s.save();
         break;
-    case kPageMisc:
-        s.achievement_popups = d.achievement_popups;
-        s.match_stats = d.match_stats;
-        s.speedrun_timer = d.speedrun_timer;
-        s.speedrun_corner = d.speedrun_corner;
-        s.save();
-        break;
-    case kPageGeneral:
+    case kPageGame:
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
+        s.match_stats = d.match_stats;
+        s.speedrun_timer = d.speedrun_timer;
+        s.speedrun_corner = d.speedrun_corner;
+        savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
+        s.save();
+        break;
+    case kPageAccessibility:
         s.color_filter = d.color_filter;
         s.color_strength = d.color_strength;
         s.ui_scale = d.ui_scale;
         s.high_contrast = d.high_contrast;
         s.reduce_flashes = d.reduce_flashes;
         s.hold_toggles = d.hold_toggles;
-        savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
         s.save();
         break;
     default: break;
@@ -4301,7 +4344,7 @@ void ask_quit() {
     g_st.confirm_modal = ConfirmModal::Quit;
     g_st.open_confirm_popup = true;
 }
-void open_general_page() { g_st.page = kPageGeneral, g_st.reset_page_scroll = true; }
+void open_game_page() { g_st.page = kPageGame, g_st.reset_page_scroll = true; }
 
 void set_state_slot(int slot) { g_st.state_slot = std::clamp(slot, 1, savestate::SLOTS); }
 int chosen_state_slot() { return g_st.chosen_slot; }
@@ -4337,14 +4380,14 @@ void set_open(bool open) {
             } else if (std::strcmp(env_page, "achievements") == 0) g_st.page = kPageAchievements;
             else if (std::strcmp(env_page, "match") == 0) g_st.page = kPageMatch;
             else if (std::strcmp(env_page, "speedrun") == 0) g_st.page = kPageSpeedrun;
-            else if (std::strcmp(env_page, "general") == 0) g_st.page = kPageGeneral;
-            else if (std::strcmp(env_page, "misc") == 0) g_st.page = kPageMisc;
+            else if (std::strcmp(env_page, "game") == 0) g_st.page = kPageGame;
+            else if (std::strcmp(env_page, "accessibility") == 0) g_st.page = kPageAccessibility;
             else if (std::strcmp(env_page, "photo") == 0) g_st.page = kPagePhoto;
             else if (std::strcmp(env_page, "mods") == 0) {
                 g_st.page = kPageMods;
                 if (const char *env_mod = std::getenv("NTR_UI_MOD")) g_st.mod = env_mod; // that mod's options, as on DS
             } else if (std::strcmp(env_page, "restore") == 0) {
-                g_st.page = kPageGeneral;
+                g_st.page = kPageGame;
                 g_st.confirm_modal = ConfirmModal::Restore;
                 g_st.open_confirm_popup = true;
             }
@@ -4764,18 +4807,23 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
             if (s.game_language == kGame[i]) game_word = i;
         for (const char *name : {ui::L("Auto"), "English", "Français", "Italiano", "Español", "Deutsch"}) words.push_back(std::string(ui::L("Game: ")) + name);
         ImGui::SetCursorScreenPos(page_lo);
-        const float globe = U(26), space = U(10), tongues_w = globe + list_width(tongues) + space + list_width(words) + (has_tool ? U(12) : 0);
-        const float tongue_x = page_lo.x + page_w - tw - tongues_w - U(6);
-        g_st.tongues_on_top = tongue_x > page_lo.x + ts.x + U(10);
-        const float tools_w = tw + (g_st.tongues_on_top ? tongues_w : 0);
-        if (g_st.tongues_on_top) {
+        // Too narrow for the two, the game's is on the Game page alone.
+        const float globe = U(26), space = U(10), menu_w = globe + list_width(tongues) + (has_tool ? U(12) : 0), game_w = space + list_width(words);
+        const float room = page_w - tw - U(6) - ts.x - U(10);
+        const bool tongues_on_top = menu_w < room, words_on_top = menu_w + game_w < room;
+        const float tools_w = tw + (tongues_on_top ? menu_w : 0) + (words_on_top ? game_w : 0);
+        const float tongue_x = page_lo.x + page_w - tools_w - U(6);
+        if (tongues_on_top) {
             draw_icon(dl, "globe", ImVec2(tongue_x + U(9), page_lo.y + U(19)), U(18), kIconBlue, rgba(11, 28, 70), 0);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
             ImGui::SetCursorScreenPos(ImVec2(tongue_x + globe, page_lo.y + U(4)));
             const int menu = list_box("top_language", tongues, tongue);
-            ImGui::SetCursorScreenPos(ImVec2(tongue_x + globe + list_width(tongues) + space, page_lo.y + U(4)));
-            const int game = list_box("top_game_language", words, game_word);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ui::L(kGameLanguageHint));
+            int game = -1;
+            if (words_on_top) {
+                ImGui::SetCursorScreenPos(ImVec2(tongue_x + globe + list_width(tongues) + space, page_lo.y + U(4)));
+                game = list_box("top_game_language", words, game_word);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ui::L(kGameLanguageHint));
+            }
             ImGui::PopItemFlag();
             if (menu >= 0 && menu != tongue) choose_languages(codes[size_t(menu)], nullptr);
             if (game >= 0 && game != game_word) choose_languages(nullptr, kGame[game]);
@@ -4835,7 +4883,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         ImGui::SetNavCursorVisible(true);
     }
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
-    if (!page_shown(g_st.page)) g_st.page = kPageGeneral; // the timer switched off, for one
+    if (!page_shown(g_st.page)) g_st.page = kPageGame; // the timer switched off, for one
     switch (g_st.page) {
     case kPageStates: draw_states_page(); break;
     case kPagePhoto: draw_photo_page(); break;
@@ -4845,8 +4893,8 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     case kPageDisplay: draw_display_page(); break;
     case kPageSound: draw_sound_page(); break;
     case kPageControls: draw_controls_page(); break;
-    case kPageGeneral: draw_general_page(); break;
-    case kPageMisc: draw_misc_page(); break;
+    case kPageGame: draw_game_page(); break;
+    case kPageAccessibility: draw_accessibility_page(); break;
     default: draw_mods_page(); break;
     }
     ImGui::PopItemFlag();

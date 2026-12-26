@@ -61,7 +61,7 @@ class AccessibilitySettingsTest(unittest.TestCase):
         self.assertIn("post_passes.configure_accessibility(", sdl)
         self.assertIn("sub_post.configure_accessibility(", sdl)
         self.assertIn("cpu_a11y.process(i,", sdl)  # software renderer frames without shader passes
-        self.assertIn("sync_accessibility(); // the pause menu's General page may have changed it", sdl)
+        self.assertIn("sync_accessibility(); // the pause menu's Accessibility page may have changed it", sdl)
         self.assertIn("if (s.hold_toggles) {", sdl)
         self.assertIn("!s.hold_toggles", sdl)
 

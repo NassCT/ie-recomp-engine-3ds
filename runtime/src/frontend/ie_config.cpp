@@ -499,7 +499,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; Button icons: auto, xbox, playstation, nintendo or keyboard.\n"
       << "button_icons = auto\n"
       << "\n"
-      << "; Accessibility (the pause menu's General page). color_filter: off, protanopia, deuteranopia or\n"
+      << "; Accessibility (the pause menu's page of that name). color_filter: off, protanopia, deuteranopia or\n"
       << "; tritanopia: recolours the finished picture so that the colours that colour vision mixes up\n"
       << "; are easier to tell apart (daltonization; greys, black and white do not change);\n"
       << "; color_strength: how much, 0 to 100 %. ui_scale: size of the pause menu and of the notices,\n"

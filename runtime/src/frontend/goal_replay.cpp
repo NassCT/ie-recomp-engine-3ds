@@ -169,7 +169,7 @@ int goal_frame() {
 
 const char *unavailable(bool rewind_on) {
     std::lock_guard lk(g_lock);
-    if (!rewind_on) return "Needs rewind (General page)";
+    if (!rewind_on) return "Needs rewind (Game page)";
     if (g.goal < 0) return "No goal yet in this match";
     return "";
 }
