@@ -42,17 +42,17 @@ class AccessibilitySettingsTest(unittest.TestCase):
 
     def test_pause_menu(self):
         ui = (FRONT / "pause_menu.cpp").read_text(encoding="utf-8")
-        self.assertIn('section_header(ui::L("ACCESSIBILITY"));', ui)
+        self.assertIn('section_header(ui::L("COLOURS AND FLASHES"));', ui)
         for row in ("a11y_filter", "a11y_strength", "a11y_scale", "a11y_contrast", "a11y_flashes", "a11y_hold"):
             self.assertIn(f'"{row}"', ui)
-        self.assertIn("changed |= accessibility_section();", ui)
+        self.assertIn("case kPageAccessibility: draw_accessibility_page(); break;", ui)
         # the notices follow the chosen size too
         self.assertEqual(ui.count("0.72f, 1.45f) * g_ui_scale;"), 2)
 
     def test_texts_in_every_language(self):
         for lang in ("fr", "it", "ja", "es", "de"):
             cat = (FRONT / "ui" / f"ui_lang_{lang}.h").read_text(encoding="utf-8")
-            for key in ("ACCESSIBILITY", "Colour filter", "Filter strength", "Menu size", "High contrast",
+            for key in ("COLOURS AND FLASHES", "Colour filter", "Filter strength", "Menu size", "High contrast",
                         "Reduce flashes", "Press instead of hold", "Protanopia", "Deuteranopia", "Tritanopia"):
                 self.assertIn(f'{{"{key}",', cat, f"{lang}: {key}")
 

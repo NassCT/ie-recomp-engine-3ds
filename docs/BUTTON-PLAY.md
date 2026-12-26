@@ -79,7 +79,7 @@ The words and pictures of the game that name the stylus or the console's buttons
 
 ## Text speed
 
-Pause › General › **Text speed**, as in the DS games: *As in the game* (default), *Fast* (three letters a frame) or
+Pause › Game › **Text speed**, as in the DS games: *As in the game* (default), *Fast* (three letters a frame) or
 *Instant* (each page at once). `[game] text_speed = game | fast | instant`. The game writes a page from a count it raises
 on each frame (100 is one letter; negative, the whole page: what A does during a page). `game/text_speed.h` raises that
 count before the game reads it; the game still writes every letter, and a page still waits for A.

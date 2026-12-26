@@ -155,7 +155,7 @@ yet seen in game.
 ## The match difficulty
 
 `game/match_ai.{h,cpp}`, the design of the DS engine's `match_ai.cpp`. `[game] match_difficulty` = `normal`, `hard`,
-`expert` (`NTR_MATCH_DIFFICULTY` for a test), Pause › General. On each frame of open play, in a match of 11 or of four, on the
+`expert` (`NTR_MATCH_DIFFICULTY` for a test), Pause › Game. On each frame of open play, in a match of 11 or of four, on the
 game's thread, the place of some orders is written, only for rivals who are not the keeper and only in an ordinary run
 (`0x0B`, `0x02`, `0x0E`, `0x2D`, `0x2F`):
 
