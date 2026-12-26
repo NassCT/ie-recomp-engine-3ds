@@ -2144,6 +2144,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, s.prefer_integrated_gpu);
+            // SDL turns its own checks on unless told otherwise. Since 3.4.18 they compare each viewport with the
+            // size of the last target begun on the whole device, by any thread: the game's pass and the window's
+            // run at the same time, so a right viewport was now and then refused, and the picture drawn too big.
+            // YW2_GPU_CHECKS=1 brings them back, to look for a mistake of ours.
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
+                                   std::getenv("YW2_GPU_CHECKS") != nullptr);
             if (s.video_api == "vulkan")
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
             else if (s.video_api == "metal")
