@@ -1170,7 +1170,7 @@ inline constexpr UiText kUiJapanese[] = {
     {"Original 3DS",
      "3DSオリジナル"},
     {"Original 3DS: 30 pictures a second, as on the console. 60 FPS and Unlimited draw others in between, for a smoother picture; Unlimited makes your PC work harder.",
-     "オリジナル3DS：ゲーム機と同じ1秒30枚。60 FPSとむせいげんは、間の絵も描いてなめらかにします。むせいげんはPCの負担が増えます。"},
+     "オリジナル3DS：ゲーム機と同じ30 FPS。60 FPSとむせいげんは、間の絵も描いてなめらかにします。むせいげんはPCの負担が増えます。"},
     {"Original DS",
      "DSオリジナル"},
     {"Original, sharp",
