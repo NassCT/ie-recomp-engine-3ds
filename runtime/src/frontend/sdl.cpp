@@ -1690,7 +1690,7 @@ void play_audio(const int16_t *samples, int frames) {
     wav_dump.write(samples, frames);
     std::lock_guard lk(audio_lock);
     if (!audio_stream || audio_paused) return;
-    if (audio_fast_forward || audio_rewinding) {
+    if (audio_rewinding) {
         audio_pacer.next(audio_pacer.target(), frames, 0, true);
         audio_underrun_samples.store(0, std::memory_order_relaxed);
         return;
@@ -1710,7 +1710,7 @@ void play_audio(const int16_t *samples, int frames) {
     if (audio_device_resumed && !was_gap) audio_period_min_queued = std::min(audio_period_min_queued, queued);
     const uint32_t prev_underruns = audio_pacer.stats().underruns;
     const audio::AudioPacer::Decision d =
-        audio_pacer.next(queued, frames, effective_underrun, false, 0, silent_frame);
+        audio_pacer.next(queued, frames, effective_underrun, audio_fast_forward, 0, silent_frame);
     if (audio_pacer.stats().underruns > prev_underruns) {
         audio_period_underruns++;
         audio_starves.fetch_add(1, std::memory_order_relaxed);
@@ -2779,6 +2779,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     float pip_grab_x = 0.0f, pip_grab_y = 0.0f;
     uint64_t pip_edit_hold_until = 0;
     BlankPipTracker blank_pip_tracker;
+    // black for a second: the end of a scene, not the moment between two, where the small screen would go and come
+    // back and the large one move twice
+    blank_pip_tracker.hide_frames = 30;
     SmallScreenLift small_lift;
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
@@ -4982,13 +4985,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             update_window_titles();
             {
                 std::lock_guard lk(audio_lock);
+                // as on DS: heard at its speed, by the frames that find room (AudioPacer), which also takes
+                // it back to normal: what waits then is at most what waits at any other time
                 audio_fast_forward = ff_active;
-                if (ff_active) {
-                    fade_out_audio_locked();
-                } else if (!audio_paused) {
-                    if (audio_stream) SDL_SetAudioStreamFrequencyRatio(audio_stream, 1.0f);
-                    restart_audio_locked();
-                }
             }
         } else if (ff_active && kernel::speed() != ff_state.effective_kernel_speed()) {
             kernel::set_speed(ff_state.effective_kernel_speed());
@@ -5154,7 +5153,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (primary_idle_frames < 4) ++primary_idle_frames;
                 last_blank_game_frames = cur_gf;
             }
-            const bool frame_tick = primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv));
+            // both black: between two scenes, which says nothing of the small screen: it stays as it is
+            const bool between_scenes = !screen_has_frame[layout.first] || screen_solid_black[layout.first];
+            const bool frame_tick =
+                !between_scenes && (primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv)));
             if (!single_pip_eligible || pip_interacting || !secondary_black ||
                 small_idx != blank_pip_tracker.tracked_screen || frame_tick) {
                 if (blank_pip_tracker.update(secondary_black, single_pip_eligible, pip_interacting, small_idx) ||
