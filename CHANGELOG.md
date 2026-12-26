@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Modifié
+- **L'Expert est nettement plus fort** (demande de Nass, comme sur IE1 et IE2) : les adversaires ont 80 % de statistiques en plus (40 % avant), et au moins 150 % de celles de ton équipe (120 % avant). En plus, leurs tirs se règlent sur ton gardien et leur gardien sur ton meilleur tireur, même s'ils sont très au-dessus du reste de ton équipe. Normal et Difficile ne changent pas.
 - **Une page « Divers »** (demande de Nass ; menu Pause), comme sur IE1 et IE2 : les notifications de succès, les statistiques de match et le chrono quittent Général.
 - **Une nouvelle façon de jouer les matchs avec les boutons, comme sur IE1 et IE2** (demande de Nass, essai ; Pause › Commandes › « Match avec les boutons », `[game] button_style = second`). **Éteinte au départ.**
   - Le joueur s'arrête quand on lâche le stick. Sans le ballon, le mieux placé est choisi tout seul ; celui qui va recevoir une passe l'est tout de suite.
@@ -31,6 +32,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Des réglages rangés, pas retirés** (feuille de route 7.6, demande de Nass) : « Lissage des contours » (SMAA), « Lissage des textures » et « Inverser les écrans » sont dans Affichage ; « Textures HD », « Filtre d'écran » et, page Son, « Mémoire tampon audio » sont dans Avancé. Les personnages des villes sont nets au départ : leurs pixels ne sont fondus, comme sur la 3DS, qu'avec « Lissage des textures ».
 
 ### Ajouté
+- **Le contenu du Nintendo Network, sans connexion** (demande de Nass, comme sur IE1 et IE2) : écran titre, Multijoueur › « Connexion Nintendo Network » › « Mettre à jour ? ». Le service a fermé en 2024 et le jeu répondait « Échec du téléchargement ». Il débloque maintenant ce qui était sur la cartouche : 32 articles à l'Étoffe des héros (22 techniques, 4 tickets, 2 clés, 4 maillots) et 60 joueurs à recruter. Rien ne change tant qu'on n'appuie pas sur « Oui ». Détails : `docs/CLOSED-SERVICES.md`. Test `test_closed_services`.
 - **Changer l'aspect d'une technique : `tools/ie3_technique.py`** (feuille de route 7.6, demande de Nass) : l'outil sort de la cartouche les images du film d'une technique (flammes, traînées, fond, titre), les repeint ou reprend celles retouchées à la main, écrit le nouveau nom avec les lettres du jeu et fabrique le mod. Vu en match : « The Dawn », rouge et bleue, devient « Yin yang », blanche et noire. Les mouvements ne changent pas. Détails : `docs/IE3-TECHNIQUES.md`.
 - **Afficher les FPS** (feuille de route 7.6, demande de Nass, comme sur IE1 et IE2 ; Pause › Affichage, `[video] show_fps`, éteint au départ) : les images par seconde dans le coin en haut à gauche du jeu, visibles aussi en plein écran. Avec « Fluide » ou « Sans limite », le chiffre, comme celui du titre de la fenêtre, compte aussi les images ajoutées.
 - **IE3 suit l'écran au-delà de 60 images par seconde, comme IE1 et IE2** (feuille de route 7.6, demande de Nass) : « Fluide » suit l'écran à partir de 70 Hz (120, 144 Hz…), et « Sans limite » (`[video] fps_cap = unlimited`) monte jusqu'à 360. Le jeu garde ses 30 images par seconde, sa vitesse et son son : les images en plus sont calculées entre deux des siennes. Le jeu passe d'abord : si le PC n'a plus de temps libre, il n'y a plus d'images en plus, et elles reviennent quand il en a. Une fenêtre réduite ou cachée reste à 60. Test `test_smooth_clock`.
@@ -109,8 +111,10 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Le petit écran ne disparaît plus pour un court passage au noir** : il ne se cache qu'après une seconde.
+- **L'accélération s'entend**, comme dans Inazuma Eleven 1 et 2.
 - **L'image ne saute plus d'un coup** : sous Windows, un écran pouvait être dessiné trop gros pendant une ou deux images.
-- **Un petit arrêt du jeu ne devrait plus faire répéter le dernier bout de son** : du silence le remplace. En ouvrant le menu Pause, le son s'arrête tout de suite.
+- **Un petit arrêt du jeu ne fait plus répéter le dernier bout de son** : du silence le remplace. En ouvrant le menu Pause, le son s'arrête tout de suite.
 - **Le journal n'annonce plus d'images de « 2000 ms » après un passage dans une autre fenêtre**, et le jeu ne propose plus pour ça une 3D plus basse. Le journal note aussi quand le jeu donne son son en retard.
 - **Une sauvegarde rapide faite juste avant de quitter n'est plus perdue** : le jeu finit de l'écrire avant de se fermer ou de redémarrer.
 - **Des réglages illisibles un instant (antivirus) ne sont plus remplacés par ceux par défaut.**

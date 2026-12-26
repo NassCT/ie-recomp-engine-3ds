@@ -6,8 +6,8 @@
 //    movement, at their own speed). Our ball holder is pressed, our forwards are marked goal-side, a loose ball is
 //    chased, and when the rivals have the ball their forwards run into the space ahead. The game's AI keeps every
 //    decision it makes; only where its players stand changes.
-//  - stats: the seven stats a match uses are at least 110 or 140 % of the player's own, and enough for the mean of
-//    his team to be 90 or 120 % of ours.
+//  - stats: the seven stats a match uses are at least 110 or 180 % of the player's own, and enough for the mean of
+//    his team to be 90 or 150 % of ours; in expert their shots also follow our keeper, and their keeper our best shot.
 //
 // Between two frames only the rivals' stats as they were are kept (Given), to put them back when the level is lowered
 // during a match. They are trusted only while the bytes in memory are those written: savestates and rewind are safe.
@@ -40,6 +40,7 @@ struct Tuning {
     int runners;      // rival forwards running into space when they have the ball
     int stat_percent; // the rivals' stats, in percent of their own
     int share;        // and what their team's mean is worth at least, in percent of ours (0: no matter ours)
+    int goal;         // the same for their best shot against our keeper, and their keeper against our best shot
 };
 const Tuning &tuning(int level);
 // The stat a rival plays with, from his own and the means of the two teams: 20 % more is nothing for a team of

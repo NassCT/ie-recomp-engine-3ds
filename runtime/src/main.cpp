@@ -4,6 +4,7 @@
 #include "mods.h"
 #include "frontend/frontend.h"
 #include "frontend/handoff.h"
+#include "game/closed_services.h"
 #include "game/one_eye.h"
 #include "game/save_store.h"
 #include "game_code.h"
@@ -59,6 +60,7 @@ void game_main(const char *dump_path) {
     savestate::init(stem ? stem : "ie3");
     kernel::init(game);
     game::one_eye::install();
+    game::closed_services::install();
     kernel::run(game);
 }
 

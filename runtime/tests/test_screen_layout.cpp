@@ -517,6 +517,13 @@ static void test_blank_pip_tracker_hysteresis() {
 
     tr.reset();
     CHECK(!tr.hidden && tr.blank_streak == 0 && tr.tracked_screen == -1);
+
+    // The window waits for a second of black (30 of the game's frames): a short cut between two scenes hides nothing.
+    tr.hide_frames = 30;
+    for (int i = 0; i < 29; ++i) CHECK(!tr.update(true, true, false, 1) && !tr.hidden);
+    CHECK(!tr.update(false, true, false, 1) && tr.blank_streak == 0);
+    for (int i = 0; i < 29; ++i) CHECK(!tr.update(true, true, false, 1));
+    CHECK(tr.update(true, true, false, 1) && tr.hidden);
 }
 
 static void test_hide_blank_pip_layout_and_touch() {
