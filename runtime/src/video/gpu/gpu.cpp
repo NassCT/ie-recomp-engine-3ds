@@ -516,6 +516,7 @@ bool cur_skip = true;
 float cur_ky = 1.0f; // widescreen: clip-space y factor for triangles that keep their size
 uint32_t cur_cull = 0;
 uint32_t cur_tex0 = 0; // texture unit 0's address, to recognize a HUD element between frames
+SDL_GPUSampler *cur_sharp[3] = {}; // without the texture smoothing, for a unit that has it (end_draw)
 uint32_t cur_tris = 0; // triangles of the current draw so far, culled or not
 // a viewport reaching past its target (see fit_viewport): clip-space x and y become
 // a * x + b * w, so the triangles land where the game's viewport would have put them
@@ -2398,7 +2399,7 @@ void begin_draw() {
     int sampled = 0;
     bool tex0_opaque = false;
     for (int unit = 0; unit < 3; unit++) {
-        d.tex[unit] = dummy_tex, d.samp[unit] = nearest_clamp;
+        d.tex[unit] = dummy_tex, d.samp[unit] = nearest_clamp, cur_sharp[unit] = nullptr;
         Texture t = load_texture(unit);
         if (!t.data || !(used[3 + unit] || lighting_reads_tex)) continue;
         bool is_hd = false, controls = false, opaque = false;
@@ -2413,6 +2414,7 @@ void begin_draw() {
         const bool allow_linear = (smooth_textures() && world) || is_hd;
         // Ours is larger than the original, whose pixels stay sharp in it.
         d.samp[unit] = sampler(controls || (allow_linear && t.mag_linear), controls || (allow_linear && t.min_linear), t.wrap_s, t.wrap_t);
+        cur_sharp[unit] = !controls && !is_hd && resolution_scale() > 1 && allow_linear ? sampler(false, false, t.wrap_s, t.wrap_t) : nullptr;
         int wrap_t_mode = 0;
         switch (t.wrap_t & 7) {
         case 2:
@@ -2962,10 +2964,22 @@ void scale_hud(uint32_t first, uint32_t count, float k) {
     }
 }
 
+// A picture stood up in the 3D world, facing the camera (the characters of the towns, drawn as pixels): all of it is as far.
+bool faces_camera(const GpuVertex *v, uint32_t count) {
+    if (count < 3 || std::fabs(v[0].pos[3] - 1.0f) < 1e-4f) return false; // 1: no perspective
+    return std::all_of(v, v + count, [&](const GpuVertex &p) { return std::fabs(p.pos[3] - v[0].pos[3]) <= 1e-3f * std::fabs(v[0].pos[3]); });
+}
+
 void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
     cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
+    // The texture smoothing leaves those pictures alone, whatever the camera zoom.
+    if (cur_sharp[0] || cur_sharp[1] || cur_sharp[2]) {
+        if (faces_camera(vertices.data() + cur.first, cur.count))
+            for (int unit = 0; unit < 3; unit++)
+                if (cur_sharp[unit]) cur.samp[unit] = cur_sharp[unit];
+    }
     if (cur.count && cur.color->screen == ScreenKind::Top && cur_ky != 1.0f && draw_geom.valid) {
         // rough place: an element that moves a little (a bar filling) is still the same one
         uint64_t qx = uint64_t(int((draw_geom.xlo + 2.0f) * 10.0f)), qy = uint64_t(int((draw_geom.ylo + 2.0f) * 10.0f));

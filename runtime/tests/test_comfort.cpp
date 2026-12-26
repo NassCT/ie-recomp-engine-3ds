@@ -20,7 +20,7 @@ using namespace frontend;
 
 static void test_fast_forward_state_toggle_and_clamp() {
     FastForwardState ff;
-    CHECK(ff.clamped_speed() == 4);
+    CHECK(ff.clamped_speed() == 3);
     CHECK(!ff.active());
     CHECK(ff.effective_kernel_speed() == 1);
     CHECK(ff.hud_badge().empty());

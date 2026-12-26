@@ -235,6 +235,57 @@ struct Voice {
 
     std::array<Sample, SAMPLES_PER_FRAME> frame{};
 
+    // A short ring the game keeps refilling (its streamed music and voices): what each place held a lap ago.
+    // When the game stops for a moment (a loading, a slow frame), the ring still turns and the same scrap is
+    // heard again and again: those laps are silent instead. A loop that never changed is a sound of its own.
+    static constexpr uint32_t LONGEST_RING = 16384;
+    std::vector<uint32_t> lap;
+    std::vector<uint8_t> lap_known;
+    uint32_t lap_addr = 0;
+    bool refilled = false;
+    float level = 1.0f; // 0 while silent for that
+
+    // whether the next frame of the ring is what was played there a lap ago
+    bool stale_ring() {
+        if (!is_streaming_pcm16() || !cur_length || cur_length > LONGEST_RING) return false;
+        const uint32_t bytes = cur_stereo ? 4 : 2;
+        const uint8_t *p = pica::phys(cur_addr & ~1u, cur_length * bytes);
+        if (!p) return false;
+        if (lap_addr != cur_addr || lap.size() != cur_length) {
+            lap.assign(cur_length, 0);
+            lap_known.assign(cur_length, 0);
+            lap_addr = cur_addr, refilled = false;
+        }
+        const uint32_t count = std::min(cur_length, uint32_t(std::ceil(double(rate) * SAMPLES_PER_FRAME)));
+        bool same = true, sound = false;
+        for (uint32_t i = 0; i < count; i++) {
+            const uint32_t at = (sample_number + i) % cur_length;
+            uint32_t now = 0;
+            std::memcpy(&now, p + size_t(at) * bytes, bytes);
+            if (lap_known[at] && lap[at] != now) refilled = true;
+            if (!lap_known[at] || lap[at] != now) same = false;
+            sound |= now != 0;
+            lap[at] = now, lap_known[at] = 1;
+        }
+        return same && sound && refilled;
+    }
+
+    void forget_lap() {
+        lap.clear();
+        lap_known.clear();
+        refilled = false;
+        level = 1.0f;
+    }
+
+    void fade_to(float target) {
+        if (level == 1.0f && target == 1.0f) return;
+        for (int i = 0; i < SAMPLES_PER_FRAME; i++) {
+            const float k = level + (target - level) * float(i + 1) / float(SAMPLES_PER_FRAME);
+            for (int c = 0; c < 2; c++) frame[i][c] = int16_t(float(frame[i][c]) * k);
+        }
+        level = target;
+    }
+
     bool empty() const { return pos >= samples.size(); }
 
     bool is_streaming_pcm16() const { return cur_looping && cur_format == PCM16 && cur_addr != 0; }
@@ -475,6 +526,13 @@ struct Voice {
         sample_number += uint32_t(i);
     }
 
+    // `late`: the game has not answered for a while, so a note it holds would sound on and on
+    void play(bool late) {
+        const bool stale = stale_ring();
+        generate();
+        fade_to(stale || (late && cur_looping) ? 0.0f : 1.0f);
+    }
+
     void generate() {
         frame.fill({});
         // a looping PCM16 buffer may be refilled while it plays (streamed music):
@@ -612,6 +670,8 @@ uint16_t current_counter() {
 }
 
 uint16_t consumed_counter = 0; // the frame counter of the region the last frame read
+constexpr int LATE_FRAMES = 20; // ~100 ms
+int unanswered = 0;             // frames in a row played without the game's answer
 
 } // namespace
 
@@ -623,6 +683,7 @@ void reset() {
     frame_aux_enabled[0] = frame_aux_enabled[1] = false;
     frame_region_one = false;
     consumed_counter = current_counter();
+    unanswered = 0;
 }
 
 bool game_answered() { return current_counter() != consumed_counter; }
@@ -667,6 +728,10 @@ void state(state::Io &io) {
     io.value(frame_aux_enabled);
     io.flag(frame_region_one);
     io.value(consumed_counter);
+    if (!io.saving()) {
+        unanswered = 0;
+        for (Voice &v : voices) v.forget_lap();
+    }
 }
 
 void state_buffers(state::Io &io) {
@@ -684,6 +749,7 @@ VoiceDebugStats voice_debug_stats(int index) {
 }
 
 void begin_frame() {
+    unanswered = game_answered() ? 0 : std::min(unanswered + 1, 1 << 20);
     frame_region_one = region1_is_current();
     Region read{mem::ptr(frame_region_one ? REGION1 : REGION0)};
     consumed_counter = read.u16(FRAME_COUNTER);
@@ -709,7 +775,7 @@ void mix_frame(int16_t *out_stereo) {
     for (auto &bus : mixes) bus.fill({});
     for (int i = 0; i < SOURCES; i++) {
         Voice &v = voices[i];
-        if (v.enabled) v.generate();
+        if (v.enabled) v.play(unanswered > LATE_FRAMES);
         for (int m = 0; m < 3; m++) v.mix_into(mixes[m], m);
     }
 

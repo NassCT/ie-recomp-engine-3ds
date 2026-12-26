@@ -2144,6 +2144,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, s.prefer_integrated_gpu);
+            // SDL turns its own checks on unless told otherwise. Since 3.4.18 they compare each viewport with the
+            // size of the last target begun on the whole device, by any thread: the game's pass and the window's
+            // run at the same time, so a right viewport was now and then refused, and the picture drawn too big.
+            // YW2_GPU_CHECKS=1 brings them back, to look for a mistake of ours.
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
+                                   std::getenv("YW2_GPU_CHECKS") != nullptr);
             if (s.video_api == "vulkan")
                 SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
             else if (s.video_api == "metal")
@@ -2262,10 +2268,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
 
     // apply the settings
-    bool hw_vsync = false, free_running = false;
+    bool hw_vsync = false, free_running = false, presents_at_once = false;
     const auto apply_vsync = [&] {
         hw_vsync = s.vsync && !free_running && SDL_SetRenderVSync(renderer, 1);
         if (!hw_vsync) SDL_SetRenderVSync(renderer, 0);
+        // Without a limit the pictures must not wait for the display. SDL's "no vsync" is a mailbox on Direct3D 12 and Vulkan, which
+        // Windows may still empty once per refresh (360 pictures at most on a 360 Hz screen): immediate goes past it, and may tear.
+        SDL_GPUDevice *gpu = SDL_GetGPURendererDevice(renderer);
+        if (!gpu || hw_vsync || (!free_running && !presents_at_once)) return;
+        const bool mailbox = !free_running && SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_MAILBOX);
+        if (!mailbox && !SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) return;
+        presents_at_once = free_running;
+        SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mailbox ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_IMMEDIATE);
     };
     apply_vsync();
     SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
@@ -3148,13 +3162,28 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return out;
     };
 
+    // The game is about to stop on its next frame, which takes a moment to keep (up to 250 ms): the sound stops
+    // now, or the last scrap of it would be heard again and again meanwhile.
+    auto hush = [&] {
+        std::lock_guard lk(audio_lock);
+        audio_paused = true;
+        fade_out_audio_locked();
+    };
     auto set_game_paused = [&](bool p, bool menu = true) {
         if (!p) {
             freeze_view = back_to_freeze = false;
             close_preview(true);
             preview_st.tape = {};
         }
-        if (preview_st.asked) preview_st.asked = 0, pica::gx_capture::cancel(); // paused another way meanwhile
+        if (preview_st.asked) { // paused another way meanwhile
+            preview_st.asked = 0;
+            pica::gx_capture::cancel();
+            if (!p && !paused) { // or not at all
+                std::lock_guard lk(audio_lock);
+                audio_paused = false;
+                restart_audio_locked();
+            }
+        }
         if (paused == p) return;
         paused = p;
         session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
@@ -3211,6 +3240,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         pica::gx_capture::request();
         preview_st.asked = std::max<uint64_t>(SDL_GetTicks(), 1);
+        hush();
     };
 
     // the pause shortcut: pauses, freezes on a double press, resumes (as on DS, run_pause)
@@ -3594,6 +3624,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         photo_st.asked = SDL_GetTicks();
         preview_st.asked = 0; // this frame is the photo's
         if (paused) set_game_paused(false);
+        hush();
     };
     auto open_photo_now = [&](pica::gx_capture::Tape tape) {
         photo_st.asked = 0;
@@ -5746,6 +5777,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 perf_frame(work_ns, present_elapsed_ns, budget_ns);
             }
         }
+        // Not judged now (another window in front, the menu, fast forward): the work of these frames goes, or
+        // the next one judged would count it all (« 2000 ms » in the log, a warning for nothing).
+        if (!bench.running() && (paused || ff_active || !focus.any())) pica::take_frame_timing();
         if (ff_active || rewind_held()) slow_skip = true;
         {
             const uint64_t now = SDL_GetTicksNS();
