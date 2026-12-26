@@ -16,6 +16,8 @@ and entries in each language file (fr.md…). tools/release_notes.py puts them i
 - **Your keys in the game's texts**: on the English, French and German texts, dialogues and menus show your own keys instead of the stylus.
 - **Match difficulty and text speed, as on DS**: Normal, Hard or Expert in 11-on-11 matches, and text at the game's pace, fast or instant.
 - **Play with a controller only**: a stick moves a stylus cursor on the bottom screen, so the touch screen works on a TV or a handheld PC.
+- **The Nintendo Network content, without a connection**: the service has closed, so "Update?" (the game's Multiplayer menu) unlocks 32 shop items and 60 players to recruit directly.
+- **"Link +" without a second console** (Team Ogre Attacks!): 76 players to recruit and 32 sets of items, already on the cartridge.
 - **Your save, safer**: the game is also kept in a readable .iesave file; the console's save file stays next to it for the launcher and the editors.
 - **Accessibility, as on DS**: colour filters for colour blindness, pause menu size, high contrast, fewer flashes and "Press instead of hold".
 - **Achievements and Discord**: 32 achievements in six languages, and a Discord presence that shows where you are and the score of a match.
