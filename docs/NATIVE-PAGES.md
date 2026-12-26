@@ -341,10 +341,10 @@ spot at +0x60, before and after at +0x68 and +0x6C, the same of the stat that we
 
 ## The game's settings
 
-"System", "Paramètres" opens no page: the pause menu has them, first on its General page, from the start of a game on (not over the game's own
+"System", "Paramètres" opens no page: the pause menu has them, on its Sound and Controls pages, from the start of a game on (not over the game's own
 screen, nor in a goal watched again). What holding B does, what the
 sound is set for, and the game's own levels of the music and the effects. With the game's own screens, the game's screen opens as before and the
-General page has them too.
+same pages have them too.
 
 They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the
 music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them while the pause menu stops the game, and on the next frame calls what its screen calls:

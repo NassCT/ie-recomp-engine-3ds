@@ -3829,7 +3829,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto start_replay = [&] {
         if (!goal_replay::switched_on()) return;
         if (!s.rewind) {
-            show_message(ui::L("Needs rewind (General page)"));
+            show_message(ui::L("Needs rewind (Game page)"));
             return;
         }
         const char *why = "";
@@ -5035,7 +5035,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
         sync_picture_rate();
         const uint64_t render_start_ns = SDL_GetTicksNS();
-        sync_accessibility(); // the pause menu's General page may have changed it
+        sync_accessibility(); // the pause menu's Accessibility page may have changed it
         bool need_layout = false;
         {
             // more than 60 pictures a second: the ones for this moment, whatever the last VBlank gave
@@ -5550,7 +5550,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         if (game::pages::settings_asked()) {
-            pause_menu::open_general_page();
+            pause_menu::open_game_page();
             open_menu();
         }
         if (!menu_shot_path.empty() && !menu_shot_opened && top_frames >= menu_shot_frame) {
