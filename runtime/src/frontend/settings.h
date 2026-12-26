@@ -173,6 +173,7 @@ struct Settings {
     bool ie_ini_active = false;
     std::filesystem::path ie_ini_path;
     mutable IniFile ie_ini;
+    bool ie_ini_unread = false; // it exists but could not be read: never written over with the defaults
 
     Settings() { reset_controls(); }
     void reset_controls();

@@ -7,10 +7,13 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <system_error>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -463,7 +466,17 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     ie_ini_path = path;
     ie_ini_active = true;
     bool loaded = ie_ini.load(path);
-    if (!loaded) {
+    std::error_code ec;
+    ie_ini_unread = !loaded && (std::filesystem::exists(path, ec) || ec);
+    for (int n = 0; ie_ini_unread && n < 10; n++) { // held for an instant by another program (an antivirus)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        loaded = ie_ini.load(path);
+        ie_ini_unread = !loaded;
+    }
+    if (ie_ini_unread) {
+        ie_ini.parse(default_ie3_ini(game_title, first_language));
+        LOG("config: can't read %s: default settings this time, the file stays as it is", path.string().c_str());
+    } else if (!loaded) {
         ie_ini.parse(default_ie3_ini(game_title, first_language));
         ie_ini.save(path);
         LOG("config: wrote default settings to %s", path.string().c_str());
@@ -678,6 +691,10 @@ void Settings::save() const {
             v.gamepad[SHORTCUT_IE_KEYS[i]] = std::move(gp);
         }
 
+        if (ie_ini_unread) {
+            write_failed = true;
+            return;
+        }
         store_ie_values(ie_ini, v);
         write_failed = !ie_ini.save(ie_ini_path);
         propagate_ie3_controls(ie_ini_path, v);

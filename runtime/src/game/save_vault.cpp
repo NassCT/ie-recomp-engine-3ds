@@ -365,8 +365,13 @@ bool SaveVault::commit(const Image &image, const SaveInfo &info, std::string &er
 }
 
 void SaveVault::removed(std::vector<std::string> &notes) {
-    set_aside(ours_, "removed", notes);
+    const bool kept = set_aside(ours_, "removed", notes);
     std::error_code ec;
+    if (!kept) { // the history can't be written (a full disk): it stays here under another name
+        fs::path aside = ours_;
+        aside += ".removed";
+        fs::rename(ours_, aside, ec);
+    }
     for (const fs::path &file : {ours_, part_, console_}) fs::remove(file, ec);
 }
 
@@ -374,7 +379,7 @@ bool SaveVault::companion(const std::string &name) {
     const auto ends = [&](std::string_view end) {
         return name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0;
     };
-    return name == "history" || ends(".iesave") || ends(".iesave.part") || ends(".tmp");
+    return name == "history" || ends(".iesave") || ends(".iesave.part") || ends(".iesave.removed") || ends(".tmp");
 }
 
 std::vector<std::string> SaveVault::keep_copy(const std::string &name, size_t keep, std::string &error) {
