@@ -7,6 +7,7 @@
 #include "frontend/handoff.h"
 #include "frontend/session.h"
 #include "game_code.h"
+#include "kernel/fiber.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "memory.h"
@@ -365,6 +366,8 @@ void use_fault_stack() {}
 
 void install_fault_handler() {
     SetUnhandledExceptionFilter(on_unhandled_exception);
+    // the game's threads run on fibers
+    fiber::crash_filter = [](void *info) -> long { return on_unhandled_exception(static_cast<EXCEPTION_POINTERS *>(info)); };
     signal(SIGABRT, on_abort);
     std::set_terminate(on_terminate);
     if (AddVectoredExceptionHandler(1, on_write_fault)) mem::write_faults_handled();
