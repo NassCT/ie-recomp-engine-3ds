@@ -18,12 +18,11 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Des réglages plus courts, les mêmes que sur IE1 et IE2** (feuille de route 7.6, demande de Nass) :
   - Un choix de trois valeurs ou plus est une liste qui s'ouvre, à la place des rangées de boutons.
   - Un bouton coupe le son, à côté du volume.
-  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d’origine, Fluide, Sans limite ou Limité à 30.
+  - « 3D à 60 images/s » et « Fréquence d'images » deviennent un seul réglage, « Images par seconde » : 3DS d’origine (30 FPS), 60 FPS ou Illimité.
   - La résolution 3D va jusqu'à ×8 (3200 × 1920), comme sur IE1 et IE2.
   - « Jouer avec les boutons » (page Commandes, `[game] button_play`) : désactivé, un match se joue au stylet ou à la souris, comme sur la 3DS.
   - Les noms des touches sont traduits dans la page Commandes, et les textes longs tiennent dans les cartes des sauvegardes rapides et sur la console dessinée.
   - Le bas de la page Commandes est rangé en trois groupes ; les succès passent à la fin, sous « En plus ».
-  - Le succès « Pro du double écran » se gagne aussi en plaçant le petit écran où on veut (clic droit).
   - Le zoom caméra part de 100, la vue du jeu, et va jusqu'à 60. Un fichier resté à 90, l'ancienne valeur de départ, passe à 100 une seule fois ; un autre choix ne change pas.
   - Les polices s'appellent « Originale », « Originale, nette » et « Moderne » ; leur dessin ne change pas.
   - « Son mono » n'est plus dans le menu, comme sur IE1 et IE2 ; le fichier de réglages le garde (`[audio] mono`).
@@ -112,6 +111,9 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Images par seconde dans le titre de la fenêtre, comme sur IE1 et IE2** : « Inazuma Eleven 3 - Team Ogre Attacks! - 30.0 fps », mis à jour chaque seconde, suivi de [<< retour en arrière], [>> accélération], [A automatique] ou [test de performance] selon ce qui est en cours (mêmes textes que les jeux DS, même place, toujours affiché comme sur DS, sans réglage). Le nombre compte les images que le jeu dessine sur l'écran du haut. Vérifié dans une fenêtre X11 : environ 60 fps au démarrage, 239,5 fps avec l'avance rapide ×4.
 
 ### Corrigé
+- **Les textes des boutons ne glissent plus d'un bouton à l'autre** en 60 FPS ou en illimité : on le voyait dans Multijoueur en validant un choix.
+- **Les personnages suivent mieux le décor** en 60 FPS ou en illimité : ils ne se figent plus une image quand leur dessin change.
+- **Le succès « Pro du double écran »** demande d'ouvrir la deuxième fenêtre ; déplacer le petit écran ne le donne plus.
 - **Un randomizer ne fait plus planter le jeu** (trouvé par Nass, Foudre céleste, Rue commerçante) : il pouvait donner une technique déjà évoluée (V2, L5…) à un joueur dont la nouvelle technique n'évolue pas. Les mods déjà faits sont réparés au lancement.
 - **Un plantage laisse enfin sa trace sous Windows** : quand il arrivait dans le code du jeu, Windows fermait le programme sans prévenir et le journal s'arrêtait net. La cause, l'endroit et la ligne de fin y sont maintenant écrits. La première ligne de la partie donne aussi le commit du moteur.
 - **Le petit écran ne disparaît plus pour un court passage au noir** : il ne se cache qu'après une seconde.

@@ -604,12 +604,12 @@
         "de": "Doppelbildschirm-Profi"
       },
       "description": {
-        "en": "In widescreen, move the small screen where you want it (right click).",
-        "fr": "En écran large, place le petit écran où tu veux (clic droit).",
-        "it": "In widescreen, metti lo schermo piccolo dove vuoi (clic destro).",
-        "ja": "ワイドスクリーンで小さい画面を動かす(右クリック)。",
-        "es": "En pantalla ancha, coloca la pantalla pequeña donde quieras (clic derecho).",
-        "de": "Verschiebe im Breitbild den kleinen Bildschirm, wohin du willst (Rechtsklick)."
+        "en": "Open the second window (Pause › Display).",
+        "fr": "Ouvre la deuxième fenêtre (Pause › Affichage).",
+        "it": "Apri la seconda finestra (Pausa › Schermo).",
+        "ja": "別ウィンドウを開く(一時停止 › 表示)。",
+        "es": "Abre la segunda ventana (Pausa › Pantalla).",
+        "de": "Öffne das zweite Fenster (Pause › Anzeige)."
       }
     },
     {

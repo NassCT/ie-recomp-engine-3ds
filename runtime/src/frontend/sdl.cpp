@@ -2764,14 +2764,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     SDL_Texture *lcd_mask = nullptr;
     uint64_t next_present_ns = 0;
     uint64_t last_present_ns = 0;
-    // The in-between frames ([video] interpolate_3d): one for each refresh of the screen or, without a
+    // The in-between frames ([video] interpolate_3d): 60 pictures a second or, without a
     // limit (fps_cap = unlimited), as many as the PC draws; the window then does not wait for the screen,
     // but only as long as there are such frames. A window nobody sees gets the usual 60.
     const auto sync_picture_rate = [&] {
         const bool unlimited = s.fps_cap == 0 && s.frame_interpolation;
         const bool seen = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED));
         static const char *const test_rate = std::getenv("YW2_RATE");
-        pica::set_picture_rate(!seen ? 60.0 : test_rate ? std::atof(test_rate) : unlimited ? 1000.0 : double(disp_hz));
+        pica::set_picture_rate(!seen ? 60.0 : test_rate ? std::atof(test_rate) : unlimited ? 1000.0 : s.frame_interpolation ? 60.0 : double(disp_hz));
         const bool free = unlimited && pica::picture_rate() > 0;
         if (free == free_running) return;
         free_running = free;
@@ -4094,7 +4094,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             apply_layout();
             s.save();
-            achievements::manager().unlock("second_window_pro"); // also earned by opening the second window
             return true;
         }
         case SDL_EVENT_MOUSE_WHEEL: {

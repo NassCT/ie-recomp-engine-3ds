@@ -101,8 +101,6 @@ inline constexpr UiText kUiPl[] = {
      "1 opcja"},
     {"30 Players",
      "30 graczy"},
-    {"30 at most",
-     "Najwyżej 30"},
     {"3D resolution",
      "Rozdzielczość 3D"},
     {"50 Players",

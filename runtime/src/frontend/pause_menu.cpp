@@ -1338,15 +1338,15 @@ bool smoothness_rows() {
     Settings &s = settings();
     bool changed = false;
     section_header(ui::L("SMOOTHNESS"));
-    // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap.
-    std::vector<std::string> rates{ui::L("Original 3DS"), ui::L("30 at most")};
-    if (s.gpu_renderer) rates.insert(rates.begin() + 1, ui::L("Unlimited"));
-    const int cap = int(rates.size()) - 1;
-    int rate = s.fps_cap == 30 ? cap : !s.gpu_renderer || !s.frame_interpolation ? 0 : 1;
+    // One list over interpolate_3d (the graphics card renderer alone makes in-between frames) and fps_cap. The game itself
+    // draws one picture for two of the console's 60 refreshes; fps_cap = 30 stays in the file, for tools such as Lossless Scaling.
+    std::vector<std::string> rates{std::string(ui::L("Original 3DS")) + " (30 FPS)"};
+    if (s.gpu_renderer) rates.push_back("60 FPS"), rates.push_back(ui::L("Unlimited"));
+    int rate = s.fps_cap == 30 || !s.gpu_renderer || !s.frame_interpolation ? 0 : s.fps_cap == 0 ? 2 : 1;
     if (choice_row("disp_rate", ui::L("Frame rate limit"), rate, rates,
-                   ui::L("Unlimited: the 3D moves as smoothly as your PC can, which works harder. 30 at most: for tools such as Lossless Scaling."))) {
-        s.fps_cap = rate == cap ? 30 : rate == 1 ? 0 : 60; // 0: unlimited
-        s.frame_interpolation = rate != cap && rate != 0;
+                   ui::L("Original 3DS: 30 pictures a second, as on the console. 60 FPS and Unlimited draw others in between, for a smoother picture; Unlimited makes your PC work harder."))) {
+        s.fps_cap = rate == 2 ? 0 : 60; // 0: unlimited
+        s.frame_interpolation = rate != 0;
         changed = true;
     }
     int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);

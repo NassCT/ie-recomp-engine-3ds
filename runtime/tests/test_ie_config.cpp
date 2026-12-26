@@ -805,7 +805,7 @@ static void test_defaults_move_once() {
               "[game]\nfast_forward_speed = 4\nbutton_play = true\n[ui]\nmatch_stats = true\nspeedrun_timer = true\n");
     IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
     CHECK(!v.resolution_3d_auto && v.resolution_3d == 2 && v.show_fps && v.fast_forward_speed == 3);
-    CHECK(v.interpolate_3d && v.fps_cap == 0);
+    CHECK(v.interpolate_3d && v.fps_cap == 60);
     CHECK(!v.button_play && !v.match_stats && !v.speedrun_timer);
     v.resolution_3d_auto = true, v.show_fps = false, v.fast_forward_speed = 4; // chosen since: they stay
     store_ie_values(ini, v);

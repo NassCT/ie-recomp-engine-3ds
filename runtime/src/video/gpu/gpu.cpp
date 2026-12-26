@@ -471,6 +471,8 @@ struct DrawRec {
     // in-between frames, `mids` of them. The triangles that face away are kept too (`hidden`): others
     // do halfway, on something that turns
     uint64_t match = 0;
+    uint64_t alike = 0;   // the same, whatever texture it is drawn with
+    uint64_t picture = 0; // what the memory of its first texture holds; 0: not read (the graphics card's own)
     uint32_t tris = 0, hfirst = 0, hcount = 0, cull = 0;
     size_t mids = 0;
     uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
@@ -515,6 +517,7 @@ DrawRec cur;
 bool cur_skip = true;
 float cur_ky = 1.0f; // widescreen: clip-space y factor for triangles that keep their size
 uint32_t cur_cull = 0;
+uint64_t cur_picture = 0; // what is in that texture (DrawRec::picture)
 uint32_t cur_tex0 = 0; // texture unit 0's address, to recognize a HUD element between frames
 SDL_GPUSampler *cur_sharp[3] = {}; // without the texture smoothing, for a unit that has it (end_draw)
 uint32_t cur_tris = 0; // triangles of the current draw so far, culled or not
@@ -947,6 +950,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     auto [known, fresh] = list_hashes.try_emplace((uint64_t(t.addr) << 32) ^ t.bytes);
     if (fresh) known->second = hash_bytes(t.data, t.bytes);
     uint64_t h = known->second;
+    if (t.addr >> 3 == cur_tex0) cur_picture = h;
     const TexKey key{t.addr, t.width, t.height, t.format};
     auto it = textures.find(key);
     namespace words = game::control_words;
@@ -1555,6 +1559,7 @@ struct FrameRecord {
         uint32_t tris, slots; // count, and its first entry in `slots`
         uint32_t order;       // its place among the frame's draws
         float cx, cy;         // its vertices' mean place in normalized device coordinates
+        uint64_t alike, picture; // as DrawRec's
         bool taken = false;   // matched to a draw of the next frame
     };
     std::unordered_map<uint64_t, std::vector<Draw>> draws;
@@ -1660,8 +1665,8 @@ uint64_t mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x9E3779B97F4A7C15ull + 
 // Draws alike (ground tiles, people sharing a model) share a key, and each is matched to the one
 // nearest it last frame (see nearest_last): by their order, one coming into view or leaving it would
 // pair every draw after it with its neighbour, drawn stretched halfway between the two
-uint64_t match_key(const DrawRec &d) {
-    uint64_t h = mix(mix(mix(1, d.color->addr), cur_tex0), cur_tris);
+uint64_t match_key(const DrawRec &d, uint32_t texture) {
+    uint64_t h = mix(mix(mix(1, d.color->addr), texture), cur_tris);
     return mix(mix(h, uint64_t(uintptr_t(d.pipeline))), regs[VS_ENTRY]);
 }
 
@@ -1699,21 +1704,26 @@ const GpuVertex *triangle_of(const FrameRecord &frame, const FrameRecord::Draw &
 // last frame's draw like `key` that this one comes from, not matched yet; null: none. The game draws its
 // models piece by piece, in the same order from one frame to the next: the draw that follows the last one
 // matched, unless another is much nearer (`follow`: its place). Nearest alone, by the vertices, would
-// swap the pieces of two balls, or two tiles of the ground that both leave the screen
-FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, float cx, float cy,
+// swap the pieces of two balls, or two tiles of the ground that both leave the screen. `picture`: in a menu, only
+// one that shows the same (0: any): a list redrawn puts other words in the same memory, and they would slide
+// from one button to the next
+FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, uint64_t picture, float cx, float cy,
                                 const Triangles &tris, uint32_t &follow) {
     auto it = last_frame.draws.find(key);
     if (it == last_frame.draws.end()) return nullptr;
     FrameRecord::Draw *best = nullptr, *next = nullptr;
+    const auto fits = [&](const FrameRecord::Draw &c) {
+        return !c.taken && c.tris == count && (!picture || !c.picture || c.picture == picture);
+    };
     size_t left = 0;
     for (FrameRecord::Draw &c : it->second)
-        if (!c.taken && c.tris == count) left++, best = &c;
+        if (fits(c)) left++, best = &c;
     if (left > 1) {
         best = nullptr;
         float best_d = 0, next_d = 0;
         const size_t step = std::max<size_t>(1, tris.size() / 8); // enough of them to tell
         for (FrameRecord::Draw &c : it->second) {
-            if (c.taken || c.tris != count) continue;
+            if (!fits(c)) continue;
             float sum = 0;
             int n = 0;
             for (size_t i = 0; i < tris.size(); i += step) {
@@ -1729,6 +1739,38 @@ FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t 
     }
     if (best) best->taken = true, follow = best->order + 1;
     return best;
+}
+
+// a person's picture changes as they walk, and with it the texture's address: the draw of last frame like this one but
+// for its texture, that was right there (`kNear` on screen). Standing out of the ground's movement, they would jerk
+FrameRecord::Draw *same_place(FrameRecord &last_frame, const DrawRec &d, const Triangles &tris) {
+    constexpr float kNear = 0.08f;
+    FrameRecord::Draw *best = nullptr;
+    float best_d = kNear;
+    for (auto &[key, draws] : last_frame.draws)
+        for (FrameRecord::Draw &c : draws) {
+            if (c.taken || c.alike != d.alike || c.tris != d.tris) continue;
+            float sum = 0;
+            int n = 0;
+            for (const auto &[id, v] : tris) {
+                const GpuVertex *l = triangle_of(last_frame, c, id);
+                for (int k = 0; l && k < 3; k++)
+                    if (const float far = went(l[k], v[k]); far >= 0) sum += far, n++;
+            }
+            if (n && sum / float(n) < best_d) best = &c, best_d = sum / float(n);
+        }
+    if (best) best->taken = true;
+    return best;
+}
+
+// a flat draw that takes other parts of its picture than last frame: other letters of a text, another picture of an
+// animation. Halfway between the two, its letters would fly from one line to the next
+bool other_parts(const FrameRecord &last_frame, const FrameRecord::Draw &was, const Triangles &tris) {
+    for (const auto &[id, v] : tris)
+        if (const GpuVertex *l = triangle_of(last_frame, was, id))
+            for (int k = 0; k < 3; k++)
+                if (std::fabs(l[k].tc01[0] - v[k].tc01[0]) > 1e-4f || std::fabs(l[k].tc01[1] - v[k].tc01[1]) > 1e-4f) return true;
+    return false;
 }
 
 bool twin_live(const Surface *s) {
@@ -1785,7 +1827,7 @@ void interpolate_batch() {
         float cx, cy;
         if (d.count) centroid(&vertices[d.first], d.count, cx, cy);
         else centroid(&hidden[d.hfirst], d.hcount, cx, cy);
-        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy});
+        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy, d.alike, d.picture});
         d.interpolated = mo.moving;
         if (!d.interpolated) continue;
         d.mids = mo.mids();
@@ -1799,8 +1841,11 @@ void interpolate_batch() {
             }
         };
         interp_stats.draws++;
-        const FrameRecord::Draw *was = nearest_last(last_frame, d.match, d.tris, cx, cy, tris, this_frame.follow);
         const bool deep = std::fabs(tris[0].second->pos[3] - 1.0f) > 1e-4f;
+        const FrameRecord::Draw *was =
+            nearest_last(last_frame, d.match, d.tris, deep ? 0 : d.picture, cx, cy, tris, this_frame.follow);
+        if (!was && deep && d.tris == 2) was = same_place(last_frame, d, tris); // (a person is one rectangle)
+        if (was && !deep && other_parts(last_frame, *was, tris)) was = nullptr;
         if (!was) {
             mo.seen_3d += deep, mo.lost_3d += deep;
             stay();
@@ -2281,6 +2326,7 @@ void begin_draw() {
     cur_hidden = keeps_hidden(d.color);
     d.hfirst = uint32_t(hidden.size()), d.hcount = 0;
     cur_tex0 = regs[TEX0_ADDR];
+    cur_picture = 0;
     cur_tris = 0;
 
     FragUniforms &u = d.fu;
@@ -2990,7 +3036,7 @@ void end_draw() {
     if (cur.count && hud != 1.0f && cur.color->screen == ScreenKind::Top && top_has_3d())
         scale_hud(cur.first, cur.count, hud);
     if (cur.count || cur.hcount) { // (all of it hidden: for the in-between frames)
-        cur.tris = cur_tris, cur.match = match_key(cur);
+        cur.tris = cur_tris, cur.match = match_key(cur, cur_tex0), cur.alike = match_key(cur, 0), cur.picture = cur_picture;
         batch.push_back(cur);
     }
 }

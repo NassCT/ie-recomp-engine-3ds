@@ -440,7 +440,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "api = auto\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
-      << "; Pictures a second: 60 (default: the game's own, or the screen's with interpolate_3d), 30 (for external\n"
+      << "; Pictures a second: 60 (default: the game's own 30, or 60 with interpolate_3d), 30 (for external\n"
       << "; frame generation tools) or unlimited (with interpolate_3d: as many as the PC draws, without VSync).\n"
       << "fps_cap = 60\n"
       << "; The pictures per second, in the top left corner of the game.\n"
@@ -644,7 +644,6 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     }
 
     v.interpolate_3d = ini.get_bool("video", "interpolate_3d", false);
-    if (v.interpolate_3d && v.fps_cap == 60) v.fps_cap = 0; // "Smooth", gone from the menus: Unlimited is the nearest
     v.filter = to_lower_ascii(ini.get("video", "filter", "nearest")) == "lcd" ? "lcd" : "nearest";
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.hd_textures = ini.get_bool("video", "hd_textures", false);

@@ -101,8 +101,6 @@ inline constexpr UiText kUiPtBr[] = {
      "1 opção"},
     {"30 Players",
      "30 jogadores"},
-    {"30 at most",
-     "No máximo 30"},
     {"3D resolution",
      "Resolução 3D"},
     {"50 Players",
