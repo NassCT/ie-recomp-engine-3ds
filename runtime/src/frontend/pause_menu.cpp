@@ -727,7 +727,7 @@ struct OpenList {
 };
 OpenList g_open_list;
 bool list_open() { return g_open_list.frame >= 0 && g_open_list.frame == ImGui::GetFrameCount(); }
-constexpr float kListFont = 13, kListPad = 14, kListArrow = 24;
+constexpr float kListFont = 13, kListPad = 14, kListArrow = 24, kListIcon = 26;
 
 float list_width(const std::vector<std::string> &items) {
     float w = U(150);
@@ -735,11 +735,12 @@ float list_width(const std::vector<std::string> &items) {
     return std::min(w, (ImGui::GetContentRegionAvail().x - U(6)));
 }
 
-// Returns the choice pressed, or -1. `other`: what the closed list says when none of them is chosen.
-int list_box(const char *id, const std::vector<std::string> &items, int chosen, const char *other = "") {
+// Returns the choice pressed, or -1. `other`: what the closed list says when none of them is chosen. `mark`: an icon
+// before the choice, the list wider by kListIcon.
+int list_box(const char *id, const std::vector<std::string> &items, int chosen, const char *other = "", const char *mark = nullptr) {
     ImGui::PushID(id);
     const bool disabled = item_disabled();
-    const float width = list_width(items);
+    const float marked = mark ? U(kListIcon) : 0, width = list_width(items) + marked;
     const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + width, lo.y + U(30));
     if (ImGui::InvisibleButton("##list", ImVec2(width, U(30)), kNavButton) && !disabled) ImGui::OpenPopup("##choices");
     const bool open = ImGui::IsPopupOpen("##choices"), lit = open || (ImGui::IsItemHovered() && !disabled);
@@ -752,7 +753,8 @@ int list_box(const char *id, const std::vector<std::string> &items, int chosen, 
         const float w = label_width(text, kListFont);
         draw_label(on, x, y, kListFont * (w > room ? std::max(0.7f, room / w) : 1), ink, text);
     };
-    choice(dl, lo.x + U(kListPad), cy, width - U(kListPad * 2 + kListArrow), faded(kInk, a), chosen >= 0 ? items[size_t(chosen)].c_str() : other);
+    if (mark) draw_icon(dl, mark, ImVec2(lo.x + U(kListPad + 9), cy), U(18), kIconBlue, rgba(6, 16, 44), 0);
+    choice(dl, lo.x + U(kListPad) + marked, cy, width - marked - U(kListPad * 2 + kListArrow), faded(kInk, a), chosen >= 0 ? items[size_t(chosen)].c_str() : other);
     const ImVec2 c(hi.x - U(18), cy);
     const float r = U(4.5f), up = open ? -1.0f : 1.0f;
     const ImVec2 arrow[3] = {ImVec2(c.x - r, c.y - r * 0.5f * up), ImVec2(c.x, c.y + r * 0.6f * up), ImVec2(c.x + r, c.y - r * 0.5f * up)};
@@ -4808,16 +4810,15 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         for (const char *name : {ui::L("Auto"), "English", "Français", "Italiano", "Español", "Deutsch"}) words.push_back(std::string(ui::L("Game: ")) + name);
         ImGui::SetCursorScreenPos(page_lo);
         // Too narrow for the two, the game's is on the Game page alone.
-        const float globe = U(26), space = U(10), menu_w = globe + list_width(tongues) + (has_tool ? U(12) : 0), game_w = space + list_width(words);
+        const float globe = U(kListIcon), space = U(10), menu_w = globe + list_width(tongues) + (has_tool ? U(12) : 0), game_w = space + list_width(words);
         const float room = page_w - tw - U(6) - ts.x - U(10);
         const bool tongues_on_top = menu_w < room, words_on_top = menu_w + game_w < room;
         const float tools_w = tw + (tongues_on_top ? menu_w : 0) + (words_on_top ? game_w : 0);
         const float tongue_x = page_lo.x + page_w - tools_w - U(6);
         if (tongues_on_top) {
-            draw_icon(dl, "globe", ImVec2(tongue_x + U(9), page_lo.y + U(19)), U(18), kIconBlue, rgba(11, 28, 70), 0);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, lock_page);
-            ImGui::SetCursorScreenPos(ImVec2(tongue_x + globe, page_lo.y + U(4)));
-            const int menu = list_box("top_language", tongues, tongue);
+            ImGui::SetCursorScreenPos(ImVec2(tongue_x, page_lo.y + U(4)));
+            const int menu = list_box("top_language", tongues, tongue, "", "globe");
             int game = -1;
             if (words_on_top) {
                 ImGui::SetCursorScreenPos(ImVec2(tongue_x + globe + list_width(tongues) + space, page_lo.y + U(4)));
