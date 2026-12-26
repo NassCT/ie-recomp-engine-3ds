@@ -504,10 +504,10 @@ void test_match_difficulty() {
     m.w8(rival + 0x76, 60); // a bonus of his gear, above
     for (int twice = 0; twice < 2; twice++) {
         const auto writes = frame(m, kManager, kExpert, given);
-        CHECK(writes.size() == (twice ? 0u : 6u));
+        CHECK(writes.size() == (twice ? 0u : 7u));
         for (const Write &w : writes) m.w8(w.address, w.value);
     }
-    CHECK(m.u8(rival + 0x74) == 56 && m.u8(rival + 0x76) == 60 && m.u8(rival + 0x7B) == 40 && m.u8(mine + 0x74) == 0);
+    CHECK(m.u8(rival + 0x74) == 72 && m.u8(rival + 0x76) == 72 && m.u8(rival + 0x7B) == 40 && m.u8(mine + 0x74) == 0);
 
     // our team is much stronger: the rivals are brought to a share of it
     const auto play = [&](int level) {
@@ -517,7 +517,7 @@ void test_match_difficulty() {
     play(kHard);
     CHECK(m.u8(rival + 0x74) == 108 && m.u8(rival + 0x76) == 108);
     play(kExpert);
-    CHECK(m.u8(rival + 0x74) == 144);
+    CHECK(m.u8(rival + 0x74) == 180);
     play(kHard); // a lower level chosen during the match
     CHECK(m.u8(rival + 0x74) == 108 && m.u8(rival + 0x7A) == 108);
     play(kNormal);
@@ -534,7 +534,16 @@ void test_match_difficulty() {
     CHECK(m.u8(rival + 0x74) == 40 && m.u8(rival + 0x7A) == 40);
     m.w8(rival + 0x76, 60);
     CHECK(frame(m, kManager, kNormal, given).empty());
-    CHECK(rival_stat(64, tuning(kExpert), 35, 64) == 90); // stronger than us: their percentage alone
+    // a keeper far above our team: expert's kicks follow him, not their guard; hard's do not
+    const uint32_t keeper = 0x15010000;
+    for (uint32_t k = 0; k < 7; k++) m.w8(keeper + 0x7B + k, 40), m.w8(mine + 0x7B + k, 40);
+    m.w8(keeper + 0x7B + 3, 200);
+    m.w8(rival + 0x76, 40);
+    play(kExpert);
+    CHECK(m.u8(rival + 0x74) == 218 && m.u8(rival + 0x77) < 218);
+    play(kHard);
+    CHECK(m.u8(rival + 0x74) == 44);
+    CHECK(rival_stat(64, tuning(kExpert), 35, 64) == 115); // stronger than us: their percentage alone
 }
 
 void test_text_speed() {
