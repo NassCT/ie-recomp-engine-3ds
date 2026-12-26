@@ -40,6 +40,15 @@ public:
         std::unique_lock lk(lock_);
         ended_.wait(lk, [&] { return slots_[slot].under_way == 0; });
     }
+    // before the game closes: every save that started is on the disk, false when `limit` passed first
+    template <class Limit> bool wait_all(Limit limit) {
+        std::unique_lock lk(lock_);
+        return ended_.wait_for(lk, limit, [&] {
+            for (const auto &[slot, s] : slots_)
+                if (s.under_way) return false;
+            return true;
+        });
+    }
 
 private:
     struct Slot {

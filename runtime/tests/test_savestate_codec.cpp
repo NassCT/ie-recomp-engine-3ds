@@ -142,12 +142,24 @@ void test_state_io() {
 void test_slot_writes() {
     savestate::SlotWrites writes;
     writes.wait(7); // nothing under way
+    CHECK(writes.wait_all(std::chrono::seconds(0)));
 
     const uint64_t first = writes.begin(1), second = writes.begin(1);
     int file = 0;
     writes.end(1, second, [&] { file = 2; });
     writes.end(1, first, [&] { file = 1; }); // late: the slot has a newer state
     CHECK(file == 2);
+
+    // The game closes while a slot is written: it waits for it, but not for ever.
+    const uint64_t closing = writes.begin(3);
+    CHECK(!writes.wait_all(std::chrono::milliseconds(1)));
+    std::atomic<bool> written{false};
+    std::thread late([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        writes.end(3, closing, [&] { written = true; });
+    });
+    CHECK(writes.wait_all(std::chrono::seconds(20)) && written);
+    late.join();
 
     std::atomic<int> writing{0};
     std::vector<std::thread> threads;

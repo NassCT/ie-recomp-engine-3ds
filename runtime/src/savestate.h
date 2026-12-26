@@ -22,6 +22,8 @@ void request_load(int slot);
 enum class Event { Saved, Loaded, RewindHeld, RewindReleased };
 void set_event_hook(void (*hook)(Event what, int slot));
 bool delete_slot(int slot);
+// Before the program ends: the slots saved a moment ago are written (they are on the side).
+void finish_writes();
 
 // What the pause menu's Savestates page shows for a slot.
 struct SlotInfo {

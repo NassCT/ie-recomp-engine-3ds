@@ -1115,6 +1115,10 @@ bool pending() { return kernel::savestate_pending.load(std::memory_order_acquire
 
 uint32_t restarts() { return g_restarts.load(std::memory_order_acquire); }
 
+void finish_writes() {
+    if (!g_writes.wait_all(std::chrono::seconds(20))) LOG("state: closed before a slot was written");
+}
+
 bool delete_slot(int slot) {
     bool ok = true;
     const std::string file = utf8(slot_file(slot));

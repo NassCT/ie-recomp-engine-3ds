@@ -2782,6 +2782,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pause_menu::shutdown();
         shutdown_achievements_runtime();
         hle::fs::flush_all();
+        savestate::finish_writes();
         flush_audio();
         std::fflush(nullptr);
         std::_Exit(exit_code);
@@ -5667,6 +5668,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pause_menu::shutdown();
                 shutdown_achievements_runtime();
                 hle::fs::flush_all();
+                savestate::finish_writes();
                 flush_audio();
                 if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
                     int code = std::atoi(rc);
