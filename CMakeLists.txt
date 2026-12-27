@@ -19,6 +19,12 @@ if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     list(APPEND FIBER_SOURCES runtime/src/kernel/fiber_win64.asm)
 endif()
 
+# No fused multiply-add: Clang makes them by default on ARM, and the renderer would no longer draw the
+# same bits on every machine.
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 if(NOT CLOCKWORK_TESTS_ONLY)
 
 # Each game is its own executable: the shared runtime plus that game's recompiled code (the
@@ -272,6 +278,11 @@ target_link_libraries(clockwork PRIVATE runtime)
 if(MSVC)
     target_sources(clockwork PRIVATE runtime/src/clockwork.manifest)
 endif()
+if(APPLE)
+    # SDL3 is looked for beside the program (the launcher's game folder), then in the kit's lib/
+    set_target_properties(clockwork PROPERTIES BUILD_WITH_INSTALL_RPATH ON
+        INSTALL_RPATH "@executable_path;@executable_path/../lib")
+endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/config/ie3_eur/achievements/achievements.json")
     add_custom_command(TARGET clockwork POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -281,6 +292,15 @@ endif()
 endif() # NOT CLOCKWORK_TESTS_ONLY
 
 enable_testing()
+if(NOT WIN32)
+    # guest memory on the system's own pages, then on 16 KiB ones (Apple silicon's)
+    add_executable(test_host_pages runtime/tests/test_host_pages.cpp runtime/src/memory.cpp)
+    target_include_directories(test_host_pages PRIVATE runtime/src runtime/include)
+    target_compile_options(test_host_pages PRIVATE -Wall -Wextra)
+    add_test(NAME test_host_pages COMMAND test_host_pages)
+    add_test(NAME test_host_pages_16k COMMAND test_host_pages)
+    set_tests_properties(test_host_pages_16k PROPERTIES ENVIRONMENT "NTR_HOST_PAGE=16384")
+endif()
 add_executable(test_ie_config
     runtime/tests/test_ie_config.cpp
     runtime/src/frontend/ie_config.cpp

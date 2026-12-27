@@ -34,6 +34,8 @@
 #include <unistd.h>
 #if defined(__linux__)
 #include <ucontext.h>
+#elif defined(__APPLE__)
+#include <sys/ucontext.h>
 #endif
 #endif
 
@@ -130,6 +132,10 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
     pc = reinterpret_cast<void *>(static_cast<ucontext_t *>(uc)->uc_mcontext.gregs[REG_RIP]);
 #elif defined(__linux__) && defined(__aarch64__)
     pc = reinterpret_cast<void *>(static_cast<ucontext_t *>(uc)->uc_mcontext.pc);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    pc = reinterpret_cast<void *>(__darwin_arm_thread_state64_get_pc(static_cast<ucontext_t *>(uc)->uc_mcontext->__ss));
+#elif defined(__APPLE__) && defined(__x86_64__)
+    pc = reinterpret_cast<void *>(static_cast<ucontext_t *>(uc)->uc_mcontext->__ss.__rip);
 #else
     (void)uc;
 #endif
@@ -142,8 +148,9 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
     if (n > 0) fault_write(buf, int(std::min(size_t(n), sizeof buf - 1)));
     // not async-signal-safe, but the process is ending and this is what makes faults debuggable
     print_trace();
-#if defined(__linux__)
-    // the host call stack: "module+offset" lines (addr2line -f -C -e <module> <offset>)
+#if defined(__linux__) || defined(__APPLE__)
+    // the host call stack: "module+offset" lines (addr2line -f -C -e <module> <offset>; macOS:
+    // atos -o <module> -offset <offset>)
     void *frames[32];
     int count = backtrace(frames, 32);
     for (int i = 1; i < count; i++) {

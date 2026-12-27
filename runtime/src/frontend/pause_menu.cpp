@@ -40,6 +40,14 @@
 #include <utility>
 #include <vector>
 
+// Dear ImGui lays out in window points: on a Retina screen the renderer has two pixels for each.
+static void render_ui(SDL_Renderer *renderer) {
+    const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+    SDL_SetRenderScale(renderer, scale.x, scale.y);
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    SDL_SetRenderScale(renderer, 1, 1);
+}
+
 namespace frontend::pause_menu {
 
 namespace {
@@ -5089,7 +5097,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     }
 
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    render_ui(renderer);
     return g_st.pending_action;
 }
 
@@ -5489,7 +5497,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
 
     ImGui::End();
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    render_ui(renderer);
 }
 
 void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string &resume_input) {
@@ -5526,7 +5534,7 @@ void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string
             IM_COL32(220, 220, 230, 220), hint.c_str());
     ImGui::End();
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    render_ui(renderer);
 }
 
 // --- Photo mode's panel (the DS engine's photo_panel): on the right, over the frozen picture ----
@@ -5708,7 +5716,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
         ImGui::End();
     }
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    render_ui(renderer);
     return action;
 }
 
@@ -5771,7 +5779,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::None: break;
     }
     ImGui::Render();
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    render_ui(renderer);
     return area;
 }
 

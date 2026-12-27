@@ -42,7 +42,9 @@ void committed_pages(std::vector<uint32_t> &out);
 // written since the last one instead of comparing all of guest memory.
 // - The fault handlers call on_write_fault first (true: handled, resume the write). They tell
 //   memory that they do with write_faults_handled(); tracking never starts before.
-// - start_tracking: false where it can't (no fault handler, host pages other than PAGE).
+// - start_tracking: false where it can't (no fault handler).
+// - Where the system's pages are larger than PAGE (16 KiB on Apple silicon), the pages that share
+//   one are written together: take_written may list a few that were not.
 // - take_written: the pages written since the last call (or since start), ascending; they are
 //   made read-only again, except hot pages (faulted in two takes in a row), which stay writable
 //   and are listed at every take until the hot set is dropped (every 32 takes).
