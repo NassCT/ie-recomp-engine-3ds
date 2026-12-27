@@ -2792,6 +2792,38 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool screen_solid_black[2] = {false, false};
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
+    // A few times after the start, whether there is anything in the middle of the window (a band of it, read back). A
+    // player who sees only black sends a log where all looks right: this tells a picture never drawn from one the
+    // driver doesn't show.
+    int pictures_noted = 0;
+    const uint64_t pictures_from = SDL_GetTicks();
+    const auto note_picture = [&] {
+        static constexpr int kAt[3] = {10, 30, 90}; // seconds
+        if (pictures_noted >= 3 || SDL_GetTicks() - pictures_from < uint64_t(kAt[pictures_noted]) * 1000) return;
+        if (SDL_GetRenderTarget(renderer)) return;
+        int w = 0, h = 0;
+        if (!SDL_GetCurrentRenderOutputSize(renderer, &w, &h) || w < 16 || h < 16) return;
+        const int at = kAt[pictures_noted++];
+        const char *drv = SDL_GetRendererName(renderer);
+        if (!drv) drv = "unknown";
+        // Read the full window's middle band in physical pixels, not clipped to a letterboxed logical viewport.
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        const SDL_Rect band{0, h / 2 - 4, w, 8};
+        SDL_Surface *got = SDL_RenderReadPixels(renderer, &band);
+        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+        SDL_Surface *rgba = got ? SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32) : nullptr;
+        if (rgba) {
+            bool lit = false;
+            for (int y = 0; y < rgba->h && !lit; y++)
+                lit = !is_rgba_solid_black(static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * size_t(rgba->pitch), rgba->w, 1);
+            LOG("picture: after %d s, the middle of the window is %s (%dx%d, %s, vsync %s)", at, lit ? "drawn" : "black", w, h,
+                drv, hw_vsync ? "on" : "off");
+        } else {
+            LOG("picture: after %d s, unreadable (%dx%d, %s, vsync %s)", at, w, h, drv, hw_vsync ? "on" : "off");
+        }
+        if (rgba) SDL_DestroySurface(rgba);
+        if (got) SDL_DestroySurface(got);
+    };
 
     auto clean_shutdown = [&](int exit_code, const char *reason) {
         end_session(reason);
@@ -5316,6 +5348,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool want_sub_capture = capture_requested && !clockwork_debug_keys;
             draw_second_window(paused, want_sub_capture ? &captured_sub_surf : nullptr);
         }
+        if (live) note_picture();
         // YW2_WINDOW_SCREENSHOT=<prefix>:<frame>[:<every>:<count>]: saves what the window shows
         // at game frame <frame> (then every <every> frames, <count> times) as <prefix>N.png, then quits
         static const char *window_shot = std::getenv("YW2_WINDOW_SCREENSHOT");
