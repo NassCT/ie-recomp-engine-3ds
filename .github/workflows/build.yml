@@ -1,11 +1,16 @@
 # Build: the tools (ctrx, recomp) and the runtime (the clockwork program, no game) on every push
 # and pull request, on Linux and Windows. No game data on GitHub: nothing here reads a dump.
-# macOS stays off unless the repository variable MACOS_KIT is "true". release.yml calls this
+# macOS stays off unless the repository variable MACOS_KIT is "true" or a run by hand asks for it. release.yml calls this
 # workflow (workflow_call) to build the kits it publishes, so a release kit is the kit CI tests.
 name: Build
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Build the macOS kit too"
+        type: boolean
+        default: false
   workflow_call:
   push:
   pull_request:
@@ -143,11 +148,15 @@ jobs:
           retention-days: 14
 
   build-macos:
-    if: ${{ vars.MACOS_KIT == 'true' }}
+    # One universal kit (Apple silicon and Intel, macOS 11 or later), as the DS kit's. Off unless the
+    # repository variable MACOS_KIT is "true", or asked for by hand (the `macos` input).
+    if: ${{ vars.MACOS_KIT == 'true' || inputs.macos }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     defaults:
       run:
         shell: bash
@@ -158,45 +167,64 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Tools
+      - name: Tools (universal)
         run: |
           cargo clippy --workspace --release -- -D warnings
-          cargo build --workspace --release
+          cargo build --workspace --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/universal
+          for tool in ctrx recomp; do
+            lipo -create target/{aarch64,x86_64}-apple-darwin/release/$tool -output target/universal/$tool
+          done
 
-      - name: Libraries (macOS)
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Cache SDL3
+        id: sdl3
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ env.SDL3_VERSION }}-macos-universal-11.0
+      - name: Build SDL3 from SHA-256 verified release tarball (universal)
+        if: steps.sdl3.outputs.cache-hit != 'true'
         run: |
-          brew install ninja sdl3
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix sdl3)" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz"
+          echo "$SDL3_SHA256  SDL3-$SDL3_VERSION.tar.gz" | shasum -a 256 -c -
+          tar xzf "SDL3-$SDL3_VERSION.tar.gz"
+          cmake -S "SDL3-$SDL3_VERSION" -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$HOME/sdl3"
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          mkdir -p "$HOME/sdl3/share/licenses/SDL3"
+          cp "SDL3-$SDL3_VERSION/LICENSE.txt" "$HOME/sdl3/share/licenses/SDL3/LICENSE.txt"
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
-      - name: Runtime
+      - name: Runtime (universal)
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/sdl3" \
+            "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           cmake --build build --parallel 4
-          ctest --test-dir build --output-on-failure --timeout 120
-          SDL_PREFIX="$(brew --prefix sdl3)"
-          LIB_ARGS=()
-          for dylib in "$SDL_PREFIX"/lib/libSDL3*.dylib; do
-            [ -f "$dylib" ] && LIB_ARGS+=(--lib "$dylib")
-          done
-          LIC_ARGS=()
-          if [ -f "$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt" ]; then
-            LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/share/licenses/SDL3/LICENSE.txt")
-          elif [ -f "$SDL_PREFIX/LICENSE.txt" ]; then
-            LIC_ARGS+=(--license "LICENSE-SDL3.txt=$SDL_PREFIX/LICENSE.txt")
-          fi
+      - name: Tests (on Apple silicon)
+        run: ctest --test-dir build --output-on-failure --timeout 120
+      - name: Kit
+        run: |
           python tools/kit.py \
             --clockwork build/clockwork \
-            --ctrx target/release/ctrx \
-            --recomp target/release/recomp \
-            "${LIB_ARGS[@]}" \
-            "${LIC_ARGS[@]}" \
-            --out "dist/ie-recomp-kit-3ds-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).zip"
+            --ctrx target/universal/ctrx \
+            --recomp target/universal/recomp \
+            --lib "$HOME/sdl3/lib/libSDL3.0.dylib" \
+            --license "LICENSE-SDL3.txt=$HOME/sdl3/share/licenses/SDL3/LICENSE.txt" \
+            --out dist/ie-recomp-kit-3ds-darwin-universal.zip
           python tools/check_package.py dist/ie-recomp-kit-3ds-*.zip
+      # what the launcher does with it on a player's Mac, without a game
+      - name: The kit works on a Mac
+        run: tools/check-macos-kit.sh dist/ie-recomp-kit-3ds-darwin-universal.zip
 
       - name: Upload 3DS kit
         uses: actions/upload-artifact@v4

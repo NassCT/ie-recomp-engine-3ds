@@ -51,15 +51,35 @@ constexpr unsigned HOT_RESET = 32;
 std::unique_ptr<uint64_t[]> hot, faulted_last;
 unsigned takes_since_reset = 0;
 
-void mark_written(size_t page) { written[page / 64].fetch_or(uint64_t(1) << (page % 64), std::memory_order_acq_rel); }
+// The system protects memory by its own pages, 16 KiB on Apple silicon: a "block" is the guest
+// pages one of them holds (1 where the sizes match). A block is accessible while any of its pages
+// is committed, so there a stray access to a free page beside a committed one does not fault.
+size_t host_page = PAGE;
+size_t block_pages = 1;
 
-// sets the protection of [addr, addr+size), committed pages only
+uint64_t block_down(uint64_t a) { return a & ~uint64_t(host_page - 1); }
+uint64_t block_up(uint64_t a) { return block_down(a + host_page - 1); }
+
+// the bits of `page`'s block in its word (a block never crosses a word: at most 16 pages)
+uint64_t block_mask(size_t page) {
+    return ((uint64_t(1) << block_pages) - 1) << (page % 64 & ~(block_pages - 1));
+}
+
+bool block_committed(size_t page) {
+    return (committed[page / 64].load(std::memory_order_acquire) & block_mask(page)) != 0;
+}
+
+// The whole block: it becomes writable as one, so a write to any of its pages would go unseen.
+void mark_written(size_t page) { written[page / 64].fetch_or(block_mask(page), std::memory_order_acq_rel); }
+
+// sets the protection of the blocks of [addr, addr+size), blocks with a committed page only
 bool protect(uint32_t addr, uint32_t size, bool writable) {
 #ifdef _WIN32
     DWORD old = 0;
     return VirtualProtect(recomp_mem + addr, size, writable ? PAGE_READWRITE : PAGE_READONLY, &old) != 0;
 #else
-    return mprotect(recomp_mem + addr, size, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
+    const uint64_t from = block_down(addr), to = block_up(uint64_t(addr) + size);
+    return mprotect(recomp_mem + from, size_t(to - from), writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
 #endif
 }
 
@@ -117,7 +137,13 @@ size_t host_page_size() {
     GetSystemInfo(&info);
     return size_t(info.dwPageSize);
 #else
-    return size_t(sysconf(_SC_PAGESIZE));
+    const size_t real = size_t(sysconf(_SC_PAGESIZE));
+    // NTR_HOST_PAGE=16384: behave as on a system with larger pages (to test Apple silicon elsewhere)
+    if (const char *env = std::getenv("NTR_HOST_PAGE"); env && *env) {
+        const size_t asked = size_t(std::strtoul(env, nullptr, 0));
+        if (asked > real && asked <= 16 * PAGE && std::has_single_bit(asked)) return asked;
+    }
+    return real;
 #endif
 }
 
@@ -265,6 +291,10 @@ void init() {
     for (size_t i = 0; i < PAGE_WORDS; i++) table[i].store(0, std::memory_order_relaxed);
     written = std::make_unique<std::atomic<uint64_t>[]>(PAGE_WORDS);
     for (size_t i = 0; i < PAGE_WORDS; i++) written[i].store(0, std::memory_order_relaxed);
+    host_page = host_page_size();
+    if (host_page < PAGE || host_page > 16 * PAGE || !std::has_single_bit(host_page))
+        fatal("memory pages of %zu bytes are not supported", host_page);
+    block_pages = host_page / PAGE;
     recomp_mem = static_cast<uint8_t *>(p);
     committed = std::move(table);
     watch_parse();
@@ -278,11 +308,15 @@ void commit(uint32_t addr, uint32_t size) {
 #ifdef _WIN32
     if (!VirtualAlloc(recomp_mem + addr, size, MEM_COMMIT, PAGE_READWRITE))
 #else
-    if (mprotect(recomp_mem + addr, size, PROT_READ | PROT_WRITE) != 0)
+    // with larger system pages, tracking may have made the blocks at both ends read-only: they
+    // become writable whole, so their other pages count as written too (mark_written)
+    if (!protect(addr, size, true))
 #endif
         fatal("could not commit guest memory %08x+%08x", addr, size);
     for (uint64_t a = addr; a < uint64_t(addr) + size; a += PAGE) {
         size_t page = size_t(a / PAGE);
+        // a free page of a block in use may hold what a stray write left: a new page is zero-filled
+        if (block_pages > 1 && !is_committed(uint32_t(a)) && block_committed(page)) std::memset(recomp_mem + a, 0, PAGE);
         committed[page / 64].fetch_or(uint64_t(1) << (page % 64), std::memory_order_release);
         if (tracking_on.load(std::memory_order_acquire)) mark_written(page); // writable, untracked
     }
@@ -304,9 +338,15 @@ void decommit(uint32_t addr, uint32_t size) {
     if (!VirtualFree(recomp_mem + addr, size, MEM_DECOMMIT))
         fatal("could not decommit guest memory %08x+%08x", addr, size);
 #else
-    // drop the pages (so recommit is zero-filled), then make them inaccessible
-    void *r = mmap(recomp_mem + addr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
-    if (r == MAP_FAILED || r != recomp_mem + addr) fatal("could not decommit guest memory %08x+%08x", addr, size);
+    // drop the pages (so recommit is zero-filled), then make them inaccessible; a block at either
+    // end stays while another of its pages is in use (commit clears the page if it comes back)
+    uint64_t from = block_down(addr), to = block_up(uint64_t(addr) + size);
+    if (from < to && block_committed(size_t(from / PAGE))) from += host_page;
+    if (from < to && block_committed(size_t((to - 1) / PAGE))) to -= host_page;
+    if (from >= to) return;
+    void *r = mmap(recomp_mem + from, size_t(to - from), PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+    if (r == MAP_FAILED || r != recomp_mem + from) fatal("could not decommit guest memory %08x+%08x", addr, size);
 #endif
 }
 
@@ -357,14 +397,13 @@ bool on_write_fault(const void *host) {
     if (!is_committed(addr)) return false;
     mark_written(addr / PAGE);
     write_faults.fetch_add(1, std::memory_order_relaxed);
-    return protect(page_down(addr), PAGE, true);
+    return protect(page_down(addr), PAGE, true); // its whole block (mark_written too)
 }
 
 bool start_tracking() {
     std::lock_guard lk(mem_lock);
     if (tracking_on.load(std::memory_order_acquire)) return true;
-    if (!recomp_mem || !committed || !faults_handled.load(std::memory_order_acquire) || host_page_size() != PAGE ||
-        watch_count)
+    if (!recomp_mem || !committed || !faults_handled.load(std::memory_order_acquire) || watch_count)
         return false;
     for (size_t w = 0; w < PAGE_WORDS; w++) written[w].store(0, std::memory_order_relaxed);
     if (!hot) hot = std::make_unique<uint64_t[]>(PAGE_WORDS), faulted_last = std::make_unique<uint64_t[]>(PAGE_WORDS);
