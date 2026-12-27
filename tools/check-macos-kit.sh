@@ -17,7 +17,7 @@ for f in "$kit"/bin/{clockwork,ctrx,recomp} "$kit"/lib/*.dylib; do
     for arch in arm64 x86_64; do
         outside=$(otool -arch "$arch" -L "$f" | tail -n +2 | awk '{print $1}' | grep -vE '^(@rpath/|/usr/lib/|/System/)' || true)
         [ -z "$outside" ] || { echo "$name ($arch) needs $outside"; exit 1; }
-        min=$(vtool -arch "$arch" -show-build "$f" | awk '/minos|version/ {print $2; exit}')
+        min=$(vtool -arch "$arch" -show-build "$f" | awk '/minos|version/ && !n++ {print $2}')
         case $min in 10.*|11.*) ;; *) echo "$name ($arch) needs macOS $min"; exit 1 ;; esac
     done
     echo "$name: universal, macOS $min"
@@ -96,5 +96,5 @@ for file in files {
 if bad { exit(1) }
 print("\(files.count) shaders taken by \(device.name)")
 SWIFT
-MACOSX_DEPLOYMENT_TARGET= swiftc "$work/shaders.swift" -o "$work/shaders"
+env -u MACOSX_DEPLOYMENT_TARGET swiftc "$work/shaders.swift" -o "$work/shaders"
 "$work/shaders" "$work/msl"

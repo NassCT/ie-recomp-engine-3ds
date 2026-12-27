@@ -212,6 +212,8 @@ jobs:
           cmake --build build --parallel 4
       - name: Kit
         run: |
+          # the linker signs the Apple silicon half only
+          codesign --force --sign - build/clockwork target/universal/{ctrx,recomp} "$HOME/sdl3/lib/libSDL3.0.dylib"
           python tools/kit.py \
             --clockwork build/clockwork \
             --ctrx target/universal/ctrx \
@@ -220,10 +222,6 @@ jobs:
             --license "LICENSE-SDL3.txt=$HOME/sdl3/share/licenses/SDL3/LICENSE.txt" \
             --out dist/ie-recomp-kit-3ds-darwin-universal.zip
           python tools/check_package.py dist/ie-recomp-kit-3ds-*.zip
-      # what the launcher does with it on a player's Mac, without a game
-      - name: The kit works on a Mac
-        run: tools/check-macos-kit.sh dist/ie-recomp-kit-3ds-darwin-universal.zip
-
       - name: Upload 3DS kit
         uses: actions/upload-artifact@v4
         with:
@@ -231,6 +229,10 @@ jobs:
           path: dist/ie-recomp-kit-3ds-*.zip
           if-no-files-found: error
           retention-days: 14
-      # last: a kit to look at is there even when a test fails (the job fails all the same)
+      # last: a kit to look at is there even when one of these fails (the job fails all the same)
+      # what the launcher does with it on a player's Mac, without a game
+      - name: The kit works on a Mac
+        run: tools/check-macos-kit.sh dist/ie-recomp-kit-3ds-darwin-universal.zip
       - name: Tests (on Apple silicon)
+        if: ${{ !cancelled() }}
         run: ctest --test-dir build --output-on-failure --timeout 120
