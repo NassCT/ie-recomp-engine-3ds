@@ -73,11 +73,11 @@ root, work = map(pathlib.Path, sys.argv[1:])
 (work / "msl").mkdir()
 count = 0
 for path in (root / "runtime/src/video/gpu/shaders.inc", *sorted((root / "runtime/src/video/post").glob("*.h"))):
-    for name, body in re.findall(r"(\w*msl\w*)\s*\[\]\s*=\s*\{([^}]*)\}", path.read_text(encoding="utf-8"), re.I):
+    for name, body in re.findall(r"(\w*msl\w*)\s*\[\d*\]\s*=\s*\{([^}]*)\}", path.read_text(encoding="utf-8"), re.I):
         data = bytes(int(b, 0) for b in re.findall(r"0x[0-9a-fA-F]+|\d+", body))
         (work / "msl" / f"{name}.metal").write_bytes(data.rstrip(b"\0"))
         count += 1
-assert count >= 6, f"only {count} Metal shaders found"
+assert count >= 14, f"only {count} Metal shaders found"
 PY
 cat > "$work/shaders.swift" <<'SWIFT'
 import Foundation
@@ -98,3 +98,25 @@ print("\(files.count) shaders taken by \(device.name)")
 SWIFT
 env -u MACOSX_DEPLOYMENT_TARGET swiftc "$work/shaders.swift" -o "$work/shaders"
 "$work/shaders" "$work/msl"
+
+# the owner's trial installer, on a pretend game folder: IE1's SDL3 is left alone, and undoing puts all back
+trial="$work/trial"; base="$work/base"
+mkdir -p "$trial" "$base/game" "$base/kit-3ds"
+cp "$root/tools/macos-trial/installer.sh" "$trial/"
+cp -Rp "$kit" "$trial/kit"
+cp "$kit"/lib/libSDL3.0.dylib "$base/game/"
+echo before > "$base/kit-3ds/version.txt"
+sdl_id=$(stat -f '%i %m' "$base/game/libSDL3.0.dylib")
+for again in 1 2; do IE_BASE="$base" /bin/bash "$trial/installer.sh"; done
+[ ! -e "$base/kit-3ds/lib" ]
+cp "$base/kit-3ds/bin/clockwork" "$base/game/"
+"$base/game/clockwork" --help > /dev/null
+IE_BASE="$base" /bin/bash "$trial/installer.sh" annuler
+[ "$(cat "$base/kit-3ds/version.txt")" = before ]
+[ "$(stat -f '%i %m' "$base/game/libSDL3.0.dylib")" = "$sdl_id" ]
+rm -rf "$base/kit-3ds" "$base/game/libSDL3.0.dylib"
+IE_BASE="$base" /bin/bash "$trial/installer.sh"
+[ -f "$base/kit-3ds/lib/libSDL3.0.dylib" ]
+IE_BASE="$base" /bin/bash "$trial/installer.sh" annuler
+[ ! -e "$base/kit-3ds" ]
+echo "the trial installer installs and undoes"
