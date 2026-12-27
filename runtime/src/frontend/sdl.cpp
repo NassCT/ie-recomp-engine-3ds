@@ -2800,18 +2800,26 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     const auto note_picture = [&] {
         static constexpr int kAt[3] = {10, 30, 90}; // seconds
         if (pictures_noted >= 3 || SDL_GetTicks() - pictures_from < uint64_t(kAt[pictures_noted]) * 1000) return;
-        const int at = kAt[pictures_noted++];
+        if (SDL_GetRenderTarget(renderer)) return;
         int w = 0, h = 0;
-        if (!SDL_GetCurrentRenderOutputSize(renderer, &w, &h) || h < 16) return;
+        if (!SDL_GetCurrentRenderOutputSize(renderer, &w, &h) || w < 16 || h < 16) return;
+        const int at = kAt[pictures_noted++];
+        const char *drv = SDL_GetRendererName(renderer);
+        if (!drv) drv = "unknown";
+        // Read the full window's middle band in physical pixels, not clipped to a letterboxed logical viewport.
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         const SDL_Rect band{0, h / 2 - 4, w, 8};
         SDL_Surface *got = SDL_RenderReadPixels(renderer, &band);
+        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         SDL_Surface *rgba = got ? SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32) : nullptr;
         if (rgba) {
             bool lit = false;
             for (int y = 0; y < rgba->h && !lit; y++)
                 lit = !is_rgba_solid_black(static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * size_t(rgba->pitch), rgba->w, 1);
             LOG("picture: after %d s, the middle of the window is %s (%dx%d, %s, vsync %s)", at, lit ? "drawn" : "black", w, h,
-                SDL_GetRendererName(renderer), hw_vsync ? "on" : "off");
+                drv, hw_vsync ? "on" : "off");
+        } else {
+            LOG("picture: after %d s, unreadable (%dx%d, %s, vsync %s)", at, w, h, drv, hw_vsync ? "on" : "off");
         }
         if (rgba) SDL_DestroySurface(rgba);
         if (got) SDL_DestroySurface(got);

@@ -40,6 +40,29 @@ int main() {
     CHECK(judge_self_test(px.data()).off == "texture 0/0/0, w-depth 0/0/255");
     CHECK(judge_self_test(px.data()).black);
 
+    // tolerance boundary (+/-4 matches, +/-5 is reported as off)
+    for (int c = 0; c < kSelfTestCells; c++) fill(c, 196, 96, 46);
+    CHECK(judge_self_test(px.data()).off.empty());
+    for (int c = 0; c < kSelfTestCells; c++) fill(c, 204, 104, 54);
+    CHECK(judge_self_test(px.data()).off.empty());
+    fill(kCellOpaque, 195, 100, 50);
+    CHECK(judge_self_test(px.data()).off == "opaque 195/100/50");
+    CHECK(!judge_self_test(px.data()).black);
+
+    // black boundary (<=4 in all channels is black; 5 in any channel is off but not black)
+    fill(kCellOpaque, 5, 5, 5);
+    CHECK(judge_self_test(px.data()).off == "opaque 5/5/5");
+    CHECK(!judge_self_test(px.data()).black);
+    fill(kCellOpaque, 0, 5, 0);
+    CHECK(judge_self_test(px.data()).off == "opaque 0/5/0");
+    CHECK(!judge_self_test(px.data()).black);
+    fill(kCellOpaque, 4, 4, 4);
+    CHECK(judge_self_test(px.data()).off == "opaque 4/4/4");
+    CHECK(judge_self_test(px.data()).black);
+
+    CHECK(judge_self_test(nullptr).off.empty());
+    CHECK(!judge_self_test(nullptr).black);
+
     if (!bad) std::puts("ok");
     return bad ? 1 : 0;
 }

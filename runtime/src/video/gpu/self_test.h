@@ -10,6 +10,7 @@
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -29,6 +30,7 @@ struct SelfTestResult {
 // `rgba`: the squares side by side, 4 bytes a pixel. The middle of each is looked at.
 inline SelfTestResult judge_self_test(const uint8_t *rgba) {
     SelfTestResult r;
+    if (!rgba) return r;
     const int row = kSelfTestSide * kSelfTestCells;
     for (int c = 0; c < kSelfTestCells; c++) {
         const uint8_t *p = rgba + size_t((kSelfTestSide / 2) * row + c * kSelfTestSide + kSelfTestSide / 2) * 4;

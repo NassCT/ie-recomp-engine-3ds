@@ -398,7 +398,7 @@ int64_t now_ns() {
         .count();
 }
 
-SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
+SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
     auto it = pipelines.find(k);
     if (it != pipelines.end()) return it->second;
     int64_t t0 = now_ns();
@@ -447,9 +447,15 @@ SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
     info.target_info.has_depth_stencil_target = k.has_depth;
     info.target_info.depth_stencil_format = depth_format;
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &info);
-    if (!p) fatal("GPU pipeline: %s", SDL_GetError());
+    if (!p) return nullptr;
     pipelines.emplace(k, p);
     costs.pipelines++, costs.pipeline_ns += now_ns() - t0;
+    return p;
+}
+
+SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
+    SDL_GPUGraphicsPipeline *p = try_pipeline(k);
+    if (!p) fatal("GPU pipeline: %s", SDL_GetError());
     return p;
 }
 
@@ -2109,7 +2115,25 @@ bool self_test() {
     constexpr uint32_t kW = kSelfTestSide * kSelfTestCells, kH = kSelfTestSide, kTexel = 2;
     constexpr uint32_t kMost = 6 * (kSelfTestCells + 1); // vertices: the squares, and what one of them hides
     constexpr uint32_t kTexBytes = kTexel * kTexel * 4;
+    constexpr uint32_t kLutBytes = 256u * 25u * 2u * uint32_t(sizeof(float));
     const uint32_t vbytes = kMost * uint32_t(sizeof(GpuVertex));
+    PipelineKey keys[kSelfTestCells];
+    SDL_GPUGraphicsPipeline *pipes[kSelfTestCells] = {};
+    for (int c = 0; c < kSelfTestCells; c++) {
+        PipelineKey &k = keys[c];
+        k.color_mask = 0xF, k.has_depth = 1, k.depth_test = 1, k.depth_func = 4, k.depth_write = 1; // less
+        k.frag_variant = uint8_t(c == kCellOpaque  ? PicaFragVariant::OpaqueEarlyZ
+                                 : c == kCellWDepth ? PicaFragVariant::WDepth
+                                                    : PicaFragVariant::AlphaTest);
+        // the fades of the game's pictures: the constant's alpha times the picture, over what is there
+        if (c == kCellFade) k.blend = 1, k.blend_cfg = (12u << 16) | (1u << 20) | (12u << 24) | (1u << 28);
+        pipes[c] = try_pipeline(k);
+        if (!pipes[c]) {
+            if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: drawing test pipeline (%s): %s", kSelfTestNames[c], SDL_GetError());
+            else LOG("gpu: drawing test: pipeline unavailable for %s", kSelfTestNames[c]);
+            return false;
+        }
+    }
     SDL_GPUTexture *tex = try_make_texture(kTexel, kTexel, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     SDL_GPUTexture *color = try_make_texture(kW, kH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                              SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
@@ -2117,7 +2141,7 @@ bool self_test() {
                                              SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     SDL_GPUTexture *depth = try_make_texture(kW, kH, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     const SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, vbytes, 0};
-    const SDL_GPUTransferBufferCreateInfo ui{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kTexBytes + vbytes, 0};
+    const SDL_GPUTransferBufferCreateInfo ui{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kTexBytes + vbytes + kLutBytes, 0};
     const SDL_GPUTransferBufferCreateInfo di{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, kW * kH * 4, 0};
     SDL_GPUBuffer *vbuf = SDL_CreateGPUBuffer(dev, &bi);
     SDL_GPUTransferBuffer *up = SDL_CreateGPUTransferBuffer(dev, &ui), *down = SDL_CreateGPUTransferBuffer(dev, &di);
@@ -2140,6 +2164,7 @@ bool self_test() {
                 v.quat[3] = 1;
                 std::memcpy(map + kTexBytes + (q * 6 + i) * sizeof v, &v, sizeof v);
             }
+        std::memset(map + kTexBytes + vbytes, 0, kLutBytes);
         SDL_UnmapGPUTransferBuffer(dev, up);
     }
     SDL_GPUCommandBuffer *cmd = map && tex && color && shown && depth && vbuf && down ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
@@ -2152,6 +2177,11 @@ bool self_test() {
         const SDL_GPUTransferBufferLocation vfrom{up, kTexBytes};
         const SDL_GPUBufferRegion vto{vbuf, 0, vbytes};
         SDL_UploadToGPUBuffer(copy, &vfrom, &vto, false);
+        // Zero-initialize lut_tex before binding it as a sampler (avoids uninitialized image warnings).
+        const SDL_GPUTextureTransferInfo lfrom{up, kTexBytes + vbytes, 256, 25};
+        SDL_GPUTextureRegion lto{};
+        lto.texture = lut_tex, lto.w = 256, lto.h = 25, lto.d = 1;
+        SDL_UploadToGPUTexture(copy, &lfrom, &lto, false);
         SDL_EndGPUCopyPass(copy);
 
         SDL_GPUColorTargetInfo ct{};
@@ -2166,14 +2196,7 @@ bool self_test() {
         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         const SDL_GPUBufferBinding vb{vbuf, 0};
         const auto square = [&](int cell, uint32_t quad, bool textured) {
-            PipelineKey k;
-            k.color_mask = 0xF, k.has_depth = 1, k.depth_test = 1, k.depth_func = 4, k.depth_write = 1; // less
-            k.frag_variant = uint8_t(cell == kCellOpaque  ? PicaFragVariant::OpaqueEarlyZ
-                                     : cell == kCellWDepth ? PicaFragVariant::WDepth
-                                                           : PicaFragVariant::AlphaTest);
-            // the fades of the game's pictures: the constant's alpha times the picture, over what is there
-            if (cell == kCellFade) k.blend = 1, k.blend_cfg = (12u << 16) | (1u << 20) | (12u << 24) | (1u << 28);
-            const BlendConstant bc = blend_constant(k.blend_cfg, 0xFF000000u);
+            const BlendConstant bc = blend_constant(keys[cell].blend_cfg, 0xFF000000u);
             const SDL_GPUViewport view{float(cell * kSelfTestSide), 0, float(kSelfTestSide), float(kSelfTestSide), 0, 1};
             const SDL_Rect clip{cell * kSelfTestSide, 0, kSelfTestSide, kSelfTestSide};
             const SDL_GPUTextureSamplerBinding binds[4] = {
@@ -2187,7 +2210,7 @@ bool self_test() {
             fu.flags[1] = 1;
             // depth is z * scale + offset; out of range in the clamped square, as the portraits of the dialogues are
             const float map_z[4] = {-1, cell == kCellClamped ? -1.0f : 0.0f, 0, 0};
-            SDL_BindGPUGraphicsPipeline(pass, pipeline(k));
+            SDL_BindGPUGraphicsPipeline(pass, pipes[cell]);
             SDL_SetGPUViewport(pass, &view);
             SDL_SetGPUScissor(pass, &clip);
             SDL_SetGPUBlendConstants(pass, {bc.r, bc.g, bc.b, bc.a});
@@ -2221,17 +2244,19 @@ bool self_test() {
         SDL_DownloadFromGPUTexture(copy, &src, &dst);
         SDL_EndGPUCopyPass(copy);
         if (SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
-            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            const bool waited = SDL_WaitForGPUFences(dev, true, &fence, 1);
             SDL_ReleaseGPUFence(dev, fence);
-            if (const auto *rgba = static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, down, false))) {
-                std::vector<uint8_t> upright(size_t(kW) * kH * 4);
-                for (uint32_t y = 0; y < kH; y++)
-                    for (uint32_t x = 0; x < kW; x++)
-                        std::memcpy(&upright[size_t(y * kW + x) * 4], rgba + size_t((kW - 1 - x) * kH + y) * 4, 4);
-                if (std::getenv("NTR_GPU_TEST_BLACK")) std::memset(upright.data(), 0, upright.size()); // to try the way out
-                result = judge_self_test(upright.data());
-                tried = true;
-                SDL_UnmapGPUTransferBuffer(dev, down);
+            if (waited) {
+                if (const auto *rgba = static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, down, false))) {
+                    std::vector<uint8_t> upright(size_t(kW) * kH * 4);
+                    for (uint32_t y = 0; y < kH; y++)
+                        for (uint32_t x = 0; x < kW; x++)
+                            std::memcpy(&upright[size_t(y * kW + x) * 4], rgba + size_t((kW - 1 - x) * kH + y) * 4, 4);
+                    if (std::getenv("NTR_GPU_TEST_BLACK")) std::memset(upright.data(), 0, upright.size()); // to try the way out
+                    result = judge_self_test(upright.data());
+                    tried = true;
+                    SDL_UnmapGPUTransferBuffer(dev, down);
+                }
             }
         }
     }
