@@ -989,12 +989,14 @@ void test_kernel_speed_scaling() {
             std::unique_lock lk(kernel::k().lock);
             kernel::schedule_timer(120'000'000ull, [&] { fired = true; });
         }
+        const auto slept_from = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
         {
             std::unique_lock lk(kernel::k().lock);
             kernel::run_due_timers();
         }
-        CHECK(!fired);
+        // (a busy machine may sleep past the deadline: then the timer is right to fire)
+        CHECK(!fired || std::chrono::steady_clock::now() - slept_from >= std::chrono::milliseconds(110));
 
         // At 8x speed, 30 ms wall-clock advances virtual time by ~240 ms (> 120 ms deadline)
         uint64_t t0 = kernel::ticks();

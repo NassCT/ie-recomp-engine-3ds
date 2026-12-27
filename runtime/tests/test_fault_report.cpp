@@ -161,7 +161,9 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
     CHECK(has(log, "fatal: exception not caught: no more room") && has(log, "fatal: the program aborted"));
     log = log_after(self, "stack-guard"); // "*** stack smashing detected ***" itself goes to the terminal only
+#ifndef __APPLE__ // macOS ends such a program without calling its handlers (log_after checks that it ends)
     CHECK(has(log, "fatal: the program aborted") && has(log, "reason: crashed"));
+#endif
     log = log_after(self, "overflow");
     CHECK(has(log, "fatal: host fault") && has(log, "reason: crashed"));
     // a report that can't go on ends all the same, with its first lines

@@ -210,8 +210,6 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/sdl3" \
             "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           cmake --build build --parallel 4
-      - name: Tests (on Apple silicon)
-        run: ctest --test-dir build --output-on-failure --timeout 120
       - name: Kit
         run: |
           python tools/kit.py \
@@ -233,3 +231,6 @@ jobs:
           path: dist/ie-recomp-kit-3ds-*.zip
           if-no-files-found: error
           retention-days: 14
+      # last: a kit to look at is there even when a test fails (the job fails all the same)
+      - name: Tests (on Apple silicon)
+        run: ctest --test-dir build --output-on-failure --timeout 120

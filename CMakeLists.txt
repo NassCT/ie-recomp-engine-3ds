@@ -19,6 +19,12 @@ if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     list(APPEND FIBER_SOURCES runtime/src/kernel/fiber_win64.asm)
 endif()
 
+# No fused multiply-add: Clang makes them by default on ARM, and the renderer would no longer draw the
+# same bits on every machine.
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 if(NOT CLOCKWORK_TESTS_ONLY)
 
 # Each game is its own executable: the shared runtime plus that game's recompiled code (the
