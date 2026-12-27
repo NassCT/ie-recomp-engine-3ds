@@ -6,6 +6,9 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 ## [Non publié]
 
+### Ajouté
+- **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
+
 ## [0.1.0] - 2026-12-27
 
 ### Modifié

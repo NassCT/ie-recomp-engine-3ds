@@ -20,6 +20,7 @@
 #include "headroom.h"
 #include "blend_const.h"
 #include "in_flight.h"
+#include "self_test.h"
 #include "shader_select.h"
 #include "smooth_clock.h"
 
@@ -2102,6 +2103,149 @@ void cleanup_init_resources() {
     dev = nullptr;
 }
 
+// Draws the squares of self_test.h with the renderer's own shaders and pipelines, copies them as a screen's picture is,
+// and reads them back. False: one of them is black, so the game would be too. What cannot be tried counts as good.
+bool self_test() {
+    constexpr uint32_t kW = kSelfTestSide * kSelfTestCells, kH = kSelfTestSide, kTexel = 2;
+    constexpr uint32_t kMost = 6 * (kSelfTestCells + 1); // vertices: the squares, and what one of them hides
+    constexpr uint32_t kTexBytes = kTexel * kTexel * 4;
+    const uint32_t vbytes = kMost * uint32_t(sizeof(GpuVertex));
+    SDL_GPUTexture *tex = try_make_texture(kTexel, kTexel, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    SDL_GPUTexture *color = try_make_texture(kW, kH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    SDL_GPUTexture *shown = try_make_texture(kH, kW, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    SDL_GPUTexture *depth = try_make_texture(kW, kH, depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    const SDL_GPUBufferCreateInfo bi{SDL_GPU_BUFFERUSAGE_VERTEX, vbytes, 0};
+    const SDL_GPUTransferBufferCreateInfo ui{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, kTexBytes + vbytes, 0};
+    const SDL_GPUTransferBufferCreateInfo di{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, kW * kH * 4, 0};
+    SDL_GPUBuffer *vbuf = SDL_CreateGPUBuffer(dev, &bi);
+    SDL_GPUTransferBuffer *up = SDL_CreateGPUTransferBuffer(dev, &ui), *down = SDL_CreateGPUTransferBuffer(dev, &di);
+    SelfTestResult result;
+    bool tried = false;
+    auto *map = up ? static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(dev, up, false)) : nullptr;
+    if (map) {
+        for (uint32_t i = 0; i < kTexel * kTexel; i++) {
+            std::memcpy(map + i * 4, kSelfTestColor, 3);
+            map[i * 4 + 3] = 255;
+        }
+        // each square fills its viewport; the last one is drawn behind the first
+        for (uint32_t q = 0; q <= kSelfTestCells; q++)
+            for (uint32_t i = 0; i < 6; i++) {
+                static constexpr float X[6] = {-1, 1, 1, -1, 1, -1}, Y[6] = {-1, -1, 1, -1, 1, 1};
+                GpuVertex v{};
+                v.pos[0] = X[i], v.pos[1] = Y[i], v.pos[2] = q == kSelfTestCells ? -0.75f : -0.5f, v.pos[3] = 1;
+                v.color[0] = v.color[1] = v.color[2] = v.color[3] = 1;
+                v.tc01[0] = (X[i] + 1) / 2, v.tc01[1] = (Y[i] + 1) / 2;
+                v.quat[3] = 1;
+                std::memcpy(map + kTexBytes + (q * 6 + i) * sizeof v, &v, sizeof v);
+            }
+        SDL_UnmapGPUTransferBuffer(dev, up);
+    }
+    SDL_GPUCommandBuffer *cmd = map && tex && color && shown && depth && vbuf && down ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+    if (cmd) {
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        const SDL_GPUTextureTransferInfo from{up, 0, kTexel, kTexel};
+        SDL_GPUTextureRegion to{};
+        to.texture = tex, to.w = to.h = kTexel, to.d = 1;
+        SDL_UploadToGPUTexture(copy, &from, &to, false);
+        const SDL_GPUTransferBufferLocation vfrom{up, kTexBytes};
+        const SDL_GPUBufferRegion vto{vbuf, 0, vbytes};
+        SDL_UploadToGPUBuffer(copy, &vfrom, &vto, false);
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = color;
+        ct.clear_color = {0, 0, 0, 1};
+        ct.load_op = SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = depth;
+        dt.clear_depth = 1.0f;
+        dt.load_op = dt.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
+        dt.store_op = dt.stencil_store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        const SDL_GPUBufferBinding vb{vbuf, 0};
+        const auto square = [&](int cell, uint32_t quad, bool textured) {
+            PipelineKey k;
+            k.color_mask = 0xF, k.has_depth = 1, k.depth_test = 1, k.depth_func = 4, k.depth_write = 1; // less
+            k.frag_variant = uint8_t(cell == kCellOpaque  ? PicaFragVariant::OpaqueEarlyZ
+                                     : cell == kCellWDepth ? PicaFragVariant::WDepth
+                                                           : PicaFragVariant::AlphaTest);
+            // the fades of the game's pictures: the constant's alpha times the picture, over what is there
+            if (cell == kCellFade) k.blend = 1, k.blend_cfg = (12u << 16) | (1u << 20) | (12u << 24) | (1u << 28);
+            const BlendConstant bc = blend_constant(k.blend_cfg, 0xFF000000u);
+            const SDL_GPUViewport view{float(cell * kSelfTestSide), 0, float(kSelfTestSide), float(kSelfTestSide), 0, 1};
+            const SDL_Rect clip{cell * kSelfTestSide, 0, kSelfTestSide, kSelfTestSide};
+            const SDL_GPUTextureSamplerBinding binds[4] = {
+                {tex, nearest_clamp}, {tex, nearest_clamp}, {tex, nearest_clamp}, {lut_tex, nearest_clamp}};
+            FragUniforms fu{};
+            fu.tev_src[0][0] = fu.tev_src[0][1] = textured ? 3 : 14; // the texture, or the stage's constant (blue)
+            fu.tev_const[0][2] = fu.tev_const[0][3] = 1;
+            fu.misc[0] = 1;
+            fu.misc[2] = 8 | 6; // alpha test: greater than 0
+            fu.flags[0] = cell == kCellWDepth ? 32 : 0;
+            fu.flags[1] = 1;
+            // depth is z * scale + offset; out of range in the clamped square, as the portraits of the dialogues are
+            const float map_z[4] = {-1, cell == kCellClamped ? -1.0f : 0.0f, 0, 0};
+            SDL_BindGPUGraphicsPipeline(pass, pipeline(k));
+            SDL_SetGPUViewport(pass, &view);
+            SDL_SetGPUScissor(pass, &clip);
+            SDL_SetGPUBlendConstants(pass, {bc.r, bc.g, bc.b, bc.a});
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_BindGPUFragmentSamplers(pass, 0, binds, 4);
+            SDL_PushGPUVertexUniformData(cmd, 0, map_z, sizeof map_z);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
+            SDL_DrawGPUPrimitives(pass, 6, 1, quad * 6, 0);
+        };
+        for (int c = 0; c < kSelfTestCells; c++) square(c, uint32_t(c), true);
+        square(kCellTexture, kSelfTestCells, false); // farther than what is there: hidden
+        SDL_EndGPURenderPass(pass);
+
+        SDL_GPUColorTargetInfo st{};
+        st.texture = shown;
+        st.load_op = SDL_GPU_LOADOP_DONT_CARE, st.store_op = SDL_GPU_STOREOP_STORE;
+        pass = SDL_BeginGPURenderPass(cmd, &st, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, blit_pipeline);
+        const SDL_GPUTextureSamplerBinding whole{color, nearest_clamp};
+        SDL_BindGPUFragmentSamplers(pass, 0, &whole, 1);
+        // (turned a quarter, as the console's screens are, and turned back below)
+        const BlitUniforms bu{{float(kH), float(kW), float(kW), float(kH)}, {0, 0, 0, 0}};
+        SDL_PushGPUFragmentUniformData(cmd, 0, &bu, sizeof bu);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion src{};
+        src.texture = shown, src.w = kH, src.h = kW, src.d = 1;
+        const SDL_GPUTextureTransferInfo dst{down, 0, kH, kW};
+        SDL_DownloadFromGPUTexture(copy, &src, &dst);
+        SDL_EndGPUCopyPass(copy);
+        if (SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            SDL_ReleaseGPUFence(dev, fence);
+            if (const auto *rgba = static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, down, false))) {
+                std::vector<uint8_t> upright(size_t(kW) * kH * 4);
+                for (uint32_t y = 0; y < kH; y++)
+                    for (uint32_t x = 0; x < kW; x++)
+                        std::memcpy(&upright[size_t(y * kW + x) * 4], rgba + size_t((kW - 1 - x) * kH + y) * 4, 4);
+                if (std::getenv("NTR_GPU_TEST_BLACK")) std::memset(upright.data(), 0, upright.size()); // to try the way out
+                result = judge_self_test(upright.data());
+                tried = true;
+                SDL_UnmapGPUTransferBuffer(dev, down);
+            }
+        }
+    }
+    for (SDL_GPUTexture *t : {tex, color, shown, depth})
+        if (t) SDL_ReleaseGPUTexture(dev, t);
+    if (vbuf) SDL_ReleaseGPUBuffer(dev, vbuf);
+    if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
+    if (down) SDL_ReleaseGPUTransferBuffer(dev, down);
+    if (!tried) LOG("gpu: drawing test: not done");
+    else if (result.off.empty()) LOG("gpu: drawing test: good");
+    else LOG("gpu: drawing test: off for %s", result.off.c_str());
+    return !tried || !result.black;
+}
+
 } // namespace
 
 bool init(SDL_GPUDevice *device) {
@@ -2177,6 +2321,12 @@ bool init(SDL_GPUDevice *device) {
     if (!lcd_lock) {
         if (log_cfg::diagnostic || log_cfg::gpu) LOG("gpu: init mutex: %s", SDL_GetError());
         else LOG("gpu: synchronization unavailable; falling back to software renderer");
+        cleanup_init_resources();
+        return false;
+    }
+    if (!self_test()) {
+        for (auto &[key, p] : pipelines) SDL_ReleaseGPUGraphicsPipeline(dev, p);
+        pipelines.clear();
         cleanup_init_resources();
         return false;
     }
