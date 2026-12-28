@@ -281,15 +281,18 @@ std::mutex g_lifecycle_mutex;
 Shared *g_shared = nullptr;
 std::thread g_thread;
 
-void log_ipc_error(const std::string &body) {
-    int64_t code = 0;
-    std::string msg;
-    if (!parse_error_event(body, code, msg)) return;
+void log_ipc_error(int64_t code, const std::string &msg) {
     if (!msg.empty()) {
         LOG("discord: ipc rejected (code=%lld, message=%s)", static_cast<long long>(code), msg.c_str());
     } else {
         LOG("discord: ipc rejected (code=%lld)", static_cast<long long>(code));
     }
+}
+
+void log_ipc_error_frame(const std::string &body) {
+    int64_t code = 0;
+    std::string msg;
+    if (parse_error_event(body, code, msg)) log_ipc_error(code, msg);
 }
 
 class Client {
@@ -314,9 +317,8 @@ public:
                 version = shared_.version;
                 seen_version = version;
             }
-            const int64_t now = now_ns();
             if (!channel_.is_open()) {
-                if (now < next_attempt) continue;
+                if (now_ns() < next_attempt) continue;
                 if (!connect()) {
                     next_attempt = now_ns() + retry_ns_;
                     continue;
@@ -334,13 +336,14 @@ public:
                 continue;
             }
             if (is_stopping()) return;
-            if (version == sent_version || now - last_sent < kSendGapNs) continue;
+            const int64_t send_now = now_ns();
+            if (version == sent_version || send_now - last_sent < kSendGapNs) continue;
             if (!send(kFrame, build_activity(st))) {
                 channel_.close();
                 continue;
             }
             sent_version = version;
-            last_sent = now;
+            last_sent = send_now;
         }
     }
 
@@ -380,7 +383,7 @@ private:
                 return false;
             }
             if (op == kPing && !send(kPong, body)) return false;
-            if (op == kFrame) log_ipc_error(body);
+            if (op == kFrame) log_ipc_error_frame(body);
         }
     }
 
@@ -396,6 +399,7 @@ private:
         }
         const int64_t deadline = now_ns() + kReadyWaitNs;
         while (now_ns() < deadline) {
+            if (is_stopping()) break;
             bool broken = false;
             if (!channel_.readable(broken)) {
                 std::unique_lock lk(shared_.mutex);
@@ -420,7 +424,7 @@ private:
                 int64_t err_code = 0;
                 std::string err_msg;
                 if (parse_error_event(body, err_code, err_msg)) {
-                    log_ipc_error(body);
+                    log_ipc_error(err_code, err_msg);
                     retry_ns_ = std::min(retry_ns_ * 2, kMaxRetryNs);
                     break;
                 }

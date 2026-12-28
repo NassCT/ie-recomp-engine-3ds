@@ -231,6 +231,10 @@ inline bool json_get_int_field(const std::string &json, const char *key, int64_t
         if (val > (uint64_t(INT64_MAX) - d) / 10u) return false;
         val = val * 10u + d;
     }
+    if (pos < json.size()) {
+        const char c = json[pos];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != ',' && c != '}' && c != ']') return false;
+    }
     out = neg ? -int64_t(val) : int64_t(val);
     return true;
 }

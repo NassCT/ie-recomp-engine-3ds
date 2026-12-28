@@ -25,8 +25,12 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <cerrno>
 #include <poll.h>
 #include <sys/socket.h>
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -384,6 +388,13 @@ static void test_json_escape_and_ipc_event_parsing() {
     CHECK(parse_error_event(long_err, code, msg));
     CHECK(code == 5000);
     CHECK(msg.size() == 120);
+
+    // json_get_int_field must reject non-delimiter trailing characters (e.g. floats or junk).
+    int64_t val = 0;
+    CHECK(json_get_int_field("{\"code\":4000}", "code", val) && val == 4000);
+    CHECK(json_get_int_field("{\"code\":-12, \"x\":1}", "code", val) && val == -12);
+    CHECK(!json_get_int_field("{\"code\":4000.5}", "code", val));
+    CHECK(!json_get_int_field("{\"code\":4000abc}", "code", val));
 }
 
 static void test_clip_field_and_activity_truncation() {
