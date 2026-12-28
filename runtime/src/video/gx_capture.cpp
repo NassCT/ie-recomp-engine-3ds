@@ -208,10 +208,11 @@ void after(const uint32_t *c) {
     if (--recording->left > 0 && !(photo && recording->seen[0] && recording->seen[1]) && !one_screen_repeated) {
         const uint32_t kind = c[0] & 0xFF;
         // File captures keep CPU-visible VRAM after GPU draws for software replay parity.
-        // Photo/preview captures replay GPU commands from the tape, so avoid synchronous
-        // readbacks of every surface between commands inside the same frame.
+        // Photo/preview captures replay GPU commands from the tape, so avoid forcing full
+        // VRAM readbacks here; still refresh known pages in place so any readback done
+        // during command execution (for example texture sampling) is not recorded as a CPU write.
         if (!photo && kind == 1) gpu::before_cpu_read(mem::VRAM_BASE, mem::VRAM_SIZE);
-        if (kind != 5 && !(photo && kind == 1 && gpu::active())) recording->pages.learn();
+        if (kind != 5) recording->pages.learn();
         return;
     }
     if (photo) {
