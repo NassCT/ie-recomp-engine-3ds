@@ -576,6 +576,11 @@ impl<'a> Discoverer<'a> {
                                 e.callees.extend(targets.iter().map(|&t| (t, insn.thumb)));
                                 e.f.tail_calls.extend(targets.iter().copied());
                             }
+                            // each function a static-initializer loop calls
+                            if let Some((words, targets)) = self.initializer_table(&insn) {
+                                e.data_words.extend(words);
+                                e.callees.extend(targets);
+                            }
                             let ret = match self.resolve(&e.f, site, LR, 0) {
                                 Some(Value::Const(r)) if self.image.in_text(r & !1) && (r & 1 != 0) == insn.thumb => {
                                     Some(r & !1)
@@ -976,6 +981,85 @@ impl<'a> Discoverer<'a> {
         (!targets.is_empty()).then_some(targets)
     }
 
+    /// The functions called by armcc's static-initializer loop, which `insn` (its `mov pc`) belongs
+    /// to, and the words of its table (offsets, each from its own address):
+    ///   loop: `ldr rV, [rP]` / `add lr, pc, #4` / `add rV, rV, rP` / `mov pc, rV`
+    ///         `add rP, rP, #4` / `cmp rP, rE` / `bne loop`
+    /// The bounds rP and rE are set by the code just before the loop. That code is read from the
+    /// image, as the loop may also be explored from its middle, as a function of its own.
+    #[allow(clippy::type_complexity)]
+    fn initializer_table(&self, insn: &Insn) -> Option<(Vec<u32>, Vec<(u32, bool)>)> {
+        let plain = |op2: &Operand2| match op2 {
+            Operand2::Reg(s) if s.kind == ShiftKind::Lsl && s.amount == ShiftAmount::Imm(0) => Some(s.rm),
+            _ => None,
+        };
+        let at = |addr: u32| self.decode(addr, false).filter(|i| i.cond == Cond::Al);
+        if insn.thumb || insn.cond != Cond::Al {
+            return None;
+        }
+        let Op::DataProc { op: DpOp::Mov, rd: PC, op2, .. } = &insn.op else { return None };
+        let value = plain(op2)?;
+        let head = insn.addr.checked_sub(12)?;
+        // the offset is added to the address it was read from
+        let Op::DataProc { op: DpOp::Add, rd, rn, op2, .. } = &at(insn.addr - 4)?.op else { return None };
+        let rm = plain(op2)?;
+        let pointer = if *rn == value { rm } else { *rn };
+        if *rd != value || (*rn != value && rm != value) || pointer == value {
+            return None;
+        }
+        let Op::Mem { load: true, size: MemSize::Word, rt, addr: MemAddr::Base { rn, writeback: false, .. }, .. } = &at(head)?.op else {
+            return None;
+        };
+        if *rt != value || *rn != pointer {
+            return None;
+        }
+        // on to the next word, until the end
+        let Op::DataProc { op: DpOp::Add, rd, rn, op2: Operand2::Imm { value: 4, .. }, .. } = &at(insn.addr + 4)?.op else { return None };
+        if *rd != pointer || *rn != pointer {
+            return None;
+        }
+        let Op::DataProc { op: DpOp::Cmp, rn, op2, .. } = &at(insn.addr + 8)?.op else { return None };
+        let limit = plain(op2)?;
+        if *rn != pointer {
+            return None;
+        }
+        let Flow::Jump { target, also_next: true } = flow(&self.decode(insn.addr + 12, false)?) else { return None };
+        if target != head {
+            return None;
+        }
+        let mut before = Function {
+            entry: 0,
+            thumb: false,
+            insns: BTreeMap::new(),
+            jump_tables: Vec::new(),
+            exits: false,
+            tail_calls: Vec::new(),
+            resolved: BTreeMap::new(),
+            manual_calls: BTreeMap::new(),
+        };
+        for k in 1..=24 {
+            let Some(i) = head.checked_sub(4 * k).and_then(|a| self.decode(a, false)) else { break };
+            before.insns.insert(i.addr, i);
+        }
+        let bound = |reg: Reg| match self.resolve(&before, head, reg, 0) {
+            Some(Value::Const(v)) => Some(v),
+            _ => None,
+        };
+        let (start, end) = (bound(pointer)?, bound(limit)?);
+        if start % 4 != 0 || end % 4 != 0 || start >= end || end - start > 0x40000 {
+            return None;
+        }
+        let words: Vec<u32> = (start..end).step_by(4).collect();
+        let mut targets = Vec::new();
+        for &a in &words {
+            let t = a.wrapping_add(self.image.u32(a)?);
+            if self.image.in_text(t & !1) && (t & 1 != 0 || t % 4 == 0) {
+                targets.push((t & !1, t & 1 != 0));
+            }
+        }
+        Some((words.into_iter().filter(|&a| self.image.in_text(a)).collect(), targets))
+    }
+
     /// Recognizes ARM switch idioms guarded by `cmp rX, #N` with condition LS (or LO):
     ///   `addls pc, pc, rX, lsl #2`  followed by N+1 `b` instructions
     ///   `ldrls pc, [pc, rX, lsl #2]` followed by N+1 address words
@@ -1156,6 +1240,59 @@ fn noreturn_functions(functions: &BTreeMap<u32, Function>) -> HashSet<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The loop of Inazuma Eleven GO, its table in .text and too short for `relative_pointer_runs`.
+    #[test]
+    fn static_initializers_are_functions() {
+        const BASE: u32 = 0x0010_0000;
+        let mut words = vec![
+            0xE92D_4070, // 00 push {r4, r5, r6, lr}
+            0xE59F_4028, // 04 ldr r4, [pc, #40]  (34)
+            0xE08F_4004, // 08 add r4, pc, r4     (pc = 10)
+            0xE59F_5024, // 0c ldr r5, [pc, #36]  (38)
+            0xE08F_5005, // 10 add r5, pc, r5     (pc = 18)
+            0xE594_0000, // 14 ldr r0, [r4]
+            0xE28F_E004, // 18 add lr, pc, #4
+            0xE080_0004, // 1c add r0, r0, r4
+            0xE1A0_F000, // 20 mov pc, r0
+            0xE284_4004, // 24 add r4, r4, #4
+            0xE154_0005, // 28 cmp r4, r5
+            0x1AFF_FFF8, // 2c bne 14
+            0xE8BD_8070, // 30 pop {r4, r5, r6, pc}
+            0x3C - 0x10, // 34 start
+            0x44 - 0x18, // 38 end
+            0x50 - 0x3C, // 3c the table
+            0x58 - 0x40, // 40
+            0xFFFF_FFFF, // 44
+            0xFFFF_FFFF, // 48
+            0xFFFF_FFFF, // 4c
+        ];
+        // the two functions
+        words.extend([0xE350_0000, 0xE12F_FF1E, 0xE350_0000, 0xE12F_FF1E]);
+        let bytes: Vec<u8> = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+        let size = bytes.len() as u32;
+        let image = Image {
+            base: BASE,
+            entry: Some(BASE),
+            seeds: Vec::new(),
+            dynamic: BTreeSet::new(),
+            bytes,
+            text: crate::image::Segment { addr: BASE, size },
+            rodata: crate::image::Segment { addr: 0, size: 0 },
+            data: crate::image::Segment { addr: 0, size: 0 },
+        };
+        let none = HashSet::new();
+        let mut d = Discoverer::new(&image, &none);
+        d.add_entry(BASE, false);
+        d.run();
+        for f in [0x50, 0x58] {
+            assert!(d.analysis.functions.contains_key(&(BASE + f)), "{f:x}");
+        }
+        // the same loop, explored from its middle
+        let e = d.explore(BASE + 0x24, false);
+        assert!(e.callees.contains(&(BASE + 0x50, false)) && e.callees.contains(&(BASE + 0x58, false)));
+        assert!(e.data_words.contains(&(BASE + 0x3C)));
+    }
 
     #[test]
     fn flow_requires_ia_and_no_psr_for_multi_pop_return() {
