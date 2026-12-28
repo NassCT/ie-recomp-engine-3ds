@@ -223,6 +223,8 @@ pub struct Discoverer<'a> {
     /// Functions known not to return: code after calls to them isn't followed.
     noreturn: &'a HashSet<u32>,
     trusted_count: usize,
+    /// Functions of static-initializer tables: added last (`add_initializers`).
+    initializers: BTreeSet<(u32, bool)>,
 }
 
 /// The result of exploring one function, committed only if the function is accepted.
@@ -235,6 +237,8 @@ struct Exploration {
     issues: Vec<Issue>,
     data_words: Vec<u32>,
     pc_relative: Vec<u32>,
+    /// functions of a static-initializer table (`initializer_table`)
+    initializers: Vec<(u32, bool)>,
 }
 
 impl<'a> Discoverer<'a> {
@@ -258,6 +262,7 @@ impl<'a> Discoverer<'a> {
             implausible: BTreeSet::new(),
             noreturn,
             trusted_count: 0,
+            initializers: BTreeSet::new(),
         }
     }
 
@@ -277,6 +282,18 @@ impl<'a> Discoverer<'a> {
                 self.untrusted.push((addr, thumb));
             }
         }
+    }
+
+    /// Queues the functions of static-initializer tables that nothing else found; whether there
+    /// were any. Last, so that a game whose table was found as pointers is discovered as before.
+    pub fn add_initializers(&mut self) -> bool {
+        let missing: Vec<_> =
+            self.initializers.iter().copied().filter(|(a, _)| !self.analysis.functions.contains_key(a)).collect();
+        for &(addr, thumb) in &missing {
+            self.rejected.remove(&key(addr, thumb)); // known to be called
+        }
+        self.trusted.extend(&missing);
+        !missing.is_empty()
     }
 
     /// Functions reached from trusted entries (the entry point and its direct calls).
@@ -340,6 +357,7 @@ impl<'a> Discoverer<'a> {
             self.analysis.issues.extend(e.issues);
             self.analysis.data_words.extend(e.data_words);
             self.analysis.pc_relative.extend(e.pc_relative);
+            self.initializers.extend(e.initializers);
             let end = e.f.insns.values().next_back().map(|i| i.addr + i.size as u32);
             self.analysis.functions.insert(entry, e.f);
             self.trusted_count += trusted as usize;
@@ -412,6 +430,7 @@ impl<'a> Discoverer<'a> {
             issues: Vec::new(),
             data_words: Vec::new(),
             pc_relative: Vec::new(),
+            initializers: Vec::new(),
         };
         let issue = |e: &mut Exploration, kind, addr| {
             e.issues.push(Issue {
@@ -577,10 +596,7 @@ impl<'a> Discoverer<'a> {
                                 e.f.tail_calls.extend(targets.iter().copied());
                             }
                             // each function a static-initializer loop calls
-                            if let Some((words, targets)) = self.initializer_table(&insn) {
-                                e.data_words.extend(words);
-                                e.callees.extend(targets);
-                            }
+                            e.initializers.extend(self.initializer_table(&insn).unwrap_or_default());
                             let ret = match self.resolve(&e.f, site, LR, 0) {
                                 Some(Value::Const(r)) if self.image.in_text(r & !1) && (r & 1 != 0) == insn.thumb => {
                                     Some(r & !1)
@@ -982,13 +998,13 @@ impl<'a> Discoverer<'a> {
     }
 
     /// The functions called by armcc's static-initializer loop, which `insn` (its `mov pc`) belongs
-    /// to, and the words of its table (offsets, each from its own address):
+    /// to. Its table holds offsets, each from its own address:
     ///   loop: `ldr rV, [rP]` / `add lr, pc, #4` / `add rV, rV, rP` / `mov pc, rV`
     ///         `add rP, rP, #4` / `cmp rP, rE` / `bne loop`
-    /// The bounds rP and rE are set by the code just before the loop. That code is read from the
-    /// image, as the loop may also be explored from its middle, as a function of its own.
-    #[allow(clippy::type_complexity)]
-    fn initializer_table(&self, insn: &Insn) -> Option<(Vec<u32>, Vec<(u32, bool)>)> {
+    /// The bounds rP and rE are set by the code just before the loop, which may enter it at `cmp`.
+    /// That code is read from the image, as the loop may also be explored from its middle, as a
+    /// function of its own.
+    fn initializer_table(&self, insn: &Insn) -> Option<Vec<(u32, bool)>> {
         let plain = |op2: &Operand2| match op2 {
             Operand2::Reg(s) if s.kind == ShiftKind::Lsl && s.amount == ShiftAmount::Imm(0) => Some(s.rm),
             _ => None,
@@ -1041,7 +1057,12 @@ impl<'a> Discoverer<'a> {
             let Some(i) = head.checked_sub(4 * k).and_then(|a| self.decode(a, false)) else { break };
             before.insns.insert(i.addr, i);
         }
-        let bound = |reg: Reg| match self.resolve(&before, head, reg, 0) {
+        // entered by its test: `b` to the `cmp`, just before the loop
+        let set = match before.insns.get(&(head - 4)).map(flow) {
+            Some(Flow::Jump { target, also_next: false }) if target == insn.addr + 8 => head - 4,
+            _ => head,
+        };
+        let bound = |reg: Reg| match self.resolve(&before, set, reg, 0) {
             Some(Value::Const(v)) => Some(v),
             _ => None,
         };
@@ -1049,15 +1070,14 @@ impl<'a> Discoverer<'a> {
         if start % 4 != 0 || end % 4 != 0 || start >= end || end - start > 0x40000 {
             return None;
         }
-        let words: Vec<u32> = (start..end).step_by(4).collect();
         let mut targets = Vec::new();
-        for &a in &words {
+        for a in (start..end).step_by(4) {
             let t = a.wrapping_add(self.image.u32(a)?);
             if self.image.in_text(t & !1) && (t & 1 != 0 || t % 4 == 0) {
                 targets.push((t & !1, t & 1 != 0));
             }
         }
-        Some((words.into_iter().filter(|&a| self.image.in_text(a)).collect(), targets))
+        Some(targets)
     }
 
     /// Recognizes ARM switch idioms guarded by `cmp rX, #N` with condition LS (or LO):
@@ -1192,7 +1212,7 @@ pub fn discover(image: &Image) -> Discovery {
             while d.seed_pointers(false) > 0 {
                 d.run();
             }
-            if d.seed_pointers(true) == 0 {
+            if d.seed_pointers(true) == 0 && !d.add_initializers() {
                 break;
             }
             d.run();
@@ -1247,23 +1267,23 @@ mod tests {
         const BASE: u32 = 0x0010_0000;
         let mut words = vec![
             0xE92D_4070, // 00 push {r4, r5, r6, lr}
-            0xE59F_4028, // 04 ldr r4, [pc, #40]  (34)
+            0xE59F_402C, // 04 ldr r4, [pc, #44]  (38)
             0xE08F_4004, // 08 add r4, pc, r4     (pc = 10)
-            0xE59F_5024, // 0c ldr r5, [pc, #36]  (38)
+            0xE59F_5028, // 0c ldr r5, [pc, #40]  (3c)
             0xE08F_5005, // 10 add r5, pc, r5     (pc = 18)
-            0xE594_0000, // 14 ldr r0, [r4]
-            0xE28F_E004, // 18 add lr, pc, #4
-            0xE080_0004, // 1c add r0, r0, r4
-            0xE1A0_F000, // 20 mov pc, r0
-            0xE284_4004, // 24 add r4, r4, #4
-            0xE154_0005, // 28 cmp r4, r5
-            0x1AFF_FFF8, // 2c bne 14
-            0xE8BD_8070, // 30 pop {r4, r5, r6, pc}
-            0x3C - 0x10, // 34 start
-            0x44 - 0x18, // 38 end
-            0x50 - 0x3C, // 3c the table
-            0x58 - 0x40, // 40
-            0xFFFF_FFFF, // 44
+            0xEA00_0004, // 14 b 2c
+            0xE594_0000, // 18 ldr r0, [r4]
+            0xE28F_E004, // 1c add lr, pc, #4
+            0xE080_0004, // 20 add r0, r0, r4
+            0xE1A0_F000, // 24 mov pc, r0
+            0xE284_4004, // 28 add r4, r4, #4
+            0xE154_0005, // 2c cmp r4, r5
+            0x1AFF_FFF8, // 30 bne 18
+            0xE8BD_8070, // 34 pop {r4, r5, r6, pc}
+            0x40 - 0x10, // 38 start
+            0x48 - 0x18, // 3c end
+            0x50 - 0x40, // 40 the table
+            0x58 - 0x44, // 44
             0xFFFF_FFFF, // 48
             0xFFFF_FFFF, // 4c
         ];
@@ -1281,17 +1301,17 @@ mod tests {
             rodata: crate::image::Segment { addr: 0, size: 0 },
             data: crate::image::Segment { addr: 0, size: 0 },
         };
+        let found = discover(&image).analysis.functions;
+        assert!(found.contains_key(&(BASE + 0x50)) && found.contains_key(&(BASE + 0x58)));
         let none = HashSet::new();
         let mut d = Discoverer::new(&image, &none);
-        d.add_entry(BASE, false);
-        d.run();
-        for f in [0x50, 0x58] {
-            assert!(d.analysis.functions.contains_key(&(BASE + f)), "{f:x}");
-        }
         // the same loop, explored from its middle
-        let e = d.explore(BASE + 0x24, false);
-        assert!(e.callees.contains(&(BASE + 0x50, false)) && e.callees.contains(&(BASE + 0x58, false)));
-        assert!(e.data_words.contains(&(BASE + 0x3C)));
+        let e = d.explore(BASE + 0x28, false);
+        assert_eq!(e.initializers, [(BASE + 0x50, false), (BASE + 0x58, false)]);
+        d.initializers.extend(e.initializers);
+        assert!(d.add_initializers());
+        d.run();
+        assert!(!d.add_initializers() && d.analysis.functions.contains_key(&(BASE + 0x58)));
     }
 
     #[test]
