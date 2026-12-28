@@ -747,7 +747,7 @@ void Settings::save() const {
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
-          << "camera_zoom=" << camera_zoom << "\n"
+          << "camera_zoom=" << std::clamp(camera_zoom, 60, 120) << "\n"
           << "gpu_renderer=" << gpu_renderer << "\n"
           << "frame_interpolation=" << frame_interpolation << "\n"
           << "ai_upscale=" << ai_upscale << "\n"

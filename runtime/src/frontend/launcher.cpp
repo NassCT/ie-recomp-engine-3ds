@@ -1187,7 +1187,7 @@ bool run_launcher(SDL_Window *window, SDL_Renderer *renderer, const std::string 
                 ImGui::TextDisabled("Dialogue boxes and other 2D on the top screen (GPU renderer).");
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
                 ImGui::SliderInt("Camera zoom", &s.camera_zoom, 60, 120, "%d%%");
-                ImGui::TextDisabled("Widescreen: below 100%% pulls the camera back to show more of the scene.");
+                ImGui::TextDisabled("Widescreen: below 100%% shows more of the scene, above 100%% zooms in (100%% is default).");
                 ImGui::Checkbox("Frame interpolation (60 fps)", &s.frame_interpolation);
                 ImGui::TextDisabled("GPU renderer: draws in-between frames for games running at 30 fps. "
                                     "Smoother, about two frames (33 ms) later.");
