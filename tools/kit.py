@@ -197,7 +197,7 @@ def build_kit_dir(
 
     (out_dir / "version.txt").write_text(f"{ver}\n", encoding="utf-8")
     (out_dir / "game.txt").write_text(
-        f"engine=3ds\ngame=ie3_eur\nstem=ie3\nversions={version_spec}\n",
+        f"engine=3ds\ngame=ie3_eur\nstem=ie3\nversions={version_spec}\nexperimental=iego_eur\n",
         encoding="utf-8",
     )
     if clockwork.suffix.lower() == ".exe":

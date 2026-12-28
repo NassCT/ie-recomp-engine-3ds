@@ -424,10 +424,13 @@ void start_session(uint64_t program_id, bool is_headless) {
 #ifdef CLOCKWORK_COMMIT
     o.version += " (" CLOCKWORK_COMMIT ")";
 #endif
-    game::dialogue_view::install();
-    game::pages::install();
-    game::button_play::install();
-    game::match_hide::install();
+    // these sit on Inazuma Eleven 3's own code addresses: never on another game's
+    if (const KnownDump *d = find_dump(program_id); !d || std::strcmp(d->game, "ie3") == 0) {
+        game::dialogue_view::install();
+        game::pages::install();
+        game::button_play::install();
+        game::match_hide::install();
+    }
     if (o.tracked) {
         const char *stem = ie_stem(program_id);
         session::info("game", stem ? stem : "ie3");

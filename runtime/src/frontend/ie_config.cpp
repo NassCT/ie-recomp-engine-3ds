@@ -337,7 +337,7 @@ static std::atomic<int> g_cart_langs{0}; // 0 = unknown, 1 = EN/FR/DE, 2 = EN/ES
 
 void ie_set_cartridge(uint64_t program_id) {
     const char *stem = ie_stem(program_id);
-    if (!stem) g_cart_langs = 0;
+    if (!stem || std::string(stem).rfind("iego", 0) == 0) g_cart_langs = 0; // GO holds all five languages
     else g_cart_langs = std::string(stem).find("-esit") != std::string::npos ? 2 : 1;
 }
 

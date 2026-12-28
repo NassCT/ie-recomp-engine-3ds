@@ -18,6 +18,8 @@ struct GameInfo {
 inline constexpr GameInfo GAMES[] = {
     // Level-5's 3DS port of Inazuma Eleven 3, released in Europe
     {"ie3", "Inazuma Eleven 3", "Bomb Blast / Lightning Bolt / Team Ogre Attacks!"},
+    // Experimental: recognized, prepared and started, not checked in play yet
+    {"iego", "Inazuma Eleven GO", "Light / Shadow", "Experimental"},
 };
 inline constexpr int GAME_COUNT = int(sizeof GAMES / sizeof GAMES[0]);
 
@@ -44,6 +46,9 @@ inline constexpr KnownDump KNOWN_DUMPS[] = {
     {0x00040000000F7E00, "ie3", "Lightning Bolt", "ie3_eur", Region::EUR},
     {0x00040000000F7F00, "ie3", "Team Ogre Attacks!", "ie3_eur", Region::EUR},
     {0x00040000000F8000, "ie3", "Team Ogre Attacks!", "ie3_eur", Region::EUR},
+    // Inazuma Eleven GO (Europe): English/French/German/Italian/Spanish (CTR-P-AE4P, AEDP)
+    {0x0004000000112F00, "iego", "Light", "iego_eur", Region::EUR},
+    {0x0004000000113000, "iego", "Shadow", "iego_eur", Region::EUR},
 };
 
 inline const char *region_name(Region r) {
@@ -83,7 +88,7 @@ inline const GameInfo *find_game(const char *id) {
 
 // File stem used by the IE Recomp launcher (ie3ogre.ini, ie3ogre-esit.ini, ie3bomb.ini,
 // ie3bomb-esit.ini, ie3spark.ini, ie3spark-esit.ini, saves/<stem>/).
-// Returns nullptr for non-IE3 dumps.
+// Inazuma Eleven GO: iegolight, iegoshadow. Returns nullptr for other dumps.
 inline const char *ie_stem(uint64_t program_id) {
     switch (program_id) {
     case 0x00040000000F7F00ull: return "ie3ogre";
@@ -92,6 +97,8 @@ inline const char *ie_stem(uint64_t program_id) {
     case 0x00040000000F7C00ull: return "ie3bomb-esit";
     case 0x00040000000F7D00ull: return "ie3spark";
     case 0x00040000000F7E00ull: return "ie3spark-esit";
+    case 0x0004000000112F00ull: return "iegolight";
+    case 0x0004000000113000ull: return "iegoshadow";
     default: return nullptr;
     }
 }

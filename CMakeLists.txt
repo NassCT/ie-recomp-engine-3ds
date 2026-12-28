@@ -35,7 +35,8 @@ if(NOT CLOCKWORK_TESTS_ONLY)
 # runtime/src/frontend/games.h), and one more, <name>_upd, for its code as updated (code_binary in
 # runtime/src/frontend/handoff.h).
 set(CLOCKWORK_EXECUTABLES
-    "ie3_eur|Inazuma Eleven 3: Bomb Blast, Lightning Bolt and Team Ogre Attacks! (Europe)")
+    "ie3_eur|Inazuma Eleven 3: Bomb Blast, Lightning Bolt and Team Ogre Attacks! (Europe)"
+    "iego_eur|Inazuma Eleven GO: Light and Shadow (Europe)")
 set(CLOCKWORK_GAMES "")
 foreach(entry IN LISTS CLOCKWORK_EXECUTABLES)
     string(REPLACE "|" ";" parts "${entry}")
