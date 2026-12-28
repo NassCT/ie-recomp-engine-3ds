@@ -396,6 +396,7 @@ void Settings::load() {
         }
         else if (k == "fullscreen") fullscreen = b;
         else if (k == "vsync") vsync = b;
+        else if (k == "show_fps") show_fps = b;
         else if (k == "filter") filter = std::atoi(v.c_str());
         else if (k == "smooth_textures") smooth_textures = b;
         else if (k == "interface") screens = v == "native" || v == "new" ? "native" : "original";
@@ -404,7 +405,7 @@ void Settings::load() {
         else if (k == "resolution_auto") resolution_auto = b;
         else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 8);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
-        else if (k == "camera_zoom") camera_zoom = std::atoi(v.c_str());
+        else if (k == "camera_zoom") camera_zoom = std::clamp(std::atoi(v.c_str()), 60, 120);
         else if (k == "gpu_renderer") gpu_renderer = b;
         else if (k == "frame_interpolation") frame_interpolation = b;
         else if (k == "ai_upscale") ai_upscale = b;
@@ -459,6 +460,7 @@ void Settings::load() {
                 }
             }
     }
+    if (!trials_shown()) button_play = match_stats = speedrun_timer = false;
 }
 
 void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
@@ -736,6 +738,7 @@ void Settings::save() const {
           << "widescreen=" << widescreen << "\n"
           << "fullscreen=" << fullscreen << "\n"
           << "vsync=" << vsync << "\n"
+          << "show_fps=" << show_fps << "\n"
           << "filter=" << filter << "\n"
           << "smooth_textures=" << smooth_textures << "\n"
           << "interface=" << screens << "\n"

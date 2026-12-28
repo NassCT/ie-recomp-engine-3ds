@@ -78,7 +78,7 @@ struct Settings {
     bool single_screen = false, second_window = false, swap_screens = false, picture_in_picture = true;
     bool smart_layout = true; // one screen: arrange by what the game shows (menus, map, battles)
     bool widescreen = false, fullscreen = false, vsync = true;
-    bool show_fps = false; // the pictures per second in the top left corner
+    bool show_fps = true; // the pictures per second in the top left corner
     int fps_cap = 60; // 60 (default), 30 or 0 (no limit: as many in-between frames as the PC draws)
     int widescreen_margin = 0; // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string widescreen_shape = "16:9"; // resolved shape: off, 16:10, 16:9, 21:9
@@ -92,7 +92,7 @@ struct Settings {
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     bool resolution_auto = false;
-    int resolution = 1; // internal resolution of the 3D render targets, times native (1-8)
+    int resolution = 2; // internal resolution of the 3D render targets, times native (1-8)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)
     int camera_zoom = 100; // percent, in widescreen: the 3D scene's size (less shows more of it)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
@@ -120,7 +120,7 @@ struct Settings {
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
     std::string game_language = "auto";   // auto, en, fr, de, it, es
     std::string text_speed = "game"; // [game] how fast a dialogue is written: game, fast, instant
-    bool button_play = true;         // [game] the matches with the buttons; false: with the stylus, as on the console
+    bool button_play = false;        // [game] the matches with the buttons; false: with the stylus, as on the console
     std::string button_style = "first"; // [game] the way they are played: first, or second (on trial) (game/button_play.h)
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
     int fast_forward_speed = kFastForwardDefault; // 2..10
@@ -128,7 +128,7 @@ struct Settings {
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s
     std::string button_icons = "auto";    // auto, xbox, playstation, nintendo, keyboard
     bool achievement_popups = true;
-    bool match_stats = true;              // [ui] the statistics card after a match (as on DS)
+    bool match_stats = false;             // [ui] the statistics card after a match (as on DS)
     bool speedrun_timer = false;          // [ui] the speedrun timer, Solo only (as on DS)
     std::string speedrun_corner = "top_left"; // [ui] where it sits: top_left, top_right, bottom_left, bottom_right
     bool keys_by_position = true;
@@ -149,7 +149,7 @@ struct Settings {
     int replay_speed = 50;                // 100, 50 or 25 %
 
     // audio
-    int volume = 100;            // percent
+    int volume = 35;             // percent
     std::string audio_device;    // a playback device by name; empty: the system's default
     bool mute_in_background = false; // silent while the window isn't focused
     bool mono = false;           // left and right mixed together

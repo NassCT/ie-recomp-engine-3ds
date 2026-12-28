@@ -110,8 +110,8 @@ enum class PadFamily { Xbox, PlayStation, Nintendo };
 enum class UiFamily { Keyboard, Xbox, PlayStation, Nintendo };
 enum class ConfirmModal { None, Restart, Quit, Restore };
 
-// The pages, in the side menu's order: GAME (Quick saves, Photo, Achievements, and as on the DS games
-// Match once a match was played and Speedrun with the timer on), then SETTINGS.
+// The pages, in the side menu's order: GAME (Quick saves), SETTINGS (Game, Display, Sound,
+// Controls, Accessibility), then EXTRAS (Achievements, Mods, and when shown Match, Speedrun, Photo).
 enum Page : int {
     kPageStates, kPageGame, kPageDisplay, kPageSound, kPageControls, kPageAccessibility,
     kPageAchievements, kPageMods, kPageMatch, kPageSpeedrun, kPagePhoto, kPageCount
