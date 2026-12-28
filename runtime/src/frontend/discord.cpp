@@ -71,7 +71,7 @@ class IpcChannel {
 public:
     ~IpcChannel() { close(); }
 
-    bool open() {
+    bool open(const std::vector<std::string> & /*roots*/) {
         for (int n = 0; n < 10; ++n) {
             wchar_t name[32];
             swprintf(name, 32, L"\\\\.\\pipe\\discord-ipc-%d", n);
@@ -164,20 +164,24 @@ private:
     HANDLE io_event_ = nullptr;
 };
 #else
+std::vector<std::string> snapshot_ipc_roots() {
+    std::vector<std::string> roots;
+    for (const char *var : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"}) {
+        const char *value = std::getenv(var);
+        if (!value || !*value) continue;
+        std::string root = value;
+        while (root.size() > 1 && root.back() == '/') root.pop_back();
+        if (std::find(roots.begin(), roots.end(), root) == roots.end()) roots.push_back(std::move(root));
+    }
+    if (std::find(roots.begin(), roots.end(), "/tmp") == roots.end()) roots.emplace_back("/tmp");
+    return roots;
+}
+
 class IpcChannel {
 public:
     ~IpcChannel() { close(); }
 
-    bool open() {
-        std::vector<std::string> roots;
-        for (const char *var : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"}) {
-            const char *value = std::getenv(var);
-            if (!value || !*value) continue;
-            std::string root = value;
-            while (root.size() > 1 && root.back() == '/') root.pop_back();
-            if (std::find(roots.begin(), roots.end(), root) == roots.end()) roots.push_back(root);
-        }
-        if (std::find(roots.begin(), roots.end(), "/tmp") == roots.end()) roots.push_back("/tmp");
+    bool open(const std::vector<std::string> &roots) {
         static const char *const kSubdirs[] = {
             "", "app/com.discordapp.Discord/", "snap.discord/",
             ".flatpak/com.discordapp.Discord/xdg-run/",
@@ -259,7 +263,7 @@ struct State {
     std::string title;
     std::string subtitle;
     std::string place;
-    bool paused = false;
+    int pause_depth = 0;
 };
 
 struct Shared {
@@ -267,11 +271,26 @@ struct Shared {
     std::condition_variable wake;
     State state;
     uint64_t version = 0;
+    bool stopping = false;
     std::string app_id;
     int64_t started = 0;
+    std::vector<std::string> ipc_roots;
 };
 
+std::mutex g_lifecycle_mutex;
 Shared *g_shared = nullptr;
+std::thread g_thread;
+
+void log_ipc_error(const std::string &body) {
+    int64_t code = 0;
+    std::string msg;
+    if (!parse_error_event(body, code, msg)) return;
+    if (!msg.empty()) {
+        LOG("discord: ipc rejected (code=%lld, message=%s)", static_cast<long long>(code), msg.c_str());
+    } else {
+        LOG("discord: ipc rejected (code=%lld)", static_cast<long long>(code));
+    }
+}
 
 class Client {
 public:
@@ -280,6 +299,7 @@ public:
     void run() {
         constexpr uint64_t kNothingSent = ~0ull;
         uint64_t sent_version = kNothingSent;
+        uint64_t seen_version = kNothingSent;
         int64_t next_attempt = 0;
         int64_t last_sent = -kSendGapNs;
         for (;;) {
@@ -287,22 +307,33 @@ public:
             uint64_t version;
             {
                 std::unique_lock lk(shared_.mutex);
-                shared_.wake.wait_for(lk, std::chrono::seconds(1));
+                shared_.wake.wait_for(lk, std::chrono::seconds(1),
+                                      [&] { return shared_.stopping || shared_.version != seen_version; });
+                if (shared_.stopping) return;
                 st = shared_.state;
                 version = shared_.version;
+                seen_version = version;
             }
             const int64_t now = now_ns();
             if (!channel_.is_open()) {
                 if (now < next_attempt) continue;
-                next_attempt = now + retry_ns_;
-                if (!connect()) continue;
+                if (!connect()) {
+                    next_attempt = now_ns() + retry_ns_;
+                    continue;
+                }
                 retry_ns_ = kRetryNs;
                 sent_version = kNothingSent;
             }
-            if (!handle_incoming()) {
+            bool closed_by_peer = false;
+            if (!handle_incoming(closed_by_peer)) {
                 channel_.close();
+                if (closed_by_peer) {
+                    retry_ns_ = std::min(retry_ns_ * 2, kMaxRetryNs);
+                    next_attempt = now_ns() + retry_ns_;
+                }
                 continue;
             }
+            if (is_stopping()) return;
             if (version == sent_version || now - last_sent < kSendGapNs) continue;
             if (!send(kFrame, build_activity(st))) {
                 channel_.close();
@@ -314,6 +345,11 @@ public:
     }
 
 private:
+    bool is_stopping() const {
+        std::lock_guard lk(shared_.mutex);
+        return shared_.stopping;
+    }
+
     bool send(uint32_t op, const std::string &body) {
         uint8_t header[8];
         write_le32(header, op);
@@ -331,20 +367,29 @@ private:
         return channel_.read(body.data(), size);
     }
 
-    bool handle_incoming() {
+    bool handle_incoming(bool &closed_by_peer) {
+        closed_by_peer = false;
         for (;;) {
             bool broken = false;
             if (!channel_.readable(broken)) return true;
             uint32_t op = 0;
             std::string body;
             if (broken || !receive(op, body)) return false;
-            if (op == kClose) return false;
+            if (op == kClose) {
+                closed_by_peer = true;
+                return false;
+            }
             if (op == kPing && !send(kPong, body)) return false;
+            if (op == kFrame) log_ipc_error(body);
         }
     }
 
     bool connect() {
-        if (!channel_.open()) return false;
+        if (!channel_.open(shared_.ipc_roots)) return false;
+        if (is_stopping()) {
+            channel_.close();
+            return false;
+        }
         if (!send(kHandshake, build_handshake_payload(shared_.app_id))) {
             channel_.close();
             return false;
@@ -353,16 +398,32 @@ private:
         while (now_ns() < deadline) {
             bool broken = false;
             if (!channel_.readable(broken)) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                std::unique_lock lk(shared_.mutex);
+                if (shared_.wake.wait_for(lk, std::chrono::milliseconds(50), [&] { return shared_.stopping; })) {
+                    break;
+                }
                 continue;
             }
             uint32_t op = 0;
             std::string body;
             if (broken || !receive(op, body)) break;
-            if (op == kFrame && body.find("\"READY\"") != std::string::npos) {
-                // Never log the READY body or the user's Discord display name.
-                LOG("discord: connected");
-                return true;
+            if (op == kPing) {
+                if (!send(kPong, body)) break;
+                continue;
+            }
+            if (op == kFrame) {
+                if (is_ready_event(body)) {
+                    // Never log the READY body or the user's Discord display name.
+                    LOG("discord: connected");
+                    return true;
+                }
+                int64_t err_code = 0;
+                std::string err_msg;
+                if (parse_error_event(body, err_code, err_msg)) {
+                    log_ipc_error(body);
+                    retry_ns_ = std::min(retry_ns_ * 2, kMaxRetryNs);
+                    break;
+                }
             }
             if (op == kClose) {
                 retry_ns_ = std::min(retry_ns_ * 2, kMaxRetryNs);
@@ -379,7 +440,8 @@ private:
 #else
         unsigned long pid = static_cast<unsigned long>(getpid());
 #endif
-        return build_localized_activity(st.title, st.subtitle, st.place, st.paused, shared_.started, pid, ++nonce_);
+        return build_localized_activity(st.title, st.subtitle, st.place, st.pause_depth > 0, shared_.started, pid,
+                                        ++nonce_);
     }
 
     Shared &shared_;
@@ -389,6 +451,7 @@ private:
 };
 
 template <typename Fn> void mutate(Fn &&fn) {
+    std::lock_guard lifecycle_lk(g_lifecycle_mutex);
     if (!g_shared) return;
     bool changed = false;
     {
@@ -422,6 +485,22 @@ ie3_save::Ie3MemoryState read_live_ie3_memory_state(const std::vector<std::strin
 
 namespace {
 
+bool is_known_opponent(const std::string &name) {
+    size_t start = 0;
+    size_t end = name.size();
+    while (start < end && (name[start] == ' ' || name[start] == '\t')) ++start;
+    while (end > start && (name[end - 1] == ' ' || name[end - 1] == '\t')) --end;
+    if (start == end) return false;
+    bool all_question = true;
+    for (size_t i = start; i < end; ++i) {
+        if (name[i] != '?') {
+            all_question = false;
+            break;
+        }
+    }
+    return !all_question;
+}
+
 std::string format_ie3_place(const ie3_save::Ie3MemoryState &st, const std::vector<std::string> &modules,
                              bool gameplay_active, bool localized) {
     if (st.valid && st.scene_id != 0) {
@@ -429,30 +508,45 @@ std::string format_ie3_place(const ie3_save::Ie3MemoryState &st, const std::vect
         case ie3_save::kSceneTitle:
         case ie3_save::kSceneLogo:
             return localized ? ui::L("Title screen") : "Title screen";
+        case ie3_save::kSceneWifiSetting:
+            return localized ? ui::L("Wi-Fi Settings") : "Wi-Fi Settings";
+        case ie3_save::kSceneWifiDownload:
+            return localized ? ui::L("Downloads") : "Downloads";
+        case ie3_save::kSceneBinder:
+            return localized ? ui::L("Binder") : "Binder";
         case ie3_save::kSceneEndroll:
             return localized ? ui::L("Credits") : "Credits";
         case ie3_save::kScenePlay: {
             char buf[256];
+            const bool has_opponent = is_known_opponent(st.opponent_team_name);
             const unsigned home = st.home_score;
             const unsigned away = st.away_score;
+            const bool valid_score = (home <= 99u && away <= 99u);
             if (st.is_4v4) {
-                if (!st.opponent_team_name.empty()) {
-                    const char *fmt = localized ? ui::L("4v4 Battle vs %s (%u-%u)") : "4v4 Battle vs %s (%u-%u)";
-                    std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str(), home, away);
-                } else {
-                    const char *fmt = localized ? ui::L("4v4 Battle (%u-%u)") : "4v4 Battle (%u-%u)";
-                    std::snprintf(buf, sizeof buf, fmt, home, away);
+                // 4v4 battles keep their live score elsewhere; kVaHomeScore/kVaAwayScore stay 0-0.
+                if (has_opponent) {
+                    const char *fmt = localized ? ui::L("4v4 Battle vs %s") : "4v4 Battle vs %s";
+                    std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str());
+                    return std::string(buf);
                 }
-            } else {
-                if (!st.opponent_team_name.empty()) {
+                return localized ? ui::L("4v4 Battle") : "4v4 Battle";
+            }
+            if (valid_score) {
+                if (has_opponent) {
                     const char *fmt = localized ? ui::L("Match vs %s (%u-%u)") : "Match vs %s (%u-%u)";
                     std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str(), home, away);
                 } else {
                     const char *fmt = localized ? ui::L("Match (%u-%u)") : "Match (%u-%u)";
                     std::snprintf(buf, sizeof buf, fmt, home, away);
                 }
+                return std::string(buf);
             }
-            return std::string(buf);
+            if (has_opponent) {
+                const char *fmt = localized ? ui::L("Match vs %s") : "Match vs %s";
+                std::snprintf(buf, sizeof buf, fmt, st.opponent_team_name.c_str());
+                return std::string(buf);
+            }
+            return localized ? ui::L("Match") : "Match";
         }
         case ie3_save::kSceneAdventure: {
             std::string phase;
@@ -509,23 +603,49 @@ std::string build_localized_activity(const std::string &title, const std::string
 }
 
 void start(const std::string &game_title, const std::string &edition_subtitle) {
+    std::lock_guard lk(g_lifecycle_mutex);
     if (g_shared) return;
     const char *override_id = std::getenv("NTR_DISCORD_APP_ID");
     std::string app_id = override_id && *override_id ? override_id : kDefaultAppId;
     if (app_id.empty()) return;
-    g_shared = new Shared;
-    g_shared->app_id = std::move(app_id);
-    g_shared->started = int64_t(std::time(nullptr));
-    g_shared->state.title = game_title;
-    g_shared->state.subtitle = edition_subtitle;
-    std::thread([shared = g_shared] { Client(*shared).run(); }).detach();
+    auto *shared = new Shared;
+    shared->app_id = std::move(app_id);
+    shared->started = int64_t(std::time(nullptr));
+    shared->state.title = game_title;
+    shared->state.subtitle = edition_subtitle;
+#ifndef _WIN32
+    shared->ipc_roots = snapshot_ipc_roots();
+#endif
+    g_shared = shared;
+    g_thread = std::thread([shared] { Client(*shared).run(); });
+}
+
+void shutdown() {
+    std::thread worker;
+    Shared *shared = nullptr;
+    {
+        std::lock_guard lk(g_lifecycle_mutex);
+        if (!g_shared) return;
+        {
+            std::lock_guard slk(g_shared->mutex);
+            g_shared->stopping = true;
+        }
+        g_shared->wake.notify_all();
+        shared = g_shared;
+        g_shared = nullptr;
+        worker = std::move(g_thread);
+    }
+    if (worker.joinable()) worker.join();
+    delete shared;
 }
 
 void set_paused(bool paused) {
     mutate([paused](State &s) {
-        if (s.paused == paused) return false;
-        s.paused = paused;
-        return true;
+        const bool was_paused = s.pause_depth > 0;
+        const int next_depth = std::max(0, s.pause_depth + (paused ? 1 : -1));
+        if (next_depth == s.pause_depth) return false;
+        s.pause_depth = next_depth;
+        return (s.pause_depth > 0) != was_paused;
     });
 }
 

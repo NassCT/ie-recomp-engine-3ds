@@ -2833,6 +2833,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         screenshot_writer.flush_and_stop();
         if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
         pause_menu::shutdown();
+        discord::shutdown();
         shutdown_achievements_runtime();
         hle::fs::flush_all();
         savestate::finish_writes();
@@ -5735,6 +5736,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 screenshot_writer.flush_and_stop();
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
                 pause_menu::shutdown();
+                discord::shutdown();
                 shutdown_achievements_runtime();
                 hle::fs::flush_all();
                 savestate::finish_writes();

@@ -2,8 +2,9 @@
 // - Always-on Discord RPC policy: verifies discord.cpp/discord.h contain no disable option and no
 //   fake party/secrets/join fields;
 // - Real IE3 CRO module lifecycle integration (ina_menu -> ina_main3ogre -> ina_menu via cro.cpp);
-// - Full 4-language (EN/FR/IT/JA) localized place & state payloads via ui::L(...);
-// - UTF-8 safe field clipping and JSON escaping hygiene.
+// - Full 6-language (EN/FR/IT/JA/ES/DE) localized place & state payloads via ui::L(...);
+// - UTF-8 safe field clipping, >127 B details+place truncation, JSON escaping, and IPC event parsing;
+// - Mock Unix domain socket IPC lifecycle (handshake, READY, PING/PONG, ERROR, CLOSE backoff, shutdown).
 
 #include "frontend/discord.h"
 #include "frontend/ui/ui_lang.h"
@@ -11,6 +12,7 @@
 #include "hle/cro.h"
 #include "memory.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,7 +21,15 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -134,7 +144,7 @@ void build_minimal_cro_image(uint32_t buf, const char *magic, const char *mod_na
 
 } // namespace
 
-static void test_cro_module_key_mapping_and_four_languages() {
+static void test_cro_module_key_mapping_and_six_languages() {
     using namespace frontend;
 
     // Empty / non-IE3 modules never invent a fake place.
@@ -298,12 +308,14 @@ static void test_live_cro_lifecycle_drives_ie3_presence() {
 
 static void test_pre_start_mutations_are_safe() {
     using namespace frontend;
-    // Before discord::start() is called, mutators must be safe no-ops without crashing.
+    // Before discord::start() is called, mutators and shutdown must be safe no-ops without crashing.
     discord::set_paused(true);
     discord::set_place("Title screen");
     discord::refresh_language();
     discord::set_place("");
     discord::set_paused(false);
+    discord::set_paused(false); // extra unpause must not underflow or crash
+    discord::shutdown();
 }
 
 static void test_source_policy_always_on_and_no_party_secrets() {
@@ -327,18 +339,116 @@ static void test_source_policy_always_on_and_no_party_secrets() {
         CHECK(discord_h.find(forbidden) == std::string::npos);
     }
 
-    // All IE3 Discord presence labels go through ui::L(...) for 4-language coverage.
+    // All IE3 Discord presence labels go through ui::L(...) for 6-language coverage.
     CHECK(discord_cpp.find("ui::L(\"Story mode\")") != std::string::npos);
     CHECK(discord_cpp.find("ui::L(\"Title screen\")") != std::string::npos);
     CHECK(discord_cpp.find("ui::L(\"Playing\")") != std::string::npos);
     CHECK(discord_cpp.find("ui::L(\"Paused\")") != std::string::npos);
 
-    // sdl.cpp starts Discord unconditionally and drives discord::set_place from cro::loaded_modules().
+    // sdl.cpp starts Discord unconditionally, shuts it down cleanly, and drives place from cro::loaded_modules().
     CHECK(sdl_cpp.find("discord::start(") != std::string::npos);
+    CHECK(sdl_cpp.find("discord::shutdown()") != std::string::npos);
     CHECK(sdl_cpp.find("discord::set_place(") != std::string::npos);
     CHECK(sdl_cpp.find("cro::loaded_modules()") != std::string::npos);
     CHECK(sdl_cpp.find("cro::module_generation()") != std::string::npos);
 #endif
+}
+
+static void test_json_escape_and_ipc_event_parsing() {
+    using namespace frontend::discord;
+
+    CHECK(json_escape("hello") == "\"hello\"");
+    CHECK(json_escape("a\"b\\c\bd\fe\nf\rg\th") == "\"a\\\"b\\\\c\\bd\\fe\\nf\\rg\\th\"");
+    CHECK(json_escape(std::string("\x01\x1f", 2)) == "\"\\u0001\\u001f\"");
+    CHECK(json_escape("試合") == "\"試合\"");
+
+    // is_ready_event must inspect top-level evt == "READY", never a raw substring match.
+    CHECK(!is_ready_event("{\"cmd\":\"DISPATCH\",\"data\":{\"user\":{\"username\":\"READY\"}},\"evt\":\"OTHER\"}"));
+    CHECK(!is_ready_event("{\"cmd\":\"SET_ACTIVITY\",\"data\":{\"message\":\"not \\\"READY\\\"\"},\"evt\":\"ERROR\"}"));
+    CHECK(!is_ready_event("{\"nested\":{\"evt\":\"READY\"}}"));
+    CHECK(is_ready_event("{\"cmd\":\"DISPATCH\",\"data\":{\"v\":1,\"user\":{\"username\":\"x\"}},\"evt\":\"READY\",\"nonce\":null}"));
+    CHECK(is_ready_event("{\"evt\": \"READY\"}"));
+
+    // parse_error_event extracts code + sanitized message without exposing full payload/user data.
+    int64_t code = 0;
+    std::string msg;
+    CHECK(!parse_error_event("{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":{\"v\":1}}", code, msg));
+    CHECK(parse_error_event(
+        "{\"cmd\":\"SET_ACTIVITY\",\"data\":{\"code\":4000,\"message\":\"Bad\\nID\"},\"evt\":\"ERROR\",\"nonce\":\"1\"}",
+        code, msg));
+    CHECK(code == 4000);
+    CHECK(msg == "Bad ID");
+    CHECK(is_valid_utf8(msg));
+
+    const std::string long_err = "{\"evt\":\"ERROR\",\"data\":{\"code\":5000,\"message\":\"" + std::string(200, 'x') + "\"}}";
+    CHECK(parse_error_event(long_err, code, msg));
+    CHECK(code == 5000);
+    CHECK(msg.size() == 120);
+}
+
+static void test_clip_field_and_activity_truncation() {
+    using namespace frontend::discord;
+
+    // 3-byte Japanese characters: 127 bytes holds 42 chars (126 bytes), never splits the 43rd char.
+    std::string jp_long;
+    for (int i = 0; i < 60; ++i) jp_long += "章"; // 3 bytes each
+    const std::string jp_clipped = clip_field(jp_long, 127);
+    CHECK(jp_clipped.size() == 126);
+    CHECK(is_valid_utf8(jp_clipped));
+
+    // 4-byte emoji boundary handling.
+    const std::string emoji_mix = "ab\xF0\x9F\x9A\x80"; // 2 + 4 = 6 bytes
+    CHECK(clip_field(emoji_mix, 5) == "ab");
+    CHECK(clip_field(emoji_mix, 6) == emoji_mix);
+    CHECK(is_valid_utf8(clip_field(emoji_mix, 4)));
+
+    // Invalid/truncated UTF-8 sequences stop cleanly at the last valid codepoint boundary.
+    CHECK(clip_field(std::string("ok\xE3\x81", 4), 127) == "ok");
+    CHECK(clip_field(std::string("ok\x80tail", 7), 127) == "ok");
+    CHECK(clip_field(std::string("ok\xC0\xAF", 4), 127) == "ok"); // overlong 2-byte
+    CHECK(clip_field(std::string("ok\xED\xA0\x80", 5), 127) == "ok"); // UTF-16 surrogate
+    CHECK(clip_field(std::string("ok\xF4\x90\x80\x80", 6), 127) == "ok"); // > U+10FFFF
+    CHECK(clip_field("abc", 0).empty());
+
+    // Long place must be clipped to fit within 127 bytes rather than dropped completely.
+    ActivityPayload p{};
+    p.title = "Inazuma Eleven 3 - Team Ogre Attacks!"; // 37 B
+    p.subtitle = "Team Ogre Attacks!";
+    p.place = std::string(120, 'Z');
+    p.state_label = "Playing";
+    p.started = 1700000000;
+    p.pid = 99;
+    p.nonce = 1;
+    std::string payload = build_activity_payload(p);
+    std::string details;
+    std::string args;
+    std::string activity;
+    CHECK(json_get_object_field(payload, "args", args));
+    CHECK(json_get_object_field(args, "activity", activity));
+    CHECK(json_get_string_field(activity, "details", details));
+    CHECK(details.size() == 127);
+    CHECK(details.find("Inazuma Eleven 3 - Team Ogre Attacks! \xC2\xB7 ZZZZ") == 0);
+    CHECK(is_valid_utf8(details));
+
+    // Long Japanese place preserves valid UTF-8 and fits <= 127 B.
+    p.place.clear();
+    for (int i = 0; i < 60; ++i) p.place += "章";
+    payload = build_activity_payload(p);
+    CHECK(json_get_object_field(payload, "args", args));
+    CHECK(json_get_object_field(args, "activity", activity));
+    CHECK(json_get_string_field(activity, "details", details));
+    CHECK(details.size() <= 127);
+    CHECK(details.find("Inazuma Eleven 3 - Team Ogre Attacks! \xC2\xB7 章") == 0);
+    CHECK(is_valid_utf8(details));
+
+    // Title filling 127 bytes omits separator and place cleanly.
+    p.title = std::string(130, 'T');
+    p.place = "Shopping Area";
+    payload = build_activity_payload(p);
+    CHECK(json_get_object_field(payload, "args", args));
+    CHECK(json_get_object_field(args, "activity", activity));
+    CHECK(json_get_string_field(activity, "details", details));
+    CHECK(details == std::string(127, 'T'));
 }
 
 static void test_rich_ie3_rpc_six_languages_and_live_ram() {
@@ -350,34 +460,57 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
     struct RichLangExpect {
         const char *code;
         const char *title_screen;
+        const char *wifi_settings;
+        const char *wifi_downloads;
+        const char *binder;
         const char *prologue_loc;
         const char *chapter1_loc;
         const char *battle4_opp;
         const char *battle4_plain;
         const char *match_opp;
         const char *match_plain;
+        const char *match_opp_noscore;
+        const char *match_plain_noscore;
         const char *post_game;
         const char *credits;
         const char *story_mode;
     };
     const RichLangExpect langs[] = {
-        {"en", "Title screen", "Prologue · Future - Street", "Chapter 1 · Shopping Area",
-         "4v4 Battle vs Runners (1-0)", "4v4 Battle (1-0)", "Match vs Inazuma Japan (2-1)", "Match (2-1)",
+        {"en", "Title screen", "Wi-Fi Settings", "Downloads", "Binder",
+         "Prologue · Future - Street", "Chapter 1 · Shopping Area",
+         "4v4 Battle vs Runners", "4v4 Battle",
+         "Match vs Inazuma Japan (2-1)", "Match (2-1)",
+         "Match vs Inazuma Japan", "Match",
          "Post-game", "Credits", "Story mode"},
-        {"fr", "Écran titre", "Prologue · Future - Street", "Chapitre 1 · Shopping Area",
-         "Défi 4v4 contre Runners (1-0)", "Défi 4v4 (1-0)", "Match contre Inazuma Japan (2-1)", "Match (2-1)",
+        {"fr", "Écran titre", "Paramètres Wi-Fi", "Téléchargement", "Classeur",
+         "Prologue · Future - Street", "Chapitre 1 · Shopping Area",
+         "Défi 4v4 contre Runners", "Défi 4v4",
+         "Match contre Inazuma Japan (2-1)", "Match (2-1)",
+         "Match contre Inazuma Japan", "Match",
          "Après-jeu", "Générique", "En mode histoire"},
-        {"it", "Schermata del titolo", "Prologo · Future - Street", "Capitolo 1 · Shopping Area",
-         "Sfida 4v4 contro Runners (1-0)", "Sfida 4v4 (1-0)", "Partita contro Inazuma Japan (2-1)", "Partita (2-1)",
+        {"it", "Schermata del titolo", "Impostazioni Wi-Fi", "Download", "Raccoglitore",
+         "Prologo · Future - Street", "Capitolo 1 · Shopping Area",
+         "Sfida 4v4 contro Runners", "Sfida 4v4",
+         "Partita contro Inazuma Japan (2-1)", "Partita (2-1)",
+         "Partita contro Inazuma Japan", "Partita",
          "Post-storia", "Titoli di coda", "In modalità storia"},
-        {"ja", "タイトル画面", "プロローグ · Future - Street", "第1章 · Shopping Area",
-         "4対4バトル vs Runners（1-0）", "4対4バトル（1-0）", "試合 vs Inazuma Japan（2-1）", "試合（2-1）",
+        {"ja", "タイトル画面", "Wi-Fi設定", "ダウンロード", "バインダー",
+         "プロローグ · Future - Street", "第1章 · Shopping Area",
+         "4対4バトル vs Runners", "4対4バトル",
+         "試合 vs Inazuma Japan（2-1）", "試合（2-1）",
+         "試合 vs Inazuma Japan", "試合",
          "クリア後", "スタッフロール", "ストーリーモード"},
-        {"es", "Pantalla de título", "Prólogo · Future - Street", "Capítulo 1 · Shopping Area",
-         "Duelo 4v4 contra Runners (1-0)", "Duelo 4v4 (1-0)", "Partido contra Inazuma Japan (2-1)", "Partido (2-1)",
+        {"es", "Pantalla de título", "Ajustes Wi-Fi", "Descargas", "Archivador",
+         "Prólogo · Future - Street", "Capítulo 1 · Shopping Area",
+         "Duelo 4v4 contra Runners", "Duelo 4v4",
+         "Partido contra Inazuma Japan (2-1)", "Partido (2-1)",
+         "Partido contra Inazuma Japan", "Partido",
          "Posjuego", "Créditos", "Modo historia"},
-        {"de", "Titelbildschirm", "Prolog · Future - Street", "Kapitel 1 · Shopping Area",
-         "4v4-Duell gegen Runners (1-0)", "4v4-Duell (1-0)", "Spiel gegen Inazuma Japan (2-1)", "Spiel (2-1)",
+        {"de", "Titelbildschirm", "Wi-Fi-Einstellungen", "Downloads", "Sammelalbum",
+         "Prolog · Future - Street", "Kapitel 1 · Shopping Area",
+         "4v4-Duell gegen Runners", "4v4-Duell",
+         "Spiel gegen Inazuma Japan (2-1)", "Spiel (2-1)",
+         "Spiel gegen Inazuma Japan", "Spiel",
          "Post-Game", "Abspann", "Story-Modus"},
     };
 
@@ -387,6 +520,15 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
 
     Ie3MemoryState st_logo = st_title;
     st_logo.scene_id = kSceneLogo;
+
+    Ie3MemoryState st_wifi_cfg = st_title;
+    st_wifi_cfg.scene_id = kSceneWifiSetting;
+
+    Ie3MemoryState st_wifi_dl = st_title;
+    st_wifi_dl.scene_id = kSceneWifiDownload;
+
+    Ie3MemoryState st_binder = st_title;
+    st_binder.scene_id = kSceneBinder;
 
     Ie3MemoryState st_prologue{};
     st_prologue.valid = true;
@@ -402,16 +544,20 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
     st_ch1.story_step = 10400;
     st_ch1.location_name = "Shopping Area";
 
+    // 4v4 battles always omit score even if home/away carry 0-0 or stale values.
     Ie3MemoryState st_4v4{};
     st_4v4.valid = true;
     st_4v4.scene_id = kScenePlay;
     st_4v4.is_4v4 = true;
     st_4v4.opponent_team_name = "Runners";
-    st_4v4.home_score = 1;
+    st_4v4.home_score = 0;
     st_4v4.away_score = 0;
 
     Ie3MemoryState st_4v4_no_opp = st_4v4;
     st_4v4_no_opp.opponent_team_name.clear();
+
+    Ie3MemoryState st_4v4_unknown_opp = st_4v4;
+    st_4v4_unknown_opp.opponent_team_name = "???";
 
     Ie3MemoryState st_match{};
     st_match.valid = true;
@@ -423,6 +569,17 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
 
     Ie3MemoryState st_match_no_opp = st_match;
     st_match_no_opp.opponent_team_name.clear();
+
+    Ie3MemoryState st_match_unknown_opp = st_match;
+    st_match_unknown_opp.opponent_team_name = " ??? ";
+
+    Ie3MemoryState st_match_bad_score = st_match;
+    st_match_bad_score.home_score = 100;
+    st_match_bad_score.away_score = 1;
+
+    Ie3MemoryState st_match_bad_score_unknown = st_match_unknown_opp;
+    st_match_bad_score_unknown.home_score = 2;
+    st_match_bad_score_unknown.away_score = 255;
 
     Ie3MemoryState st_post{};
     st_post.valid = true;
@@ -445,12 +602,19 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
         ui::set_language_code(le.code);
         CHECK(discord::place_for_ie3_state(st_title, main_mods, true) == le.title_screen);
         CHECK(discord::place_for_ie3_state(st_logo, main_mods, true) == le.title_screen);
+        CHECK(discord::place_for_ie3_state(st_wifi_cfg, main_mods, true) == le.wifi_settings);
+        CHECK(discord::place_for_ie3_state(st_wifi_dl, main_mods, true) == le.wifi_downloads);
+        CHECK(discord::place_for_ie3_state(st_binder, main_mods, true) == le.binder);
         CHECK(discord::place_for_ie3_state(st_prologue, main_mods, true) == le.prologue_loc);
         CHECK(discord::place_for_ie3_state(st_ch1, main_mods, true) == le.chapter1_loc);
         CHECK(discord::place_for_ie3_state(st_4v4, main_mods, true) == le.battle4_opp);
         CHECK(discord::place_for_ie3_state(st_4v4_no_opp, main_mods, true) == le.battle4_plain);
+        CHECK(discord::place_for_ie3_state(st_4v4_unknown_opp, main_mods, true) == le.battle4_plain);
         CHECK(discord::place_for_ie3_state(st_match, main_mods, true) == le.match_opp);
         CHECK(discord::place_for_ie3_state(st_match_no_opp, main_mods, true) == le.match_plain);
+        CHECK(discord::place_for_ie3_state(st_match_unknown_opp, main_mods, true) == le.match_plain);
+        CHECK(discord::place_for_ie3_state(st_match_bad_score, main_mods, true) == le.match_opp_noscore);
+        CHECK(discord::place_for_ie3_state(st_match_bad_score_unknown, main_mods, true) == le.match_plain_noscore);
         CHECK(discord::place_for_ie3_state(st_post, main_mods, true) == le.post_game);
         CHECK(discord::place_for_ie3_state(st_credits, main_mods, true) == le.credits);
         CHECK(discord::place_for_ie3_state(st_adv_fallback, main_mods, true) == le.story_mode);
@@ -460,8 +624,13 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
 
         // Canonical English RL_SESSION presence stays English regardless of UI language.
         CHECK(discord::english_place_for_ie3_state(st_ch1, main_mods, true) == "Chapter 1 · Shopping Area");
-        CHECK(discord::english_place_for_ie3_state(st_4v4, main_mods, true) == "4v4 Battle vs Runners (1-0)");
+        CHECK(discord::english_place_for_ie3_state(st_4v4, main_mods, true) == "4v4 Battle vs Runners");
+        CHECK(discord::english_place_for_ie3_state(st_4v4_unknown_opp, main_mods, true) == "4v4 Battle");
         CHECK(discord::english_place_for_ie3_state(st_match, main_mods, true) == "Match vs Inazuma Japan (2-1)");
+        CHECK(discord::english_place_for_ie3_state(st_match_bad_score, main_mods, true) == "Match vs Inazuma Japan");
+        CHECK(discord::english_place_for_ie3_state(st_wifi_cfg, main_mods, true) == "Wi-Fi Settings");
+        CHECK(discord::english_place_for_ie3_state(st_wifi_dl, main_mods, true) == "Downloads");
+        CHECK(discord::english_place_for_ie3_state(st_binder, main_mods, true) == "Binder");
         CHECK(discord::english_place_for_ie3_state(st_credits, main_mods, true) == "Credits");
 
         // Full SET_ACTIVITY JSON payload stays valid UTF-8 and free of fake party/secrets/join.
@@ -506,13 +675,231 @@ static void test_rich_ie3_rpc_six_languages_and_live_ram() {
     ui::set_language_code("en");
 }
 
+#ifndef _WIN32
+namespace {
+
+bool wait_fd_readable(int fd, int timeout_ms) {
+    pollfd pfd{fd, POLLIN, 0};
+    int r = 0;
+    do {
+        r = ::poll(&pfd, 1, timeout_ms);
+    } while (r < 0 && errno == EINTR);
+    return r > 0 && (pfd.revents & (POLLIN | POLLHUP));
+}
+
+bool send_ipc_frame(int fd, uint32_t op, const std::string &body) {
+    uint8_t hdr[8];
+    for (int i = 0; i < 4; ++i) hdr[i] = uint8_t(op >> (8 * i));
+    const uint32_t sz = uint32_t(body.size());
+    for (int i = 0; i < 4; ++i) hdr[4 + i] = uint8_t(sz >> (8 * i));
+    const ssize_t h = ::send(fd, hdr, sizeof hdr, MSG_NOSIGNAL);
+    if (h != sizeof hdr) return false;
+    if (body.empty()) return true;
+    return ::send(fd, body.data(), body.size(), MSG_NOSIGNAL) == ssize_t(body.size());
+}
+
+bool recv_exact(int fd, void *buf, size_t n, int timeout_ms) {
+    auto *p = static_cast<uint8_t *>(buf);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (n > 0) {
+        const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             deadline - std::chrono::steady_clock::now())
+                             .count();
+        if (rem <= 0 || !wait_fd_readable(fd, int(rem))) return false;
+        const ssize_t got = ::recv(fd, p, n, 0);
+        if (got <= 0) return false;
+        p += got;
+        n -= size_t(got);
+    }
+    return true;
+}
+
+bool recv_ipc_frame(int fd, uint32_t &op, std::string &body, int timeout_ms = 2500) {
+    uint8_t hdr[8];
+    if (!recv_exact(fd, hdr, sizeof hdr, timeout_ms)) return false;
+    op = uint32_t(hdr[0]) | (uint32_t(hdr[1]) << 8) | (uint32_t(hdr[2]) << 16) | (uint32_t(hdr[3]) << 24);
+    const uint32_t sz =
+        uint32_t(hdr[4]) | (uint32_t(hdr[5]) << 8) | (uint32_t(hdr[6]) << 16) | (uint32_t(hdr[7]) << 24);
+    body.assign(sz, '\0');
+    return sz == 0 || recv_exact(fd, body.data(), sz, timeout_ms);
+}
+
+struct ScopedEnv {
+    const char *name;
+    bool had;
+    std::string old_val;
+    ScopedEnv(const char *n, const char *new_val) : name(n), had(false) {
+        if (const char *v = std::getenv(n)) {
+            had = true;
+            old_val = v;
+        }
+        if (new_val) setenv(n, new_val, 1);
+        else unsetenv(n);
+    }
+    ~ScopedEnv() {
+        if (had) setenv(name, old_val.c_str(), 1);
+        else unsetenv(name);
+    }
+};
+
+struct MockIpcServer {
+    std::string dir;
+    std::string sock_path;
+    int listen_fd = -1;
+
+    MockIpcServer() {
+        char tmpl[] = "/tmp/ie3_drpc_XXXXXX";
+        char *made = mkdtemp(tmpl);
+        CHECK(made != nullptr);
+        dir = made;
+        sock_path = dir + "/discord-ipc-0";
+        listen_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        CHECK(listen_fd >= 0);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        CHECK(sock_path.size() < sizeof addr.sun_path);
+        std::memcpy(addr.sun_path, sock_path.c_str(), sock_path.size() + 1);
+        CHECK(::bind(listen_fd, reinterpret_cast<const sockaddr *>(&addr), sizeof addr) == 0);
+        CHECK(::listen(listen_fd, 4) == 0);
+    }
+
+    ~MockIpcServer() {
+        if (listen_fd >= 0) ::close(listen_fd);
+        ::unlink(sock_path.c_str());
+        ::rmdir(dir.c_str());
+    }
+
+    int accept_client(int timeout_ms) {
+        if (!wait_fd_readable(listen_fd, timeout_ms)) return -1;
+        return ::accept(listen_fd, nullptr, nullptr);
+    }
+};
+
+} // namespace
+
+static void test_mock_unix_ipc_lifecycle() {
+    using namespace frontend;
+
+    MockIpcServer srv;
+    ScopedEnv env_xdg("XDG_RUNTIME_DIR", srv.dir.c_str());
+    ScopedEnv env_tmp("TMPDIR", nullptr);
+    ScopedEnv env_t1("TMP", nullptr);
+    ScopedEnv env_t2("TEMP", nullptr);
+
+    // Scenario A: handshake, decoy READY ignored, real READY accepted, SET_ACTIVITY, PING/PONG,
+    // ERROR frame handled, refcounted pause mutations, and clean shutdown.
+    {
+        discord::start("Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!");
+        const int cfd = srv.accept_client(2500);
+        CHECK(cfd >= 0);
+
+        uint32_t op = 0;
+        std::string body;
+        CHECK(recv_ipc_frame(cfd, op, body));
+        CHECK(op == 0); // kHandshake
+        CHECK(body.find("\"v\":1") != std::string::npos);
+        CHECK(body.find("\"client_id\"") != std::string::npos);
+
+        // Decoy frame containing "READY" inside a username must not trigger connected state.
+        CHECK(send_ipc_frame(cfd, 1,
+                             "{\"cmd\":\"DISPATCH\",\"data\":{\"user\":{\"username\":\"READY\"}},\"evt\":\"OTHER\"}"));
+        // Wait briefly and ensure client has not emitted SET_ACTIVITY yet.
+        CHECK(!wait_fd_readable(cfd, 150));
+
+        // Real READY reply.
+        CHECK(send_ipc_frame(cfd, 1, "{\"cmd\":\"DISPATCH\",\"data\":{\"v\":1},\"evt\":\"READY\",\"nonce\":null}"));
+        CHECK(recv_ipc_frame(cfd, op, body));
+        CHECK(op == 1); // kFrame
+        CHECK(body.find("\"SET_ACTIVITY\"") != std::string::npos);
+
+        // PING must be answered with PONG carrying the same payload.
+        CHECK(send_ipc_frame(cfd, 3, "ping-123"));
+        CHECK(recv_ipc_frame(cfd, op, body, 3000));
+        CHECK(op == 4); // kPong
+        CHECK(body == "ping-123");
+
+        // ERROR frame must be handled cleanly without crashing or dropping the session.
+        CHECK(send_ipc_frame(
+            cfd, 1, "{\"cmd\":\"SET_ACTIVITY\",\"data\":{\"code\":4000,\"message\":\"Bad request\"},\"evt\":\"ERROR\"}"));
+        CHECK(send_ipc_frame(cfd, 3, "after-err"));
+        CHECK(recv_ipc_frame(cfd, op, body, 3000));
+        CHECK(op == 4); // kPong
+        CHECK(body == "after-err");
+
+        discord::set_paused(true);
+        discord::set_paused(true);
+        discord::set_paused(false);
+        discord::set_paused(false);
+        discord::set_paused(false); // extra unpause clamped safely
+
+        const auto t0 = std::chrono::steady_clock::now();
+        discord::shutdown();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - t0)
+                            .count();
+        CHECK(ms < 2000);
+        // Verify server observes EOF after shutdown closes the socket.
+        char ch = 0;
+        CHECK(wait_fd_readable(cfd, 1000));
+        CHECK(::recv(cfd, &ch, 1, 0) == 0);
+        ::close(cfd);
+    }
+
+    // Scenario B: CLOSE during handshake triggers backoff (no tight reconnect loop) and clean shutdown.
+    {
+        discord::start("Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!");
+        const int cfd = srv.accept_client(2500);
+        CHECK(cfd >= 0);
+
+        uint32_t op = 0;
+        std::string body;
+        CHECK(recv_ipc_frame(cfd, op, body));
+        CHECK(op == 0);
+        CHECK(send_ipc_frame(cfd, 2, "{}")); // kClose
+        // Wait for EOF on the closed socket, then verify no immediate reconnect arrives.
+        char ch = 0;
+        CHECK(wait_fd_readable(cfd, 1000));
+        CHECK(::recv(cfd, &ch, 1, 0) == 0);
+        ::close(cfd);
+
+        CHECK(srv.accept_client(400) == -1);
+        discord::shutdown();
+    }
+
+    // Scenario C: shutdown() aborts handshake wait immediately instead of blocking for 3s.
+    {
+        discord::start("Inazuma Eleven 3 - Team Ogre Attacks!", "Team Ogre Attacks!");
+        const int cfd = srv.accept_client(2500);
+        CHECK(cfd >= 0);
+
+        uint32_t op = 0;
+        std::string body;
+        CHECK(recv_ipc_frame(cfd, op, body));
+        CHECK(op == 0);
+
+        const auto t0 = std::chrono::steady_clock::now();
+        discord::shutdown();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - t0)
+                            .count();
+        CHECK(ms < 1000);
+        ::close(cfd);
+    }
+}
+#endif
+
 int main() {
     mem::init();
-    test_cro_module_key_mapping_and_four_languages();
+    test_cro_module_key_mapping_and_six_languages();
     test_live_cro_lifecycle_drives_ie3_presence();
+    test_json_escape_and_ipc_event_parsing();
+    test_clip_field_and_activity_truncation();
     test_rich_ie3_rpc_six_languages_and_live_ram();
     test_pre_start_mutations_are_safe();
     test_source_policy_always_on_and_no_party_secrets();
+#ifndef _WIN32
+    test_mock_unix_ipc_lifecycle();
+#endif
     std::printf("test_discord_rpc: all checks passed\n");
     return 0;
 }
