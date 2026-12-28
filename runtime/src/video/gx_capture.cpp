@@ -31,43 +31,65 @@ template <class F> void each_page(F &&f, bool vram_only = false) {
     }
 }
 
+alignas(64) const uint8_t kZeroPage[mem::PAGE]{};
+
 // Copies of the pages as they were after the last command (null: never seen, all zeros).
 class Pages {
 public:
     // the pages that are not as known, known from now on
     void changed(Command &to, bool vram_only) {
+        std::vector<const uint8_t *> src_pages;
         each_page([&](uint32_t at) {
             uint8_t *&known = slot(at);
             const uint8_t *now = mem::ptr(at);
             if (!known) {
-                if (std::all_of(now, now + mem::PAGE, [](uint8_t b) { return b == 0; })) return;
+                if (std::memcmp(now, kZeroPage, mem::PAGE) == 0) return;
                 known = hold();
             } else if (std::memcmp(known, now, mem::PAGE) == 0) {
                 return;
             }
             std::memcpy(known, now, mem::PAGE);
             to.addresses.push_back(at);
-            to.pages.insert(to.pages.end(), now, now + mem::PAGE);
+            src_pages.push_back(known);
         }, vram_only);
+        if (!src_pages.empty()) {
+            to.pages.resize(src_pages.size() * mem::PAGE);
+            for (size_t i = 0; i < src_pages.size(); i++)
+                std::memcpy(to.pages.data() + i * mem::PAGE, src_pages[i], mem::PAGE);
+        }
     }
     // what the GPU drew: it is drawn again, not put back (the few pictures it puts in the linear heap are)
     void learn() {
-        Command unused{};
-        changed(unused, true);
+        each_page([&](uint32_t at) {
+            uint8_t *&known = slot(at);
+            const uint8_t *now = mem::ptr(at);
+            if (!known) {
+                if (std::memcmp(now, kZeroPage, mem::PAGE) == 0) return;
+                known = hold();
+            } else if (std::memcmp(known, now, mem::PAGE) == 0) {
+                return;
+            }
+            std::memcpy(known, now, mem::PAGE);
+        }, true);
     }
 
 private:
+    static constexpr size_t kSlabPages = 256; // 1 MiB per allocation
     uint8_t *&slot(uint32_t at) {
         const bool vram = at >= kRanges[1].base && at < kRanges[1].base + kRanges[1].size;
         return vram ? vram_[(at - kRanges[1].base) / mem::PAGE] : linear_[(at - kRanges[0].base) / mem::PAGE];
     }
     uint8_t *hold() {
-        held_.push_back(std::make_unique_for_overwrite<uint8_t[]>(mem::PAGE));
-        return held_.back().get();
+        if (slabs_.empty() || slab_used_ == kSlabPages) {
+            slabs_.push_back(std::make_unique_for_overwrite<uint8_t[]>(kSlabPages * mem::PAGE));
+            slab_used_ = 0;
+        }
+        return slabs_.back().get() + (slab_used_++) * mem::PAGE;
     }
     std::vector<uint8_t *> linear_ = std::vector<uint8_t *>(kRanges[0].size / mem::PAGE);
     std::vector<uint8_t *> vram_ = std::vector<uint8_t *>(kRanges[1].size / mem::PAGE);
-    std::vector<std::unique_ptr<uint8_t[]>> held_;
+    std::vector<std::unique_ptr<uint8_t[]>> slabs_;
+    size_t slab_used_ = 0;
 };
 
 struct Recording {
@@ -76,6 +98,7 @@ struct Recording {
     std::string file; // "": photo mode's frame
     int left = 0;     // commands at most
     bool seen[2] = {false, false};
+    int seen_count[2] = {0, 0};
 };
 std::unique_ptr<Recording> recording; // under gx_lock
 bool frame_over = false;              // the last command showed a screen: the next one begins a frame
@@ -158,11 +181,17 @@ void before(const uint32_t *c) {
     if (!recording) return;
     Command &to = recording->tape.commands.emplace_back();
     std::memcpy(to.c, c, sizeof to.c);
-    gpu::before_cpu_read(mem::VRAM_BASE, mem::VRAM_SIZE); // the pages say everything, also what a GPU drew
     // the whole heap takes milliseconds to go through: only for the commands that read what the game put there
     const uint32_t kind = c[0] & 0xFF;
-    const bool reads_heap = kind == 0 || kind == 1 || kind == 4 || (kind == kDisplayTransfer && c[1] < mem::VRAM_BASE);
-    recording->pages.changed(to, !reads_heap && recording->tape.commands.size() > 1);
+    const bool first = recording->tape.commands.size() == 1;
+    const uint32_t dt_in = (kind == kDisplayTransfer && to_virtual(c[1])) ? to_virtual(c[1]) : c[1];
+    const bool reads_heap =
+        kind == 1 || kind == 4 ||
+        (kind == 0 && c[3] > 0 && uint64_t(c[1]) < uint64_t(mem::LINEAR_BASE) + mem::LINEAR_SIZE &&
+         uint64_t(c[1]) + uint64_t(c[3]) > mem::LINEAR_BASE) ||
+        (kind == kDisplayTransfer && dt_in >= mem::LINEAR_BASE && dt_in < mem::LINEAR_BASE + mem::LINEAR_SIZE);
+    // Command 0 follows start()'s before_save(), and no GPU work ran between after() and here.
+    recording->pages.changed(to, !reads_heap && !first);
 }
 
 void after(const uint32_t *c) {
@@ -170,11 +199,19 @@ void after(const uint32_t *c) {
     const int screen = shown_screen(c);
     frame_over = screen >= 0;
     if (!recording) return;
-    if (screen >= 0) recording->seen[screen] = true;
+    if (screen >= 0) {
+        recording->seen[screen] = true;
+        if (!(screen == 0 && is_right_eye_lcd(c[2]))) recording->seen_count[screen]++;
+    }
     const bool photo = recording->file.empty();
-    if (--recording->left > 0 && !(photo && recording->seen[0] && recording->seen[1])) {
-        gpu::before_cpu_read(mem::VRAM_BASE, mem::VRAM_SIZE);
-        recording->pages.learn();
+    const bool one_screen_repeated = photo && (recording->seen_count[0] >= 3 || recording->seen_count[1] >= 3);
+    if (--recording->left > 0 && !(photo && recording->seen[0] && recording->seen[1]) && !one_screen_repeated) {
+        const uint32_t kind = c[0] & 0xFF;
+        // File captures keep CPU-visible VRAM after GPU draws for software replay parity.
+        // Photo/preview captures replay GPU commands from the tape, so avoid synchronous
+        // readbacks of every surface between commands inside the same frame.
+        if (!photo && kind == 1) gpu::before_cpu_read(mem::VRAM_BASE, mem::VRAM_SIZE);
+        if (kind != 5 && !(photo && kind == 1 && gpu::active())) recording->pages.learn();
         return;
     }
     if (photo) {

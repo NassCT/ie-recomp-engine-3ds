@@ -868,6 +868,11 @@ void test_cfg_frd_and_service_stubs() {
     CHECK(mem::ptr(kCfgBuf)[0] == 0u); // mono
     frontend::settings().mono = false;
 
+    // Debug mode block (0x00130000): 4 zero bytes (retail, debug mode disabled)
+    std::memset(mem::ptr(kCfgBuf), 0xAA, 4);
+    CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 4u, 0x00130000u, 0x4Cu, kCfgBuf}, out) == kernel::RESULT_OK);
+    CHECK(mem::read32(kCfgBuf) == 0u);
+
     // Unmapped destination buffer must fail cleanly with RESULT_INVALID_COMBINATION (no crash)
     CHECK(run_ipc(*cfg, {(0x0001u << 16) | (2u << 6) | 2u, 0x20u, 0x000A0000u, 0x20Cu, 0x09900000u}, out) ==
           kernel::RESULT_INVALID_COMBINATION);
