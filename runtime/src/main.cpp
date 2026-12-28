@@ -60,9 +60,11 @@ void game_main(const char *dump_path) {
     const char *stem = frontend::ie_stem(dump().program_id());
     savestate::init(stem ? stem : "ie3");
     kernel::init(game);
-    game::one_eye::install();
-    game::closed_services::install();
-    game::link_plus::install();
+    if (!known || std::string(known->game) == "ie3") { // on that game's own code addresses
+        game::one_eye::install();
+        game::closed_services::install();
+        game::link_plus::install();
+    }
     kernel::run(game);
 }
 
