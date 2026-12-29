@@ -68,15 +68,22 @@ std::filesystem::path module_path(const std::string &binary) {
 #else
     const char *ext = ".so";
 #endif
+#if defined(__ANDROID__)
+    // Android's single app module store requires lib*.so names. The launcher
+    // provides the module directory after validating the exact cartridge.
+    const std::string filename = "lib" + binary + ext;
+#else
+    const std::string filename = binary + ext;
+#endif
     std::error_code ec;
     if (auto dir = platform::module_dir(); !dir.empty()) {
-        return dir / (binary + ext);
+        return dir / filename;
     }
     if (const char *base = SDL_GetBasePath()) {
-        auto beside = std::filesystem::path(base) / (binary + ext);
+        auto beside = std::filesystem::path(base) / filename;
         if (std::filesystem::is_regular_file(beside, ec)) return beside;
     }
-    return platform::data_dir() / "modules" / (binary + ext);
+    return platform::data_dir() / "modules" / filename;
 }
 
 bool load_module(const std::string &binary, std::string *why) {
