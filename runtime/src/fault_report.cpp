@@ -28,7 +28,11 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#if defined(__ANDROID__)
+#include <unwind.h>
+#else
 #include <execinfo.h>
+#endif
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -72,6 +76,29 @@ void fault_write(const char *buf, int n) {
 }
 
 #ifndef _WIN32
+// Android's backtrace() was added at API 33. Use the compiler's unwinder on older
+// Android versions (the host already has unwind tables), with the same bounded,
+// best-effort reporting as on desktop.
+int capture_host_frames(void **frames, int capacity) {
+#if defined(__ANDROID__)
+    struct Trace {
+        void **frames;
+        int capacity;
+        int count;
+    } trace{frames, capacity, 0};
+    _Unwind_Backtrace([](_Unwind_Context *context, void *state) {
+        auto &t = *static_cast<Trace *>(state);
+        const uintptr_t pc = _Unwind_GetIP(context);
+        if (!pc || t.count == t.capacity) return _URC_END_OF_STACK;
+        t.frames[t.count++] = reinterpret_cast<void *>(pc);
+        return _URC_NO_REASON;
+    }, &trace);
+    return trace.count;
+#else
+    return backtrace(frames, capacity);
+#endif
+}
+
 // "libSDL3.so.0+0x1234 (SDL_DrawGPUPrimitives)", "ie3_eur+0x1234", or the guest function it runs
 void describe_host_address(const void *addr, char *buf, size_t size) {
     Dl_info d{};
@@ -152,7 +179,7 @@ void on_fault(int sig, siginfo_t *info, void *uc) {
     // the host call stack: "module+offset" lines (addr2line -f -C -e <module> <offset>; macOS:
     // atos -o <module> -offset <offset>)
     void *frames[32];
-    int count = backtrace(frames, 32);
+    int count = capture_host_frames(frames, 32);
     for (int i = 1; i < count; i++) {
         describe_host_address(frames[i], where, sizeof where);
         n = std::snprintf(buf, sizeof buf, "  host frame %d: %s\n", i, where);
@@ -203,7 +230,7 @@ void install_fault_handler() {
     // SIGABRT: a C++ exception nobody caught, the C library on a damaged heap or stack, a driver giving up
     for (int sig : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE}) sigaction(sig, &sa, nullptr);
     void *warm[2];
-    backtrace(warm, 2); // loads what it needs now, not in a report
+    capture_host_frames(warm, 2); // loads what it needs now, not in a report
     std::set_terminate(on_terminate);
     use_fault_stack();
     if (const char *w = std::getenv("NTR_WATCH"); w && *w) {

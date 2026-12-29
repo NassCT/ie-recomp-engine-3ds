@@ -132,7 +132,12 @@ void start_profiler() {}
 
 #include "platform.h"
 
+#if defined(__ANDROID__)
+// Called by SDLActivity in the isolated game process.
+extern "C" __attribute__((visibility("default"))) int ie3_android_main(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     log_cfg::init();
     install_fault_handler();
     kernel::host_thread_started = use_fault_stack;
@@ -214,5 +219,20 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+#if defined(__ANDROID__)
+    // Android's application, not the desktop launcher, prepares the module and
+    // provides the private data directory. Never fall back to spawning a tool
+    // or a game executable on the phone.
+    if (!play || force_launcher || !dump || platform::data_dir_override().empty() || platform::module_dir().empty()) {
+        std::fprintf(stderr, "Android requires --play, a dump, --data-dir and --module-dir.\n");
+        return 2;
+    }
+    const auto route = frontend::route(dump);
+    if (route.kind != frontend::Route::HERE) {
+        std::fprintf(stderr, "%s\n", frontend::route_problem(route).c_str());
+        return 1;
+    }
+#endif
     frontend::run(game_main, dump, force_launcher, play);
+    return 0;
 }

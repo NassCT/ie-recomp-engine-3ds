@@ -281,7 +281,15 @@ file(WRITE "${CMAKE_BINARY_DIR}/clockwork_binary.c"
      "const size_t *const clockwork_linked_function_count = 0;\n"
      "const RecompModule *const clockwork_linked_cro_modules = 0;\n"
      "const size_t *const clockwork_linked_cro_module_count = 0;\n")
-add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
+# Android's signed application loads this game-free runtime through SDLActivity.
+# Its launcher owns the paths and the process; Android cannot launch an unpacked
+# desktop executable from the application's writable storage.
+if(ANDROID)
+    add_library(clockwork SHARED "${CMAKE_BINARY_DIR}/clockwork_binary.c")
+    set_target_properties(clockwork PROPERTIES OUTPUT_NAME ie_recomp_3ds_host)
+else()
+    add_executable(clockwork "${CMAKE_BINARY_DIR}/clockwork_binary.c")
+endif()
 target_include_directories(clockwork PRIVATE runtime/include)
 target_link_libraries(clockwork PRIVATE runtime)
 if(WIN32)
