@@ -729,7 +729,8 @@ void test_zero_gain_aux_skip_and_ramp() {
 
     auto read_aux_sample = [](uint32_t wreg, int aux_idx, int ch, int s) -> int32_t {
         uint32_t base = INTERMEDIATE + uint32_t(aux_idx) * 4u * audio::SAMPLES_PER_FRAME * 4u;
-        return int32_t(get32dsp(wreg + base + uint32_t(ch * audio::SAMPLES_PER_FRAME + s) * 4u));
+        const uint32_t addr = wreg + base + uint32_t(ch * audio::SAMPLES_PER_FRAME + s) * 4u;
+        return int32_t(get16(addr) | (uint32_t(get16(addr + 2)) << 16));
     };
 
     // Frame 1 & Frame 2: bus 0 active, bus 1 & 2 zero -> aux outputs MUST be strictly 0
@@ -766,6 +767,31 @@ void test_zero_gain_aux_skip_and_ramp() {
     run_frame(out);
     for (int s = 0; s < audio::SAMPLES_PER_FRAME; s++)
         CHECK(read_aux_sample(write_region(), 0, 0, s) == 0);
+}
+
+// The auxiliary PCM32 samples are native little-endian, unlike the DSP buffer addresses.
+void test_aux_return_little_endian() {
+    reset_dsp_ram();
+    int16_t out[audio::SAMPLES_PER_FRAME * 2]{};
+    const uint32_t r = begin_next_region();
+    set_mixer(r, 0.0f, 1.0f, 1.0f, 1, true, true);
+    const int32_t values[2][4] = {{1000, -1000, 250, -250}, {100, -100, 50, -50}};
+    for (int bus = 0; bus < 2; bus++) {
+        for (int ch = 0; ch < 4; ch++) {
+            for (int n = 0; n < audio::SAMPLES_PER_FRAME; n++) {
+                const uint32_t addr = r + INTERMEDIATE + ((bus * 4 + ch) * audio::SAMPLES_PER_FRAME + n) * 4u;
+                const uint32_t v = uint32_t(values[bus][ch]);
+                // Encode the bytes explicitly, independent of host endianness and the runtime helper.
+                auto *bytes = mem::ptr(addr);
+                for (int i = 0; i < 4; i++) bytes[i] = uint8_t(v >> (8 * i));
+            }
+        }
+    }
+    run_frame(out);
+    for (int n = 0; n < audio::SAMPLES_PER_FRAME; n++) {
+        CHECK(out[n * 2] == 1400);
+        CHECK(out[n * 2 + 1] == -1400);
+    }
 }
 
 // ---- Test 6: In-place voice reset preserves vector capacity (no heap churn on SFX reuse) ----
@@ -1017,6 +1043,7 @@ int main() {
     test_catmull_rom_4tap_smoothness_and_bounds();
     test_bus_summing_no_premature_clipping();
     test_zero_gain_aux_skip_and_ramp();
+    test_aux_return_little_endian();
     test_voice_reset_preserves_capacity();
     test_dsp_service_poll_wakeup_and_commands();
 
