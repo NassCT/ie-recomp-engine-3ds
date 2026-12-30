@@ -180,3 +180,115 @@ seeks, truncation and a pipe. The Android compilation and Java ownership tests
 are not a physical handset launch: confirm SDL's Activity JNI is available
 before host startup, and test the original SAF providers and a game restart on
 a real handset. Keep the selected document unchanged during verification/play.
+
+## Android: local preparation (development)
+
+The 3DS module uses the same Android app and ABI v3 as the PC-to-phone path.
+The phone compiler is a separate, game-free Rust library (`libie3_prepare.so`)
+that calls the existing DS kit's `ie_cc_compile` and `ie_cc_link` C API. The
+app passes a seekable SAF file descriptor, a private work directory and the
+verified kit fingerprint. It does not execute a downloaded tool or copy the
+whole cartridge. Both program ID and product code must match one of the six
+European editions, and the original image's SHA-256 is kept in `module.json`.
+The game still reads the original cartridge when played.
+
+The pipeline extracts only code, uses the same function discovery and C emitter
+as the desktop, then compiles AArch64 units in the isolated compiler process
+(one or two workers). C chunks are streamed and split at whole-function
+boundaries to limit memory. Cancellation preserves complete objects; a cache
+contains a fingerprint of every generated source, the cartridge and the kit.
+Linking checks the module's ARM64 ELF, 16 KiB-compatible segments and exported
+`clockwork_module` function. Only its library, manifest and optional achievement
+rules are staged for the app's `ModuleStore`; no ROM, RomFS or extracted asset is
+part of the module. The work files are removed after the module becomes ready.
+
+To assemble a development extension, use the already installed Android NDK r29
+and Rust `aarch64-linux-android` target (no SDK is redistributed):
+
+```sh
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
+cargo build --locked --release --package ie3-phone --target aarch64-linux-android
+python3 tools/phone_kit.py pack --ndk "$NDK" --out build/phone-3ds/pack
+python3 tools/phone_kit.py extend --pack build/phone-3ds/pack \
+    --preparer target/aarch64-linux-android/release/libie3_prepare.so \
+    --ds-kit "$DS_KIT" --ds-sha256 "$DS_KIT_SHA256" --out build/phone-3ds/preparation.iekit
+```
+
+The resulting private test kit is still one pinned archive, which the app must
+be built for. Its 3DS extension holds only project code, minimal C declarations
+and symbol-only stubs for Android system libraries (no NDK runtime or game
+content). The existing DS packs and compiler are retained. The kit builder
+checks the exact pack inventory, source hashes, ELF alignment, size and hashes.
+
+For an explicitly audited build, collect locally supplied compiler, crate and
+runtime notices with `tools/phone_notices.py --help` (exact DS commit, LLVM
+source, NDK, Rust toolchain, and Android-target Cargo metadata). Pass the
+resulting directory as `--notices <directory>` to `phone_kit.py extend`.
+The optional `licenses/INDEX.json` identifies each verbatim bounded UTF-8 notice
+text by size, SHA-256, component, version, license and relative source, with
+separate audit gaps and notes. No external fetch or game data is involved.
+The builder rejects unindexed, mismatched, unsafe or non-text files. This is a
+distribution inventory, not a license compliance finding; resolve named gaps
+and review the exact final APK/kit inputs before any public release.
+A physical Android handset is still required to validate local compilation,
+loading, thermal behavior, controls and play; a build or synthetic test does not
+establish these results.
+
+### Validation on a real phone
+
+Do not label the on-device workflow ready from a successful cross-build alone.
+Check the following on an ARM64 Android handset using only the player's own
+decrypted cartridge. The host synthetic test exercises the same C ABI and
+LLVM compiler's arguments; it does not boot a game.
+
+- **SAF source:** choose the cartridge in Downloads, reopen it after returning
+  to the launcher, and try a cloud-backed document. A provider with no random
+  access or memory mapping must be rejected with the local-file instruction;
+  the app must not silently copy a multi-GB image. Keep the source unchanged
+  until preparation and play are finished. An interrupted or disappearing
+  provider can end the isolated compiler process, not the launcher.
+- **Resume:** stop during extraction, generated C output, compilation and link;
+  then reopen the same cartridge. Committed generated sources and objects
+  can be reused. A `.o.part` file never counts as a completed object; each
+  complete object is synced before atomic rename. Changed cartridge/kit hashes
+  invalidate intermediate work. A ready manifest for a different engine
+  version must not be reported as a successful preparation.
+- **Storage and ABI:** reserve 512 MiB of free internal work space, above the
+  installed kit and original cartridge. The compiler also checks room before
+  each unit and before link; the available amount may change during a long
+  run. Test both a 4 KiB and a 16 KiB page-size phone, and verify that the native
+  module loads (the ELF check does not exercise Android's dynamic loader).
+- **Memory and heat:** use one worker on lower-memory/busy/warm phones; only
+  phones with adequate total and available RAM should start two. Compare the
+  actual duration, temperature and battery on several devices; the compiler
+  is CPU-intensive and phone throttling can change the time substantially.
+  Stop/restart the preparation if Android ends its foreground service or the
+  phone needs to cool down. Do not promise PC compilation times on Android.
+- **Install and play:** verify the installed module and selected edition,
+  launch with the same cartridge, visit both screens, make and reload a save,
+  close/reopen the launcher, and install a matching update. Test the six
+  supported editions separately (their header identifiers alone do not prove
+  each one can be compiled and played). No generated module or screenshot
+  containing extracted game files belongs in the code repository.
+
+### Optional measured compilation-stage progress (3DS)
+
+The phone preparer knows the exact generated C unit inventory, including the
+two pack wrappers, and the total size of those source files before workers
+start. The optional `ie3_prepare_local_measured` callback reports attempt 1,
+completed/total units, cache hits accepted by the current checks, and
+completed/total source-unit bytes. Failure or cancellation does not increment
+the count. Source bytes denote complete C units, not compiler I/O, elapsed
+time, ETA, or whole-game progress. Link and module publication remain
+separate phases even when every unit is ready.
+
+The original C request layout, `ie3_prepare_local` export and legacy progress
+callback are unchanged. JNI can optionally call the same
+`onCompileProgress(int attempt, int completed, int total, int reused,
+long sourceBytesDone, long sourceBytesTotal, boolean cacheVerified)` method
+as the DS preparer, returning false to stop. IE3 reports
+`cacheVerified=false`: its current reuse policy checks the generated manifest
+and ARM64 object header, not a fully authenticated digest of each cached
+object. A label must not call those objects fully verified. An older
+compiler kit supplies no measured denominator; the app must leave it unknown.

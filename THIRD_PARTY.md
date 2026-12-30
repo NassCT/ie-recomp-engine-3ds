@@ -2,7 +2,7 @@
 
 Code, fonts, and libraries in this repository — or linked/packaged into kits (`licenses/`) — that come from or are ported from other projects, together with their licences.
 
-All dependencies use permissive open-source licences (MIT, zlib, Apache-2.0, Public Domain, or SIL OFL 1.1). This repository has no GPL, LGPL, or AGPL dependencies.
+The project and runtime dependencies listed here use permissive open-source licences. The Android preparation kit additionally bundles a native compiler and Rust library dependencies; its exact supplied license texts and outstanding audit gaps must be reviewed before public distribution.
 
 ## Summary
 
@@ -22,7 +22,7 @@ All dependencies use permissive open-source licences (MIT, zlib, Apache-2.0, Pub
 | **Noto Sans JP** (subset) | Copyright 2014–2021 Adobe (with Reserved Font Name 'Source') | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt) |
 | **SDL3** | `3.4.16` in Linux CI ([libsdl.org](https://libsdl.org)) | zlib License | Linked at build time; staged in kits (`licenses/LICENSE-SDL3.txt`) |
 | **`memmap2`** | `0.9.11` (`Cargo.lock`) | MIT OR Apache-2.0 | Rust dependency of `tools/ctrx` (memory-mapped dump reading) |
-| **`libc`** | `0.2.190` (`Cargo.lock`) | MIT OR Apache-2.0 | Transitive Unix FFI dependency of `memmap2` in `tools/ctrx` |
+| **`libc`** | `0.2.191` (`Cargo.lock`) | MIT OR Apache-2.0 | Transitive Unix FFI dependency of `memmap2` in `tools/ctrx` |
 
 > **Offline shader build tools (not linked or bundled):** `tools/build-shaders.sh` optionally uses `glslangValidator` (Apache-2.0 / BSD-3-Clause) and `spirv-cross` (Apache-2.0 / MIT) at development time to regenerate SPIR-V and Metal MSL 2.3 sources in `runtime/src/video/gpu/shaders.inc`. `tools/recomp` has zero external Rust crate dependencies.
 
@@ -112,7 +112,7 @@ Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_e
 
 - **SDL3** (`3.4.16` in Linux CI, [zlib License](https://libsdl.org/license.php)): windowing, `SDL_GPU` / `SDL_Renderer` backend, audio output, and controller input.
 - **`memmap2`** `0.9.11` (MIT OR Apache-2.0): memory-mapped dump reading in `tools/ctrx`.
-- **`libc`** `0.2.190` (MIT OR Apache-2.0): transitive Unix FFI crate used by `memmap2` in `tools/ctrx`.
+- **`libc`** `0.2.191` (MIT OR Apache-2.0): transitive Unix FFI crate used by `memmap2` in `tools/ctrx`.
 
 ### SDL3 (zlib License)
 
@@ -135,3 +135,58 @@ freely, subject to the following restrictions:
    be misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 ```
+
+## Android phone preparation (`ie3-phone`)
+
+The local `ie3-phone` package is part of this MIT-licensed repository. The following registry
+packages are present in its Android-target Cargo metadata (including build-time dependencies).
+Their declared licenses below are metadata, not an assertion that every text is available or every package is linked.
+
+| Crate | Version | Declared license |
+|---|---|---|
+| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 |
+| `bytes` | 1.12.2 | MIT |
+| `cesu8` | 1.1.0 | Apache-2.0/MIT |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
+| `combine` | 4.6.9 | MIT |
+| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 |
+| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 |
+| `digest` | 0.10.7 | MIT OR Apache-2.0 |
+| `generic-array` | 0.14.7 | MIT |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 |
+| `jni` | 0.21.1 | MIT/Apache-2.0 |
+| `jni-sys` | 0.3.1 | MIT OR Apache-2.0 |
+| `jni-sys` | 0.4.1 | MIT OR Apache-2.0 |
+| `jni-sys-macros` | 0.4.1 | MIT OR Apache-2.0 |
+| `libc` | 0.2.191 | MIT OR Apache-2.0 |
+| `log` | 0.4.35 | MIT OR Apache-2.0 |
+| `memchr` | 2.8.4 | Unlicense OR MIT |
+| `memmap2` | 0.9.11 | MIT OR Apache-2.0 |
+| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 |
+| `quote` | 1.0.47 | MIT OR Apache-2.0 |
+| `same-file` | 1.0.6 | Unlicense/MIT |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 |
+| `syn` | 2.0.119 | MIT OR Apache-2.0 |
+| `thiserror` | 1.0.69 | MIT OR Apache-2.0 |
+| `thiserror-impl` | 1.0.69 | MIT OR Apache-2.0 |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 |
+| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| `version_check` | 0.9.5 | MIT/Apache-2.0 |
+| `walkdir` | 2.5.1 | Unlicense/MIT |
+| `zmij` | 1.0.23 | MIT |
+
+The workspace lockfile also covers non-Android target/development resolution: `serde`,
+`serde_derive`, an additional `syn` version, `winapi-util`, `windows-link`, `windows-sys`,
+`windows-targets`, `windows_aarch64_gnullvm`, `windows_aarch64_msvc`, `windows_i686_gnu`,
+`windows_i686_msvc`, `windows_x86_64_gnu`, `windows_x86_64_gnullvm`, and
+`windows_x86_64_msvc`. These are not in the Android-target metadata inventory; audit the
+actual target before distributing other builds.
+
+Android preparation uses LLVM/Clang/LLD 21.1.8 (Apache-2.0 with LLVM exception),
+Android NDK r29 (multiple notices), and Rust standard-library notices for the exact toolchain.
+Collect supplied license notices with `tools/phone_notices.py`; the generated index explicitly
+records outstanding gaps, including the absent `cesu8` referenced LICENSE-RUST.txt and
+standalone `jni-sys-macros` license text in the audited crate distribution. No new toolchain
+or external file is fetched by this inventory.

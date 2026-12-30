@@ -1400,7 +1400,7 @@ pub fn write_all(
     out_dir: &std::path::Path,
 ) -> Result<EmitStats, String> {
     set_module(None);
-    write_code(analysis, noreturn, variants, hooks, out_dir, None)
+    write_code(analysis, noreturn, variants, hooks, out_dir, None, usize::MAX, &mut || Ok(()))
 }
 
 /// Functions replaced by a call into the runtime (the task system, tasks.rs).
@@ -1431,7 +1431,25 @@ pub fn write_module(
 ) -> Result<EmitStats, String> {
     let c = crate::cro::c_name(name);
     set_module(Some((format!("cro_{c}_"), format!("recomp_cro_base_{c}"))));
-    let result = write_code(analysis, noreturn, &Variants::new(), hooks, out_dir, Some(&c));
+    let result = write_code(analysis, noreturn, &Variants::new(), hooks, out_dir, Some(&c), usize::MAX, &mut || Ok(()));
+    set_module(None);
+    result
+}
+
+/// A phone keeps only one generated chunk in memory and limits translation
+/// units, rather than asking Clang to optimize a large code region at once.
+/// Functions are never split; entry points and the lookup table stay identical.
+pub fn write_phone_code(
+    analysis: &Analysis,
+    noreturn: &HashSet<u32>,
+    hooks: &Hooks,
+    out_dir: &std::path::Path,
+    module: Option<&str>,
+    checkpoint: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<EmitStats, String> {
+    let c = module.map(crate::cro::c_name);
+    set_module(c.as_ref().map(|name| (format!("cro_{name}_"), format!("recomp_cro_base_{name}"))));
+    let result = write_code(analysis, noreturn, &Variants::new(), hooks, out_dir, c.as_deref(), 1024 * 1024, checkpoint);
     set_module(None);
     result
 }
@@ -1480,6 +1498,7 @@ pub fn write_module_table(modules: &[ModuleTable], out_dir: &std::path::Path) ->
     write_if_changed(&out_dir.join("cro_lookup.c"), o.as_bytes())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_code(
     analysis: &Analysis,
     noreturn: &HashSet<u32>,
@@ -1487,6 +1506,8 @@ fn write_code(
     hooks: &Hooks,
     out_dir: &std::path::Path,
     module: Option<&str>,
+    max_chunk_bytes: usize,
+    checkpoint: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<EmitStats, String> {
     let io = |e: std::io::Error| format!("{}: {e}", out_dir.display());
     std::fs::create_dir_all(out_dir).map_err(io)?;
@@ -1513,30 +1534,55 @@ fn write_code(
     // VMLA etc. round the product separately; forbid the compiler from fusing it
     let prelude = format!("{header}#include \"{header_name}\"\n#pragma STDC FP_CONTRACT OFF\n\n");
     let (mut files, mut bytes) = (0usize, funcs_h.len());
-    // one file per 64 KiB of guest code, so a newly discovered function only changes its file
-    let mut chunks: BTreeMap<u32, String> = BTreeMap::new();
-    for f in analysis.functions.values() {
-        let chunk = chunks.entry(f.entry >> 16).or_insert_with(|| prelude.clone());
-        match hooks.get(&f.entry) {
-            Some(hook) => chunk.push_str(&hooked_function(f.entry, hook)),
-            None => chunk.push_str(&emitter.function(f)),
-        }
-        chunk.push('\n');
-    }
+    // Desktop names stay unchanged: one file per 64 KiB of guest code. Since
+    // functions are already sorted by address, flush each bucket immediately.
+    // On the phone, cap a bucket further (except indivisible large functions).
     let mut keep = HashSet::new();
-    for (bucket, chunk) in &chunks {
-        let name = format!("{chunk_prefix}{bucket:04x}.c");
+    let mut bucket = None;
+    let mut part = 0usize;
+    let mut chunk = prelude.clone();
+    let mut flush = |bucket: u32, part: usize, chunk: &str| -> Result<(), String> {
+        let name = if part == 0 { format!("{chunk_prefix}{bucket:04x}.c") }
+            else { format!("{chunk_prefix}{bucket:04x}_{part}.c") };
         write_if_changed(&out_dir.join(&name), chunk.as_bytes())?;
         bytes += chunk.len();
         files += 1;
         keep.insert(name);
+        Ok(())
+    };
+    for (i, f) in analysis.functions.values().enumerate() {
+        if i & 127 == 0 { checkpoint()?; }
+        let next = f.entry >> 16;
+        if bucket != Some(next) {
+            if let Some(old) = bucket { flush(old, part, &chunk)?; }
+            bucket = Some(next);
+            part = 0;
+            chunk = prelude.clone();
+        }
+        let code = match hooks.get(&f.entry) {
+            Some(hook) => hooked_function(f.entry, hook),
+            None => emitter.function(f),
+        };
+        if chunk.len() > prelude.len() && chunk.len().saturating_add(code.len()).saturating_add(1) > max_chunk_bytes {
+            flush(next, part, &chunk)?;
+            part += 1;
+            chunk = prelude.clone();
+        }
+        chunk.push_str(&code);
+        chunk.push('\n');
     }
+    if let Some(last) = bucket { flush(last, part, &chunk)?; }
+    checkpoint()?;
     // drop files from earlier runs that no longer have functions
     for entry in std::fs::read_dir(out_dir).map_err(io)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let rest = name.strip_prefix(&chunk_prefix).and_then(|r| r.strip_suffix(".c"));
-        // only this code's chunks (recomp_NNNN.c, cro_<name>_NNNN.c), not another module's
-        if rest.is_some_and(|r| r.len() == 4 && r.chars().all(|c| c.is_ascii_hexdigit())) && !keep.contains(&name) {
+        // Only this code's chunks, including optional phone subdivisions.
+        if rest.is_some_and(|r| {
+            let (base, part) = r.split_once('_').map_or((r, None), |(a, b)| (a, Some(b)));
+            base.len() == 4 && base.chars().all(|c| c.is_ascii_hexdigit()) &&
+                part.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        }) && !keep.contains(&name) {
             std::fs::remove_file(entry.path()).map_err(io)?;
         }
     }
