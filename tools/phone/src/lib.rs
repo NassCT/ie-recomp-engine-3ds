@@ -221,11 +221,15 @@ fn free_bytes(path: &Path) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     if unsafe { libc::statvfs(c.as_ptr(), info.as_mut_ptr()) } != 0 { return None; }
     let info = unsafe { info.assume_init() };
+    // u64 on 64-bit Linux, narrower on other targets.
+    #[allow(clippy::unnecessary_cast)]
     Some((info.f_bavail as u64).saturating_mul(info.f_frsize as u64))
 }
 fn room(path: &Path, want: u64) -> Result<()> {
-    if let Some(free) = free_bytes(path) { if free < want { return Err(Error::NoRoom(want - free)); } }
-    Ok(())
+    match free_bytes(path) {
+        Some(free) if free < want => Err(Error::NoRoom(want - free)),
+        _ => Ok(()),
+    }
 }
 fn used(path: &Path) -> u64 {
     let Ok(items) = fs::read_dir(path) else { return 0; };
@@ -561,6 +565,7 @@ fn prepare(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha
     prepare_measured(compiler, pack, fd, work, kit_sha, jobs, progress, &mut |_| true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha: &str, jobs: usize,
                     progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<()> {
     if !is_sha(kit_sha) { return Err(Error::Failed("invalid pinned kit fingerprint".into())); }
@@ -630,8 +635,10 @@ fn finish_result(result: Result<()>, work: &Path) -> (c_int, String) {
         Err(Error::LocalFileRequired) => (LOCAL_FILE_REQUIRED, String::new()),
         Err(Error::NoRoom(bytes)) => (NO_ROOM, (bytes.div_ceil(MIB)).to_string()),
         Err(Error::Failed(message)) => {
-            if let Some(free) = free_bytes(work) { if free < 16 * MIB { return (NO_ROOM, ((WORK_ROOM-free).div_ceil(MIB)).to_string()); } }
-            (FAILED, message)
+            match free_bytes(work) {
+                Some(free) if free < 16 * MIB => (NO_ROOM, (WORK_ROOM - free).div_ceil(MIB).to_string()),
+                _ => (FAILED, message),
+            }
         }
     }
 }
