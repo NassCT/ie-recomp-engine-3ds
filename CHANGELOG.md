@@ -12,6 +12,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Essai Android : retour tactile des commandes** (masqué hors essais). Vibration brève des boutons virtuels, selon les préférences système, sans vibration du stylet, du maintien ni des répétitions. À vérifier sur téléphone avant activation.
 - **Android : commandes tactiles 3DS** (2.7.e, 7.6). Stick analogique, croix, boutons, stylet indépendant, pause, avance rapide et changement de disposition ; les deux écrans gardent leurs proportions et les commandes laissent leur surface libre. La disposition suit les zones sûres du téléphone, et le jeu se met en pause en arrière-plan. Essai sur téléphone à faire.
 - Commandes tactiles IE3 : disposition téléphone, taille, opacité, délai de masquage et détection de manette enregistrés dans les réglages.
+- Défis d’entraînement solo (essai caché, page Match) : deux buts, trois techniques et un but avec au plus 40 PT consommés, comme IE1/IE2. Objectifs suivis localement, sans récompenses ni changement de sauvegarde.
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé

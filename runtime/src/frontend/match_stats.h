@@ -45,6 +45,17 @@ struct TeamMatchStats {
     int64_t possession_frames = 0;
 };
 
+// Optional per-match training targets: no rewards, save changes or online record. These are
+// observations since the first sample, so joining a match late does not credit earlier goals.
+struct MatchTrainingProgress {
+    static constexpr int kGoals = 2, kTechniques = 3, kBudget = 40;
+    bool measured = false;
+    int goals = 0, techniques = 0, tp_spent = 0;
+    bool goals_reached() const { return measured && goals >= kGoals; }
+    bool techniques_reached() const { return measured && techniques >= kTechniques; }
+    bool budget_reached() const { return measured && goals >= 1 && tp_spent <= kBudget; }
+};
+
 class MatchStatsTracker {
 public:
     // Distance from a keeper under which a kicked ball counts as a shot at his goal.
@@ -62,6 +73,7 @@ public:
 
     void sample(const MatchSample& s) {
         ++frames_;
+        if (frames_ == 1) first_home_goals_ = s.goals[0];
         // Goals: the real score, whatever happened (a penalty, a goal in a cut-in).
         bool scored = false;
         for (int t = 0; t < 2; ++t) {
@@ -77,6 +89,7 @@ public:
         }
         // Techniques: a player of the field spending TP (TP never goes down otherwise).
         for (int i = 0; i < MatchSample::kPlayers; ++i) {
+            if (s.team[i] == 0 && s.tp[i] >= 0) observed_home_ = true;
             if (s.team[i] >= 0 && s.team[i] < 2 && last_tp_[i] >= 0 && s.tp[i] >= 0 &&
                 s.tp[i] < last_tp_[i] && s.team[i] == last_team_[i] && s.who[i] == last_who_[i]) {
                 ++team_[s.team[i]].techniques;
@@ -149,6 +162,10 @@ public:
     }
 
     const TeamMatchStats& team(int t) const { return team_[t & 1]; }
+    MatchTrainingProgress training() const {
+        return {observed_home_, team_[0].goals > first_home_goals_ ? team_[0].goals - first_home_goals_ : 0,
+                team_[0].techniques, team_[0].tp_spent};
+    }
     // For a copy that is shown: the score without a goal the player has not seen yet.
     void show_goals(int home, int away) { team_[0].goals = home, team_[1].goals = away; }
     int64_t frames() const { return frames_; }
@@ -165,6 +182,8 @@ private:
     float shot_range_ = kShotRange;
     std::array<TeamMatchStats, 2> team_{};
     int64_t frames_ = 0;
+    int first_home_goals_ = 0;
+    bool observed_home_ = false;
     int last_holder_team_ = -1;
     int last_holder_ = -1;
     int flight_team_ = -1;   // the team that kicked the ball still in the air, -1 when none

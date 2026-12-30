@@ -65,6 +65,7 @@ void Ie3Run::story_end() {
 void Ie3Run::match_started() {
     in_match_ = true;
     have_match_ = true;
+    training_interrupted_ = false;
     stats_.reset();
     goals_[0] = goals_[1] = state_goals_[0] = state_goals_[1] = 0;
     away_.clear();
@@ -254,6 +255,7 @@ void Ie3Run::buttons(uint32_t held, uint64_t now_ms) {
 void Ie3Run::stats_follow_clock() {
     const uint64_t now = last_ticks_;
     if (jumped_) {
+        training_interrupted_ = true;
         jumped_ = restoring_ = false;
         auto it = moments_.upper_bound(now);
         if (it != moments_.begin() && now - std::prev(it)->first <= 2 * kMomentTicks) {
@@ -289,7 +291,10 @@ void Ie3Run::match_sample(const MatchSample &s) {
 }
 
 void Ie3Run::assist(const std::string &reason) {
-    if (!timer_on_ || reason.empty()) return;
+    if (reason.empty()) return;
+    if ((in_match_ || held_) && (reason == "rewind" || reason == "save_state" || reason == "debug"))
+        training_interrupted_ = true;
+    if (!timer_on_) return;
     if (!timer_.running()) {
         pending_assist_ = reason; // kept until the title screen: a run starting now is assisted
         return;
@@ -315,6 +320,7 @@ bool Ie3Run::match_view(MatchView &view) const {
     view.away = away_;
     view.detailed = detailed_;
     view.live = in_match_ || (held_ && !held_jumped_);
+    view.training_interrupted = training_interrupted_;
     return true;
 }
 

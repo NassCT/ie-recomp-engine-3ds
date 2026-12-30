@@ -147,6 +147,13 @@ A kick's flight ends after 240 frames of open play without a holder: a cut-in or
 shot shown in a cut-in and then caught is still a save (on the DS cartridges, where cut-ins are short, it changes
 nothing). The 4v4 battles are not tracked (as before: the card and the Match page are for 11v11 matches).
 
+The optional hidden training targets use the same observed goals and TP decreases as the DS games:
+score twice, use three techniques, and score a goal within an observed cumulative 40 TP budget.
+No data is persisted, no reward is granted; progress begins when the match is observed, so a late join
+never credits earlier goals. A rewind, quick-state load or debug memory edit interrupts targets until
+the next match. The existing card and pause statistics remain independent of these targets.
+
+
 Seen in game (selection match, the bot playing ours, English menus): the `[stats]` lines (`NTR_STATS_LOG=120`)
 followed the match: the kick-off shot caught by the rival keeper (the ball won 0-1), passes 1-5, balls won 1-3,
 the rival's goal counted with its shot (0-1, shots 0-1), techniques 1-2, possession 13 % for the bot's side after

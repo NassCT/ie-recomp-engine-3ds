@@ -41,6 +41,7 @@ struct MatchView {
     std::string home, away; // team names (UTF-8), "" when unknown
     bool detailed = false;
     bool live = false; // the match is still going
+    bool training_interrupted = false;
 };
 
 class Ie3Run {
@@ -114,6 +115,7 @@ private:
     uint64_t tick_rest_ = 0;
     // the match in progress, or the last one
     bool in_match_ = false, have_match_ = false, detailed_ = false;
+    bool training_interrupted_ = false;
     MatchStatsTracker stats_;
     std::string away_;
     int goals_[2] = {0, 0};
