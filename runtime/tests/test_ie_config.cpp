@@ -815,21 +815,24 @@ static void test_defaults_move_once() {
 
 static void test_daylight_config() {
     IniFile ini;
-    ini.parse("[video]\nsky_time = Sunset\n");
+    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "1");
 #else
     setenv("NTR_TRIALS", "1", 1);
 #endif
     auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
-    CHECK(v.sky_time == "sunset");
-    v.sky_time = "dynamic";
+    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog");
+    v.sky_time = v.sky_weather = "dynamic";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
-    v.sky_time = "bogus";
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "dynamic");
+    v.sky_time = "bogus"; v.sky_weather = "rain";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "");
 #else

@@ -1078,9 +1078,9 @@ letters::Sheet font_sheet(const Texture &t) {
     return k.sheet;
 }
 
-void update_luts(bool lighting, bool fog) {
+void update_luts(bool lighting, bool fog, const uint32_t *fog_table = fog_lut) {
     bool lights_changed = lighting && lut_version_done != lighting_lut_version;
-    bool fog_changed = fog && std::memcmp(fog_done, fog_lut, sizeof fog_done) != 0;
+    bool fog_changed = fog && std::memcmp(fog_done, fog_table, sizeof fog_done) != 0;
     if (!lights_changed && !fog_changed) return;
     if (!batch.empty()) flush(); // earlier draws keep the old tables
     for (int t = 0; t < 24; t++)
@@ -1090,13 +1090,17 @@ void update_luts(bool lighting, bool fog) {
             lut_pixels[(t * 256 + i) * 2] = float(e & 0xFFF) / 4095.0f;
             lut_pixels[(t * 256 + i) * 2 + 1] = (e >> 23) & 1 ? -diff : diff;
         }
-    for (int i = 0; i < 128; i++) {
-        uint32_t e = fog_lut[i];
-        lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
-        lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+    // A draw without fog may update the lighting rows, but must not unnecessarily
+    // replace the last fog row. Otherwise the next host-fog draw flushes a second time.
+    if (fog_changed) {
+        for (int i = 0; i < 128; i++) {
+            uint32_t e = fog_table[i];
+            lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
+            lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+        }
+        std::memcpy(fog_done, fog_table, sizeof fog_done);
     }
     lut_version_done = lighting_lut_version;
-    std::memcpy(fog_done, fog_lut, sizeof fog_done);
     lut_upload = true;
 }
 
@@ -2660,7 +2664,12 @@ void begin_draw() {
         for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
     }
     if (lighting) fill_lighting(u);
-    update_luts(lighting, fog);
+    // Reserve the matching LUT before vertices arrive: update_luts can flush earlier draws
+    // and must never be called in end_draw on a partially recorded draw. The host candidate
+    // cannot enable fog until all its triangles are verified by the shared command processor.
+    const auto &weather_fog = weather_candidate();
+    const bool weather_table = !fog && d.depth && weather_fog.active();
+    update_luts(lighting, fog || weather_table, weather_table ? weather::table(weather_fog.level)->data() : fog_lut);
     d.depth_map[0] = f24(regs[DEPTH_SCALE]), d.depth_map[1] = f24(regs[DEPTH_OFFSET]);
 
     // fixed-function state (canonicalized to avoid duplicate PSOs for inactive state bits)
@@ -3195,6 +3204,11 @@ void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
     cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
+    if (!(cur.fu.flags[0] & 2) && cur.depth && (cur.count || cur.hcount) && weather_draw_allowed()) {
+        const auto &fog = weather_candidate();
+        cur.fu.flags[0] = (cur.fu.flags[0] & ~4) | 2 | (fog.flipped ? 4 : 0);
+        for (int c = 0; c < 3; ++c) cur.fu.fog_color[c] = float(fog.color[c]) / 255.0f;
+    }
     // The texture smoothing leaves those pictures alone, whatever the camera zoom.
     if (cur_sharp[0] || cur_sharp[1] || cur_sharp[2]) {
         if (faces_camera(vertices.data() + cur.first, cur.count))

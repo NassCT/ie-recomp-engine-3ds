@@ -1,6 +1,7 @@
 #include "ie_config.h"
 
 #include "video/daylight.h"
+#include "video/weather.h"
 #include "games.h"
 
 #include <algorithm>
@@ -452,6 +453,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "zoom_starts_at = 100\n"
       << "; Hidden outdoor lighting trial for verified IE3 field maps (default, dynamic, sunset).\n"
       << "sky_time = default\n"
+      << "; Hidden outdoor weather trial: default, dynamic (clear/fog), fog.\n"
+      << "sky_weather = default\n"
       << "; Anti-aliasing of the finished picture: off or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
       << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
@@ -669,6 +672,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     // another value stays, and so does a 90 chosen since.
     if (v.camera_zoom == 90 && !ini.has("video", "zoom_starts_at")) v.camera_zoom = 100;
     v.sky_time = trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_time", "default"))))) : "default";
+    v.sky_weather = trials_shown() ? pica::weather::name(pica::weather::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_weather", "default"))))) : "default";
     const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
     v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
@@ -813,6 +817,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "zoom_starts_at", "100");
     ini.set("video", "sky_time", trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(v.sky_time)) : "default");
+    ini.set("video", "sky_weather", trials_shown() ? pica::weather::name(pica::weather::mode_from_name(v.sky_weather)) : "default");
     ini.set("video", "defaults_from", "2");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save

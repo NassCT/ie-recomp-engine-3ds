@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "video/daylight.h"
+#include "video/weather.h"
 #include "frontend.h"
 #include "log.h"
 #include "platform.h"
@@ -408,6 +409,7 @@ void Settings::load() {
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
         else if (k == "camera_zoom") camera_zoom = std::clamp(std::atoi(v.c_str()), 60, 120);
         else if (k == "sky_time") sky_time = pica::daylight::name(pica::daylight::mode_from_name(v));
+        else if (k == "sky_weather") sky_weather = pica::weather::name(pica::weather::mode_from_name(v));
         else if (k == "gpu_renderer") gpu_renderer = b;
         else if (k == "frame_interpolation") frame_interpolation = b;
         else if (k == "ai_upscale") ai_upscale = b;
@@ -462,7 +464,7 @@ void Settings::load() {
                 }
             }
     }
-    if (!trials_shown()) { button_play = match_stats = speedrun_timer = false; sky_time = "default"; }
+    if (!trials_shown()) { button_play = match_stats = speedrun_timer = false; sky_time = sky_weather = "default"; }
 }
 
 void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
@@ -521,6 +523,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     hud_size = 100;
     camera_zoom = v.camera_zoom;
     sky_time = v.sky_time;
+    sky_weather = v.sky_weather;
     post_aa = v.post_aa;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
@@ -625,6 +628,7 @@ void Settings::save() const {
         v.gpu_renderer = gpu_renderer;
         v.camera_zoom = camera_zoom;
         v.sky_time = sky_time;
+        v.sky_weather = sky_weather;
         v.post_aa = post_aa;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
@@ -753,6 +757,7 @@ void Settings::save() const {
           << "hud_size=" << hud_size << "\n"
           << "camera_zoom=" << std::clamp(camera_zoom, 60, 120) << "\n"
           << "sky_time=" << (trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(sky_time)) : "default") << "\n"
+          << "sky_weather=" << (trials_shown() ? pica::weather::name(pica::weather::mode_from_name(sky_weather)) : "default") << "\n"
           << "gpu_renderer=" << gpu_renderer << "\n"
           << "frame_interpolation=" << frame_interpolation << "\n"
           << "ai_upscale=" << ai_upscale << "\n"

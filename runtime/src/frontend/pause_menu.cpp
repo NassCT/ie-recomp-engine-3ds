@@ -3367,7 +3367,16 @@ void draw_game_page() {
             changed = true;
         }
     } else missing_row(ui::L("Time of day"), ui::L("Default"));
-    missing_row(ui::L("Weather"), ui::L("Default"));
+    if (trials_shown() && pica::daylight_supported()) {
+        int weather = s.sky_weather == "dynamic" ? 1 : s.sky_weather == "fog" ? 2 : 0;
+        if (choice_row("game_sky_weather", ui::L("Weather"), weather,
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Fog")},
+                       ui::L("Trial: fog in selected outdoor areas only. Dynamic alternates between clear and fog every ten minutes. Original weather is preserved elsewhere."))) {
+            s.sky_weather = weather == 1 ? "dynamic" : weather == 2 ? "fog" : "default";
+            pica::set_weather_mode(s.sky_weather);
+            changed = true;
+        }
+    } else missing_row(ui::L("Weather"), ui::L("Default"));
 
     if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
@@ -3989,6 +3998,8 @@ void restore_page() {
     case kPageGame:
         s.sky_time = d.sky_time;
         pica::set_daylight_mode(s.sky_time);
+        s.sky_weather = d.sky_weather;
+        pica::set_weather_mode(s.sky_weather);
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;

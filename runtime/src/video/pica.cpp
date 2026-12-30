@@ -27,10 +27,12 @@ namespace pica {
 namespace {
 std::atomic<bool> daylight_game{false};
 std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
+std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
+void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
 int draw_anchor = 0;
@@ -556,18 +558,31 @@ struct DaylightMem {
     uint32_t u32(uint32_t addr) const { uint32_t value; std::memcpy(&value, mem::ptr(addr), sizeof value); return value; }
 };
 daylight::Tint draw_daylight;
-void start_daylight() {
+weather::Fog draw_weather;
+weather::DrawGuard weather_guard;
+void start_atmosphere() {
     draw_daylight = {};
+    draw_weather = {};
+    weather_guard = {};
     const auto mode = daylight_mode.load(std::memory_order_relaxed);
-    if (mode == daylight::Mode::Default || !daylight_supported() || !(regs[DEPTH_COLOR_MASK] & 1u) ||
+    const auto weather_choice = weather_mode.load(std::memory_order_relaxed);
+    if ((mode == daylight::Mode::Default && weather_choice == weather::Mode::Default) || !daylight_supported() || !(regs[DEPTH_COLOR_MASK] & 1u) ||
         !(regs[DEPTH_STENCIL_READ_ALLOW] || regs[DEPTH_STENCIL_WRITE_ALLOW]) ||
         current_target_geometry().screen != ScreenKind::Top || !daylight::outdoor_field(DaylightMem{})) return;
     // Same emulated clock rate as the engine's speedrun timer. Pauses don't move the light.
-    draw_daylight = daylight::tint(mode, kernel::ticks() / 268111856u);
+    const uint64_t seconds = kernel::ticks() / 268111856u;
+    draw_daylight = daylight::tint(mode, seconds);
+    if (!photo::camera) draw_weather = weather::choose(weather_choice, seconds, (regs[DEPTH_COLOR_MASK] >> 4) & 7u,
+        (regs[TEV_BUFFER_CONFIG] & 7u) == 5u, draw_daylight);
 }
 void draw_with_daylight(const Vertex &a, const Vertex &b, const Vertex &c) {
-    if (!draw_daylight.active() || !daylight::world_triangle(true, true, draw_fills_screen,
-        a.a[POS + 3], b.a[POS + 3], c.a[POS + 3])) return draw_triangle(a, b, c);
+    if (!draw_daylight.active() && !draw_weather.active()) return draw_triangle(a, b, c);
+    const bool world = daylight::world_triangle(true, true, draw_fills_screen, a.a[POS + 3], b.a[POS + 3], c.a[POS + 3]);
+    if (draw_weather.active()) {
+        weather_guard.triangle(world);
+        if (world) { weather_guard.vertex(&a.a[POS]); weather_guard.vertex(&b.a[POS]); weather_guard.vertex(&c.a[POS]); }
+    }
+    if (!draw_daylight.active() || !world) return draw_triangle(a, b, c);
     // The guest's own pre-lit colour, before texture combination and blending. Alpha and
     // positions are unchanged; a material not using vertex colour stays exactly as it is.
     Vertex vertices[3] = {a, b, c};
@@ -656,8 +671,8 @@ std::atomic<bool> draws_off{false};
 void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
     auto t_setup = std::chrono::steady_clock::now();
+    start_atmosphere();
     begin_draw();
-    start_daylight();
     start_deferring();
     log_draw_begin();
     auto t_shade = std::chrono::steady_clock::now();
@@ -801,8 +816,8 @@ void write_fixed_attr(uint32_t value) {
     if (immediate_count < 16) immediate[immediate_count++] = v;
     if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
+        start_atmosphere();
         begin_draw();
-        start_daylight();
         prepare_shader(vs);
         const Vertex v = shade(immediate, OutputMap());
         assembler.push(v);
@@ -880,6 +895,15 @@ uint32_t byte_mask(uint32_t nibble) {
 }
 
 } // namespace
+
+const weather::Fog& weather_candidate() { return draw_weather; }
+bool weather_draw_allowed() {
+    const bool allowed = draw_weather.active() && weather_guard.allowed();
+    if (allowed) LOG_GPU("host fog level=%d flip=%d renderer=%s", draw_weather.level, draw_weather.flipped,
+                         gpu::active() ? "GPU" : "CPU");
+    return allowed;
+}
+
 
 namespace {
 void process_command_list(uint32_t addr, uint32_t size) {

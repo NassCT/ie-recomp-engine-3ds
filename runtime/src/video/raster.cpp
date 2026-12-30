@@ -1403,6 +1403,15 @@ void begin_draw() {
 void end_draw() {
     if (gpu::active()) return gpu::end_draw();
     if (cur.skip || triangles.empty()) return;
+    // The guest's own fog always wins. The extra weather uses its exact per-fragment fog
+    // stage, with a separate immutable host table, only after all triangles were confirmed.
+    if (!cur.fog && cur.depth && cur.depth_test && weather_draw_allowed()) {
+        const auto &fog = weather_candidate();
+        cur.fog = true;
+        cur.fog_flip = fog.flipped;
+        cur.fog_color = {fog.color[0], fog.color[1], fog.color[2], 255};
+        cur.fog_lut = weather::table(fog.level);
+    }
     for (const Triangle &t : triangles) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
     batch.push_back({cur, std::move(triangles)});
     triangles.clear();

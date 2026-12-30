@@ -92,6 +92,7 @@ void set_camera_zoom(float zoom);
 void set_daylight_supported(bool supported);
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
+void set_weather_mode(const std::string &name);
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60
 void set_frame_interpolation(bool on);
 // how many pictures a second it then makes, on a screen faster than 60 Hz: one for each refresh (below
