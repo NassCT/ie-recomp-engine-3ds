@@ -99,7 +99,7 @@ def confirm_field(state, expected):
 
 
 class Session:
-    def __init__(self, args, folder, variant="default", renderer="cpu", scale=2, seed=None, prepared=None, trace=None):
+    def __init__(self, args, folder, variant="default", renderer="cpu", scale=2, seed=None, prepared=None, slot=None, trace=None):
         self.args = args
         self.folder = folder
         self.data = folder / "data"
@@ -109,8 +109,14 @@ class Session:
         save_rel = Path("saves/ie3ogre/save/ina3O_save.dat")
         safe_copy(seed if seed else prepared / save_rel, self.data / save_rel)
         if prepared:
-            for rel in (Path("console_id"), Path("saves/ie3ogre/save/ina3O_save.iesave"),
-                        *(Path(f"savestates/ie3ogre-slot{s}.state") for s in SLOTS.values())):
+            # One run uses one scene. Copy its actual quick-state, not the
+            # second scene's equally large file. No hard links back to a test
+            # fixture that the engine could ever overwrite.
+            if slot not in SLOTS.values():
+                raise ValueError("A prepared run needs its exact scene slot")
+            rel = Path(f"savestates/ie3ogre-slot{slot}.state")
+            safe_copy(prepared / rel, self.data / rel)
+            for rel in (Path("console_id"), Path("saves/ie3ogre/save/ina3O_save.iesave")):
                 if (prepared / rel).exists():
                     safe_copy(prepared / rel, self.data / rel)
         ini = self.data / "ie3ogre.ini"
@@ -239,10 +245,10 @@ def prepare(args, root):
 
 def capture(args, root, prepared, map_label, variant, trace=None):
     name = f"{'outdoor' if map_label == OUTDOOR else 'indoor'}-{variant}"
-    session = Session(args, root / name, variant, args.renderer, prepared=prepared / "prepare/data", trace=trace)
+    slot = SLOTS[map_label]
+    session = Session(args, root / name, variant, args.renderer, prepared=prepared / "prepare/data", slot=slot, trace=trace)
     try:
         # The same saved frame, scale and input-free warm-up for each variant.
-        slot = SLOTS[map_label]
         session.send(["wait 240g", f"state load {slot}", "wait 120g"])
         if f"state: slot {slot} loaded" not in session.log.read_text(errors="replace"):
             raise RuntimeError("Quick-state load not confirmed (build mismatch?)")
