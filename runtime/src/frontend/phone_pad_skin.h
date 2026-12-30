@@ -25,8 +25,14 @@ inline Rgb mix(Rgb a, Rgb b, float t) {
     for (int i = 0; i < 3; ++i) a[i] += (b[i] - a[i]) * t;
     return a;
 }
+// The existing accessibility high-contrast setting: neutral dark body,
+// white label and outline. Pressing widens the outline, no hue required.
+struct ContrastInk {
+    static constexpr int body = 8, ink = 255;
+    static constexpr float edge_width(bool held) { return held ? 8.0f : 4.0f; }
+};
 struct Image { int w = 0, h = 0; std::vector<uint8_t> rgba; };
-inline Image paint(Shape shape, Tone tone, bool held) {
+inline Image paint(Shape shape, Tone tone, bool held, bool contrast = false) {
     constexpr int h = 128;
     const int w = shape == Shape::Pill ? 256 : h;
     Image image{w,h,std::vector<uint8_t>(size_t(w)*h*4)};
@@ -47,6 +53,16 @@ inline Image paint(Shape shape, Tone tone, bool held) {
             d=std::min(box(r,r*.39f),box(r*.39f,r));
         }
         const float coverage=std::clamp(.65f-d,0.0f,1.0f);
+        if (contrast) {
+            // Same coverage, no gradients. Keep the requested render alpha
+            // (configured opacity and autohide), with a stronger held border.
+            const float edge=std::clamp(d+ContrastInk::edge_width(held),0.0f,1.0f);
+            const uint8_t v=uint8_t(ContrastInk::body+(ContrastInk::ink-ContrastInk::body)*edge);
+            uint8_t *p=&image.rgba[(size_t(y)*w+x)*4];
+            p[0]=p[1]=p[2]=v;
+            p[3]=uint8_t(255*coverage);
+            continue;
+        }
         const float outline=std::clamp(d+3.1f,0.0f,1.0f);
         const float t=float(y)/(h-1);
         Rgb body=mix(top,bottom,t);

@@ -255,7 +255,49 @@ static void skin_art() {
             }
         }
 }
+static void high_contrast_skin() {
+    using frontend::phone_skin::Image;
+    using frontend::phone_skin::Tone;
+    using frontend::phone_skin::ContrastInk;
+    using frontend::phone_skin::paint;
+    using SkinShape = frontend::phone_skin::Shape;
+    auto bright = [](const Image& image) {
+        size_t count = 0;
+        for (size_t i=0;i<image.rgba.size();i+=4)
+            if (image.rgba[i]>220 && image.rgba[i+3]>200) ++count;
+        return count;
+    };
+    for (auto shape : {SkinShape::Round,SkinShape::Pill,SkinShape::Cross}) {
+        const auto neutral = paint(shape,Tone::Blue,false,true);
+        const auto held = paint(shape,Tone::Blue,true,true);
+        CHECK(neutral.w==held.w && neutral.h==held.h);
+        CHECK(bright(neutral)>0 && bright(held)>bright(neutral)*1.5f);
+        for (bool pressed : {false,true}) for (auto tone : {Tone::Blue,Tone::Green,Tone::Red,Tone::Sky,Tone::Gold}) {
+            const auto normal=paint(shape,tone,pressed);
+            const auto explicit_normal=paint(shape,tone,pressed,false);
+            CHECK(normal.rgba==explicit_normal.rgba);
+            const auto high=paint(shape,tone,pressed,true);
+            CHECK(high.rgba==(pressed?held:neutral).rgba && high.w==normal.w && high.h==normal.h);
+            const size_t middle=(size_t(high.h/2)*high.w+high.w/2)*4;
+            CHECK(high.rgba[middle]==ContrastInk::body && high.rgba[middle+3]==255);
+            for (size_t i=0;i<high.rgba.size();i+=4) {
+                CHECK(high.rgba[i]==high.rgba[i+1] && high.rgba[i]==high.rgba[i+2]);
+                // No new occupied target: completely transparent outside the
+                // same analytic shape, barring a rounded one-alpha edge pixel.
+                if (normal.rgba[i+3]==0) CHECK(high.rgba[i+3]<=1);
+            }
+        }
+    }
+    auto linear=[](float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);};
+    auto luma=[&](const std::array<float,3>&v){return .2126f*linear(v[0])+.7152f*linear(v[1])+.0722f*linear(v[2]);};
+    auto blend=[](float v,std::array<float,3> behind){for(float& x:behind)x=v/255.f*.6f+x*.4f;return behind;};
+    const auto body=blend(ContrastInk::body,{5/255.f,12/255.f,27/255.f});
+    const auto ink=blend(ContrastInk::ink,body);
+    CHECK((luma(ink)+.05f)/(luma(body)+.05f)>4.5f);
+}
+
 int main() {
+    high_contrast_skin();
     {
         android_haptic::Limiter gate;
         CHECK(!gate.allow(false,0) && gate.allow(true,0));
