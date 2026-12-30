@@ -7,6 +7,7 @@
 #include "accessibility.h"
 #include "achievements.h"
 #include "audio/audio_pacer.h"
+#include "audio/audio_telemetry.h"
 #include "auto_res_feeder.h"
 #include "benchmark.h"
 #include "comfort.h"
@@ -947,6 +948,7 @@ void save_screens(const std::string &file) {
 SDL_AudioStream *audio_stream = nullptr;
 constexpr int AUDIO_RATE = 32728;
 audio::AudioPacer audio_pacer{audio::AudioPacer::target_for_latency(1, AUDIO_RATE), 1.0, AUDIO_RATE};
+audio::telemetry::Window audio_diagnostic{AUDIO_RATE}; // protected by audio_lock, opt-in
 audio::AudioHistory audio_history; // protected by SDL_LockAudioStream(audio_stream)
 std::atomic<int> audio_underrun_samples{0};
 bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio_stream)
@@ -958,13 +960,21 @@ bool audio_fast_forward = false;       // protected by audio_lock
 bool audio_rewinding = false;          // protected by audio_lock: silent while rewind is held (as on DS)
 bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
-uint32_t audio_period_underruns = 0;   // protected by audio_lock
 uint32_t audio_device_events = 0;      // the output device changed format (audio_lock)
 std::atomic<uint32_t> audio_starves{0}; // times the sound ran out, for the slowdown warning
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
 std::vector<int16_t> audio_work_buf;   // protected by audio_lock (persistent chunk scratch)
 std::mutex audio_lock;
+
+bool audio_diagnostics_enabled() {
+    static const bool enabled = audio::telemetry::enabled_flags(std::getenv("NTR_PACING_LOG"), std::getenv("YW2_AUDIO_LOG"));
+    return enabled;
+}
+audio::telemetry::Counters audio_diagnostic_counters() { // audio_lock held
+    const auto& s = audio_pacer.stats();
+    return {s.underruns, s.silence_samples, s.refills, s.dropped};
+}
 
 // YW2_DUMP_AUDIO=<file.wav>: also writes everything played to a WAV file
 struct WavDump {
@@ -1040,6 +1050,7 @@ void fit_audio_device_locked() {
     const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(audio_stream);
     if (!dev || !SDL_GetAudioDeviceFormat(dev, &spec, &frames) || spec.freq <= 0) return;
     const double block = double(frames) * double(AUDIO_RATE) / double(spec.freq);
+    if (audio_diagnostics_enabled()) audio_diagnostic.break_interval();
     audio_pacer.set_min_target(int(2.0 * block + double(AUDIO_RATE) / 60.0));
     const char *driver = SDL_GetCurrentAudioDriver();
     const char *name = SDL_GetAudioDeviceName(dev);
@@ -1065,6 +1076,7 @@ void fade_out_audio_locked() {
 }
 
 void restart_audio_locked() {
+    if (audio_diagnostics_enabled()) audio_diagnostic.break_interval();
     audio_pacer.restart();
     audio_underrun_samples.store(0, std::memory_order_relaxed);
     audio_gap = true;
@@ -1080,7 +1092,7 @@ void open_audio() {
     audio_fast_forward = false;
     audio_rewinding = false;
     audio_device_resumed = false;
-    audio_period_underruns = 0;
+    if (audio_diagnostics_enabled()) audio_diagnostic.begin(SDL_GetTicksNS(), audio_diagnostic_counters());
     audio_period_min_queued = 1 << 30;
     audio_last_log_ms = SDL_GetTicks();
     if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
@@ -1861,8 +1873,13 @@ void play_audio(const int16_t *samples, int frames) {
     if (!samples || frames <= 0) return;
     wav_dump.write(samples, frames);
     std::lock_guard lk(audio_lock);
-    if (!audio_stream || audio_paused) return;
+    const bool audio_log = audio_diagnostics_enabled();
+    if (!audio_stream || audio_paused) {
+        if (audio_log) audio_diagnostic.break_interval();
+        return;
+    }
     if (audio_rewinding) {
+        if (audio_log) audio_diagnostic.break_interval();
         audio_pacer.next(audio_pacer.target(), frames, 0, true);
         audio_underrun_samples.store(0, std::memory_order_relaxed);
         return;
@@ -1878,13 +1895,18 @@ void play_audio(const int16_t *samples, int frames) {
         audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
 
     SDL_LockAudioStream(audio_stream);
-    const int queued = SDL_GetAudioStreamQueued(audio_stream) / 4;
+    const int queued_bytes = SDL_GetAudioStreamQueued(audio_stream);
+    const int queued = queued_bytes / 4;
     if (audio_device_resumed && !was_gap) audio_period_min_queued = std::min(audio_period_min_queued, queued);
+    if (audio_log) {
+        if (audio_device_resumed && !was_gap && !audio_fast_forward && queued_bytes >= 0)
+            audio_diagnostic.observe(SDL_GetTicksNS(), queued, frames);
+        else audio_diagnostic.break_interval();
+    }
     const uint32_t prev_underruns = audio_pacer.stats().underruns;
     const audio::AudioPacer::Decision d =
         audio_pacer.next(queued, frames, effective_underrun, audio_fast_forward, 0, silent_frame);
     if (audio_pacer.stats().underruns > prev_underruns) {
-        audio_period_underruns++;
         audio_starves.fetch_add(1, std::memory_order_relaxed);
     }
     SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
@@ -1916,12 +1938,8 @@ void play_audio(const int16_t *samples, int frames) {
         SDL_ResumeAudioStreamDevice(audio_stream);
         audio_device_resumed = true;
         audio_last_log_ms = SDL_GetTicks();
+        if (audio_log) audio_diagnostic.begin(SDL_GetTicksNS(), audio_diagnostic_counters());
     }
-
-    static const bool audio_log = [] {
-        const char *e = std::getenv("YW2_AUDIO_LOG");
-        return e && *e && std::strcmp(e, "0") != 0;
-    }();
     const uint64_t now_ms = SDL_GetTicks();
     if (now_ms - audio_last_log_ms >= 5000) {
         if (audio_log) {
@@ -1931,8 +1949,10 @@ void play_audio(const int16_t *samples, int frames) {
                 audio_period_min_queued == (1 << 30) ? 0.0
                                                      : double(audio_period_min_queued) * 1e3 / double(AUDIO_RATE),
                 double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+            const auto summary = audio_diagnostic.take(SDL_GetTicksNS(), audio_diagnostic_counters());
+            const auto detail = audio::telemetry::format(summary, audio_pacer.target());
+            LOG("[pacing] audio detail: %s", detail.data());
         }
-        audio_period_underruns = 0;
         audio_period_min_queued = 1 << 30;
         audio_last_log_ms = now_ms;
     }

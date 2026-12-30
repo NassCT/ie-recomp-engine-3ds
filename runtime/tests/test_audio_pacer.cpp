@@ -1,8 +1,10 @@
 #include "audio/audio_pacer.h"
+#include "audio/audio_telemetry.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <vector>
 
@@ -587,7 +589,48 @@ static void test_device_switch() {
     CHECK(shaky.target()==base/2 && shaky.min_target()==base/2);
 }
 
+void test_audio_telemetry() {
+    const auto expect = [](bool ok,const char* why) { if (!ok) { std::fprintf(stderr,"%s\n",why); CHECK(ok); } };
+    using namespace audio::telemetry;
+    Window w(1000.0); // synthetic source rate, no stream or audio samples
+    constexpr uint64_t ms=1000000;
+    expect(!enabled_flags(nullptr,nullptr) && !enabled_flags("0", ""), "both diagnostic flags off by default");
+    expect(enabled_flags("1",nullptr) && enabled_flags(nullptr,"1"), "launcher or old flag enables diagnostic");
+    w.begin(1000*ms,{5,40,2,1});
+    w.observe(1010*ms,20,10);
+    w.observe(1020*ms,10,20);
+    w.observe(1045*ms,0,10);
+    auto s=w.take(1050*ms,{7,74,3,4});
+    expect(s.wall_ms==50 && s.observations==3 && s.queue_min==0 && s.queue_max==20 && s.queue_sum==30, "real zero depth distinct, source queue min/mean/max");
+    expect(s.intervals==2 && s.gap_sum_ms==35 && s.gap_max_ms==25, "two irregular submission gaps");
+    expect(s.deviation_sum_ms==5 && s.deviation_max_ms==5, "variable chunk duration, deviation not hardware latency");
+    expect(s.delta.underruns==2 && s.delta.shortfall_samples==34 && s.delta.refills==1 && s.delta.dropped==3 && !s.counter_reset, "window counters not totals");
+    auto text=format(s,25);
+    expect(std::strstr(text.data(),"source_queue_ms=0.00/10.00/20.00") && std::strstr(text.data(),"shortfall_ms=34.00"), "sample values converted to source milliseconds");
+    expect(std::strstr(text.data(),"submit_gap_ms=17.50/25.00") && std::strstr(text.data(),"nominal_deviation_ms=2.50/5.00"), "format means and maxima");
+    s=w.take(1060*ms,{7,74,3,4});
+    text=format(s,25);
+    expect(!s.observations && !s.intervals && !s.delta.underruns && !s.delta.dropped, "report drains observations and deltas");
+    expect(std::strstr(text.data(),"source_queue_ms=n/a") && std::strstr(text.data(),"submit_gap_ms=n/a"), "unobserved is not zero");
+    w.observe(1070*ms,12,10);
+    s=w.take(1080*ms,{7,74,3,4});
+    expect(s.observations==1 && s.intervals==1 && s.gap_max_ms==25 && s.deviation_max_ms==15, "continuous gap assigned to window containing next observation");
+    w.break_interval(); // pause/restart/device change: never measure that wall gap
+    w.observe(5000*ms,12,10);
+    w.observe(5010*ms,13,10);
+    w.observe(5020*ms,-1,10); // SDL query failed: no observation, no continuity
+    w.observe(6000*ms,14,10);
+    w.observe(6010*ms,8,10,false); // intentional fast forward
+    w.observe(9000*ms,16,10);
+    s=w.take(9010*ms,{7,74,4,4});
+    expect(s.observations==4 && s.intervals==1 && s.gap_max_ms==10 && !s.deviation_max_ms, "paused/invalid/fast-forward gaps excluded");
+    expect(s.delta.refills==1 && !s.delta.underruns && !s.delta.shortfall_samples, "intentional refill not reported as shortfall");
+    s=w.take(9020*ms,{1,2,0,0});
+    expect(s.counter_reset && s.delta.underruns==1 && s.delta.shortfall_samples==2 && !s.delta.dropped, "counter reset explicit, no unsigned underflow");
+}
+
 int main() {
+    test_audio_telemetry();
     test_device_switch();
     test_latency_targets();
     test_fade_ramps();

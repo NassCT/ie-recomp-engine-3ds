@@ -18,6 +18,9 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 - **Android : préparation locale d’IE3 (en développement)**. Une bibliothèque ARM64 sans jeu réutilise le compilateur LLVM du kit DS, lit la cartouche par descripteur, génère le C par petites unités, reprend les objets compilés et prépare le module ABI 3 de l’édition reconnue. Le kit ne contient ni cartouche ni code de jeu. Essai sur téléphone nécessaire.
 
+### Modifié
+- **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
+
 ### Corrigé
 - **Android : interruption du toucher.** Perdre le focus, passer en arrière-plan ou tourner l’écran libère le doigt propriétaire du menu et son éventuel glissement sans déclencher un clic. Les événements tardifs sont ignorés jusqu’à un nouvel appui. Séquences synthétiques testées ; téléphone réel à vérifier.
 - **Son : changement de sortie audio.** La marge minimale est recalculée pour chaque périphérique, et l’ancienne réserve excédentaire diminue progressivement sans couper la file. La marge calculée après un véritable manque de son est conservée. Tests simulés ; bascule Bluetooth/haut-parleur réelle à vérifier.
