@@ -134,9 +134,12 @@ Formerly listed as *General*; renamed to **Game** and ordered right under `SETTI
 
 ### Outdoor lighting and weather trial (IE3)
 
-`runtime/src/video/daylight.h` gates the light by the **actual free-field state** already used by the
-native bag button (`0x08B1E4CC` class `0x00F3E8A8`, field state 13), the Adventure scene with no
-pending transition, no open field menu and no fade. The cartridge's map minimap script opcode
+`runtime/src/video/daylight.h` gates the light by a positively identified free field:
+`0x08B1E4CC` class `0x00F3E8A8`, field byte +12 = 0, the Adventure scene,
+no pending transition, no open field menu or fade, and the cartridge's visible bag
+(X button `0x400`, nonzero sprite, visibility byte). These exact values were checked
+in a real project Mark's Street checkpoint: state 0, bag sprite 6 shown. The state 13
+in the native menu callback is **not** the free-field object's state. The map minimap script opcode
 `0x4037` writes the map label in a 32-byte buffer: the ARM routine at module `+0x57318` copies into
 the map metadata at `0x08B37EC4 + 4` and then writes the already mapped location name at `+68`;
 `+0x87480` clears the pending update flag after the field has consumed it. The label is not a
@@ -145,37 +148,65 @@ identifier alone is not reliable (caves, sewers and indoor towers also have it).
 only recognizes eleven specifically identified outdoor maps in that cartridge, and forbids unknown
 labels, other games, matches, menus and other field states.
 
-`pica.cpp` applies subtle RGB changes to the actual perspective, depth-tested top-screen vertices
+`pica.cpp` applies subtle RGB changes to the actual perspective, depth-tested **lower LCD** vertices
 before they enter either software or GPU rasterization. Alpha, positions, ordinary orthographic UI
-and fullscreen widened effects are unchanged. Materials that ignore vertex colour are unchanged
+and fullscreen widened effects are unchanged. The upper LCD is the minimap in this Adventure view. Materials that ignore vertex colour are unchanged
 too; this is a first ambient lighting experiment, not a new sky, geometry or shadows. The
 24-minute dynamic cycle follows the emulated game's clock, and Sunset selects the same warm light
 as the cycle. `test_daylight` checks all guards, the full continuous cycle and RGB/alpha separation;
 `test_ie_config` checks persistence and the forced Default outside trials. Real rendered field and
 lighting transitions remain to be tested before expanding the map list or exposing the setting.
 
-Real comparison to run before exposing the trial (use only a disposable test session):
+Real baseline checked on the owner's AXGP cartridge with the **project-generated**
+`ch1_marks_street.dat` test fixture (chapter 1, `mr02b05_mn`), not the owner's personal save.
+The fixture's structure and four CRCs were valid. A headless Linux SDL session with the
+unmodified renderer showed the 3D world on the lower display and the minimap/task on the
+upper display. The camera moved in response to Right while field state remained 0;
+the bag opened with X, menu depth became 1. Returning to the stationary checkpoint
+and opening the actual house door led to `mr02i12_mn` (Mark's House), state 0 and
+menu depth 0, also observed on screen at 2×. These were **baseline** images, not proof
+of a daylight or fog effect. The saved outdoor checkpoint was readable and reloaded
+with the same camera. A quick-state is specific to one engine build (compile and
+code/fiber fingerprint); do not copy it from a baseline engine to a new trial engine.
 
-1. Create a test save/quick-state on the Raimon courtyard (`mr07b03_mn`), in free play and with
-   the camera stopped. Keep that state plus another in the nearby club room (`mr19i01_mn`),
-   outside any dialogue or fade. The `doors.py` and `goto.py` play tools navigate to the door;
-   `state.py` verifies the actual native map. Record camera/view X/Z with `ie3lib.VA_VIEW`.
-2. Launch identical copies of the test data with separate control and configuration paths:
-   `NTR_TRIALS=1 YW2_FIXED_CLOCK=1 YW2_HEADLESS=1 YW2_SCALE=2 YW2_CONTROL=<fresh ctl>
-   <engine> --play <owned cartridge> --data-dir <test data> --config <test ini>`;
-   set `[video] sky_time=default` in one and `sunset` in the other. Load the same quick-state,
-   wait 120 game frames without input, take `shot outdoor` (and `shot indoor` in the second map).
-   Confirm map state and camera coordinates match in both runs. Compare original and sunset
-   top-screen world geometry, UI glyphs and bottom-screen pixels; the indoor control must not change.
-3. Repeat with the actual GPU renderer (`api=auto`, `gpu renderer initialized` in its log; no
-   `YW2_HEADLESS`), the same quick-state and 120 frames, and use `shot` plus `wshot` if
-   available. Record device, resolution, static camera and the pixels of the same regions. A CPU
-   fallback is not a GPU validation. Open the field menu and enter/leave the interior in both
-   configurations, checking that the effect disappears naturally and no stale label colours it.
-4. Dynamic: sample the same stationary location at emulated 0, 420, 720 and 1440 seconds
-   (noon, sunset, night, noon), not wall-clock delays. Compare with the corresponding static
-   frame once state and camera match; no animation/script change should be attributed to lighting.
-   Never claim these tests passed until the screenshots and native state have actually been seen.
+Recreate and compare using the source-only helper `tools/ie3_play/atmosphere_check.py`:
+
+1. Acquire the genuine test pair **with the same trial binary** that will render all
+   variants. Run `--prepare-only` with the local cartridge, module folder, SDL library
+   directory, project `ch1_marks_street.dat` test save and a new private output folder
+   outside the repository. The helper loads Continue using the baseline inputs,
+   verifies `mr02b05_mn` and the visible bag, and saves slot **6**. It follows the real
+   route to Mark's door: Up 18g, Right 30g, Up 12g, Right 40g, Down 18g, Right 35g,
+   Right 5g, Up 25g (the short rests between these inputs are in the helper); A
+   opens the door. Verify `mr02i12_mn`, then use slot **5**. The IE3 engine has six
+   quick-state slots, not seven. Wait for the actual saved-file notification,
+   verify the map/camera and inspect the captures. Keep both states and seed local.
+2. Run `--prepared <private output from step 1> --renderer cpu --variant both`
+   with a new private output folder and the same exact engine and module. Fresh
+   configs turn trials on and fix the layout, resolution (2×), camera, game clock,
+   and language. The default, sunset and fog variants each load the same quick-state,
+   wait 120 game frames and capture. The helper records native scene/menu/map/field/bag,
+   actual camera eye and target, and verifies that the field does not move after the
+   shot. It records exact changed RGB pixel counts for the upper minimap and lower
+   world (800×480 and centred 640×480 in the raw stacked CPU capture). A difference
+   on the lower world is necessary, not sufficient, for a good effect; the minimap
+   and the indoor control must stay unchanged. Look at real lower-LCD bag/UI shapes
+   and distant vs near geometry, not only a numerical difference.
+3. Repeat with `--renderer gpu` only if the SDL window can create a real GPU device;
+   `gpu: renderer active (...)` must be in the actual log. The helper never labels
+   a software fallback as GPU. Record the device name too: a software Vulkan device
+   (e.g. llvmpipe) validates the GPU code path, not physical GPU hardware. Use the same exact states/camera and inspect window
+   captures; the raw CPU pixel layout is not assumed for a GPU window.
+   `YW2_TRACE_FROM=<frame>` (the helper chooses near the baseline mark) enables
+   short traces `host daylight rgb=... screen=bottom` and
+   `host fog level=... flip=... renderer=... screen=bottom` on accepted draws.
+   An absent trace is not proof of effect; check the rendered evidence.
+4. Open the bag, enter and leave the house, and check no stale tint/fog crosses the
+   transition; repeat with the actual GPU renderer when available. Dynamic: sample
+   the same stationary location at emulated 0, 420, 720 and 1440 seconds (noon,
+   sunset, night, noon), not wall-clock delays. Compare with the corresponding
+   static frame when the animation, native state and camera agree. Do not expose
+   the trial until a real before/after comparison has passed.
 
 #### Depth fog (hidden first weather experiment)
 
@@ -207,8 +238,8 @@ guards and `test_ie_config` covers hidden default and trial persistence. These a
 not an assertion that the effect looks right in live game.
 
 Use the same real comparison as above with `sky_time=default` and `sky_weather=default` versus
-`fog`. Compare foreground and distance on the unmoved outdoor camera; preserve nearby UI, bottom
-screen and the indoor room. With `YW2_TRACE_FROM=<frame>` the diagnostic `host fog level=... flip=...
+`fog`. Compare foreground and distance on the unmoved outdoor camera; preserve nearby UI, the upper
+minimap and the indoor room. With `YW2_TRACE_FROM=<frame>` the diagnostic `host fog level=... flip=...
 renderer=...` must be present on accepted outdoor draws only; verify the game's own native fog
 draws remain native. Repeat a clear/fog cycle at 0, 595, 600, 1195 and 1200 emulated seconds, and
 load the same earlier test state to check time is reset correctly. Test leaving/re-entering the

@@ -30,11 +30,16 @@ int main() {
     assert(!dl::outdoor_field(m));
     constexpr uint32_t field = 0x15000000;
     m.fill(dl::kScene, 2); m.bytes[dl::kScene] = 3;
-    m.w32(dl::kField, field); m.fill(field, 13); m.w32(field, dl::kFieldClass); m.bytes[field + 12] = 13;
-    m.w32(dl::kMenu, 0); m.fill(dl::kFade, 9); m.map("mr07b03_mn");
+    m.w32(dl::kField, field); m.fill(field, dl::kBag + 9); m.w32(field, dl::kFieldClass);
+    // Verified real Mark's Street free-field object: state 0, X bag sprite 6 shown.
+    m.bytes[field + dl::kFieldState] = 0;
+    m.bytes[field + dl::kBag + 3] = 4;
+    m.bytes[field + dl::kBag + 6] = 6;
+    m.bytes[field + dl::kBag + 8] = 1;
+    m.w32(dl::kMenu, 0); m.fill(dl::kFade, 9); m.map("mr02b05_mn");
     assert(dl::outdoor_field(m));
     // These are actual indoor/cave/sewer identifiers, including misleading 'b' maps.
-    for (auto map : {"mr19i01_mn", "mr16b40_mn", "mr35b12_mn", "mr32b11_mn", "mr88b42_mn", "unknown_mn"}) {
+    for (auto map : {"mr02i12_mn", "mr19i01_mn", "mr16b40_mn", "mr35b12_mn", "mr32b11_mn", "mr88b42_mn", "unknown_mn"}) {
         m.map(map); assert(!dl::outdoor_field(m));
     }
     m.map("mr02b15_mn"); assert(dl::outdoor_field(m));
@@ -42,7 +47,11 @@ int main() {
     m.bytes[dl::kPending] = 2; assert(!dl::outdoor_field(m)); m.bytes[dl::kPending] = 0;
     m.w32(dl::kMenu, 1); assert(!dl::outdoor_field(m)); m.w32(dl::kMenu, 0);
     m.bytes[dl::kFade + 8] = 1; assert(!dl::outdoor_field(m)); m.bytes[dl::kFade + 8] = 0;
-    m.bytes[field + 12] = 12; assert(!dl::outdoor_field(m)); m.bytes[field + 12] = 13;
+    m.bytes[field + dl::kFieldState] = 13; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kFieldState] = 0;
+    m.bytes[field + dl::kBag + 8] = 0; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 8] = 1;
+    m.bytes[field + dl::kBag + 3] = 2; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 3] = 4;
+    m.bytes[field + dl::kBag + 6] = 0; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 6] = 6;
+    assert(dl::outdoor_field(m));
     m.w32(field, 0xDEADBEEF); assert(!dl::outdoor_field(m)); m.w32(field, dl::kFieldClass);
     m.bytes[dl::kScene] = 2; assert(!dl::outdoor_field(m)); m.bytes[dl::kScene] = 3;
     m.bytes.erase(dl::kMapLabel + 10); assert(!dl::outdoor_field(m));
@@ -62,7 +71,7 @@ int main() {
     assert(dl::world_triangle(true, true, false, 1, 2, 3));
     assert(!dl::world_triangle(true, true, false, 1, 1, 1)); // flat UI even when it uses depth
     assert(!dl::world_triangle(true, false, false, 1, 2, 3));
-    assert(!dl::world_triangle(false, true, false, 1, 2, 3));
+    assert(!dl::world_triangle(false, true, false, 1, 2, 3)); // upper/minimap LCD
     assert(!dl::world_triangle(true, true, true, 1, 2, 3)); // fullscreen effect
     assert(!dl::world_triangle(true, true, false, std::numeric_limits<float>::quiet_NaN(), 2, 3));
     float rgba[4] = {.5f, .5f, .5f, .25f};

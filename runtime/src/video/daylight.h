@@ -17,10 +17,12 @@ inline const char *name(Mode mode) {
     return mode == Mode::Dynamic ? "dynamic" : mode == Mode::Sunset ? "sunset" : "default";
 }
 
-// EU IE3, ina_main3ogre. Scene manager, the field with the same class and ready state as
-// game/field_menu.cpp, its menu depth and the label updated by the cartridge's minimap script.
+// EU IE3, ina_main3ogre. The actual field class, free-walking state and bag
+// sprite were verified in a real Mark's Street checkpoint. State 13 in
+// field_menu.cpp is the menu callback's context, not the free field object.
 inline constexpr uint32_t kScene = 0x08B1E465u, kPending = 0x08B1E466u;
 inline constexpr uint32_t kField = 0x08B1E4CCu, kFieldClass = 0x00F3E8A8u;
+inline constexpr uint32_t kFieldState = 12, kFreeFieldState = 0, kBag = 0x1AA, kBagButton = 0x400;
 inline constexpr uint32_t kMenu = 0x08B5C42Cu, kFade = 0x08B48920u;
 inline constexpr uint32_t kMapLabel = 0x08B37EC8u, kMapDirty = kMapLabel - 4;
 
@@ -41,8 +43,14 @@ bool outdoor_field(const Mem &m) {
         !m.readable(kMenu, 4) || m.u32(kMenu) != 0 || !m.readable(kFade, 9) || m.u8(kFade) || m.u8(kFade + 8) ||
         !m.readable(kMapDirty, 15) || m.u8(kMapDirty)) return false;
     const uint32_t field = m.u32(kField);
-    if (field < 0x08000000u || field >= 0x20000000u || !m.readable(field, 13) || m.u32(field) != kFieldClass ||
-        m.u8(field + 12) != 13) return false;
+    if (field < 0x08000000u || field >= 0x20000000u || !m.readable(field, kBag + 9) || m.u32(field) != kFieldClass ||
+        m.u8(field + kFieldState) != kFreeFieldState) return false;
+    // The game's own bag is visible in free play. This positive marker (the
+    // same button/sprite/visibility fields as field_menu.cpp) avoids assuming
+    // every Adventure frame with a known map is interactive, e.g. a cutscene.
+    const uint32_t bag = field + kBag;
+    const auto u16 = [&](uint32_t a) { return uint32_t(m.u8(a)) | (uint32_t(m.u8(a + 1)) << 8); };
+    if (u16(bag + 2) != kBagButton || u16(bag + 6) == 0 || !m.u8(bag + 8)) return false;
     char label[11]{};
     for (unsigned i = 0; i < sizeof label; ++i) label[i] = char(m.u8(kMapLabel + i));
     return label[10] == 0 && outdoor_label(std::string_view(label, 10));
@@ -69,9 +77,10 @@ inline Tint tint(Mode mode, uint64_t seconds) {
 }
 
 // The engine's PICA projection distinguishes the world (perspective W) from screen layers
-// (unit W). Both depth-tested and top-screen, and no fullscreen overlays.
-inline bool world_triangle(bool top, bool depth, bool full_screen, float w0, float w1, float w2) {
-    if (!top || !depth || full_screen || !std::isfinite(w0) || !std::isfinite(w1) || !std::isfinite(w2)) return false;
+// (unit W). The real Adventure world is on the lower LCD (the upper display
+// shows the minimap); it must be depth-tested and not a fullscreen overlay.
+inline bool world_triangle(bool field_screen, bool depth, bool full_screen, float w0, float w1, float w2) {
+    if (!field_screen || !depth || full_screen || !std::isfinite(w0) || !std::isfinite(w1) || !std::isfinite(w2)) return false;
     return std::fabs(w0 - 1) > 1e-4f || std::fabs(w1 - 1) > 1e-4f || std::fabs(w2 - 1) > 1e-4f;
 }
 inline void light_rgb(Tint t, float *rgba) { rgba[0] *= t.r; rgba[1] *= t.g; rgba[2] *= t.b; }
