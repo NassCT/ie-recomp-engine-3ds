@@ -512,7 +512,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; are easier to tell apart (daltonization; greys, black and white do not change);\n"
       << "; color_strength: how much, 0 to 100 %. ui_scale: size of the pause menu and of the notices,\n"
       << "; 75 to 200 %. high_contrast: pause menu on a plain black frame, brighter text, thicker\n"
-      << "; outline. reduce_flashes: softens the sudden white flashes of the whole screen (super\n"
+      << "; outline; on phones, white touch symbols and stronger outlines. reduce_flashes: softens the sudden white flashes of the whole screen (super\n"
       << "; techniques): the brightness rises a little at a time instead. hold_toggles: the keys held for\n"
       << "; fast forward and auto A switch them on and off with a press instead.\n"
       << "[accessibility]\n"

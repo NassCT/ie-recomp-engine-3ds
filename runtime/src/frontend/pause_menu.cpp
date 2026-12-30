@@ -3074,7 +3074,7 @@ void draw_accessibility_page() {
         changed = true;
     }
     changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
-                          ui::L("This menu on a plain black frame, with brighter text and a thicker outline."));
+                          ui::L("This menu on a plain black frame, with brighter text and a thicker outline. On phones, touch controls use white symbols and stronger outlines."));
     section_header(ui::L("COLOURS AND FLASHES"));
     static const char *const kFilters[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
     int filter_idx = 0;
