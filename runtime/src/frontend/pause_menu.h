@@ -137,7 +137,9 @@ struct AchievementToast {
 void render_paused(SDL_Window *window, SDL_Renderer *renderer, const std::string &resume_input);
 // The goal replay's notice ("GOAL!" offering it, "REPLAY" while it plays), drawn by
 // render_hud_overlay at the top centre: shown 0 (hidden) to 1.
+void set_phone_mode(bool enabled);
 void set_replay_notice(const std::string &title, const std::string &body, float shown);
+bool replay_notice_hit(float x, float y); // last drawn card in window coordinates
 
 // The story's dialogue box, over the touch screen drawn in `area` (window coordinates), with the renderer's own
 // coordinates; adds where each answer is. Takes a frame of the interface: never while the menu is open.

@@ -153,6 +153,16 @@ static void tap_actions() {
     p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
 }
 int main() {
+    {
+        NoticeHit hit;
+        hit.update({100,20,180,60},.2f);
+        CHECK(!hit.hit(150,40));
+        hit.update({100,20,180,60},1.f);
+        CHECK(hit.hit(150,40) && !hit.hit(99,40) && !hit.hit(280,40));
+        hit.clear();
+        CHECK(!hit.hit(150,40));
+    }
+
     size_and_visibility();
     geometry(); simultaneous_inputs(); tap_actions();
     std::puts("phone layout, safe areas, orientation, multi-touch and actions OK");

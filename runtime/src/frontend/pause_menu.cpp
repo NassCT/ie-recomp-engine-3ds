@@ -1,5 +1,6 @@
 #include "pause_menu.h"
 #include "pause_menu_kit.h"
+#include "phone_controls.h"
 
 #include "achievements.h"
 #include "controls_diagram.h"
@@ -80,6 +81,7 @@ float U(float css) { return css * g_u; }
 // notices (0.75 to 2), and the high-contrast theme (opaque frame, brighter secondary text,
 // thicker focus outline).
 float g_ui_scale = 1.0f;
+bool g_phone_mode = false;
 bool g_high_contrast = false;
 
 void sync_accessibility() {
@@ -159,6 +161,7 @@ struct State {
     // the goal replay's notice at the top centre (GOAL! / REPLAY)
     std::string replay_title, replay_body;
     float replay_shown = 0;
+    phone::NoticeHit replay_rect;
     // what the buttons do in a match (render_hud_overlay)
     std::vector<std::pair<int, const char *>> button_hints;
     ImVec2 hints_at{}, hints_size{};
@@ -1376,13 +1379,13 @@ bool screens_rows() {
     bool changed = false;
     section_header(ui::L("WINDOW"), true);
 
-#ifdef __ANDROID__
-    bool fullscreen = true;
-    toggle_row("disp_fs", ui::L("Fullscreen"), fullscreen, ui::L("Always fullscreen on a phone."), true);
-#else
-    changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen,
-                          ui::L("Off: the game is in a window. F11 switches during the game."));
-#endif
+    if (g_phone_mode) {
+        bool fullscreen = true;
+        toggle_row("disp_fs", ui::L("Fullscreen"), fullscreen, ui::L("Always fullscreen on a phone."), true);
+    } else {
+        changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen,
+                              ui::L("Off: the game is in a window. F11 switches during the game."));
+    }
 
     int ws_idx = (s.widescreen_mode == "16:10") ? 1
                  : (s.widescreen_mode == "16:9") ? 2
@@ -1390,11 +1393,8 @@ bool screens_rows() {
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
     const bool wide = s.widescreen_shape != "off";
-#ifdef __ANDROID__
-    std::string ws_hint = ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.");
-#else
-    std::string ws_hint = ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
-#endif
+    std::string ws_hint = g_phone_mode ? ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.")
+                                      : ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
     if (s.widescreen_mode == "auto") ws_hint += std::string(" ") + ui::L("In use: ") + (wide ? s.widescreen_shape : std::string(ui::L("Off")));
     if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
                    ws_hint.c_str())) {
@@ -1402,76 +1402,76 @@ bool screens_rows() {
         s.widescreen_mode = kWs[ws_idx];
         changed = true;
     }
-#ifdef __ANDROID__
-    bool unavailable = false;
-    toggle_row("disp_secwin", ui::L("Second window"), unavailable, ui::L("Not available on this device."), true);
-    int lay_idx = s.phone_screens == "stacked" ? 1 : s.phone_screens == "side-by-side" ? 2 : 0;
-    if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
-                   {ui::L("Auto"), ui::L("Stacked (3DS)"), ui::L("Side by side")},
-                   ui::L("Auto keeps the touch controls below the screens in portrait, beside them in landscape."))) {
-        static const char *const kLayouts[] = {"auto", "stacked", "side-by-side"};
-        s.phone_screens = kLayouts[lay_idx];
-        changed = true;
-    }
-    changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
-                          ui::L("The top and bottom screens trade places."));
-    int size = 0;
-    choice_row("disp_winsize", ui::L("Window size"), size, {ui::L("Auto")}, ui::L("Not available on this device."), true);
-    toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), unavailable, ui::L("Not available on this device."), true);
-    int touch_idx = s.touch_controls == "on" ? 1 : s.touch_controls == "off" ? 2 : 0;
-    if (choice_row("disp_touch", ui::L("Touch controls"), touch_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
-                   ui::L("Auto hides the controls when a gamepad is connected."))) {
-        static const char *const modes[] = {"auto", "on", "off"};
-        s.touch_controls = modes[touch_idx];
-        changed = true;
-    }
-    tip_box(ui::L("<<: rewind (hold) · A*: Auto-A · >>: fast-forward."));
-    const bool touch_disabled = s.touch_controls == "off";
-    changed |= slider_row("disp_touch_alpha", ui::L("Opacity"), s.touch_opacity, 10, 100, 5, "%", nullptr, touch_disabled);
-    changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
-    changed |= slider_row("disp_touch_hide", ui::L("Hide after"), s.touch_autohide, 0, 60, 1, "s",
-                          ui::L("0 keeps the controls visible."), touch_disabled);
-#else
-    // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
-    // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
-    if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
-
-    changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
-                          ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
-
-    // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
-    if (!s.second_window && !wide) {
-        int lay_idx = (s.screen_layout == "side-by-side") ? 1
-                      : (s.screen_layout == "single") ? 2
-                      : (s.screen_layout == "hybrid") ? 3
-                                                      : 0;
+    if (g_phone_mode) {
+        bool unavailable = false;
+        toggle_row("disp_secwin", ui::L("Second window"), unavailable, ui::L("Not available on this device."), true);
+        int lay_idx = s.phone_screens == "stacked" ? 1 : s.phone_screens == "side-by-side" ? 2 : 0;
         if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
-                       {ui::L("Stacked (3DS)"), ui::L("Side by side"), ui::L("Single screen"), ui::L("Hybrid")},
-                       ui::L("How the two 3DS screens share the window when Widescreen is off: Stacked as on the 3DS, Hybrid with one screen large beside the other small one."))) {
-            static const char *const kLayouts[] = {"stacked", "side-by-side", "single", "hybrid"};
-            s.screen_layout = kLayouts[lay_idx];
+                       {ui::L("Auto"), ui::L("Stacked (3DS)"), ui::L("Side by side")},
+                       ui::L("Auto keeps the touch controls below the screens in portrait, beside them in landscape."))) {
+            static const char *const kLayouts[] = {"auto", "stacked", "side-by-side"};
+            s.phone_screens = kLayouts[lay_idx];
             changed = true;
         }
-    }
-    changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
-                          ui::L("The top and bottom screens trade places (F4 during the game)."));
-    // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
-    // multiples of them, and the picture enlarged by whole multiples only.
-    const std::string layout = s.layout_in_use();
-    const bool scaled = !s.second_window && (layout == "stacked" || layout == "side-by-side");
-    if (scaled) {
-        int win_idx = std::clamp(s.window_scale, 1, 4) - 1;
-        if (choice_row("disp_winsize", ui::L("Window size"), win_idx, {times(1), times(2), times(3), times(4)},
-                       ui::L("The window's size in multiples of the 3DS screens: ×2 is twice their size."))) {
-            s.window_scale = win_idx + 1;
+        changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
+                              ui::L("The top and bottom screens trade places."));
+        int size = 0;
+        choice_row("disp_winsize", ui::L("Window size"), size, {ui::L("Auto")}, ui::L("Not available on this device."), true);
+        toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), unavailable, ui::L("Not available on this device."), true);
+        int touch_idx = s.touch_controls == "on" ? 1 : s.touch_controls == "off" ? 2 : 0;
+        if (choice_row("disp_touch", ui::L("Touch controls"), touch_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+                       ui::L("Auto hides the controls when a gamepad is connected."))) {
+            static const char *const modes[] = {"auto", "on", "off"};
+            s.touch_controls = modes[touch_idx];
             changed = true;
         }
+        tip_box(ui::L("<<: rewind (hold) · A*: Auto-A · >>: fast-forward."));
+        const bool touch_disabled = s.touch_controls == "off";
+        changed |= slider_row("disp_touch_alpha", ui::L("Opacity"), s.touch_opacity, 10, 100, 5, "%", nullptr, touch_disabled);
+        changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
+        changed |= slider_row("disp_touch_hide", ui::L("Hide after"), s.touch_autohide, 0, 60, 1, "s",
+                              ui::L("0 keeps the controls visible."), touch_disabled);
+    } else {
+        // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
+        // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
+        if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
+
+        changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
+                              ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
+
+        // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
+        if (!s.second_window && !wide) {
+            int lay_idx = (s.screen_layout == "side-by-side") ? 1
+                          : (s.screen_layout == "single") ? 2
+                          : (s.screen_layout == "hybrid") ? 3
+                                                          : 0;
+            if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
+                           {ui::L("Stacked (3DS)"), ui::L("Side by side"), ui::L("Single screen"), ui::L("Hybrid")},
+                           ui::L("How the two 3DS screens share the window when Widescreen is off: Stacked as on the 3DS, Hybrid with one screen large beside the other small one."))) {
+                static const char *const kLayouts[] = {"stacked", "side-by-side", "single", "hybrid"};
+                s.screen_layout = kLayouts[lay_idx];
+                changed = true;
+            }
+        }
+        changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
+                              ui::L("The top and bottom screens trade places (F4 during the game)."));
+        // Stacked and side by side keep the 3DS screens' shape: the window can be sized in whole
+        // multiples of them, and the picture enlarged by whole multiples only.
+        const std::string layout = s.layout_in_use();
+        const bool scaled = !s.second_window && (layout == "stacked" || layout == "side-by-side");
+        if (scaled) {
+            int win_idx = std::clamp(s.window_scale, 1, 4) - 1;
+            if (choice_row("disp_winsize", ui::L("Window size"), win_idx, {times(1), times(2), times(3), times(4)},
+                           ui::L("The window's size in multiples of the 3DS screens: ×2 is twice their size."))) {
+                s.window_scale = win_idx + 1;
+                changed = true;
+            }
+        }
+        if (scaled || s.second_window) {
+            changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
+                                  ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
+        }
     }
-    if (scaled || s.second_window) {
-        changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
-                              ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
-    }
-#endif
     return changed;
 }
 
@@ -4390,11 +4390,16 @@ void set_connected_gamepad_type(SDL_GamepadType type) {
     if (type != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = type;
 }
 
+void set_phone_mode(bool enabled) { g_phone_mode = enabled; }
 void set_replay_unavailable(const std::string &why) { g_replay_unavailable = why; }
 void set_replay_notice(const std::string &title, const std::string &body, float shown) {
     g_st.replay_title = title;
     g_st.replay_body = body;
     g_st.replay_shown = shown;
+    if (shown <= .35f) g_st.replay_rect.clear();
+}
+bool replay_notice_hit(float x,float y) {
+    return g_st.replay_rect.hit(x,y);
 }
 void open_photo_page() { g_st.page = kPagePhoto; }
 void ask_quit() {
@@ -4573,15 +4578,13 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
     const ImVec2 full = viewport->Size;
     ImVec2 usable = full, safe_origin = viewport->Pos;
-#ifdef __ANDROID__
     // Keep every interactive item and the close/resume controls away from
     // display cutouts and the Android navigation gesture strip.
     SDL_Rect safe{};
-    if (SDL_GetWindowSafeArea(window, &safe) && safe.w > 0 && safe.h > 0) {
+    if (g_phone_mode && SDL_GetWindowSafeArea(window, &safe) && safe.w > 0 && safe.h > 0) {
         usable = ImVec2(float(safe.w), float(safe.h));
         safe_origin = ImVec2(viewport->Pos.x + safe.x, viewport->Pos.y + safe.y);
     }
-#endif
     sync_accessibility();
     const bool narrow = usable.x / 1240 < 0.8f * usable.y / 700;
     // [accessibility] ui_scale: below 1 the frame shrinks (more of the game around it); above
@@ -5384,6 +5387,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
                         const AchievementToast *achievement) {
     const bool show_ach = achievement != nullptr && achievement->shown > 0.001f && !achievement->title.empty();
     const bool show_notice = g_st.notice_to > 0 && g_st.notice_shown > 0.001f;
+    g_st.replay_rect.clear();
     const bool show_replay = !g_st.replay_title.empty() && g_st.replay_shown > 0.001f;
     const bool show_timer = speedrun::timer_on();
     const float card = card_shown();
@@ -5521,6 +5525,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
         const float top = pad + U(18.0f);
         const ImVec2 lo((screen.x - width) * 0.5f, top - (1.0f - shown) * (top + height));
         const ImVec2 hi(lo.x + width, lo.y + height);
+        g_st.replay_rect.update({lo.x,lo.y,hi.x-lo.x,hi.y-lo.y},shown);
         dl->AddRectFilledMultiColor(lo, hi, faded(rgba(12, 30, 66), 0.95f * shown), faded(rgba(12, 30, 66), 0.95f * shown),
                                     faded(rgba(6, 16, 40), 0.97f * shown), faded(rgba(6, 16, 40), 0.97f * shown));
         dl->AddRect(lo, hi, faded(rgba(255, 210, 90, 0.4f), shown));

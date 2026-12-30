@@ -1663,6 +1663,8 @@ inline constexpr UiText kUiJapanese[] = {
      "話す・しらべる"},
     {"Tap",
      "タップ"},
+    {"Tap to watch it again",
+     "タッチでもう一度見る"},
     {"Teach %s to %s?",
      "%sを%sにおしえる？"},
     {"Team",

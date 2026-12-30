@@ -2125,11 +2125,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     const bool ie_mode = platform::ie_recomp_mode();
 #ifdef __ANDROID__
-    const bool phone_mode = true;
+    const bool phone_mode = true, native_phone = true;
 #else
     const char *phone_test = std::getenv("NTR_PHONE_CONTROLS"); // desktop integration test only
     const bool phone_mode = phone_test && std::strcmp(phone_test, "1") == 0;
+    const bool native_phone = false;
 #endif
+    pause_menu::set_phone_mode(phone_mode);
     // Route real fingers ourselves: a mouse generated from the first finger
     // would otherwise press the stylus while the virtual circle pad is held.
     if (phone_mode) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
@@ -2230,8 +2232,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         scale = std::clamp(fit * 0.85f, 1.0f, 6.0f);
         if (scaled_layout()) scale = std::clamp(float(std::clamp(s.window_scale, 1, 4)), 1.0f, std::max(1.0f, fit));
     }
+    int window_w = int(layout.w * scale), window_h = int(layout.h * scale);
+    // A desktop-only phone preview runs the exact same layout and menus with
+    // a chosen phone-shaped window. It does not change the normal PC mode.
+    if (phone_mode && !native_phone) {
+        int pw = 0, ph = 0;
+        if (const char *shape = std::getenv("NTR_PHONE_SIZE"); shape &&
+            std::sscanf(shape, "%dx%d", &pw, &ph) == 2 && pw >= 320 && ph >= 320 && pw <= 4096 && ph <= 4096) {
+            window_w = pw; window_h = ph;
+        }
+    }
     SDL_Window *window = SDL_CreateWindow("Inazuma Eleven 3",
-                                          int(layout.w * scale), int(layout.h * scale),
+                                          window_w, window_h,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
     auto refresh_phone_window = [&] {
@@ -2414,7 +2426,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mailbox ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_IMMEDIATE);
     };
     apply_vsync();
-    SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen); // phones always use the available window
+    SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen)); // phones always use the available window
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
     pica::set_smooth_textures(s.smooth_textures);
@@ -3495,7 +3507,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         phone_pad.reset();
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
-        SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
+        SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen));
         apply_vsync();
         next_present_ns = 0;
         last_present_ns = 0;
@@ -3991,7 +4003,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 photo_st.dirty = true;
             } else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
                 s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
+                SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen));
                 s.save();
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -4044,7 +4056,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             else if (matches_shortcut_key(s, SC_SCREENSHOT, sc)) capture_requested = true;
             else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
                 s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
+                SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen));
                 s.save();
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -4175,7 +4187,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.swap_screens = !s.swap_screens, relayout();
         if (matches_shortcut_pad(s, SC_FULLSCREEN, code)) {
             s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-            SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
+            SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen));
             s.save();
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
@@ -4614,6 +4626,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 int ww = 0, wh = 0;
                 SDL_GetWindowSize(window, &ww, &wh);
                 const float wx = finger.x * ww, wy = finger.y * wh;
+                if (down && !paused && !photo_st.active && !goal_replay::active() &&
+                    SDL_GetTicks() < replay_offer_until && pause_menu::replay_notice_hit(wx,wy)) {
+                    // A touch on the visible goal card is the replay shortcut.
+                    // It must not also be passed to the game's touch screen.
+                    phone_pad.reset();
+                    start_replay();
+                    continue;
+                }
                 if (goal_replay::active() && !photo_st.active) {
                     if (down) {
                         float x = 0, y = 0;
@@ -4825,7 +4845,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (e.key.repeat) break;
                 if (matches_shortcut_key(s, SC_FULLSCREEN, int(e.key.scancode))) {
                     s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                    SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
+                    SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen));
                     s.save();
                 }
                 if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
@@ -5038,8 +5058,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const double left = double(replay_offer_until - SDL_GetTicks()) / 1000.0;
                 const float shown = float(std::clamp(std::min(5.0 - left, left) / 0.35, 0.0, 1.0));
                 char text[200];
-                std::snprintf(text, sizeof text, ui::L("Press %s to watch it again"),
-                              shortcut_name(SC_GOAL_REPLAY, "G", SDL_GAMEPAD_BUTTON_BACK).c_str());
+                if (phone_mode) std::snprintf(text, sizeof text, "%s", ui::L("Tap to watch it again"));
+                else std::snprintf(text, sizeof text, ui::L("Press %s to watch it again"),
+                                   shortcut_name(SC_GOAL_REPLAY, "G", SDL_GAMEPAD_BUTTON_BACK).c_str());
                 pause_menu::set_replay_notice(ui::L("GOAL!"), text, 1.0f - (1.0f - shown) * (1.0f - shown));
             } else {
                 pause_menu::set_replay_notice("", "", 0.0f);

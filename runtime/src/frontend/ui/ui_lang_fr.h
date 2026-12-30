@@ -1663,6 +1663,8 @@ inline constexpr UiText kUiFrench[] = {
      "Parler et examiner"},
     {"Tap",
      "Taper"},
+    {"Tap to watch it again",
+     "Touche pour le revoir"},
     {"Teach %s to %s?",
      "Apprendre %s à %s ?"},
     {"Team",

@@ -36,6 +36,16 @@ struct Geometry {
 
 // A menu finger starts as a prospective tap. Commit to one axis only after
 // a small movement; vertical swipes never send a click to a setting.
+// A replay offer is tappable only where its last visible card was drawn.
+struct NoticeHit {
+    Rect rect{};
+    void clear() { rect = {}; }
+    void update(Rect r, float opacity) { rect = opacity > .35f ? r : Rect{}; }
+    bool hit(float x,float y) const {
+        return rect.w > 0 && rect.h > 0 && x >= rect.x && x < rect.x+rect.w && y >= rect.y && y < rect.y+rect.h;
+    }
+};
+
 enum class Gesture { Tap, Horizontal, Vertical };
 struct MenuGesture {
     Gesture kind = Gesture::Tap;
