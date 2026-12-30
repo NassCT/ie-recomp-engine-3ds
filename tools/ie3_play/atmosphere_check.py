@@ -165,7 +165,10 @@ class Session:
 
     def send(self, commands):
         self.resource_check()
-        result = self.m.send(commands, timeout=self.args.timeout)
+        # Control status advances once the last line STARTS, so a sequence
+        # ending in wait would otherwise return before its frames elapsed.
+        # An instantaneous marker after the commands is the completion fence.
+        result = self.m.send([*commands, "log atmosphere commands complete"], timeout=self.args.timeout)
         self.resource_check()
         return result
 
@@ -174,6 +177,20 @@ class Session:
         available = int(next(line.split()[1] for line in open("/proc/meminfo") if line.startswith("MemAvailable:")))
         if self.resource_limit or available < self.args.min_ram_mib * 1024 or shutil.disk_usage(self.folder).free < self.args.min_disk_mib * 1024**2:
             raise RuntimeError("Resource floor reached: stopping this test run")
+
+    def settle(self, expected):
+        # The house can already have its correct map/camera while the native
+        # bag is still hidden for a few frames after the transition. Wait
+        # without sending movement or clicks until free play is really back.
+        last = None
+        for _ in range(16):
+            try:
+                last = guard(self.m)
+                confirm_field(last, expected)
+                return
+            except RuntimeError:
+                self.send(["wait 15g"])
+        raise RuntimeError(f"Field did not settle on {expected}: {last}")
 
     def snapshot(self, expected, name):
         self.send(["mark " + name, "shot " + name])
@@ -218,20 +235,36 @@ class Session:
 
 
 def prepare(args, root):
-    session = Session(args, root / "prepare", seed=args.seed_save, scale=1)
+    # A previous interrupted preparation may already have the exact outdoor
+    # state on this binary. Copy only that slot, confirm the native load, and
+    # resume the actual door route; never redo or alter the original fixture.
+    if args.resume_outdoor:
+        session = Session(args, root / "prepare", prepared=args.resume_outdoor, slot=SLOTS[OUTDOOR], scale=2)
+    else:
+        session = Session(args, root / "prepare", seed=args.seed_save, scale=1)
     try:
-        session.send(BOOT)
-        # Exact title input from the baseline; if the host is slower, use the
-        # real field state as the stop condition (no blind input after it).
-        for _ in range(25):
-            st = session.m.get_state()
-            if st["mgr"] == "Adventure":
-                break
-            session.send(["hold a 3g", "wait 20g"])
-        session.send(["scale 2", "wait 30g"])
+        if args.resume_outdoor:
+            slot = SLOTS[OUTDOOR]
+            session.send(["wait 240g", f"state load {slot}", "wait 120g"])
+            if f"state: slot {slot} loaded" not in session.log.read_text(errors="replace"):
+                raise RuntimeError("Cannot resume the outdoor state on this binary")
+            a = session.data / "savestates" / f"ie3ogre-slot{slot}.state"
+        else:
+            session.send(BOOT)
+            # Exact title input from the baseline; if the host is slower, use the
+            # real field state as the stop condition (no blind input after it).
+            for _ in range(25):
+                st = session.m.get_state()
+                if st["mgr"] == "Adventure":
+                    break
+                session.send(["hold a 3g", "wait 20g"])
+            session.send(["scale 2", "wait 30g"])
+        session.settle(OUTDOOR)
         outdoor = session.snapshot(OUTDOOR, "outdoor_seed")
-        a = session.saved(OUTDOOR)
+        if not args.resume_outdoor:
+            a = session.saved(OUTDOOR)
         session.send(HOUSE)
+        session.settle(INDOOR)
         indoor = session.snapshot(INDOOR, "indoor_seed")
         b = session.saved(INDOOR)
         manifest = {"engine_sha256": sha(args.engine), "module_sha256": sha(args.module_dir / "ie3_eur.so"),
@@ -267,6 +300,29 @@ def capture(args, root, prepared, map_label, variant, trace=None):
         session.close()
 
 
+def reference_capture(root, stamp, label):
+    """Reuse only an actual default capture of this exact prepared slot.
+    This saves two additional state copies/runs when trying another effect."""
+    scene = "outdoor" if label == OUTDOOR else "indoor"
+    folder = root / (scene + "-default")
+    slot = SLOTS[label]
+    state_copy = folder / "data/savestates" / f"ie3ogre-slot{slot}.state"
+    if sha(state_copy) != stamp["slots"][label]:
+        raise RuntimeError("Reference did not load the same checkpoint")
+    log = (folder / "game.log").read_text(errors="replace")
+    if f"state: slot {slot} loaded" not in log:
+        raise RuntimeError("Reference did not confirm the real quick-state load")
+    ini = (folder / "data/ie3ogre.ini").read_text()
+    if "sky_time = default" not in ini or "sky_weather = default" not in ini:
+        raise RuntimeError("Reference is not the default atmosphere")
+    value = json.loads((root / "comparison.json").read_text())[label]["default"]
+    image = folder / "ctl/sample.png"
+    if Path(value["image"]).resolve() != image.resolve() or not image.is_file() or value["gpu_active"]:
+        raise RuntimeError("Reference is not the raw CPU capture")
+    confirm_field(value["state"], label)
+    return value
+
+
 def compare_cpu(before, after):
     from PIL import Image, ImageChops
     with Image.open(before) as a, Image.open(after) as b:
@@ -289,20 +345,26 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--seed-save", type=Path, help="disposable project ch1_marks_street.dat")
     parser.add_argument("--prepared", type=Path, help="prior output from --prepare-only, on this exact binary")
+    parser.add_argument("--resume-outdoor", type=Path, help="private prepare/data directory with an already created slot 6; same binary only")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--renderer", choices=("cpu", "gpu"), default="cpu")
     parser.add_argument("--variant", choices=("sunset", "fog", "both"), default="both")
+    parser.add_argument("--reference", type=Path, help="reuse a verified default CPU comparison on the same prepared slots")
     parser.add_argument("--sdl-lib", type=Path)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--min-ram-mib", type=int, default=1741)
     parser.add_argument("--min-disk-mib", type=int, default=3584)
     args = parser.parse_args()
-    for name in ("engine", "module_dir", "cart", "out", "seed_save", "prepared", "sdl_lib"):
+    for name in ("engine", "module_dir", "cart", "out", "seed_save", "prepared", "resume_outdoor", "reference", "sdl_lib"):
         val = getattr(args, name)
         if val is not None:
             setattr(args, name, val.resolve())
     if not args.seed_save and not args.prepared:
         parser.error("Provide a project test save or a prepared directory")
+    if args.reference and (not args.prepared or args.renderer != "cpu" or args.prepare_only):
+        parser.error("Reference reuse requires the exact prepared directory and a CPU comparison")
+    if args.resume_outdoor and (not args.seed_save or args.prepared):
+        parser.error("Resume requires the project test seed and a partial preparation, not a finished prepared directory")
     if args.out.is_relative_to(REPO) or args.out.exists():
         parser.error("Output must be new and outside the repo")
     binary = args.engine.read_bytes()
@@ -333,7 +395,7 @@ def main():
         return
     results = {}
     for label in SLOTS:
-        before = capture(args, args.out, prepared, label, "default")
+        before = reference_capture(args.reference, stamp, label) if args.reference else capture(args, args.out, prepared, label, "default")
         results[label] = {"default": before}
         for variant in (("sunset", "fog") if args.variant == "both" else (args.variant,)):
             after = capture(args, args.out, prepared, label, variant, trace=max(1, int(before["mark"][0]) - 5))

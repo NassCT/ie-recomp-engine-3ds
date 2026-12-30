@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: MIT
 """Only synthetic inputs: the real atmosphere comparison needs a player's cartridge."""
 import sys
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ie3_play"))
-from atmosphere_check import OUTDOOR, INDOOR, SLOTS, confirm_field, config, safe_copy, compare_cpu
+from atmosphere_check import OUTDOOR, INDOOR, SLOTS, Session, confirm_field, config, safe_copy, compare_cpu, reference_capture, sha
 
 
 class AtmosphereHarness(unittest.TestCase):
@@ -52,6 +55,43 @@ class AtmosphereHarness(unittest.TestCase):
                 self.skipTest("symlinks unavailable")
             with self.assertRaises(ValueError):
                 safe_copy(link, root / "c")
+
+    def test_wait_sequence_has_completion_fence(self):
+        session = Session.__new__(Session)
+        session.args = SimpleNamespace(timeout=42)
+        session.resource_check = lambda: None
+        commands = []
+        session.m = SimpleNamespace(send=lambda cmds, timeout: (commands.extend(cmds), timeout)[1])
+        self.assertEqual(session.send(["state load 6", "wait 120g"]), 42)
+        self.assertEqual(commands, ["state load 6", "wait 120g", "log atmosphere commands complete"])
+
+    def test_door_settle_waits_without_stale_input(self):
+        session = Session.__new__(Session)
+        session.m = object()
+        moves = []
+        session.send = lambda cmds: moves.extend(cmds)
+        hidden = dict(self.field(INDOOR), bag_visible=0)
+        with patch("atmosphere_check.guard", side_effect=[hidden, self.field(INDOOR)]):
+            session.settle(INDOOR)
+        self.assertEqual(moves, ["wait 15g"])
+
+    def test_reference_reuse_requires_the_same_real_slot(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            folder = root / "outdoor-default"
+            state = folder / "data/savestates/ie3ogre-slot6.state"
+            state.parent.mkdir(parents=True)
+            state.write_bytes(b"synthetic-checkpoint")
+            (folder / "game.log").write_text("state: slot 6 loaded")
+            (folder / "data/ie3ogre.ini").write_text("sky_time = default\nsky_weather = default\n")
+            image = folder / "ctl/sample.png"
+            image.parent.mkdir()
+            image.write_bytes(b"synthetic-test-path")
+            value = {"image": str(image), "gpu_active": False, "state": self.field(OUTDOOR)}
+            (root / "comparison.json").write_text(json.dumps({OUTDOOR: {"default": value}}))
+            self.assertEqual(reference_capture(root, {"slots": {OUTDOOR: sha(state)}}, OUTDOOR), value)
+            with self.assertRaises(RuntimeError):
+                reference_capture(root, {"slots": {OUTDOOR: "different"}}, OUTDOOR)
 
     def test_raw_cpu_lcd_regions(self):
         try:

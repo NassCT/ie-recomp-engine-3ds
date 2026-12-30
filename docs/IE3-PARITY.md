@@ -154,8 +154,10 @@ and fullscreen widened effects are unchanged. The upper LCD is the minimap in th
 too; this is a first ambient lighting experiment, not a new sky, geometry or shadows. The
 24-minute dynamic cycle follows the emulated game's clock, and Sunset selects the same warm light
 as the cycle. `test_daylight` checks all guards, the full continuous cycle and RGB/alpha separation;
-`test_ie_config` checks persistence and the forced Default outside trials. Real rendered field and
-lighting transitions remain to be tested before expanding the map list or exposing the setting.
+`test_ie_config` checks persistence and the forced Default outside trials. The actual
+CPU field comparison below is now verified; real dynamic transitions, other outdoor maps,
+GPU rendering and transition/menu regression with the effect enabled remain to be tested
+before exposing the setting.
 
 Real baseline checked on the owner's AXGP cartridge with the **project-generated**
 `ch1_marks_street.dat` test fixture (chapter 1, `mr02b05_mn`), not the owner's personal save.
@@ -169,18 +171,49 @@ of a daylight or fog effect. The saved outdoor checkpoint was readable and reloa
 with the same camera. A quick-state is specific to one engine build (compile and
 code/fiber fingerprint); do not copy it from a baseline engine to a new trial engine.
 
+**Real CPU fixed-effect comparison (2026-12-30):** on a dedicated Linux SDL Release
+host built with the corrected guard, the project test seed was loaded and the real
+house route replayed. Outdoor slot 6 and indoor slot 5 were written and reloaded
+on that exact binary. All captures below are raw 2× LCD output, not a filter or
+simulated preview. The outdoor off/fog/sunset captures have the same camera and
+native field state, mark frame 762; indoor captures use the same camera and mark
+frame 761. Actual images were inspected.
+
+| Map / mode compared to Default | Upper LCD changed RGB pixels | Lower LCD changed RGB pixels | Accepted host draw traces |
+|---|---:|---:|---:|
+| Mark's Street, Fog | 0 | 304544 | 402 fog |
+| Mark's Street, Sunset | 0 | 301168 | 2208 daylight |
+| Mark's House, Fog | 0 | 0 | 0 |
+| Mark's House, Sunset | 0 | 0 | 0 |
+
+All three indoor PNGs are byte-identical. In the actual outdoor bag-icon region,
+all 420 sampled white glyph/outline pixels were unchanged in both effects. The
+street shows the grey-blue mist and warm sunset respectively, without altering the
+upper minimap/task. The mist currently looks almost uniform on this camera: the
+median apparent mix in both near and far road samples was about 0.33, so the real
+native depth mapping is near the top of our present LUT. This is proof of the
+fixed effect and indoor/UI exclusion, **not** yet a calibrated near/far gradient.
+No physical GPU, dynamic cycle or transition/menu test with the effect enabled
+was performed in this comparison. The trial remains hidden/default off.
+
 Recreate and compare using the source-only helper `tools/ie3_play/atmosphere_check.py`:
 
 1. Acquire the genuine test pair **with the same trial binary** that will render all
    variants. Run `--prepare-only` with the local cartridge, module folder, SDL library
    directory, project `ch1_marks_street.dat` test save and a new private output folder
    outside the repository. The helper loads Continue using the baseline inputs,
-   verifies `mr02b05_mn` and the visible bag, and saves slot **6**. It follows the real
+   verifies `mr02b05_mn` and the visible bag, and saves slot **6**. If interrupted
+   after writing that slot, `--resume-outdoor <private prepare/data>` reuses it
+   only if the actual load on the same binary is confirmed. It follows the real
    route to Mark's door: Up 18g, Right 30g, Up 12g, Right 40g, Down 18g, Right 35g,
    Right 5g, Up 25g (the short rests between these inputs are in the helper); A
    opens the door. Verify `mr02i12_mn`, then use slot **5**. The IE3 engine has six
    quick-state slots, not seven. Wait for the actual saved-file notification,
-   verify the map/camera and inspect the captures. Keep both states and seed local.
+   verify the map/camera and inspect the captures. The interior map can appear
+   before its bag returns; wait without input for the positive guard rather than
+   immediately calling it free play. The control file marks command completion
+   after the final wait, because the status increments when a wait *starts*.
+   Keep both states and seed local.
 2. Run `--prepared <private output from step 1> --renderer cpu --variant both`
    with a new private output folder and the same exact engine and module. Fresh
    configs turn trials on and fix the layout, resolution (2×), camera, game clock,
@@ -188,7 +221,10 @@ Recreate and compare using the source-only helper `tools/ie3_play/atmosphere_che
    wait 120 game frames and capture. The helper records native scene/menu/map/field/bag,
    actual camera eye and target, and verifies that the field does not move after the
    shot. It records exact changed RGB pixel counts for the upper minimap and lower
-   world (800×480 and centred 640×480 in the raw stacked CPU capture). A difference
+   world (800×480 and centred 640×480 in the raw stacked CPU capture).
+   `--reference <private prior comparison>` can reuse the verified Default
+   captures after checking their actual copied slot hashes and load logs, so
+   comparing a second effect only copies and runs its two needed slots. A difference
    on the lower world is necessary, not sufficient, for a good effect; the minimap
    and the indoor control must stay unchanged. Look at real lower-LCD bag/UI shapes
    and distant vs near geometry, not only a numerical difference.
@@ -235,7 +271,9 @@ seconds; it starts clear, the Fog choice is fixed. No other weather is simulated
 CPU and GPU table decoding agreement on 513 depth samples per strength, native-fog exclusion
 and empty/mixed/reset draw guards. `test_daylight` covers the shared indoor/menu/transition/map
 guards and `test_ie_config` covers hidden default and trial persistence. These are logic tests,
-not an assertion that the effect looks right in live game.
+not alone an assertion that the effect looks right in live game. The actual fixed
+CPU comparison above confirms it on one street and the indoor control; calibration
+of its almost saturated depth range still needs real depth measurements.
 
 Use the same real comparison as above with `sky_time=default` and `sky_weather=default` versus
 `fog`. Compare foreground and distance on the unmoved outdoor camera; preserve nearby UI, the upper
