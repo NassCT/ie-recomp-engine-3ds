@@ -1432,6 +1432,10 @@ bool screens_rows() {
         changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
         changed |= slider_row("disp_touch_hide", ui::L("Hide after"), s.touch_autohide, 0, 60, 1, "s",
                               ui::L("0 keeps the controls visible."), touch_disabled);
+        if (trials_shown())
+            changed |= toggle_row("disp_touch_left_handed", ui::L("Left-handed controls"), s.touch_left_handed,
+                                  ui::L("Moves movement controls to the right and action buttons to the left. Screens and stylus stay unchanged."),
+                                  touch_disabled);
         if (trials_shown() && android_haptic::available())
             changed |= toggle_row("disp_touch_haptic", ui::L("Haptic feedback"), s.touch_haptic,
                                   ui::L("A short system vibration for a touch control press. None for the stylus or a held control."), touch_disabled);
@@ -3993,6 +3997,7 @@ void restore_page() {
         s.touch_size = d.touch_size;
         s.touch_autohide = d.touch_autohide;
         s.touch_haptic = d.touch_haptic;
+        s.touch_left_handed = d.touch_left_handed;
         s.second_window = d.second_window;
         s.swap_screens = d.swap_screens;
         s.picture_in_picture = d.pip;
