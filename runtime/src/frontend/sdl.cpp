@@ -44,6 +44,7 @@
 #include "phone_controls.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
+#include "android_haptic.h"
 #include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
@@ -4854,7 +4855,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         // A hidden overlay's first non-stylus touch only wakes it.
                         const auto &r = layout.phone_geometry.screens.rect[1];
                         const bool on_screen = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-                        if (!faded || on_screen) phone_pad.down(layout.phone_geometry, id, x, y);
+                        if ((!faded || on_screen) && phone_pad.down(layout.phone_geometry, id, x, y))
+                            android_haptic::press(s.touch_haptic && trials_shown(), SDL_GetTicks());
                     }
                     else if (motion) phone_pad.move(id, x, y);
                     else phone_pad.up(id, cancelled);

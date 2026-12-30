@@ -219,24 +219,25 @@ public:
         }
         return {0, 0};
     }
-    void down(const Geometry &g, FingerId id, float x, float y) {
-        if (fingers_.contains(id) || (stylus_ && stylus_->first == id)) return;
+    bool down(const Geometry &g, FingerId id, float x, float y) {
+        if (fingers_.contains(id) || (stylus_ && stylus_->first == id)) return false;
         for (const auto &button : g.buttons) {
             if (!button.hit(x, y)) continue;
             const auto c = button.control;
-            if ((c == Control::Circle || c == Control::Dpad) && pressed(c)) return;
+            if ((c == Control::Circle || c == Control::Dpad) && pressed(c)) return false;
             fingers_.emplace(id, Held{c, x, y});
             pulse_ |= button_bit(c);
             if (c == Control::Circle) circle_pulse_ = direction_of(button, x, y);
             if (c == Control::Dpad) direction_pulse_ |= dpad_bits(direction_of(button, x, y));
             if (c == Control::Menu || c == Control::Layout || c == Control::FastForward || c == Control::Turbo || c == Control::Hide) action_ = c;
-            return;
+            return true;
         }
         float tx, ty;
         if (!stylus_ && map_touch(g.screens, x, y, tx, ty)) {
             stylus_ = std::make_pair(id, std::make_pair(x, y));
             stylus_pulse_ = std::make_pair(tx, ty);
         }
+        return false;
     }
     void move(FingerId id, float x, float y) {
         if (auto it = fingers_.find(id); it != fingers_.end()) it->second.x = x, it->second.y = y;

@@ -104,6 +104,7 @@ struct IeConfigValues {
     std::string phone_screens = "auto";
     std::string touch_controls = "auto";
     int touch_opacity = 60, touch_size = 100, touch_autohide = 5;
+    bool touch_haptic = false;
     bool second_window = false;
     bool swap_screens = false;
     std::string wide_side = "left";            // hybrid: the small screen's side of the window (left, right)

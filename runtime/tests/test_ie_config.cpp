@@ -859,11 +859,17 @@ static void test_phone_settings() {
     auto v = load_ie_values(ini, 16.f/9.f, 60.f);
     CHECK(v.layout == "hybrid" && v.phone_screens == "side-by-side");
     CHECK(v.touch_controls == "on" && v.touch_opacity == 35 && v.touch_size == 140 && !v.touch_autohide);
+    CHECK(!v.touch_haptic); // opt-in, always disabled in an ordinary build
+    ini.set("touch", "haptic", "true");
+    v = load_ie_values(ini, 16.f/9.f, 60.f);
+    CHECK(v.touch_haptic == trials_shown());
+
     IniFile out;
     store_ie_values(out, v);
     auto restored = load_ie_values(out, 16.f/9.f, 60.f);
     CHECK(restored.phone_screens == v.phone_screens && restored.touch_controls == v.touch_controls);
     CHECK(restored.touch_opacity == 35 && restored.touch_size == 140 && restored.touch_autohide == 0);
+    CHECK(restored.touch_haptic == v.touch_haptic);
     out.set("video", "phone_screens", "bad");
     out.set("touch", "controls", "bad");
     out.set("touch", "opacity", "200");

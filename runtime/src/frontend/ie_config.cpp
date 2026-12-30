@@ -461,7 +461,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "controls = auto\n"
       << "opacity = 60\n"
       << "size = 100\n"
-      << "autohide = 5\n\n"
+      << "autohide = 5\n"
+      << "haptic = false\n\n"
       << "[audio]\n"
       << "volume = 35\n"
       << "mute = false\n"
@@ -613,6 +614,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.touch_opacity = ini.get_int("touch", "opacity", 10, 100, 60);
     v.touch_size = ini.get_int("touch", "size", 50, 200, 100);
     v.touch_autohide = ini.get_int("touch", "autohide", 0, 60, 5);
+    v.touch_haptic = trials_shown() && ini.get_bool("touch", "haptic", false);
     v.second_window = ini.get_bool("video", "second_window", layout_requests_second) || layout_requests_second;
 
     v.swap_screens = ini.get_bool("video", "swap_screens", false);
@@ -805,6 +807,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("touch", "opacity", std::to_string(std::clamp(v.touch_opacity, 10, 100)));
     ini.set("touch", "size", std::to_string(std::clamp(v.touch_size, 50, 200)));
     ini.set("touch", "autohide", std::to_string(std::clamp(v.touch_autohide, 0, 60)));
+    ini.set("touch", "haptic", v.touch_haptic ? "true" : "false");
     ini.set("video", "second_window", v.second_window ? "true" : "false");
     ini.set("video", "swap_screens", v.swap_screens ? "true" : "false");
     ini.set("video", "wide_side", v.wide_side == "right" ? "right" : "left");

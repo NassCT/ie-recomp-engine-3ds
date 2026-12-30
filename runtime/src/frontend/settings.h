@@ -110,6 +110,7 @@ struct Settings {
     std::string phone_screens = "auto";
     std::string touch_controls = "auto";
     int touch_opacity = 60, touch_size = 100, touch_autohide = 5;
+    bool touch_haptic = false;
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
     std::string video_api = "auto";       // auto, vulkan, metal, d3d12, d3d11, opengl
     std::string post_aa = "off";          // off, smaa (GPU renderer)
