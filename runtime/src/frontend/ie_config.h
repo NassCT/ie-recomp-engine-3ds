@@ -101,6 +101,9 @@ struct IeConfigValues {
     bool effective_widescreen = true;
     int effective_widescreen_margin = 54;      // 0 = off, 32 = 16:10, 54 = 16:9, 120 = 21:9 (bottom 320x240)
     std::string layout = "hybrid";             // hybrid, stacked, side-by-side, single
+    std::string phone_screens = "auto";
+    std::string touch_controls = "auto";
+    int touch_opacity = 60, touch_size = 100, touch_autohide = 5;
     bool second_window = false;
     bool swap_screens = false;
     std::string wide_side = "left";            // hybrid: the small screen's side of the window (left, right)

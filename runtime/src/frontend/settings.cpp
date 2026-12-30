@@ -387,6 +387,11 @@ void Settings::load() {
                 screen_layout = "hybrid";
             }
         }
+        else if (k == "phone_screens") phone_screens = v == "stacked" || v == "side-by-side" ? v : "auto";
+        else if (k == "touch_controls") touch_controls = v == "on" || v == "off" ? v : "auto";
+        else if (k == "touch_opacity") touch_opacity = std::clamp(std::atoi(v.c_str()), 10, 100);
+        else if (k == "touch_size") touch_size = std::clamp(std::atoi(v.c_str()), 50, 200);
+        else if (k == "touch_autohide") touch_autohide = std::clamp(std::atoi(v.c_str()), 0, 60);
         else if (k == "swap_screens") swap_screens = b;
         else if (k == "picture_in_picture") picture_in_picture = b;
         else if (k == "smart_layout") smart_layout = b;
@@ -496,6 +501,11 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     widescreen_shape = v.effective_widescreen_shape;
     widescreen_margin = v.effective_widescreen_margin;
     widescreen = v.effective_widescreen;
+    phone_screens = v.phone_screens;
+    touch_controls = v.touch_controls;
+    touch_opacity = v.touch_opacity;
+    touch_size = v.touch_size;
+    touch_autohide = v.touch_autohide;
     screen_layout = v.layout;
     second_window = v.second_window;
     swap_screens = v.swap_screens;
@@ -600,6 +610,11 @@ void Settings::save() const {
         v.effective_widescreen_shape = widescreen_shape;
         v.effective_widescreen = widescreen;
         v.effective_widescreen_margin = widescreen_margin;
+        v.phone_screens = phone_screens;
+        v.touch_controls = touch_controls;
+        v.touch_opacity = touch_opacity;
+        v.touch_size = touch_size;
+        v.touch_autohide = touch_autohide;
         v.layout = screen_layout;
         v.second_window = second_window;
         v.swap_screens = swap_screens;
@@ -731,6 +746,11 @@ void Settings::save() const {
           << "menu_music=" << menu_music << "\n"
           << "single_screen=" << single_screen << "\n"
           << "second_window=" << second_window << "\n"
+          << "phone_screens=" << phone_screens << "\n"
+          << "touch_controls=" << touch_controls << "\n"
+          << "touch_opacity=" << touch_opacity << "\n"
+          << "touch_size=" << touch_size << "\n"
+          << "touch_autohide=" << touch_autohide << "\n"
           << "screen_layout=" << screen_layout << "\n"
           << "swap_screens=" << swap_screens << "\n"
           << "picture_in_picture=" << picture_in_picture << "\n"

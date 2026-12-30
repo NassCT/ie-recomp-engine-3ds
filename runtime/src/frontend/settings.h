@@ -107,6 +107,9 @@ struct Settings {
     std::string widescreen_mode = "auto"; // auto, 16:10, 16:9, 21:9, off
     std::string vsync_mode = "auto";      // auto, on, off
     std::string screen_layout = "hybrid"; // hybrid, stacked, side-by-side, single
+    std::string phone_screens = "auto";
+    std::string touch_controls = "auto";
+    int touch_opacity = 60, touch_size = 100, touch_autohide = 5;
     std::string filter_mode = "nearest";  // nearest, linear, sharp, lcd
     std::string video_api = "auto";       // auto, vulkan, metal, d3d12, d3d11, opengl
     std::string post_aa = "off";          // off, smaa (GPU renderer)

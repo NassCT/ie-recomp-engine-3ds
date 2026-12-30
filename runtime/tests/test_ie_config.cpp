@@ -34,6 +34,8 @@ static void test_defaults_and_mapping() {
     CHECK(v.effective_widescreen == true);
     CHECK(v.effective_widescreen_margin == 54);
     CHECK(v.layout == "hybrid");
+    CHECK(v.phone_screens == "auto" && v.touch_controls == "auto");
+    CHECK(v.touch_opacity == 60 && v.touch_size == 100 && v.touch_autohide == 5);
     CHECK(v.second_window == false);
     CHECK(v.swap_screens == false);
     CHECK(v.pip == true);
@@ -851,7 +853,29 @@ void test_second_keys() {
     CHECK((v.keyboard["A"] == std::vector<std::string>{"V"}) && !v.pad_by_label);
 }
 
+static void test_phone_settings() {
+    IniFile ini;
+    ini.parse("[video]\nlayout = hybrid\nphone_screens = side-by-side\n[touch]\ncontrols = on\nopacity = 35\nsize = 140\nautohide = 0\n");
+    auto v = load_ie_values(ini, 16.f/9.f, 60.f);
+    CHECK(v.layout == "hybrid" && v.phone_screens == "side-by-side");
+    CHECK(v.touch_controls == "on" && v.touch_opacity == 35 && v.touch_size == 140 && !v.touch_autohide);
+    IniFile out;
+    store_ie_values(out, v);
+    auto restored = load_ie_values(out, 16.f/9.f, 60.f);
+    CHECK(restored.phone_screens == v.phone_screens && restored.touch_controls == v.touch_controls);
+    CHECK(restored.touch_opacity == 35 && restored.touch_size == 140 && restored.touch_autohide == 0);
+    out.set("video", "phone_screens", "bad");
+    out.set("touch", "controls", "bad");
+    out.set("touch", "opacity", "200");
+    out.set("touch", "size", "10");
+    out.set("touch", "autohide", "500");
+    restored = load_ie_values(out, 16.f/9.f, 60.f);
+    CHECK(restored.phone_screens == "auto" && restored.touch_controls == "auto");
+    CHECK(restored.touch_opacity == 100 && restored.touch_size == 50 && restored.touch_autohide == 60);
+}
+
 int main() {
+    test_phone_settings();
     test_second_keys();
     test_older_camera_zoom();
     test_older_display_choices();

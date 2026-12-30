@@ -1405,12 +1405,12 @@ bool screens_rows() {
 #ifdef __ANDROID__
     bool unavailable = false;
     toggle_row("disp_secwin", ui::L("Second window"), unavailable, ui::L("Not available on this device."), true);
-    int lay_idx = s.screen_layout == "stacked" ? 1 : s.screen_layout == "side-by-side" ? 2 : 0;
+    int lay_idx = s.phone_screens == "stacked" ? 1 : s.phone_screens == "side-by-side" ? 2 : 0;
     if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
                    {ui::L("Auto"), ui::L("Stacked (3DS)"), ui::L("Side by side")},
                    ui::L("Auto keeps the touch controls below the screens in portrait, beside them in landscape."))) {
-        static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side"};
-        s.screen_layout = kLayouts[lay_idx];
+        static const char *const kLayouts[] = {"auto", "stacked", "side-by-side"};
+        s.phone_screens = kLayouts[lay_idx];
         changed = true;
     }
     changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
@@ -1418,6 +1418,18 @@ bool screens_rows() {
     int size = 0;
     choice_row("disp_winsize", ui::L("Window size"), size, {ui::L("Auto")}, ui::L("Not available on this device."), true);
     toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), unavailable, ui::L("Not available on this device."), true);
+    int touch_idx = s.touch_controls == "on" ? 1 : s.touch_controls == "off" ? 2 : 0;
+    if (choice_row("disp_touch", ui::L("Touch controls"), touch_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+                   ui::L("Auto hides the controls when a gamepad is connected."))) {
+        static const char *const modes[] = {"auto", "on", "off"};
+        s.touch_controls = modes[touch_idx];
+        changed = true;
+    }
+    const bool touch_disabled = s.touch_controls == "off";
+    changed |= slider_row("disp_touch_alpha", ui::L("Opacity"), s.touch_opacity, 10, 100, 5, "%", nullptr, touch_disabled);
+    changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
+    changed |= slider_row("disp_touch_hide", ui::L("Hide after"), s.touch_autohide, 0, 60, 1, "s",
+                          ui::L("0 keeps the controls visible."), touch_disabled);
 #else
     // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
     // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
@@ -3947,6 +3959,11 @@ void restore_page() {
         s.show_fps = d.show_fps;
         s.widescreen_mode = d.widescreen_mode;
         s.screen_layout = d.layout;
+        s.phone_screens = d.phone_screens;
+        s.touch_controls = d.touch_controls;
+        s.touch_opacity = d.touch_opacity;
+        s.touch_size = d.touch_size;
+        s.touch_autohide = d.touch_autohide;
         s.second_window = d.second_window;
         s.swap_screens = d.swap_screens;
         s.picture_in_picture = d.pip;

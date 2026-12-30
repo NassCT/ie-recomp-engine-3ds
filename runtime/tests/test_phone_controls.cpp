@@ -25,8 +25,8 @@ static void geometry() {
         const Rect safe{float(w)*.025f,float(h)*.035f,float(w)*.94f,float(h)*.925f};
         for (auto a : {Arrangement::Auto, Arrangement::Stacked, Arrangement::SideBySide}) {
             for (bool visible : {true,false}) for (bool swap : {true,false}) {
-                for (float bw : {320.f, 428.f, 560.f}) {
-                    const auto g = make_layout(float(w),float(h),safe,400,bw,a,visible,swap);
+                for (float bw : {320.f, 428.f, 560.f}) for (float scale : {.5f, 1.f, 2.f}) {
+                    const auto g = make_layout(float(w),float(h),safe,400,bw,a,visible,swap,scale);
                     CHECK(g.screens.shown[0] && g.screens.shown[1]);
                     for (int i=0;i<2;++i) {
                         auto r=g.screens.rect[i];
@@ -46,6 +46,25 @@ static void geometry() {
             }
         }
     }
+}
+static void size_and_visibility() {
+    CHECK(fade_alpha(0, 100, false) == 1);
+    CHECK(fade_alpha(5, 100, true) == 1);
+    CHECK(fade_alpha(5, 4.9f, false) == 1);
+    CHECK(std::abs(fade_alpha(5, 5.15f, false) - .5f) < .001f);
+    CHECK(fade_alpha(5, 5.31f, false) == 0);
+    const Rect r{0,0,2340,1080};
+    const auto small = make_layout(2340,1080,r,400,320,Arrangement::Auto,true,false,.5f);
+    const auto large = make_layout(2340,1080,r,400,320,Arrangement::Auto,true,false,2.f);
+    CHECK(find(large, Control::A).rx > find(small, Control::A).rx);
+    const auto gone = make_layout(2340,1080,r,400,320,Arrangement::Auto,false,false,1.f,false);
+    CHECK(gone.buttons.empty() && gone.screens.shown[1]);
+    Pad p;
+    const auto bottom = gone.screens.rect[1];
+    p.down(gone,{1,1},bottom.x+bottom.w*.5f,bottom.y+bottom.h*.5f);
+    CHECK(p.any_held() && p.sample(gone).touching);
+    p.up({1,1});
+    CHECK(!p.any_held());
 }
 static void simultaneous_inputs() {
     const auto g = make_layout(2340,1080,{100,20,2140,1040},400,428,Arrangement::Auto,true);
@@ -112,6 +131,7 @@ static void tap_actions() {
     p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
 }
 int main() {
+    size_and_visibility();
     geometry(); simultaneous_inputs(); tap_actions();
     std::puts("phone layout, safe areas, orientation, multi-touch and actions OK");
 }

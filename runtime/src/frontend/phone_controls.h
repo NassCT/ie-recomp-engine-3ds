@@ -34,6 +34,11 @@ struct Geometry {
     bool visible = true;
 };
 
+inline float fade_alpha(int delay_seconds, float elapsed, bool held) {
+    if (delay_seconds <= 0 || held) return 1.0f;
+    return std::clamp(1.0f - (elapsed - delay_seconds) / .3f, 0.0f, 1.0f);
+}
+
 inline bool use_stacked(Arrangement a, const Rect &safe, bool controls) {
     if (a == Arrangement::Stacked) return true;
     if (a == Arrangement::SideBySide) return false;
@@ -43,7 +48,7 @@ inline bool use_stacked(Arrangement a, const Rect &safe, bool controls) {
 }
 
 inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bottom_w,
-                            Arrangement arrangement, bool visible, bool swap = false) {
+                            Arrangement arrangement, bool visible, bool swap = false, float size = 1.0f, bool show_handle = true) {
     Geometry out;
     out.screens.w = w;
     out.screens.h = h;
@@ -62,7 +67,7 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     const bool flank = visible && out.stacked && safe.w / safe.h > 1.35f;
     const bool below = visible && !flank;
     Rect area = safe;
-    if (!visible) {
+    if (!visible && show_handle) {
         const float u = std::min(safe.w, safe.h) * .047f;
         area.y += 1.8f * u;
         area.h -= 1.8f * u; // the persistent handle must not cover the touchscreen
@@ -107,10 +112,10 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     if (!visible) {
         // Small, persistent handle in the gap at the safe area's upper edge.
         const float u = std::min(safe.w, safe.h) * 0.047f;
-        add(Control::Hide, Shape::Pill, safe.x + safe.w - 1.3f * u, safe.y + u, u, 0.57f * u, "PAD");
+        if (show_handle) add(Control::Hide, Shape::Pill, safe.x + safe.w - 1.3f * u, safe.y + u, u, 0.57f * u, "PAD");
         return out;
     }
-    const float u = std::max(0.1f, std::min(left.w / 5.4f, left.h / 8.6f));
+    const float u = std::max(0.1f, std::min({left.w / 5.4f, left.h / 8.6f, std::min(safe.w, safe.h) * .069f * std::clamp(size, .5f, 2.0f)}));
     const float lx = left.x + left.w * 0.5f, rx = right_panel.x + right_panel.w * 0.5f;
     const float sy = left.y + 0.58f * u;
     auto pill = [&](Control c, float cx, float cy, const char *label) { add(c, Shape::Pill, cx, cy, 1.02f * u, .43f * u, label); };
@@ -156,6 +161,7 @@ struct Held { Control control; float x, y; };
 class Pad {
 public:
     void reset() { fingers_.clear(); stylus_.reset(); stylus_pulse_.reset(); pulse_ = direction_pulse_ = 0; circle_pulse_.reset(); action_.reset(); }
+    bool any_held() const { return !fingers_.empty() || stylus_.has_value(); }
     bool pressed(Control c) const {
         for (const auto &[id, f] : fingers_) if (f.control == c) return true;
         return false;

@@ -1186,7 +1186,7 @@ struct Layout {
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
-    bool phone_enabled = false, phone_visible = true;
+    bool phone_enabled = false, phone_visible = true, phone_handle = false;
     float phone_w = 0, phone_h = 0;
     Rect phone_safe{};
     phone::Geometry phone_geometry;
@@ -1234,10 +1234,10 @@ struct Layout {
     void update() {
         const Settings &s = settings();
         if (phone_enabled && phone_w > 0 && phone_h > 0) {
-            const phone::Arrangement a = s.screen_layout == "stacked" ? phone::Arrangement::Stacked
-                                         : s.screen_layout == "side-by-side" ? phone::Arrangement::SideBySide
+            const phone::Arrangement a = s.phone_screens == "stacked" ? phone::Arrangement::Stacked
+                                         : s.phone_screens == "side-by-side" ? phone::Arrangement::SideBySide
                                          : phone::Arrangement::Auto;
-            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens);
+            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens, s.touch_size / 100.0f, phone_handle);
             apply_result(phone_geometry.screens);
             return;
         }
@@ -1523,7 +1523,7 @@ void fill_ring(SDL_Renderer *r, float cx, float cy, float outer, float inner, SD
 
 // The touch pad uses the same geometry as input; no textures or game assets
 // are needed. Drawn in reserved space with a legible high-contrast hit state.
-void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active) {
+void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity) {
     SDL_BlendMode blend;
     SDL_GetRenderDrawBlendMode(renderer, &blend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -1531,8 +1531,8 @@ void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, con
     auto rect = [&](float x, float y, float w, float h, SDL_FColor c) {
         const SDL_FRect r{x, y, w, h}; tint(c); SDL_RenderFillRect(renderer, &r);
     };
-    constexpr SDL_FColor navy{.055f, .10f, .19f, .96f}, edge{.36f, .51f, .69f, .96f};
-    constexpr SDL_FColor active{.06f, .47f, .76f, 1}, ink{.92f, .97f, 1, 1};
+    const SDL_FColor navy{.055f, .10f, .19f, .96f * opacity}, edge{.36f, .51f, .69f, .96f * opacity};
+    const SDL_FColor active{.06f, .47f, .76f, opacity}, ink{.92f, .97f, 1, opacity};
     for (const phone::Button &b : geometry.buttons) {
         const bool held = pad.pressed(b.control) || (ff_active && b.control == phone::Control::FastForward);
         const SDL_FColor fill = held ? active : navy;
@@ -2166,6 +2166,25 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     Layout layout;
     layout.phone_enabled = phone_mode;
     phone::Pad phone_pad;
+    bool phone_manual_hidden = false, phone_gamepad = false;
+    uint64_t phone_last_touch = SDL_GetTicks();
+    auto phone_fade = [&] {
+        if (!layout.phone_visible) return 1.0f;
+        const float elapsed = float(SDL_GetTicks() - phone_last_touch) / 1000.0f;
+        return phone::fade_alpha(s.touch_autohide, elapsed, phone_pad.any_held());
+    };
+    auto update_phone_visibility = [&] {
+        const bool available = s.touch_controls != "off" && (s.touch_controls == "on" || !phone_gamepad);
+        const bool next = available && !phone_manual_hidden;
+        const bool handle = available && phone_manual_hidden;
+        if (next != layout.phone_visible || handle != layout.phone_handle) {
+            phone_pad.reset();
+            phone_last_touch = SDL_GetTicks();
+        }
+        layout.phone_visible = next;
+        layout.phone_handle = handle;
+    };
+    update_phone_visibility();
     std::optional<phone::FingerId> phone_ui_finger;
     bool resume_phone_on_foreground = false, phone_background = false;
     layout.update();
@@ -2721,6 +2740,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto apply_layout = [&] {
         if (phone_mode) {
             refresh_phone_window();
+            update_phone_visibility();
             s.second_window = false;
             close_second_window();
             layout.update();
@@ -3347,6 +3367,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         touch_router.reset();
         phone_pad.reset();
         phone_ui_finger.reset();
+        phone_last_touch = SDL_GetTicks();
         next_present_ns = 0;
         last_present_ns = 0;
         auto_prev_present_ns = 0;
@@ -3466,6 +3487,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pause_menu::Callbacks menu_cb;
     menu_cb.preview = display_preview;
     menu_cb.on_display_changed = [&] {
+        phone_manual_hidden = false;
+        phone_last_touch = SDL_GetTicks();
+        phone_pad.reset();
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
         SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
@@ -4521,6 +4545,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                         follow_letters(g);
                     }
+                if (phone_mode && phone_gamepad != !pads.empty()) { phone_gamepad = !pads.empty(); apply_layout(); }
                 pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
@@ -4533,6 +4558,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     return true;
                 });
                 if (!pads.empty()) pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(pads.front()));
+                if (phone_mode && phone_gamepad != !pads.empty()) { phone_gamepad = !pads.empty(); apply_layout(); }
                 pause_menu::gamepads_changed();
                 if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
@@ -4617,19 +4643,27 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 } else {
                     float x = 0, y = 0;
                     SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &x, &y);
-                    if (down) phone_pad.down(layout.phone_geometry, id, x, y);
+                    if (down) {
+                        const bool faded = phone_fade() <= 0.05f;
+                        phone_last_touch = SDL_GetTicks();
+                        // A hidden overlay's first non-stylus touch only wakes it.
+                        const auto &r = layout.phone_geometry.screens.rect[1];
+                        const bool on_screen = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+                        if (!faded || on_screen) phone_pad.down(layout.phone_geometry, id, x, y);
+                    }
                     else if (motion) phone_pad.move(id, x, y);
                     else phone_pad.up(id, cancelled);
+                    if (motion || !down) phone_last_touch = SDL_GetTicks();
                     if (auto action = phone_pad.action()) {
                         if (*action != phone::Control::FastForward) phone_pad.reset();
                         if (*action == phone::Control::Menu) open_menu();
                         else if (*action == phone::Control::Layout) {
-                            s.screen_layout = layout.phone_geometry.stacked ? "side-by-side" : "stacked";
+                            s.phone_screens = layout.phone_geometry.stacked ? "side-by-side" : "stacked";
                             relayout();
                         } else if (*action == phone::Control::FastForward) {
                             ff_state.toggle();
                         } else if (*action == phone::Control::Hide) {
-                            layout.phone_visible = !layout.phone_visible;
+                            phone_manual_hidden = !phone_manual_hidden;
                             apply_layout();
                         }
                     }
@@ -5569,7 +5603,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (live) note_picture();
         if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
-            draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active);
+            if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f)
+                draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active, alpha);
         // YW2_WINDOW_SCREENSHOT=<prefix>:<frame>[:<every>:<count>]: saves what the window shows
         // at game frame <frame> (then every <every> frames, <count> times) as <prefix>N.png, then quits
         static const char *window_shot = std::getenv("YW2_WINDOW_SCREENSHOT");
