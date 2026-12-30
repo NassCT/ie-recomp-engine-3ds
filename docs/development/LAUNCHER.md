@@ -193,3 +193,40 @@ checks the exact pack inventory, source hashes, ELF alignment, size and hashes.
 A physical Android handset is still required to validate local compilation,
 loading, thermal behavior, controls and play; a build or synthetic test does not
 establish these results.
+
+### Validation on a real phone
+
+Do not label the on-device workflow ready from a successful cross-build alone.
+Check the following on an ARM64 Android handset using only the player's own
+decrypted cartridge. The host synthetic test exercises the same C ABI and
+LLVM compiler's arguments; it does not boot a game.
+
+- **SAF source:** choose the cartridge in Downloads, reopen it after returning
+  to the launcher, and try a cloud-backed document. A provider with no random
+  access or memory mapping must be rejected with the local-file instruction;
+  the app must not silently copy a multi-GB image. Keep the source unchanged
+  until preparation and play are finished. An interrupted or disappearing
+  provider can end the isolated compiler process, not the launcher.
+- **Resume:** stop during extraction, generated C output, compilation and link;
+  then reopen the same cartridge. Committed generated sources and objects
+  can be reused. A `.o.part` file never counts as a completed object; each
+  complete object is synced before atomic rename. Changed cartridge/kit hashes
+  invalidate intermediate work. A ready manifest for a different engine
+  version must not be reported as a successful preparation.
+- **Storage and ABI:** reserve 512 MiB of free internal work space, above the
+  installed kit and original cartridge. The compiler also checks room before
+  each unit and before link; the available amount may change during a long
+  run. Test both a 4 KiB and a 16 KiB page-size phone, and verify that the native
+  module loads (the ELF check does not exercise Android's dynamic loader).
+- **Memory and heat:** use one worker on lower-memory/busy/warm phones; only
+  phones with adequate total and available RAM should start two. Compare the
+  actual duration, temperature and battery on several devices; the compiler
+  is CPU-intensive and phone throttling can change the time substantially.
+  Stop/restart the preparation if Android ends its foreground service or the
+  phone needs to cool down. Do not promise PC compilation times on Android.
+- **Install and play:** verify the installed module and selected edition,
+  launch with the same cartridge, visit both screens, make and reload a save,
+  close/reopen the launcher, and install a matching update. Test the six
+  supported editions separately (their header identifiers alone do not prove
+  each one can be compiled and played). No generated module or screenshot
+  containing extracted game files belongs in the code repository.

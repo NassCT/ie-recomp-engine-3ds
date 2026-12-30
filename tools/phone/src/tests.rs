@@ -102,6 +102,11 @@ fn preparation_cancels_then_resumes_without_copying_cart() {
     let count=cc.calls.load(Ordering::Relaxed);
     prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
     assert_eq!(cc.calls.load(Ordering::Relaxed),count,"pending module is reused");
+    let descriptor=pack_path.join("module-ie3ogre.json");
+    let mut changed:serde_json::Value=serde_json::from_str(&fs::read_to_string(&descriptor).unwrap()).unwrap();
+    changed["engine_version"]=serde_json::json!("0.2.0");
+    fs::write(&descriptor,serde_json::to_string(&changed).unwrap()).unwrap();
+    assert!(matches!(prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true),Err(Error::Failed(_))));
     assert_eq!(fs::read(cart).unwrap(),bytes);
     fs::remove_dir_all(root).unwrap();
 }
@@ -112,4 +117,27 @@ fn nonseekable_document_is_rejected() {
     assert_eq!(unsafe{libc::pipe(fds.as_mut_ptr())},0);
     let file=unsafe{File::from_raw_fd(fds[0])}; let _writer=unsafe{File::from_raw_fd(fds[1])};
     assert!(matches!(cartridge(file.as_raw_fd()),Err(Error::LocalFileRequired)));
+}
+
+#[test]
+fn interrupted_object_never_becomes_a_cache_hit() {
+    struct Interrupted;
+    impl Compiler for Interrupted {
+        fn compile(&self,args:&[String])->Result<()> {
+            let mut b=synthetic_elf(); put16(&mut b,16,1);
+            fs::write(args.last().unwrap(),&b[..20])?; // valid ELF header, otherwise incomplete
+            Err(Error::Stopped)
+        }
+        fn link(&self,_:&[String])->Result<()> { panic!("interrupted objects must never reach link") }
+    }
+    let root=temp("partial-object"); let pack_path=root.join("pack"); pack(&pack_path);
+    let cart=root.join("synthetic.cxi"); fs::write(&cart,synthetic_cart()).unwrap();
+    let file=File::open(&cart).unwrap(); let work=root.join("work"); let hash="a".repeat(64);
+    assert!(matches!(prepare(&Interrupted,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true),Err(Error::Stopped)));
+    let names:Vec<_>=fs::read_dir(work.join("obj")).unwrap().map(|e|e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(!names.is_empty()); assert!(names.iter().all(|n|n.ends_with(".o.part")));
+    let cc=FakeCompiler{calls:AtomicUsize::new(0)};
+    prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
+    assert!(cc.calls.load(Ordering::Relaxed)>0);
+    fs::remove_dir_all(root).unwrap();
 }

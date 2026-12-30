@@ -15,7 +15,8 @@ const MIB: u64 = 1024 * 1024;
 const WORK_ROOM: u64 = 512 * MIB;
 const MAX_CARTRIDGE: u64 = 8 * 1024 * MIB;
 const LIBRARY: &str = "libie3_eur.so";
-const FORMAT: &str = "ie3-phone-1";
+const FORMAT: &str = "ie3-phone-2";
+const COMPILE_ROOM: u64 = 64 * MIB;
 
 pub const DONE: c_int = 0;
 pub const FAILED: c_int = 1;
@@ -97,12 +98,17 @@ fn cartridge(fd: RawFd) -> Result<(File, u64)> {
     let file = unsafe { File::from_raw_fd(dup) };
     // fstat suffices for regular local files. Some providers report length only
     // through seek; preserve their original offset (read_at below ignores it).
-    let old = unsafe { libc::lseek(file.as_raw_fd(), 0, libc::SEEK_CUR) };
-    if old < 0 { return Err(Error::LocalFileRequired); }
-    let end = unsafe { libc::lseek(file.as_raw_fd(), 0, libc::SEEK_END) };
-    unsafe { libc::lseek(file.as_raw_fd(), old, libc::SEEK_SET); }
-    if end <= 0 { return Err(Error::LocalFileRequired); }
-    let size = end as u64;
+    let info = file.metadata().map_err(|_| Error::LocalFileRequired)?;
+    let size = if info.is_file() && info.len() > 0 {
+        info.len()
+    } else {
+        let old = unsafe { libc::lseek(file.as_raw_fd(), 0, libc::SEEK_CUR) };
+        if old < 0 { return Err(Error::LocalFileRequired); }
+        let end = unsafe { libc::lseek(file.as_raw_fd(), 0, libc::SEEK_END) };
+        let restore = unsafe { libc::lseek(file.as_raw_fd(), old, libc::SEEK_SET) };
+        if end <= 0 || restore < 0 { return Err(Error::LocalFileRequired); }
+        end as u64
+    };
     if size > MAX_CARTRIDGE { return Err(Error::Unknown); }
     Ok((file, size))
 }
@@ -292,11 +298,19 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
                     if n >= sources.len() { break; }
                     let result = (|| {
                         if !elf_object(&objects[n]) {
+                            // Android can kill the compiler process in the middle of
+                            // a write. Never treat a partial ELF header as a cached object.
+                            room(work, COMPILE_ROOM)?;
+                            let part = objects[n].with_extension("o.part");
                             clear_file(&objects[n])?;
+                            clear_file(&part)?;
                             let mut args = flags.clone();
-                            args.extend(["-c".into(), path_string(&sources[n])?, "-o".into(), path_string(&objects[n])?]);
+                            args.extend(["-c".into(), path_string(&sources[n])?, "-o".into(), path_string(&part)?]);
                             compiler.compile(&args)?;
-                            if !elf_object(&objects[n]) { return Err(Error::Failed("compiler did not produce an ARM64 object".into())); }
+                            if !elf_object(&part) { return Err(Error::Failed("compiler did not produce an ARM64 object".into())); }
+                            File::open(&part)?.sync_all()?;
+                            fs::rename(&part, &objects[n])?;
+                            sync_directory(&work.join("obj"))?;
                         }
                         Ok(sizes[n])
                     })();
@@ -405,19 +419,24 @@ fn validate_elf(bytes: &[u8]) -> std::result::Result<(), String> {
     Err("3DS module has no exported clockwork_module entry point".into())
 }
 
+fn module_descriptor(pack: &Path, edition: &Edition) -> Result<serde_json::Value> {
+    let template = text(&pack.join(format!("module-{}.json", edition.id)))?;
+    let about: serde_json::Value = serde_json::from_str(&template)?;
+    if about["module_id"] != edition.id || about["game_code"] != edition.code || about["engine"] != "3ds" ||
+        about["library"] != LIBRARY || about["pak"] != "" || about["pak_sha256"] != "" || about["abi_version"] != 3 ||
+        about["host_only"] != true || about["game_id"] != "ie3_eur" || about["abi"] != "arm64-v8a" {
+        return Err(Error::Failed("kit module descriptor does not match the cartridge".into()));
+    }
+    Ok(about)
+}
+
 fn ready_module(pack: &Path, work: &Path, edition: &Edition, cart_hash: &str, progress: &mut Progress<'_>) -> Result<()> {
     tell(progress, STEP_FINISH, 0)?;
     let stage = work.join("module.part");
     let ready = work.join(format!("module-{}", edition.id));
     clear_dir(&stage)?;
     fs::create_dir(&stage)?;
-    let template = text(&pack.join(format!("module-{}.json", edition.id)))?;
-    let mut about: serde_json::Value = serde_json::from_str(&template)?;
-    if about["module_id"] != edition.id || about["game_code"] != edition.code || about["engine"] != "3ds" ||
-        about["library"] != LIBRARY || about["pak"] != "" || about["pak_sha256"] != "" || about["abi_version"] != 3 ||
-        about["host_only"] != true || about["game_id"] != "ie3_eur" || about["abi"] != "arm64-v8a" {
-        return Err(Error::Failed("kit module descriptor does not match the cartridge".into()));
-    }
+    let mut about = module_descriptor(pack, edition)?;
     about["cartridge_sha256"] = serde_json::Value::String(cart_hash.to_owned());
     about["library_sha256"] = serde_json::Value::String(sha_file(&work.join("linked.so"))?);
     tell(progress, STEP_FINISH, 700)?;
@@ -479,7 +498,10 @@ fn prepare(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha
     let pending = work.join(format!("module-{}", edition.id));
     if pending.exists() {
         let m: serde_json::Value = serde_json::from_str(&text(&pending.join("module.json"))?)?;
-        if m["cartridge_sha256"] == cart_hash && m["module_id"] == edition.id && m["library_sha256"] == sha_file(&pending.join(LIBRARY))? {
+        let mut expected = module_descriptor(pack, &edition)?;
+        expected["cartridge_sha256"] = serde_json::Value::String(cart_hash.to_owned());
+        expected["library_sha256"] = serde_json::Value::String(sha_file(&pending.join(LIBRARY))?);
+        if m == expected && validate_module(&pending.join(LIBRARY)).is_ok() {
             let _ = progress(STEP_FINISH,1000);
             return Ok(());
         }
