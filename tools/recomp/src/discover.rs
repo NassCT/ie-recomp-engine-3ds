@@ -241,6 +241,72 @@ struct Exploration {
     initializers: Vec<(u32, bool)>,
 }
 
+// Only simple data processing, loads/stores and multiplies are needed for this proof. Anything
+// whose flag effects are uncertain stops the backwards walk (in particular calls and coprocessor
+// transfers). Flow::Next also excludes writes to PC.
+fn preserves_nzcv(insn: &Insn) -> bool {
+    matches!(flow(insn), Flow::Next)
+        && match insn.op {
+            Op::DataProc { op, s: false, .. } => !op.is_test(),
+            Op::Mem { .. } | Op::Mul { s: false, .. } | Op::MulLong { s: false, .. }
+            | Op::Multi { psr: false, .. } | Op::Clz { .. } | Op::Extend { .. } | Op::Rev { .. }
+            | Op::Pkh { .. } => true,
+            _ => false,
+        }
+}
+
+fn opposite(a: Cond, b: Cond) -> bool {
+    use Cond::*;
+    matches!((a, b), (Eq, Ne) | (Ne, Eq) | (Cs, Cc) | (Cc, Cs) | (Mi, Pl) | (Pl, Mi)
+        | (Vs, Vc) | (Vc, Vs) | (Hi, Ls) | (Ls, Hi) | (Ge, Lt) | (Lt, Ge)
+        | (Gt, Le) | (Le, Gt))
+}
+
+/// The conservative first walk already found every modeled entry into the straight-line block.
+/// If no jump/call/return target enters it other than the first branch's fall-through, and NZCV
+/// is preserved all the way to the opposite branch, that second branch cannot fall through.
+/// Restrict this retry to undecodable words independently identified as literals; never turn an
+/// arbitrary unknown extent of speculative code into a function.
+fn complementary_fallthroughs(e: &Exploration) -> BTreeSet<u32> {
+    let mut blocked = BTreeSet::new();
+    if e.f.thumb || e.issues.iter().any(|i| i.kind == IssueKind::IndirectJump)
+        || !e.issues.iter().any(|i| i.kind == IssueKind::Undecodable && e.data_words.contains(&i.addr)) {
+        return blocked;
+    }
+    let mut targets = BTreeSet::from([e.f.entry]);
+    for insn in e.f.insns.values() {
+        match flow(insn) {
+            Flow::Jump { target, .. } | Flow::Call { target, .. } => { targets.insert(target); }
+            _ => {}
+        }
+    }
+    targets.extend(e.f.manual_calls.values().copied());
+    for resolved in e.f.resolved.values() {
+        if let Resolved::Target(t) = resolved { targets.insert(*t & !1); }
+    }
+    for (_, table) in &e.f.jump_tables { targets.extend(table.iter().copied()); }
+    for issue in &e.issues {
+        if issue.kind != IssueKind::Undecodable || !e.data_words.contains(&issue.addr) { continue; }
+        let Some(site) = issue.addr.checked_sub(4) else { continue; };
+        let Some(last) = e.f.insns.get(&site) else { continue; };
+        if !matches!(flow(last), Flow::Jump { also_next: true, .. }) || targets.contains(&issue.addr) { continue; }
+        let mut at = site;
+        while let Some(prev) = at.checked_sub(4) {
+            let Some(first) = e.f.insns.get(&prev) else { break; };
+            if matches!(flow(first), Flow::Jump { also_next: true, .. }) {
+                // Any independent edge into this block would invalidate the condition proof.
+                if opposite(first.cond, last.cond) && targets.range(at..=site).next().is_none() {
+                    blocked.insert(site);
+                }
+                break;
+            }
+            if targets.contains(&at) || !preserves_nzcv(first) { break; }
+            at = prev;
+        }
+    }
+    blocked
+}
+
 impl<'a> Discoverer<'a> {
     pub fn new(image: &'a Image, noreturn: &'a HashSet<u32>) -> Self {
         Discoverer {
@@ -326,8 +392,21 @@ impl<'a> Discoverer<'a> {
             if !trusted && !self.called.contains(&key(entry, thumb)) && self.decoded_mode.get(&entry) == Some(&!thumb) {
                 continue;
             }
-            let e = self.explore(entry, thumb);
-            let clean = e.issues.iter().all(|i| i.kind == IssueKind::IndirectJump);
+            let mut e = self.explore(entry, thumb);
+            let mut clean = e.issues.iter().all(|i| i.kind == IssueKind::IndirectJump);
+            if !trusted && !clean {
+                // A compiler can end an ARM routine with complementary branches, separated by
+                // predicated instructions which preserve NZCV. The impossible fall-through may
+                // enter its literal pool. Retry only when the first walk proves this pattern.
+                let blocked = complementary_fallthroughs(&e);
+                if !blocked.is_empty() {
+                    let retry = self.explore_pruned(entry, thumb, &blocked);
+                    if retry.issues.iter().all(|i| i.kind == IssueKind::IndirectJump) {
+                        e = retry;
+                        clean = true;
+                    }
+                }
+            }
             if !trusted && !clean {
                 if let Some(first) = e.issues.iter().find(|i| i.kind != IssueKind::IndirectJump) {
                     self.analysis.rejections.push(Rejection {
@@ -413,6 +492,10 @@ impl<'a> Discoverer<'a> {
     }
 
     fn explore(&self, entry: u32, thumb: bool) -> Exploration {
+        self.explore_pruned(entry, thumb, &BTreeSet::new())
+    }
+
+    fn explore_pruned(&self, entry: u32, thumb: bool, no_fallthrough: &BTreeSet<u32>) -> Exploration {
         let mut e = Exploration {
             f: Function {
                 entry,
@@ -502,7 +585,7 @@ impl<'a> Discoverer<'a> {
                         }
                     }
                     Flow::Jump { target, also_next } => {
-                        if also_next {
+                        if also_next && !no_fallthrough.contains(&addr) {
                             pending.push(next);
                         }
                         // hand-written assembly: `add lr, pc, #n; b target` is a call that
@@ -1312,6 +1395,63 @@ mod tests {
         assert!(d.add_initializers());
         d.run();
         assert!(!d.add_initializers() && d.analysis.functions.contains_key(&(BASE + 0x58)));
+    }
+
+    #[test]
+    fn complementary_branches_do_not_enter_a_literal_pool() {
+        const BASE: u32 = 0x0010_0000;
+        let image_of = |words: &[u32]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let size = bytes.len() as u32;
+            Image {
+                base: BASE, entry: None, seeds: Vec::new(), dynamic: BTreeSet::new(), bytes,
+                text: crate::image::Segment { addr: BASE, size },
+                rodata: crate::image::Segment { addr: 0, size: 0 },
+                data: crate::image::Segment { addr: 0, size: 0 },
+            }
+        };
+        // Synthetic ARM compiler idiom: this is not copied from a game. The LDR identifies the
+        // literal, and BHS / BLO are exhaustive because the two intervening ops preserve NZCV.
+        let words = [
+            0xE59F_0010, // 00 ldr r0, [pc, #16] (18)
+            0xE351_0002, // 04 cmp r1, #2
+            0x2A00_0003, // 08 bhs 1c
+            0x33A0_2000, // 0c movlo r2, #0
+            0x35C3_2000, // 10 strblo r2, [r3]
+            0x3A00_0000, // 14 blo 1c
+            0xFFFF_FFFF, // 18 literal, unreachable
+            0xE12F_FF1E, // 1c bx lr
+        ];
+        let none = HashSet::new();
+        let image = image_of(&words);
+        let mut d = Discoverer::new(&image, &none);
+        let first = d.explore(BASE, false);
+        assert!(first.issues.iter().any(|i| i.kind == IssueKind::Undecodable && i.addr == BASE + 0x18));
+        assert_eq!(complementary_fallthroughs(&first), BTreeSet::from([BASE + 0x14]));
+        d.untrusted.push((BASE, false));
+        d.run();
+        let f = &d.analysis.functions[&BASE];
+        assert!(f.insns.contains_key(&(BASE + 0x14)) && !f.insns.contains_key(&(BASE + 0x18)));
+        assert!(d.analysis.issues.is_empty());
+
+        let mut changed_flags = words;
+        changed_flags[3] = 0x33B0_2000; // movslo r2, #0: flags may change, no proof
+        let image = image_of(&changed_flags);
+        let d = Discoverer::new(&image, &none);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
+
+        let mut not_a_literal = words;
+        not_a_literal[0] = 0xE1A0_0000; // nop, no independent reference to the data
+        let image = image_of(&not_a_literal);
+        let d = Discoverer::new(&image, &none);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
+
+        // A separate branch enters between BHS and BLO, bypassing the first condition.
+        let mut alternate = vec![0x1A00_0002]; // 00 bne 10
+        alternate.extend(words);
+        let image = image_of(&alternate);
+        let d = Discoverer::new(&image, &none);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
     }
 
     #[test]
