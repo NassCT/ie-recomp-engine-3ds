@@ -561,11 +561,13 @@ daylight::Tint draw_daylight;
 bool draw_daylight_logged = false;
 weather::Fog draw_weather;
 weather::DrawGuard weather_guard;
+weather::DepthTrace weather_trace;
 void start_atmosphere() {
     draw_daylight = {};
     draw_daylight_logged = false;
     draw_weather = {};
     weather_guard = {};
+    weather_trace = {};
     const auto mode = daylight_mode.load(std::memory_order_relaxed);
     const auto weather_choice = weather_mode.load(std::memory_order_relaxed);
     if ((mode == daylight::Mode::Default && weather_choice == weather::Mode::Default) || !daylight_supported() || !(regs[DEPTH_COLOR_MASK] & 1u) ||
@@ -582,7 +584,17 @@ void draw_with_daylight(const Vertex &a, const Vertex &b, const Vertex &c) {
     const bool world = daylight::world_triangle(true, true, draw_fills_screen, a.a[POS + 3], b.a[POS + 3], c.a[POS + 3]);
     if (draw_weather.active()) {
         weather_guard.triangle(world);
-        if (world) { weather_guard.vertex(&a.a[POS]); weather_guard.vertex(&b.a[POS]); weather_guard.vertex(&c.a[POS]); }
+        if (world) {
+            weather_guard.vertex(&a.a[POS]); weather_guard.vertex(&b.a[POS]); weather_guard.vertex(&c.a[POS]);
+            // Outside the existing short GPU trace this has no per-vertex
+            // cost and never affects whether the draw gets fog.
+            if (log_cfg::gpu) {
+                const float scale = f24(regs[DEPTH_SCALE]), offset = f24(regs[DEPTH_OFFSET]);
+                const bool wbuffer = !(regs[DEPTHMAP_ENABLE] & 1);
+                for (const Vertex *v : {&a, &b, &c})
+                    weather_trace.vertex(&v->a[POS], scale, offset, wbuffer, draw_weather.flipped);
+            }
+        }
     }
     if (!draw_daylight.active() || !world) return draw_triangle(a, b, c);
     if (!draw_daylight_logged) {
@@ -905,8 +917,15 @@ uint32_t byte_mask(uint32_t nibble) {
 const weather::Fog& weather_candidate() { return draw_weather; }
 bool weather_draw_allowed() {
     const bool allowed = draw_weather.active() && weather_guard.allowed();
-    if (allowed) LOG_GPU("host fog level=%d flip=%d renderer=%s screen=bottom", draw_weather.level, draw_weather.flipped,
-                         gpu::active() ? "GPU" : "CPU");
+    if (allowed) {
+        LOG_GPU("host fog level=%d flip=%d renderer=%s screen=bottom", draw_weather.level, draw_weather.flipped,
+                gpu::active() ? "GPU" : "CPU");
+        if (log_cfg::gpu && weather_trace.samples)
+            LOG_GPU("host fog vertex range n=%u outside_z=%u invalid=%u depth=%.6f..%.6f clip_w=%.3f..%.3f wbuffer=%d",
+                    weather_trace.samples, weather_trace.outside_z, weather_trace.invalid,
+                    double(weather_trace.depth_min), double(weather_trace.depth_max),
+                    double(weather_trace.w_min), double(weather_trace.w_max), !(regs[DEPTHMAP_ENABLE] & 1));
+    }
     return allowed;
 }
 

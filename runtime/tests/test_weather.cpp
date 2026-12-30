@@ -78,5 +78,26 @@ int main() {
     guard.triangle(true); guard.vertex(top_left); guard.vertex(top_right); guard.vertex(far_point);
     assert(guard.allowed()); // geometry at varying depth may span the frame
 
+    // Diagnostic bounds match the vertex depth calculation; they do not
+    // alter eligibility or the LUT. These depths are synthetic, NOT IE3 data.
+    const float near_clip[4] = {0, 0, -.08f, 2}, far_clip[4] = {0, 0, -.08f, 8};
+    w::DepthTrace trace;
+    trace.vertex(near_clip, 1, 1, false, false);
+    trace.vertex(far_clip, 1, 1, false, false);
+    assert(trace.samples == 2 && std::fabs(trace.depth_min - .96f) < 1e-5f &&
+           std::fabs(trace.depth_max - .99f) < 1e-5f && trace.w_min == 2 && trace.w_max == 8);
+    trace = {};
+    trace.vertex(near_clip, 1, 1, false, true);
+    trace.vertex(far_clip, 1, 1, false, true);
+    assert(std::fabs(trace.depth_min - .01f) < 1e-5f && std::fabs(trace.depth_max - .04f) < 1e-5f);
+    trace = {};
+    trace.vertex(near_clip, 1, 1, true, false);
+    trace.vertex(far_clip, 1, 1, true, false);
+    assert(trace.depth_min == 1 && trace.depth_max == 1); // W-buffer clamp
+    const float outside[4] = {0, 0, 1, 2}, invalid[4] = {0, 0, 0, 0};
+    trace.vertex(outside, 1, 1, false, false);
+    trace.vertex(invalid, 1, 1, false, false);
+    assert(trace.samples == 3 && trace.outside_z == 1 && trace.invalid == 1);
+
     std::puts("weather: cycle, immutable LUT, CPU/GPU fog parity, original fog and mixed draws passed");
 }

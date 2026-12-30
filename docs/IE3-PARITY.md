@@ -196,6 +196,27 @@ fixed effect and indoor/UI exclusion, **not** yet a calibrated near/far gradient
 No physical GPU, dynamic cycle or transition/menu test with the effect enabled
 was performed in this comparison. The trial remains hidden/default off.
 
+The RGB quantization interval and exact current fog LUT can be inverted on real
+road pixels that are consistent with an opaque blend with the known fog colour.
+The near road sample (5850/5850 consistent pixels) has median inferred normalized
+depth bounds [0.94206, 0.97505]; the far road (4270/4270 consistent) [0.95857, 1.0].
+These are model-dependent bounds from rendered colours, **not measured guest depth
+values**; the intervals overlap, and they explain why the current LUT is nearly
+saturated for both. Do not select a narrower depth curve solely from this estimate.
+
+For the next native trace, `host fog vertex range` reports the accepted host draw's
+raw normalized depth (after any reversal), clip W min/max, number of sampled vertices
+and vertices outside the Z clip slab. It uses the same scale/offset and W-buffer
+formula as the CPU rasterizer and GPU vertex shader, only when GPU tracing is
+enabled. It does not change rendering or eligibility. These are geometry extrema
+before clipping/occlusion, not a visible-pixel histogram; sample real outdoor
+maps/cameras before choosing calibrated thresholds. If depth is compressed near
+1 for every map, consider a separate host-only clip-W/distance mapping (CPU and
+GPU must agree), not a change to the guest's native fog or an arbitrary screen
+filter. Measure stable scene-level ranges, never independent ranges per object,
+to avoid visible fog discontinuities. The diagnostic has not yet been rendered
+on another build.
+
 Recreate and compare using the source-only helper `tools/ie3_play/atmosphere_check.py`:
 
 1. Acquire the genuine test pair **with the same trial binary** that will render all

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <string_view>
 
 namespace pica::weather {
@@ -81,6 +82,37 @@ inline Fog choose(Mode mode, uint64_t seconds, unsigned depth_test, bool guest_f
     f.color = {uint8_t(std::lround(182 * light.r)), uint8_t(std::lround(192 * light.g)), uint8_t(std::lround(206 * light.b))};
     return f;
 }
+
+// Diagnostic only. PICA's fog LUT sees the normalized z/w depth, not metres.
+// These extrema use the same vertex calculation as raster.cpp::project and
+// pica.vert (including W buffering and reversed depth). They are raw geometry
+// vertex bounds, not a histogram of visible fragments after clipping/stencil.
+// A later real trace can guide calibration; none of this changes the fog table.
+struct DepthTrace {
+    unsigned samples = 0, outside_z = 0, invalid = 0;
+    float depth_min = 1, depth_max = 0;
+    float w_min = std::numeric_limits<float>::infinity(), w_max = 0;
+    void vertex(const float *clip, float scale, float offset, bool wbuffer, bool flipped) {
+        const float z = clip[2], w = clip[3];
+        if (!(w > 0) || !std::isfinite(w) || !std::isfinite(z) || !std::isfinite(scale) || !std::isfinite(offset)) {
+            ++invalid;
+            return;
+        }
+        // Keep the CPU renderer's operation order. At a vertex the GPU
+        // computes the same value as gl_Position.z / w (or v_wdepth).
+        float depth = offset + z * (1.0f / w) * scale;
+        if (wbuffer) depth *= w;
+        if (!std::isfinite(depth)) { ++invalid; return; }
+        if (z > 0 || z < -w) ++outside_z;
+        depth = std::clamp(depth, 0.0f, 1.0f);
+        if (flipped) depth = 1.0f - depth;
+        depth_min = std::min(depth_min, depth);
+        depth_max = std::max(depth_max, depth);
+        w_min = std::min(w_min, w);
+        w_max = std::max(w_max, w);
+        ++samples;
+    }
+};
 
 struct DrawGuard {
     bool seen = false, world = true, depth_set = false, same_depth = true;
