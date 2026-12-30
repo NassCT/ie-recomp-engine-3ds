@@ -3241,8 +3241,10 @@ void draw_speedrun_page() {
 void stat_row(ImDrawList *dl, ImVec2 p, float width, float scale, const char *label, int home, int away,
               const char *suffix = "") {
     char a[24], b[24];
-    std::snprintf(a, sizeof a, "%d%s", home, suffix);
-    std::snprintf(b, sizeof b, "%d%s", away, suffix);
+    if (home < 0) std::snprintf(a, sizeof a, "—");
+    else std::snprintf(a, sizeof a, "%d%s", home, suffix);
+    if (away < 0) std::snprintf(b, sizeof b, "—");
+    else std::snprintf(b, sizeof b, "%d%s", away, suffix);
     const float font = 14 * scale;
     const ImVec2 as = text_size(g_st.fonts.heavy, font, a), bs = text_size(g_st.fonts.heavy, font, b);
     const ImVec2 ls = text_size(g_st.fonts.label, 12.5f * scale, label);
@@ -3250,7 +3252,7 @@ void stat_row(ImDrawList *dl, ImVec2 p, float width, float scale, const char *la
     text_at(dl, g_st.fonts.heavy, font, ImVec2(p.x + width - bs.x, p.y), away > home ? IM_COL32_WHITE : kSkInk, b);
     text_at(dl, g_st.fonts.label, 12.5f * scale, ImVec2(p.x + (width - ls.x) / 2, p.y + (as.y - ls.y) / 2), kMute, label);
     const float by = p.y + as.y + U(2) * scale, bh = U(4) * scale;
-    const int total = home + away;
+    const int total = home >= 0 && away >= 0 ? home + away : 0;
     const float part = total > 0 ? float(home) / float(total) : 0.5f;
     const float mid = p.x + width * part;
     dl->AddRectFilled(ImVec2(p.x, by), ImVec2(mid - U(1), by + bh), faded(kHomeInk, total ? 0.9f : 0.25f));
@@ -3277,6 +3279,8 @@ float stats_rows(ImDrawList *dl, ImVec2 p, float width, float scale, const speed
     stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Balls won"), h.balls_won, a.balls_won);
     y += step;
     stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("Techniques"), h.techniques, a.techniques);
+    y += step;
+    stat_row(dl, ImVec2(p.x, y), width, scale, ui::L("TP spent"), h.tp_spent, a.tp_spent);
     y += step;
     return y - p.y;
 }
@@ -5252,7 +5256,7 @@ void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v
     g_u = std::clamp(screen.y / 620, 0.55f, 2.4f);
     constexpr float kScale = 0.72f; // compact: the game's own screens go on under it
     const float pad = U(10), width = std::min(U(300), screen.x - U(24));
-    const float rows = v.detailed ? 7 : 1;
+    const float rows = v.detailed ? 8 : 1;
     const float height = pad * 2 + U(14) + U(20) + rows * U(34) * kScale;
     const float top = U(12);
     const ImVec2 lo((screen.x - width) / 2, top - (1 - shown) * (top + height));

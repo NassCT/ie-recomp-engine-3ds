@@ -17,6 +17,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ### Corrigé
 - **Son : changement de sortie audio.** La marge minimale est recalculée pour chaque périphérique, et l’ancienne réserve excédentaire diminue progressivement sans couper la file. La marge calculée après un véritable manque de son est conservée. Tests simulés ; bascule Bluetooth/haut-parleur réelle à vérifier.
 - **Android : replay après un but.** Une touche sur la carte visible « BUT ! » lance le vrai replay, sans toucher en même temps au jeu.
+- **Statistiques de match (essai caché)** : comme IE1/IE2, les PT consommés par chaque équipe sont mesurés sans compter les remplacements ni la récupération ; possession non affichée avant mesure, pourcentages complémentaires, gardiens vérifiés séparément.
 - **Mac à puce Apple : le jeu ne pouvait pas démarrer** (feuille de route 2.7.c, 7.8) : ces Mac protègent la mémoire par blocs de 16 Ko, et le moteur demandait des pages de 4 Ko, comme sur la 3DS. La mémoire du jeu suit maintenant la taille du système, et le retour en arrière y garde son suivi rapide. `NTR_HOST_PAGE=16384` imite ces Mac sous Linux ; test `test_host_pages`.
 - **Écran Retina** : le menu pause se dessinait à moitié taille, en haut à gauche.
 - **Kit Mac** : un seul kit pour Apple silicon et Intel, dès macOS 11, avec SDL3 trouvé à côté du jeu (il était cherché dans Homebrew). Un rapport d'arrêt nomme aussi l'endroit sur Mac. `tools/check-macos-kit.sh` vérifie le kit sur un Mac de GitHub, sans le jeu.

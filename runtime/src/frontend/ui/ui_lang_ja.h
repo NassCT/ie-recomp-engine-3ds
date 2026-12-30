@@ -1657,6 +1657,8 @@ inline constexpr UiText kUiJapanese[] = {
      "タッチスクリーン"},
     {"TP",
      "TP"},
+    {"TP spent",
+     "使用TP"},
     {"Take off",
      "はずす"},
     {"Take the ball!",

@@ -117,7 +117,6 @@ bool read_sample(const Mem &m, MatchSample &s) {
     if (count <= 0 || count > kRosterIds || !heap_pointer(m, array, uint32_t(count) * 4)) return false;
     static_assert(MatchSample::kPlayers >= kRosterIds, "a MatchSample holds every id of the roster");
     int players = 0;
-    bool keeper_seen[2] = {false, false};
     for (int id = 0; id < count; ++id) {
         const uint32_t p = m.u32(array + uint32_t(id) * 4);
         if (!p || !heap_pointer(m, p, 0x98)) continue;
@@ -127,15 +126,23 @@ bool read_sample(const Mem &m, MatchSample &s) {
         if (team != 0 && team != 1) continue;
         s.team[id] = team;
         s.tp[id] = int(m.u16(rec + kMatchTp));
+        // Formation places can change; identify the actual roster actor, not his place.
+        // Retaining the player and record addresses plus the name also detects a reused slot.
+        uint64_t identity = (uint64_t(p) << 32) | rec;
+        for (uint32_t off = 0; off < 16; ++off) {
+            const uint8_t c = m.u8(p + kPlayerName + off);
+            if (!c) break;
+            identity = (identity ^ c) * 1099511628211ull;
+        }
+        s.who[id] = identity;
         ++players;
-        if (m.u8(rec + kMatchPlace) == 1 && !keeper_seen[team]) {
-            keeper_seen[team] = true;
+        if (m.u8(rec + kMatchPlace) == 1 && !s.have_keeper[team]) {
+            s.have_keeper[team] = true;
             s.keeper_x[team] = fixed_to_units(int32_t(m.u32(pos + kPositionX)));
             s.keeper_y[team] = fixed_to_units(int32_t(m.u32(pos + kPositionZ)));
         }
     }
     if (!players) return false;
-    s.have_keepers = keeper_seen[0] && keeper_seen[1];
     s.ball_x = fixed_to_units(int32_t(m.u32(kVaBall + kBallX)));
     s.ball_y = fixed_to_units(int32_t(m.u32(kVaBall + kBallZ)));
     const int holder = int(int32_t(m.u32(kVaBall + kBallHolder)));
