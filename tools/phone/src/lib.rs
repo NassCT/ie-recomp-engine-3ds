@@ -11,6 +11,8 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
+mod pending_ready;
+
 const MIB: u64 = 1024 * 1024;
 const WORK_ROOM: u64 = 512 * MIB;
 const MAX_CARTRIDGE: u64 = 8 * 1024 * MIB;
@@ -568,13 +570,8 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
     let cart_hash = hash_cartridge(&file, size, progress, STEP_READ, 0, 1000)?;
     fs::create_dir_all(work)?;
     let marker = format!("{FORMAT}\n{kit_sha}\n{}\n{cart_hash}\n", edition.code);
-    let pending = work.join(format!("module-{}", edition.id));
-    if pending.exists() {
-        let m: serde_json::Value = serde_json::from_str(&text(&pending.join("module.json"))?)?;
-        let mut expected = module_descriptor(pack, &edition)?;
-        expected["cartridge_sha256"] = serde_json::Value::String(cart_hash.to_owned());
-        expected["library_sha256"] = serde_json::Value::String(sha_file(&pending.join(LIBRARY))?);
-        if m == expected && validate_module(&pending.join(LIBRARY)).is_ok() {
+    match pending_ready::recover(work, &edition.id, module_descriptor(pack, &edition)?, &cart_hash, validate_elf)? {
+        pending_ready::Outcome::Ready => {
             // Recovery after an app/process stop immediately after atomic
             // module publication, before the scratch could be cleared.
             if fs::read_to_string(work.join("stamp")).is_ok_and(|s| s == marker) {
@@ -583,7 +580,10 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
             let _ = progress(STEP_FINISH,1000);
             return Ok(());
         }
-        return Err(Error::Failed("install the previously prepared module first".into()));
+        // A proven invalid or different-cartridge generated result has been
+        // retained atomically outside the ready inventory. Never overwrite
+        // an installed module or touch player data here.
+        pending_ready::Outcome::Archived | pending_ready::Outcome::Missing => {}
     }
     let same = fs::read_to_string(work.join("stamp")).is_ok_and(|s| s == marker);
     if !same {

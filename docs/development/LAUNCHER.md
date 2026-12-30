@@ -292,3 +292,24 @@ as the DS preparer, returning false to stop. IE3 reports
 and ARM64 object header, not a fully authenticated digest of each cached
 object. A label must not call those objects fully verified. An older
 compiler kit supplies no measured denominator; the app must leave it unknown.
+
+### Interrupted or rejected generated ready result (IE3)
+
+An explicit local preparation first identifies the selected edition and hashes
+its entire cartridge. The compiler checks the private generated
+`work/module-<edition>` result before reusing it. A known missing/corrupt
+manifest or module, an actual stored cartridge SHA mismatch, a library SHA
+mismatch, or an invalid ELF must never permanently block the next preparation.
+The invalid generated directory is retained under
+`work/rejected-ready/<edition>/<unique>`, by a same-filesystem no-replace rename.
+It is not a ready-module inventory entry. No installed module, save, cartridge,
+settings or other edition's ready directory is moved, copied or deleted.
+An exact usable ready result is still reused. I/O errors, unsafe symlinks,
+changed entries or an ambiguous verified-kit descriptor mismatch stop safely;
+no quarantine is attempted for them. An unsupported no-replace rename also
+stops safely, without falling back to an overwriting rename. The archive is
+not automatically purged; free space can still be required before recompiling.
+An interruption after the rename leaves the original generated result retained
+and a subsequent explicit preparation can proceed. Synthetic tests exercise
+no overwrite, process-interruption boundaries, concurrent recovery and unsafe
+paths; the Android kernel/filesystem rename behavior requires device testing.
