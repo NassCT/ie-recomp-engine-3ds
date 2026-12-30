@@ -430,6 +430,13 @@ fn module_descriptor(pack: &Path, edition: &Edition) -> Result<serde_json::Value
     Ok(about)
 }
 
+/// Only private, regenerable preparation files. The ready module and the
+/// player's cartridge, settings and saves are outside this cleanup set.
+fn clean_finished_work(work: &Path) {
+    for name in ["extracted", "gen", "obj", "module.part"] { let _ = clear_dir(&work.join(name)); }
+    for name in ["stamp", "translation.done", "objects.rsp", "linked.so"] { let _ = clear_file(&work.join(name)); }
+}
+
 fn ready_module(pack: &Path, work: &Path, edition: &Edition, cart_hash: &str, progress: &mut Progress<'_>) -> Result<()> {
     tell(progress, STEP_FINISH, 0)?;
     let stage = work.join("module.part");
@@ -457,8 +464,7 @@ fn ready_module(pack: &Path, work: &Path, edition: &Edition, cart_hash: &str, pr
     fs::rename(&stage, &ready)?;
     sync_directory(work)?;
     // ModuleStore now sees a complete result. Work files are private scratch only.
-    for name in ["extracted", "gen", "obj"] { let _ = clear_dir(&work.join(name)); }
-    for name in ["stamp", "translation.done", "objects.rsp"] { let _ = clear_file(&work.join(name)); }
+    clean_finished_work(work);
     let _ = progress(STEP_FINISH, 1000);
     Ok(())
 }
@@ -502,6 +508,11 @@ fn prepare(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha
         expected["cartridge_sha256"] = serde_json::Value::String(cart_hash.to_owned());
         expected["library_sha256"] = serde_json::Value::String(sha_file(&pending.join(LIBRARY))?);
         if m == expected && validate_module(&pending.join(LIBRARY)).is_ok() {
+            // Recovery after an app/process stop immediately after atomic
+            // module publication, before the scratch could be cleared.
+            if fs::read_to_string(work.join("stamp")).is_ok_and(|s| s == marker) {
+                clean_finished_work(work);
+            }
             let _ = progress(STEP_FINISH,1000);
             return Ok(());
         }

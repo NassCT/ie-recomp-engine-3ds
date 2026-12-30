@@ -100,8 +100,20 @@ fn preparation_cancels_then_resumes_without_copying_cart() {
     assert!(!work.join("gen").exists());
     assert!(cc.calls.load(Ordering::Relaxed)>=previous);
     let count=cc.calls.load(Ordering::Relaxed);
+    // Simulate process death after the ready directory was atomically committed
+    // but before its private generated scratch was removed.
+    fs::create_dir(work.join("gen")).unwrap();
+    fs::write(work.join("gen/stale.c"),b"void stale(void) {}\n").unwrap();
+    fs::write(work.join("stamp"),format!("{FORMAT}\n{hash}\nAXGP\n{}\n",hex(Sha256::digest(&bytes)))).unwrap();
     prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
     assert_eq!(cc.calls.load(Ordering::Relaxed),count,"pending module is reused");
+    assert!(!work.join("gen").exists());
+    assert!(module.join(LIBRARY).is_file());
+    fs::create_dir(work.join("gen")).unwrap();
+    fs::write(work.join("gen/other-edition.c"),b"void other(void) {}\n").unwrap();
+    fs::write(work.join("stamp"),"different cartridge/kit").unwrap();
+    prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
+    assert!(work.join("gen/other-edition.c").exists(),"keep another preparation's scratch");
     let descriptor=pack_path.join("module-ie3ogre.json");
     let mut changed:serde_json::Value=serde_json::from_str(&fs::read_to_string(&descriptor).unwrap()).unwrap();
     changed["engine_version"]=serde_json::json!("0.2.0");
