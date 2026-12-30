@@ -79,7 +79,7 @@ inline bool use_stacked(Arrangement a, const Rect &safe, bool controls) {
 }
 
 inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bottom_w,
-                            Arrangement arrangement, bool visible, bool swap = false, float size = 1.0f, bool show_handle = true) {
+                            Arrangement arrangement, bool visible, bool swap = false, float size = 1.0f, bool show_handle = true, bool rewind_enabled = true) {
     Geometry out;
     out.screens.w = w;
     out.screens.h = h;
@@ -152,7 +152,7 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     auto pill = [&](Control c, float cx, float cy, const char *label) { add(c, Shape::Pill, cx, cy, 1.02f * u, .43f * u, label); };
     auto round = [&](Control c, float cx, float cy, float radius, const char *label) { add(c, Shape::Round, cx, cy, radius * u, radius * u, label); };
     pill(Control::L, lx - 1.15f * u, sy, "L");
-    pill(Control::Rewind, lx + 1.15f * u, sy, "<<");
+    if (rewind_enabled) pill(Control::Rewind, lx + 1.15f * u, sy, "<<");
     pill(Control::Turbo, rx - 1.15f * u, sy, "A*");
     pill(Control::R, rx + 1.15f * u, sy, "R");
     const float y_circle = left.y + left.h * .32f, y_dpad = left.y + left.h * .70f;

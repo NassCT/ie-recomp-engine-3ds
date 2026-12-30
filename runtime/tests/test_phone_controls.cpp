@@ -80,6 +80,9 @@ static void size_and_visibility() {
     shortcut.down(large, {1,2}, turbo.x, turbo.y);
     CHECK(shortcut.action() == Control::Turbo && !shortcut.sample(large).buttons);
     shortcut.up({1,1}); CHECK(!shortcut.pressed(Control::Rewind));
+    const auto no_rewind = make_layout(2340,1080,r,400,320,Arrangement::Auto,true,false,1.f,true,false);
+    CHECK(no_rewind.buttons.size() == size_t(Control::Count)-1);
+    for (const auto &b : no_rewind.buttons) CHECK(b.control != Control::Rewind);
     CHECK(gone.buttons.empty() && gone.screens.shown[1]);
     Pad p;
     const auto bottom = gone.screens.rect[1];

@@ -638,6 +638,26 @@ struct Control {
             } else if (w == "tap" && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2 && set_until(line, 3, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, held.touching = true, held.touch_x = uint16_t(a), held.touch_y = uint16_t(b);
+            } else if (w == "finger" && std::getenv("NTR_PHONE_CONTROLS")) {
+                // Desktop phone integration tests inject actual SDL finger
+                // events, never the game's input structure. x/y are normalized.
+                char action[16] = {};
+                unsigned long long id = 0;
+                float x = 0, y = 0;
+                if (std::sscanf(line.c_str(), "%*s %15s %llu %f %f", action, &id, &x, &y) == 4 &&
+                    std::isfinite(x) && std::isfinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+                    SDL_Event event{};
+                    if (std::strcmp(action,"down")==0) event.type=SDL_EVENT_FINGER_DOWN;
+                    else if (std::strcmp(action,"move")==0) event.type=SDL_EVENT_FINGER_MOTION;
+                    else if (std::strcmp(action,"up")==0) event.type=SDL_EVENT_FINGER_UP;
+                    else if (std::strcmp(action,"cancel")==0) event.type=SDL_EVENT_FINGER_CANCELED;
+                    if (event.type) {
+                        event.tfinger.touchID=SDL_TouchID(1);
+                        event.tfinger.fingerID=SDL_FingerID(id);
+                        event.tfinger.x=x; event.tfinger.y=y;
+                        if (!SDL_PushEvent(&event)) LOG("control: finger event refused (%s)", SDL_GetError());
+                    }
+                }
             } else if (w == "wait" && set_until(line, 1, frame)) {
             } else if (unsigned long long h; (w == "until" || w == "until?") &&
                                              std::sscanf(line.c_str(), "%*s %63s %llx %d", arg, &h, &a) == 3) {
@@ -1237,7 +1257,7 @@ struct Layout {
             const phone::Arrangement a = s.phone_screens == "stacked" ? phone::Arrangement::Stacked
                                          : s.phone_screens == "side-by-side" ? phone::Arrangement::SideBySide
                                          : phone::Arrangement::Auto;
-            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens, s.touch_size / 100.0f, phone_handle);
+            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens, s.touch_size / 100.0f, phone_handle, s.rewind);
             apply_result(phone_geometry.screens);
             return;
         }
@@ -2256,6 +2276,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (layout.phone_w != ww || layout.phone_h != wh || layout.phone_safe.x != next.x || layout.phone_safe.y != next.y ||
             layout.phone_safe.w != next.w || layout.phone_safe.h != next.h) {
             phone_pad.reset();
+            phone_last_touch = SDL_GetTicks();
             layout.phone_w = float(ww); layout.phone_h = float(wh); layout.phone_safe = next;
         }
     };
@@ -2760,6 +2781,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             close_second_window();
             layout.update();
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            if (!native_phone && std::getenv("NTR_PHONE_TRACE")) {
+                static float traced_w = 0, traced_h = 0;
+                if (traced_w != layout.phone_w || traced_h != layout.phone_h) {
+                    traced_w = layout.phone_w; traced_h = layout.phone_h;
+                    const auto &g = layout.phone_geometry;
+                    LOG("phone layout: %.0fx%.0f safe %.0f,%.0f %.0fx%.0f bottom %.1f,%.1f %.1fx%.1f",
+                        layout.phone_w, layout.phone_h, g.safe.x,g.safe.y,g.safe.w,g.safe.h,
+                        g.screens.rect[1].x,g.screens.rect[1].y,g.screens.rect[1].w,g.screens.rect[1].h);
+                    for (const auto &b : g.buttons)
+                        if (b.control == phone::Control::A || b.control == phone::Control::Circle)
+                            LOG("phone layout: control %d centre %.1f,%.1f radius %.1f", int(b.control),b.x,b.y,b.rx);
+                }
+            }
             return;
         }
         float old_w = layout.w, old_h = layout.h;
@@ -5234,6 +5268,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (phone_mode && focus.any()) {
                 const Input touch = phone_pad.sample(layout.phone_geometry);
+                if (!native_phone && std::getenv("NTR_PHONE_TRACE")) {
+                    static Input previous{};
+                    if (touch.buttons!=previous.buttons || touch.circle_x!=previous.circle_x || touch.circle_y!=previous.circle_y ||
+                        touch.touching!=previous.touching || (touch.touching && (touch.touch_x!=previous.touch_x || touch.touch_y!=previous.touch_y))) {
+                        LOG("phone input: buttons %04x circle %d,%d stylus %d at %d,%d",
+                            unsigned(touch.buttons), int(touch.circle_x), int(touch.circle_y), int(touch.touching), int(touch.touch_x), int(touch.touch_y));
+                        previous=touch;
+                    }
+                }
                 in.buttons |= touch.buttons;
                 if (touch.circle_x || touch.circle_y) in.circle_x = touch.circle_x, in.circle_y = touch.circle_y;
                 if (touch.touching && !our_commands) {
