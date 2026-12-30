@@ -140,7 +140,7 @@ pending transition, no open field menu and no fade. The cartridge's map minimap 
 `0x4037` writes the map label in a 32-byte buffer: the ARM routine at module `+0x57318` copies into
 the map metadata at `0x08B37EC4 + 4` and then writes the already mapped location name at `+68`;
 `+0x87480` clears the pending update flag after the field has consumed it. The label is not a
-localized name. A read of the owner's Ogre cartridge found 336 distinct real labels, but a `b`
+localized name; the established `tools/ie3_play/state.py` and `ie3lib.py` also read this exact address as the map. A read of the owner's Ogre cartridge found 336 distinct real labels, but a `b`
 identifier alone is not reliable (caves, sewers and indoor towers also have it). The trial therefore
 only recognizes eleven specifically identified outdoor maps in that cartridge, and forbids unknown
 labels, other games, matches, menus and other field states.
@@ -153,6 +153,29 @@ too; this is a first ambient lighting experiment, not a new sky, geometry, shado
 as the cycle. `test_daylight` checks all guards, the full continuous cycle and RGB/alpha separation;
 `test_ie_config` checks persistence and the forced Default outside trials. Real rendered field and
 lighting transitions remain to be tested before expanding the map list or exposing the setting.
+
+Real comparison to run before exposing the trial (use only a disposable test session):
+
+1. Create a test save/quick-state on the Raimon courtyard (`mr07b03_mn`), in free play and with
+   the camera stopped. Keep that state plus another in the nearby club room (`mr19i01_mn`),
+   outside any dialogue or fade. The `doors.py` and `goto.py` play tools navigate to the door;
+   `state.py` verifies the actual native map. Record camera/view X/Z with `ie3lib.VA_VIEW`.
+2. Launch identical copies of the test data with separate control and configuration paths:
+   `NTR_TRIALS=1 YW2_FIXED_CLOCK=1 YW2_HEADLESS=1 YW2_SCALE=2 YW2_CONTROL=<fresh ctl>
+   <engine> --play <owned cartridge> --data-dir <test data> --config <test ini>`;
+   set `[video] sky_time=default` in one and `sunset` in the other. Load the same quick-state,
+   wait 120 game frames without input, take `shot outdoor` (and `shot indoor` in the second map).
+   Confirm map state and camera coordinates match in both runs. Compare original and sunset
+   top-screen world geometry, UI glyphs and bottom-screen pixels; the indoor control must not change.
+3. Repeat with the actual GPU renderer (`api=auto`, `gpu renderer initialized` in its log; no
+   `YW2_HEADLESS`), the same quick-state and 120 frames, and use `shot` plus `wshot` if
+   available. Record device, resolution, static camera and the pixels of the same regions. A CPU
+   fallback is not a GPU validation. Open the field menu and enter/leave the interior in both
+   configurations, checking that the effect disappears naturally and no stale label colours it.
+4. Dynamic: sample the same stationary location at emulated 0, 420, 720 and 1440 seconds
+   (noon, sunset, night, noon), not wall-clock delays. Compare with the corresponding static
+   frame once state and camera match; no animation/script change should be attributed to lighting.
+   Never claim these tests passed until the screenshots and native state have actually been seen.
 
 ## Accessibility
 
