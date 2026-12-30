@@ -48,6 +48,15 @@ static void geometry() {
     }
 }
 static void size_and_visibility() {
+    MenuGesture g;
+    g.begin(50,50);
+    CHECK(g.move(52,54,10) == Gesture::Tap);
+    CHECK(g.move(51,30,10) == Gesture::Vertical);
+    CHECK(g.scroll(30,40) == -.5f && g.scroll(20,40) == -.25f);
+    CHECK(g.move(100,30,10) == Gesture::Vertical);
+    g.begin(50,50);
+    CHECK(g.move(80,51,10) == Gesture::Horizontal);
+    CHECK(g.move(80,0,10) == Gesture::Horizontal);
     CHECK(fade_alpha(0, 100, false) == 1);
     CHECK(fade_alpha(5, 100, true) == 1);
     CHECK(fade_alpha(5, 4.9f, false) == 1);
@@ -58,6 +67,19 @@ static void size_and_visibility() {
     const auto large = make_layout(2340,1080,r,400,320,Arrangement::Auto,true,false,2.f);
     CHECK(find(large, Control::A).rx > find(small, Control::A).rx);
     const auto gone = make_layout(2340,1080,r,400,320,Arrangement::Auto,false,false,1.f,false);
+    const auto replay = replay_buttons(gone);
+    CHECK(replay.size() == 4);
+    for (size_t i = 0; i < replay.size(); ++i) {
+        CHECK(within(bounds(replay[i].button), r));
+        for (size_t j = 0; j < i; ++j) CHECK(!rects_overlap(bounds(replay[i].button), bounds(replay[j].button)));
+    }
+    Pad shortcut;
+    const auto rw = find(large, Control::Rewind), turbo = find(large, Control::Turbo);
+    shortcut.down(large, {1,1}, rw.x, rw.y);
+    CHECK(shortcut.pressed(Control::Rewind) && !shortcut.sample(large).buttons);
+    shortcut.down(large, {1,2}, turbo.x, turbo.y);
+    CHECK(shortcut.action() == Control::Turbo && !shortcut.sample(large).buttons);
+    shortcut.up({1,1}); CHECK(!shortcut.pressed(Control::Rewind));
     CHECK(gone.buttons.empty() && gone.screens.shown[1]);
     Pad p;
     const auto bottom = gone.screens.rect[1];

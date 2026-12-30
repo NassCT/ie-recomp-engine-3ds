@@ -13,7 +13,7 @@
 namespace frontend::phone {
 
 enum class Arrangement { Auto, Stacked, SideBySide };
-enum class Control { Circle, Dpad, A, B, X, Y, L, R, ZL, ZR, Start, Select, Menu, Layout, FastForward, Hide, Count };
+enum class Control { Circle, Dpad, A, B, X, Y, L, R, Rewind, Turbo, Start, Select, Menu, Layout, FastForward, Hide, Count };
 enum class Shape { Round, Pill, Cross };
 struct Button {
     Control control;
@@ -32,6 +32,27 @@ struct Geometry {
     Rect safe;
     bool stacked = true;
     bool visible = true;
+};
+
+// A menu finger starts as a prospective tap. Commit to one axis only after
+// a small movement; vertical swipes never send a click to a setting.
+enum class Gesture { Tap, Horizontal, Vertical };
+struct MenuGesture {
+    Gesture kind = Gesture::Tap;
+    float start_x = 0, start_y = 0, last_y = 0;
+    void begin(float x, float y) { kind = Gesture::Tap; start_x = x; start_y = last_y = y; }
+    Gesture move(float x, float y, float threshold) {
+        if (kind == Gesture::Tap) {
+            const float dx = std::abs(x - start_x), dy = std::abs(y - start_y);
+            if (std::max(dx, dy) >= threshold) kind = dy > dx ? Gesture::Vertical : Gesture::Horizontal;
+        }
+        return kind;
+    }
+    float scroll(float y, float pixels_per_line) {
+        const float delta = (y - last_y) / std::max(1.0f, pixels_per_line);
+        last_y = y;
+        return delta;
+    }
 };
 
 inline float fade_alpha(int delay_seconds, float elapsed, bool held) {
@@ -121,8 +142,8 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     auto pill = [&](Control c, float cx, float cy, const char *label) { add(c, Shape::Pill, cx, cy, 1.02f * u, .43f * u, label); };
     auto round = [&](Control c, float cx, float cy, float radius, const char *label) { add(c, Shape::Round, cx, cy, radius * u, radius * u, label); };
     pill(Control::L, lx - 1.15f * u, sy, "L");
-    pill(Control::ZL, lx + 1.15f * u, sy, "ZL");
-    pill(Control::ZR, rx - 1.15f * u, sy, "ZR");
+    pill(Control::Rewind, lx + 1.15f * u, sy, "<<");
+    pill(Control::Turbo, rx - 1.15f * u, sy, "A*");
     pill(Control::R, rx + 1.15f * u, sy, "R");
     const float y_circle = left.y + left.h * .32f, y_dpad = left.y + left.h * .70f;
     round(Control::Circle, lx, y_circle, 1.34f, "");
@@ -144,12 +165,28 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     return out;
 }
 
+// A replay has no game input. Give it four explicit touch targets instead
+// of advertising desktop keys that a phone cannot press.
+enum class ReplayAction { Slower, Pause, Faster, Exit };
+struct ReplayButton { ReplayAction action; Button button; };
+inline std::vector<ReplayButton> replay_buttons(const Geometry &g) {
+    std::vector<ReplayButton> buttons;
+    const auto &r = g.safe;
+    const float u = std::min(r.w / 13.0f, r.h / 12.0f);
+    const float cy = r.y + r.h - .85f * u;
+    const float cx = r.x + r.w * .5f;
+    buttons.push_back({ReplayAction::Slower, {Control::Layout, Shape::Pill, cx - 3.6f*u, cy, 1.03f*u, .55f*u, "-"}});
+    buttons.push_back({ReplayAction::Pause, {Control::Menu, Shape::Pill, cx - 1.2f*u, cy, 1.03f*u, .55f*u, "II"}});
+    buttons.push_back({ReplayAction::Faster, {Control::FastForward, Shape::Pill, cx + 1.2f*u, cy, 1.03f*u, .55f*u, "+"}});
+    buttons.push_back({ReplayAction::Exit, {Control::Hide, Shape::Pill, cx + 3.6f*u, cy, 1.03f*u, .55f*u, "X"}});
+    return buttons;
+}
+
 inline uint32_t button_bit(Control c) {
     switch (c) {
     case Control::A: return BTN_A; case Control::B: return BTN_B;
     case Control::X: return BTN_X; case Control::Y: return BTN_Y;
     case Control::L: return BTN_L; case Control::R: return BTN_R;
-    case Control::ZL: return BTN_ZL; case Control::ZR: return BTN_ZR;
     case Control::Start: return BTN_START; case Control::Select: return BTN_SELECT;
     default: return 0;
     }
@@ -182,7 +219,7 @@ public:
             pulse_ |= button_bit(c);
             if (c == Control::Circle) circle_pulse_ = direction_of(button, x, y);
             if (c == Control::Dpad) direction_pulse_ |= dpad_bits(direction_of(button, x, y));
-            if (c == Control::Menu || c == Control::Layout || c == Control::FastForward || c == Control::Hide) action_ = c;
+            if (c == Control::Menu || c == Control::Layout || c == Control::FastForward || c == Control::Turbo || c == Control::Hide) action_ = c;
             return;
         }
         float tx, ty;

@@ -5,6 +5,7 @@ Ce fichier liste les modifications notables du moteur 3DS. Il est tenu au format
 Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) (licence MIT), commit `422e07e`. La feuille de route, les décisions et les règles de travail sont dans le dépôt chapeau, [NassCT/ie-recomp-projet](https://github.com/NassCT/ie-recomp-projet) (point 7.1).
 
 ## [Non publié]
+- Android : navigation tactile par glissement du menu, accès au retour en arrière et à Auto-A, et commandes tactiles pendant le replay.
 
 ### Ajouté
 - **Android : commandes tactiles 3DS** (2.7.e, 7.6). Stick analogique, croix, boutons, stylet indépendant, pause, avance rapide et changement de disposition ; les deux écrans gardent leurs proportions et les commandes laissent leur surface libre. La disposition suit les zones sûres du téléphone, et le jeu se met en pause en arrière-plan. Essai sur téléphone à faire.

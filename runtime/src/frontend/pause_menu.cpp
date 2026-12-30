@@ -1425,6 +1425,7 @@ bool screens_rows() {
         s.touch_controls = modes[touch_idx];
         changed = true;
     }
+    tip_box(ui::L("<<: rewind (hold) · A*: Auto-A · >>: fast-forward."));
     const bool touch_disabled = s.touch_controls == "off";
     changed |= slider_row("disp_touch_alpha", ui::L("Opacity"), s.touch_opacity, 10, 100, 5, "%", nullptr, touch_disabled);
     changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
@@ -4571,17 +4572,27 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     // dimmed game, which stays visible around it.
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
     const ImVec2 full = viewport->Size;
+    ImVec2 usable = full, safe_origin = viewport->Pos;
+#ifdef __ANDROID__
+    // Keep every interactive item and the close/resume controls away from
+    // display cutouts and the Android navigation gesture strip.
+    SDL_Rect safe{};
+    if (SDL_GetWindowSafeArea(window, &safe) && safe.w > 0 && safe.h > 0) {
+        usable = ImVec2(float(safe.w), float(safe.h));
+        safe_origin = ImVec2(viewport->Pos.x + safe.x, viewport->Pos.y + safe.y);
+    }
+#endif
     sync_accessibility();
-    const bool narrow = full.x / 1240 < 0.8f * full.y / 700;
+    const bool narrow = usable.x / 1240 < 0.8f * usable.y / 700;
     // [accessibility] ui_scale: below 1 the frame shrinks (more of the game around it); above
     // 1 it takes the whole window and its contents grow, as far as the side menu still fits
     // (then with icons only, the narrow window's side menu). As on the DS games.
     const float shrink = std::min(1.0f, g_ui_scale), grow = std::max(1.0f, g_ui_scale);
     const float frac_x = grow > 1 ? 0.98f : (narrow ? 0.96f : 0.9f) * shrink;
     const float frac_y = grow > 1 ? 0.97f : (narrow ? 0.94f : 0.88f) * shrink;
-    const ImVec2 size(std::floor(full.x * frac_x), std::floor(full.y * frac_y));
-    const ImVec2 origin(viewport->Pos.x + std::floor((full.x - size.x) / 2),
-                        viewport->Pos.y + std::floor((full.y - size.y) / 2));
+    const ImVec2 size(std::floor(usable.x * frac_x), std::floor(usable.y * frac_y));
+    const ImVec2 origin(safe_origin.x + std::floor((usable.x - size.x) / 2),
+                        safe_origin.y + std::floor((usable.y - size.y) / 2));
     g_u = std::clamp(std::min(size.x / 1240, size.y / 700), 0.5f, 3.0f) * grow;
     // A narrow window (stacked screens), or a menu made too large for its width, gets the side
     // menu as icons only, and so less room.

@@ -1523,7 +1523,7 @@ void fill_ring(SDL_Renderer *r, float cx, float cy, float outer, float inner, SD
 
 // The touch pad uses the same geometry as input; no textures or game assets
 // are needed. Drawn in reserved space with a legible high-contrast hit state.
-void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity) {
+void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true) {
     SDL_BlendMode blend;
     SDL_GetRenderDrawBlendMode(renderer, &blend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -1534,7 +1534,9 @@ void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, con
     const SDL_FColor navy{.055f, .10f, .19f, .96f * opacity}, edge{.36f, .51f, .69f, .96f * opacity};
     const SDL_FColor active{.06f, .47f, .76f, opacity}, ink{.92f, .97f, 1, opacity};
     for (const phone::Button &b : geometry.buttons) {
-        const bool held = pad.pressed(b.control) || (ff_active && b.control == phone::Control::FastForward);
+        if (b.control == phone::Control::Rewind && !rewind_enabled) continue;
+        const bool held = pad.pressed(b.control) || (ff_active && b.control == phone::Control::FastForward) ||
+                          (turbo_active && b.control == phone::Control::Turbo);
         const SDL_FColor fill = held ? active : navy;
         const SDL_FColor outline = held ? ink : edge;
         const float line = std::max(1.0f, std::min(b.rx, b.ry) * .075f);
@@ -2186,6 +2188,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     update_phone_visibility();
     std::optional<phone::FingerId> phone_ui_finger;
+    phone::MenuGesture phone_menu_gesture;
     bool resume_phone_on_foreground = false, phone_background = false;
     layout.update();
     // the controller's stylus cursor ([gamepad] cursor_stick, cursor_speed, cursor_acceleration)
@@ -4030,7 +4033,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         while (at < 2 && kSpeeds[at] > replay_speed) at++;
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             const int sc = int(e.key.scancode);
-            if (sc == SDL_SCANCODE_ESCAPE || matches_shortcut_key(s, SC_MENU, sc) || matches_shortcut_key(s, SC_GOAL_REPLAY, sc))
+            if (sc == SDL_SCANCODE_ESCAPE || (phone_mode && sc == SDL_SCANCODE_AC_BACK) || matches_shortcut_key(s, SC_MENU, sc) || matches_shortcut_key(s, SC_GOAL_REPLAY, sc))
                 goal_replay::stop();
             else if (sc == SDL_SCANCODE_SPACE) replay_paused = !replay_paused;
             else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_MINUS || sc == SDL_SCANCODE_KP_MINUS)
@@ -4058,6 +4061,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto replay_notice_text = [&] {
         std::string text = std::string(ui::L("Speed")) + " " + std::to_string(replay_speed) + " %";
         if (replay_paused) text += std::string(" · ") + ui::L("Paused");
+        if (phone_mode) return text + "\n" + ui::L("Touch - / +: speed · II: pause · X: back to the match");
         if (pause_menu::kit().pad) {
             char keys[256];
             std::snprintf(keys, sizeof keys, ui::L("%s: pause · D-pad up / down: speed · %s: back to the match"),
@@ -4610,11 +4614,81 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 int ww = 0, wh = 0;
                 SDL_GetWindowSize(window, &ww, &wh);
                 const float wx = finger.x * ww, wy = finger.y * wh;
+                if (goal_replay::active() && !photo_st.active) {
+                    if (down) {
+                        float x = 0, y = 0;
+                        SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &x, &y);
+                        for (const auto &b : phone::replay_buttons(layout.phone_geometry)) {
+                            if (!b.button.hit(x, y)) continue;
+                            if (b.action == phone::ReplayAction::Exit) goal_replay::stop();
+                            else if (b.action == phone::ReplayAction::Pause) replay_paused = !replay_paused;
+                            else if (b.action == phone::ReplayAction::Slower) replay_speed = replay_speed == 100 ? 50 : 25;
+                            else if (b.action == phone::ReplayAction::Faster) replay_speed = replay_speed == 25 ? 50 : 100;
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 if (paused || photo_st.active || goal_replay::active() || (page.shown && !page.view.behind)) {
                     // The native pause menu and native game pages still receive
                     // normal pointer events. Only one finger owns their pointer.
                     if (down && !phone_ui_finger) phone_ui_finger = id;
                     if (!phone_ui_finger || *phone_ui_finger != id) continue;
+                    if (paused && !freeze_view && !photo_st.active && !goal_replay::active()) {
+                        auto pointer = [&](float x, float y) {
+                            SDL_Event ev{};
+                            ev.type = SDL_EVENT_MOUSE_MOTION;
+                            ev.motion.windowID = main_win_id;
+                            ev.motion.which = SDL_TOUCH_MOUSEID;
+                            ev.motion.x = x; ev.motion.y = y;
+                            pause_menu::handle_event(ev);
+                        };
+                        auto click = [&](bool press, float x, float y) {
+                            pointer(x, y);
+                            SDL_Event ev{};
+                            ev.type = press ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                            ev.button.windowID = main_win_id;
+                            ev.button.which = SDL_TOUCH_MOUSEID;
+                            ev.button.button = SDL_BUTTON_LEFT;
+                            ev.button.down = press;
+                            ev.button.clicks = 1;
+                            ev.button.x = x; ev.button.y = y;
+                            pause_menu::handle_event(ev);
+                        };
+                        if (down) {
+                            phone_menu_gesture.begin(wx, wy);
+                            pointer(wx, wy);
+                        } else if (motion) {
+                            const auto previous = phone_menu_gesture.kind;
+                            const float short_side = float(std::min(ww, wh));
+                            const auto kind = phone_menu_gesture.move(wx, wy, std::max(7.0f, short_side * .017f));
+                            if (kind == phone::Gesture::Horizontal) {
+                                if (previous == phone::Gesture::Tap)
+                                    click(true, phone_menu_gesture.start_x, phone_menu_gesture.start_y);
+                                pointer(wx, wy);
+                            } else if (kind == phone::Gesture::Vertical) {
+                                pointer(wx, wy);
+                                SDL_Event wheel{};
+                                wheel.type = SDL_EVENT_MOUSE_WHEEL;
+                                wheel.wheel.windowID = main_win_id;
+                                wheel.wheel.which = SDL_TOUCH_MOUSEID;
+                                wheel.wheel.y = phone_menu_gesture.scroll(wy, short_side * .09f);
+                                wheel.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+                                wheel.wheel.mouse_x = wx; wheel.wheel.mouse_y = wy;
+                                pause_menu::handle_event(wheel);
+                            }
+                        } else {
+                            if (!cancelled && phone_menu_gesture.kind == phone::Gesture::Tap) {
+                                click(true, wx, wy); click(false, wx, wy);
+                            } else if (phone_menu_gesture.kind == phone::Gesture::Horizontal) {
+                                // Release a horizontal slider even on cancel, but outside a
+                                // clickable item so cancellation cannot activate it.
+                                click(false, cancelled ? -1000.0f : wx, cancelled ? -1000.0f : wy);
+                            }
+                            phone_ui_finger.reset();
+                        }
+                        continue;
+                    }
                     SDL_Event move{};
                     move.type = SDL_EVENT_MOUSE_MOTION;
                     move.motion.windowID = main_win_id;
@@ -4655,13 +4729,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     else phone_pad.up(id, cancelled);
                     if (motion || !down) phone_last_touch = SDL_GetTicks();
                     if (auto action = phone_pad.action()) {
-                        if (*action != phone::Control::FastForward) phone_pad.reset();
+                        if (*action != phone::Control::FastForward && *action != phone::Control::Turbo) phone_pad.reset();
                         if (*action == phone::Control::Menu) open_menu();
                         else if (*action == phone::Control::Layout) {
                             s.phone_screens = layout.phone_geometry.stacked ? "side-by-side" : "stacked";
                             relayout();
                         } else if (*action == phone::Control::FastForward) {
                             ff_state.toggle();
+                        } else if (*action == phone::Control::Turbo) {
+                            turbo_latched = !turbo_latched;
                         } else if (*action == phone::Control::Hide) {
                             phone_manual_hidden = !phone_manual_hidden;
                             apply_layout();
@@ -5227,6 +5303,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         {
             bool held = false;
             if (s.rewind && !paused && focus.any()) {
+                held = phone_mode && phone_pad.pressed(phone::Control::Rewind);
                 const bool *ks = SDL_GetKeyboardState(nullptr);
                 if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                     for (int sc : s.shortcut_keys[SC_REWIND])
@@ -5604,7 +5681,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (live) note_picture();
         if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
             if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f)
-                draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active, alpha);
+                draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind);
+        if (phone_mode && goal_replay::active() && !photo_st.active) {
+            phone::Geometry playback;
+            for (const auto &b : phone::replay_buttons(layout.phone_geometry)) playback.buttons.push_back(b.button);
+            draw_phone_pad(renderer, playback, phone_pad, false, 1.0f);
+        }
         // YW2_WINDOW_SCREENSHOT=<prefix>:<frame>[:<every>:<count>]: saves what the window shows
         // at game frame <frame> (then every <every> frames, <count> times) as <prefix>N.png, then quits
         static const char *window_shot = std::getenv("YW2_WINDOW_SCREENSHOT");
