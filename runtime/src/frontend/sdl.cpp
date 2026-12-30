@@ -2273,7 +2273,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         layout.phone_handle = handle;
     };
     update_phone_visibility();
-    std::optional<phone::FingerId> phone_ui_finger;
+    phone::MenuPointer<phone::FingerId> phone_ui_pointer;
+    bool phone_ui_mouse_to_imgui = false;
     phone::MenuGesture phone_menu_gesture;
     bool resume_phone_on_foreground = false, phone_background = false;
     layout.update();
@@ -3486,6 +3487,29 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         audio_paused = true;
         fade_out_audio_locked();
     };
+    // The native menu and photo panel share the ImGui SDL backend. A focus,
+    // layout or mode change must release a synthetic drag, not just forget
+    // its finger ID. Send the release outside all items; a tap not yet
+    // committed sends nothing. Page gestures are cancelled separately.
+    auto release_phone_ui = [&] {
+        if (phone_ui_pointer.finish() && phone_ui_mouse_to_imgui) {
+            SDL_Event move{};
+            move.type = SDL_EVENT_MOUSE_MOTION;
+            move.motion.windowID = main_win_id;
+            move.motion.which = SDL_TOUCH_MOUSEID;
+            move.motion.x = move.motion.y = -1000.0f;
+            pause_menu::handle_photo_event(move);
+            SDL_Event release{};
+            release.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            release.button.windowID = main_win_id;
+            release.button.which = SDL_TOUCH_MOUSEID;
+            release.button.button = SDL_BUTTON_LEFT;
+            release.button.down = false;
+            release.button.x = release.button.y = -1000.0f;
+            pause_menu::handle_photo_event(release);
+        }
+        phone_ui_mouse_to_imgui = false;
+    };
     auto set_game_paused = [&](bool p, bool menu = true) {
         if (!p) {
             freeze_view = back_to_freeze = false;
@@ -3508,7 +3532,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pip_edit_hold_until = 0;
         touch_router.reset();
         phone_pad.reset();
-        phone_ui_finger.reset();
+        release_phone_ui();
         phone_last_touch = SDL_GetTicks();
         next_present_ns = 0;
         last_present_ns = 0;
@@ -3581,6 +3605,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // the menu opened over that pause closes: back to the pause, dimmed at once
     auto return_to_freeze = [&] {
+        release_phone_ui();
         pause_menu::set_open(false);
         back_to_freeze = false;
         freeze_view = true, freeze_still = false, freeze_first_tap = 0;
@@ -4533,6 +4558,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         page.mouse.clicked = page.mouse.menu = page.mouse.held = false;
         page.mouse.lost = true;
     };
+    auto cancel_phone_touch = [&] {
+        const bool page_finger = phone_ui_pointer.mouse_down && !phone_ui_mouse_to_imgui;
+        release_phone_ui();
+        phone_pad.reset();
+        if (page_finger) lose_page_mouse();
+        photo_st.turning = photo_st.panning = false;
+    };
     auto page_event = [&](const SDL_Event &ev) { // true: the page's alone
         using namespace game;
         if (!page.shown || page.view.behind || paused) return false;
@@ -4631,15 +4663,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::track_input_device(e);
             if (phone_mode && (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
                                e.type == SDL_EVENT_WINDOW_SAFE_AREA_CHANGED)) {
-                if (e.window.windowID == main_win_id) apply_layout();
+                if (e.window.windowID == main_win_id) {
+                    cancel_phone_touch();
+                    apply_layout();
+                }
             }
             if (phone_mode && e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 // Release every held finger and suspend the game/audio before
                 // Android sends the activity to the background.
                 if (!phone_background) resume_phone_on_foreground = !paused;
                 phone_background = true;
-                phone_pad.reset();
-                phone_ui_finger.reset();
+                cancel_phone_touch();
                 if (!paused) set_game_paused(true, false);
                 continue;
             }
@@ -4712,8 +4746,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!focus.any()) {
                     pip_dragging = false;
                     touch_router.reset();
-                    phone_pad.reset();
-                    phone_ui_finger.reset();
+                    if (phone_mode) cancel_phone_touch();
                     auto_prev_present_ns = 0;
                     restart_auto_res();
                 }
@@ -4742,8 +4775,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
 
+            // All lifecycle, hotplug and audio events were handled above.
+            // A queued Back/key/gamepad shortcut in the background must not
+            // unpause the kernel before Android returns to the foreground.
+            if (phone_mode && phone_background) continue;
             if (phone_mode && (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
                                e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)) {
+                // Android can deliver delayed fingers during transitions. A
+                // fresh foreground/focused DOWN is needed to own a target.
+                if (!focus.primary) continue;
                 const auto finger = e.tfinger;
                 if (finger.windowID && finger.windowID != main_win_id) continue;
                 const phone::FingerId id{uint64_t(finger.touchID), uint64_t(finger.fingerID)};
@@ -4779,8 +4819,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (paused || photo_st.active || goal_replay::active() || (page.shown && !page.view.behind)) {
                     // The native pause menu and native game pages still receive
                     // normal pointer events. Only one finger owns their pointer.
-                    if (down && !phone_ui_finger) phone_ui_finger = id;
-                    if (!phone_ui_finger || *phone_ui_finger != id) continue;
+                    if (!phone_ui_pointer.accept(id, down)) continue;
                     if (paused && !freeze_view && !photo_st.active && !goal_replay::active()) {
                         auto pointer = [&](float x, float y) {
                             SDL_Event ev{};
@@ -4810,8 +4849,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                             const float short_side = float(std::min(ww, wh));
                             const auto kind = phone_menu_gesture.move(wx, wy, std::max(7.0f, short_side * .017f));
                             if (kind == phone::Gesture::Horizontal) {
-                                if (previous == phone::Gesture::Tap)
+                                if (previous == phone::Gesture::Tap) {
                                     click(true, phone_menu_gesture.start_x, phone_menu_gesture.start_y);
+                                    phone_ui_pointer.press();
+                                    phone_ui_mouse_to_imgui = true;
+                                }
                                 pointer(wx, wy);
                             } else if (kind == phone::Gesture::Vertical) {
                                 pointer(wx, wy);
@@ -4825,15 +4867,22 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                 pause_menu::handle_event(wheel);
                             }
                         } else {
+                            const bool release = phone_ui_pointer.finish();
                             if (!cancelled && phone_menu_gesture.kind == phone::Gesture::Tap) {
                                 click(true, wx, wy); click(false, wx, wy);
-                            } else if (phone_menu_gesture.kind == phone::Gesture::Horizontal) {
+                            } else if (release) {
                                 // Release a horizontal slider even on cancel, but outside a
                                 // clickable item so cancellation cannot activate it.
                                 click(false, cancelled ? -1000.0f : wx, cancelled ? -1000.0f : wy);
                             }
-                            phone_ui_finger.reset();
+                            phone_ui_mouse_to_imgui = false;
                         }
+                        continue;
+                    }
+                    if (cancelled) {
+                        // A cancelled drag does not put down a held player or
+                        // click a photo action at the last known coordinates.
+                        cancel_phone_touch();
                         continue;
                     }
                     SDL_Event move{};
@@ -4846,6 +4895,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (motion) e = move;
                     else {
                         if (down) {
+                            phone_ui_pointer.press();
+                            phone_ui_mouse_to_imgui = photo_st.active || (paused && !freeze_view);
                             // ImGui uses the most recent motion for a click.
                             if (paused && !freeze_view) pause_menu::handle_event(move);
                             else if (photo_st.active) pause_menu::handle_photo_event(move);
@@ -4859,7 +4910,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         e.button.down = down;
                         e.button.clicks = 1;
                         e.button.x = wx; e.button.y = wy;
-                        if (!down) phone_ui_finger.reset();
+                        if (!down) {
+                            phone_ui_pointer.finish();
+                            phone_ui_mouse_to_imgui = false;
+                        }
                     }
                 } else {
                     float x = 0, y = 0;
@@ -4923,6 +4977,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     if (paused && pause_menu::is_modal_open()) {
                         pause_menu::dismiss_modal();
                     } else if (freeze_view) { // the menu over the pause shortcut's pause
+                        release_phone_ui();
                         freeze_view = false, back_to_freeze = true;
                         pause_menu::set_open(true);
                     } else if (paused && back_to_freeze) {

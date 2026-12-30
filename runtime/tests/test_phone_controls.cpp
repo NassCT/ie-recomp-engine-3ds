@@ -59,6 +59,27 @@ static void size_and_visibility() {
     g.begin(50,50);
     CHECK(g.move(80,51,10) == Gesture::Horizontal);
     CHECK(g.move(80,0,10) == Gesture::Horizontal);
+    // Focus/background/rotation can remove a touch without sending its up.
+    MenuPointer<FingerId> pointer;
+    const FingerId a{1,1}, b{1,2}, other{2,1};
+    CHECK(pointer.accept(a,true));
+    CHECK(!pointer.accept(b,true) && !pointer.accept(other,false));
+    g.begin(50,50);
+    CHECK(g.move(82,51,10)==Gesture::Horizontal);
+    pointer.press();
+    CHECK(pointer.finish() && !pointer.finish()); // one release, no click
+    CHECK(!pointer.accept(a,false) && !pointer.accept(b,true,false));
+    CHECK(!pointer.accept(b,false)); // stale background motion
+    CHECK(pointer.accept(b,true) && !pointer.finish()); // foreground tap not committed
+    CHECK(pointer.accept(a,true));
+    CHECK(!pointer.finish()); // tap lost focus: no pointer button sent
+    CHECK(pointer.accept(a,true)); // reused finger ID
+    g.begin(30,80);
+    CHECK(g.move(31,40,10)==Gesture::Vertical);
+    CHECK(!pointer.finish() && !pointer.accept(a,false)); // rotate during scroll
+    CHECK(pointer.accept(other,true));
+    pointer.press();
+    CHECK(pointer.accept(other,false) && pointer.finish());
     CHECK(fade_alpha(0, 100, false) == 1);
     CHECK(fade_alpha(5, 100, true) == 1);
     CHECK(fade_alpha(5, 4.9f, false) == 1);
