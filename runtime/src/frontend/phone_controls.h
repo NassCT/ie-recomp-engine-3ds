@@ -46,6 +46,30 @@ struct NoticeHit {
     }
 };
 
+// Own one UI finger, including a synthetic mouse button. An interrupted drag
+// must release the button exactly once; a cancelled tap must never click. Old
+// motion/up events cannot acquire ownership after a focus or layout change.
+template <class Id> struct MenuPointer {
+    std::optional<Id> owner;
+    bool mouse_down = false;
+    bool accept(Id id, bool down, bool enabled = true) {
+        if (!enabled) return false;
+        if (down) {
+            if (owner) return false;
+            owner = id;
+            mouse_down = false;
+        }
+        return owner && *owner == id;
+    }
+    void press() { if (owner) mouse_down = true; }
+    bool finish() {
+        const bool release = mouse_down;
+        mouse_down = false;
+        owner.reset();
+        return release;
+    }
+};
+
 enum class Gesture { Tap, Horizontal, Vertical };
 struct MenuGesture {
     Gesture kind = Gesture::Tap;

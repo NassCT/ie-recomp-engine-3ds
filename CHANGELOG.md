@@ -16,6 +16,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé
+- **Android : interruption du toucher.** Perdre le focus, passer en arrière-plan ou tourner l’écran libère le doigt propriétaire du menu et son éventuel glissement sans déclencher un clic. Les événements tardifs sont ignorés jusqu’à un nouvel appui. Séquences synthétiques testées ; téléphone réel à vérifier.
 - **Son : changement de sortie audio.** La marge minimale est recalculée pour chaque périphérique, et l’ancienne réserve excédentaire diminue progressivement sans couper la file. La marge calculée après un véritable manque de son est conservée. Tests simulés ; bascule Bluetooth/haut-parleur réelle à vérifier.
 - **Android : replay après un but.** Une touche sur la carte visible « BUT ! » lance le vrai replay, sans toucher en même temps au jeu.
 - **Statistiques de match (essai caché)** : comme IE1/IE2, les PT consommés par chaque équipe sont mesurés sans compter les remplacements ni la récupération ; possession non affichée avant mesure, pourcentages complémentaires, gardiens vérifiés séparément.
