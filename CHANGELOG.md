@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Ajouté
+- **Premier essai d’heure dynamique IE3**, caché : lumière des sommets 3D seulement, dans onze lieux extérieurs identifiés, journée de 24 minutes ou coucher du soleil fixe. Menus, lieux intérieurs et scènes non reconnues préservés ; aucune météo simulée à ce stade. Essais de rendu en jeu à faire.
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé

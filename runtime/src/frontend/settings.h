@@ -95,6 +95,7 @@ struct Settings {
     int resolution = 2; // internal resolution of the 3D render targets, times native (1-8)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)
     int camera_zoom = 100; // percent, in widescreen: the 3D scene's size (less shows more of it)
+    std::string sky_time = "default"; // hidden IE3 outdoor light trial: default, dynamic, sunset
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)
     bool ai_upscale = false;          // GPU renderer: textures upscaled by Real-ESRGAN (video/upscale.h)

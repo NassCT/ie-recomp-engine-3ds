@@ -1,6 +1,7 @@
 // PICA200 command processor: register writes from command lists, shader uploads, vertex
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
 #include "gx_capture.h"
+#include "daylight.h"
 #include "internal.h"
 #include "pica.h"
 #include "state_io.h"
@@ -8,6 +9,7 @@
 
 #include "log.h"
 #include "memory.h"
+#include "kernel/kernel.h"
 #include "pool.h"
 
 #include <algorithm>
@@ -21,6 +23,14 @@
 #include <vector>
 
 namespace pica {
+
+namespace {
+std::atomic<bool> daylight_game{false};
+std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
+}
+void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
+bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
+void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
 int draw_anchor = 0;
@@ -537,13 +547,41 @@ private:
     float kept_[4][4], rows_[4][4];
 };
 
+// The guest draw thread owns these per-draw facts. No reads at all in the default setting.
+struct DaylightMem {
+    bool readable(uint32_t addr, uint32_t count) const {
+        return count && addr <= UINT32_MAX - (count - 1) && mem::is_committed(addr) && mem::is_committed(addr + count - 1);
+    }
+    uint8_t u8(uint32_t addr) const { return *mem::ptr(addr); }
+    uint32_t u32(uint32_t addr) const { uint32_t value; std::memcpy(&value, mem::ptr(addr), sizeof value); return value; }
+};
+daylight::Tint draw_daylight;
+void start_daylight() {
+    draw_daylight = {};
+    const auto mode = daylight_mode.load(std::memory_order_relaxed);
+    if (mode == daylight::Mode::Default || !daylight_supported() || !(regs[DEPTH_COLOR_MASK] & 1u) ||
+        !(regs[DEPTH_STENCIL_READ_ALLOW] || regs[DEPTH_STENCIL_WRITE_ALLOW]) ||
+        current_target_geometry().screen != ScreenKind::Top || !daylight::outdoor_field(DaylightMem{})) return;
+    // Same emulated clock rate as the engine's speedrun timer. Pauses don't move the light.
+    draw_daylight = daylight::tint(mode, kernel::ticks() / 268111856u);
+}
+void draw_with_daylight(const Vertex &a, const Vertex &b, const Vertex &c) {
+    if (!draw_daylight.active() || !daylight::world_triangle(true, true, draw_fills_screen,
+        a.a[POS + 3], b.a[POS + 3], c.a[POS + 3])) return draw_triangle(a, b, c);
+    // The guest's own pre-lit colour, before texture combination and blending. Alpha and
+    // positions are unchanged; a material not using vertex colour stays exactly as it is.
+    Vertex vertices[3] = {a, b, c};
+    for (auto &v : vertices) daylight::light_rgb(draw_daylight, &v.a[COLOR]);
+    draw_triangle(vertices[0], vertices[1], vertices[2]);
+}
+
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
     }
     if (PhotoDraw::measuring) PhotoDraw::measure(v0, v1, v2);
-    if (!deferring) return draw_triangle(v0, v1, v2);
+    if (!deferring) return draw_with_daylight(v0, v1, v2);
     deferred.push_back(&v0), deferred.push_back(&v1), deferred.push_back(&v2);
 }
 
@@ -568,7 +606,7 @@ void finish_deferring() {
         const int side = side_of(deferred);
         if (is_top) draw_anchor = side;
     }
-    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
+    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_with_daylight(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
     deferred.clear();
     deferring = draw_fills_screen = false;
     draw_anchor = 0;
@@ -619,6 +657,7 @@ void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
     auto t_setup = std::chrono::steady_clock::now();
     begin_draw();
+    start_daylight();
     start_deferring();
     log_draw_begin();
     auto t_shade = std::chrono::steady_clock::now();
@@ -763,6 +802,7 @@ void write_fixed_attr(uint32_t value) {
     if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
         begin_draw();
+        start_daylight();
         prepare_shader(vs);
         const Vertex v = shade(immediate, OutputMap());
         assembler.push(v);

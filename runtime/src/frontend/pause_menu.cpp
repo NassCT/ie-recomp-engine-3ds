@@ -3357,7 +3357,16 @@ void draw_game_page() {
     }
 
     section_header(ui::L("ATMOSPHERE"));
-    missing_row(ui::L("Time of day"), ui::L("Default"));
+    if (trials_shown() && pica::daylight_supported()) {
+        int sky = s.sky_time == "dynamic" ? 1 : s.sky_time == "sunset" ? 2 : 0;
+        if (choice_row("game_sky_time", ui::L("Time of day"), sky,
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Sunset")},
+                       ui::L("Trial: light in selected outdoor areas only. A full day takes 24 minutes. The original lighting stays elsewhere."))) {
+            s.sky_time = sky == 1 ? "dynamic" : sky == 2 ? "sunset" : "default";
+            pica::set_daylight_mode(s.sky_time);
+            changed = true;
+        }
+    } else missing_row(ui::L("Time of day"), ui::L("Default"));
     missing_row(ui::L("Weather"), ui::L("Default"));
 
     if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
@@ -3978,6 +3987,8 @@ void restore_page() {
         s.save();
         break;
     case kPageGame:
+        s.sky_time = d.sky_time;
+        pica::set_daylight_mode(s.sky_time);
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;

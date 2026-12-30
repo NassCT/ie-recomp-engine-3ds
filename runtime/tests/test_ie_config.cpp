@@ -813,6 +813,30 @@ static void test_defaults_move_once() {
     CHECK(v.resolution_3d_auto && !v.show_fps && v.fast_forward_speed == 4);
 }
 
+static void test_daylight_config() {
+    IniFile ini;
+    ini.parse("[video]\nsky_time = Sunset\n");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+#ifdef _WIN32
+    _putenv_s("NTR_TRIALS", "1");
+#else
+    setenv("NTR_TRIALS", "1", 1);
+#endif
+    auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
+    CHECK(v.sky_time == "sunset");
+    v.sky_time = "dynamic";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
+    v.sky_time = "bogus";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+#ifdef _WIN32
+    _putenv_s("NTR_TRIALS", "");
+#else
+    unsetenv("NTR_TRIALS");
+#endif
+}
+
 // The camera zoom started at 90 until 2026-12-25: an untouched one goes to 100 once, a choice stays.
 static void test_older_camera_zoom() {
     const auto zoom = [](const char *text) {
@@ -866,6 +890,7 @@ int main() {
     test_atomic_save_and_control_propagation();
     test_fast_forward_speed_clamping();
     test_defaults_move_once();
+    test_daylight_config();
     test_multi_binding_roundtrip();
     test_handoff_win_quoting_and_cli_args();
     test_discord_payload_hygiene();
