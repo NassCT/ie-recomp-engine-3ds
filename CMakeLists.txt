@@ -1392,3 +1392,19 @@ else()
     target_compile_options(test_mods PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_mods COMMAND test_mods)
+
+# Exercise the exact Android descriptor path on POSIX without an APK, SDL,
+# cartridge files or Android SDK. The desktop executable has no such option.
+if(UNIX AND NOT ANDROID)
+    add_executable(test_cartridge_fd
+        runtime/tests/test_cartridge_fd.cpp
+        runtime/src/dump.cpp
+        runtime/src/level5.cpp
+        runtime/src/log.cpp
+    )
+    target_include_directories(test_cartridge_fd PRIVATE runtime/src runtime/include)
+    target_compile_definitions(test_cartridge_fd PRIVATE IE3_TEST_ANDROID_FD CLOCKWORK_NO_SDL)
+    target_compile_options(test_cartridge_fd PRIVATE -Wall -Wextra)
+    target_link_libraries(test_cartridge_fd PRIVATE Threads::Threads)
+    add_test(NAME test_cartridge_fd COMMAND test_cartridge_fd)
+endif()

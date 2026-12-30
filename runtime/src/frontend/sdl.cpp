@@ -2023,8 +2023,12 @@ bool hand_off_or_explain(const std::string &dump_path, std::string *problem) {
     Route r = route(dump_path);
     if (r.kind == Route::HERE) return true;
     if (r.kind == Route::OTHER) {
+#if defined(__ANDROID__)
+        *problem = "Android requires a matching installed game module.";
+#else
         play_in(r.binary.c_str(), dump_path); // returns only on failure
         *problem = "Could not start " + r.binary + ".";
+#endif
         return false;
     }
     *problem = route_problem(r);
@@ -2160,9 +2164,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     s.load();
     if (cli_dump) {
+#if defined(__ANDROID__)
+        // The native host passed a private marker for an already-open SAF
+        // descriptor, not a filesystem path. Never normalize or reopen it.
+        s.game_path = cli_dump;
+#else
         std::error_code ec;
         auto absolute = std::filesystem::absolute(cli_dump, ec);
         s.game_path = ec ? cli_dump : absolute.string();
+#endif
     }
 
     Layout layout;
@@ -2323,7 +2333,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     // the launcher, unless turned off (Shift at startup or --launcher brings it back)
     bool shift = SDL_GetModState() & SDL_KMOD_SHIFT;
+#if defined(__ANDROID__)
+    bool have_dump = s.game_path == android_cartridge_source();
+#else
     bool have_dump = !s.game_path.empty() && std::filesystem::is_regular_file(s.game_path);
+#endif
     bool no_launcher = play || std::getenv("YW2_NO_LAUNCHER") != nullptr; // --play, unattended test runs
     bool launcher = !no_launcher && (s.show_launcher || force_launcher || shift || !have_dump);
     for (;;) { // until a dump this executable plays is chosen
@@ -6085,7 +6099,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         std::_Exit(code);
                     }
                 }
+#if !defined(__ANDROID__)
                 play_in(clockwork_binary, game_path);
+#endif
+                // On Android the launcher owns the game Activity and its verified
+                // document. Exit the isolated process instead of execing a PC
+                // binary with a transient descriptor source marker.
                 std::fflush(nullptr);
                 std::_Exit(0);
             } else if (act == pause_menu::Action::Quit) {

@@ -1,4 +1,5 @@
 #include "dump.h"
+#include "cartridge_fd.h"
 #include "fault_report.h"
 #include "frontend/games.h"
 #include "mods.h"
@@ -26,6 +27,11 @@
 #include <cstring>
 #include <cstdlib>
 
+#if defined(__ANDROID__)
+#include <SDL3/SDL_system.h>
+#include <jni.h>
+#endif
+
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
@@ -42,6 +48,49 @@
 
 namespace {
 GameImage game;
+
+#if defined(__ANDROID__)
+// GameActivity owns the dedicated ParcelFileDescriptor until SDL really runs
+// this entry point. Merely returning argv does not transfer ownership: if SDL
+// never starts or argv is invalid, Java closes its pending PFD on destruction.
+// This handshake detaches exactly once, with an expected-number check on Java's
+// held object; never close an arbitrary numeric descriptor supplied by argv.
+int take_verified_android_fd(int expected) {
+    auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+    if (!env) return -1;
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!activity) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return -1;
+    }
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID take = cls ? env->GetMethodID(cls, "takeVerifiedCartridgeFd", "(I)I") : nullptr;
+    if (!take || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (cls) env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+        return -1;
+    }
+    const jint owned = env->CallIntMethod(activity, take, jint(expected));
+    const bool failed = env->ExceptionCheck();
+    if (failed) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    // Java promises no exception after detaching; if JNI failed, the return
+    // value is not a valid ownership token, so do not close it by number.
+    if (failed || owned < 0) return -1;
+    if (owned != expected) { close(owned); return -1; }
+    return owned;
+}
+
+struct OwnedAndroidFd {
+    explicit OwnedAndroidFd(int value) : fd(value) {}
+    ~OwnedAndroidFd() { if (fd >= 0) close(fd); }
+    OwnedAndroidFd(const OwnedAndroidFd &) = delete;
+    OwnedAndroidFd &operator=(const OwnedAndroidFd &) = delete;
+    int fd;
+};
+#endif
 
 // on the game thread: load the dump (with its update, if there is one) and run it
 void game_main(const char *dump_path) {
@@ -156,6 +205,9 @@ int main(int argc, char **argv) {
                      argv[0]);
     };
     const char *dump = nullptr;
+#if defined(__ANDROID__)
+    std::optional<int> cartridge_descriptor;
+#endif
     bool force_launcher = false, play = false, end_of_opts = false;
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -177,6 +229,17 @@ int main(int argc, char **argv) {
         };
         if (std::strcmp(arg, "--launcher") == 0) force_launcher = true;
         else if (std::strcmp(arg, "--play") == 0) play = true; // straight into the game
+#if defined(__ANDROID__)
+        else if (std::strcmp(arg, "--cartridge-fd") == 0) {
+            const char *v = next_val(arg);
+            if (!v || cartridge_descriptor) return 2;
+            cartridge_descriptor = cartridge_fd::parse(v);
+            if (!cartridge_descriptor) {
+                std::fprintf(stderr, "Invalid Android cartridge descriptor.\n");
+                return 2;
+            }
+        }
+#endif
         else if (std::strcmp(arg, "--headless") == 0) frontend::set_headless(true);
         else if (std::strcmp(arg, "--benchmark") == 0) frontend::set_benchmark_cli(true);
         else if (std::strcmp(arg, "--data-dir") == 0) {
@@ -223,13 +286,30 @@ int main(int argc, char **argv) {
     // Android's application, not the desktop launcher, prepares the module and
     // provides the private data directory. Never fall back to spawning a tool
     // or a game executable on the phone.
-    if (!play || force_launcher || !dump || platform::data_dir_override().empty() || platform::module_dir().empty()) {
-        std::fprintf(stderr, "Android requires --play, a dump, --data-dir and --module-dir.\n");
+    if (!play || force_launcher || dump || !cartridge_descriptor || platform::data_dir_override().empty() || platform::module_dir().empty()) {
+        std::fprintf(stderr, "Android requires --play, --cartridge-fd, --data-dir and --module-dir (no dump pathname).\n");
         return 2;
     }
+    {
+        OwnedAndroidFd received(take_verified_android_fd(*cartridge_descriptor));
+        if (received.fd < 0) {
+            std::fprintf(stderr, "The verified Android cartridge descriptor is no longer available.\n");
+            return 1;
+        }
+        if (!set_android_cartridge_fd(received.fd)) {
+            std::fprintf(stderr, "The Android cartridge must be a readable, seekable local document.\n");
+            return 1;
+        }
+        // The native reader retained its own duplicate; close the transferred
+        // descriptor here, whether registration succeeded or not.
+    }
+    dump = android_cartridge_source();
     const auto route = frontend::route(dump);
     if (route.kind != frontend::Route::HERE) {
-        std::fprintf(stderr, "%s\n", frontend::route_problem(route).c_str());
+        const std::string problem = route.kind == frontend::Route::OTHER
+            ? "Android requires a matching installed game module." : frontend::route_problem(route);
+        std::fprintf(stderr, "%s\n", problem.c_str());
+        set_android_cartridge_fd(-1); // no game reader started: release the retained duplicate
         return 1;
     }
 #endif

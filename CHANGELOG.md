@@ -13,6 +13,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé
+- **Android : lire directement la cartouche autorisée.** Le moteur reçoit le descripteur déjà vérifié par le launcher, le duplique et lit en accès aléatoire sans rouvrir le chemin du fichier. Lecteurs du programme et de la RomFS indépendants ; le lanceur PC garde sa lecture habituelle. Risque de fournisseur SAF inaccessible traité ; essai sur téléphone à faire.
 - **Mac à puce Apple : le jeu ne pouvait pas démarrer** (feuille de route 2.7.c, 7.8) : ces Mac protègent la mémoire par blocs de 16 Ko, et le moteur demandait des pages de 4 Ko, comme sur la 3DS. La mémoire du jeu suit maintenant la taille du système, et le retour en arrière y garde son suivi rapide. `NTR_HOST_PAGE=16384` imite ces Mac sous Linux ; test `test_host_pages`.
 - **Écran Retina** : le menu pause se dessinait à moitié taille, en haut à gauche.
 - **Kit Mac** : un seul kit pour Apple silicon et Intel, dès macOS 11, avec SDL3 trouvé à côté du jeu (il était cherché dans Homebrew). Un rapport d'arrêt nomme aussi l'endroit sur Mac. `tools/check-macos-kit.sh` vérifie le kit sur un Mac de GitHub, sans le jeu.
