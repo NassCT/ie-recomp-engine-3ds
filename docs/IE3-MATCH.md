@@ -130,17 +130,18 @@ action started): the statistics count only open play.
 ## The statistics
 
 `speedrun_game.cpp` reads the map every frame of an 11v11 match (`ie3_match::read_sample`) into the DS engine's
-tracker (`frontend/match_stats.h`), unchanged:
+tracker (`frontend/match_stats.h`), with the same resource accounting as on DS:
 
 | Statistic | From |
 |---|---|
 | Goals | The live score |
-| Possession | Frames of open play with a holder, by his team |
+| Possession | Frames of open play with a holder, by his team; unknown until first measured, percentages sum to 100 |
 | Passes | The ball let go and taken by a teammate |
 | Balls won | The ball taken from the other team (a duel won, an interception, a loose ball) |
-| Shots | A kicked ball reaching 64 units of the rival keeper (place 1), a shot scene (main `0x00F3D6D4`, or the keeper's menu `SubPlayShootGK` `0x00F3D24C`: the team of the ball's last touch, +0x4C), or a goal |
+| Shots | A kicked ball reaching 64 units of the known rival keeper (place 1), a shot scene (main `0x00F3D6D4`, or the keeper's menu `SubPlayShootGK` `0x00F3D24C`: the team of the ball's last touch, +0x4C), or a goal |
 | Saves | A shot then held by the keeper |
-| Techniques | A player whose TP goes down |
+| Techniques | A player whose TP goes down (same roster actor) |
+| TP spent | Sum of observed TP decreases for each actor. Identity uses the player and match-record addresses and the fixed name field, not his formation place, so replacements and TP recovery are excluded. |
 
 A kick's flight ends after 240 frames of open play without a holder: a cut-in or a menu does not count, so a
 shot shown in a cut-in and then caught is still a save (on the DS cartridges, where cut-ins are short, it changes

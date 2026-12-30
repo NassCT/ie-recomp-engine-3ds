@@ -1641,6 +1641,8 @@ inline constexpr UiText kUiSpanish[] = {
      "PANTALLA TÁCTIL"},
     {"TP",
      "PT"},
+    {"TP spent",
+     "PT gastados"},
     {"Take off",
      "Quitar"},
     {"Take the ball!",

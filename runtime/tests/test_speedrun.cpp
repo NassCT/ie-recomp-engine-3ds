@@ -146,7 +146,7 @@ frontend::MatchSample sample(int holder, int team_of_holder, float bx, float by)
     s.holder_keeper = holder == 0 || holder == 11;
     s.ball_x = bx;
     s.ball_y = by;
-    s.have_keepers = true;
+    s.have_keeper[0] = s.have_keeper[1] = true;
     s.keeper_x[0] = 308;
     s.keeper_y[0] = 690;  // our keeper at the bottom
     s.keeper_x[1] = 308;
@@ -185,15 +185,35 @@ void test_match() {
     tech.tp[3] = 31;  // TP coming back is not a technique
     m.sample(tech);
     expect(us.techniques == 1 && them.techniques == 0, "one technique");
+    expect(us.tp_spent == 20 && them.tp_spent == 0, "actual TP cost, recovery does not erase it");
+    tech.who[3] = 14;
+    tech.tp[3] = 12;
+    m.sample(tech);
+    expect(us.techniques == 1 && us.tp_spent == 20, "a replaced actor is not a technique or TP spent");
     // Out of open play (a set piece): no possession counted.
     const int64_t before = us.possession_frames;
-    frontend::MatchSample set = sample(3, 0, 300, 300);
+    frontend::MatchSample set = tech;
     set.goals[0] = 1;
     set.open_play = false;
     m.sample(set);
     expect(us.possession_frames == before, "no possession outside open play");
     m.reset();
-    expect(m.team(0).goals == 0 && m.possession_percent(0) == 50, "reset");
+    expect(m.team(0).goals == 0 && m.possession_percent(0) == -1 && m.possession_percent(1) == -1, "reset, no possession yet");
+    m.sample(sample(3, 0, 300, 300));
+    for (int i = 0; i < 7; ++i) m.sample(sample(21, 1, 300, 300));
+    expect(m.possession_percent(0) == 13 && m.possession_percent(1) == 87, "shares add to 100");
+    m.reset();
+    auto held = sample(3, 0, 300, 300);
+    held.have_keeper[1] = false;
+    auto loose = sample(-1, -1, 0, 0);
+    loose.have_keeper[1] = false;
+    loose.keeper_x[1] = loose.keeper_y[1] = 0;
+    m.sample(held);
+    m.sample(loose);
+    expect(m.team(0).shots == 0, "no phantom shot against an unknown keeper");
+    loose.have_keeper[1] = true;
+    m.sample(loose);
+    expect(m.team(0).shots == 1, "a shot becomes known when its actual goal area is known");
 
     // IE3: a shot the game shows (shot_team) counts even with no kick seen; the cut-in that follows (not open
     // play, longer than a flight) does not end it, so the keeper's catch is a save.
@@ -270,10 +290,28 @@ void test_ie3_match_memory() {
     expect(s.team[0] == 0 && s.team[3] == 0 && s.team[16] == 1 && s.team[19] == 1 && s.team[4] == -1,
            "teams by id, -1 off the field");
     expect(s.tp[16] == 54 && s.tp[0] == 50, "TP by id");
-    expect(s.have_keepers && s.keeper_x[0] == 256 && s.keeper_y[0] == 333 && s.keeper_x[1] == 260 &&
+    expect(s.have_keeper[0] && s.have_keeper[1] && s.keeper_x[0] == 256 && s.keeper_y[0] == 333 && s.keeper_x[1] == 260 &&
                s.keeper_y[1] == 43,
            "the keepers are the players of place 1");
     expect(s.ball_x == 255 && s.ball_y == 224 && s.open_play, "the ball, in open play");
+    expect(s.who[0] != 0 && s.who[0] != s.who[16], "actual roster actors have different identities");
+    // The same roster memory can be reused for a different player: a lower TP is not a spend.
+    const uint32_t first = m.u32(array), first_rec = m.u32(first + im::kPlayerMatch);
+    frontend::MatchStatsTracker tracker;
+    tracker.sample(s);
+    m.w16(first_rec + im::kMatchTp, 20);
+    frontend::MatchSample used;
+    expect(im::read_sample(m, used) && used.who[0] == s.who[0], "same actor after TP decrease");
+    tracker.sample(used);
+    m.w32(first + im::kPlayerName, 0x41414141u);
+    m.w16(first_rec + im::kMatchTp, 10);
+    frontend::MatchSample replacement;
+    expect(im::read_sample(m, replacement) && replacement.who[0] != used.who[0], "name detects reused roster actor");
+    tracker.sample(replacement);
+    expect(tracker.team(0).tp_spent == 30, "only the real TP decrease of the original actor counted");
+    m.w32(array + 16 * 4, 0);
+    frontend::MatchSample one_keeper;
+    expect(im::read_sample(m, one_keeper) && one_keeper.have_keeper[0] && !one_keeper.have_keeper[1], "each keeper is independent");
     m.w32(sub, 0x00F3E21C);  // a duel (SubPlayEncount)
     m.w32(im::kVaBall + im::kBallHolder, 0xFFFFFFFFu);
     frontend::MatchSample duel;

@@ -42,7 +42,7 @@ class SpeedrunStatsTest(unittest.TestCase):
         self.assertIn('frontend::speedrun::assist("save_state")', state)
 
     def test_translated(self):
-        texts = ["Speedrun timer", "Match statistics", "MATCH STATISTICS", "Possession", "Balls won", "ASSISTED",
+        texts = ["Speedrun timer", "Match statistics", "MATCH STATISTICS", "Possession", "Balls won", "ASSISTED", "TP spent",
                  "Win:", "New run", "Chapter %d", "The end", "Speedrun", "Match"]
         for lang in ("fr", "it", "ja", "es", "de"):
             rows = catalogue(lang)

@@ -23,11 +23,12 @@ struct MatchSample {
     bool holder_keeper = false;     // the holder is his team's keeper
     float ball_x = 0, ball_y = 0;   // the ball's place, in pixels of the field
     int shot_team = -1;             // a team the game itself shows shooting now (IE3: the shot scenes), -1 none
-    bool have_keepers = false;      // keeper[] is known
+    bool have_keeper[2] = {};       // each keeper position is known independently
     float keeper_x[2] = {0, 0}, keeper_y[2] = {0, 0};  // each team's keeper (the goal he guards)
     static constexpr int kPlayers = 32;
     int tp[kPlayers];               // TP now per roster index, -1 when not on the field
     int team[kPlayers];             // 0 or 1 per roster index, -1 when not on the field
+    uint64_t who[kPlayers] = {};    // identity of the observed roster actor
     MatchSample() {
         for (int i = 0; i < kPlayers; ++i) tp[i] = team[i] = -1;
     }
@@ -40,6 +41,7 @@ struct TeamMatchStats {
     int passes = 0;       // the ball kicked and received by a teammate
     int balls_won = 0;    // the ball taken from the rival (tackle, interception, loose ball)
     int techniques = 0;   // techniques used (a player spends TP)
+    int tp_spent = 0;    // sum of observed TP decreases for the same actor
     int64_t possession_frames = 0;
 };
 
@@ -75,10 +77,14 @@ public:
         }
         // Techniques: a player of the field spending TP (TP never goes down otherwise).
         for (int i = 0; i < MatchSample::kPlayers; ++i) {
-            if (s.team[i] >= 0 && last_tp_[i] >= 0 && s.tp[i] >= 0 && s.tp[i] < last_tp_[i] && s.team[i] == last_team_[i])
+            if (s.team[i] >= 0 && s.team[i] < 2 && last_tp_[i] >= 0 && s.tp[i] >= 0 &&
+                s.tp[i] < last_tp_[i] && s.team[i] == last_team_[i] && s.who[i] == last_who_[i]) {
                 ++team_[s.team[i]].techniques;
+                team_[s.team[i]].tp_spent += last_tp_[i] - s.tp[i];
+            }
             last_tp_[i] = s.tp[i];
             last_team_[i] = s.team[i];
+            last_who_[i] = s.who[i];
         }
         if (s.holder_team >= 0 && s.open_play) ++team_[s.holder_team].possession_frames;
         if (scored) {  // the goal ends the ball's story: the kick-off starts a new one
@@ -124,8 +130,8 @@ public:
                 ++team_[s.shot_team].shots;
             }
             if (flight_team_ >= 0) {
-                if (!flight_shot_ && s.have_keepers) {
-                    const int rival = 1 - flight_team_;
+                const int rival = 1 - flight_team_;
+                if (!flight_shot_ && s.have_keeper[rival]) {
                     const float dx = s.ball_x - s.keeper_x[rival], dy = s.ball_y - s.keeper_y[rival];
                     if (std::sqrt(dx * dx + dy * dy) < shot_range_) {
                         flight_shot_ = true;
@@ -146,11 +152,13 @@ public:
     // For a copy that is shown: the score without a goal the player has not seen yet.
     void show_goals(int home, int away) { team_[0].goals = home, team_[1].goals = away; }
     int64_t frames() const { return frames_; }
-    // The share of the ball (0-100) of team `t`, 50 before anyone had it.
+    // The share of the ball (0-100) of team `t`, -1 until measured.
+    // Round one team and take the complement: the displayed shares always sum to 100.
     int possession_percent(int t) const {
         const int64_t total = team_[0].possession_frames + team_[1].possession_frames;
-        if (total <= 0) return 50;
-        return int(std::lround(100.0 * double(team_[t & 1].possession_frames) / double(total)));
+        if (total <= 0) return -1;
+        const int home = int(std::lround(100.0 * double(team_[0].possession_frames) / double(total)));
+        return (t & 1) ? 100 - home : home;
     }
 
 private:
@@ -166,6 +174,7 @@ private:
     int loose_from_ = -1;    // the team that held the ball last
     int last_tp_[MatchSample::kPlayers] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    uint64_t last_who_[MatchSample::kPlayers] = {};
     int last_team_[MatchSample::kPlayers] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                              -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };
