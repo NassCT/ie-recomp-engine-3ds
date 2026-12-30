@@ -1972,14 +1972,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto init_achievements_runtime = [&](uint64_t program_id, const KnownDump *known) {
         std::filesystem::path exe_dir;
         if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
-        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         auto &ach = achievements::manager();
+        const char *tile = ie_recomp_tile_slug(program_id);
+        if (!tile) {
+            // No GO achievements are defined; don't load IE3 progress or open an unsupported hub session.
+            ach.load_definitions({});
+            ach.load_state({});
+            return;
+        }
+        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         const bool loaded = !def_path.empty() && ach.load_definitions(def_path);
         const std::filesystem::path state_path = platform::game_dir(program_id) / "achievements.json";
         ach.load_state(state_path);
-        const char *tile = ie_recomp_tile_slug(program_id);
-        if (!tile) tile = ie_stem(program_id);
-        const std::string rl_game = tile ? (std::string("ie-recomp--") + tile) : std::string("ie-recomp--ie3");
+        const std::string rl_game = std::string("ie-recomp--") + tile;
         const std::string rl_ver = (known && known->version && *known->version) ? known->version : "ie3_eur";
         ach.set_rl_info(rl_game, rl_ver);
         ach.init_rl_session();
