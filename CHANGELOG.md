@@ -7,6 +7,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 
 ### Ajouté
+- **Android : préparation locale d’IE3 (en développement)**. Une bibliothèque ARM64 sans jeu réutilise le compilateur LLVM du kit DS, lit la cartouche par descripteur, génère le C par petites unités, reprend les objets compilés et prépare le module ABI 3 de l’édition reconnue. Le kit ne contient ni cartouche ni code de jeu. Essai sur téléphone nécessaire.
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé

@@ -150,3 +150,46 @@ Implemented:
 Still to write:
 1. Game-memory area detection for Discord `set_place` and story-flag addresses for achievements.
 2. Release workflow publishing the kit, after the owner's go-ahead.
+
+## Android: local preparation (development)
+
+The 3DS module uses the same Android app and ABI v3 as the PC-to-phone path.
+The phone compiler is a separate, game-free Rust library (`libie3_prepare.so`)
+that calls the existing DS kit's `ie_cc_compile` and `ie_cc_link` C API. The
+app passes a seekable SAF file descriptor, a private work directory and the
+verified kit fingerprint. It does not execute a downloaded tool or copy the
+whole cartridge. Both program ID and product code must match one of the six
+European editions, and the original image's SHA-256 is kept in `module.json`.
+The game still reads the original cartridge when played.
+
+The pipeline extracts only code, uses the same function discovery and C emitter
+as the desktop, then compiles AArch64 units in the isolated compiler process
+(one or two workers). C chunks are streamed and split at whole-function
+boundaries to limit memory. Cancellation preserves complete objects; a cache
+contains a fingerprint of every generated source, the cartridge and the kit.
+Linking checks the module's ARM64 ELF, 16 KiB-compatible segments and exported
+`clockwork_module` function. Only its library, manifest and optional achievement
+rules are staged for the app's `ModuleStore`; no ROM, RomFS or extracted asset is
+part of the module. The work files are removed after the module becomes ready.
+
+To assemble a development extension, use the already installed Android NDK r29
+and Rust `aarch64-linux-android` target (no SDK is redistributed):
+
+```sh
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384'
+cargo build --locked --release --package ie3-phone --target aarch64-linux-android
+python3 tools/phone_kit.py pack --ndk "$NDK" --out build/phone-3ds/pack
+python3 tools/phone_kit.py extend --pack build/phone-3ds/pack \
+    --preparer target/aarch64-linux-android/release/libie3_prepare.so \
+    --ds-kit "$DS_KIT" --ds-sha256 "$DS_KIT_SHA256" --out build/phone-3ds/preparation.iekit
+```
+
+The resulting private test kit is still one pinned archive, which the app must
+be built for. Its 3DS extension holds only project code, minimal C declarations
+and symbol-only stubs for Android system libraries (no NDK runtime or game
+content). The existing DS packs and compiler are retained. The kit builder
+checks the exact pack inventory, source hashes, ELF alignment, size and hashes.
+A physical Android handset is still required to validate local compilation,
+loading, thermal behavior, controls and play; a build or synthetic test does not
+establish these results.

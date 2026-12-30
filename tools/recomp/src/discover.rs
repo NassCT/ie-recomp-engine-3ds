@@ -307,8 +307,16 @@ impl<'a> Discoverer<'a> {
         (self.rejected.len() + self.implausible.len() - thumb, thumb)
     }
 
+    #[cfg(test)]
     pub fn run(&mut self) {
+        self.run_with(&mut || Ok(())).expect("non-cancellable discovery");
+    }
+
+    fn run_with(&mut self, checkpoint: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let mut visited = 0usize;
         loop {
+            if visited & 127 == 0 { checkpoint()?; }
+            visited += 1;
             let (entry, thumb, trusted) = match self.trusted.pop() {
                 Some((a, t)) => (a, t, true),
                 None => match self.untrusted.pop() {
@@ -365,6 +373,7 @@ impl<'a> Discoverer<'a> {
                 self.queue_following(end, thumb);
             }
         }
+        Ok(())
     }
 
     /// Gap filling, chained: after a function ends, try the next unclaimed address (past any
@@ -1193,43 +1202,52 @@ pub struct Discovery {
 /// Full discovery: direct calls from the entry point, then pointer seeding, repeated with
 /// an updated set of noreturn functions until that set is stable.
 pub fn discover(image: &Image) -> Discovery {
+    discover_with(image, &mut || Ok(())).expect("non-cancellable discovery")
+}
+
+/// Same analysis as the desktop command, with cooperative cancellation during
+/// function discovery and between rounds of pointer seeding.
+pub fn discover_with(image: &Image, checkpoint: &mut dyn FnMut() -> Result<(), String>) -> Result<Discovery, String> {
     let mut noreturn = HashSet::new();
     let mut passes = 0;
     loop {
+        checkpoint()?;
         passes += 1;
         let mut d = Discoverer::new(image, &noreturn);
         if let Some(entry) = image.entry {
             d.add_entry(entry, false);
         }
-        d.run();
+        d.run_with(checkpoint)?;
         // exports: what other modules call, found by no call in this code
         d.add_candidates(&image.seeds);
-        d.run();
+        d.run_with(checkpoint)?;
 
         // ARM candidates first: their evidence is stronger, and ARM code read as Thumb
         // often decodes cleanly, so Thumb candidates must not claim bytes ARM code owns
         loop {
+            checkpoint()?;
             while d.seed_pointers(false) > 0 {
-                d.run();
+                checkpoint()?;
+                d.run_with(checkpoint)?;
             }
             if d.seed_pointers(true) == 0 && !d.add_initializers() {
                 break;
             }
-            d.run();
+            d.run_with(checkpoint)?;
         }
         let (rejected_arm, rejected_thumb) = d.rejected_counts();
         let direct = d.trusted_count();
         let analysis = d.finish();
         let found = noreturn_functions(&analysis.functions);
         if found == noreturn || passes == 10 {
-            return Discovery {
+            return Ok(Discovery {
                 analysis,
                 direct,
                 rejected_arm,
                 rejected_thumb,
                 noreturn,
                 passes,
-            };
+            });
         }
         noreturn = found;
     }
