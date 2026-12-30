@@ -160,6 +160,7 @@ struct IeConfigValues {
     int color_strength = 100;             // 0..100
     int ui_scale = 100;                   // 75..200
     bool high_contrast = false;
+    bool match_markers = false;           // trial: distinct visual button-play markers
     bool reduce_flashes = false;
     bool hold_toggles = false;
 

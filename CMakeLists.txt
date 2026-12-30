@@ -513,6 +513,10 @@ else()
 endif()
 add_test(NAME test_screen_layout COMMAND test_screen_layout)
 
+add_executable(test_match_marker_geometry runtime/tests/test_match_marker_geometry.cpp)
+target_include_directories(test_match_marker_geometry PRIVATE runtime/src)
+add_test(NAME test_match_marker_geometry COMMAND test_match_marker_geometry)
+
 add_executable(test_phone_controls runtime/tests/test_phone_controls.cpp)
 target_include_directories(test_phone_controls PRIVATE runtime/src)
 if(MSVC)

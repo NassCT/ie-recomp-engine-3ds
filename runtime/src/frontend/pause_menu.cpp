@@ -3075,6 +3075,9 @@ void draw_accessibility_page() {
     }
     changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
                           ui::L("This menu on a plain black frame, with brighter text and a thicker outline. On phones, touch controls use white symbols and stronger outlines."));
+    if (trials_shown())
+        changed |= toggle_row("a11y_match_markers",ui::L("Distinct match markers"),s.match_markers,
+                              ui::L("A white chevron marks the controlled player; a hollow diamond marks the pass target. Only for the existing button-play indicators."));
     section_header(ui::L("COLOURS AND FLASHES"));
     static const char *const kFilters[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
     int filter_idx = 0;
@@ -4072,6 +4075,7 @@ void restore_page() {
         s.color_strength = d.color_strength;
         s.ui_scale = d.ui_scale;
         s.high_contrast = d.high_contrast;
+        s.match_markers = d.match_markers;
         s.reduce_flashes = d.reduce_flashes;
         s.hold_toggles = d.hold_toggles;
         s.save();
