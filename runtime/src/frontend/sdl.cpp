@@ -41,6 +41,7 @@
 #include "memory.h"
 #include "saves.h"
 #include "screen_layout.h"
+#include "phone_controls.h"
 #include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
@@ -1185,6 +1186,10 @@ struct Layout {
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
     std::string game; // GameInfo::id, for its layout profile
+    bool phone_enabled = false, phone_visible = true;
+    float phone_w = 0, phone_h = 0;
+    Rect phone_safe{};
+    phone::Geometry phone_geometry;
 
     // logical canvas size and where each screen goes; computed by update()
     float w = 0, h = 0;
@@ -1228,6 +1233,14 @@ struct Layout {
 
     void update() {
         const Settings &s = settings();
+        if (phone_enabled && phone_w > 0 && phone_h > 0) {
+            const phone::Arrangement a = s.screen_layout == "stacked" ? phone::Arrangement::Stacked
+                                         : s.screen_layout == "side-by-side" ? phone::Arrangement::SideBySide
+                                         : phone::Arrangement::Auto;
+            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens);
+            apply_result(phone_geometry.screens);
+            return;
+        }
         const float W[2] = {top_width, bottom_width}, H = float(SCREEN_HEIGHT);
         src[0] = {0, 0, W[0], H}, src[1] = {0, 0, W[1], H};
         alpha[0] = alpha[1] = 1;
@@ -1506,6 +1519,65 @@ void fill_ring(SDL_Renderer *r, float cx, float cy, float outer, float inner, SD
         std::copy(quad, quad + 6, index + i * 6);
     }
     SDL_RenderGeometry(r, nullptr, v, kSides * 2, index, kSides * 6);
+}
+
+// The touch pad uses the same geometry as input; no textures or game assets
+// are needed. Drawn in reserved space with a legible high-contrast hit state.
+void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active) {
+    SDL_BlendMode blend;
+    SDL_GetRenderDrawBlendMode(renderer, &blend);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    auto tint = [&](SDL_FColor c) { SDL_SetRenderDrawColorFloat(renderer, c.r, c.g, c.b, c.a); };
+    auto rect = [&](float x, float y, float w, float h, SDL_FColor c) {
+        const SDL_FRect r{x, y, w, h}; tint(c); SDL_RenderFillRect(renderer, &r);
+    };
+    constexpr SDL_FColor navy{.055f, .10f, .19f, .96f}, edge{.36f, .51f, .69f, .96f};
+    constexpr SDL_FColor active{.06f, .47f, .76f, 1}, ink{.92f, .97f, 1, 1};
+    for (const phone::Button &b : geometry.buttons) {
+        const bool held = pad.pressed(b.control) || (ff_active && b.control == phone::Control::FastForward);
+        const SDL_FColor fill = held ? active : navy;
+        const SDL_FColor outline = held ? ink : edge;
+        const float line = std::max(1.0f, std::min(b.rx, b.ry) * .075f);
+        if (b.shape == phone::Shape::Round) {
+            fill_ring(renderer, b.x, b.y, b.rx, 0, outline);
+            fill_ring(renderer, b.x, b.y, b.rx - line, 0, fill);
+            if (b.control == phone::Control::Circle) {
+                const auto [x, y] = pad.direction(geometry, b.control);
+                fill_ring(renderer, b.x + x * b.rx * .53f, b.y + y * b.ry * .53f, b.rx * .38f, 0, ink);
+                fill_ring(renderer, b.x + x * b.rx * .53f, b.y + y * b.ry * .53f, b.rx * .31f, 0, held ? active : edge);
+            }
+        } else if (b.shape == phone::Shape::Cross) {
+            const float bar = b.rx * .39f;
+            rect(b.x - b.rx, b.y - bar, b.rx * 2, bar * 2, outline);
+            rect(b.x - bar, b.y - b.ry, bar * 2, b.ry * 2, outline);
+            rect(b.x - b.rx + line, b.y - bar + line, b.rx * 2 - 2 * line, bar * 2 - 2 * line, fill);
+            rect(b.x - bar + line, b.y - b.ry + line, bar * 2 - 2 * line, b.ry * 2 - 2 * line, fill);
+            const auto [dx, dy] = pad.direction(geometry, b.control);
+            if (held) fill_ring(renderer, b.x + dx * b.rx * .58f, b.y + dy * b.ry * .58f, line * 1.8f, 0, ink);
+        } else {
+            // Rounded ends, with the body's rectangular part joining them.
+            const float center = std::max(0.0f, b.rx - b.ry);
+            fill_ring(renderer, b.x - center, b.y, b.ry, 0, outline);
+            fill_ring(renderer, b.x + center, b.y, b.ry, 0, outline);
+            rect(b.x - center, b.y - b.ry, 2 * center, 2 * b.ry, outline);
+            fill_ring(renderer, b.x - center, b.y, b.ry - line, 0, fill);
+            fill_ring(renderer, b.x + center, b.y, b.ry - line, 0, fill);
+            rect(b.x - center, b.y - b.ry + line, 2 * center, 2 * (b.ry - line), fill);
+        }
+        if (*b.label) {
+            // SDL's tiny built-in font is scaled to the control, not the game
+            // texture. Restore the renderer's scale before any other draw.
+            const float n = float(std::strlen(b.label));
+            const float text_scale = std::max(.5f, std::min(b.ry * 1.08f / 8, b.rx * 1.62f / (8 * n)));
+            float sx = 1, sy = 1;
+            SDL_GetRenderScale(renderer, &sx, &sy);
+            SDL_SetRenderScale(renderer, sx * text_scale, sy * text_scale);
+            tint(ink);
+            SDL_RenderDebugText(renderer, b.x / text_scale - n * 4, b.y / text_scale - 4, b.label);
+            SDL_SetRenderScale(renderer, sx, sy);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, blend);
 }
 
 // The controller's stylus cursor over the bottom screen drawn at `dst` (showing the part
@@ -2050,6 +2122,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::_Exit(0);
     }
     const bool ie_mode = platform::ie_recomp_mode();
+#ifdef __ANDROID__
+    const bool phone_mode = true;
+#else
+    const char *phone_test = std::getenv("NTR_PHONE_CONTROLS"); // desktop integration test only
+    const bool phone_mode = phone_test && std::strcmp(phone_test, "1") == 0;
+#endif
+    // Route real fingers ourselves: a mouse generated from the first finger
+    // would otherwise press the stylus while the virtual circle pad is held.
+    if (phone_mode) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
@@ -2080,6 +2164,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
 
     Layout layout;
+    layout.phone_enabled = phone_mode;
+    phone::Pad phone_pad;
+    std::optional<phone::FingerId> phone_ui_finger;
+    bool resume_phone_on_foreground = false, phone_background = false;
     layout.update();
     // the controller's stylus cursor ([gamepad] cursor_stick, cursor_speed, cursor_acceleration)
     StylusCursor stylus;
@@ -2102,7 +2190,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // whole multiples only (also in the second window), as on the DS games.
     auto scaled_layout = [&] {
         const std::string layout = s.layout_in_use();
-        return !s.second_window && (layout == "stacked" || layout == "side-by-side");
+        return !phone_mode && !s.second_window && (layout == "stacked" || layout == "side-by-side");
     };
     int applied_window_scale = 0; // the window_scale the window was last sized to (0: none)
     auto main_presentation = [&] {
@@ -2124,6 +2212,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                           int(layout.w * scale), int(layout.h * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) fatal("cannot create window: %s", SDL_GetError());
+    auto refresh_phone_window = [&] {
+        if (!phone_mode) return;
+        int ww = 0, wh = 0;
+        if (!SDL_GetWindowSize(window, &ww, &wh) || ww <= 0 || wh <= 0) return;
+        SDL_Rect safe{0, 0, ww, wh};
+        SDL_GetWindowSafeArea(window, &safe);
+        const Rect next{float(safe.x), float(safe.y), float(safe.w), float(safe.h)};
+        if (layout.phone_w != ww || layout.phone_h != wh || layout.phone_safe.x != next.x || layout.phone_safe.y != next.y ||
+            layout.phone_safe.w != next.w || layout.phone_safe.h != next.h) {
+            phone_pad.reset();
+            layout.phone_w = float(ww); layout.phone_h = float(wh); layout.phone_safe = next;
+        }
+    };
+    refresh_phone_window();
+    if (phone_mode) s.second_window = false;
     if (scaled_layout()) applied_window_scale = std::clamp(s.window_scale, 1, 4);
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
@@ -2289,7 +2392,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mailbox ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_IMMEDIATE);
     };
     apply_vsync();
-    SDL_SetWindowFullscreen(window, s.fullscreen); // the game's own choice, whatever the launcher was
+    SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen); // phones always use the available window
     pica::set_widescreen_margin(s.widescreen_margin);
     pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
     pica::set_smooth_textures(s.smooth_textures);
@@ -2346,6 +2449,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     update_audio_focus_gain();
     layout.game = game_id;
+    refresh_phone_window();
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     const char *rname = SDL_GetRendererName(renderer);
@@ -2615,6 +2719,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     // applies a layout change without touching disk; relayout() also persists explicit user edits
     auto apply_layout = [&] {
+        if (phone_mode) {
+            refresh_phone_window();
+            s.second_window = false;
+            close_second_window();
+            layout.update();
+            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
+            return;
+        }
         float old_w = layout.w, old_h = layout.h;
         if (s.second_window) {
             if (!open_second_window()) {
@@ -3233,6 +3345,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pip_dragging = false;
         pip_edit_hold_until = 0;
         touch_router.reset();
+        phone_pad.reset();
+        phone_ui_finger.reset();
         next_present_ns = 0;
         last_present_ns = 0;
         auto_prev_present_ns = 0;
@@ -3354,7 +3468,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     menu_cb.on_display_changed = [&] {
         display_metrics(window, disp_aspect, disp_hz);
         s.sync_effective_display(disp_aspect, disp_hz);
-        SDL_SetWindowFullscreen(window, s.fullscreen);
+        SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
         apply_vsync();
         next_present_ns = 0;
         last_present_ns = 0;
@@ -3850,7 +3964,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 photo_st.dirty = true;
             } else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
                 s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                SDL_SetWindowFullscreen(window, s.fullscreen);
+                SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
                 s.save();
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -3903,7 +4017,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             else if (matches_shortcut_key(s, SC_SCREENSHOT, sc)) capture_requested = true;
             else if (matches_shortcut_key(s, SC_FULLSCREEN, sc)) {
                 s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                SDL_SetWindowFullscreen(window, s.fullscreen);
+                SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
                 s.save();
             }
         } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
@@ -4033,7 +4147,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             s.swap_screens = !s.swap_screens, relayout();
         if (matches_shortcut_pad(s, SC_FULLSCREEN, code)) {
             s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-            SDL_SetWindowFullscreen(window, s.fullscreen);
+            SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
             s.save();
         }
         if (matches_shortcut_pad(s, SC_SCREENSHOT, code)) capture_requested = true;
@@ -4348,6 +4462,28 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             pause_menu::track_input_device(e);
+            if (phone_mode && (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                               e.type == SDL_EVENT_WINDOW_SAFE_AREA_CHANGED)) {
+                if (e.window.windowID == main_win_id) apply_layout();
+            }
+            if (phone_mode && e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                // Release every held finger and suspend the game/audio before
+                // Android sends the activity to the background.
+                if (!phone_background) resume_phone_on_foreground = !paused;
+                phone_background = true;
+                phone_pad.reset();
+                phone_ui_finger.reset();
+                if (!paused) set_game_paused(true, false);
+                continue;
+            }
+            if (phone_mode && e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                phone_background = false;
+                if (resume_phone_on_foreground) set_game_paused(false);
+                resume_phone_on_foreground = false;
+                apply_layout();
+                continue;
+            }
+            if (phone_mode && e.type == SDL_EVENT_TERMINATING) clean_shutdown(0, "Android activity terminated");
             if (e.type == SDL_EVENT_QUIT) {
                 if (hold_close()) continue;
                 clean_shutdown(0, termination_requested ? "terminated by signal" : "closed the window");
@@ -4407,6 +4543,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!focus.any()) {
                     pip_dragging = false;
                     touch_router.reset();
+                    phone_pad.reset();
+                    phone_ui_finger.reset();
                     auto_prev_present_ns = 0;
                     restart_auto_res();
                 }
@@ -4433,6 +4571,70 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 update_audio_focus_gain();
                 if (paused && !freeze_view && !is_second_window_event(e)) pause_menu::handle_event(e);
                 continue;
+            }
+
+            if (phone_mode && (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
+                               e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED)) {
+                const auto finger = e.tfinger;
+                if (finger.windowID && finger.windowID != main_win_id) continue;
+                const phone::FingerId id{uint64_t(finger.touchID), uint64_t(finger.fingerID)};
+                const bool down = e.type == SDL_EVENT_FINGER_DOWN;
+                const bool motion = e.type == SDL_EVENT_FINGER_MOTION;
+                const bool cancelled = e.type == SDL_EVENT_FINGER_CANCELED;
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(window, &ww, &wh);
+                const float wx = finger.x * ww, wy = finger.y * wh;
+                if (paused || photo_st.active || goal_replay::active() || (page.shown && !page.view.behind)) {
+                    // The native pause menu and native game pages still receive
+                    // normal pointer events. Only one finger owns their pointer.
+                    if (down && !phone_ui_finger) phone_ui_finger = id;
+                    if (!phone_ui_finger || *phone_ui_finger != id) continue;
+                    SDL_Event move{};
+                    move.type = SDL_EVENT_MOUSE_MOTION;
+                    move.motion.windowID = main_win_id;
+                    move.motion.which = SDL_TOUCH_MOUSEID;
+                    move.motion.x = wx; move.motion.y = wy;
+                    move.motion.xrel = finger.dx * ww; move.motion.yrel = finger.dy * wh;
+                    move.motion.state = (motion || down) ? SDL_BUTTON_LMASK : 0;
+                    if (motion) e = move;
+                    else {
+                        if (down) {
+                            // ImGui uses the most recent motion for a click.
+                            if (paused && !freeze_view) pause_menu::handle_event(move);
+                            else if (photo_st.active) pause_menu::handle_photo_event(move);
+                            else page_event(move);
+                        }
+                        e = {};
+                        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                        e.button.windowID = main_win_id;
+                        e.button.which = SDL_TOUCH_MOUSEID;
+                        e.button.button = SDL_BUTTON_LEFT;
+                        e.button.down = down;
+                        e.button.clicks = 1;
+                        e.button.x = wx; e.button.y = wy;
+                        if (!down) phone_ui_finger.reset();
+                    }
+                } else {
+                    float x = 0, y = 0;
+                    SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &x, &y);
+                    if (down) phone_pad.down(layout.phone_geometry, id, x, y);
+                    else if (motion) phone_pad.move(id, x, y);
+                    else phone_pad.up(id, cancelled);
+                    if (auto action = phone_pad.action()) {
+                        if (*action != phone::Control::FastForward) phone_pad.reset();
+                        if (*action == phone::Control::Menu) open_menu();
+                        else if (*action == phone::Control::Layout) {
+                            s.screen_layout = layout.phone_geometry.stacked ? "side-by-side" : "stacked";
+                            relayout();
+                        } else if (*action == phone::Control::FastForward) {
+                            ff_state.toggle();
+                        } else if (*action == phone::Control::Hide) {
+                            layout.phone_visible = !layout.phone_visible;
+                            apply_layout();
+                        }
+                    }
+                    continue;
+                }
             }
 
             if (page_event(e)) continue;
@@ -4486,7 +4688,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                 }
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
-                    matches_shortcut_key(s, SC_MENU, int(e.key.scancode))) {
+                    (matches_shortcut_key(s, SC_MENU, int(e.key.scancode)) || (phone_mode && e.key.scancode == SDL_SCANCODE_AC_BACK))) {
                     trigger_menu();
                     continue;
                 }
@@ -4513,7 +4715,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (e.key.repeat) break;
                 if (matches_shortcut_key(s, SC_FULLSCREEN, int(e.key.scancode))) {
                     s.fullscreen = !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
-                    SDL_SetWindowFullscreen(window, s.fullscreen);
+                    SDL_SetWindowFullscreen(window, phone_mode || s.fullscreen);
                     s.save();
                 }
                 if (!(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
@@ -4596,6 +4798,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
 
+        if (phone_background) {
+            SDL_Delay(50);
+            continue;
+        }
         // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
         sync_discord_place(false);
 
@@ -4894,6 +5100,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 pen_blocked = stylus.pen && (our_commands || pen_blocked);
                 if (our_commands || pen_blocked) in.touching = false;
+            }
+            if (phone_mode && focus.any()) {
+                const Input touch = phone_pad.sample(layout.phone_geometry);
+                in.buttons |= touch.buttons;
+                if (touch.circle_x || touch.circle_y) in.circle_x = touch.circle_x, in.circle_y = touch.circle_y;
+                if (touch.touching && !our_commands) {
+                    in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y;
+                    mouse_touching = true;
+                }
             }
             // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
             // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse
@@ -5353,6 +5568,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             draw_second_window(paused, want_sub_capture ? &captured_sub_surf : nullptr);
         }
         if (live) note_picture();
+        if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
+            draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active);
         // YW2_WINDOW_SCREENSHOT=<prefix>:<frame>[:<every>:<count>]: saves what the window shows
         // at game frame <frame> (then every <every> frames, <count> times) as <prefix>N.png, then quits
         static const char *window_shot = std::getenv("YW2_WINDOW_SCREENSHOT");

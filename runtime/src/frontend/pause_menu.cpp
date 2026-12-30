@@ -1376,8 +1376,13 @@ bool screens_rows() {
     bool changed = false;
     section_header(ui::L("WINDOW"), true);
 
+#ifdef __ANDROID__
+    bool fullscreen = true;
+    toggle_row("disp_fs", ui::L("Fullscreen"), fullscreen, ui::L("Always fullscreen on a phone."), true);
+#else
     changed |= toggle_row("disp_fs", ui::L("Fullscreen"), s.fullscreen,
                           ui::L("Off: the game is in a window. F11 switches during the game."));
+#endif
 
     int ws_idx = (s.widescreen_mode == "16:10") ? 1
                  : (s.widescreen_mode == "16:9") ? 2
@@ -1385,7 +1390,11 @@ bool screens_rows() {
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
     const bool wide = s.widescreen_shape != "off";
+#ifdef __ANDROID__
+    std::string ws_hint = ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.");
+#else
     std::string ws_hint = ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
+#endif
     if (s.widescreen_mode == "auto") ws_hint += std::string(" ") + ui::L("In use: ") + (wide ? s.widescreen_shape : std::string(ui::L("Off")));
     if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
                    ws_hint.c_str())) {
@@ -1393,6 +1402,23 @@ bool screens_rows() {
         s.widescreen_mode = kWs[ws_idx];
         changed = true;
     }
+#ifdef __ANDROID__
+    bool unavailable = false;
+    toggle_row("disp_secwin", ui::L("Second window"), unavailable, ui::L("Not available on this device."), true);
+    int lay_idx = s.screen_layout == "stacked" ? 1 : s.screen_layout == "side-by-side" ? 2 : 0;
+    if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx,
+                   {ui::L("Auto"), ui::L("Stacked (3DS)"), ui::L("Side by side")},
+                   ui::L("Auto keeps the touch controls below the screens in portrait, beside them in landscape."))) {
+        static const char *const kLayouts[] = {"hybrid", "stacked", "side-by-side"};
+        s.screen_layout = kLayouts[lay_idx];
+        changed = true;
+    }
+    changed |= toggle_row("disp_swap", ui::L("Swap the screens"), s.swap_screens,
+                          ui::L("The top and bottom screens trade places."));
+    int size = 0;
+    choice_row("disp_winsize", ui::L("Window size"), size, {ui::L("Auto")}, ui::L("Not available on this device."), true);
+    toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), unavailable, ui::L("Not available on this device."), true);
+#else
     // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
     // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
     if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
@@ -1432,6 +1458,7 @@ bool screens_rows() {
         changed |= toggle_row("disp_integer", ui::L("Pixel-perfect scaling"), s.integer_scale,
                               ui::L("Enlarges only by whole multiples so every pixel has the same size; black bands fill the rest."));
     }
+#endif
     return changed;
 }
 

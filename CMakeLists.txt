@@ -513,6 +513,16 @@ else()
 endif()
 add_test(NAME test_screen_layout COMMAND test_screen_layout)
 
+add_executable(test_phone_controls runtime/tests/test_phone_controls.cpp)
+target_include_directories(test_phone_controls PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_phone_controls PRIVATE /W4)
+else()
+    target_compile_options(test_phone_controls PRIVATE -Wall -Wextra)
+    target_link_libraries(test_phone_controls PRIVATE m)
+endif()
+add_test(NAME test_phone_controls COMMAND test_phone_controls)
+
 add_executable(test_stylus_cursor
     runtime/tests/test_stylus_cursor.cpp
 )

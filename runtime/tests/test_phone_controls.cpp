@@ -1,0 +1,117 @@
+#include "frontend/phone_controls.h"
+
+#include <cstdlib>
+#include <cstdio>
+
+#define CHECK(condition) do { if (!(condition)) { \
+    std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #condition); std::abort(); \
+} } while (0)
+
+using namespace frontend;
+using namespace frontend::phone;
+
+static Rect bounds(const phone::Button &b) { return {b.x-b.rx, b.y-b.ry, b.rx*2, b.ry*2}; }
+static const phone::Button &find(const Geometry &g, Control c) {
+    for (const phone::Button &b : g.buttons) if (b.control == c) return b;
+    std::abort();
+}
+static bool within(const Rect &r, const Rect &safe) {
+    constexpr float eps = .01f;
+    return r.x >= safe.x-eps && r.y >= safe.y-eps && r.x+r.w <= safe.x+safe.w+eps && r.y+r.h <= safe.y+safe.h+eps;
+}
+static void geometry() {
+    const std::pair<int,int> sizes[] = {{1080,2340},{2340,1080},{1200,1600},{1600,1200},{1280,720},{720,1280},{360,640},{640,360},{300,300}};
+    for (auto [w,h] : sizes) {
+        const Rect safe{float(w)*.025f,float(h)*.035f,float(w)*.94f,float(h)*.925f};
+        for (auto a : {Arrangement::Auto, Arrangement::Stacked, Arrangement::SideBySide}) {
+            for (bool visible : {true,false}) for (bool swap : {true,false}) {
+                for (float bw : {320.f, 428.f, 560.f}) {
+                    const auto g = make_layout(float(w),float(h),safe,400,bw,a,visible,swap);
+                    CHECK(g.screens.shown[0] && g.screens.shown[1]);
+                    for (int i=0;i<2;++i) {
+                        auto r=g.screens.rect[i];
+                        CHECK(r.w>0 && r.h>0 && within(r,safe));
+                        CHECK(std::abs(r.w/r.h-g.screens.src[i].w/240.f)<.001f);
+                    }
+                    CHECK(!rects_overlap(g.screens.rect[0],g.screens.rect[1]));
+                    for (size_t i=0;i<g.buttons.size();++i) {
+                        const auto r=bounds(g.buttons[i]);
+                        CHECK(within(r,safe));
+                        CHECK(!rects_overlap(r,g.screens.rect[0]));
+                        CHECK(!rects_overlap(r,g.screens.rect[1]));
+                        for (size_t j=0;j<i;++j) CHECK(!rects_overlap(r,bounds(g.buttons[j])));
+                    }
+                    CHECK(g.buttons.size()==(visible?size_t(Control::Count):1u));
+                }
+            }
+        }
+    }
+}
+static void simultaneous_inputs() {
+    const auto g = make_layout(2340,1080,{100,20,2140,1040},400,428,Arrangement::Auto,true);
+    Pad p;
+    const auto &c=find(g,Control::Circle), &a=find(g,Control::A), &r=find(g,Control::R), &d=find(g,Control::Dpad);
+    const Rect b=g.screens.rect[1];
+    p.down(g,{1,1},c.x+c.rx*.8f,c.y-c.ry*.4f);
+    p.down(g,{1,2},a.x,a.y);
+    p.down(g,{2,1},r.x,r.y); // same finger ID, different touch device
+    p.down(g,{1,3},b.x+b.w*.5f,b.y+b.h*.5f);
+    auto in=p.sample(g);
+    CHECK((in.buttons & (BTN_A|BTN_R))==(BTN_A|BTN_R));
+    CHECK(in.circle_x==125 && in.circle_y==62);
+    CHECK(in.touching && std::abs(int(in.touch_x)-160)<=1 && std::abs(int(in.touch_y)-120)<=1);
+    p.down(g,{1,4},b.x+10,b.y+10); // second stylus is ignored
+    p.move({1,3},b.x-30,b.y+b.h+30); // captured stroke clamps to the bottom-left edge
+    in=p.sample(g);
+    CHECK(in.touching && in.touch_x==0 && in.touch_y==239);
+    p.up({1,2}); p.up({2,1}); p.up({1,3});
+    in=p.sample(g);
+    CHECK(!in.touching && !(in.buttons&(BTN_A|BTN_R)) && in.circle_x==125);
+    p.move({1,4},b.x+b.w/2,b.y+b.h/2);
+    CHECK(!p.sample(g).touching);
+    p.move({1,1},b.x,b.y); // a joystick finger does not turn into a stylus
+    in=p.sample(g);
+    CHECK(!in.touching && (in.circle_x || in.circle_y));
+    p.down(g,{1,5},d.x+d.rx*.7f,d.y+d.ry*.7f);
+    in=p.sample(g);
+    CHECK((in.buttons & (BTN_RIGHT|BTN_DOWN)) == (BTN_RIGHT|BTN_DOWN));
+    CHECK(!(in.buttons & (BTN_UP|BTN_LEFT)));
+    p.move({1,5},d.x,d.y);
+    CHECK(!(p.sample(g).buttons & (BTN_RIGHT|BTN_DOWN|BTN_UP|BTN_LEFT)));
+    p.reset();
+    in=p.sample(g); CHECK(!in.touching && !in.buttons && !in.circle_x && !in.circle_y);
+}
+static void tap_actions() {
+    auto g=make_layout(400,800,{0,20,400,760},400,320,Arrangement::Auto,true,true);
+    Pad p;
+    auto a=find(g,Control::A);
+    p.down(g,{1,1},a.x,a.y); p.up({1,1});
+    CHECK(p.sample(g).buttons & BTN_A); // even if down and up are polled together
+    CHECK(!(p.sample(g).buttons & BTN_A));
+    p.down(g,{1,1},a.x,a.y); p.up({1,1},true);
+    CHECK(!(p.sample(g).buttons & BTN_A));
+    auto d=find(g,Control::Dpad), c=find(g,Control::Circle);
+    p.down(g,{1,1},d.x+d.rx*.7f,d.y); p.up({1,1});
+    CHECK(p.sample(g).buttons & BTN_RIGHT); CHECK(!(p.sample(g).buttons & BTN_RIGHT));
+    p.down(g,{1,1},c.x,c.y-c.ry*.8f); p.up({1,1});
+    CHECK(p.sample(g).circle_y == 125); CHECK(p.sample(g).circle_y == 0);
+    auto b=g.screens.rect[1];
+    p.down(g,{1,2},b.x+b.w/4,b.y+b.h/4); p.up({1,2});
+    auto in=p.sample(g); CHECK(in.touching && std::abs(int(in.touch_x)-80)<=1 && std::abs(int(in.touch_y)-60)<=1);
+    CHECK(!p.sample(g).touching);
+    p.down(g,{1,2},b.x+b.w/4,b.y+b.h/4); p.up({1,2},true);
+    CHECK(!p.sample(g).touching);
+    for (Control c : {Control::Menu,Control::Layout,Control::FastForward,Control::Hide}) {
+        const auto button=find(g,c);
+        p.down(g,{1,3},button.x,button.y);
+        CHECK(p.action()==c); CHECK(!p.action()); CHECK(!p.sample(g).buttons);
+        p.up({1,3});
+    }
+    g=make_layout(400,800,{0,20,400,760},400,320,Arrangement::Auto,false);
+    auto hide=find(g,Control::Hide);
+    p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
+}
+int main() {
+    geometry(); simultaneous_inputs(); tap_actions();
+    std::puts("phone layout, safe areas, orientation, multi-touch and actions OK");
+}
