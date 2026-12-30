@@ -224,6 +224,7 @@ The commands come from the game's own functions (Team Ogre Attacks!, Europe), so
 `face`: 0 a duel, 1 a shot, 2 a shot on its way; `side`: 0 with the ball, 1 without; `high`: 1 for a duel in the air. Plain
 commands: 1-3 Feint, Charge, Dodge; 10-12 Tackle, Sliding Tackle, Block; 20-23 Shoot, Chip Shot, Volley, Header; 30, 31
 Catch, Punch. The technique table is `*(0x08B3D6C0 + 0x7D4)`, 36 bytes a record, as in `command.dat`.
+The native choice shows the technique capability letter from byte 0x13 of the offered command only: B (bits 2 or 4), C (bit 8), L (bit 1, T in the French HUD). This is separate from growth, cost and the game's refusal; it gives no new permission or command.
 
 The match is `*0x08B1E0C0`. A signed byte says which record is in use:
 

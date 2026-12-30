@@ -60,6 +60,7 @@ struct Command {
     int element = 0;
     int cost = 0;    // TP
     int stage = 0;   // how far a technique has evolved, from 1; 0 when it does not
+    char sign = 0;   // capability marker from the native list, separate from growth and refusal
     char series = 0; // how the game writes that stage: 'L', '+' or 'V'
     int partners = 0;
     Refusal refusal = Refusal::None;

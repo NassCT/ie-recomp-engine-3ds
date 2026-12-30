@@ -3,6 +3,7 @@
 #include "match_hud.h"
 
 #include "game/cartridge_names.h"
+#include "game/technique_sign.h"
 #include "ie3_save.h"
 #include "look.h"
 #include "ui/ui_lang.h"
@@ -313,7 +314,16 @@ void draw_command(const Draw &d, const Box &b, const Command &c, const Player *u
     if (const std::string mark = stage_mark(c); !mark.empty()) name += " " + mark;
     const float x = b.x + square + 10 * u, button = chosen || let_go ? 34 * u : 0, room = b.x + b.w - 10 * u - button - x;
     const ImU32 ink = chosen ? s.chosen_ink : can ? s.ink : s.off_ink, soft = chosen ? s.chosen_soft : can ? s.soft : s.reason;
-    d.text(d.pen.heavy, s.name, x, b.y + b.h * (plain ? 0.5f : 0.32f), ink, name.c_str(), room);
+    const char sign = plain ? '\0' : game::match_technique_label(c.sign, ui::language_code());
+    const float cy = b.y + b.h * (plain ? 0.5f : 0.32f);
+    // Keep a separate visible letter, even when a long technique name is clipped.
+    // The disabled/refused style remains the same: a badge is not permission.
+    const float badge = sign && room >= 32 * u ? 18 * u : 0;
+    d.text(d.pen.heavy, s.name, x, cy, ink, name.c_str(), room - badge);
+    if (badge > 0) {
+        const char letter[2] = {sign, 0};
+        d.text(d.pen.heavy, s.body, x + room - badge, cy, ink, letter, badge, 1.0f);
+    }
     if (d.pen.take_button && (chosen || let_go)) d.pen.take_button(b.x + b.w - 22 * u, b.y + b.h / 2, 24 * u, let_go);
     if (plain) return;
     char line[96];

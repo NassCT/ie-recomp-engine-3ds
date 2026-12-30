@@ -1,6 +1,7 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "match_view.h"
+#include "technique_sign.h"
 
 #include "sprites.h"
 
@@ -241,6 +242,7 @@ void read_commands(const Memory &m, Calls &game, uint32_t match, const Roster &r
         c.id = int(id), c.place = i;
         if (a.face == Face::Block && !button_of(m, c.place = int(kFirstButton) + i, button)) continue;
         c.kind = m.u8(record), c.element = m.u8(record + 8), c.partners = m.u8(record + 0x0A);
+        c.sign = match_technique_sign(c.kind, m.u8(record + 0x13));
         c.cost = int(game.call(kCost, {record, us}));
         if (const uint8_t group = m.u8(record + 0x14)) {
             c.stage = int(game.call(kStage, {kRules, us, id}));

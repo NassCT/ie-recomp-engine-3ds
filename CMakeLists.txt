@@ -970,6 +970,11 @@ else()
 endif()
 add_test(NAME test_letters COMMAND test_letters)
 
+# IE3 command capability metadata, without the runtime or a cartridge
+add_executable(test_technique_sign runtime/tests/test_technique_sign.cpp)
+target_include_directories(test_technique_sign PRIVATE runtime/src)
+add_test(NAME test_technique_sign COMMAND test_technique_sign)
+
 # the match as our own display reads it, over a made-up memory
 add_executable(test_match_view
     runtime/tests/test_match_view.cpp

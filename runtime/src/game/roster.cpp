@@ -3,6 +3,7 @@
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "roster.h"
+#include "technique_sign.h"
 
 #include <algorithm>
 
@@ -86,7 +87,7 @@ std::optional<Technique> technique(const Memory &m, uint32_t id) {
     t.kind = uint8_t(kind >= 5 && kind <= 9 ? kind - 4 : 0);
     t.cost = m.u16(at + 4);
     t.element = m.u8(at + 8);
-    t.sign = effect & 6 ? 'B' : effect & 8 ? 'C' : effect & 1 ? 'L' : '\0';
+    t.sign = technique_sign(effect);
     t.growth = m.u8(at + 0x14);
     t.line = m.u16(at + 0x18), t.words = m.u16(at + 0x1A);
     t.partners = m.u8(at + 0xA), t.asks = m.u8(at + 0xB);

@@ -150,6 +150,9 @@ void test_duel() {
     f.duel(17, 1); // the rival comes with the ball
     f.w8(kDuels + 24 + 8, 2);
     f.list[0] = 12, f.list[1] = 11, f.list[3] = 200, f.list[4] = 201;
+    f.w8(kTable + 36 * 11 + 0x13, 2); // plain, no capability mark
+    f.w8(kTable + 36 * 200 + 0x13, 2);
+    f.w8(kTable + 36 * 201 + 0x13, 4);
     f.why[200] = 8, f.why[201] = 4, f.why[11] = 12;
     const Match v = read(f, f, kManager);
     const Choice &c = v.choice;
@@ -161,10 +164,10 @@ void test_duel() {
     CHECK(c.commands.size() == 4);
     if (c.commands.size() == 4) {
         CHECK(c.commands[0].id == 12 && c.commands[0].place == 0 && c.commands[0].refusal == Refusal::None && !c.commands[0].technique());
-        CHECK(c.commands[1].refusal == Refusal::NotNow);
+        CHECK(c.commands[1].refusal == Refusal::NotNow && !c.commands[1].sign);
         const Command &t = c.commands[2];
-        CHECK(t.place == 3 && t.technique() && t.cost == 25 && t.element == 4 && t.stage == 2 && t.series == '+' && t.refusal == Refusal::Partners);
-        CHECK(c.commands[3].partners == 1 && c.commands[3].series == 'L' && c.commands[3].refusal == Refusal::Energy);
+        CHECK(t.place == 3 && t.technique() && t.cost == 25 && t.element == 4 && t.stage == 2 && t.series == '+' && t.sign == 'B' && t.refusal == Refusal::Partners);
+        CHECK(c.commands[3].partners == 1 && c.commands[3].series == 'L' && c.commands[3].sign == 'B' && c.commands[3].refusal == Refusal::Energy);
     }
     CHECK(take_command(f, f, kManager, 3) && f.taken_at == 0x00D2FE28 && f.taken == 0x30);
     // the same with our ball, in the air
@@ -195,6 +198,19 @@ void test_shot() {
     // no record in use: nothing to ask
     f.w8(kMatch + 0x19F, 0xFF);
     CHECK(read(f, f, kManager).choice.face == Face::None);
+    // Our long-shot command is the game's own listed one. Its badge does
+    // not make a second unlisted technique appear or override a refusal.
+    f.w8(kMatch + 0x19F, 0);
+    f.w8(kShots + 12, 1), f.w8(kShots + 13, 16);
+    f.technique(202, 7, 30, 2, 0, 0), f.technique(203, 7, 25, 4, 0, 0);
+    f.w8(kTable + 36 * 202 + 0x13, 1), f.w8(kTable + 36 * 203 + 0x13, 8);
+    f.list[0] = 202;
+    f.why[202] = 4;
+    const auto ours = read(f, f, kManager);
+    CHECK(ours.choice.waiting && !ours.choice.defending && ours.choice.commands.size() == 1);
+    if (ours.choice.commands.size() == 1)
+        CHECK(ours.choice.commands[0].id == 202 && ours.choice.commands[0].sign == 'L' &&
+              ours.choice.commands[0].refusal == Refusal::Energy);
 }
 
 void test_block() {
@@ -238,9 +254,13 @@ void test_block() {
     v = read(f, f, kManager);
     CHECK(other.frame(v, none, -1).take == -1 && other.line() == 0 && v.choice.commands[0].refusal == Refusal::Partners);
     f.why.clear();
+    f.technique(200, 7, 25, 4, 0, 101);
+    f.w8(kTable + 36 * 200 + 0x13, 8);
     f.w8(r + 0x24, 1), f.w8(r + 0x28, 16); // our own shot, to send on: the keeper is the one faced
     v = read(f, f, kManager);
-    CHECK(!v.choice.defending && v.choice.them == 16);
+    CHECK(!v.choice.defending && v.choice.them == 16 && !v.choice.commands.empty());
+    if (!v.choice.commands.empty())
+        CHECK(v.choice.commands[0].sign == 'C' && !v.choice.commands.back().sign);
     f.w8(r + 0x28, 0xFF); // no rival: the game takes none too
     v = read(f, f, kManager);
     CHECK(v.choice.waiting && v.choice.them == -1 && !v.choice.commands.empty() && v.choice.theirs.empty());
