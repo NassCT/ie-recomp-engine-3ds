@@ -538,7 +538,57 @@ void test_boot_silence_underrun_immunity() {
 
 } // namespace
 
+static void test_device_switch() {
+    const int base=AudioPacer::target_for_latency(1,32728);
+    constexpr int large=6000, count=547;
+    AudioPacer pacer(base,1.0,32728);
+    pacer.set_min_target(large);
+    pacer.next(large-count,count,0);
+    pacer.set_min_target(base/2);
+    CHECK(pacer.target()==large && pacer.min_target()==base);
+    double queue=large;
+    int previous=pacer.target(), seconds_to_floor=0;
+    for(int i=0;i<60*120;++i) {
+        pacer.set_min_target(base/2);
+        auto d=pacer.next(int(queue),count,0);
+        CHECK(d.push && d.silence==0 && !d.fade_tail);
+        CHECK(pacer.target()<=previous && previous-pacer.target()<=2);
+        if(pacer.target()==base && !seconds_to_floor) seconds_to_floor=i/60+1;
+        previous=pacer.target();
+        queue=std::max(0.0,queue+count-double(count)*d.ratio);
+    }
+    std::printf("device switch IE3: %d -> %d target in %ds, final queue %.0f, underruns %u, drops %u\n",
+                large,pacer.target(),seconds_to_floor,queue,pacer.stats().underruns,pacer.stats().dropped);
+    CHECK(pacer.target()==base && seconds_to_floor>30 && seconds_to_floor<90);
+    CHECK(queue<base+count*2 && !pacer.stats().dropped && !pacer.stats().underruns);
+
+    AudioPacer learned(base,1.0,32728);
+    learned.set_min_target(large);
+    learned.next(large,count,0);
+    learned.next(0,count,700);
+    const int old=learned.target();
+    CHECK(old>large);
+    learned.set_min_target(base);
+    for(int i=0;i<60*120;++i) learned.next(learned.target(),count,0);
+    CHECK(learned.target()==base+old-large);
+
+    AudioPacer shaky(base,1.0,32728);
+    shaky.set_min_target(large);
+    shaky.next(large,count,0);
+    shaky.set_min_target(base);
+    for(int i=0;i<60;++i) shaky.next(shaky.target(),count,0);
+    const int before=shaky.target();
+    shaky.next(0,count,512);
+    const int after=shaky.target();
+    CHECK(after>=before && shaky.stats().underruns==1);
+    for(int i=0;i<60*100;++i) shaky.next(shaky.target(),count,0);
+    CHECK(shaky.target()==after);
+    shaky.reset_target(base/2);
+    CHECK(shaky.target()==base/2 && shaky.min_target()==base/2);
+}
+
 int main() {
+    test_device_switch();
     test_latency_targets();
     test_fade_ramps();
     test_pause_resume_zero_click();

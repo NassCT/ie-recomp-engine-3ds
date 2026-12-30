@@ -14,6 +14,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Essai de dessin au lancement** : le jeu dessine cinq petits carrés avec la carte graphique et les relit. Si l'un est noir, c'est le processeur qui dessine le jeu. Le journal dit aussi, après 10, 30 et 90 secondes, si le milieu de la fenêtre est noir. Suite au signalement d'un écran noir avec le son (AMD Radeon, Windows), dont la cause n'est pas encore connue. Test `test_gpu_self_test`.
 
 ### Corrigé
+- **Son : changement de sortie audio.** La marge minimale est recalculée pour chaque périphérique, et l’ancienne réserve excédentaire diminue progressivement sans couper la file. La marge calculée après un véritable manque de son est conservée. Tests simulés ; bascule Bluetooth/haut-parleur réelle à vérifier.
 - **Android : replay après un but.** Une touche sur la carte visible « BUT ! » lance le vrai replay, sans toucher en même temps au jeu.
 - **Mac à puce Apple : le jeu ne pouvait pas démarrer** (feuille de route 2.7.c, 7.8) : ces Mac protègent la mémoire par blocs de 16 Ko, et le moteur demandait des pages de 4 Ko, comme sur la 3DS. La mémoire du jeu suit maintenant la taille du système, et le retour en arrière y garde son suivi rapide. `NTR_HOST_PAGE=16384` imite ces Mac sous Linux ; test `test_host_pages`.
 - **Écran Retina** : le menu pause se dessinait à moitié taille, en haut à gauche.
