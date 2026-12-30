@@ -188,6 +188,15 @@ threads as `[dump]` lines, then "frames are coming again"). Normal lines never u
 troubleshooting page takes for a failure (`tools/tests/test_log_hygiene.py`), and the log names no account or
 player.
 
+`NTR_PACING_LOG=1` (the launcher's standard diagnostic switch) or `YW2_AUDIO_LOG=1` enables the optional audio
+summaries every five seconds of reporting. The older `[pacing] audio:` totals are cumulative, with the queue minimum
+from that period. The extra `[pacing] audio detail:` line reports the actual wall-clock window, count of source queue
+observations and min/mean/max depth in milliseconds, normal producer submission gaps and absolute deviation from the
+preceding chunk's nominal duration (mean/max), plus underrun, shortfall, refill and drop increments. A pause,
+rewind, fast-forward, invalid queue reading or device change breaks the interval; unknown observations are `n/a`.
+`shortfall_ms` is the duration of source samples requested beyond the queued amount during genuine underruns, not
+recorded audible silence or physical output latency. The audio control algorithm and defaults do not change.
+
 A crash (a signal on Linux, an unhandled exception on Windows, `runtime/src/main.cpp`) writes its report to stderr
 and to the session log: the fault (guest address, or host exception), `host pc` (module+offset, with the nearest
 symbol or export, or the recompiled guest function), the guest thread, then `host frame N` lines from the faulting
