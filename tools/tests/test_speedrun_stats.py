@@ -41,8 +41,15 @@ class SpeedrunStatsTest(unittest.TestCase):
         state = (ROOT / "runtime" / "src" / "savestate.cpp").read_text(encoding="utf-8")
         self.assertIn('frontend::speedrun::assist("save_state")', state)
 
+    def test_training_is_local_trial(self):
+        ui = (FRONT / "pause_menu.cpp").read_text(encoding="utf-8")
+        game = (FRONT / "speedrun_run.cpp").read_text(encoding="utf-8")
+        self.assertIn("!v.detailed || !trials_shown()", ui)
+        self.assertIn("training_interrupted_ = true", game)
+        self.assertIn("training_interrupted_ = false", game)
+
     def test_translated(self):
-        texts = ["Speedrun timer", "Match statistics", "MATCH STATISTICS", "Possession", "Balls won", "ASSISTED", "TP spent",
+        texts = ["Speedrun timer", "Match statistics", "MATCH STATISTICS", "Possession", "Balls won", "ASSISTED", "TP spent", "TRAINING TARGETS", "Target reached", "Budget exceeded",
                  "Win:", "New run", "Chapter %d", "The end", "Speedrun", "Match"]
         for lang in ("fr", "it", "ja", "es", "de"):
             rows = catalogue(lang)

@@ -231,6 +231,25 @@ void test_match() {
     expect(t.team(0).shots == 1 && t.team(1).saves == 1, "a shown shot, then the keeper's save");
 }
 
+void test_training_targets() {
+    frontend::MatchStatsTracker m;
+    expect(!m.training().measured && !m.training().goals_reached(), "nothing observed yet");
+    auto s = sample(3, 0, 300, 300);
+    s.goals[0] = 4;  // already four goals when we join: they do not earn a target
+    m.sample(s);
+    expect(m.training().measured && m.training().goals == 0, "baseline is the first observed score");
+    s.tp[3] = 40; m.sample(s);
+    s.tp[3] = 30; m.sample(s);
+    s.tp[3] = 20; s.goals[0] = 5; m.sample(s);
+    const auto achieved = m.training();
+    expect(achieved.techniques_reached() && achieved.budget_reached() && !achieved.goals_reached(),
+           "three techniques, one goal within the budget");
+    s.tp[3] = 5; s.goals[0] = 6; m.sample(s);
+    expect(m.training().goals_reached() && !m.training().budget_reached(), "two goals, budget exceeded");
+    m.reset();
+    expect(!m.training().measured && !m.training().budget_reached(), "new match clears all local progress");
+}
+
 // A guest memory made of the pages a test writes (ie3_match_memory.h reads through it).
 struct FakeMemory {
     std::map<uint32_t, std::vector<uint8_t>> pages;
@@ -343,6 +362,25 @@ frontend::ie3_save::Ie3MemoryState scene(uint8_t id, int chapter = 3, int step =
 }
 
 constexpr uint64_t kSecond = frontend::speedrun::kTicksPerSecond;
+
+void test_training_timeline() {
+    namespace ie3 = frontend::ie3_save;
+    frontend::speedrun::Ie3Run r;
+    r.set_enabled(false, true);  // training does not require the timer
+    r.clock(kSecond);
+    r.state(scene(ie3::kScenePlay));
+    r.set_detailed(true);
+    r.match_sample(sample(3, 0, 300, 300));
+    frontend::speedrun::MatchView v;
+    expect(r.match_view(v) && !v.training_interrupted && v.stats->training().measured, "fresh match targets");
+    r.assist("fast_forward");
+    expect(r.match_view(v) && !v.training_interrupted, "accelerating does not replay frames");
+    r.assist("rewind");
+    expect(r.match_view(v) && v.training_interrupted, "rewind interrupts targets even with the timer disabled");
+    r.game_restarted();
+    r.state(scene(ie3::kScenePlay));
+    expect(r.match_view(v) && !v.training_interrupted && !v.stats->training().measured, "next match starts fresh");
+}
 
 // A rewind or a state loaded in a match: its statistics go back with the game, and are not counted twice.
 void test_stats_back_in_time() {
@@ -748,9 +786,11 @@ int main(int argc, char **argv) {
     test_format();
     test_runs(work.string());
     test_match();
+    test_training_targets();
     test_ie3_match_memory();
     test_ie3_run(work.string());
     test_stats_back_in_time();
+    test_training_timeline();
     test_half_time_scene();
     std::filesystem::remove_all(work);
     if (g_failures) return 1;

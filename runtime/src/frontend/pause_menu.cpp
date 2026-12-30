@@ -3269,6 +3269,24 @@ void draw_match_page() {
     ImGui::Dummy(ImVec2(width, 0));
     if (!v.detailed) note_box(ui::L("Only the goals are known on this cartridge for now: its match memory is not mapped yet."));
     else note_box(ui::L("Measured from the game's memory while you play: possession counts the time each team holds the ball, a shot is a kick that reaches the rival's goal area, a technique is a player spending TP."));
+    if (!v.detailed || !trials_shown()) return;
+    section_header(ui::L("TRAINING TARGETS"));
+    if (v.training_interrupted) { note_box(ui::L("Timeline changed. Targets restart in the next match.")); return; }
+    const MatchTrainingProgress training = v.stats->training();
+    if (!training.measured) { note_box(ui::L("Waiting for match data.")); return; }
+    note_box(ui::L("Optional practice. Measured from the first observed frame; no rewards or changes to your save."));
+    auto progress = [&](const char* label, int now, int target, bool reached) {
+        const std::string text = std::string(label) + "  " + std::to_string(now) + " / " + std::to_string(target);
+        if (reached) tip_box((text + "  ·  " + ui::L("Target reached")).c_str());
+        else note_box(text.c_str());
+    };
+    progress(ui::L("Score two goals"), training.goals, MatchTrainingProgress::kGoals, training.goals_reached());
+    progress(ui::L("Use three techniques"), training.techniques, MatchTrainingProgress::kTechniques, training.techniques_reached());
+    const std::string economy = std::string(ui::L("Score a goal within 40 TP")) + "  " + std::to_string(training.goals) +
+        " / 1  ·  " + std::to_string(training.tp_spent) + " / " + std::to_string(MatchTrainingProgress::kBudget);
+    if (training.budget_reached()) tip_box((economy + "  ·  " + ui::L("Target reached")).c_str());
+    else if (training.tp_spent > MatchTrainingProgress::kBudget) note_box((economy + "  ·  " + ui::L("Budget exceeded")).c_str());
+    else note_box(economy.c_str());
 }
 
 bool ask_dialog(const char *id, const char *title, const char *question, const char *yes, bool danger,
