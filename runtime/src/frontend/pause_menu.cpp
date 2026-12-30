@@ -1,6 +1,7 @@
 #include "pause_menu.h"
 #include "pause_menu_kit.h"
 #include "phone_controls.h"
+#include "android_haptic.h"
 
 #include "achievements.h"
 #include "controls_diagram.h"
@@ -1431,6 +1432,9 @@ bool screens_rows() {
         changed |= slider_row("disp_touch_size", ui::L("Size"), s.touch_size, 50, 200, 5, "%", nullptr, touch_disabled);
         changed |= slider_row("disp_touch_hide", ui::L("Hide after"), s.touch_autohide, 0, 60, 1, "s",
                               ui::L("0 keeps the controls visible."), touch_disabled);
+        if (trials_shown() && android_haptic::available())
+            changed |= toggle_row("disp_touch_haptic", ui::L("Haptic feedback"), s.touch_haptic,
+                                  ui::L("A short system vibration for a touch control press. None for the stylus or a held control."), touch_disabled);
     } else {
         // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
         // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
@@ -3965,6 +3969,7 @@ void restore_page() {
         s.touch_opacity = d.touch_opacity;
         s.touch_size = d.touch_size;
         s.touch_autohide = d.touch_autohide;
+        s.touch_haptic = d.touch_haptic;
         s.second_window = d.second_window;
         s.swap_screens = d.swap_screens;
         s.picture_in_picture = d.pip;

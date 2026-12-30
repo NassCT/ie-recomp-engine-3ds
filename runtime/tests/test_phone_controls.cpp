@@ -1,4 +1,5 @@
 #include "frontend/phone_controls.h"
+#include "android_haptic.h"
 
 #include <cstdlib>
 #include <cstdio>
@@ -153,6 +154,22 @@ static void tap_actions() {
     p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
 }
 int main() {
+    {
+        android_haptic::Limiter gate;
+        CHECK(!gate.allow(false,0) && gate.allow(true,0));
+        CHECK(!gate.allow(true,20) && !gate.allow(false,50) && gate.allow(true,50));
+        CHECK(!gate.allow(true,99) && gate.allow(true,100));
+        CHECK(!android_haptic::available());
+        auto layout=make_layout(1080,2340,{0,0,1080,2340},400,320,Arrangement::Auto,true);
+        Pad p;
+        auto a=find(layout,Control::A);
+        CHECK(p.down(layout,{1,1},a.x,a.y));
+        CHECK(!p.down(layout,{1,1},a.x,a.y)); // repeated event cannot buzz
+        const auto r=layout.screens.rect[1];
+        CHECK(!p.down(layout,{1,2},r.x+r.w/2,r.y+r.h/2)); // actual stylus, not virtual control
+        CHECK(p.sample(layout).touching);
+    }
+
     {
         NoticeHit hit;
         hit.update({100,20,180,60},.2f);
