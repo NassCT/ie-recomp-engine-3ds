@@ -1835,6 +1835,8 @@ inline constexpr UiText kUiJapanese[] = {
      "- / +：速度・II：一時停止・X：試合に戻る"},
     {"Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too.",
      "タッチとタップはコントローラーのカーソルの位置で動作します。マウスの左ボタンもタッチペンです。"},
+    {"Touch and swipe to change settings",
+     "タップとスワイプで設定を変更"},
     {"Touch controls",
      "タッチ操作"},
     {"Touch screen",

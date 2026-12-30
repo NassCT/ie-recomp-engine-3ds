@@ -1835,6 +1835,8 @@ inline constexpr UiText kUiFrench[] = {
      "Touche - / + : vitesse · II : pause · X : retour au match"},
     {"Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too.",
      "Toucher et Taper agissent au curseur de la manette ; le bouton gauche de la souris est aussi le stylet."},
+    {"Touch and swipe to change settings",
+     "Touche et glisse pour modifier les réglages"},
     {"Touch controls",
      "Commandes tactiles"},
     {"Touch screen",

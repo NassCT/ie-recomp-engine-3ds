@@ -3567,7 +3567,8 @@ void preview_panel(ImDrawList *dl, ImVec2 lo, ImVec2 hi, const Preview &p, bool 
 
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     const char *hold = ui::L("Hold to compare with before");
-    const float key_w = pad_used ? U(22) : key_width("C");
+    const bool touch_only = g_phone_mode && !pad_used;
+    const float key_w = touch_only ? 0.0f : pad_used ? U(22) : key_width("C");
     const float button_w = std::min(inner - key_w - U(8), sk_width(hold, nullptr, SkSize::Sm));
     ImGui::SetCursorScreenPos(ImVec2(lo.x + pad, hold_y));
     ImGui::BeginDisabled(!p.before);
@@ -3576,7 +3577,7 @@ void preview_panel(ImDrawList *dl, ImVec2 lo, ImVec2 hi, const Preview &p, bool 
     ImGui::EndDisabled();
     const float key_x = lo.x + pad + button_w + U(8), key_y = hold_y + U(15);
     if (pad_used) draw_face(dl, ImVec2(key_x + U(11), key_y), active_pad_family(), 3);
-    else draw_key(dl, key_x, key_y, "C");
+    else if (!touch_only) draw_key(dl, key_x, key_y, "C");
     if (keys) compare |= ImGui::IsKeyDown(ImGuiKey_C) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceUp);
     compare = compare && p.before;
 
@@ -4104,6 +4105,8 @@ void footer(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float side) {
         label(g_st.capture_gamepad ? ui::L("Press a button or move a stick") : ui::L("Press a key"));
         x += draw_key(dl, x, cy, ui::L("Esc")) + U(7);
         label(ui::L("Cancel"));
+    } else if (g_phone_mode && !pad) {
+        label(ui::L("Touch and swipe to change settings"));
     } else if (pad) {
         draw_dpad_glyph(dl, ImVec2(x + U(11), cy));
         x += U(29);
@@ -4925,14 +4928,21 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     if (g_st.page == kPageDisplay && g_st.cb.preview) {
         if (const Preview p = g_st.cb.preview(); p.available) {
             ImVec2 view_lo = panel_lo, view_hi = panel_hi;
-            if (rail) {
+            if (g_phone_mode && p.now && !p.has_3d) {
+                const char *note = ui::L("No 3D in this scene: open this page in a town to judge the 3D.");
+                const ImVec2 ts=text_size(g_st.fonts.text,12,note,panel_hi.x-panel_lo.x-U(32));
+                const ImVec2 note_hi(panel_hi.x,panel_lo.y+ts.y+U(30));
+                panel_back(dl,panel_lo,note_hi);
+                text_at(dl,g_st.fonts.text,12,ImVec2(panel_lo.x+U(16),panel_lo.y+U(15)),kMute,note,panel_hi.x-panel_lo.x-U(32));
+                panel_lo.y=note_hi.y+U(10);
+            } else if (rail) {
                 view_hi.y = panel_lo.y + std::floor((panel_hi.y - panel_lo.y) * 0.45f);
                 panel_lo.y = view_hi.y + U(10);
             } else {
                 view_lo.x = panel_hi.x - std::floor((panel_hi.x - panel_lo.x) * 0.46f);
                 panel_hi.x = view_lo.x - U(12);
             }
-            preview_panel(dl, view_lo, view_hi, p, !popup_open);
+            if (!(g_phone_mode && p.now && !p.has_3d)) preview_panel(dl, view_lo, view_hi, p, !popup_open);
         }
     }
     panel_back(dl, panel_lo, panel_hi);

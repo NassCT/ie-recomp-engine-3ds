@@ -1,4 +1,5 @@
 #include "frontend/phone_controls.h"
+#include "frontend/phone_pad_skin.h"
 
 #include <cstdlib>
 #include <cstdio>
@@ -155,6 +156,27 @@ static void tap_actions() {
     auto hide=find(g,Control::Hide);
     p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
 }
+static void skin_art() {
+    namespace art=frontend::phone_skin;
+    for (auto shape:{art::Shape::Round,art::Shape::Pill,art::Shape::Cross})
+        for(auto tone:{art::Tone::Blue,art::Tone::Green,art::Tone::Red,art::Tone::Sky,art::Tone::Gold}) {
+            const auto normal=art::paint(shape,tone,false), held=art::paint(shape,tone,true);
+            CHECK(normal.rgba.size()==size_t(normal.w*normal.h*4));
+            const auto alpha=[&](const art::Image &im,int x,int y){return im.rgba[(size_t(y)*im.w+x)*4+3];};
+            CHECK(alpha(normal,0,0)==0 && alpha(held,normal.w-1,normal.h-1)==0);
+            CHECK(alpha(normal,normal.w/2,normal.h/2)>200 && alpha(held,normal.w/2,normal.h/2)>alpha(normal,normal.w/2,normal.h/2));
+            CHECK(normal.rgba != held.rgba);
+            // Smooth, bounded edge coverage; a translucent shape never has internal overlaps.
+            bool antialiased=false;
+            for(size_t i=3;i<normal.rgba.size();i+=4) antialiased|=normal.rgba[i]>0 && normal.rgba[i]<100;
+            CHECK(antialiased);
+            if(shape==art::Shape::Cross) {
+                CHECK(alpha(normal,normal.w/2,normal.h/8)>200);
+                CHECK(alpha(normal,normal.w/8,normal.h/2)>200);
+                CHECK(alpha(normal,normal.w/8,normal.h/8)==0);
+            }
+        }
+}
 int main() {
     {
         NoticeHit hit;
@@ -166,6 +188,7 @@ int main() {
         CHECK(!hit.hit(150,40));
     }
 
+    skin_art();
     size_and_visibility();
     geometry(); simultaneous_inputs(); tap_actions();
     std::puts("phone layout, safe areas, orientation, multi-touch and actions OK");

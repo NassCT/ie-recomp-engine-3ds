@@ -1835,6 +1835,8 @@ inline constexpr UiText kUiGerman[] = {
      "Tippe - / +: Tempo · II: Pause · X: zurück zum Spiel"},
     {"Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too.",
      "Berühren und Tippen wirken am Controller-Zeiger; die linke Maustaste dient ebenfalls als Touchpen."},
+    {"Touch and swipe to change settings",
+     "Tippen und wischen, um Einstellungen zu ändern"},
     {"Touch controls",
      "Touch-Steuerung"},
     {"Touch screen",

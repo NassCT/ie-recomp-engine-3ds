@@ -1835,6 +1835,8 @@ inline constexpr UiText kUiItalian[] = {
      "Tocca - / +: velocità · II: pausa · X: torna alla partita"},
     {"Touch and Tap act at the controller's cursor; the mouse's left button is the stylus too.",
      "Tocca e Picchietta agiscono sul cursore del controller; anche il tasto sinistro del mouse è lo stilo."},
+    {"Touch and swipe to change settings",
+     "Tocca e scorri per cambiare le impostazioni"},
     {"Touch controls",
      "Comandi touch"},
     {"Touch screen",

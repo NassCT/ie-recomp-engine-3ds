@@ -42,6 +42,8 @@
 #include "saves.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_pad_skin.h"
+#include "video/letters.h"
 #include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
@@ -1541,62 +1543,111 @@ void fill_ring(SDL_Renderer *r, float cx, float cy, float outer, float inner, SD
     SDL_RenderGeometry(r, nullptr, v, kSides * 2, index, kSides * 6);
 }
 
-// The touch pad uses the same geometry as input; no textures or game assets
-// are needed. Drawn in reserved space with a legible high-contrast hit state.
-void draw_phone_pad(SDL_Renderer *renderer, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true) {
+// The same navy glass and coloured face buttons as IE1/IE2. Pixel artwork
+// is generated once at first use, then drawn with a small cached texture per
+// shape/state (no per-frame font rasterization, no extra render target).
+struct PhonePadArt {
+    std::map<std::tuple<phone_skin::Shape, phone_skin::Tone, bool>, SDL_Texture *> skins;
+    std::map<std::string, SDL_Texture *> labels;
+    SDL_Texture *upload(SDL_Renderer *renderer, int w, int h, const uint8_t *pixels) {
+        SDL_Texture *tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+        if (!tex) return nullptr;
+        if (!SDL_UpdateTexture(tex, nullptr, pixels, w * 4)) { SDL_DestroyTexture(tex); return nullptr; }
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+        return tex;
+    }
+    SDL_Texture *skin(SDL_Renderer *r, phone_skin::Shape shape, phone_skin::Tone tone, bool held) {
+        auto [it, inserted] = skins.try_emplace({shape,tone,held},nullptr);
+        if (inserted) {
+            const auto image=phone_skin::paint(shape,tone,held);
+            it->second=upload(r,image.w,image.h,image.rgba.data());
+        }
+        return it->second;
+    }
+    SDL_Texture *label(SDL_Renderer *r, const std::string &word) {
+        auto [it, inserted] = labels.try_emplace(word,nullptr);
+        if (inserted) {
+            constexpr int w=256,h=112;
+            // Existing project font, rasterised at a fixed high resolution.
+            std::vector<uint8_t> coverage(size_t(w)*h,0);
+            const float capital=std::min(70.0f,70.0f*210.0f/std::max(1.0f,letters::word_width(word,70)));
+            const float width=letters::word_width(word,capital);
+            letters::draw_word(word,capital,(w-width)/2,(w+width)/2,(h+capital)/2,coverage,w,h);
+            int x0=w,y0=h,x1=0,y1=0;
+            for(int y=0;y<h;++y) for(int x=0;x<w;++x) if(coverage[size_t(y)*w+x]) {
+                x0=std::min(x0,x); y0=std::min(y0,y);
+                x1=std::max(x1,x+1); y1=std::max(y1,y+1);
+            }
+            if(x1>x0 && y1>y0) {
+                const int tw=x1-x0+4, th=y1-y0+4;
+                std::vector<uint8_t> rgba(size_t(tw)*th*4,255);
+                for(int y=0;y<th;++y) for(int x=0;x<tw;++x)
+                    rgba[(size_t(y)*tw+x)*4+3]=(x>=2&&x<tw-2&&y>=2&&y<th-2)?coverage[size_t(y+y0-2)*w+x+x0-2]:0;
+                it->second=upload(r,tw,th,rgba.data());
+            }
+        }
+        return it->second;
+    }
+    void clear() {
+        for(auto &[key,tex]:skins) if(tex) SDL_DestroyTexture(tex);
+        for(auto &[key,tex]:labels) if(tex) SDL_DestroyTexture(tex);
+        skins.clear(); labels.clear();
+    }
+};
+
+void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true) {
+    using phone_skin::Tone; using phone_skin::Shape;
     SDL_BlendMode blend;
     SDL_GetRenderDrawBlendMode(renderer, &blend);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    auto tint = [&](SDL_FColor c) { SDL_SetRenderDrawColorFloat(renderer, c.r, c.g, c.b, c.a); };
-    auto rect = [&](float x, float y, float w, float h, SDL_FColor c) {
-        const SDL_FRect r{x, y, w, h}; tint(c); SDL_RenderFillRect(renderer, &r);
+    auto body=[&](Shape shape,Tone tone,bool held,float x,float y,float rx,float ry){
+        if(SDL_Texture *tex=art.skin(renderer,shape,tone,held)) {
+            SDL_SetTextureAlphaModFloat(tex,opacity);
+            const SDL_FRect dst{x-rx,y-ry,rx*2,ry*2};
+            SDL_RenderTexture(renderer,tex,nullptr,&dst);
+        } else { // recover even if a driver refuses the small texture
+            SDL_FColor c{.15f,.29f,.5f,opacity};
+            if (shape==Shape::Round) fill_ring(renderer,x,y,rx,0,c);
+            else {SDL_SetRenderDrawColorFloat(renderer,c.r,c.g,c.b,c.a);const SDL_FRect q{x-rx,y-ry,2*rx,2*ry};SDL_RenderFillRect(renderer,&q);}
+        }
     };
-    const SDL_FColor navy{.055f, .10f, .19f, .96f * opacity}, edge{.36f, .51f, .69f, .96f * opacity};
-    const SDL_FColor active{.06f, .47f, .76f, opacity}, ink{.92f, .97f, 1, opacity};
     for (const phone::Button &b : geometry.buttons) {
         if (b.control == phone::Control::Rewind && !rewind_enabled) continue;
         const bool held = pad.pressed(b.control) || (ff_active && b.control == phone::Control::FastForward) ||
                           (turbo_active && b.control == phone::Control::Turbo);
-        const SDL_FColor fill = held ? active : navy;
-        const SDL_FColor outline = held ? ink : edge;
-        const float line = std::max(1.0f, std::min(b.rx, b.ry) * .075f);
-        if (b.shape == phone::Shape::Round) {
-            fill_ring(renderer, b.x, b.y, b.rx, 0, outline);
-            fill_ring(renderer, b.x, b.y, b.rx - line, 0, fill);
-            if (b.control == phone::Control::Circle) {
-                const auto [x, y] = pad.direction(geometry, b.control);
-                fill_ring(renderer, b.x + x * b.rx * .53f, b.y + y * b.ry * .53f, b.rx * .38f, 0, ink);
-                fill_ring(renderer, b.x + x * b.rx * .53f, b.y + y * b.ry * .53f, b.rx * .31f, 0, held ? active : edge);
-            }
-        } else if (b.shape == phone::Shape::Cross) {
-            const float bar = b.rx * .39f;
-            rect(b.x - b.rx, b.y - bar, b.rx * 2, bar * 2, outline);
-            rect(b.x - bar, b.y - b.ry, bar * 2, b.ry * 2, outline);
-            rect(b.x - b.rx + line, b.y - bar + line, b.rx * 2 - 2 * line, bar * 2 - 2 * line, fill);
-            rect(b.x - bar + line, b.y - b.ry + line, bar * 2 - 2 * line, b.ry * 2 - 2 * line, fill);
-            const auto [dx, dy] = pad.direction(geometry, b.control);
-            if (held) fill_ring(renderer, b.x + dx * b.rx * .58f, b.y + dy * b.ry * .58f, line * 1.8f, 0, ink);
-        } else {
-            // Rounded ends, with the body's rectangular part joining them.
-            const float center = std::max(0.0f, b.rx - b.ry);
-            fill_ring(renderer, b.x - center, b.y, b.ry, 0, outline);
-            fill_ring(renderer, b.x + center, b.y, b.ry, 0, outline);
-            rect(b.x - center, b.y - b.ry, 2 * center, 2 * b.ry, outline);
-            fill_ring(renderer, b.x - center, b.y, b.ry - line, 0, fill);
-            fill_ring(renderer, b.x + center, b.y, b.ry - line, 0, fill);
-            rect(b.x - center, b.y - b.ry + line, 2 * center, 2 * (b.ry - line), fill);
+        const Tone tone=b.control==phone::Control::A?Tone::Green:b.control==phone::Control::B?Tone::Red:
+            b.control==phone::Control::X?Tone::Sky:b.control==phone::Control::Y?Tone::Gold:
+            b.control==phone::Control::Rewind||b.control==phone::Control::FastForward||b.control==phone::Control::Turbo?Tone::Gold:Tone::Blue;
+        const Shape shape=b.shape==phone::Shape::Round?Shape::Round:b.shape==phone::Shape::Cross?Shape::Cross:Shape::Pill;
+        body(shape,tone,held,b.x,b.y,b.rx,b.ry);
+        if (b.control==phone::Control::Circle) {
+            const auto [x,y]=pad.direction(geometry,b.control);
+            body(Shape::Round,Tone::Sky,held,b.x+x*b.rx*.53f,b.y+y*b.ry*.53f,b.rx*.38f,b.ry*.38f);
+        } else if (shape==Shape::Cross && held) {
+            const auto [dx,dy]=pad.direction(geometry,b.control);
+            body(Shape::Round,Tone::Sky,true,b.x+dx*b.rx*.58f,b.y+dy*b.ry*.58f,b.rx*.13f,b.ry*.13f);
         }
         if (*b.label) {
-            // SDL's tiny built-in font is scaled to the control, not the game
-            // texture. Restore the renderer's scale before any other draw.
-            const float n = float(std::strlen(b.label));
-            const float text_scale = std::max(.5f, std::min(b.ry * 1.08f / 8, b.rx * 1.62f / (8 * n)));
-            float sx = 1, sy = 1;
-            SDL_GetRenderScale(renderer, &sx, &sy);
-            SDL_SetRenderScale(renderer, sx * text_scale, sy * text_scale);
-            tint(ink);
-            SDL_RenderDebugText(renderer, b.x / text_scale - n * 4, b.y / text_scale - 4, b.label);
-            SDL_SetRenderScale(renderer, sx, sy);
+            const float n=float(std::strlen(b.label));
+            if (SDL_Texture *tex=art.label(renderer,b.label)) {
+                const auto rgb=phone_skin::colour(tone);
+                const bool face=b.control==phone::Control::A||b.control==phone::Control::B||b.control==phone::Control::X||b.control==phone::Control::Y;
+                SDL_SetTextureColorMod(tex,held||!face?236:uint8_t(rgb[0]),held||!face?245:uint8_t(rgb[1]),held||!face?255:uint8_t(rgb[2]));
+                SDL_SetTextureAlphaModFloat(tex,opacity);
+                const float scale=std::min(b.rx*1.36f/tex->w,b.ry*.90f/tex->h);
+                const float w=tex->w*scale,h=tex->h*scale;
+                const SDL_FRect dst{b.x-w*.5f,b.y-h*.5f,w,h};
+                SDL_RenderTexture(renderer,tex,nullptr,&dst);
+            } else {
+                // Older/failed font path remains readable.
+                const float scale=std::max(.5f,std::min(b.ry*1.08f/8,b.rx*1.62f/(8*n)));
+                float sx=1,sy=1; SDL_GetRenderScale(renderer,&sx,&sy);
+                SDL_SetRenderScale(renderer,sx*scale,sy*scale);
+                SDL_SetRenderDrawColorFloat(renderer,.92f,.97f,1,opacity);
+                SDL_RenderDebugText(renderer,b.x/scale-n*4,b.y/scale-4,b.label);
+                SDL_SetRenderScale(renderer,sx,sy);
+            }
         }
     }
     SDL_SetRenderDrawBlendMode(renderer, blend);
@@ -2190,6 +2241,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     Layout layout;
     layout.phone_enabled = phone_mode;
     phone::Pad phone_pad;
+    PhonePadArt phone_art;
     bool phone_manual_hidden = false, phone_gamepad = false;
     uint64_t phone_last_touch = SDL_GetTicks();
     auto phone_fade = [&] {
@@ -2990,23 +3042,47 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         const int at = kAt[pictures_noted++];
         const char *drv = SDL_GetRendererName(renderer);
         if (!drv) drv = "unknown";
-        // Read the full window's middle band in physical pixels, not clipped to a letterboxed logical viewport.
+        // A phone has a coloured reserved area, a gap and two separate
+        // screens. Sample only the real game rectangles; the chrome never
+        // counts as a working picture. Desktop retains its existing check.
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-        const SDL_Rect band{0, h / 2 - 4, w, 8};
-        SDL_Surface *got = SDL_RenderReadPixels(renderer, &band);
-        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
-        SDL_Surface *rgba = got ? SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32) : nullptr;
-        if (rgba) {
-            bool lit = false;
-            for (int y = 0; y < rgba->h && !lit; y++)
-                lit = !is_rgba_solid_black(static_cast<const uint8_t *>(rgba->pixels) + size_t(y) * size_t(rgba->pitch), rgba->w, 1);
-            LOG("picture: after %d s, the middle of the window is %s (%dx%d, %s, vsync %s)", at, lit ? "drawn" : "black", w, h,
-                drv, hw_vsync ? "on" : "off");
+        auto read_band=[&](SDL_Rect band) -> const char * {
+            if(band.w<1 || band.h<1) return "unreadable";
+            SDL_Surface *got=SDL_RenderReadPixels(renderer,&band);
+            SDL_Surface *rgba=got?SDL_ConvertSurface(got,SDL_PIXELFORMAT_RGBA32):nullptr;
+            const char *result="unreadable";
+            if(rgba) {
+                bool lit=false;
+                for(int y=0;y<rgba->h && !lit;++y)
+                    lit=!is_rgba_solid_black(static_cast<const uint8_t *>(rgba->pixels)+size_t(y)*size_t(rgba->pitch),rgba->w,1);
+                result=lit?"drawn":"black";
+                SDL_DestroySurface(rgba);
+            }
+            if(got) SDL_DestroySurface(got);
+            return result;
+        };
+        if (phone_mode && layout.w>0 && layout.h>0) {
+            const float sx=float(w)/layout.w,sy=float(h)/layout.h;
+            auto sample=[&](int i) {
+                if(!layout.shown[i]) return "hidden";
+                const auto &r=layout.rect[i];
+                const int x0=std::clamp(int(std::ceil(r.x*sx)),0,w);
+                const int x1=std::clamp(int(std::floor((r.x+r.w)*sx)),x0,w);
+                const int y0=std::clamp(int(std::ceil(r.y*sy)),0,h);
+                const int y1=std::clamp(int(std::floor((r.y+r.h)*sy)),y0,h);
+                const int cy=(y0+y1)/2;
+                const int y=std::max(y0,cy-4);
+                return read_band({x0,y,x1-x0,std::min(y1,y+8)-y});
+            };
+            const char *top=sample(0),*bottom=sample(1);
+            LOG("picture: after %d s, phone game screens top %s, bottom %s (%dx%d, %s, vsync %s)",at,top,bottom,w,h,drv,hw_vsync?"on":"off");
         } else {
-            LOG("picture: after %d s, unreadable (%dx%d, %s, vsync %s)", at, w, h, drv, hw_vsync ? "on" : "off");
+            const char *result=read_band({0,h/2-4,w,8});
+            if(std::strcmp(result,"unreadable")==0)
+                LOG("picture: after %d s, unreadable (%dx%d, %s, vsync %s)",at,w,h,drv,hw_vsync?"on":"off");
+            else LOG("picture: after %d s, the middle of the window is %s (%dx%d, %s, vsync %s)",at,result,w,h,drv,hw_vsync?"on":"off");
         }
-        if (rgba) SDL_DestroySurface(rgba);
-        if (got) SDL_DestroySurface(got);
+        SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     };
 
     auto clean_shutdown = [&](int exit_code, const char *reason) {
@@ -3016,6 +3092,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         close_second_window();
         screenshot_writer.flush_and_stop();
         if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
+        phone_art.clear();
         pause_menu::shutdown();
         discord::shutdown();
         shutdown_achievements_runtime();
@@ -5619,7 +5696,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             apply_layout();
         }
         const float px_per_unit = output_pixels_per_unit(renderer);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        // Only the space behind the two unchanged game screens; no image filter.
+        if (phone_mode && layout.phone_visible && !paused && !photo_st.active) SDL_SetRenderDrawColor(renderer, 5, 12, 27, 255);
+        else SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         {
             const float a0 = layout.shown[0] ? layout.rect[0].w * layout.rect[0].h : 0.0f;
@@ -5745,11 +5824,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (live) note_picture();
         if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
             if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f)
-                draw_phone_pad(renderer, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind);
+                draw_phone_pad(renderer, phone_art, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind);
         if (phone_mode && goal_replay::active() && !photo_st.active) {
             phone::Geometry playback;
             for (const auto &b : phone::replay_buttons(layout.phone_geometry)) playback.buttons.push_back(b.button);
-            draw_phone_pad(renderer, playback, phone_pad, false, 1.0f);
+            draw_phone_pad(renderer, phone_art, playback, phone_pad, false, 1.0f);
         }
         // YW2_WINDOW_SCREENSHOT=<prefix>:<frame>[:<every>:<count>]: saves what the window shows
         // at game frame <frame> (then every <every> frames, <count> times) as <prefix>N.png, then quits
@@ -6136,6 +6215,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 close_second_window();
                 screenshot_writer.flush_and_stop();
                 if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
+                phone_art.clear();
                 pause_menu::shutdown();
                 discord::shutdown();
                 shutdown_achievements_runtime();
