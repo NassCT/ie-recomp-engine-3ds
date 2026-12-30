@@ -241,3 +241,24 @@ LLVM compiler's arguments; it does not boot a game.
   supported editions separately (their header identifiers alone do not prove
   each one can be compiled and played). No generated module or screenshot
   containing extracted game files belongs in the code repository.
+
+### Optional measured compilation-stage progress (3DS)
+
+The phone preparer knows the exact generated C unit inventory, including the
+two pack wrappers, and the total size of those source files before workers
+start. The optional `ie3_prepare_local_measured` callback reports attempt 1,
+completed/total units, cache hits accepted by the current checks, and
+completed/total source-unit bytes. Failure or cancellation does not increment
+the count. Source bytes denote complete C units, not compiler I/O, elapsed
+time, ETA, or whole-game progress. Link and module publication remain
+separate phases even when every unit is ready.
+
+The original C request layout, `ie3_prepare_local` export and legacy progress
+callback are unchanged. JNI can optionally call the same
+`onCompileProgress(int attempt, int completed, int total, int reused,
+long sourceBytesDone, long sourceBytesTotal, boolean cacheVerified)` method
+as the DS preparer, returning false to stop. IE3 reports
+`cacheVerified=false`: its current reuse policy checks the generated manifest
+and ARM64 object header, not a fully authenticated digest of each cached
+object. A label must not call those objects fully verified. An older
+compiler kit supplies no measured denominator; the app must leave it unknown.

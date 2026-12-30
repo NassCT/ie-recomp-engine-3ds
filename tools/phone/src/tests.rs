@@ -153,3 +153,57 @@ fn interrupted_object_never_becomes_a_cache_hit() {
     assert!(cc.calls.load(Ordering::Relaxed)>0);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn measured_compile_units_bytes_and_structurally_accepted_cache() {
+    let root=temp("measured");
+    let pack_path=root.join("pack"); pack(&pack_path);
+    let work=root.join("work");
+    fs::create_dir_all(work.join("gen")).unwrap();
+    fs::write(work.join("gen/one.c"), b"void one(void) {}").unwrap();
+    fs::write(work.join("gen/two.c"), b"void two(void) {}\n").unwrap();
+    let expected = 4;
+    let bytes = source_files(&pack_path,&work).unwrap().iter().map(|p| p.metadata().unwrap().len()).sum();
+    let cc=FakeCompiler{calls:AtomicUsize::new(0)};
+    let mut measurements=Vec::new();
+    compile_files(&cc,&pack_path,&work,2,&mut |_,_|true,&mut |m| { measurements.push(m); true }).unwrap();
+    assert_eq!(measurements[0], CompileMeasurement::new(expected,bytes));
+    assert_eq!(measurements.last().unwrap().completed,expected);
+    assert_eq!(measurements.last().unwrap().source_bytes_done,bytes);
+    assert_eq!(measurements.last().unwrap().reused,0);
+    assert!(measurements.windows(2).all(|p| p[0].completed<=p[1].completed && p[0].source_bytes_done<=p[1].source_bytes_done));
+    assert_eq!(cc.calls.load(Ordering::Relaxed),expected as usize);
+    let mut reuse=Vec::new();
+    compile_files(&cc,&pack_path,&work,1,&mut |_,_|true,&mut |m| { reuse.push(m); true }).unwrap();
+    assert_eq!(reuse.last().unwrap().completed,expected);
+    assert_eq!(reuse.last().unwrap().reused,expected);
+    assert_eq!(reuse.last().unwrap().source_bytes_done,bytes);
+    assert_eq!(cc.calls.load(Ordering::Relaxed),expected as usize);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn measured_cancellation_before_workers_and_failure_never_count_done() {
+    let root=temp("measure-cancel");
+    let pack_path=root.join("pack"); pack(&pack_path);
+    let work=root.join("work");
+    fs::create_dir_all(work.join("gen")).unwrap();
+    fs::write(work.join("gen/start.c"), b"void start(void) {}").unwrap();
+    let cc=FakeCompiler{calls:AtomicUsize::new(0)};
+    let mut observed=Vec::new();
+    let result=compile_files(&cc,&pack_path,&work,1,&mut |_,_|true,&mut |m| { observed.push(m); false });
+    assert!(matches!(result,Err(Error::Stopped)));
+    assert_eq!(observed.len(),1);
+    assert_eq!(observed[0].completed,0);
+    assert_eq!(cc.calls.load(Ordering::Relaxed),0);
+    struct FailingCompiler;
+    impl Compiler for FailingCompiler {
+        fn compile(&self,_:&[String])->Result<()> { Err(Error::Failed("synthetic compile failure".into())) }
+        fn link(&self,_:&[String])->Result<()> { panic!("failed compile must not link") }
+    }
+    let mut failed=Vec::new();
+    let result=compile_files(&FailingCompiler,&pack_path,&work,1,&mut |_,_|true,&mut |m| { failed.push(m); true });
+    assert!(matches!(result,Err(Error::Failed(_))));
+    assert!(failed.iter().all(|m| m.completed==0 && m.source_bytes_done==0));
+    fs::remove_dir_all(root).unwrap();
+}

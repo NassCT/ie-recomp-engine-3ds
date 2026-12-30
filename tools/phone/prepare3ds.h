@@ -3,6 +3,7 @@
 #ifndef IE3_PREPARE_H
 #define IE3_PREPARE_H
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -23,6 +24,18 @@ typedef struct {
 /* Same result codes as the DS preparation: 0 done, 1 failed, 2 stopped,
    3 unknown cartridge, 4 insufficient space, 6 local file required. */
 int ie3_prepare_local(const Ie3PrepareRequest *req, char *message, size_t size);
+
+/* Optional real compile-stage measurements. The original request/API is
+   unchanged. attempt=1, reuse is structurally accepted rather than fully
+   digest-verified (cache_verified=0). Source bytes are completed C unit
+   lengths, not elapsed time or overall preparation. Return nonzero to stop. */
+typedef int (*Ie3CompileProgress)(void *user, int attempt,
+                                 uint64_t completed, uint64_t total, uint64_t reused,
+                                 uint64_t source_bytes_done, uint64_t source_bytes_total,
+                                 int cache_verified);
+int ie3_prepare_local_measured(const Ie3PrepareRequest *req, Ie3CompileProgress measured,
+                              char *message, size_t size);
+
 
 #ifdef __cplusplus
 }

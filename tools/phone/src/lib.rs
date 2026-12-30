@@ -43,6 +43,45 @@ enum Error {
 type Result<T> = std::result::Result<T, Error>;
 type Progress<'a> = dyn FnMut(c_int, u32) -> bool + 'a;
 
+/// Actual compile-stage inventory, not elapsed time or whole-game progress.
+/// Reused is an object accepted by the current IE3 structural/cache checks;
+/// unlike the DS SHA-bound object records it is not fully digest-verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompileMeasurement {
+    completed: u64,
+    total: u64,
+    reused: u64,
+    source_bytes_done: u64,
+    source_bytes_total: u64,
+}
+impl CompileMeasurement {
+    fn new(total: u64, source_bytes_total: u64) -> Self {
+        Self { completed: 0, total, reused: 0, source_bytes_done: 0, source_bytes_total }
+    }
+    fn complete(&mut self, source_bytes: u64, reused: bool) -> Result<()> {
+        if self.completed >= self.total || self.source_bytes_done > self.source_bytes_total
+            || source_bytes > self.source_bytes_total - self.source_bytes_done {
+            return Err(Error::Failed("generated source inventory mismatch".into()));
+        }
+        self.completed += 1;
+        self.source_bytes_done += source_bytes;
+        self.reused += u64::from(reused);
+        Ok(())
+    }
+    fn legacy_progress(self) -> u32 {
+        // Use the unit denominator if all generated source files are empty.
+        let (done, total) = if self.source_bytes_total == 0 { (self.completed, self.total) }
+            else { (self.source_bytes_done, self.source_bytes_total) };
+        (u128::from(done) * 1000 / u128::from(total.max(1))) as u32
+    }
+}
+type CompileProgress<'a> = dyn FnMut(CompileMeasurement) -> bool + 'a;
+fn tell_compile(progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>, value: CompileMeasurement) -> Result<()> {
+    tell(progress, STEP_COMPILE, value.legacy_progress())?;
+    if measured(value) { Ok(()) } else { Err(Error::Stopped) }
+}
+
+
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self { Error::Failed(e.to_string()) }
 }
@@ -272,20 +311,27 @@ fn elf_object(path: &Path) -> bool {
         u16::from_le_bytes([header[18],header[19]]) == 183
 }
 
-fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize, progress: &mut Progress<'_>) -> Result<Vec<PathBuf>> {
+fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
+                 progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<Vec<PathBuf>> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
     let sources = source_files(pack, work)?;
     let objects = sources.iter().map(|p| object_path(work,p)).collect::<Result<Vec<_>>>()?;
+    if objects.iter().collect::<std::collections::HashSet<_>>().len() != objects.len() {
+        return Err(Error::Failed("duplicate generated object names".into()));
+    }
     let sizes = sources.iter().map(|p| p.metadata().map(|m| m.len())).collect::<io::Result<Vec<_>>>()?;
-    let all: u64 = sizes.iter().sum();
+    let all = sizes.iter().try_fold(0u64, |sum, &size| sum.checked_add(size))
+        .ok_or_else(|| Error::Failed("generated source inventory too large".into()))?;
+    let mut measurement = CompileMeasurement::new(sources.len() as u64, all);
+    // Exact denominator before the first worker, including the two wrappers.
+    tell_compile(progress, measured, measurement)?;
     fs::create_dir_all(work.join("obj"))?;
     let flags = args_from(pack, work, "compile.txt")?;
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let (tx,rx) = mpsc::channel::<Result<u64>>();
-    let mut total = 0u64;
+    let (tx,rx) = mpsc::channel::<Result<(u64, bool)>>();
     let mut error = None;
     std::thread::scope(|scope| {
         for _ in 0..jobs.clamp(1,2) {
@@ -297,7 +343,11 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     if n >= sources.len() { break; }
                     let result = (|| {
-                        if !elf_object(&objects[n]) {
+                        if sources[n].metadata()?.len() != sizes[n] {
+                            return Err(Error::Failed("generated source inventory changed".into()));
+                        }
+                        let reused = elf_object(&objects[n]);
+                        if !reused {
                             // Android can kill the compiler process in the middle of
                             // a write. Never treat a partial ELF header as a cached object.
                             room(work, COMPILE_ROOM)?;
@@ -312,7 +362,10 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
                             fs::rename(&part, &objects[n])?;
                             sync_directory(&work.join("obj"))?;
                         }
-                        Ok(sizes[n])
+                        if sources[n].metadata()?.len() != sizes[n] {
+                            return Err(Error::Failed("generated source inventory changed".into()));
+                        }
+                        Ok((sizes[n], reused))
                     })();
                     if result.is_err() { stop.store(true, Ordering::Relaxed); }
                     if tx.send(result).is_err() { break; }
@@ -322,18 +375,26 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
         drop(tx);
         loop {
             match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(Ok(bytes)) => total = total.saturating_add(bytes),
+                Ok(Ok((bytes, reused))) => {
+                    if let Err(e) = measurement.complete(bytes, reused) {
+                        stop.store(true, Ordering::Relaxed);
+                        if error.is_none() { error = Some(e); }
+                    }
+                }
                 Ok(Err(e)) => { stop.store(true, Ordering::Relaxed); if error.is_none() { error = Some(e); } },
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {},
             }
-            if error.is_none() && tell(progress, STEP_COMPILE, (1000 * total / all.max(1)) as u32).is_err() {
+            if error.is_none() && tell_compile(progress, measured, measurement).is_err() {
                 stop.store(true, Ordering::Relaxed); error = Some(Error::Stopped);
             }
         }
     });
     if let Some(e) = error { return Err(e); }
-    tell(progress, STEP_COMPILE, 1000)?;
+    if measurement.completed != measurement.total || measurement.source_bytes_done != measurement.source_bytes_total {
+        return Err(Error::Failed("incomplete compile inventory".into()));
+    }
+    tell_compile(progress, measured, measurement)?;
     Ok(objects)
 }
 
@@ -493,7 +554,13 @@ fn generated_manifest(work: &Path, marker: &str, sync: bool) -> Result<String> {
     Ok(manifest)
 }
 
+#[cfg(test)]
 fn prepare(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha: &str, jobs: usize, progress: &mut Progress<'_>) -> Result<()> {
+    prepare_measured(compiler, pack, fd, work, kit_sha, jobs, progress, &mut |_| true)
+}
+
+fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha: &str, jobs: usize,
+                    progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<()> {
     if !is_sha(kit_sha) { return Err(Error::Failed("invalid pinned kit fingerprint".into())); }
     tell(progress, STEP_READ, 0)?;
     let (file, size) = cartridge(fd)?;
@@ -550,7 +617,7 @@ fn prepare(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path, kit_sha
         sync_directory(work)?;
         clear_dir(&work.join("extracted"))?;
     } else { tell(progress, STEP_TRANSLATE,1000)?; }
-    let objects = compile_files(compiler,pack,work,jobs,progress)?;
+    let objects = compile_files(compiler,pack,work,jobs,progress,measured)?;
     link_objects(compiler,pack,work,objects,progress)?;
     ready_module(pack,work,&edition,&cart_hash,progress)
 }
@@ -595,6 +662,20 @@ pub struct PrepareRequest {
 /// writable bytes (or be null). The callback must not unwind across C.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ie3_prepare_local(req: *const PrepareRequest, message: *mut c_char, size: usize) -> c_int {
+    unsafe { ie3_prepare_local_measured(req, None, message, size) }
+}
+
+/// Optional exact compile measurements. Same caller/thread safety and request
+/// layout as ie3_prepare_local. The callback reports attempt=1, unit counts and
+/// completed/total source lengths; accepted IE3 cache reuse is structural,
+/// not a full object digest check, so cache_verified=0.
+pub type MeasuredCallback = unsafe extern "C" fn(*mut c_void, c_int, u64, u64, u64, u64, u64, c_int) -> c_int;
+
+/// # Safety
+/// Same request, pointer and no-unwind requirements as ie3_prepare_local.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ie3_prepare_local_measured(req: *const PrepareRequest, measured: Option<MeasuredCallback>,
+                                                   message: *mut c_char, size: usize) -> c_int {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let req = unsafe { req.as_ref() }.ok_or_else(|| Error::Failed("missing preparation request".into()))?;
         let string = |p: *const c_char| -> Result<&str> {
@@ -604,7 +685,10 @@ pub unsafe extern "C" fn ie3_prepare_local(req: *const PrepareRequest, message: 
         let work = Path::new(string(req.work)?);
         let compiler = PhoneCompiler::open(Path::new(string(req.compiler)?))?;
         let mut progress = |step, done| req.progress.is_none_or(|f| unsafe { f(req.user,step,done as c_int) == 0 });
-        Ok::<_, Error>(finish_result(prepare(&compiler,Path::new(string(req.pack)?),req.fd,work,string(req.kit_sha)?,req.jobs.clamp(1,2) as usize,&mut progress), work))
+        let mut compile = |m: CompileMeasurement| measured.is_none_or(|f| unsafe {
+            f(req.user,1,m.completed,m.total,m.reused,m.source_bytes_done,m.source_bytes_total,0) == 0
+        });
+        Ok::<_, Error>(finish_result(prepare_measured(&compiler,Path::new(string(req.pack)?),req.fd,work,string(req.kit_sha)?,req.jobs.clamp(1,2) as usize,&mut progress,&mut compile), work))
     }));
     let (code, said) = match result {
         Ok(Ok(value)) => value,
