@@ -278,7 +278,9 @@ fn run(input: &Path, out: &Path, code_only: bool) -> Result<(), String> {
     let handle = fs::File::open(input).map_err(|e| format!("{}: {e}", input.display()))?;
     // SAFETY: the dump is only read, and isn't expected to change while we run
     let file = unsafe { memmap2::Mmap::map(&handle) }.map_err(|e| format!("{}: {e}", input.display()))?;
-    let info = unpack_bytes(&file, out, code_only, &mut || Ok(()))?;
+    // Keep the command-line contract: --code-only omits RomFS assets but
+    // has historically written all of ExeFS. The phone needs no ExeFS copy.
+    let info = unpack_bytes_with(&file, out, code_only, true, &mut || Ok(()))?;
     print!("{info}");
     Ok(())
 }
@@ -295,6 +297,10 @@ pub fn cartridge_identity(file: &[u8]) -> Result<(u64, String), String> {
 /// started and no ROM image is copied. The progress function is invoked between
 /// files and can stop the operation; a caller should use a private staging dir.
 pub fn unpack_bytes(file: &[u8], out: &Path, code_only: bool, progress: &mut dyn FnMut() -> Result<(), String>) -> Result<String, String> {
+    unpack_bytes_with(file, out, code_only, !code_only, progress)
+}
+
+fn unpack_bytes_with(file: &[u8], out: &Path, code_only: bool, copy_exefs: bool, progress: &mut dyn FnMut() -> Result<(), String>) -> Result<String, String> {
     progress()?;
     let (start, end) = ncch::main_partition(file)?;
     let n = ncch::Ncch::parse(&file[start..end])?;
@@ -330,7 +336,7 @@ pub fn unpack_bytes(file: &[u8], out: &Path, code_only: bool, progress: &mut dyn
     for f in ncch::exefs_files(exefs)? {
         writeln!(info, "{:<8} {:08X} bytes", f.name, f.data.len()).unwrap();
         progress()?;
-        if !code_only {
+        if copy_exefs {
             write(&out.join("exefs").join(&f.name), f.data)?;
         }
         if f.name == ".code" {
@@ -557,6 +563,28 @@ mod tests {
         assert!(json.contains("\"romfs_files\": 3,"));
         assert!(json.contains("\"cro_count\": 2,"));
         assert!(json.contains("\"modules\": [\"dll/STATIC.CRS\", \"dll/ina_main3ogre.cro\"]"));
+    }
+
+    #[test]
+    fn desktop_code_only_keeps_exefs_but_phone_omits_it() {
+        let mut ncch = build_synthetic_ncch_with_romfs();
+        ncch[0x20D] = 0; // the fixture's sixteen code bytes are uncompressed
+        let root = std::env::temp_dir().join(format!("ctrx-exefs-contract-{}", std::process::id()));
+        fs::create_dir(&root).expect("new test directory");
+        let image = root.join("synthetic.cxi");
+        fs::write(&image, &ncch).unwrap();
+        let desktop = root.join("desktop");
+        run(&image, &desktop, true).unwrap();
+        let phone = root.join("phone");
+        unpack_bytes(&ncch, &phone, true, &mut || Ok(())).unwrap();
+        assert_eq!(fs::read(desktop.join("code.bin")).unwrap(), fs::read(phone.join("code.bin")).unwrap());
+        assert!(desktop.join("exefs/.code").is_file());
+        assert!(!phone.join("exefs").exists());
+        assert!(desktop.join("romfs/dll/STATIC.CRS").is_file());
+        assert!(phone.join("romfs/dll/STATIC.CRS").is_file());
+        assert!(!desktop.join("romfs/data.bin").exists());
+        assert!(!phone.join("romfs/data.bin").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
