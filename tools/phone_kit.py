@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import struct
@@ -228,7 +229,61 @@ def safe_member(name: str) -> bool:
     return bool(name) and not p.is_absolute() and not any(x in ("", ".", "..") for x in name.split("/")) and "\\" not in name
 
 
-def extend(ds: Path, ds_sha: str, preparer: Path, folder: Path, out: Path) -> None:
+def notice_files(folder: Path) -> dict[str, Path]:
+    """Accept only a bounded, explicitly indexed collection of UTF-8 notice texts."""
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("notices must be a real directory")
+    actual = {}
+    total = 0
+    for p in folder.rglob("*"):
+        if p.is_symlink():
+            raise ValueError("symlink in notices")
+        if p.is_dir():
+            continue
+        name = "licenses/" + p.relative_to(folder).as_posix()
+        if not p.is_file() or not safe_member(name) or not re.fullmatch(r"[a-zA-Z0-9._/-]+", name):
+            raise ValueError("unsafe notice path")
+        if name != "licenses/INDEX.json" and p.suffix not in (".txt", ".md"):
+            raise ValueError("non-text notice member")
+        size = p.stat().st_size
+        total += size
+        if size > 4 << 20 or total > 16 << 20 or len(actual) >= 256:
+            raise ValueError("notice budget exceeded")
+        if "\x00" in p.read_text(encoding="utf-8"):
+            raise ValueError("NUL in notice text")
+        actual[name] = p
+    if "licenses/INDEX.json" not in actual:
+        raise ValueError("missing notice index")
+    index = json.loads(actual["licenses/INDEX.json"].read_text(encoding="utf-8"))
+    if not isinstance(index, dict) or set(index) != {"format_version", "files", "missing", "notes"} or type(index["format_version"]) is not int or index["format_version"] != 1:
+        raise ValueError("invalid notice index")
+    def valid_text(value):
+        return isinstance(value, str) and len(value) <= 4096 and "\x00" not in value
+    for key in ("missing", "notes"):
+        if not isinstance(index[key], list) or len(index[key]) > 256 or not all(valid_text(s) for s in index[key]):
+            raise ValueError("invalid notice annotations")
+    if not isinstance(index["files"], list):
+        raise ValueError("invalid notice files")
+    seen = set()
+    for entry in index["files"]:
+        if not isinstance(entry, dict) or set(entry) != {"path", "size", "sha256", "component", "version", "license", "source"}:
+            raise ValueError("invalid notice metadata")
+        if not all(valid_text(entry[key]) for key in ("path", "sha256", "component", "version", "license", "source")):
+            raise ValueError("invalid notice metadata text")
+        name = entry["path"]
+        if name in seen or name not in actual or name == "licenses/INDEX.json":
+            raise ValueError("unknown or duplicate indexed notice")
+        p = actual[name]
+        if type(entry["size"]) is not int or entry["size"] != p.stat().st_size or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) or entry["sha256"] != digest(p):
+            raise ValueError("notice size or digest mismatch")
+        seen.add(name)
+    if seen != set(actual) - {"licenses/INDEX.json"}:
+        raise ValueError("unindexed notice text")
+    return actual
+
+
+def extend(ds: Path, ds_sha: str, preparer: Path, folder: Path, out: Path,
+           notices: Path | None = None) -> None:
     ensure_new(out)
     if len(ds_sha) != 64 or digest(ds) != ds_sha.lower():
         raise ValueError("DS kit does not match its pinned SHA-256")
@@ -241,6 +296,8 @@ def extend(ds: Path, ds_sha: str, preparer: Path, folder: Path, out: Path) -> No
         raise ValueError("expected the game-free phone preparer library")
     added = {"libie3_prepare.so": preparer}
     added.update({f"packs/{GAME}/{p.relative_to(folder).as_posix()}": p for p in folder.rglob("*") if p.is_file()})
+    if notices is not None:
+        added.update(notice_files(notices))
     with zipfile.ZipFile(ds) as source:
         items = source.infolist()
         names = [e.filename for e in items]
@@ -281,8 +338,9 @@ if __name__ == "__main__":
     add.add_argument("--preparer", type=Path, required=True)
     add.add_argument("--pack", type=Path, required=True)
     add.add_argument("--out", type=Path, required=True)
+    add.add_argument("--notices", type=Path, help="directory with validated notice text and INDEX.json")
     args = parser.parse_args()
     if args.command == "pack":
         pack(args.ndk, args.out, args.sdl_version)
     else:
-        extend(args.ds_kit, args.ds_sha256, args.preparer, args.pack, args.out)
+        extend(args.ds_kit, args.ds_sha256, args.preparer, args.pack, args.out, args.notices)

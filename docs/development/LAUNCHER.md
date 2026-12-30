@@ -190,6 +190,17 @@ be built for. Its 3DS extension holds only project code, minimal C declarations
 and symbol-only stubs for Android system libraries (no NDK runtime or game
 content). The existing DS packs and compiler are retained. The kit builder
 checks the exact pack inventory, source hashes, ELF alignment, size and hashes.
+
+For an explicitly audited build, collect locally supplied compiler, crate and
+runtime notices with `tools/phone_notices.py --help` (exact DS commit, LLVM
+source, NDK, Rust toolchain, and Android-target Cargo metadata). Pass the
+resulting directory as `--notices <directory>` to `phone_kit.py extend`.
+The optional `licenses/INDEX.json` identifies each verbatim bounded UTF-8 notice
+text by size, SHA-256, component, version, license and relative source, with
+separate audit gaps and notes. No external fetch or game data is involved.
+The builder rejects unindexed, mismatched, unsafe or non-text files. This is a
+distribution inventory, not a license compliance finding; resolve named gaps
+and review the exact final APK/kit inputs before any public release.
 A physical Android handset is still required to validate local compilation,
 loading, thermal behavior, controls and play; a build or synthetic test does not
 establish these results.
