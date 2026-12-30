@@ -61,7 +61,7 @@ public:
 private:
     struct Update; // the update's file and RomFS
     std::unique_ptr<Update> update_;
-    std::ifstream file_;
+    std::unique_ptr<std::istream> file_;
     std::mutex read_lock_;
     std::vector<uint8_t> exheader_, code_, icon_;
     uint64_t program_id_ = 0;
@@ -103,3 +103,9 @@ bool has_dump();
 // The SMDH's large icon (48 x 48) as RGBA bytes, row by row; empty when the SMDH is too short.
 std::vector<uint8_t> smdh_large_icon_rgba(const std::vector<uint8_t> &smdh);
 void open_dump(const std::filesystem::path &path, const std::filesystem::path &update = {});
+#if defined(__ANDROID__) || defined(IE3_TEST_ANDROID_FD)
+// Only the internal Android host accepts a verified, already-open cartridge FD.
+// A duplicate is retained for route/peek and the game reader; no pathname is opened.
+bool set_android_cartridge_fd(int fd);
+const char *android_cartridge_source();
+#endif

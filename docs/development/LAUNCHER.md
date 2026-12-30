@@ -150,3 +150,33 @@ Implemented:
 Still to write:
 1. Game-memory area detection for Discord `set_place` and story-flag addresses for achievements.
 2. Release workflow publishing the kit, after the owner's go-ahead.
+
+## Android internal cartridge descriptor
+
+The Android-only native host accepts `--play --module-dir <dir> --data-dir
+<dir> --cartridge-fd <number>`, with no positional dump pathname. This must ship
+with the matching Android `GameActivity`; it is not a desktop/user-facing CLI
+option. The Activity hashes the complete SAF document on its existing open
+read descriptor and retains that original throughout play. It offers a
+separate duplicate PFD to the SDL entry, and transfers ownership only when
+`takeVerifiedCartridgeFd(expectedNumber)` is called from that actual native
+entry via SDL's JNI Activity access. If the entry never starts, or receives
+invalid arguments, Java still owns the pending PFD and closes the object on
+Activity destruction. Java never closes a detached FD by its bare number.
+
+The native entry owns the returned descriptor, retains a duplicate for the
+cartridge source, and closes the transferred descriptor (also on registration
+failure). The route, header/icon inspection and game RomFS reader use the same
+retained open document through bounded `pread` streams with independent logical
+positions. No `/proc/self/fd` or provider pathname is reopened; no ROM is
+copied. A pipe, invalid FD, unseekable document or unknown/unacceptable size
+is refused. Desktop paths, including update and mod files, still use the normal
+file reader. Android's restart action exits the isolated game process rather
+than attempting to execute a PC binary with a transient source marker.
+
+`test_cartridge_fd` uses only a synthetic NCCH, including cases with a removed
+pathname, no pathname read permission, closed original descriptor, independent
+seeks, truncation and a pipe. The Android compilation and Java ownership tests
+are not a physical handset launch: confirm SDL's Activity JNI is available
+before host startup, and test the original SAF providers and a game restart on
+a real handset. Keep the selected document unchanged during verification/play.

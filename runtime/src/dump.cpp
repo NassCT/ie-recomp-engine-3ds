@@ -1,4 +1,5 @@
 #include "dump.h"
+#include "cartridge_fd.h"
 
 #include "log.h"
 #include "platform.h"
@@ -13,6 +14,23 @@
 namespace {
 constexpr uint64_t MEDIA_UNIT = 0x200;
 std::unique_ptr<Dump> instance;
+#if defined(__ANDROID__) || defined(IE3_TEST_ANDROID_FD)
+std::shared_ptr<cartridge_fd::Document> android_document;
+#endif
+
+// Desktop file readers keep their existing ifstream behavior. The private
+// Android source marker is never a filename or a URI supplied by the player.
+std::unique_ptr<std::istream> open_cartridge_input(const std::filesystem::path &path) {
+#if defined(__ANDROID__) || defined(IE3_TEST_ANDROID_FD)
+    if (path == cartridge_fd::source) {
+        if (!android_document) return {};
+        return std::make_unique<cartridge_fd::Stream>(android_document);
+    }
+#endif
+    auto file = std::make_unique<std::ifstream>(path, std::ios::binary);
+    if (!*file) return {};
+    return file;
+}
 
 uint32_t u32(const uint8_t *p) {
     uint32_t v;
@@ -97,7 +115,7 @@ struct Ncch {
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
 
-Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
+Ncch read_ncch(std::istream &file, const std::filesystem::path &path) {
     file.clear();
     file.seekg(0, std::ios::end);
     std::streampos end_pos = file.tellg();
@@ -207,8 +225,19 @@ struct Dump::Update {
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
 
+#if defined(__ANDROID__) || defined(IE3_TEST_ANDROID_FD)
+bool set_android_cartridge_fd(int fd) {
+    android_document = cartridge_fd::Document::duplicate(fd);
+    return bool(android_document);
+}
+
+const char *android_cartridge_source() { return cartridge_fd::source; }
+#endif
+
 std::optional<uint64_t> peek_program_id(const std::filesystem::path &path) {
-    std::ifstream f(path, std::ios::binary);
+    auto input = open_cartridge_input(path);
+    if (!input) return std::nullopt;
+    std::istream &f = *input;
     auto ncch = find_ncch(f, nullptr);
     if (!ncch) return std::nullopt;
     uint8_t h[0x200];
@@ -223,7 +252,9 @@ std::optional<uint64_t> peek_program_id(const std::filesystem::path &path) {
 }
 
 std::vector<uint8_t> peek_smdh(const std::filesystem::path &path) {
-    std::ifstream f(path, std::ios::binary);
+    auto input = open_cartridge_input(path);
+    if (!input) return {};
+    std::istream &f = *input;
     auto ncch = find_ncch(f, nullptr);
     if (!ncch) return {};
     auto read_at = [&](uint64_t offset, void *out, size_t size) {
@@ -248,9 +279,9 @@ std::vector<uint8_t> peek_smdh(const std::filesystem::path &path) {
     return {};
 }
 
-Dump::Dump(const std::filesystem::path &path, const std::filesystem::path &update) : file_(path, std::ios::binary) {
+Dump::Dump(const std::filesystem::path &path, const std::filesystem::path &update) : file_(open_cartridge_input(path)) {
     if (!file_) fatal("could not open the game dump %s", path.string().c_str());
-    Ncch game = read_ncch(file_, path);
+    Ncch game = read_ncch(*file_, path);
     if (!game.romfs_size) fatal("dump has no RomFS");
     program_id_ = game.program_id;
     file_size_ = game.file_size;
@@ -292,10 +323,10 @@ uint64_t Dump::read_update_romfs(uint64_t offset, void *out, uint64_t size) {
 void Dump::read_at(uint64_t offset, void *out, uint64_t size) {
     if (offset > file_size_ || size > file_size_ - offset)
         fatal("dump is truncated (read at %#llx)", (unsigned long long)offset);
-    file_.clear();
-    file_.seekg(std::streamoff(offset));
-    file_.read(static_cast<char *>(out), std::streamsize(size));
-    if (uint64_t(file_.gcount()) != size) fatal("dump is truncated (read at %#llx)", (unsigned long long)offset);
+    file_->clear();
+    file_->seekg(std::streamoff(offset));
+    file_->read(static_cast<char *>(out), std::streamsize(size));
+    if (uint64_t(file_->gcount()) != size) fatal("dump is truncated (read at %#llx)", (unsigned long long)offset);
 }
 
 uint64_t Dump::read_romfs(uint64_t offset, void *out, uint64_t size) {
