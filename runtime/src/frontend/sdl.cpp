@@ -1260,7 +1260,8 @@ struct Layout {
             const phone::Arrangement a = s.phone_screens == "stacked" ? phone::Arrangement::Stacked
                                          : s.phone_screens == "side-by-side" ? phone::Arrangement::SideBySide
                                          : phone::Arrangement::Auto;
-            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens, s.touch_size / 100.0f, phone_handle, s.rewind);
+            phone_geometry = phone::make_layout(phone_w, phone_h, phone_safe, top_width, bottom_width, a, phone_visible, s.swap_screens, s.touch_size / 100.0f, phone_handle, s.rewind,
+                                                   s.touch_left_handed && trials_shown());
             apply_result(phone_geometry.screens);
             return;
         }

@@ -392,6 +392,7 @@ void Settings::load() {
         else if (k == "touch_opacity") touch_opacity = std::clamp(std::atoi(v.c_str()), 10, 100);
         else if (k == "touch_size") touch_size = std::clamp(std::atoi(v.c_str()), 50, 200);
         else if (k == "touch_haptic") touch_haptic = b;
+        else if (k == "touch_left_handed") touch_left_handed = b;
         else if (k == "touch_autohide") touch_autohide = std::clamp(std::atoi(v.c_str()), 0, 60);
         else if (k == "swap_screens") swap_screens = b;
         else if (k == "picture_in_picture") picture_in_picture = b;
@@ -466,7 +467,7 @@ void Settings::load() {
                 }
             }
     }
-    if (!trials_shown()) button_play = match_stats = speedrun_timer = touch_haptic = false;
+    if (!trials_shown()) button_play = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
 }
 
 void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
@@ -508,6 +509,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     touch_size = v.touch_size;
     touch_autohide = v.touch_autohide;
     touch_haptic = v.touch_haptic;
+    touch_left_handed = v.touch_left_handed;
     screen_layout = v.layout;
     second_window = v.second_window;
     swap_screens = v.swap_screens;
@@ -618,6 +620,7 @@ void Settings::save() const {
         v.touch_size = touch_size;
         v.touch_autohide = touch_autohide;
         v.touch_haptic = touch_haptic;
+        v.touch_left_handed = touch_left_handed;
         v.layout = screen_layout;
         v.second_window = second_window;
         v.swap_screens = swap_screens;
@@ -755,6 +758,7 @@ void Settings::save() const {
           << "touch_size=" << touch_size << "\n"
           << "touch_autohide=" << touch_autohide << "\n"
           << "touch_haptic=" << touch_haptic << "\n"
+          << "touch_left_handed=" << touch_left_handed << "\n"
           << "screen_layout=" << screen_layout << "\n"
           << "swap_screens=" << swap_screens << "\n"
           << "picture_in_picture=" << picture_in_picture << "\n"

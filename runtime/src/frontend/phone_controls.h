@@ -79,7 +79,8 @@ inline bool use_stacked(Arrangement a, const Rect &safe, bool controls) {
 }
 
 inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bottom_w,
-                            Arrangement arrangement, bool visible, bool swap = false, float size = 1.0f, bool show_handle = true, bool rewind_enabled = true) {
+                            Arrangement arrangement, bool visible, bool swap = false, float size = 1.0f, bool show_handle = true,
+                            bool rewind_enabled = true, bool left_handed = false) {
     Geometry out;
     out.screens.w = w;
     out.screens.h = h;
@@ -143,7 +144,9 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     if (!visible) {
         // Small, persistent handle in the gap at the safe area's upper edge.
         const float u = std::min(safe.w, safe.h) * 0.047f;
-        if (show_handle) add(Control::Hide, Shape::Pill, safe.x + safe.w - 1.3f * u, safe.y + u, u, 0.57f * u, "PAD");
+        if (show_handle) add(Control::Hide, Shape::Pill,
+                             left_handed ? safe.x + 1.3f * u : safe.x + safe.w - 1.3f * u,
+                             safe.y + u, u, 0.57f * u, "PAD");
         return out;
     }
     const float u = std::max(0.1f, std::min({left.w / 5.4f, left.h / 8.6f, std::min(safe.w, safe.h) * .069f * std::clamp(size, .5f, 2.0f)}));
@@ -172,6 +175,24 @@ inline Geometry make_layout(float w, float h, Rect safe, float top_w, float bott
     round(Control::FastForward, left.x + left.w - .68f * u, y_dpad, .45f, ">>");
     round(Control::Layout, right_panel.x + .68f * u, right_panel.y + right_panel.h * .77f, .45f, "[]");
     round(Control::Hide, right_panel.x + right_panel.w - .68f * u, right_panel.y + right_panel.h * .77f, .45f, "-");
+    if (left_handed) {
+        // Reflect the occupied control targets across the safe area's
+        // centre. The two screen rectangles and HID coordinates stay
+        // unchanged. Keep A/B/X/Y, L/R and Start/Select in their
+        // conventional order inside the moved clusters, as on DS.
+        for (auto &b : out.buttons) b.x = 2 * safe.x + safe.w - b.x;
+        auto exchange_x = [&](Control a, Control b) {
+            Button *first = nullptr, *second = nullptr;
+            for (auto &button : out.buttons) {
+                if (button.control == a) first = &button;
+                if (button.control == b) second = &button;
+            }
+            if (first && second) std::swap(first->x, second->x);
+        };
+        exchange_x(Control::A, Control::Y);
+        exchange_x(Control::L, Control::R);
+        exchange_x(Control::Start, Control::Select);
+    }
     return out;
 }
 

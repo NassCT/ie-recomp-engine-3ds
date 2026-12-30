@@ -854,22 +854,38 @@ void test_second_keys() {
 }
 
 static void test_phone_settings() {
+    const char* existing = std::getenv("NTR_TRIALS");
+    const bool had_trials = existing != nullptr;
+    const std::string previous = existing ? existing : "";
+    auto set_trials = [](const char* value) {
+#ifdef _WIN32
+        _putenv_s("NTR_TRIALS", value ? value : "");
+#else
+        if (value) setenv("NTR_TRIALS", value, 1);
+        else unsetenv("NTR_TRIALS");
+#endif
+    };
+    set_trials(nullptr);
     IniFile ini;
     ini.parse("[video]\nlayout = hybrid\nphone_screens = side-by-side\n[touch]\ncontrols = on\nopacity = 35\nsize = 140\nautohide = 0\n");
     auto v = load_ie_values(ini, 16.f/9.f, 60.f);
     CHECK(v.layout == "hybrid" && v.phone_screens == "side-by-side");
     CHECK(v.touch_controls == "on" && v.touch_opacity == 35 && v.touch_size == 140 && !v.touch_autohide);
-    CHECK(!v.touch_haptic); // opt-in, always disabled in an ordinary build
+    CHECK(!v.touch_haptic && !v.touch_left_handed); // both off in an ordinary build
     ini.set("touch", "haptic", "true");
+    ini.set("touch", "left_handed", "true");
     v = load_ie_values(ini, 16.f/9.f, 60.f);
-    CHECK(v.touch_haptic == trials_shown());
+    CHECK(!v.touch_haptic && !v.touch_left_handed);
 
+    set_trials("1");
+    v = load_ie_values(ini, 16.f/9.f, 60.f);
+    CHECK(v.touch_haptic && v.touch_left_handed);
     IniFile out;
     store_ie_values(out, v);
     auto restored = load_ie_values(out, 16.f/9.f, 60.f);
     CHECK(restored.phone_screens == v.phone_screens && restored.touch_controls == v.touch_controls);
     CHECK(restored.touch_opacity == 35 && restored.touch_size == 140 && restored.touch_autohide == 0);
-    CHECK(restored.touch_haptic == v.touch_haptic);
+    CHECK(restored.touch_haptic == v.touch_haptic && restored.touch_left_handed == v.touch_left_handed);
     out.set("video", "phone_screens", "bad");
     out.set("touch", "controls", "bad");
     out.set("touch", "opacity", "200");
@@ -878,6 +894,10 @@ static void test_phone_settings() {
     restored = load_ie_values(out, 16.f/9.f, 60.f);
     CHECK(restored.phone_screens == "auto" && restored.touch_controls == "auto");
     CHECK(restored.touch_opacity == 100 && restored.touch_size == 50 && restored.touch_autohide == 60);
+    set_trials(nullptr);
+    restored = load_ie_values(out, 16.f/9.f, 60.f);
+    CHECK(!restored.touch_haptic && !restored.touch_left_handed);
+    set_trials(had_trials ? previous.c_str() : nullptr);
 }
 
 int main() {

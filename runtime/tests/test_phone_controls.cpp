@@ -157,6 +157,62 @@ static void tap_actions() {
     auto hide=find(g,Control::Hide);
     p.down(g,{1,4},hide.x,hide.y); CHECK(p.action()==Control::Hide);
 }
+static void left_handed_controls() {
+    const std::pair<int,int> sizes[]={{1080,2340},{2340,1080},{1200,1600},{1600,1200},{360,640},{640,360},{300,300}};
+    for (auto [w,h]:sizes) {
+        const Rect safe{w*.031f,h*.043f,w*.913f,h*.925f};
+        for(auto arrangement:{Arrangement::Auto,Arrangement::Stacked,Arrangement::SideBySide})
+            for(bool swap:{false,true}) for(float scale:{.5f,1.f,2.f}) for(float bw:{320.f,560.f}) {
+                const auto normal=make_layout(float(w),float(h),safe,400,bw,arrangement,true,swap,scale,true,true,false);
+                const auto left=make_layout(float(w),float(h),safe,400,bw,arrangement,true,swap,scale,true,true,true);
+                CHECK(left.buttons.size()==normal.buttons.size());
+                for(int i=0;i<2;++i) {
+                    const auto a=left.screens.rect[i],b=normal.screens.rect[i];
+                    CHECK(a.x==b.x && a.y==b.y && a.w==b.w && a.h==b.h);
+                    CHECK(left.screens.src[i].w==normal.screens.src[i].w && left.screens.shown[i]==normal.screens.shown[i]);
+                }
+                for(size_t i=0;i<left.buttons.size();++i) {
+                    const auto& b=left.buttons[i];
+                    CHECK(within(bounds(b),safe));
+                    CHECK(!rects_overlap(bounds(b),left.screens.rect[0]) && !rects_overlap(bounds(b),left.screens.rect[1]));
+                    for(size_t j=0;j<i;++j) CHECK(!rects_overlap(bounds(b),bounds(left.buttons[j])));
+                    CHECK(std::any_of(normal.buttons.begin(),normal.buttons.end(),[&](const phone::Button &old) {
+                        return b.shape==old.shape && std::abs(b.x-(2*safe.x+safe.w-old.x))<.02f &&
+                               std::abs(b.y-old.y)<.02f && std::abs(b.rx-old.rx)<.02f && std::abs(b.ry-old.ry)<.02f;
+                    }));
+                }
+                const auto c=find(left,Control::Circle), d=find(left,Control::Dpad), a=find(left,Control::A), y=find(left,Control::Y);
+                CHECK(c.x>safe.x+safe.w*.5f && d.x>safe.x+safe.w*.5f && a.x<d.x && a.x>y.x);
+                CHECK(find(left,Control::L).x<find(left,Control::R).x && find(left,Control::Select).x<find(left,Control::Start).x);
+                const auto r=left.screens.rect[1];
+                Pad original, p;
+                original.down(normal,{2,1},r.x+r.w*.28f,r.y+r.h*.63f);
+                const auto expected=original.sample(normal);
+                CHECK(expected.touching);
+                p.down(left,{1,1},c.x+c.rx*.55f,c.y);
+                p.down(left,{1,2},a.x,a.y);
+                p.down(left,{2,1},r.x+r.w*.28f,r.y+r.h*.63f);
+                auto in=p.sample(left);
+                CHECK((in.buttons&BTN_A) && in.circle_x>0 && in.touching &&
+                       in.touch_x==expected.touch_x && in.touch_y==expected.touch_y);
+                p.move({1,1},c.x-c.rx*.55f,c.y);
+                in=p.sample(left); CHECK(in.circle_x<0 && (in.buttons&BTN_A) && in.touching);
+                p.reset(); in=p.sample(left);
+                CHECK(!in.buttons && !in.circle_x && !in.touching);
+                p.down(left,{1,3},d.x+d.rx*.7f,d.y);
+                CHECK(p.sample(left).buttons&BTN_RIGHT);
+                p.up({1,3});
+                CHECK(!(p.sample(left).buttons&BTN_RIGHT));
+                const auto hidden=make_layout(float(w),float(h),safe,400,bw,arrangement,false,swap,scale,true,true,true);
+                const auto n_hidden=make_layout(float(w),float(h),safe,400,bw,arrangement,false,swap,scale,true,true,false);
+                CHECK(hidden.buttons.size()==1 && hidden.buttons[0].x<safe.x+safe.w*.5f);
+                CHECK(std::abs(hidden.buttons[0].x-(2*safe.x+safe.w-n_hidden.buttons[0].x))<.02f);
+                for(int i=0;i<2;++i) CHECK(hidden.screens.rect[i].x==n_hidden.screens.rect[i].x &&
+                    hidden.screens.rect[i].y==n_hidden.screens.rect[i].y && hidden.screens.rect[i].w==n_hidden.screens.rect[i].w &&
+                    hidden.screens.rect[i].h==n_hidden.screens.rect[i].h);
+            }
+    }
+}
 static void skin_art() {
     namespace art=frontend::phone_skin;
     for (auto shape:{art::Shape::Round,art::Shape::Pill,art::Shape::Cross})
@@ -205,6 +261,7 @@ int main() {
         CHECK(!hit.hit(150,40));
     }
 
+    left_handed_controls();
     skin_art();
     size_and_visibility();
     geometry(); simultaneous_inputs(); tap_actions();
