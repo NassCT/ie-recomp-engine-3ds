@@ -124,6 +124,38 @@ fn preparation_cancels_then_resumes_without_copying_cart() {
 }
 
 #[test]
+fn corrupt_generated_ready_is_retained_and_explicit_retry_prepares_new_result() {
+    let root=temp("ready-recovery"); let pack_path=root.join("pack"); pack(&pack_path);
+    let cart=root.join("synthetic.cxi"); let bytes=synthetic_cart(); fs::write(&cart,&bytes).unwrap();
+    let file=File::open(&cart).unwrap(); let work=root.join("work"); let hash="a".repeat(64);
+    let cc=FakeCompiler{calls:AtomicUsize::new(0)};
+    prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
+    let pending=work.join("module-ie3ogre");
+    let original=fs::read(pending.join(LIBRARY)).unwrap();
+    let old_inode=std::os::unix::fs::MetadataExt::ino(&fs::metadata(&pending).unwrap());
+    fs::write(pending.join("module.json"),b"broken generated manifest").unwrap();
+    let before=cc.calls.load(Ordering::Relaxed);
+    // These are synthetic user-side fixtures *outside* compiler work.
+    let installed=root.join("installed"); let saves=root.join("saves");
+    fs::create_dir(&installed).unwrap(); fs::create_dir(&saves).unwrap();
+    fs::write(installed.join("module"),b"old installed module").unwrap();
+    fs::write(saves.join("save"),b"old save").unwrap();
+    prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
+    assert!(cc.calls.load(Ordering::Relaxed)>before);
+    let entries=fs::read_dir(work.join("rejected-ready/ie3ogre")).unwrap().collect::<io::Result<Vec<_>>>().unwrap();
+    assert_eq!(entries.len(),1);
+    let rejected=entries[0].path();
+    assert_eq!(std::os::unix::fs::MetadataExt::ino(&fs::metadata(&rejected).unwrap()),old_inode);
+    assert_eq!(fs::read(rejected.join("module.json")).unwrap(),b"broken generated manifest");
+    assert_eq!(fs::read(rejected.join(LIBRARY)).unwrap(),original);
+    assert!(validate_module(&pending.join(LIBRARY)).is_ok());
+    assert_eq!(fs::read(installed.join("module")).unwrap(),b"old installed module");
+    assert_eq!(fs::read(saves.join("save")).unwrap(),b"old save");
+    assert_eq!(fs::read(cart).unwrap(),bytes);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn nonseekable_document_is_rejected() {
     let mut fds=[-1;2];
     assert_eq!(unsafe{libc::pipe(fds.as_mut_ptr())},0);
