@@ -1,6 +1,7 @@
 // cecd:u: StreetPass. Reports an idle StreetPass daemon with nothing exchanged.
 #include "service.h"
 
+#include "hle/fs.h"
 #include "log.h"
 #include "memory.h"
 #include "platform.h"
@@ -41,7 +42,10 @@ struct Cecd : Service {
         std::u8string u = current_raw_path.u8string();
         std::string text(u.begin(), u.end());
         io.string(text);
-        if (io.loading()) current_raw_path = std::filesystem::path(std::u8string(text.begin(), text.end()));
+        if (!io.loading()) return;
+        current_raw_path = std::filesystem::path(std::u8string(text.begin(), text.end()));
+        if (io.disk_untouched && !current_raw_path.empty() && !fs::in_data_folder(current_raw_path))
+            io.fail("a StreetPass file outside the data folder");
     }
 
     static void reply_echo_translates(Request &req, uint32_t result = kernel::RESULT_OK) {

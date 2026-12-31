@@ -24,6 +24,8 @@ public:
     virtual bool owns(const std::filesystem::path &path) const = 0;
     // the save's bytes; false: the plain file serves (none, or not one the store knows)
     virtual bool open(const std::filesystem::path &path, std::vector<uint8_t> &bytes) = 0;
+    // the save's bytes without writing anything; false when it is not there, or not whole
+    virtual bool look(const std::filesystem::path &path, std::vector<uint8_t> &bytes) = 0;
     // true once safely on the disk
     virtual bool commit(const std::filesystem::path &path, const std::vector<uint8_t> &bytes) = 0;
     // the game deletes the file
@@ -38,6 +40,10 @@ void set_save_store(SaveStore *store);
 bool save_refused();
 void retry_refused_saves();
 uint32_t refused_saves_written(); // how many were written after all
+
+// Inside the data folder, once its links are followed: the only place a state may name when the disk must
+// stay as it is (state::Io::disk_untouched).
+bool in_data_folder(const std::filesystem::path &path);
 
 // Large loads that wait for the game's own pictures, as `frames` counts them (null: off). A cartridge
 // takes longer than a picture to give a place's scenery; Inazuma Eleven GO counts on it. Its loading

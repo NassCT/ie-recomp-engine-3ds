@@ -55,6 +55,9 @@ public:
     // Reads the save and puts the two files in step again.
     Opened open();
 
+    // The save when its two files say the same and nothing is left to finish or repair. Never writes.
+    bool look(Image &image);
+
     // Writes a complete save. True when our file is safely written; `error` is set when that or the
     // export did not work. A .dat that another program put there since is kept in the history first
     // (`notes`, for the log); as long as it cannot be kept, nothing is written.

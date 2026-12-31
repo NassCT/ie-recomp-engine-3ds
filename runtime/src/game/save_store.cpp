@@ -73,6 +73,11 @@ public:
         return true;
     }
 
+    bool look(const std::filesystem::path &path, std::vector<uint8_t> &bytes) override {
+        std::lock_guard lk(lock_);
+        return vault(path).look(bytes);
+    }
+
     bool commit(const std::filesystem::path &path, const std::vector<uint8_t> &bytes) override {
         std::lock_guard lk(lock_);
         SaveVault &v = vault(path);
