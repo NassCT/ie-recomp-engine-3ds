@@ -681,6 +681,10 @@ bool act(const char *label, float width, float height_css = 52) {
         const float room = width - side - U(10) - 2 * U(12), wide = text_size(g_st.fonts.label, css, label).x;
         if (wide > room) css *= std::max(0.6f, room / wide);
         const ImU32 ink = orange_look() ? IM_COL32_WHITE : kNight;
+        if (label[0] == '#') { // the narrow column: the icon alone
+            draw_icon(dl, "play", ImVec2((lo.x + hi.x) / 2, cy), side, ink, ink, 0);
+            return pressed;
+        }
         const ImVec2 ts = text_size(g_st.fonts.label, css, label);
         const float x = lo.x + std::max(U(8), (width - side - U(10) - ts.x) / 2);
         draw_icon(dl, "play", ImVec2(x + side / 2, cy), side, ink, ink, 0);
@@ -1001,7 +1005,7 @@ float draw_key(ImDrawList *dl, float x, float cy, const char *text) {
     const bool arcade = orange_look(), dark = g_look && g_look->theme == MenuTheme::VictoryDark;
     dl->AddRectFilled(lo, hi, arcade ? rgba(40, 16, 12) : dark ? rgba(32, 60, 128) : rgba(22, 36, 74), U(3));
     dl->AddRect(lo, hi, arcade ? rgba(168, 84, 40) : dark ? rgba(82, 116, 190) : rgba(44, 63, 112), U(3), 0, U(1));
-    dl->AddLine(ImVec2(lo.x + U(2), hi.y - U(1)), ImVec2(hi.x - U(2), hi.y - U(1)), arcade ? rgba(18, 7, 6) : dark ? rgba(8, 17, 46) : rgba(8, 15, 36), U(2));
+    dl->AddLine(ImVec2(lo.x + U(2), hi.y - U(1)), ImVec2(hi.x - U(2), hi.y - U(1)), arcade ? rgba(18, 7, 6) : dark ? rgba(20, 38, 86) : rgba(8, 15, 36), U(2));
     ImFont *font = has_arrow(text) ? g_st.fonts.label : g_st.fonts.bold;
     const ImVec2 ts = text_size(font, 11, text);
     text_at(dl, font, 11, ImVec2(x + (w - ts.x) / 2, cy - ts.y / 2 - U(0.5f)), g_look ? IM_COL32_WHITE : kSkInk, text);
@@ -5026,7 +5030,8 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
         }
         ImGui::SetCursorScreenPos(ImVec2(at.x + U(4), at.y));
         bool resume = false;
-        if (rail) resume = sk("", "play", Tone::On, SkSize::Lg, left_w - U(8), false, "##resume");
+        if (rail && g_look) resume = act("##resume", left_w - U(8), 46);
+        else if (rail) resume = sk("", "play", Tone::On, SkSize::Lg, left_w - U(8), false, "##resume");
         else resume = act(ui::L("Resume"), left_w - U(8), 52);
         if (resume) g_st.pending_action = Action::Resume;
         if (g_st.just_opened || ImGui::IsWindowAppearing()) {
