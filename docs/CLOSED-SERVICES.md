@@ -68,5 +68,5 @@ game restarted; the 4 pages of items, one taken, saved; « Continue » goes on; 
 leaves the save as it was. Not seen: a full team, the 3 marked players, the other cartridges and languages, Windows.
 
 **StreetPass Challenge** plays the team received from another console. The passing itself is not done. Where the save keeps the received teams is known,
-and a team put there by `tools/ie3_friends.py` can be played (IE3-SAVE.md, « Extra block »). A team carries two item ids, probably gifts: not confirmed. A hint of
+and a team put there by `tools/ie3_friends.py` can be played (IE3-SAVE.md, « Extra block »). A team carries two item ids; winning against it gave neither, so what they are for is not known. A hint of
 the game says that it also passes on favourite tournaments.
