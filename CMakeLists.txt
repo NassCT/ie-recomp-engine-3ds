@@ -108,6 +108,7 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/ground_marks_hook.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
@@ -165,6 +166,7 @@ add_library(runtime OBJECT
     runtime/src/video/pica.cpp
     runtime/src/video/picture_labels.cpp
     runtime/src/video/picture_lines.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
@@ -426,6 +428,7 @@ add_executable(test_video_cro
     runtime/src/hle/gsp.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -745,6 +748,7 @@ add_executable(test_pica_padded_targets
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -842,6 +846,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/memory.cpp
         runtime/src/video/lighting.cpp
         runtime/src/video/pica.cpp
+        runtime/src/video/pitch_marks.cpp
         runtime/src/video/gx_capture.cpp
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
@@ -873,6 +878,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -1004,6 +1010,14 @@ else()
     target_compile_options(test_match_view PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_match_view COMMAND test_match_view)
+
+# what the techniques leave on the pitch: the rules alone
+add_executable(test_ground_marks runtime/tests/test_ground_marks.cpp)
+target_include_directories(test_ground_marks PRIVATE runtime/src)
+if(NOT MSVC)
+    target_compile_options(test_ground_marks PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ground_marks COMMAND test_ground_marks)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play

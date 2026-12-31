@@ -3432,6 +3432,9 @@ void draw_game_page() {
     section_header(ui::L("ATMOSPHERE"));
     missing_row(ui::L("Time of day"), ui::L("Default"));
     missing_row(ui::L("Weather"), ui::L("Default"));
+    if (trials_shown())
+        changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
+                              ui::L("The special techniques burn, freeze or tear the pitch for half a minute. The match does not change."));
 
     if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
@@ -4061,6 +4064,7 @@ void restore_page() {
     case kPageGame:
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
+        s.ground_marks = d.ground_marks;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;
