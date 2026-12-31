@@ -904,7 +904,28 @@ static void test_phone_settings() {
     set_trials(had_trials ? previous.c_str() : nullptr);
 }
 
+// The names are the launcher's: both read and write the same [video] theme.
+static void test_theme() {
+    IniFile ini;
+    CHECK(load_ie_values(ini, 16.f / 9.f, 60.f).theme == "inazuma");
+    IniFile untouched;
+    store_ie_values(untouched, load_ie_values(ini, 16.f / 9.f, 60.f));
+    CHECK(!untouched.has("video", "theme")); // the choice is hidden: nobody's file gains a line
+    for (const char *name : {"inazuma", "arcade", "victory_dark", "victory_light"}) {
+        ini.set("video", "theme", name);
+        const auto v = load_ie_values(ini, 16.f / 9.f, 60.f);
+        CHECK(v.theme == name);
+        store_ie_values(ini, v);
+        CHECK(ini.get("video", "theme", "") == name);
+    }
+    const std::pair<const char *, const char *> older[] = {{"orange", "arcade"}, {"flame", "arcade"},
+        {"white", "victory_light"}, {"snow", "victory_light"}, {"night", "inazuma"}, {"other", "inazuma"},
+        {" Victory_Dark ", "victory_dark"}, {"", "inazuma"}};
+    for (const auto &[written, read] : older) CHECK(normalize_theme(written) == read);
+}
+
 int main() {
+    test_theme();
     test_phone_settings();
     test_second_keys();
     test_older_camera_zoom();

@@ -1747,6 +1747,8 @@ inline constexpr UiText kUiJapanese[] = {
      "ゲームの音量。0（無音）〜100。"},
     {"The language of the game's text. Auto takes the menu's language when the cartridge has it, otherwise English. Used when the game starts.",
      "ゲームの文章の言語。自動はカートリッジにあればメニューの言語、なければ English を使います。ゲーム起動時に使われます。"},
+    {"The look of the launcher and of this menu.",
+     "ランチャーとこのメニューの見た目です。"},
     {"The match",
      "試合内容"},
     {"The match in progress, or the last one",
