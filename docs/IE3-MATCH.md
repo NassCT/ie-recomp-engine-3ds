@@ -343,6 +343,27 @@ three times, on its page as on ours. A match of four that is lost has no page: t
 
 The words at the end of a match of four are sprite 1 of the field's screen, a 320 x 32 picture.
 
+## The marks on the pitch
+
+`[video] ground_marks` (off, shown with `NTR_TRIALS=1`): a technique of fire, of ice, or a strong shot leaves burnt grass,
+ice or torn turf where the ball is, and a trail behind the shot. Flames and frost last three seconds, the trace thirty, in
+the match's time. The rules are the DS engine's (`game/ground_marks.h`); the match is only read, never written.
+
+| Where | What |
+|---|---|
+| `0x08B2D3FC` | The film the event scripts play, by its number: 100xxx and 104xxx a shot, 101xxx a dribble, 102xxx a block, 103xxx a save, 12xxxx a goal; 0 none |
+| `0x08B1E3E4`, +4 | What the small screen's left and top show of the pitch, whole numbers, in its pixels (the ball's unit) |
+| `*(0x08B3D6C0 + 0x7D4)` | The techniques, 36 bytes each (`command.dat`): +6 the power, +0x1C the film, +0x20 the film of the one on a ball already shot |
+
+Drawing (`video/pitch_marks.h`) goes through the game's own path, so both renderers show it:
+
+- **Small screen**: the pitch is the first pieces drawn with the flat projection of 256 x 192, all with one model matrix. The
+  marks are painted when that matrix changes, before the players. They are placed by the pitch itself, because the view read
+  on the game's side can be a frame ahead of the picture.
+- **Large screen, in the film**: the ground is at the height 0, y up. The first flat shadow (a model scaled the same on x and
+  z, no depth written) says where the technique happens, and the marks are painted right before it, with the depth test. The
+  stadium itself can be moved from one film to another (`Fireball Head`), so it says nothing.
+
 ## Still to find
 
 - The other decisions (pass, shot), the half-time side change in the map (the keepers are read live, so the statistics follow it).

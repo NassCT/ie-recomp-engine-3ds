@@ -246,6 +246,17 @@ static void test_fps_cap_filter_icons_and_pip() {
     CHECK(metal_v.gpu_renderer == true);
 }
 
+static void test_ground_marks_is_a_trial() {
+    IniFile ini;
+    CHECK(!load_ie_values(ini, 16.0f / 9.0f, 60.0f).ground_marks); // off at first
+    ini.parse("[video]\nground_marks = true\n");
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.ground_marks == trials_shown());
+    v.ground_marks = true;
+    store_ie_values(ini, v);
+    CHECK(ini.serialize().find("ground_marks = true\n") != std::string::npos);
+}
+
 static void test_language_mapping() {
     CHECK(ie_language_to_ctr("auto", "en") == 1);
     CHECK(ie_language_to_ctr("auto", "fr") == 2);
@@ -961,6 +972,7 @@ int main() {
     test_display_extras_and_stylus();
     test_auto_rules_and_widescreen_16_10();
     test_fps_cap_filter_icons_and_pip();
+    test_ground_marks_is_a_trial();
     test_language_mapping();
     test_first_language();
     test_preserves_comments_and_unknown_keys();

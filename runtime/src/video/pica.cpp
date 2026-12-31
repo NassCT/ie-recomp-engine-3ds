@@ -3,6 +3,7 @@
 #include "gx_capture.h"
 #include "internal.h"
 #include "pica.h"
+#include "pitch_marks.h"
 #include "state_io.h"
 #include "gpu/gpu.h"
 #include "audio/weather_heard.h"
@@ -835,6 +836,7 @@ std::atomic<bool> draws_off{false};
 
 void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
+    pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
     start_atmosphere();
     begin_draw();
@@ -1261,6 +1263,7 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     }
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
+        pitch_marks::frame_done(screen == ScreenKind::Top);
     }
     if (screen == ScreenKind::Top) {
         if (right_eye) {

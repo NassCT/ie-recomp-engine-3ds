@@ -436,6 +436,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "smooth_textures = false\n"
       << "; The 2D pictures drawn again larger, with smooth outlines.\n"
       << "hd_textures = false\n"
+      << "; What the techniques leave on the pitch: burnt grass, ice, torn turf (a trial, NTR_TRIALS=1).\n"
+      << "ground_marks = false\n"
       << "fullscreen = true\n"
       << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
       << "text_font = game_hd\n"
@@ -671,6 +673,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.filter = to_lower_ascii(ini.get("video", "filter", "nearest")) == "lcd" ? "lcd" : "nearest";
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.hd_textures = ini.get_bool("video", "hd_textures", false);
+    v.ground_marks = ini.get_bool("video", "ground_marks", false);
     // An older file may have a choice of screens; ours are off now (NTR_INTERFACE=native shows them).
     const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "")));
     // An older file that asks for the console's screens as they are asks for its letters too.
@@ -730,7 +733,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.match_stats = ini.get_bool("ui", "match_stats", false);
     v.speedrun_timer = ini.get_bool("ui", "speedrun_timer", false);
     // Hidden for now, their code kept: a file that has one on must not leave it on, as no menu could turn it off.
-    if (!trials_shown()) v.button_play = v.match_stats = v.speedrun_timer = false;
+    if (!trials_shown()) v.button_play = v.ground_marks = v.match_stats = v.speedrun_timer = false;
     v.speedrun_corner = normalize_speedrun_corner(ini.get("ui", "speedrun_corner", "top_left"));
     v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
     v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
@@ -822,6 +825,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
     ini.set("video", "vsync", v.vsync_mode);
     ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : v.fps_cap == 0 ? "unlimited" : "60");
+    ini.set("video", "ground_marks", v.ground_marks ? "true" : "false");
     ini.set("video", "show_fps", v.show_fps ? "true" : "false");
     ini.set("video", "widescreen", v.widescreen_mode);
     ini.set("video", "layout", v.layout);

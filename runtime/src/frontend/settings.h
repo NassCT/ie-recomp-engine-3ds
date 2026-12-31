@@ -130,6 +130,7 @@ struct Settings {
     bool button_play = false;        // [game] the matches with the buttons; false: with the stylus, as on the console
     std::string button_style = "first"; // [game] the way they are played: first, or second (on trial) (game/button_play.h)
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
+    bool ground_marks = false;            // [video] trial: what the techniques leave on the pitch
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s
