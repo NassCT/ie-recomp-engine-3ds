@@ -104,6 +104,7 @@ private:
     bool asks(uint32_t screen) const;
     uint32_t state(uint32_t screen, uint32_t which = 0) const;
     void hide();
+    void leave();
     bool run(Ctx *ctx, uint32_t screen, bool opening);
     int next_area();
 

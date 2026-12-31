@@ -20,6 +20,8 @@ constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
 constexpr uint32_t kText = 0x0017AF84u; // (number)
 
 std::atomic<bool> on{false}, on_themed{false};
+std::atomic<const void *> last_shown{nullptr}; // the page that was last given to the window
+constexpr int kShownFrames = 8, kBlackFrames = 3; // how long a page stays without news of it, and once closed
 
 std::vector<Screen *> &screens() {
     static std::vector<Screen *> all;
@@ -66,7 +68,7 @@ bool Screen::on_call(Ctx *ctx, uint32_t address, RecompFn) {
         const bool ours = page->screen_ && page->screen_ == screen;
         if (address == where.closing) {
             if (ours) {
-                page->hide();
+                page->leave();
                 page->closed();
             }
             page->screen_ = 0;
@@ -141,6 +143,15 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
     return now_in == where_.ready && then == where_.aside;
 }
 
+// The page stays black for a moment: another may open at once, and the frame of the game's small screen would flash between.
+void Screen::leave() {
+    if (!shown_ || aside_) return hide();
+    show(true);
+    std::lock_guard lk(lock_);
+    areas_.clear();
+    shown_at_ -= kShownFrames - kBlackFrames;
+}
+
 void Screen::hide() {
     std::lock_guard lk(lock_);
     shown_ = false;
@@ -169,8 +180,11 @@ void Screen::now_shown() {
     behind_ = aside_;
     shown_ = true;
     shown_at_ = frontend::game_frame_count();
+    last_shown.store(this, std::memory_order_relaxed);
 }
 
-bool Screen::still_shown() const { return shown_ && frontend::game_frame_count() - shown_at_ <= 8; }
+bool Screen::still_shown() const {
+    return shown_ && last_shown.load(std::memory_order_relaxed) == this && frontend::game_frame_count() - shown_at_ <= kShownFrames;
+}
 
 } // namespace game::native
