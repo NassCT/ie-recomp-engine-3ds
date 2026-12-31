@@ -6143,6 +6143,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_equipment.h"
 #include "themed_techniques.h"
 #include "themed_formation.h"
+#include "themed_shop.h"
 
 namespace frontend::pause_menu {
 
@@ -6166,7 +6167,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Formation: area = themed_menus() ? themed_formation_page(renderer, view.formation, mouse) : draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
         case Kind::Techniques: area = themed_menus() ? themed_techniques_page(renderer, view.techniques, mouse) : draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
         case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
-        case Kind::Shop: area = draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
+        case Kind::Shop: area = themed_menus() ? themed_shop_page(renderer, view.shop, mouse) : draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
         case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
         case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
         case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
