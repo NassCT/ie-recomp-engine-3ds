@@ -51,14 +51,14 @@ void SIMD4_OPS(std::vector<std::pair<std::string, std::vector<uint32_t>>> &out) 
     };
     for (int round = 0; round < 20000; round++) {
         float f[4][4], within[4];
-        int32_t n[4][4], channel[4][4];
+        int32_t n[4][4], part[4][4];
         uint8_t b[3][16];
         for (auto &row : f)
             for (float &x : row) x = pick(false);
         for (float &x : within) do x = pick(true); while (std::fabs(x) > 1e6f);
         for (auto &row : n)
             for (int32_t &x : row) x = int32_t(random());
-        for (auto &row : channel)
+        for (auto &row : part)
             for (int32_t &x : row) x = int32_t(random() & 255);
         for (auto &row : b)
             for (uint8_t &x : row) x = random() % 4 ? uint8_t(random()) : random() % 2 ? 255 : 0;
@@ -75,11 +75,13 @@ void SIMD4_OPS(std::vector<std::pair<std::string, std::vector<uint32_t>>> &out) 
         note_i("+ i", i + j), note_i("splat i", splat(n[0][0])), note_f("to_float", to_float(i));
         note_i("truncate", truncate(p)), note_i("floor_i", floor_i(load(within)));
         note_i("if_finite2", if_finite2(p, q, i, j));
-        note_b("pack_rgba", pack_rgba(load(channel[0]), load(channel[1]), load(channel[2]), load(channel[3])));
+        note_b("pack_rgba", pack_rgba(load(part[0]), load(part[1]), load(part[2]), load(part[3])));
         note_b("splat_word", splat_word(uint32_t(n[0][0]))), note_b("invert", invert(x));
         note_b("add_sat", add_sat(x, y)), note_b("sub_sat", sub_sat(x, y)), note_b("choose", choose(z, x, y));
         note_b("spread 0", spread<0>(x)), note_b("spread 1", spread<1>(x));
         note_b("spread 2", spread<2>(x)), note_b("spread 3", spread<3>(x));
+        note_i("channel 0", channel<0>(x)), note_i("channel 1", channel<1>(x));
+        note_i("channel 2", channel<2>(x)), note_i("channel 3", channel<3>(x));
         note_b("mul255", mul255(x, y)), note_b("mix255", mix255(x, y, z)), note_b("add_signed", add_signed(x, y));
         note_b("reverse_words", reverse_words(x));
         uint32_t mixed = 0;
