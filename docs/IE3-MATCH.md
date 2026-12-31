@@ -205,6 +205,31 @@ played by `tools/ie3_play/mini.py`'s rules (first goal wins, 0-0 when the time i
 
 The field is read in the game, `0x08B44340` + 0xDC: its left, top, right and bottom, 20.12 (64, 25, 448, 375 in a battle).
 
+### Legend, a trial
+
+`match_difficulty = "legend"` in the settings file, or `NTR_MATCH_DIFFICULTY=legend`. Not in the menu, off by default.
+`game/match_legend.{h,cpp}`, from the DS engine's `match_brain.cpp`: Expert's stats and duels, and the runs of the whole
+team worked out again at each frame. Nothing is kept from a frame to the next.
+
+- Ours have the ball: two onto the holder where they will meet him (three when they are two goals behind, or one in the second half), one on
+  the way of the shot near the goal, the others in front of those he may pass to, the most dangerous first.
+- Nobody has it: up to three run to where a moving ball can be caught.
+- They have it: four or five get free within a pass of the holder, one to three stay behind (one in a match of four).
+
+It does not choose between a pass, a run and a shot, as it does on IE1 and IE2: the game's AI still does.
+
+Measured on 2026-12-31: four story matches of 11 (chapters 8 to 11), four starts each, played by `tools/ie3_play/match.py`,
+which never scored in them. Those of chapters 8 and 9 stop in the first half, at both levels.
+
+| 16 matches a level | Expert | Legend |
+|---|---|---|
+| Goals of the rivals | 79 | 96 |
+| Their shots | 150 | 149 |
+| Their passes | 351 | 413 |
+
+A match against a match, +1.1 goal, with a standard error of 0.4. It says the level is harder for a weak side. It does not
+say how it is for a person: nobody has played it by hand.
+
 Trial accessibility option (`NTR_TRIALS=1`, default off) **Distinct match markers** applies
 to the existing button-play indicators, even when the native HUD is off. A white chevron
 marks the controlled player and a hollow diamond marks the already-computed pass target.

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "match_ai.h"
 
+#include "match_legend.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -19,6 +21,7 @@ constexpr uint32_t kRecord = 0x68u, kStats = 0x74u, kOwnStats = 0x7Bu, kPlace = 
 constexpr uint32_t kOrderCode = 0x1Cu;
 constexpr int kStatCount = 7, kPlayers = 32;
 constexpr uint32_t kStatePlay = 4;
+constexpr uint32_t kClock = 0x08B40A60u, kHalves = 0x08B40A68u, kGoals = 0x08B40AE8u, kPhase = 0x08B40AE0u;
 constexpr uint32_t kPitch = 0x08B44340u + 0xDCu; // the field of this match: left, top, right, bottom
 
 struct Player {
@@ -48,9 +51,9 @@ Pitch pitch(const Memory &m) {
 
 } // namespace
 
-int level_from_text(const std::string &text) { return text == "hard" ? kHard : text == "expert" ? kExpert : kNormal; }
+int level_from_text(const std::string &text) { return text == "hard" ? kHard : text == "expert" ? kExpert : text == "legend" ? kLegend : kNormal; }
 
-const Tuning &tuning(int level) { // the DS engine's, measured there (MATCH-AI.md)
+const Tuning &tuning(int level) { // the DS engine's, measured there (MATCH-AI.md); legend: expert's stats
     static const Tuning kTuning[3] = {{0, 0, 0, 0, 0, 100, 0, 0}, {1, 3, 26, 1, 1, 110, 90, 0}, {2, 4, 18, 2, 2, 180, 150, 130}};
     return kTuning[std::clamp(level, 0, 2)];
 }
@@ -62,6 +65,15 @@ int rival_stat(int own, const Tuning &t, int ours, int theirs) {
 }
 
 namespace {
+// The part of the match gone, 0 to 1. Phase: 0 before the first half, 1 in it, 2 after it, 3 to 5 the second half, then the extra time.
+double played(const Memory &m) {
+    if (!m.readable(kClock, 0x10) || !m.readable(kPhase, 1)) return 0;
+    const uint32_t phase = m.u8(kPhase);
+    if (phase >= 6) return 1;
+    const uint32_t half = m.u32(phase >= 3 ? kHalves + 4 : kHalves);
+    return (phase >= 3 ? 0.5 : 0) + (half ? 0.5 * std::min(1.0, double(m.u32(kClock)) / half) : 0);
+}
+
 bool open_play(uint32_t c) { return c == kClassOpenPlay || c == kClassOpenPlayMini; }
 } // namespace
 
@@ -159,6 +171,34 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
     const double bx = units(m.u32(kBall)), bz = units(m.u32(kBall + 4));
     const int id = int(int32_t(m.u32(kBall + 0x48)));
     const Player *holder = id >= 0 && id < kPlayers && p[id].on ? &p[id] : nullptr;
+
+    if (level == kLegend) {
+        match_legend::Field now;
+        now.left = f.left, now.near = f.near, now.right = f.right, now.far = f.far, now.goal_x = f.goal_x;
+        now.our_goal = our_goal, now.their_goal = their_goal;
+        now.holder = holder ? id : -1, now.last = int(int32_t(m.u32(kBall + 0x4C)));
+        now.ball_x = bx, now.ball_z = bz;
+        now.ball_vx = bx - units(m.u32(kBall + 0x0C)), now.ball_vz = bz - units(m.u32(kBall + 0x10));
+        if (std::hypot(now.ball_vx, now.ball_vz) > 20) now.ball_vx = now.ball_vz = 0; // it was put somewhere else
+        if (m.readable(kGoals, 2)) now.push = match_legend::push(int(m.u8(kGoals + 1)) - int(m.u8(kGoals)), played(m));
+        for (int i = 0; i < kPlayers; i++) {
+            if (!p[i].on) continue;
+            match_legend::Man man;
+            man.id = i, man.rival = p[i].rival, man.keeper = p[i].keeper;
+            man.free = ordinary_run(m.u8(p[i].order + kOrderCode));
+            man.x = p[i].x, man.z = p[i].z;
+            man.to_x = units(m.u32(p[i].order)), man.to_z = units(m.u32(p[i].order + 4));
+            const uint32_t e = m.u32(list + 4 * uint32_t(i));
+            for (uint32_t k = 0; k < kStatCount; k++) man.stat[k] = m.u8(e + kStats + k);
+            now.men.push_back(man);
+        }
+        for (const match_legend::Send &s : match_legend::frame(now)) {
+            const uint32_t order = p[s.id].order;
+            out.push_back({order, uint32_t(int32_t(std::clamp(s.x, f.left + 10, f.right - 10) * 4096.0)), 4});
+            out.push_back({order + 4, uint32_t(int32_t(std::clamp(s.z, f.near + 18, f.far - 18) * 4096.0)), 4});
+        }
+        return out;
+    }
 
     const auto dist = [](double ax, double az, double x, double z) { return std::hypot(ax - x, az - z); };
     const auto free = [&](const Player &r) {

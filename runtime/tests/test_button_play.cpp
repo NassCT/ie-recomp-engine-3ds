@@ -8,6 +8,7 @@
 #include "frontend/screen_layout.h"
 #include "game/button_play.h"
 #include "game/match_ai.h"
+#include "game/match_legend.h"
 #include "game/music_volume.h"
 #include "game/text_speed.h"
 
@@ -712,6 +713,74 @@ void test_second_way() {
     CHECK(!l.stopped());
 }
 
+// "legend": the whole rival team, thought out at each frame. The same players as above.
+void test_legend() {
+    using namespace game::match_ai;
+    CHECK(level_from_text("legend") == kLegend);
+    Given given;
+    Fake m; // ours attack the goal at the top
+    m.w32(kManager + 0x30, 0x15001800);
+    m.w32(0x15001800, 0x00F3D9C8);
+    m.player(0, 307, 720, 1);
+    m.player(1, 300, 400, 2);
+    m.player(2, 200, 300, 3);
+    m.player(3, 420, 420, 4);
+    m.player(16, 307, 45, 1);
+    m.player(17, 300, 330, 2);
+    m.player(18, 210, 250, 3);
+    m.player(19, 430, 300, 4);
+    m.player(20, 300, 460, 5);
+    for (int id = 16; id < 21; id++) m.w8(0x15010300 + uint32_t(id) * 0x1000 + 0x1C, 0x2D);
+    m.w32(0x15010300 + 0x1000, 300 << 12), m.w32(0x15010304 + 0x1000, 400 << 12); // the holder stands still
+    m.ball(300, 400, 1);
+    auto to = sent(frame(m, kManager, kLegend, given));
+    CHECK(!to.count(16)); // the keeper is the game's
+    int near = 0;
+    for (const auto &[id, place] : to) {
+        CHECK(id >= 17 && id <= 20); // only rivals
+        near += std::hypot(place.first - 300, place.second - 400) < 25;
+    }
+    CHECK(near >= 2);                                      // two onto the holder
+    CHECK(to.count(19) && std::hypot(to[19].first - 420, to[19].second - 420) < 30); // and the next one marks a man of ours
+    m.w8(0x15010300 + 18 * 0x1000 + 0x1C, 0x18);           // a dribble: not an ordinary run
+    CHECK(!sent(frame(m, kManager, kLegend, given)).count(18));
+    m.w8(0x15010300 + 18 * 0x1000 + 0x1C, 0x2D);
+    m.ball(210, 250, 18); // theirs: open men within a pass of the holder, never the holder himself
+    to = sent(frame(m, kManager, kLegend, given));
+    CHECK(!to.empty() && !to.count(18));
+    for (const auto &[id, place] : to) {
+        const double d = std::hypot(place.first - 210, place.second - 250);
+        CHECK(id > 16 && d > 48 && d < 167);
+    }
+    m.ball(300, 380, -1); // a loose ball
+    to = sent(frame(m, kManager, kLegend, given));
+    CHECK(!to.empty() && to.count(17));
+    CHECK(sent(frame(m, kManager, kNormal, given)).empty());
+    m.scene(kAction, 0x0B); // a duel's menu: nobody is moved
+    CHECK(sent(frame(m, kManager, kLegend, given)).empty());
+
+    // A pass: he goes to where it can be caught, ahead of the ball.
+    game::match_legend::Field f;
+    f.left = 76, f.near = 30, f.right = 538, f.far = 738, f.goal_x = 307, f.our_goal = 738, f.their_goal = 30;
+    f.ball_x = 200, f.ball_z = 300, f.ball_vx = 2;
+    game::match_legend::Man r;
+    r.id = 17, r.rival = r.free = true, r.x = 320, r.z = 330;
+    f.men = {r};
+    const auto run = game::match_legend::frame(f);
+    CHECK(run.size() == 1 && run[0].x > 260 && std::abs(run[0].z - 300) < 1);
+
+    // A match of four, theirs: one stays behind, one gets free.
+    f.men.clear();
+    for (int i = 0; i < 4; i++) {
+        r.id = 16 + i, r.keeper = i == 0, r.x = 200 + 60 * i, r.z = i == 0 ? 40 : 200 + 50 * i;
+        f.men.push_back(r);
+    }
+    f.holder = 17, f.ball_vx = 0;
+    CHECK(game::match_legend::frame(f).size() == 1);
+    using game::match_legend::push;
+    CHECK(push(-1, 1) == 1 && push(-1, 0) < 0.5 && push(2, 1) == -1 && push(0, 0) == 0 && push(1, 0) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -730,6 +799,7 @@ int main() {
     test_elsewhere();
     test_text_speed();
     test_match_difficulty();
+    test_legend();
     test_free_band();
     test_music_volume();
     if (!failures) std::printf("test_button_play: ok\n");

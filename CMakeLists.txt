@@ -71,6 +71,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
@@ -984,6 +985,7 @@ add_executable(test_match_view
     runtime/tests/test_match_view.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/match_view.cpp
     runtime/src/game/cartridge_names.cpp
     runtime/src/frontend/match_hud.cpp
@@ -1010,6 +1012,7 @@ add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
 )
