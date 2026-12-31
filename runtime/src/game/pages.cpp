@@ -53,6 +53,7 @@ void set_on(bool value, int look, bool touch) {
 }
 void state_loaded() { field_menu::state_loaded(), game_settings::state_loaded(); } // the pages see it by themselves
 bool settings_asked() { return field_menu::settings_asked(); }
+bool dark() { return field_menu::dark(); }
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {
