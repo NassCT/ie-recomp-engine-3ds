@@ -21,6 +21,9 @@ inline constexpr int kProjection = 86;
 inline constexpr float kMinZoom = 0.35f, kMaxZoom = 6.0f, kMaxPitch = 1.50f; // just under 90 degrees
 inline constexpr float kMaxRoll = 0.8f, kMinDolly = -4.0f, kMaxDolly = 0.95f;
 
+// And the three rows that turn a model's place into the view of the camera, for the programs that have them.
+inline constexpr int kModelView = 90;
+
 // Relative to the game's own camera (all zero / one: the game's view).
 struct View {
     float yaw = 0, pitch = 0, roll = 0; // radians: around the pivot (yaw, pitch) and the view axis (roll)
@@ -84,6 +87,25 @@ inline void move_projection(float rows[4][4], const View &v, double pivot) {
             for (int k = 0; k < 4; k++) to[c] += double(rows[r][k]) * m[k][c];
         for (int c = 0; c < 4; c++) rows[r][c] = float(to[c] * (r < 2 ? zoom : 1.0));
     }
+}
+
+// The same through both: the turns in the projection, the rest in the model's place. The program of the players tells a
+// flat picture by the last number of the projection's w row, which must stay 0: else it draws their outline, a larger copy
+// behind them, as for a flat picture, and it covers them.
+inline void move_scene(float rows[4][4], float place[3][4], const View &v, double pivot) {
+    if (!v.moved()) return;
+    double m[4][4];
+    scene_transform(v, pivot, m);
+    const double zoom = std::clamp(v.zoom, kMinZoom, kMaxZoom);
+    for (int r = 0; r < 4; r++) {
+        double to[3] = {};
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < 3; k++) to[c] += double(rows[r][k]) * m[k][c];
+        for (int c = 0; c < 3; c++) rows[r][c] = float(to[c] * (r < 2 ? zoom : 1.0));
+        if (r < 2) rows[r][3] = float(rows[r][3] * zoom);
+    }
+    for (int r = 0; r < 3; r++) // turned back, since the projection turns it again
+        place[r][3] = float(place[r][3] + m[0][r] * m[0][3] + m[1][r] * m[1][3] + m[2][r] * m[2][3]);
 }
 
 } // namespace pica::photo

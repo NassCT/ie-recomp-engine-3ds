@@ -72,6 +72,25 @@ int main() {
     CHECK(near(see(through(v), 0.3, 0.2, -10).x, 2 * see(game, 0.3, 0.2, -10).x));
     CHECK(near(see(through(v), 0.3, 0.2, -10).y, 2 * see(game, 0.3, 0.2, -10).y) && near(see(through(v), 0, 0, -10).w, 10));
 
+    // through the projection and the model's place: the same picture, and a w row that still says « perspective »
+    v = {};
+    v.yaw = 0.6f, v.pitch = -0.3f, v.roll = 0.2f, v.pan_x = 0.1f, v.pan_y = -0.2f, v.dolly = 0.3f, v.zoom = 1.5f;
+    Projection both;
+    float place[3][4] = {{0.8f, -0.6f, 0, 2}, {0.6f, 0.8f, 0, -1}, {0, 0, 1, -9}};
+    const float was[3][4] = {{0.8f, -0.6f, 0, 2}, {0.6f, 0.8f, 0, -1}, {0, 0, 1, -9}};
+    move_scene(both.rows, place, v, 10);
+    CHECK(both.rows[3][3] == 0);
+    const double corners[3][3] = {{1, 2, 3}, {-4, 0, 1}, {0, 0, 0}};
+    for (const auto &c : corners) {
+        double now[3], before[3];
+        for (int r = 0; r < 3; r++) {
+            now[r] = place[r][0] * c[0] + place[r][1] * c[1] + place[r][2] * c[2] + place[r][3];
+            before[r] = was[r][0] * c[0] + was[r][1] * c[1] + was[r][2] * c[2] + was[r][3];
+        }
+        const Point a = see(both, now[0], now[1], now[2]), b = see(through(v), before[0], before[1], before[2]);
+        CHECK(near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w));
+    }
+
     if (failures == 0) std::printf("test_photo_camera: ok\n");
     return failures != 0;
 }
