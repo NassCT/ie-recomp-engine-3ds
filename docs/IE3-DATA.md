@@ -229,4 +229,15 @@ Checked in the game (Team Ogre Attacks!, match 8 of the story, 2026-12-25), each
 opponent the game stops at the kick-off (a null player at `ina_main3ogre+0x3a8d8`). With `0x0206F390`, the script of the 145
 friendly matches, the same match is played (`0x0206F3F4` for matches of four).
 
-Not checked: music (0x12), the half the match starts in, the filter, the objectives, what an item gives back.
+Checked with a mod saved by the launcher's editor (match 19, the Devil Army Z, 2026-12-31), each beside the match without it:
+
+- music (0x12): 35 for 37 loads `P35.SMD` in place of `P37.SMD`. The titles are in `bgm_collection.bin` (Team Ogre Attacks! alone
+  has it): 144 bytes a track, its name (`P35`) in the first 16, then its title;
+- the length of the rule (0x08) is that of **both** halves: with 600 for 1800, the first ends at 10:47 and the second at 12:15
+  (31:50 and more than 21:56 without the mod). Extra time ended at 15:38: 0x0A (900) is probably its length;
+- a formation's place moved with the editor: the player starts there at the kick-off;
+- a team's boots (`team.pkb` 0x30): other boots take 16 off the kick of the ten field players and add 18 to their speed; the
+  keeper's stats do not change;
+- another opponent with the script of the friendly matches (`0x0206F390`): Orpheus comes on, up to the kick-off.
+
+Not checked: the half the match starts in, the filter, the objectives, what an item gives back, the second boots, the gloves.
