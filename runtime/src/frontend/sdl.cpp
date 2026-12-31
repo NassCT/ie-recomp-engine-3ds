@@ -4818,6 +4818,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (phone_mode && e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 phone_background = false;
+                if (audio_stream) SDL_ResumeAudioStreamDevice(audio_stream);
                 savestate::resume_forget(); // what is kept is behind the game from now on
                 if (resume_phone_on_foreground) set_game_paused(false);
                 resume_phone_on_foreground = false;
@@ -5252,6 +5253,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
 
         if (phone_background) {
+            if (audio_stream) SDL_PauseAudioStreamDevice(audio_stream); // not even silence: the battery
             SDL_Delay(50);
             continue;
         }
