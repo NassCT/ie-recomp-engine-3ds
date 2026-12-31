@@ -68,17 +68,8 @@ void sheet_customer(const Sheet &b, SDL_Renderer *renderer, const ShopView &v, i
     const ShopPlayer &p = v.players[i];
     const bool gauge = v.kind == ShopKind::Gauge, says = v.kind != ShopKind::Other, off = says && !p.can && !p.has;
     const bool hover = free && v.kind == ShopKind::Worn && v.can_wear && p.can && !p.has && b.zone(x, y, w, h, kShopPlayer + i);
-    const float light = off ? 0.5f : 1, round = b.orange ? 0 : 8;
-    if (b.orange) {
-        b.box(x, y, w, h, off ? rgba(140, 62, 20) : hover ? b.look.chosen : b.look.row), b.box(x, y + h - 4, w, 4, b.look.line);
-        b.box(x, y, h, h - 4, rgba(150, 48, 6));
-    } else {
-        b.card(x, y, w, h, 8);
-        if (hover) b.box(x, y, w, h, b.look.card_lit, round);
-        b.element_ground(x, y, h, h, p.who.element, 8, ImDrawFlags_RoundCornersLeft);
-    }
-    b.picture(renderer, p.who, x + 1, y + 1, h - 2, h - (b.orange ? 5 : 2));
-    if (off) b.box(x, y, h, h - (b.orange ? 4 : 0), faded(b.orange ? rgba(140, 62, 20) : b.look.border, 0.5f), round);
+    const float light = off ? 0.5f : 1;
+    sheet_person(b, renderer, p.who, x, y, w, h, off, hover);
     const float left = x + h + 12, right = x + w - 14, room = right - left, up = y + h * (b.orange ? 0.27f : 0.3f), low = y + h * (b.orange ? 0.7f : 0.72f);
     const ImU32 ink = faded(b.orange ? IM_COL32_WHITE : b.look.title, light), fine = b.orange ? rgba(214, 255, 160) : b.look.more, has = b.orange ? kPale : b.look.accent;
     if (gauge) {

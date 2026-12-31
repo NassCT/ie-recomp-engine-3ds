@@ -57,6 +57,21 @@ float sheet_head(const Sheet &b, SDL_Renderer *renderer, const TeamPlayer &p, fl
     return at + pw;
 }
 
+// The card of a player on a page that is not about who they are: the face, and room for the words from x + h + 12.
+void sheet_person(const Sheet &b, SDL_Renderer *renderer, const TeamPlayer &p, float x, float y, float w, float h, bool off, bool hover) {
+    const float round = b.orange ? 0 : 8;
+    if (b.orange) {
+        b.box(x, y, w, h, off ? rgba(140, 62, 20) : hover ? b.look.chosen : b.look.row), b.box(x, y + h - 4, w, 4, b.look.line);
+        b.box(x, y, h, h - 4, rgba(150, 48, 6));
+    } else {
+        b.card(x, y, w, h, 8);
+        if (hover) b.box(x, y, w, h, b.look.card_lit, round);
+        b.element_ground(x, y, h, h, p.element, 8, ImDrawFlags_RoundCornersLeft);
+    }
+    b.picture(renderer, p, x + 1, y + 1, h - 2, h - (b.orange ? 5 : 2));
+    if (off) b.box(x, y, h, h - (b.orange ? 4 : 0), faded(b.orange ? rgba(140, 62, 20) : b.look.border, 0.5f), round);
+}
+
 // The words on what is chosen.
 void sheet_words(const Sheet &b, float x, float y, float w, float h, const std::string &words) {
     if (words.empty()) return;

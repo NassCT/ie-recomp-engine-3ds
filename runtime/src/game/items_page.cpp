@@ -34,6 +34,7 @@ constexpr Screen::Where kItems = {
     .size = 0xD00,
     .ready = 7,
     .aside = 10, // a map, a ticket: the event that says what it opens
+    .themed = true,
 };
 
 constexpr uint32_t kState = 0x10, kNext = 124, kLeaving = 8; // two next screens, 0: back to the menu
