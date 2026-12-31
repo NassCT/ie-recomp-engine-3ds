@@ -870,6 +870,7 @@ std::atomic<bool> draws_off{false};
 
 void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
+    atmosphere.misty = false; // the marks are drawn with alpha: the mist of the draw before would show their whole square
     pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
     start_atmosphere();
