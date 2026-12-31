@@ -224,6 +224,9 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place
 of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music.
 
+Seen on the way: in photo mode, turning the camera in a scene of a match puts large brown shapes around the players
+(their outlines). Mended on the branch of the marks and shadows (c6cccbf), to come with its merge.
+
 To try it in a running game with a control folder (`YW2_CONTROL`): `sky night snow`. `drawlog name` writes the draws of
 one frame. With the GPU trace on, each frame with something added logs `added sky: light ... triangles`.
 `tools/ie3_play/atmosphere_check.py` compares a street and the inside of a house with and without an effect, on the

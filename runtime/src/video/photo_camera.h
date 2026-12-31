@@ -17,8 +17,6 @@ namespace pica::photo {
 
 // The constants of the vertex shaders where Inazuma Eleven 3 keeps its projection: rows for clip x, y, z and w.
 inline constexpr int kProjection = 86;
-// And its view (world to eye, three rows), which the program goes through right before the projection.
-inline constexpr int kView = 90;
 
 inline constexpr float kMinZoom = 0.35f, kMaxZoom = 6.0f, kMaxPitch = 1.50f; // just under 90 degrees
 inline constexpr float kMaxRoll = 0.8f, kMinDolly = -4.0f, kMaxDolly = 0.95f;
@@ -72,32 +70,6 @@ inline void scene_transform(const View &v, double pivot, double m[4][4]) {
         m[3][i] = 0;
     }
     m[3][3] = 1;
-}
-
-// The free camera shared between the two, in place: the view takes the move and the projection the turn. A projection
-// holding the move has a last number in its w row, by which the program that thickens the players' outlines takes it
-// for a flat one, and draws them as wide as the players. False, nothing changed, when `view` is no view.
-inline bool move_view(float projection[4][4], float view[3][4], const View &v, double pivot) {
-    for (int a = 0; a < 3; a++) {
-        if (!std::isfinite(view[a][3])) return false;
-        for (int b = a; b < 3; b++) {
-            const double dot = double(view[a][0]) * view[b][0] + double(view[a][1]) * view[b][1] + double(view[a][2]) * view[b][2];
-            if (!(std::fabs(dot - (a == b)) < .01)) return false;
-        }
-    }
-    if (!v.moved()) return true;
-    double m[4][4];
-    scene_transform(v, pivot, m);
-    const double zoom = std::clamp(v.zoom, kMinZoom, kMaxZoom);
-    for (int r = 0; r < 3; r++) // turn (eye + back) is turn eye + move
-        view[r][3] = float(view[r][3] + m[0][r] * m[0][3] + m[1][r] * m[1][3] + m[2][r] * m[2][3]);
-    for (int r = 0; r < 4; r++) {
-        double to[3] = {};
-        for (int c = 0; c < 3; c++)
-            for (int k = 0; k < 3; k++) to[c] += double(projection[r][k]) * m[k][c];
-        for (int c = 0; c < 4; c++) projection[r][c] = float((c < 3 ? to[c] : projection[r][3]) * (r < 2 ? zoom : 1.0));
-    }
-    return true;
 }
 
 // The projection seen through the free camera, in place.
