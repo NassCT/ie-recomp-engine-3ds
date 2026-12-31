@@ -2499,7 +2499,6 @@ void begin_draw() {
     cur_ky = m ? float(vis_h) / float(vis_h + 2u * uint32_t(m)) : 1.0f;
     cur_cull = d.cull = regs[CULL_MODE] & 3;
     cur_hidden = keeps_hidden(d.color);
-    d.hfirst = uint32_t(hidden.size()), d.hcount = 0;
     cur_tex0 = regs[TEX0_ADDR];
     cur_picture = 0;
     cur_tris = 0;
@@ -2730,7 +2729,8 @@ void begin_draw() {
     int top = total_rows - 1 - sy1; // raster rows run bottom to top; texture rows top to bottom
     d.scissor = {sx0 * s, top * s, std::max(0, sx1 - sx0 + 1) * s, std::max(0, sy1 - sy0 + 1) * s};
     if (!fit_viewport(d)) return; // nothing of it is on the target
-    d.first = uint32_t(vertices.size());
+    // (once nothing can flush any more: update_luts and the textures above may have emptied both)
+    d.first = uint32_t(vertices.size()), d.hfirst = uint32_t(hidden.size()), d.hcount = 0;
     cur_skip = false;
 }
 
