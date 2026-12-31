@@ -13,6 +13,7 @@
 #include "formation_page.h"
 #include "help_page.h"
 #include "index_page.h"
+#include "friendly_page.h"
 #include "items_page.h"
 #include "lineup_page.h"
 #include "native_page.h"
@@ -49,6 +50,7 @@ void install() {
     capsule_page::install();
     transfer_page::install();
     lineup_page::install();
+    friendly_page::install();
     field_menu::install();
     game_settings::install();
 }
@@ -82,6 +84,7 @@ bool shown(View &out) {
                : capsule_page::shown(out.capsule)      ? Kind::Capsule
                : transfer_page::shown(out.transfer)    ? Kind::Transfer
                : lineup_page::shown(out.lineup)        ? Kind::Lineup
+               : friendly_page::shown(out.friendly)    ? Kind::Friendly
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -109,6 +112,7 @@ void press(const View &view, int area) {
         case Kind::Capsule: return capsule_page::press(area);
         case Kind::Transfer: return transfer_page::press(area);
         case Kind::Lineup: return lineup_page::press(area);
+        case Kind::Friendly: return friendly_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }
