@@ -37,6 +37,11 @@ bool describe_host_pc(uintptr_t host_pc, char *buf, size_t size);
 // where executable `binary`'s module is built (in the data folder): modules/<binary>.<so|dll|dylib>
 std::filesystem::path module_path(const std::string &binary);
 
+// reads the game's code from the disk, on a thread of its own, before the game gets to it. Its pages are otherwise
+// read one by one as they first run, and a guest thread that waits for one keeps the guest CPU: on a slow or busy
+// disk, the first launch then stood still for seconds before the title screen, its sound late.
+void warm_up();
+
 // loads `binary`'s module after the guest memory is reserved; on failure, `why` says why
 bool load_module(const std::string &binary, std::string *why);
 

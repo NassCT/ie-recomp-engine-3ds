@@ -7,8 +7,21 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <system_error>
+#include <thread>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr);
 extern "C" void recomp_trace_enter(const Ctx *ctx, uint32_t addr);
@@ -19,6 +32,17 @@ const RecompEntry *loaded_functions = nullptr;
 size_t loaded_count = 0;
 const RecompModule *loaded_cro_modules = nullptr;
 size_t loaded_cro_count = 0;
+
+// asks the system to read these pages of a mapped file (only a hint: they come when touched if it does not)
+void read_ahead(uintptr_t at, size_t size) {
+#if defined(_WIN32)
+    WIN32_MEMORY_RANGE_ENTRY range = {reinterpret_cast<void *>(at), size};
+    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+#else
+    const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE)), start = at & ~(page - 1);
+    posix_madvise(reinterpret_cast<void *>(start), size + (at - start), POSIX_MADV_WILLNEED);
+#endif
+}
 } // namespace
 
 bool linked() { return clockwork_linked_functions != nullptr; }
@@ -58,6 +82,37 @@ const RecompModule *cro_modules() { return linked() ? clockwork_linked_cro_modul
 size_t cro_module_count() {
     if (!linked()) return loaded_cro_count;
     return clockwork_linked_cro_module_count ? *clockwork_linked_cro_module_count : 0;
+}
+
+void warm_up() {
+    // The functions are all in one program or module, whose code is mapped whole: from the first to the last,
+    // every page can be read.
+    uintptr_t first = UINTPTR_MAX, last = 0;
+    auto scan = [&](const RecompEntry *list, size_t count) {
+        for (size_t i = 0; list && i < count; i++) {
+            const uintptr_t at = reinterpret_cast<uintptr_t>(list[i].fn);
+            if (!at) continue;
+            first = std::min(first, at), last = std::max(last, at);
+        }
+    };
+    scan(functions(), function_count());
+    const RecompModule *mods = cro_modules();
+    for (size_t m = 0; mods && m < cro_module_count(); m++) scan(mods[m].functions, mods[m].function_count);
+    if (first > last) return;
+    try {
+        std::thread([first, last] {
+            constexpr uintptr_t PAGE = 4096;     // the smallest of any system
+            constexpr uintptr_t CHUNK = 1 << 20; // asked for in large reads, far quicker than page by page
+            for (uintptr_t at = first & ~(PAGE - 1); at <= last; at += CHUNK) {
+                const uintptr_t end = std::min(at + CHUNK, last + 1);
+                read_ahead(at, end - at);
+                // and wait for them, one chunk after the other: the game's own reads get their turn
+                for (uintptr_t p = std::max(at, first); p < end; p += PAGE)
+                    (void)*reinterpret_cast<const volatile uint8_t *>(p);
+            }
+        }).detach(); // the code stays loaded for the process's life
+    } catch (const std::system_error &) { // no thread to spare: the pages come as they are used, as before
+    }
 }
 
 std::filesystem::path module_path(const std::string &binary) {
