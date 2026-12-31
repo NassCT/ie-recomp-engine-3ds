@@ -590,10 +590,11 @@ void look_at_atmosphere() {
     a.looked = true;
     const auto hour = daylight_mode.load(std::memory_order_relaxed);
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
-    if (!daylight_supported() || (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active())) return;
+    if (!daylight_supported()) return;
+    a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
+    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active()) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
     if (w.place == daylight::Place::None) return;
-    a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
     a.sky.step(w, weather_now, hour, a.seconds);
     a.painted = daylight::painted(w.place);
     a.here = a.sky.active() && a.camera.aim(daylight::look_of(GuestMem{}));

@@ -67,11 +67,11 @@ struct Sky {
     Mode weather = Mode::Default;
     daylight::Mode hour = daylight::Mode::Default;
     std::array<char, 7> map{};
-    bool known = false;
+    bool known = false, resting = false;
 
     void step(const daylight::Where &w, Mode asked, daylight::Mode asked_hour, double seconds) {
         const Mode now = current(asked, daylight::cold(w.name()), seconds);
-        if (!known || map != w.map || seconds < last || seconds > last + 2) {
+        if (!known || (!resting && map != w.map) || seconds < last || seconds > last + 2) {
             since = seconds - kChange; // nothing to come from: elsewhere, another moment, or not looked at for a while
         } else if (now != weather || asked_hour != hour) {
             from_air = air, from_light = light, since = seconds;
@@ -82,8 +82,10 @@ struct Sky {
         if (done >= 1) air = to;
         const Tint lit = daylight::tint(asked_hour, w.place, seconds);
         light = done >= 1 ? lit : daylight::mix(from_light, lit, done);
-        last = seconds, weather = now, hour = asked_hour, map = w.map, known = true;
+        last = seconds, weather = now, hour = asked_hour, map = w.map, known = true, resting = false;
     }
+    // Nothing asked and nothing left in the air: only the moment is kept, for the first change to start from a clear sky.
+    void rest(double seconds) { *this = {}, last = seconds, known = resting = true; }
     bool active() const { return air.active() || light.active(); }
 };
 // What the light of the hour and the clouds leave of the world's colours.

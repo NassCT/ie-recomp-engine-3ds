@@ -83,6 +83,11 @@ int main() {
     sky.step(at("mr10b03"), w::Mode::Default, d::Mode::Default, 3); // an earlier moment, loaded back
     assert(!sky.active());
 
+    // from a sky left alone, the first weather asked for comes little by little too
+    sky.rest(t = 200);
+    play("mr02b05", w::Mode::Storm, d::Mode::Night, 5);
+    assert(sky.air.rain > .4f && sky.air.rain < .6f && sky.light.r > .7f && sky.light.r < .8f);
+
     // the changing weather never brings rain to the snow country, and starts clear
     assert(w::current(w::Mode::Dynamic, false, 0) == w::Mode::Default && w::current(w::Mode::Dynamic, true, 0) == w::Mode::Default);
     bool rains = false;
