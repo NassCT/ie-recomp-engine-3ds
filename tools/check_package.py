@@ -9,7 +9,7 @@
 Refused: anything that could be game data or game code (a dump or title image, an unpacked
 RomFS or ExeFS, a CRO module, a save or savestate, the C the recompiler made from a game, a
 built game module), a package without the clockwork program or its tools, and a Windows
-program that needs a library neither Windows nor the package has (Microsoft's "Visual C++
+program that needs a library Windows does not have (Microsoft's "Visual C++
 Redistributable": without it, the program does not start). The game is built on the player's PC from their own dump; packages and the repository hold only the project's
 own code.
 """
@@ -115,12 +115,11 @@ def pe_imports(data):
 
 
 def missing_libraries(path):
-    """The Visual C++ libraries a zip's Windows programs need and the zip does not have beside them."""
+    """The Visual C++ libraries a zip's Windows programs need."""
     out = []
     if not path.endswith(".zip"):
         return out
     with zipfile.ZipFile(path) as z:
-        here = {PurePosixPath(n).name.lower() for n in z.namelist()}
         for name in z.namelist():
             if PurePosixPath(name).suffix.lower() not in (".exe", ".dll"):
                 continue
@@ -130,7 +129,7 @@ def missing_libraries(path):
                 out.append(f"{name}: {e}")
                 continue
             out += [f"{name} needs {lib}, which a PC may not have" for lib in needed
-                    if lib.startswith(VISUAL_CPP) and lib not in here]
+                    if lib.startswith(VISUAL_CPP)]
     return out
 
 

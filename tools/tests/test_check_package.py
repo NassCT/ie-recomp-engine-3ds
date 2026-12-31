@@ -94,7 +94,6 @@ class PackageTest(unittest.TestCase):
             found = kit(clockwork_dot_exe=windows_program("KERNEL32.dll", "MSVCP140.dll", "VCRUNTIME140_1.dll"))
             self.assertEqual(len(found), 2, found)
             self.assertIn("msvcp140.dll", found[0])
-            self.assertEqual(kit(clockwork_dot_exe=windows_program("MSVCP140.dll"), msvcp140_dot_dll=windows_program("KERNEL32.dll")), [])
             self.assertEqual(len(kit(clockwork_dot_exe=windows_program("MSVCP140.dll")[:0x100])), 1)
 
     def test_repository_is_clean(self):
