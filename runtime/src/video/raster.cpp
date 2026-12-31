@@ -122,6 +122,7 @@ struct State {
     bool wide = false;  // drawing into the enhanced shadow of a top- or bottom-screen target
     ScreenKind screen = ScreenKind::Unknown;
     float wide_k = 1.0f; // its width over the original visible width (for the wider 3D frustum)
+    bool full_width = false; // wide, and drawn over the whole of the original width
     int scale = 1, margin = 0;
     uint32_t orig_height = 0, pad_y = 0;
     bool skip = true;
@@ -1370,6 +1371,7 @@ void begin_draw() {
     if (cur.wide) {
         const uint32_t vis_h = shadow.vis_height ? shadow.vis_height : cur.orig_height;
         cur.wide_k = float(vis_h + 2u * uint32_t(shadow.margin)) / float(vis_h);
+        cur.full_width = std::fabs(2.0f * f24(regs[VIEWPORT_HEIGHT]) - float(vis_h)) <= 2.0f;
         cur.color = shadow.color, cur.depth = shadow.depth;
         cur.width = shadow.width, cur.height = shadow.height;
         cur.pad_y = shadow.pad_y;
@@ -1493,6 +1495,8 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         } else if (draw_anchor) { // 2D on the sides keeps its distance from the (new) screen edge
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] += float(draw_anchor) * (cur.wide_k - 1.0f) * in[i].a[POS + 3];
             ky = cur.wide_k; // clipped at the wide screen's edges
+        } else if (cur.full_width) { // 2D in the middle may go beside it, as the sprites the game moves there do
+            ky = cur.wide_k;
         }
     }
     // clipping is only needed when a vertex is outside

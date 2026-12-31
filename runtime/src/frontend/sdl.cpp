@@ -476,7 +476,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 
 // YW2_CONTROL=<dir>: input driven step by step from outside, for unattended play. Lines appended to
 // <dir>/cmd run in order: "hold <buttons> <frames>" (buttons joined by +: a b x y l r start select
-// up down left right, cup cdown cleft cright), "tap <x> <y> <frames>" (bottom screen), "wait <frames>",
+// up down left right, cup cdown cleft cright), "tap <x> <y> <frames>" (bottom screen; x beyond 0-319 is beside it, in widescreen), "wait <frames>",
 // "shot <name>" (the window, or both screens with no window, as <dir>/<name>.png) and "log <text>"
 // (a marker in the log). Frames are VBlanks (60 a second); with a "g" after the number
 // ("tap 50 80 3g") they are frames the game drew, which is what its menus count: a slow machine
@@ -566,7 +566,7 @@ struct Control {
         std::lock_guard lk(lock);
         in.buttons |= held.buttons;
         if (held.circle_x || held.circle_y) in.circle_x = held.circle_x, in.circle_y = held.circle_y;
-        if (held.touching) in.touching = true, in.touch_x = held.touch_x, in.touch_y = held.touch_y;
+        if (held.touching) in.touching = true, in.touch_x = held.touch_x, in.touch_y = held.touch_y, in.touch_beside = held.touch_beside;
     }
 
     // each window frame (headless: each game frame): reads new commands, advances them, takes a due
@@ -642,7 +642,8 @@ struct Control {
                 held = parse_buttons(arg);
             } else if (w == "tap" && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2 && set_until(line, 3, frame)) {
                 std::lock_guard lk(lock);
-                held = {}, held.touching = true, held.touch_x = uint16_t(a), held.touch_y = uint16_t(b);
+                held = {}, held.touching = true, held.touch_x = uint16_t(std::clamp(a, 0, 319)), held.touch_y = uint16_t(b);
+                held.touch_beside = int16_t(std::clamp(a - held.touch_x, -120, 120));
             } else if (w == "finger" && std::getenv("NTR_PHONE_CONTROLS")) {
                 // Desktop phone integration tests inject actual SDL finger
                 // events, never the game's input structure. x/y are normalized.
@@ -1889,13 +1890,13 @@ Input input() {
         const session::Pad p = session::played(sample);
         in = {};
         in.buttons = p.buttons, in.circle_x = p.circle_x, in.circle_y = p.circle_y;
-        in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y;
+        in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y, in.touch_beside = p.touch_beside;
         in.command = p.command;
     } else if (session::recording()) {
         session::Pad p;
         p.buttons = in.buttons & 0xCFFFu, p.circle_x = in.circle_x, p.circle_y = in.circle_y;
         p.touching = in.touching;
-        if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
+        if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y, p.touch_beside = in.touch_beside;
         p.command = in.command;
         session::replay_record(sample, p);
     }
@@ -5432,11 +5433,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (sub.window && sub.renderer && sub_presentation() == SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)
                 integer_frame(sub.window, sub.renderer, fsw, fsh);
             float tx = 0.0f, ty = 0.0f;
+            int16_t beside = 0;
             if (touch_router.map_window_point(ptr_wid, main_win_id, sub.id, layout.as_result(), fmw, fmh, fsw, fsh, px,
-                                              py, s.swap_screens, ldown, tx, ty)) {
+                                              py, s.swap_screens, ldown, tx, ty, &beside)) {
                 in.touching = true;
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
+                in.touch_beside = beside;
             }
             // The commands of a match are ours: a click takes one. The game's buttons are not drawn, so no stylus reaches
             // them until it is up again (below, the pad's too).
@@ -5478,10 +5481,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                 }
                 const bool was_down = stylus.pen;
+                stylus.reach = std::max(0.0f, (layout.src[1].w - float(BOTTOM_WIDTH)) / 2);
                 if (stylus.tick(ax, ay, touch_held, tap_held, SDL_GetTicksNS()) && !in.touching) {
                     in.touching = true;
                     in.touch_x = stylus.touch_x();
                     in.touch_y = stylus.touch_y();
+                    in.touch_beside = stylus.touch_beside();
                     if (!was_down && log_cfg::diagnostic)
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
@@ -5502,7 +5507,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.buttons |= touch.buttons;
                 if (touch.circle_x || touch.circle_y) in.circle_x = touch.circle_x, in.circle_y = touch.circle_y;
                 if (touch.touching && !our_commands) {
-                    in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y;
+                    in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y; in.touch_beside = touch.touch_beside;
                     mouse_touching = true;
                 }
             }
@@ -5515,7 +5520,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_FPoint at = {mx, my};
                 if (!mouse_down) {
                     const SDL_FRect &to = layout.rect[1];
-                    stylus_draw_point(float(in.touch_x), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
+                    stylus_draw_point(float(in.touch_x + in.touch_beside), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
                 menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
@@ -5539,11 +5544,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
             if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
                 in.touching = true;
-                in.touch_x = 160, in.touch_y = 200;
+                in.touch_x = 160, in.touch_y = 200, in.touch_beside = 0;
             }
             if (pen_down && dialogue_pressed >= 0) {
                 in.touching = true;
-                in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y);
+                in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y), in.touch_beside = 0;
             } else if (!dialogue_answers.empty()) {
                 in.touching = false;
             }

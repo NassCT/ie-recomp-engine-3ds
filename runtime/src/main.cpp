@@ -8,6 +8,7 @@
 #include "game/closed_services.h"
 #include "game/link_plus.h"
 #include "game/one_eye.h"
+#include "game/wide_field.h"
 #include "game/save_store.h"
 #include "game_code.h"
 #include "kernel/kernel.h"
@@ -113,6 +114,7 @@ void game_main(const char *dump_path) {
         game::one_eye::install();
         game::closed_services::install();
         game::link_plus::install();
+        game::wide_field::install();
     }
     kernel::run(game);
 }

@@ -1,5 +1,6 @@
 #pragma once
 // Host side: the SDL3 window showing both screens, and keyboard/controller/mouse input.
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -22,11 +23,14 @@ struct Input {
     int16_t circle_x = 0, circle_y = 0; // about +-156 at full tilt
     bool touching = false;
     uint16_t touch_x = 0, touch_y = 0; // bottom-screen pixels
+    int16_t touch_beside = 0; // widescreen: how far beside them, below 0 on the left (touch_x is then on that edge)
     uint8_t command = 0; // the mouse is down on a command of our display of a match: its line, from 1 (match_hud.h)
 };
 
 // latest input; callable from any thread
 Input input();
+// Input::touch_beside of the touch the game reads last (its module HID); 0 without one
+inline std::atomic<int> game_touch_beside{0};
 // true when running headless (--headless, YW2_HEADLESS, or no display available)
 bool is_headless();
 void set_headless(bool on);
