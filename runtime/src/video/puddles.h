@@ -92,24 +92,33 @@ public:
         dz += shake_ * (soft_noise(x * 2.2, z * 2.2 - seconds_ * 2.3, 96) - .5f) * 2;
         float open = 1;
         for (const float s : {.5f, 1.2f, 2.2f, 3.6f, 5.5f, 9.0f})
-            open = std::min(open, .5f + (y + .15f + dy * s - relief_.top(x + dx * s, z + dz * s)) / (.5f + .15f * s));
+            open = std::min(open, clear(x + dx * s, z + dz * s, y + .15f + dy * s, .5f + .15f * s));
         open = smooth(open);
         lamp = 0;
         for (const Lamp &l : lamps_.lamps) {
             if (std::fabs(x - l.x) > 6 || std::fabs(z - l.z) > 6) continue; // it shows near its foot
-            for (int side = l.side > 0 ? -1 : 0; side <= (l.side > 0 ? 1 : 0); side++) {
-                float lx = l.x + float(side) * l.side - x, ly = l.y - y, lz = l.z - z;
+            l.each([&](float at_x, float at_z, float share) {
+                float lx = at_x - x, ly = l.y - y, lz = at_z - z;
                 const float far = length(lx, ly, lz);
                 lx = lx / far - dx, ly = ly / far - dy, lz = lz / far - dz;
                 const float across = lx * right_[0] + lz * right_[1], along2 = std::max(0.0f, lx * lx + ly * ly + lz * lz - across * across);
-                lamp += (l.side > 0 ? .55f : 1) * std::exp(-across * across / .010f - along2 / .10f);
-            }
+                lamp += share * std::exp(-across * across / .010f - along2 / .10f);
+            });
         }
         lamp = (1 - std::exp(-1.2f * lamp)) * lamps_.on;
         return daylight::mix({.19f, .21f, .27f}, {.70f, .77f, .86f}, open) * light;
     }
 
 private:
+    // How much of the sky shows past what stands there, 0 to 1: between the four cells around, or a post makes squares.
+    float clear(float x, float z, float y, float soft) const {
+        const float at_x = x / Plot::kCell - float(relief_.plot.x), at_z = z / Plot::kCell - float(relief_.plot.z);
+        const int i = whole(at_x), k = whole(at_z);
+        const float u = at_x - float(i), v = at_z - float(k);
+        const auto past = [&](int di, int dk) { return std::clamp(.5f + (y - relief_.cell(i + di, k + dk)) / soft, 0.0f, 1.0f); };
+        return between(between(past(0, 0), past(1, 0), u), between(past(0, 1), past(1, 1), u), v);
+    }
+
     const Relief &relief_;
     const Lamplight &lamps_;
     const std::array<float, 3> eye_;

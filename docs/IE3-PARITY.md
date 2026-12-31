@@ -181,9 +181,8 @@ A rising wind bends the way of what falls without moving it elsewhere: the dista
 Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
 The clock is the game's own: a pause holds it.
 
-**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in Mark's street `mr02b05`,
-the station's square `mr02b07` and the forecourt of the Football Federation `mr20b05`; `relief.h`, `lamps.h`,
-`puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
+**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in every place outdoors
+that `daylight.h` knows, not in matches; `relief.h`, `lamps.h`, `puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
 give for each half unit around the camera the highest thing there and whether something stands on the ground.
 
 - The rain stops at the first roof under it, and splashes on whatever is highest: ground, roof, wall top.
@@ -192,13 +191,15 @@ give for each half unit around the camera the highest thing there and whether so
   side, so roofs and wall tops come out of it.
 - The street lamps come on as the light goes: a little at sunset, half in a storm by day, all of it at night. They bring
   the ground around them back out of the night, and light the mist, the drops and a ball of wet air. Their places are
-  written down by hand, read on the scenery's shapes: none in Mark's street, where no lamp was looked for.
+  written down by hand, read on the scenery's shapes, in ten maps: `mr02b02`, `mr02b07`, `mr02b08`, `mr20b01`, `mr20b04`,
+  `mr20b05`, `mr21b02`, `mr24b01`, `mr25b02`, `mr27b01`. Elsewhere no lamp comes on; `mr21b05` has some, to be written.
+  The eight nearest are lit at once.
 - Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
   arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
   of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
 - People, walls, cars and posts near a lamp are drawn again over themselves in its light, with their own texture for the
   holes to stay holes: a wall only on the side that faces the lamp, a person from any side.
-- Lawns are told by the colour of the ground's texture, and stay without water.
+- Lawns are told by the colour of the ground's texture, and stay without water. So does the snow country.
 - Cost on the test machine, at night in the rain: about 5 ms of processor for a picture (12 before the heights were taken
   every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
   there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
@@ -222,7 +223,7 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 | Story scene with dialogue, bag and menu | yes | not tried |
 | A match of 11 (pitch and scenes): rain, storm, snow, blizzard, mist, leaves, hours | yes | night with snow |
 | Photo mode: a town with the camera turned, the scenes of a match | rain, blizzard | not tried |
-| The weather that knows the scenery | Mark's street: mist, rain; station and Federation: mist, rain, storm, night, sunset, drying | Mark's street: mist, storm; station: storm at night |
+| The weather that knows the scenery | Mark's street: mist, rain; station and Federation: mist, rain, storm, night, sunset, drying; about 90 maps opened in the rain at night, 19 walked in, 4 of them in the mist too | Mark's street: mist, storm; station: rain and storm at night, with in-between pictures |
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place

@@ -619,9 +619,9 @@ void look_at_atmosphere() {
     if (a.match) a.camera.look = weather::kSceneLook;
     static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
     const bool known = volume_trial && !a.match && weather::volume_place(w.name());
-    if (known) a.volume.puddles.pass(w.name(), a.sky.air.rain, a.seconds >= a.sky.since + weather::kChange, a.seconds);
+    if (known && !daylight::cold(w.name())) a.volume.puddles.pass(w.name(), a.sky.air.rain, a.seconds >= a.sky.since + weather::kChange, a.seconds);
     else a.volume.puddles.clear();
-    a.volume.lamps = {weather::lamps_of(w.name()), weather::Lamplight::needed(weather::over_world(a.sky))};
+    a.volume.lamps = {weather::nearest(weather::lamps_of(w.name()), a.looks.at[0], a.looks.at[2], a.volume.near), weather::Lamplight::needed(weather::over_world(a.sky))};
     a.map = w.map;
     // the water stays a while after the rain
     a.here = (a.sky.active() || a.volume.puddles.wet() > 0) && (aimed || a.match);
@@ -727,6 +727,7 @@ void draw_falling() {
     const int anchor = draw_anchor;
     draw_anchor = 0;
 
+    a.misty = false; // a world with nothing flat over it still had it: ours is not to be veiled twice
     const daylight::Tint left = weather::over_world(a.sky);
     // one colour over the whole picture, the margins of a wide screen too
     const auto cover = [&](daylight::Tint colour, float alpha, uint32_t blend) {

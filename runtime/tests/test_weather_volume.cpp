@@ -17,7 +17,7 @@ static void wall(w::Relief &r, float x0, float z0, float x1, float z1, float low
 static void ground(w::Relief &r) { quad(r, {-32, 0, -32}, {32, 0, -32}, {32, 0, 32}, {-32, 0, 32}); }
 
 int main() {
-    assert(w::volume_place("mr02b05") && w::volume_place("mr02b07") && w::volume_place("mr20b05") && !w::volume_place("mr02b04") && !w::volume_place(""));
+    assert(w::volume_place("mr02b05") && w::volume_place("mr02b07") && w::volume_place("mr20b05") && !w::volume_place("mr02i05") && !w::volume_place(""));
 
     // from the world to the picture and back
     w::Camera c{};
@@ -136,6 +136,16 @@ int main() {
     assert(needed({}) == 0 && needed({.52f, .60f, .86f}) == 1);
     assert(needed({1, .80f, .64f}) > .05f && needed({1, .80f, .64f}) < needed({.72f, .78f, .88f}) && needed({.72f, .78f, .88f}) < 1);
     assert(w::lamps_of("mr02b07").size() == 4 && w::lamps_of("mr20b05").size() == 2 && w::lamps_of("mr02b05").empty() && w::lamps_of("").empty());
+    // more lamps than are lit at once: the nearest; the glasses of a post
+    std::array<w::Lamp, w::kMostLamps> room;
+    const auto cape = w::lamps_of("mr21b02"), close = w::nearest(cape, 30, 0, room);
+    assert(cape.size() > w::kMostLamps && close.size() == w::kMostLamps && close[0].x == 32.2f && w::nearest(w::lamps_of("mr02b07"), 0, 0, room).size() == 4);
+    for (const auto &l : close) assert(l.x > 0);
+    for (int heads = 1; heads <= int(w::kMostHeads); heads++) {
+        int seen = 0;
+        w::Lamp{0, 3, 0, 1, 1, heads}.each([&](float x, float z, float) { seen++, assert(std::fabs(x) == std::fabs(z)); });
+        assert(seen == heads);
+    }
     static constexpr w::Lamp posts[] = {{98, 3.2f, -3}, {104, 3, -3, .6f}};
     const w::Lamplight light{posts, 1};
     assert(light.lit() && light.at(98, 2, -3) > 2 * light.at(98, 0, 1) && light.at(98, 0, -20) == 0);

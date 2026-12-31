@@ -1,5 +1,5 @@
 #pragma once
-// A trial within the weather trial (NTR_WEATHER_VOLUME=1, in three places): weather that knows the shape of the scenery.
+// A trial within the weather trial (NTR_WEATHER_VOLUME=1): weather that knows the shape of the scenery.
 // Each picture's world is laid down as a map of heights around the camera. The rain stops at the first roof below it and
 // splashes there, and fills puddles; the mist is a fluid that the wind pushes along the ground, around the walls and the
 // people walking. The street lamps light them all as the day goes.
@@ -13,9 +13,8 @@
 
 namespace pica::weather {
 
-
-// Mark's street, the station's square, the forecourt of the Football Federation: level ground.
-inline bool volume_place(std::string_view map) { return map == "mr02b05" || map == "mr02b07" || map == "mr20b05"; }
+// Every place outdoors that the weather knows (daylight.h): each was opened in the rain and looked at.
+inline bool volume_place(std::string_view map) { return daylight::place_of(map) != daylight::Place::None; }
 
 // The way back from what the console's programs give out to the world.
 class Unproject {
@@ -175,6 +174,7 @@ struct Volume {
     MistField mist;
     Puddles puddles;
     Lamplight lamps;
+    std::array<Lamp, kMostLamps> near{}; // of a place with more than that
     std::string place;
     // This picture's world, a triangle after the other: its corners in the world, once settled, and what is painted on it.
     struct Shape {
@@ -243,7 +243,7 @@ inline constexpr int kSheets = 7, kSheetSide = Plot::kSide / 2;
 inline constexpr uint32_t kSplashes = 700, kSplashSides = 9, kSplashTriangles = kSplashSides * 2 + 3;
 inline constexpr uint32_t kSplashFirst = uint32_t(kSheets * kSheetSide * kSheetSide * 2), kPuddleFirst = kSplashFirst + kSplashes * kSplashTriangles;
 inline constexpr int kPuddleSide = 176; // the cells of the puddles drawn are fewer than that on a side
-inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * 4), kHaloSides = 16, kHaloTriangles = kHaloSides * 9;
+inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * 4), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
 inline constexpr uint32_t kVolumeTriangles = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles;
 // The light on the ground, drawn apart: it multiplies what is there.
 inline constexpr int kPoolSide = 24;
@@ -297,12 +297,12 @@ private:
     void pool(uint32_t l, const Lamp &lamp) {
         constexpr int side = kPoolSide;
         constexpr float cell = 2 * Lamplight::kReach / float(side);
-        if (!seen(lamp.x, lamp.z, Lamplight::kReach)) return;
+        if (lamp.y < v_.relief.floor || !seen(lamp.x, lamp.z, Lamplight::kReach)) return;
         std::array<Corner, size_t(side + 1)> before, now;
         for (int k = 0; k <= side; k++) {
             for (int i = 0; i <= side; i++) {
                 const float dx = float(i) * cell - Lamplight::kReach, dz = float(k) * cell - Lamplight::kReach;
-                const float much = v_.lamps.on * Lamplight::fall(std::hypot(dx, dz), 9);
+                const float much = lamp.strength * v_.lamps.on * Lamplight::fall(std::hypot(dx, dz), 9);
                 Corner &out = now[size_t(i)];
                 out = corner(lamp.x + dx, v_.ground.under(lamp.x + dx, lamp.z + dz, v_.relief.floor) + .04f, lamp.z + dz, {}, 1);
                 out.rgba[0] = much, out.rgba[1] = .80f * much, out.rgba[2] = .22f * much;
@@ -321,9 +321,9 @@ private:
     void halo(uint32_t l, const Lamp &lamp) {
         uint32_t id = kHaloFirst + l * kHaloTriangles;
         const float on = v_.lamps.on, air = std::min(1.0f, .25f + .6f * air_.fog + .3f * air_.rain);
-        const auto disc = [&](float x, float radius, float nearer, Tint colour, float alpha) {
+        const auto disc = [&](float x, float z, float radius, float nearer, Tint colour, float alpha) {
             const auto point = [&](float along, float up, float a) {
-                std::array<float, 3> p{x, lamp.y, lamp.z};
+                std::array<float, 3> p{x, lamp.y, z};
                 for (size_t i = 0; i < 3; i++) p[i] += c_.view[0][i] * along + c_.view[1][i] * up + c_.view[2][i] * nearer;
                 Corner k = corner(p[0], p[1], p[2], {}, a);
                 k.rgba[0] = colour.r, k.rgba[1] = colour.g, k.rgba[2] = colour.b;
@@ -336,12 +336,11 @@ private:
                 out_(id + s, middle, rim(s), rim(s + 1));
             }
         };
-        for (int side = lamp.side > 0 ? -1 : 0; side <= (lamp.side > 0 ? 1 : 0); side++) {
-            const float share = lamp.side > 0 ? .6f : 1, x = lamp.x + float(side) * lamp.side;
-            disc(x, 2.4f, 1.2f, kLampLight, .42f * share * air * on), id += kHaloSides;
-            disc(x, .75f, .5f, {1, .88f, .62f}, .60f * on), id += kHaloSides;
-            disc(x, .30f, .4f, {1, .97f, .86f}, on), id += kHaloSides;
-        }
+        lamp.each([&](float x, float z, float share) {
+            disc(x, z, 2.4f, 1.2f, kLampLight, .42f * share * air * on), id += kHaloSides;
+            disc(x, z, .75f, .5f, {1, .88f, .62f}, .60f * on), id += kHaloSides;
+            disc(x, z, .30f, .4f, {1, .97f, .86f}, on), id += kHaloSides;
+        });
     }
 
     // The water over the flat ground, cut along its edge, in a wet margin.
@@ -570,9 +569,10 @@ private:
             const P to{l.x - p[0], l.y - p[1], l.z - p[2]};
             const float n = std::max(.05f, length(to[0], to[1], to[2]));
             const float faces = std::max(0.0f, (to[0] * normal_[0] + to[1] * normal_[1] + to[2] * normal_[2]) / n);
-            sum += Lamplight::fall(std::max(0.0f, n - 2), 9) * (base_ + (1 - base_) * std::min(1.0f, 1.4f * faces));
+            sum += l.strength * Lamplight::fall(std::max(0.0f, n - 2), 9) * (base_ + (1 - base_) * std::min(1.0f, 1.4f * faces));
         }
-        return std::min(1.0f, sum * v_.lamps.on);
+        sum *= v_.lamps.on; // between several lamps the colours do not burn out
+        return sum < .5f ? sum : .5f + .25f * (1 - std::exp((.5f - sum) / .25f));
     }
     // A little nearer the eye than what it covers, to win over it.
     Corner corner(const P &p) const {
