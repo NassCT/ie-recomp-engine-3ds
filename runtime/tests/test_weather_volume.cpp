@@ -17,7 +17,7 @@ static void wall(w::Relief &r, float x0, float z0, float x1, float z1, float low
 static void ground(w::Relief &r) { quad(r, {-32, 0, -32}, {32, 0, -32}, {32, 0, 32}, {-32, 0, 32}); }
 
 int main() {
-    assert(w::volume_place("mr02b05") && !w::volume_place("mr02b04") && !w::volume_place(""));
+    assert(w::volume_place("mr02b05") && w::volume_place("mr02b07") && w::volume_place("mr20b05") && !w::volume_place("mr02b04") && !w::volume_place(""));
 
     // from the world to the picture and back
     w::Camera c{};
@@ -98,9 +98,10 @@ int main() {
 
     // the picture: every number once, below the count, shares between 0 and 1; the same for a frozen moment
     w::Volume v;
+    v.puddles.pass("mr02b05", 1, true, 60);
     for (int pass = 0; pass < 2; pass++) {
         for (const P p : {P{70, 0, -30}, P{130, 0, -30}, P{100, 0, 14}}) v.corner(clip_of(p).data());
-        assert(v.settle(c, look, .2f, 60) && v.seen.empty());
+        assert(v.settle(c, look, {.fog = 1, .rain = 1, .wind = .2f}, "mr02b05", 60) && v.seen.empty());
     }
     assert(std::fabs(v.relief.top(100, 0)) < .01f);
     const auto drawn = [&](w::Air air) {
@@ -115,7 +116,75 @@ int main() {
         });
         return std::pair{ids.size(), sum};
     };
-    const auto rain = drawn({.rain = 1}), fog = drawn({.fog = 1});
-    assert(rain.first > 100 && fog.first > 1000 && drawn({}).first == 0 && drawn({.fog = 1}) == fog);
+    const auto wet = drawn({}), rain = drawn({.rain = 1}), fog = drawn({.fog = 1});
+    assert(v.puddles.wet() == 1 && wet.first > 100); // the water is there without the drops
+    assert(rain.first > wet.first + 100 && fog.first > wet.first + 1000 && drawn({.fog = 1}) == fog);
+    v.puddles.clear();
+    assert(drawn({}).first == 0 && drawn({.fog = 1}).first == fog.first - wet.first);
+
+    // the lamps: on as the light goes, brighter near them, on the ground, in the air and in the water
+    const auto needed = [](pica::daylight::Tint t) { return w::Lamplight::needed(t); };
+    assert(needed({}) == 0 && needed({.52f, .60f, .86f}) == 1);
+    assert(needed({1, .80f, .64f}) > .05f && needed({1, .80f, .64f}) < needed({.72f, .78f, .88f}) && needed({.72f, .78f, .88f}) < 1);
+    assert(w::lamps_of("mr02b07").size() == 4 && w::lamps_of("mr20b05").size() == 2 && w::lamps_of("mr02b05").empty() && w::lamps_of("").empty());
+    static constexpr w::Lamp posts[] = {{98, 3.2f, -3}, {104, 3, 2, .6f}};
+    const w::Lamplight light{posts, 1};
+    assert(light.lit() && light.at(98, 2, -3) > 2 * light.at(98, 0, 1) && light.at(98, 0, -20) == 0);
+    assert(!(w::Lamplight{posts, 0}.lit()) && !(w::Lamplight{{}, 1}.lit()));
+    v.lamps = light;
+    const auto lit = drawn({});
+    assert(lit.first > 60 && lit.first <= 2 * w::kHaloTriangles);
+    std::set<uint32_t> pools;
+    float brightest = 0;
+    w::lamplight(v, c, [&](uint32_t id, const w::Corner &a, const w::Corner &, const w::Corner &) {
+        assert(id < w::kPoolTriangles && pools.insert(id).second && a.rgba[0] >= 0 && a.rgba[0] <= 1);
+        brightest = std::max(brightest, a.rgba[0]);
+    });
+    assert(pools.size() > 200 && brightest > .8f);
+    // the mirror: the lamp shows between its foot and the eye, not behind it nor at its side
+    r.begin(w::Plot::around(100, 0), 0);
+    ground(r);
+    const w::Mirror mirror(r, light, c, 0, 0);
+    const auto shine = [&](float x, float z) { float lamp = 0; mirror.colour(x, 0, z, {}, lamp); return lamp; };
+    assert(shine(98.2f, -.3f) > .5f && shine(98.2f, -6) < .05f && shine(95, -.3f) < .05f);
+    float none = 0;
+    const float sky = mirror.colour(100, 0, 8, {}, none).r;
+    for (float x = 90; x < 110; x += 1) r.triangle({x, 0, 6}, {x + 1, 0, 6}, {x, 9, 6}), r.triangle({x + 1, 0, 6}, {x + 1, 9, 6}, {x, 9, 6});
+    assert(mirror.colour(100, 0, 8, {}, none).r < .5f * sky); // a wall behind the water
+
+    // the ground: known where it is flat, kept under someone who comes to stand on it, forgotten elsewhere
+    w::Ground land;
+    r.begin(w::Plot::around(0, 0), 0);
+    ground(r);
+    land.survey(r);
+    assert(land.level(cell(3), row(3)) == 0 && land.open(cell(3), row(3)) == 1);
+    r.begin(w::Plot::around(0, 0), 0);
+    ground(r), wall(r, 2.6f, 3, 3.4f, 3, 0, 1.6f);
+    land.survey(r);
+    assert(land.level(cell(3), row(3)) == 0 && land.under(3, 3, 7) == 0);
+    land.forget(), land.survey(r);
+    assert(land.level(cell(3), row(3)) == w::kNoGround && land.level(cell(8), row(8)) == 0 && land.level(-1, 400) == w::kNoGround);
+
+    // the water: there on arriving in the rain, filling and drying slowly, none in the dry, none against a wall
+    w::Puddles pond;
+    const auto wetness = [&](float rain_now, double at) { return pond.pass("mr02b07", rain_now, false, at), pond.wet(); };
+    assert(wetness(.01f, 10) == 0 && wetness(1, 11) < .05f && wetness(1, 12) > 0); // the rain begins
+    double at = 12;
+    while (at < 100) wetness(1, at += 1);
+    assert(pond.wet() == 1 && pond.depth(land, 100, 100) == -1);
+    pond.lay(land, {});
+    int under = 0;
+    for (int k = 0; k < w::Puddles::kSide; k++)
+        for (int i = 0; i < w::Puddles::kSide; i++) under += pond.depth(land, i, k) > 0;
+    const float share = float(under) / float(w::Puddles::kSide * w::Puddles::kSide);
+    assert(share > .05f && share < .45f);
+    assert(pond.depth(land, (cell(3)) * 2, row(3) * 2) <= 0 && pond.depth(land, -5, 9000) == -1);
+    for (int i = 0; i < 60; i++) wetness(0, at += 1);
+    assert(pond.wet() > .4f && pond.wet() < .8f);
+    for (int i = 0; i < 120; i++) wetness(0, at += 1);
+    assert(pond.wet() == 0);
+    assert(wetness(1, at += 30) > .3f && pond.wet() < .5f); // the time spent in a menu counts
+    pond.pass("mr20b05", .6f, true, at += 1);
+    assert(pond.wet() == .8f && pond.depth(land, 100, 100) == -1); // elsewhere, where it was raining already
     std::puts("weather volume: ok");
 }
