@@ -117,6 +117,30 @@ class FriendsTeams(unittest.TestCase):
             with self.assertRaises(s.SaveError):
                 f.remove(mine, bad)
 
+    def test_tournament(self) -> None:
+        cup = bytes([0x0A, 0, 1, 2, 3, 4, 5, 15, 0, 1, 15]) + b"Alex".ljust(17, b"\0")
+        own = EXTRA + f.E_OWN_CUPS
+        friend = save()
+        self.assertEqual(f.cup_from_save(friend), b"")
+        friend[own + f.CUP_SIZE:own + 2 * f.CUP_SIZE] = cup  # in the second place
+        s.fix_crcs(friend)
+        self.assertEqual(f.cup_from_save(friend), cup)
+        for at, value in ((0, 0x02), (0, 0x88), (0, 0x0E), (7, 16), (10, 255), (27, 65)):  # not one of the game's
+            bad = bytearray(friend)
+            bad[own + f.CUP_SIZE + at] = value
+            with self.subTest(at=at, value=value):
+                self.assertEqual(f.cup_from_save(bad), b"")
+        team, record = f.team_from_save(friend), f.record_from_save(friend)
+        for place, kept in ((1, False), (11, True), (12, True)):
+            mine = save("Nora", "Raimon")
+            f.put(mine, team, record, place, cup)
+            f.put(mine, team, record, place + 1, cup)
+            o = EXTRA + f.E_CUPS + (place - 1) * f.CUP_SIZE
+            self.assertEqual(mine[o:o + f.CUP_SIZE], cup)
+            self.assertEqual(mine[EXTRA + f.E_TEAMS + (place - 1) * f.TEAM_SIZE + f.T_FLAGS], 3)
+            # Among one's own once, for a favourite; the game asks for a received team.
+            self.assertEqual(mine[own:own + 4 * f.CUP_SIZE], (cup if kept else b"").ljust(4 * f.CUP_SIZE, b"\0"))
+
     def test_refusals(self) -> None:
         with self.assertRaises(s.SaveError):
             f.team_from_save(save(count=10))
