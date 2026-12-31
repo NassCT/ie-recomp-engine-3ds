@@ -47,6 +47,7 @@
 #include "page_surround.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_lifecycle.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
 #include "android_haptic.h"
@@ -698,6 +699,8 @@ struct Control {
                 // "state save N" / "state load N": a savestate slot, as the shortcuts do
                 if (std::string(arg) == "save") savestate::request_save(a);
                 else if (std::string(arg) == "load") savestate::request_load(a);
+                // "state keep MS": what the phone does when it puts the game away
+                else if (std::string(arg) == "keep") std::thread([a] { savestate::resume_keep(a); }).detach();
             } else if (w == "rewind" && set_until(line, 1, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, rewinding = true;
@@ -2353,6 +2356,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (phone_mode) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    phone_lifecycle::before_init();
 #endif
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
@@ -2370,6 +2374,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::fflush(nullptr);
         std::_Exit(0);
     }
+#ifdef __ANDROID__
+    phone_lifecycle::install();
+#endif
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
     if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
@@ -4826,6 +4833,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Release every held finger and suspend the game/audio before
                 // Android sends the activity to the background.
                 if (!phone_background) resume_phone_on_foreground = !paused;
+                if (!phone_background && !paused) savestate::resume_keep(1500);
                 phone_background = true;
                 cancel_phone_touch();
                 if (!paused) set_game_paused(true, false);
@@ -4833,6 +4841,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (phone_mode && e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 phone_background = false;
+                if (audio_stream) SDL_ResumeAudioStreamDevice(audio_stream);
+                savestate::resume_forget(); // what is kept is behind the game from now on
                 if (resume_phone_on_foreground) set_game_paused(false);
                 resume_phone_on_foreground = false;
                 apply_layout();
@@ -5266,6 +5276,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
 
         if (phone_background) {
+            if (audio_stream) SDL_PauseAudioStreamDevice(audio_stream); // not even silence: the battery
             SDL_Delay(50);
             continue;
         }

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -20,12 +21,15 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace stdfs = std::filesystem;
 
 namespace hle {
 namespace {
+
+int (*load_frames)() = nullptr; // fs::wait_for_frames
 
 // result codes (module FS)
 constexpr uint32_t ERR_FILE_NOT_FOUND = 0xC8804470;
@@ -251,6 +255,26 @@ std::shared_ptr<StoredSave> open_stored(const stdfs::path &path) {
     return save;
 }
 
+// The same, but nothing is written: false when the store keeps the save and it is missing, not whole, or not
+// yet written as the game left it.
+bool look_stored(const stdfs::path &path, std::shared_ptr<StoredSave> &found) {
+    found = nullptr;
+    fs::SaveStore *store = save_store.load(std::memory_order_acquire);
+    if (!store || !store->owns(path)) return true;
+    {
+        std::lock_guard lk(host_files_lock);
+        if (refused_saves.contains(path)) return false;
+        if (const auto it = stored_saves.find(path); it != stored_saves.end()) found = it->second.lock();
+        if (found) return found->version == found->committed;
+    }
+    auto save = std::make_shared<StoredSave>();
+    save->path = path;
+    if (!store->look(path, save->bytes)) return false;
+    std::lock_guard lk(host_files_lock);
+    stored_saves[path] = found = save;
+    return true;
+}
+
 // Leaves the kernel lock for a while (the disk can take its time), for the timers and the sound.
 struct WithoutKernelLock {
     std::unique_lock<std::mutex> *lk;
@@ -291,6 +315,7 @@ struct File : Service {
         io.string(path);
         if (!io.loading() || !io.ok() || romfs) return;
         host_path = path_from(path);
+        if (io.disk_untouched) return open_untouched(io);
         if (stored) commit_stored(stored);
         stored = is_save_archive ? open_stored(host_path) : nullptr;
         std::lock_guard lk(host_files_lock);
@@ -299,6 +324,21 @@ struct File : Service {
         std::error_code ec;
         if (!stdfs::exists(host_path, ec)) std::ofstream(host_path, std::ios::binary);
         host.open(host_path, std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
+        open_host_files.insert(this);
+    }
+    void open_untouched(state::Io &io) {
+        const auto refuse = [&](const char *why) { io.fail(host_path.filename().string() + ": " + why); };
+        std::shared_ptr<StoredSave> found;
+        std::error_code ec;
+        if (stored || host.is_open()) return refuse("already open");
+        if (!fs::in_data_folder(host_path)) return refuse("outside the data folder");
+        if (!stdfs::is_regular_file(host_path, ec)) return refuse("no longer there");
+        if (is_save_archive && !look_stored(host_path, found)) return refuse("the save is not whole");
+        stored = found;
+        if (stored) return;
+        std::lock_guard lk(host_files_lock);
+        host.open(host_path, std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
+        if (!host.is_open()) return refuse("cannot be opened");
         open_host_files.insert(this);
     }
     ~File() override {
@@ -370,6 +410,10 @@ struct File : Service {
                             self = kernel::current_thread();
                             if (self) kernel::release_cpu();
                         }
+                        // the main thread (1) waits for its own loads: nothing to be ahead of
+                        const bool held = self && load_frames && fs::load_waits(len, self->id);
+                        const int first_frame = held ? load_frames() : 0;
+                        const uint64_t asked = held ? kernel::ticks() : 0;
                         req.lock->unlock();
                         {
                             struct ReacquireGuard {
@@ -382,6 +426,9 @@ struct File : Service {
                             } guard{req.lock, self};
                             got = is_update ? dump().read_update_romfs(offset, tmp, len)
                                             : dump().read_romfs(offset, tmp, len);
+                            while (held && fs::load_held(load_frames() - first_frame,
+                                                         kernel::ticks_to_ns(kernel::ticks() - asked)))
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
                         }
                         if (got && !mem::range_committed(dest, uint32_t(got))) {
                             req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
@@ -704,6 +751,8 @@ struct FsUser : Service {
                 io.value(a.id);
                 io.string(root);
                 a.root = path_from(root);
+                if (io.disk_untouched && !a.root.empty() && !fs::in_data_folder(a.root))
+                    io.fail("an archive outside the data folder");
                 archives[h] = a;
             }
         }
@@ -1167,6 +1216,30 @@ void retry_refused_saves() {
         }
         if (auto cb = save_write_cb.load(std::memory_order_acquire); cb && size) cb(save->path, size);
     }
+}
+
+void wait_for_frames(int (*frames)()) { load_frames = frames; }
+
+bool saves_settled() {
+    std::lock_guard lk(host_files_lock);
+    if (!refused_saves.empty()) return false;
+    for (const auto &[path, held] : stored_saves) {
+        if (const auto save = held.lock(); save && save->version != save->committed) return false;
+    }
+    return true;
+}
+
+std::vector<stdfs::path> kept_folders() {
+    const stdfs::path top = platform::state_dir();
+    return {game_root(), top / "extdata", top / "sdmc", top / "cec"};
+}
+
+bool in_data_folder(const stdfs::path &p) {
+    std::error_code ec, ec2;
+    const stdfs::path root = stdfs::weakly_canonical(platform::state_dir(), ec), at = stdfs::weakly_canonical(p, ec2);
+    if (ec || ec2 || root.empty()) return false;
+    const stdfs::path rel = at.lexically_relative(root);
+    return !rel.empty() && *rel.begin() != "..";
 }
 
 void set_save_store(SaveStore *store) { save_store.store(store, std::memory_order_release); }
