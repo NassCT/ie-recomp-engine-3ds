@@ -13,6 +13,7 @@
 #include "formation_view.h"
 #include "help_view.h"
 #include "index_view.h"
+#include "friendly_view.h"
 #include "items_view.h"
 #include "lineup_view.h"
 #include "records_view.h"
@@ -28,7 +29,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Train, Capsule, Transfer, Lineup, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Train, Capsule, Transfer, Lineup, Friendly, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -51,6 +52,7 @@ struct View {
     CapsuleView capsule;
     TransferView transfer;
     LineupView lineup;
+    FriendlyView friendly;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
     bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Menu; } // which still looks at the stylus
