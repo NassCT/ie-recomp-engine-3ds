@@ -240,6 +240,11 @@ void name(Font &font, uint32_t code, uint32_t glyph) {
 
 } // namespace
 
+const unsigned char *game_font(size_t &size) {
+    size = sizeof kGameFont;
+    return kGameFont;
+}
+
 uint32_t plain(uint32_t code) {
     if (code == '{') return 0xDF;
     if (code == '|') return 0x178;

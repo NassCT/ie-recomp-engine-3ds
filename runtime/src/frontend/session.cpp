@@ -399,7 +399,7 @@ std::string format_pad(const Pad &p) {
     for (int bit = 0; bit < 16; bit++)
         if ((p.buttons & (1u << bit)) && kPadNames[bit]) add(kPadNames[bit]);
     if (p.circle_x || p.circle_y) add("CIRCLE@" + std::to_string(p.circle_x) + "," + std::to_string(p.circle_y));
-    if (p.touching) add("TOUCH@" + std::to_string(p.touch_x) + "," + std::to_string(p.touch_y));
+    if (p.touching) add("TOUCH@" + std::to_string(p.touch_x + p.touch_beside) + "," + std::to_string(p.touch_y));
     if (p.command) add("COMMAND@" + std::to_string(p.command));
     return out;
 }
@@ -428,6 +428,7 @@ bool parse_range(const std::string &line, uint64_t &from, uint64_t &to, Pad &pad
         if (item.rfind("TOUCH@", 0) == 0) {
             if (std::sscanf(item.c_str() + 6, "%d,%d", &x, &y) != 2) return false;
             pad.touching = true, pad.touch_x = uint16_t(std::clamp(x, 0, 319)), pad.touch_y = uint16_t(std::clamp(y, 0, 239));
+            pad.touch_beside = int16_t(std::clamp(x - pad.touch_x, -120, 120)); // in widescreen
             continue;
         }
         if (item.rfind("COMMAND@", 0) == 0) {

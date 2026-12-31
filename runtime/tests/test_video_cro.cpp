@@ -113,6 +113,7 @@ extern "C" void recomp_unhandled(Ctx *, uint32_t, const char *what) {
 }
 
 namespace kernel {
+uint64_t ticks() { return 0; }
 void note_stopped(bool) {}
 void Event::signal() { signaled = true; }
 Handle add_handle(std::shared_ptr<Object> obj) {
@@ -199,6 +200,7 @@ void take_pass_counts(int *passes, int *flushes) {
 void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void drifting(uint32_t) {}
 void end_draw() {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }

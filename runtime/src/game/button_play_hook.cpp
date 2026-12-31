@@ -24,6 +24,7 @@
 #include "frontend/frontend.h"
 #include "game_memory.h"
 #include "goal_hold.h"
+#include "ground_marks_hook.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "match_ai.h"
@@ -474,7 +475,7 @@ bool hold_match(Ctx *ctx) {
 bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
     if (target == music_volume::kSetVolume) return on_volume(ctx);
     if (target == kSceneWaits) return hold_match(ctx);
-    if (target == kPadDispatch) play_harder(ctx);
+    if (target == kPadDispatch) play_harder(ctx), ground::frame(memory, ctx->r[0]);
     if (target == kEventPad) {
         if (playing() && (ctx->r[1] & kA)) ctx->r[1] |= kStylusLifted;
         write_controls(ctx, ctx->r[0]);

@@ -1,5 +1,7 @@
 #include "ie_config.h"
 
+#include "video/daylight.h"
+#include "video/weather.h"
 #include "games.h"
 
 #include <algorithm>
@@ -434,6 +436,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "smooth_textures = false\n"
       << "; The 2D pictures drawn again larger, with smooth outlines.\n"
       << "hd_textures = false\n"
+      << "; What the techniques leave on the pitch: burnt grass, ice, torn turf (a trial, NTR_TRIALS=1).\n"
+      << "ground_marks = false\n"
       << "fullscreen = true\n"
       << "; The game's letters: ds (the console's pixels), game_hd (the same letters as clean outlines) or sharp (the menus').\n"
       << "text_font = game_hd\n"
@@ -450,6 +454,10 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; game's own view. zoom_starts_at: written by the game (the zoom started at 90 in older files).\n"
       << "camera_zoom = 100\n"
       << "zoom_starts_at = 100\n"
+      << "; Hidden trial, the hour outdoors in IE3: default, dynamic, dawn, sunset, night.\n"
+      << "sky_time = default\n"
+      << "; Hidden trial, the weather outdoors in IE3: default, dynamic, fog, rain, storm, snow, blizzard, leaves.\n"
+      << "sky_weather = default\n"
       << "; Anti-aliasing of the finished picture: off or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
       << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
@@ -665,12 +673,14 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.filter = to_lower_ascii(ini.get("video", "filter", "nearest")) == "lcd" ? "lcd" : "nearest";
     v.smooth_textures = ini.get_bool("video", "smooth_textures", false);
     v.hd_textures = ini.get_bool("video", "hd_textures", false);
+    v.ground_marks = ini.get_bool("video", "ground_marks", false);
     // An older file may have a choice of screens; ours are off now (NTR_INTERFACE=native shows them).
     const std::string screens = to_lower_ascii(trim_ascii(ini.get("video", "interface", "")));
     // An older file that asks for the console's screens as they are asks for its letters too.
     const std::string letters = to_lower_ascii(trim_ascii(ini.get("video", "text_font", screens == "original" ? "ds" : "game_hd")));
     v.text_font = letters == "ds" || letters == "sharp" ? letters : "game_hd";
 
+    v.theme = normalize_theme(ini.get("video", "theme", "inazuma"));
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
     if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
         v.api = api;
@@ -683,6 +693,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     // Every file had 90 before the zoom started at the game's own view (owner, 2026-12-25): that old default goes,
     // another value stays, and so does a 90 chosen since.
     if (v.camera_zoom == 90 && !ini.has("video", "zoom_starts_at")) v.camera_zoom = 100;
+    v.sky_time = trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_time", "default"))))) : "default";
+    v.sky_weather = trials_shown() ? pica::weather::name(pica::weather::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_weather", "default"))))) : "default";
     const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
     v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
@@ -721,7 +733,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.match_stats = ini.get_bool("ui", "match_stats", false);
     v.speedrun_timer = ini.get_bool("ui", "speedrun_timer", false);
     // Hidden for now, their code kept: a file that has one on must not leave it on, as no menu could turn it off.
-    if (!trials_shown()) v.button_play = v.match_stats = v.speedrun_timer = false;
+    if (!trials_shown()) v.button_play = v.ground_marks = v.match_stats = v.speedrun_timer = false;
     v.speedrun_corner = normalize_speedrun_corner(ini.get("ui", "speedrun_corner", "top_left"));
     v.color_filter = normalize_color_filter(ini.get("accessibility", "color_filter", "off"));
     v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
@@ -759,6 +771,15 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
 bool trials_shown() {
     const char *asked = std::getenv("NTR_TRIALS");
     return asked && *asked == '1';
+}
+
+bool themes_offered() { return trials_shown() || std::getenv("NTR_THEME"); }
+
+std::string normalize_theme(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    if (v == "orange" || v == "flame") return "arcade";
+    if (v == "white" || v == "snow") return "victory_light";
+    return v == "arcade" || v == "victory_dark" || v == "victory_light" ? v : "inazuma";
 }
 
 std::string normalize_text_speed(const std::string &value) {
@@ -804,6 +825,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "fullscreen", v.fullscreen ? "true" : "false");
     ini.set("video", "vsync", v.vsync_mode);
     ini.set("video", "fps_cap", v.fps_cap == 30 ? "30" : v.fps_cap == 0 ? "unlimited" : "60");
+    ini.set("video", "ground_marks", v.ground_marks ? "true" : "false");
     ini.set("video", "show_fps", v.show_fps ? "true" : "false");
     ini.set("video", "widescreen", v.widescreen_mode);
     ini.set("video", "layout", v.layout);
@@ -828,6 +850,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 8)));
     ini.set("video", "text_font", v.text_font);
+    if (v.theme != "inazuma" || ini.has("video", "theme")) ini.set("video", "theme", v.theme);
     ini.set("video", "filter", v.filter);
     ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
     ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");
@@ -835,6 +858,8 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "api", v.api);
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "zoom_starts_at", "100");
+    ini.set("video", "sky_time", trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(v.sky_time)) : "default");
+    ini.set("video", "sky_weather", trials_shown() ? pica::weather::name(pica::weather::mode_from_name(v.sky_weather)) : "default");
     ini.set("video", "defaults_from", "2");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save

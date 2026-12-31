@@ -155,6 +155,14 @@ static void test_hybrid_touch_mapping_exactness() {
             CHECK(map_touch(layout, bot_r.x + bot_r.w * ((c.bot_w - margin * 0.5f) / c.bot_w), bot_r.y + bot_r.h * 0.5f,
                             tx, ty));
             CHECK(tx >= float(BOTTOM_WIDTH) - 1e-2f && tx < float(BOTTOM_WIDTH));
+            // how far beside the 4:3 area they are, in its pixels
+            int16_t beside = 99;
+            CHECK(map_touch(layout, bot_r.x + bot_r.w * (margin * 0.5f / c.bot_w), bot_r.y + bot_r.h * 0.5f, tx, ty, &beside));
+            CHECK(std::abs(beside + margin * 0.5f) <= 1.0f);
+            CHECK(map_touch(layout, bot_r.x + bot_r.w * ((c.bot_w - margin * 0.5f) / c.bot_w), bot_r.y + bot_r.h * 0.5f,
+                            tx, ty, &beside));
+            CHECK(std::abs(beside - margin * 0.5f) <= 1.0f);
+            CHECK(map_touch(layout, bot_r.x + bot_r.w * 0.5f, bot_r.y + bot_r.h * 0.5f, tx, ty, &beside) && beside == 0);
         }
 
         // Top screen center, gap between screens, and outside canvas must never register as touch.

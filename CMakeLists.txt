@@ -108,7 +108,9 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/wide_field.cpp
     runtime/src/game/go_walk.cpp
+    runtime/src/game/ground_marks_hook.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
@@ -166,6 +168,7 @@ add_library(runtime OBJECT
     runtime/src/video/pica.cpp
     runtime/src/video/picture_labels.cpp
     runtime/src/video/picture_lines.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
@@ -327,6 +330,41 @@ if(NOT WIN32)
     add_test(NAME test_host_pages_16k COMMAND test_host_pages)
     set_tests_properties(test_host_pages_16k PROPERTIES ENVIRONMENT "NTR_HOST_PAGE=16384")
 endif()
+add_executable(test_weather runtime/tests/test_weather.cpp)
+target_include_directories(test_weather PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather COMMAND test_weather)
+add_executable(test_weather_volume runtime/tests/test_weather_volume.cpp)
+target_include_directories(test_weather_volume PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_volume PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_volume PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_volume COMMAND test_weather_volume)
+
+add_executable(test_weather_sound runtime/tests/test_weather_sound.cpp)
+target_include_directories(test_weather_sound PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_sound PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_sound PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_sound COMMAND test_weather_sound)
+
+add_executable(test_daylight runtime/tests/test_daylight.cpp)
+target_include_directories(test_daylight PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_daylight PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_daylight PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_daylight COMMAND test_daylight)
+
 add_executable(test_ie_config
     runtime/tests/test_ie_config.cpp
     runtime/src/frontend/ie_config.cpp
@@ -427,6 +465,7 @@ add_executable(test_video_cro
     runtime/src/hle/gsp.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -723,6 +762,16 @@ else()
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
 
+add_executable(test_gpu_pipelines_ahead runtime/tests/test_gpu_pipelines_ahead.cpp)
+target_include_directories(test_gpu_pipelines_ahead PRIVATE runtime/src)
+target_link_libraries(test_gpu_pipelines_ahead PRIVATE Threads::Threads)
+if(MSVC)
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_pipelines_ahead COMMAND test_gpu_pipelines_ahead)
+
 add_executable(test_gpu_self_test runtime/tests/test_gpu_self_test.cpp)
 target_include_directories(test_gpu_self_test PRIVATE runtime/src)
 if(MSVC)
@@ -747,6 +796,7 @@ add_executable(test_pica_padded_targets
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -844,6 +894,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/memory.cpp
         runtime/src/video/lighting.cpp
         runtime/src/video/pica.cpp
+        runtime/src/video/pitch_marks.cpp
         runtime/src/video/gx_capture.cpp
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
@@ -867,6 +918,10 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
 endforeach()
 target_compile_definitions(test_pica_perf_equiv_plain PRIVATE PICA_PLAIN_SIMD)
 
+add_executable(test_simd4 runtime/tests/test_simd4.cpp runtime/tests/simd4_plain.cpp)
+target_include_directories(test_simd4 PRIVATE runtime/src)
+add_test(NAME test_simd4 COMMAND test_simd4)
+
 # Draws a recording of the game's GPU work (docs/development/RENDERER-BENCH.md); built on request:
 # cmake --build build --target bench_gx
 add_executable(bench_gx EXCLUDE_FROM_ALL
@@ -875,6 +930,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -1006,6 +1062,14 @@ else()
     target_compile_options(test_match_view PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_match_view COMMAND test_match_view)
+
+# what the techniques leave on the pitch: the rules alone
+add_executable(test_ground_marks runtime/tests/test_ground_marks.cpp)
+target_include_directories(test_ground_marks PRIVATE runtime/src)
+if(NOT MSVC)
+    target_compile_options(test_ground_marks PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ground_marks COMMAND test_ground_marks)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play
@@ -1359,6 +1423,15 @@ else()
     target_compile_options(test_closed_services PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_closed_services COMMAND test_closed_services)
+
+add_executable(test_wide_field runtime/tests/test_wide_field.cpp)
+target_include_directories(test_wide_field PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_wide_field PRIVATE /W4)
+else()
+    target_compile_options(test_wide_field PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_wide_field COMMAND test_wide_field)
 
 add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
 target_include_directories(test_link_plus PRIVATE runtime/src)

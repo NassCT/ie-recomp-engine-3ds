@@ -465,6 +465,11 @@ FilmSprites film_sprites(const Memory &m, uint32_t manager) {
     return out;
 }
 
+bool seen_from_above(const Memory &m, uint32_t manager) {
+    const uint32_t scene = main_scene(m, manager);
+    return scene && (m.u32(scene) == kClassAction || m.u32(scene) == kClassPlacement);
+}
+
 Match read(const Memory &m, Calls &game, uint32_t manager) {
     Match out;
     const uint32_t scene = main_scene(m, manager), match = match_object(m);

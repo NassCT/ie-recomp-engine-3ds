@@ -5,6 +5,7 @@ Complete technical specification of the Nintendo 3DS European *Inazuma Eleven 3*
 Reference implementations (zero external dependencies, MIT):
 - C++ runtime parser & RAM sampler: `runtime/src/frontend/ie3_save.h`, `runtime/src/frontend/ie3_save.cpp` (`runtime/tests/test_ie3_save.cpp`).
 - Python CLI & editing library: [`tools/ie3_save.py`](../tools/ie3_save.py) (`tools/tests/test_ie3_save.py`).
+- Friends' teams: [`tools/ie3_friends.py`](../tools/ie3_friends.py) (`tools/tests/test_ie3_friends.py`).
 
 No real save file, ROM data, or personal player data is included in this repository. All multi-byte integers are **little-endian**.
 
@@ -186,7 +187,8 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `0x3C58` | 2 | `u16` | `default_field_boots` | Default boots ID for outfield players |
 | `0x3C5A` | 2 | `u16` | `default_gk_boots` | Default boots ID for goalkeeper |
 | `0x3C5C` | 2 | `u16` | `team_gloves_id` | Team goalkeeper gloves item ID |
-| `0x3C70` | 2 | `u16` | `team_emblem_or_coach` | Team emblem / coach ID |
+| `0x3C55` | 1 | `u8` | `team_crest` | Crest; `0` = none; 101 to 124 are those the player chooses from |
+| `0x3C70` | 2 | `u16` | `connect_formation_id` | Formation of the Connect team |
 | `0x3C72` | 2 | `u16` | `active_gloves_id` | Active goalkeeper gloves item ID |
 | `0x3C74` | 32 | `u16[16]` | `lineup_story` | Active 16-slot story squad UIDs (`0` = empty); drives `summary.team_level` (`0x0055`) and `active_party_count` (`0x0056`) |
 | `0x3C94` | 32 | `u16[16]` | `lineup_battle` | 16-slot 4v4 / battle squad UIDs |
@@ -203,9 +205,94 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `0x4344–0x4943` | `1,536` (`0x0600`) | Overworld actors | Active scene actor records |
 | `0x4944–0x521F` | `2,268` (`0x08DC`) | Location, objective & map | `0x4D4C` `map_label` (e.g. `mr02b05_mn`), `0x4D8C` `location_name` (NUL-terminated hybrid EU/Shift-JIS, read window 64 B), `0x4DCE` `objective` (64 B, hybrid EU/Shift-JIS), `0x4E8C` `map_id` (e.g. `mr02b05`) |
 | `0x5220–0x5A2B` | `2,060` (`0x080C`) | Story & quest flags | `0x5220` chest flags, a bit a chest (its number in `treasurebox.dat`, set = opened); `0x54A0` (live `0x08B2E004`) the script variables, `i32` each: variable *n* of the scripts is at `0x54A0 + 4 × (n − 65536)`. Known: `65541` = `0x54B4` `story_step` (`< 10100` = Prologue; `>= 10000` = active story), `65547` endings seen, `65588` password characters beaten (a bit each), `65598` robots of the ultimate dream tournament already there (a bit each) |
-| `0x5A2C–0x5A67` | `60` (`0x003C`) | Auxiliary state | End of Body CRC range (`body_crc` ends at `0x5A67`) |
-| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
+| `0x5A2C–0x5A67` | `60` (`0x003C`) | Sound state | `0x5A2C`, `0x5A2E`: `u16` sound banks loaded on the map, `0x5A30`: `u16` music, each the file number in `data_iz/sound/sound.pkb` + 1 (0 = none), bit 15 set = taken from the second archive; `0x5A32` `u16`, `0x5A34` `u32`: how the music plays. End of Body CRC range (`body_crc` ends at `0x5A67`) |
+| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Teams received by StreetPass (next section). Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
 | `0xFC70–0xFFFF` | `912` (`0x0390`) | Trailing padding | Outside all 4 CRCs |
+
+**A save moved from Team Ogre Attacks! to Bomb Blast or Lightning Bolt can hang on load.** Bomb and Lightning have a second
+sound archive (`sound_sb.pkb`, 6 files); Ogre has only `sound.pkb` and sometimes sets bit 15 for one of its files, which it
+ignores. Bomb and Lightning then look for a file that the second archive does not have, and wait for it for ever (seen on 2 of
+117 Ogre saves). It is how the game itself reads the save: clear bit 15 of `0x5A2C`, `0x5A2E` and `0x5A30` and fix the CRCs.
+
+### Extra block: teams received by StreetPass (`0x5A68–0xFC6F`)
+
+The « StreetPass Challenge » page keeps the teams of the players met, to play them later without a network. Read and
+written by [`tools/ie3_friends.py`](../tools/ie3_friends.py) (`tools/tests/test_ie3_friends.py`), which can also put
+the team of another save there. Offsets from `0x5A68`:
+
+| Offset | Size | Content |
+|---|---:|---|
+| `+0x0000` | 4 | `u32` version, `2`. The game reads the block only with this value |
+| `+0x0004` | 2 | `u16` teams met so far (« Challenges ») |
+| `+0x0008` | 20 × `0x7D0` | the teams. Places 1–10: « Recently received teams »; 11–20: « Favourite teams » |
+| `+0x9C48` | 20 × `0x28` | the figures of each team's player (« Play Records ») |
+| `+0x9F68` | 4 × `0x1C` | the player's own tournaments: seven `u32` of packed bits, the first for the cup, the second for the first opponent; all zero = « None ». Only partly read: `0x0A` then `0x0A` gives « River Bank Cup » against « Brainwashing » and six « Inazuma Kids FC » |
+| `+0x9FD8` | 20 × `0x1C` | the tournament sent by each player met |
+
+A team (`0x7D0` bytes; « from » = where the sender's game takes it in its own save):
+
+| Offset | Type | Content | From |
+|---|---|---|---|
+| `+0x00` | `u8` | `1` when the place is taken | |
+| `+0x01` | `u8` | chapter | `0x051E` |
+| `+0x02` | `u8` | mean level of the players sent | |
+| `+0x03` | `u8` | area | `0x0500` |
+| `+0x04` | `u32` | play time, in frames | |
+| `+0x08` | `u32` | prestige | |
+| `+0x0C` | `u16` | matches that player won against received teams | `0x04F8` |
+| `+0x0E` | `u8` | `1` once this team was beaten (the winner's `0x04F4` and `0x04F8` go up by 1) | |
+| `+0x10` | `u16` | « Challenges »: teams that player met | extra `+0x04` |
+| `+0x12` | `u16` | « Friends »: players recruited to date | bits set in the `0x148` bytes at `0x0784` |
+| `+0x20`, `+0x38` | 20 bytes each | player's name, twice | |
+| `+0x50` | 64 bytes | description, cut (128 bytes in memory) | `0x0588` |
+| `+0x90`, `+0x92` | `u16` each | two item ids, drawn at random by level. Probably gifts, but a match won against a team with items 20 and 30 gave neither | |
+| `+0x95` | `u8` | bit 0: « Ogre » badge; bit 1: a tournament came along; bit 2: already looked at | |
+| `+0x96` | `u16` | not identified | `0x1048` |
+| `+0x98` | 16 × `0x6C` | the players, as in the roster (`0x11F8`) | |
+| `+0x758` | `0x4C` bytes | team header, with `+0x22` (story formation) and `+0x48` (Connect formation) swapped; a name that starts with « Inazuma Jap » is cut to « Inazuma » | `0x3C28` |
+| `+0x7A4` | `u16[16]` | line-up, player ids | `0x3CC4` (Connect team 1) |
+| `+0x7C4` | 12 bytes | special tactics owned, a bit each | |
+
+A record (`0x28` bytes): `+0x00` the 3 best scorers (`u16` player, `u16` goals), `+0x0C` the 3 most used players
+(player, matches), `+0x18` hours, `+0x1A` minutes, `+0x1C` 4v4 battles (`0x0564`), `+0x1E` matches won (`0x0608`),
+`+0x20` players recruited to date, `+0x22` (`u8`) players in the team, then three `u8` percentages: `+0x23` duels won
+(`0x3C6C` won, `0x3C6E` lost), `+0x24` binder, `+0x25` strips.
+
+A match is only offered against a **favourite** (code at module `+0x216840`: the button does nothing in the first tab;
+START moves a team to the second). The game also wants the place taken, and 11 players or more, all known, none twice, all
+in the line-up (`+0x122F80`, `+0x12D85C`). One's own side needs a team name, an emblem (`u8` at `0x3C55`, `0` = none)
+and 11 players in the team chosen.
+
+What the game does not check in a received team (tried in Team Ogre Attacks! on a test save):
+
+| Value | Effect |
+|---|---|
+| formation 0, or 50 to 64 (matches of four: 55 tried) | the opponent has nobody on the pitch |
+| formation `0xFFFF`; gloves 1024 or more (`item.dat` has 1024 records; 1023 is fine) | the game stops |
+| crest that no player can choose (20, 200) | no picture |
+| all techniques of its players at `0xFFFF` | the match starts, then the screen stays black in the second half (one try) |
+| kit, boots, captain, team number, a player's equipment at `0xFFFF` | nothing seen up to the kick-off |
+
+The launcher refuses a team file with any of these but the captain and the team number. When a team is taken from a save,
+an unknown formation becomes 1 and an unknown crest 101; the rest is refused, by the tool too. Formations of eleven players are 1 to
+49 (`fmt.pkb`).
+
+In memory, the block is a buffer whose pointer is at `0x08B41CFC`; a team takes `0x810` bytes there (`0x40` more after
+`+0x90`: the rest of the description). Code, as offsets in `ina_main3ogre`: save `0x1777B8`, load `0x1D294`, one's own
+team made for sending `0x1C158`, reception `0x12395C`.
+
+**How it was checked** (Team Ogre, English, Linux, 2026-12-31, on copies of saves):
+
+- the team made by the tool from a save was compared with the one the game itself makes from the same save, ready to
+  send: the players, header, line-up, names and description are the same bytes. What differs: the taken mark, the live play time, the two
+  items, the tactics bits, and the binder and strips percentages. The tool leaves the last three at 0. When the friend has no
+  Connect team 1, it takes the story's team instead, which the game does not do;
+- the game loads the save, lists the team, shows its card, line-up, players and records, and writes the block back
+  unchanged;
+- three matches were played to the end against it (0-1, then 3-2 twice, the score helped by the test bot): right name, emblem and line-up on the screens before the match and on
+  the scoreboard. The game then saved, and started again at the title screen by itself. A team put directly among the favourites (place 11) is offered for a match too.
+
+Not seen: a team that came from a real console, one sent with a tournament, the other cartridges.
 
 ## Hybrid EU / Shift-JIS text encoding
 

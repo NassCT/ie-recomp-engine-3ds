@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include "video/daylight.h"
+#include "video/weather.h"
 #include "frontend.h"
 #include "log.h"
 #include "platform.h"
@@ -407,12 +409,15 @@ void Settings::load() {
         else if (k == "filter") filter = std::atoi(v.c_str());
         else if (k == "smooth_textures") smooth_textures = b;
         else if (k == "interface") screens = v == "native" || v == "new" ? "native" : "original";
+        else if (k == "theme") theme = normalize_theme(v);
         else if (k == "text_font") text_font = v == "ds" || v == "sharp" ? v : "game_hd";
         else if (k == "hd_textures") hd_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
         else if (k == "resolution") resolution = std::clamp(std::atoi(v.c_str()), 1, 8);
         else if (k == "hud_size") hud_size = std::atoi(v.c_str());
         else if (k == "camera_zoom") camera_zoom = std::clamp(std::atoi(v.c_str()), 60, 120);
+        else if (k == "sky_time") sky_time = pica::daylight::name(pica::daylight::mode_from_name(v));
+        else if (k == "sky_weather") sky_weather = pica::weather::name(pica::weather::mode_from_name(v));
         else if (k == "gpu_renderer") gpu_renderer = b;
         else if (k == "frame_interpolation") frame_interpolation = b;
         else if (k == "ai_upscale") ai_upscale = b;
@@ -428,6 +433,7 @@ void Settings::load() {
         else if (k == "button_play") button_play = b;
         else if (k == "button_style") button_style = v == "second" ? "second" : "first";
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
+        else if (k == "ground_marks") ground_marks = b;
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
         else if (k == "rewind") rewind = b;
@@ -468,7 +474,10 @@ void Settings::load() {
                 }
             }
     }
-    if (!trials_shown()) button_play = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
+    if (!trials_shown()) {
+        button_play = ground_marks = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
+        sky_time = sky_weather = "default";
+    }
 }
 
 void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
@@ -527,12 +536,16 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     smooth_textures = v.smooth_textures;
     screens = v.screens;
     text_font = v.text_font;
+    const char *const asked = std::getenv("NTR_THEME"); // tests: in place of the file's, then the menu changes it as usual
+    theme = asked && *asked ? normalize_theme(asked) : v.theme;
     hd_textures = v.hd_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
     gpu_renderer = v.gpu_renderer;
     hud_size = 100;
     camera_zoom = v.camera_zoom;
+    sky_time = v.sky_time;
+    sky_weather = v.sky_weather;
     post_aa = v.post_aa;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
@@ -553,6 +566,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     button_play = v.button_play;
     button_style = v.button_style;
     match_difficulty = v.match_difficulty;
+    ground_marks = v.ground_marks;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
     rewind_seconds = v.rewind_seconds;
@@ -639,11 +653,14 @@ void Settings::save() const {
         v.smooth_textures = smooth_textures;
         v.screens = screens;
         v.text_font = text_font;
+        v.theme = theme;
         v.hd_textures = hd_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
         v.gpu_renderer = gpu_renderer;
         v.camera_zoom = camera_zoom;
+        v.sky_time = sky_time;
+        v.sky_weather = sky_weather;
         v.post_aa = post_aa;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
@@ -663,6 +680,7 @@ void Settings::save() const {
         v.button_play = button_play;
         v.button_style = button_style;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
+        v.ground_marks = ground_marks;
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
         v.rewind_seconds = rewind_seconds;
@@ -774,11 +792,14 @@ void Settings::save() const {
           << "smooth_textures=" << smooth_textures << "\n"
           << "interface=" << screens << "\n"
           << "text_font=" << text_font << "\n"
+          << "theme=" << theme << "\n"
           << "hd_textures=" << hd_textures << "\n"
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
           << "camera_zoom=" << std::clamp(camera_zoom, 60, 120) << "\n"
+          << "sky_time=" << (trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(sky_time)) : "default") << "\n"
+          << "sky_weather=" << (trials_shown() ? pica::weather::name(pica::weather::mode_from_name(sky_weather)) : "default") << "\n"
           << "gpu_renderer=" << gpu_renderer << "\n"
           << "frame_interpolation=" << frame_interpolation << "\n"
           << "ai_upscale=" << ai_upscale << "\n"
@@ -795,6 +816,7 @@ void Settings::save() const {
           << "button_style=" << button_style << "\n"
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
+          << "ground_marks=" << ground_marks << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
           << "rewind=" << rewind << "\n"
           << "rewind_seconds=" << rewind_seconds << "\n"

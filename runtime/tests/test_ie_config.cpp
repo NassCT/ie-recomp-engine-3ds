@@ -246,6 +246,17 @@ static void test_fps_cap_filter_icons_and_pip() {
     CHECK(metal_v.gpu_renderer == true);
 }
 
+static void test_ground_marks_is_a_trial() {
+    IniFile ini;
+    CHECK(!load_ie_values(ini, 16.0f / 9.0f, 60.0f).ground_marks); // off at first
+    ini.parse("[video]\nground_marks = true\n");
+    IeConfigValues v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.ground_marks == trials_shown());
+    v.ground_marks = true;
+    store_ie_values(ini, v);
+    CHECK(ini.serialize().find("ground_marks = true\n") != std::string::npos);
+}
+
 static void test_language_mapping() {
     CHECK(ie_language_to_ctr("auto", "en") == 1);
     CHECK(ie_language_to_ctr("auto", "fr") == 2);
@@ -816,6 +827,33 @@ static void test_defaults_move_once() {
     CHECK(v.resolution_3d_auto && !v.show_fps && v.fast_forward_speed == 4);
 }
 
+static void test_daylight_config() {
+    IniFile ini;
+    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+#ifdef _WIN32
+    _putenv_s("NTR_TRIALS", "1");
+#else
+    setenv("NTR_TRIALS", "1", 1);
+#endif
+    auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
+    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog");
+    v.sky_time = v.sky_weather = "dynamic";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "dynamic");
+    v.sky_time = "bogus"; v.sky_weather = "hail";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+#ifdef _WIN32
+    _putenv_s("NTR_TRIALS", "");
+#else
+    unsetenv("NTR_TRIALS");
+#endif
+}
+
 // The camera zoom started at 90 until 2026-12-25: an untouched one goes to 100 once, a choice stays.
 static void test_older_camera_zoom() {
     const auto zoom = [](const char *text) {
@@ -904,7 +942,28 @@ static void test_phone_settings() {
     set_trials(had_trials ? previous.c_str() : nullptr);
 }
 
+// The names are the launcher's: both read and write the same [video] theme.
+static void test_theme() {
+    IniFile ini;
+    CHECK(load_ie_values(ini, 16.f / 9.f, 60.f).theme == "inazuma");
+    IniFile untouched;
+    store_ie_values(untouched, load_ie_values(ini, 16.f / 9.f, 60.f));
+    CHECK(!untouched.has("video", "theme")); // the choice is hidden: nobody's file gains a line
+    for (const char *name : {"inazuma", "arcade", "victory_dark", "victory_light"}) {
+        ini.set("video", "theme", name);
+        const auto v = load_ie_values(ini, 16.f / 9.f, 60.f);
+        CHECK(v.theme == name);
+        store_ie_values(ini, v);
+        CHECK(ini.get("video", "theme", "") == name);
+    }
+    const std::pair<const char *, const char *> older[] = {{"orange", "arcade"}, {"flame", "arcade"},
+        {"white", "victory_light"}, {"snow", "victory_light"}, {"night", "inazuma"}, {"other", "inazuma"},
+        {" Victory_Dark ", "victory_dark"}, {"", "inazuma"}};
+    for (const auto &[written, read] : older) CHECK(normalize_theme(written) == read);
+}
+
 int main() {
+    test_theme();
     test_phone_settings();
     test_second_keys();
     test_older_camera_zoom();
@@ -913,6 +972,7 @@ int main() {
     test_display_extras_and_stylus();
     test_auto_rules_and_widescreen_16_10();
     test_fps_cap_filter_icons_and_pip();
+    test_ground_marks_is_a_trial();
     test_language_mapping();
     test_first_language();
     test_preserves_comments_and_unknown_keys();
@@ -920,6 +980,7 @@ int main() {
     test_atomic_save_and_control_propagation();
     test_fast_forward_speed_clamping();
     test_defaults_move_once();
+    test_daylight_config();
     test_multi_binding_roundtrip();
     test_handoff_win_quoting_and_cli_args();
     test_discord_payload_hygiene();

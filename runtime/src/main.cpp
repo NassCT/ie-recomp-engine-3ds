@@ -10,6 +10,7 @@
 #include "game/go_walk.h"
 #include "game/link_plus.h"
 #include "game/one_eye.h"
+#include "game/wide_field.h"
 #include "game/save_store.h"
 #include "game_code.h"
 #include "kernel/kernel.h"
@@ -107,6 +108,7 @@ void game_main(const char *dump_path) {
         if (!known) fatal("IE Recomp doesn't recognize this game.");
         if (!game_code::load_module(frontend::code_binary(*known, dump().has_update()), &why)) fatal("%s", why.c_str());
     }
+    game_code::warm_up();
     game = load_game();
     const char *stem = frontend::ie_stem(dump().program_id());
     savestate::init(stem ? stem : "ie3");
@@ -115,6 +117,7 @@ void game_main(const char *dump_path) {
         game::one_eye::install();
         game::closed_services::install();
         game::link_plus::install();
+        game::wide_field::install();
     }
     if (known && std::string(known->game) == "iego") {
         game::go_walk::install();
