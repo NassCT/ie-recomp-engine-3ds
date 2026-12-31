@@ -87,6 +87,15 @@ From the title to the street before the 11 against 11 match, then a few steps an
 | Pipelines, in all | 346, 330, 339 ms | 0 ms |
 | Textures, in all | 385, 378, 362 ms | 243, 282, 279 ms |
 
+From the title to the pitch of the match against FFI Trials Team B, then 25 s of play, two runs of each:
+
+| | Before | After |
+|---|---|---|
+| Lists whose commands took more than 33 ms | 9, 9 | 4, 2 |
+| The longest | 184, 141 ms | 95, 86 ms |
+| Pipelines, in all | 436, 402 ms | 0 ms |
+| Textures, in all | 679, 700 ms | 679, 643 ms |
+
 What is left at the top is the reading of the game's font, once for each. No real graphics card was measured.
 
 The Vulkan validation layers (synchronization included) say nothing on the start with six screenshots, a town, a match, and a window resized, hidden and put back: the lost device of 2026-12-26 is still unexplained.
