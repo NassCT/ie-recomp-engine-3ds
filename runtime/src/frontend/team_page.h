@@ -15,7 +15,7 @@ constexpr const ImU32 (&kTeamElement)[5] = kTheme.element;
 constexpr ImU32 kTeamMore = kTheme.more, kTeamLess = kTheme.less;
 
 const char *team_element(int element) {
-    const char *const names[5] = {"", ui::L("Wind"), ui::L("Wood"), ui::L("Fire"), ui::L("Earth")};
+    const char *const names[5] = {"", ui::L("Air"), ui::L("Wood"), ui::L("Fire"), ui::L("Earth")};
     return names[element];
 }
 
