@@ -479,6 +479,22 @@ int side_of(const std::vector<const Vertex *> &tris) {
     return side;
 }
 
+// The vertex program asks whether the projection is flat, by the last number of its w row, and has the model's place in its
+// own rows: Inazuma Eleven 3's, for all its 3D. See photo::move_scene.
+bool tells_flat() {
+    static uint32_t version = 0;
+    static bool tells = false;
+    if (version == vs.code_version) return tells;
+    version = vs.code_version;
+    bool asks = false, places = false;
+    for (const uint32_t op : vs.code) {
+        const uint32_t from = (op >> 12) & 0x7F; // the first source, 0x20 and up: a constant
+        asks = asks || (op >> 26 == 0x13 && from == 0x20 + photo::kProjection + 3);
+        places = places || (op >> 26 == 0x02 && from == 0x20 + photo::kModelView);
+    }
+    return tells = asks && places;
+}
+
 // Photo mode's free camera, around one draw: the projection the program reads is the moved one.
 class PhotoDraw {
 public:
@@ -490,12 +506,22 @@ public:
         std::memcpy(kept_, vs.f[photo::kProjection].v, sizeof kept_);
         std::memcpy(rows_, kept_, sizeof rows_);
         if (!photo::is_perspective(rows_)) return;
-        photo::move_projection(rows_, photo::camera->view, photo::camera->pivot[screen_]);
+        std::memcpy(place_, vs.f[photo::kModelView].v, sizeof place_);
+        const photo::View &view = photo::camera->view;
+        const double pivot = photo::camera->pivot[screen_];
+        if (tells_flat()) {
+            float place[3][4];
+            std::memcpy(place, place_, sizeof place);
+            photo::move_scene(rows_, place, view, pivot);
+            std::memcpy(vs.f[photo::kModelView].v, place, sizeof place);
+        } else {
+            photo::move_projection(rows_, view, pivot);
+        }
         std::memcpy(vs.f[photo::kProjection].v, rows_, sizeof rows_);
         moved_ = true;
     }
     ~PhotoDraw() {
-        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_);
+        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_), std::memcpy(vs.f[photo::kModelView].v, place_, sizeof place_);
         measuring = nullptr;
     }
     PhotoDraw(const PhotoDraw &) = delete;
@@ -537,7 +563,7 @@ public:
 private:
     int screen_ = -1;
     bool moved_ = false;
-    float kept_[4][4], rows_[4][4];
+    float kept_[4][4], rows_[4][4], place_[3][4];
 };
 
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
