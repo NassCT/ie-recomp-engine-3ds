@@ -537,6 +537,8 @@ void take_boot_state() {
         LOG("state: boot state kept (%zu KiB), for the game's restarts", g_boot.size() >> 10);
 }
 
+void resume_ask_again(); // below
+
 // kernel lock held, kernel::can_save(): the game starts again from its boot state
 void restart_now() {
     g_restart.store(false, std::memory_order_release);
@@ -545,6 +547,7 @@ void restart_now() {
         g_request = Request::None; // a quick save or load asked for meanwhile no longer applies
         kernel::savestate_pending.store(g_boot_wanted, std::memory_order_release);
     }
+    resume_ask_again();
     if (g_boot.empty()) fatal("The game asked to start again, and it cannot restart in place (see the log).");
     std::string error;
     apply(g_boot, nullptr, error, nullptr, "the boot state");
@@ -568,13 +571,8 @@ void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
 // One state apart from the player's slots (resume_file.h), asked for when the phone puts the game away
 // and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet.
 
-bool resume_on() {
-    static const bool on = [] {
-        const char *asked = std::getenv("IE3_RESUME");
-        return asked && std::string(asked) == "1";
-    }();
-    return on;
-}
+
+bool resume_on() { return resume_file::wanted(); }
 
 stdfs::path resume_path() { return platform::data_dir() / "savestates" / (g_stem + ".resume"); }
 
@@ -592,6 +590,12 @@ std::condition_variable g_resume_cv;
 Resume g_resume = Resume::Idle;
 bool g_resume_kept = false;
 bool g_resume_look = false; // the start has not looked for a resume file yet (kernel lock)
+
+// The flag that brings the game to a safe point was just cleared: not for a file asked for meanwhile.
+void resume_ask_again() {
+    std::lock_guard lk(g_resume_lock);
+    if (g_resume == Resume::Asked) kernel::savestate_pending.store(true, std::memory_order_release);
+}
 
 // Kernel lock held, at a safe point. True when the file is whole and on the disk.
 bool resume_take() {
@@ -640,9 +644,11 @@ bool resume_go_on() {
     }
     std::string error;
     if (!apply(payload, &g_boot, error, nullptr, "the resume file", true)) {
+        kernel::write_datetime();
         LOG("resume: a normal start (%s)", error.c_str());
         return true; // from the boot state, with new threads
     }
+    kernel::write_datetime(); // the console's clock goes on: days may have gone by
     LOG("resume: the game goes on where it was");
     frontend::achievements::manager().notify_rl_casual("save_state");
     frontend::speedrun::assist("save_state");
@@ -683,6 +689,7 @@ void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
         g_request = Request::None;
         kernel::savestate_pending.store(false, std::memory_order_release);
     }
+    resume_ask_again();
     bool loaded = false;
     switch (request) {
     case Request::Save: save_slot(slot); break;

@@ -7,6 +7,7 @@
 #include <bit>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <system_error>
 
@@ -216,6 +217,14 @@ Print Sha256::done() {
     Print out;
     for (size_t i = 0; i < 32; i++) out[i] = uint8_t(h_[i / 4] >> (24 - 8 * (i % 4)));
     return out;
+}
+
+bool wanted() {
+    static const bool on = [] {
+        const char *asked = std::getenv("IE3_RESUME");
+        return asked && std::strcmp(asked, "1") == 0;
+    }();
+    return on;
 }
 
 bool print_folders(const std::vector<fs::path> &folders, Print &print, std::string &why) {

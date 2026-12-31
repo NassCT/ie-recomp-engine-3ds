@@ -18,6 +18,9 @@
 
 namespace resume_file {
 
+// IE3_RESUME=1
+bool wanted();
+
 using Print = std::array<uint8_t, 32>; // a SHA-256
 
 class Sha256 {

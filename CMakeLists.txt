@@ -1477,6 +1477,7 @@ add_executable(test_mods
     runtime/tests/test_mods.cpp
     runtime/src/audio/sad.cpp
     runtime/src/mods.cpp
+    runtime/src/resume_file.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/dump.cpp

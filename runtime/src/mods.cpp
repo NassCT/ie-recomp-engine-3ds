@@ -8,6 +8,7 @@
 #include "level5.h"
 #include "log.h"
 #include "platform.h"
+#include "resume_file.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -379,6 +380,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     applied.clear();
     std::vector<fs::path> all = enabled;
     all.push_back(own);
+    if (!resume_file::wanted()) all.clear(); // a large mod takes time to list
     for (const fs::path &layer : all) {
         std::vector<std::string> files;
         for (auto it = fs::recursive_directory_iterator(layer, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {

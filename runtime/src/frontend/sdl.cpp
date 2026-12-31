@@ -46,6 +46,7 @@
 #include "saves.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_lifecycle.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
 #include "android_haptic.h"
@@ -2337,6 +2338,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (phone_mode) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    phone_lifecycle::before_init();
 #endif
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
@@ -2354,6 +2356,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::fflush(nullptr);
         std::_Exit(0);
     }
+#ifdef __ANDROID__
+    phone_lifecycle::install();
+#endif
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
     if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
