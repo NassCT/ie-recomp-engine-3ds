@@ -174,7 +174,7 @@ with no use, 76 with 6 and 86 with 21, against 149 for the keeper.
 | 0x26 | 2 | Kits (first record in `wearset.dat`, as IE2) |
 | 0x2C | 2 | ? (1) |
 | 0x2E | 2 | Captain: a player uid (0 for 317 of the 534 teams) |
-| 0x30 | 2 × 2 | Boots: two items of `item.dat` |
+| 0x30 | 2 × 2 | Boots, items of `item.dat`: the field players', then the keeper's |
 | 0x34 | 2 | Gloves: an item of `item.dat` |
 | 0x36 | 4 | ? |
 | 0x40 | 8 × 36 | The places: player uid (2 bytes, 0: empty), shirt number (1), place (1, 1 to 36), two bytes not known (0–10, 0–27), 0 (2) |
@@ -240,4 +240,10 @@ Checked with a mod saved by the launcher's editor (match 19, the Devil Army Z, 2
   keeper's stats do not change;
 - another opponent with the script of the friendly matches (`0x0206F390`): Orpheus comes on, up to the kick-off.
 
-Not checked: the half the match starts in, the filter, the objectives, what an item gives back, the second boots, the gloves.
+- the half the match starts in (0x0E) at 2: the board says « 2nd » at the kick-off;
+- the objective « lead by 1 » for both sides: the match stops at the first goal, at 8:16;
+- the second boots (`team.pkb` 0x32) are the **keeper's**: his kick and speed change, no other player's; so do the gloves (0x34),
+  with his guard (59 to 50);
+- what an item gives back (`item.dat`): mineral water at 1 in place of 25 gives 1 FP.
+
+Not checked: the filter, the other objectives.
