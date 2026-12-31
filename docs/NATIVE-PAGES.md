@@ -13,14 +13,14 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index**, the **relations** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations page opens with a theme only. The tournament, the training spots and
-the other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
+**players index**, the **relations**, the **tournament**, the **training spots** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations page opens with a theme only.
+The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.

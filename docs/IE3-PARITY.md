@@ -68,7 +68,7 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | **SMOOTHNESS** Frame rate limit | Original, 60 FPS, Unlimited | Original 3DS (30 FPS) [default], 60 FPS, Unlimited | same | `Smooth` option removed; `fps_cap` stores `60` (default), `30`, or `0` (`unlimited`); `interpolate_3d` defaults to `false`; 60 FPS and Unlimited require `gpu_renderer` |
 | VSync | Auto, On, Off | Auto, On, Off | same | |
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
-| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, fifteen game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row`; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes and the relations wear the theme (NATIVE-PAGES.md) |
+| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, seventeen game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row`; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes and the relations wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
 | 3D drawn by | Processor / GPU | Processor (greyed out) | 3DS | shown as `missing_row`; IE3's 3D is drawn on the GPU renderer or selected API |
 | Performance benchmark | removed from menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it |
@@ -326,8 +326,8 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: fifteen pages wear the themes, hidden);
-  still the console's in the themes: `Composition` (its teams for Battle and Connect) and `Rang FFI` (Infos), the tournament, the training spots,
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: seventeen pages wear the themes, hidden);
+  still the console's in the themes: `Composition` (its teams for Battle and Connect),
   the capsule machines, the transfers, the boards of friendly matches, the town map, the name entry, everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,

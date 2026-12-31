@@ -6158,6 +6158,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_index.h"
 #include "themed_relations.h"
 #include "themed_menu.h"
+#include "themed_tournament.h"
+#include "themed_train.h"
 
 namespace frontend::pause_menu {
 
@@ -6191,8 +6193,8 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Help: area = themed_menus() ? themed_help_page(renderer, view.help, mouse) : draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
         case Kind::Shirts: area = themed_menus() ? themed_shirts_page(scene, view.shirts, mouse) : draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
         case Kind::Relations: area = themed_menus() ? themed_relations_page(renderer, view.relations, mouse) : draw_relations_page(renderer, view.relations, mouse, float(w), float(h)); break;
-        case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
-        case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
+        case Kind::Tournament: area = themed_menus() ? themed_tournament_page(renderer, view.tournament, mouse) : draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
+        case Kind::Train: area = themed_menus() ? themed_train_page(renderer, view.train, mouse) : draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
