@@ -38,6 +38,7 @@ void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
+DrawFrom draw_from = DrawFrom::Elsewhere;
 int draw_anchor = 0;
 DrawGeom draw_geom;
 bool draw_flat_world = false;
@@ -872,7 +873,9 @@ void draw(bool indexed) {
     pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
     start_atmosphere();
+    draw_from = indexed ? DrawFrom::Indices : DrawFrom::Arrays;
     begin_draw();
+    draw_from = DrawFrom::Elsewhere;
     start_deferring();
     log_draw_begin();
     auto t_shade = std::chrono::steady_clock::now();
