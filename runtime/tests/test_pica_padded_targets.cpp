@@ -631,7 +631,17 @@ void test_transfer_row_offset() {
     CHECK(transfer_row_offset(A, 256, 512, 4, A + 104u * ROW, 256, 4, 240, 400) == 104);
 }
 
+void test_screen_quarter() {
+    using pica::screen_quarter;
+    // the four corners of IE3's dark veil
+    CHECK(screen_quarter(-1, 0, 0, 1) && screen_quarter(0, 1, 0, 1) && screen_quarter(-1, 0, -1, 0) && screen_quarter(0, 1, -1, 0));
+    // the whole screen, a half, a card a few pixels short of the middle or of the corner
+    CHECK(!screen_quarter(-1, 1, -1, 1) && !screen_quarter(-1, 1, 0, 1) && !screen_quarter(0, 1, -1, 1));
+    CHECK(!screen_quarter(0.02f, 1, 0, 1) && !screen_quarter(0, 0.98f, 0, 1) && !screen_quarter(0, 1, -0.5f, 0.5f));
+}
+
 int main() {
+    test_screen_quarter();
     test_pure_classification();
     test_transfer_row_offset();
     test_padded_software_widescreen_and_scale();

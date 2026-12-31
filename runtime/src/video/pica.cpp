@@ -367,6 +367,7 @@ bool fills_screen(const std::vector<const Vertex *> &tris) {
         area += std::fabs((x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0])) / 2;
     }
     float height = xhi - xlo;
+    if (screen_quarter(xlo, xhi, ylo, yhi)) return area >= 0.98f;
     if (ylo > -0.98f || yhi < 0.98f) return false;
     // reaching all four edges: a frame around the screen (e.g. the name entry's backdrop ring),
     // however little of the middle it covers
