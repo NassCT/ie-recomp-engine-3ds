@@ -1767,6 +1767,8 @@ inline constexpr UiText kUiGerman[] = {
      "Die Lautstärke des Spiels, von 0 (stumm) bis 100."},
     {"The language of the game's text. Auto takes the menu's language when the cartridge has it, otherwise English. Used when the game starts.",
      "Die Sprache der Spieltexte. Auto nimmt die Menüsprache, wenn das Modul sie enthält, sonst Englisch. Wird beim Spielstart angewendet."},
+    {"The look of the launcher and of this menu.",
+     "Das Aussehen des Launchers und dieses Menüs."},
     {"The match",
      "Das Spiel"},
     {"The match in progress, or the last one",

@@ -116,7 +116,7 @@ void test_play() {
     Fake m;
     Logic l;
     Result r = live(l, m, {});
-    CHECK(r.view.screen == Screen::Play && r.view.marker && r.action.kind == Action::None);
+    CHECK(r.view.screen == Screen::Play && !r.view.marker && r.action.kind == Action::None); // the game points at the player with the ball itself
     CHECK(r.view.marker_x == int((256 - 100) * 1.25) && r.view.marker_y == int((240 - 100) * 1.25));
     CHECK((r.taken & (kA | kB | kX | kY | kUp)) == (kA | kB | kX | kY | kUp));
     CHECK(!(r.taken & (kStart | kSelect | kL | kR))); // the game's own; Select only when it offers the time-out
@@ -183,7 +183,7 @@ void test_defence() {
     Logic l;
     m.ball(256, 200, 17);
     Result r = live(l, m, {});
-    CHECK(r.view.marker_y == int((240 - 100) * 1.25)); // our player nearest to the ball
+    CHECK(r.view.marker && r.view.marker_y == int((240 - 100) * 1.25)); // our player nearest to the ball
     CHECK(r.view.hints.size() == 2 && std::string(r.view.hints[0].text) == "Go for the ball");
     r = live(l, m, press(kX));
     CHECK(r.action.kind == Action::None);
@@ -629,7 +629,7 @@ void test_second_way() {
     Logic l;
     l.second_way = true;
     Result r = live(l, m, {});
-    CHECK(r.view.marker && r.view.player == 1 && r.view.target && r.taken & kL && !(r.taken & kR));
+    CHECK(!r.view.marker && r.view.player == 1 && r.view.target && r.taken & kL && !(r.taken & kR));
     r = live(l, m, press(0, kRight));
     CHECK(r.action.kind == Action::Run && r.action.player == 1 && r.action.world_x == (256 + 48) << 12);
     CHECK(r.view.target_x == int((330 - 100) * 1.25)); // the one on that side

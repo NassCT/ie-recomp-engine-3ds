@@ -48,6 +48,9 @@ struct Font {
     std::vector<Glyph> glyphs;
 };
 
+// The font of Look::Game (a TrueType file), the nearest to the game's letters.
+const unsigned char *game_font(size_t &size);
+
 // Reads the font whose file starts at `file` (at most `size` bytes); null when it is not one we can write again.
 std::shared_ptr<const Font> read_font(const uint8_t *file, size_t size);
 // Where the pixels of the first sheet are in that file, and the size of a sheet; false when it is not a font.

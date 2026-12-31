@@ -677,6 +677,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     const std::string letters = to_lower_ascii(trim_ascii(ini.get("video", "text_font", screens == "original" ? "ds" : "game_hd")));
     v.text_font = letters == "ds" || letters == "sharp" ? letters : "game_hd";
 
+    v.theme = normalize_theme(ini.get("video", "theme", "inazuma"));
     std::string api = to_lower_ascii(ini.get("video", "api", "auto"));
     if (api == "auto" || api == "vulkan" || api == "metal" || api == "d3d12" || api == "d3d11" || api == "opengl") {
         v.api = api;
@@ -769,6 +770,15 @@ bool trials_shown() {
     return asked && *asked == '1';
 }
 
+bool themes_offered() { return trials_shown() || std::getenv("NTR_THEME"); }
+
+std::string normalize_theme(const std::string &value) {
+    const std::string v = to_lower_ascii(trim_ascii(value));
+    if (v == "orange" || v == "flame") return "arcade";
+    if (v == "white" || v == "snow") return "victory_light";
+    return v == "arcade" || v == "victory_dark" || v == "victory_light" ? v : "inazuma";
+}
+
 std::string normalize_text_speed(const std::string &value) {
     const std::string v = to_lower_ascii(trim_ascii(value));
     return (v == "fast" || v == "instant") ? v : "game";
@@ -836,6 +846,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "smart_layout", v.smart_layout ? "true" : "false");
     ini.set("video", "resolution_3d", v.resolution_3d_auto ? "auto" : std::to_string(std::clamp(v.resolution_3d, 1, 8)));
     ini.set("video", "text_font", v.text_font);
+    if (v.theme != "inazuma" || ini.has("video", "theme")) ini.set("video", "theme", v.theme);
     ini.set("video", "filter", v.filter);
     ini.set("video", "smooth_textures", v.smooth_textures ? "true" : "false");
     ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");

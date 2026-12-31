@@ -409,6 +409,7 @@ void Settings::load() {
         else if (k == "filter") filter = std::atoi(v.c_str());
         else if (k == "smooth_textures") smooth_textures = b;
         else if (k == "interface") screens = v == "native" || v == "new" ? "native" : "original";
+        else if (k == "theme") theme = normalize_theme(v);
         else if (k == "text_font") text_font = v == "ds" || v == "sharp" ? v : "game_hd";
         else if (k == "hd_textures") hd_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
@@ -534,6 +535,8 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     smooth_textures = v.smooth_textures;
     screens = v.screens;
     text_font = v.text_font;
+    const char *const asked = std::getenv("NTR_THEME"); // tests: in place of the file's, then the menu changes it as usual
+    theme = asked && *asked ? normalize_theme(asked) : v.theme;
     hd_textures = v.hd_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
@@ -648,6 +651,7 @@ void Settings::save() const {
         v.smooth_textures = smooth_textures;
         v.screens = screens;
         v.text_font = text_font;
+        v.theme = theme;
         v.hd_textures = hd_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
@@ -785,6 +789,7 @@ void Settings::save() const {
           << "smooth_textures=" << smooth_textures << "\n"
           << "interface=" << screens << "\n"
           << "text_font=" << text_font << "\n"
+          << "theme=" << theme << "\n"
           << "hd_textures=" << hd_textures << "\n"
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"

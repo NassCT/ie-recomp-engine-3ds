@@ -210,6 +210,7 @@ to the existing button-play indicators, even when the native HUD is off. A white
 marks the controlled player and a hollow diamond marks the already-computed pass target.
 Each shape fits inside the actual rendered bottom screen or is omitted if it cannot fit.
 No new player read, target calculation, commands or game rule are introduced.
+The player with the ball gets no marker of ours: the game already draws its yellow arrow over him.
 
 ## The match shown by the port
 

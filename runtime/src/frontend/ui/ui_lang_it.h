@@ -1767,6 +1767,8 @@ inline constexpr UiText kUiItalian[] = {
      "Il volume del gioco, da 0 (muto) a 100."},
     {"The language of the game's text. Auto takes the menu's language when the cartridge has it, otherwise English. Used when the game starts.",
      "La lingua dei testi del gioco. Auto usa quella del menu se la cartuccia la contiene, altrimenti l’inglese. Usata all’avvio del gioco."},
+    {"The look of the launcher and of this menu.",
+     "L'aspetto del launcher e di questo menu."},
     {"The match",
      "La partita"},
     {"The match in progress, or the last one",
