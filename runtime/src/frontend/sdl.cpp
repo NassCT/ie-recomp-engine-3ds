@@ -4706,6 +4706,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_Texture *kept = nullptr;
         uint64_t said_at = 0; // the last picture where the page was not alone behind something the game does
     } page;
+    auto letters_held = [&] { return page.typing || page.keys_out; }; // the keys held are what is typed in a page: no shortcut either
     auto lose_page_mouse = [&] { // let go where the window does not see it: a player held is not put down
         page.mouse.clicked = page.mouse.menu = page.mouse.held = false;
         page.mouse.lost = true;
@@ -5455,7 +5456,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!paused) {
             Input in;
             in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
-            if (page.typing || page.keys_out) { // what is typed in a page is not for the game
+            if (letters_held()) { // what is typed in a page is not for the game
                 int count = 0;
                 const bool *keys = SDL_GetKeyboardState(&count);
                 page.keys_out = page.typing || std::find(keys, keys + count, true) != keys + count;
@@ -5468,7 +5469,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 bool turbo_held = false;
                 if (focus.any() && !s.hold_toggles) {
                     const bool *ks = SDL_GetKeyboardState(nullptr);
-                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                    if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                         for (int sc : s.shortcut_keys[SC_TURBO])
                             turbo_held = turbo_held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
                     for (SDL_Gamepad *g : pads)
@@ -5559,7 +5560,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         for (int code : s.shortcut_pad[SC_TOUCH]) touch_held = touch_held || pad_pressed(g, code);
                         for (int code : s.shortcut_pad[SC_TOUCH_TAP]) tap_held = tap_held || pad_pressed(g, code);
                     }
-                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                    if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                         const bool *ks = SDL_GetKeyboardState(nullptr);
                         auto key_held = [&](int sc) { return sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]; };
                         for (int sc : s.shortcut_keys[SC_TOUCH]) touch_held = touch_held || key_held(sc);
@@ -5660,7 +5661,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (control_ff) return true;
             if (!focus.any() || s.hold_toggles) return false; // [accessibility] hold_toggles: presses switch it
             const SDL_Keymod mods = SDL_GetModState();
-            if (!(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+            if (!letters_held() && !(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                 const bool *ks = SDL_GetKeyboardState(nullptr);
                 for (int sc : s.shortcut_keys[SC_FAST_FORWARD]) {
                     if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]) return true;
@@ -5684,7 +5685,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.rewind && !paused && focus.any()) {
                 held = phone_mode && phone_pad.pressed(phone::Control::Rewind);
                 const bool *ks = SDL_GetKeyboardState(nullptr);
-                if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                     for (int sc : s.shortcut_keys[SC_REWIND])
                         held = held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
                 for (SDL_Gamepad *g : pads)
