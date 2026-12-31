@@ -636,6 +636,59 @@ void submit(SDL_GPUCommandBuffer *cmd) {
                   wait_fence, release_fence);
 }
 
+// ---- the bottom screen's picture, read at a few places (watch_bottom_screen) ----
+
+struct Watch {
+    uint32_t w = 0, h = 0;
+    ScreenPlaces seen = nullptr;
+    SDL_GPUTexture *tex = nullptr;
+    SDL_GPUTransferBuffer *tb = nullptr;
+    SDL_GPUFence *fence = nullptr; // a reading under way
+} watch;
+
+void close_watch() {
+    if (watch.fence) SDL_WaitForGPUFences(dev, true, &watch.fence, 1), SDL_ReleaseGPUFence(dev, watch.fence);
+    if (watch.tb) SDL_ReleaseGPUTransferBuffer(dev, watch.tb);
+    if (watch.tex) SDL_ReleaseGPUTexture(dev, watch.tex);
+    watch.fence = nullptr, watch.tb = nullptr, watch.tex = nullptr;
+}
+
+// Takes the last reading if it is there, then starts one of `shown`: one at a time.
+void watch_picture(SDL_GPUTexture *shown, int width, int height) {
+    if (!watch.seen) return;
+    const uint32_t bytes = watch.w * watch.h * 4;
+    if (watch.fence) {
+        if (!SDL_QueryGPUFence(dev, watch.fence)) return;
+        SDL_ReleaseGPUFence(dev, watch.fence), watch.fence = nullptr;
+        if (const void *px = SDL_MapGPUTransferBuffer(dev, watch.tb, false)) {
+            watch.seen(static_cast<const uint8_t *>(px));
+            SDL_UnmapGPUTransferBuffer(dev, watch.tb);
+        }
+    }
+    if (!watch.tex)
+        watch.tex = try_make_texture(watch.w, watch.h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                     SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (!watch.tb) {
+        const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0};
+        watch.tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+    }
+    SDL_GPUCommandBuffer *cmd = watch.tex && watch.tb ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+    if (!cmd) return;
+    SDL_GPUBlitInfo blit{};
+    blit.source.texture = shown, blit.source.w = uint32_t(width), blit.source.h = uint32_t(height);
+    blit.destination.texture = watch.tex, blit.destination.w = watch.w, blit.destination.h = watch.h;
+    blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    blit.filter = SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(cmd, &blit);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion from{};
+    from.texture = watch.tex, from.w = watch.w, from.h = watch.h, from.d = 1;
+    const SDL_GPUTextureTransferInfo to{watch.tb, 0, watch.w, watch.h};
+    SDL_DownloadFromGPUTexture(copy, &from, &to);
+    SDL_EndGPUCopyPass(copy);
+    watch.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+}
+
 SDL_GPUTexture *acquire_staging_tex(uint32_t w, uint32_t h) {
     for (StagingTex &e : staging_pool) {
         if (!e.busy && e.w == w && e.h == h) {
@@ -2379,6 +2432,7 @@ void shutdown() {
     if (!dev) return;
 
     in_flight.drain(0, wait_fence, release_fence);
+    close_watch();
     if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
     upload_tb_cap = 0;
     if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
@@ -3736,6 +3790,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         if (q_mid_tex[m]) blit(src->twins[m], q_mid_tex[m]);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
     submit(cmd);
+    if (scr == ScreenKind::Bottom) watch_picture(lcd_target, w, h); // (still counted in lcd_blits_in_flight)
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
@@ -3779,6 +3834,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     frame_done();
     if (top) finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
     return true;
+}
+
+void watch_bottom_screen(int width, int height, ScreenPlaces seen) {
+    watch.w = uint32_t(width), watch.h = uint32_t(height), watch.seen = seen;
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {

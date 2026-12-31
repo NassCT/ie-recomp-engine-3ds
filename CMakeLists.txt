@@ -109,6 +109,7 @@ add_library(runtime OBJECT
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
     runtime/src/game/wide_field.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
@@ -485,6 +486,7 @@ add_executable(test_wave4_hle
     runtime/src/hle/frd.cpp
     runtime/src/hle/shared_font.cpp
     runtime/src/hle/hid.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/hle/dsp.cpp
     runtime/src/audio/dsp_hle.cpp
 )
@@ -1403,6 +1405,15 @@ else()
     target_compile_options(test_link_plus PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_link_plus COMMAND test_link_plus)
+
+add_executable(test_go runtime/tests/test_go.cpp)
+target_include_directories(test_go PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_go PRIVATE /W4)
+else()
+    target_compile_options(test_go PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_go COMMAND test_go)
 
 add_executable(test_level5
     runtime/tests/test_level5.cpp

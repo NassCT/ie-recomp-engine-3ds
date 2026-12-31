@@ -255,9 +255,9 @@ void begin(const Options &o) {
             const std::string shown = "logs/replays/" + g.id;
             std::fprintf(g_rec.out, "# Session recording (input per HID update, 60 a second).\n");
             std::fprintf(g_rec.out,
-                         "# Replay: copy %s.sav into the save folder of a spare data folder, then\n"
+                         "# Replay: copy the initial save listed below into the save folder of a spare data folder, then\n"
                          "#   NTR_REPLAY=%s.txt clockwork --play --data-dir <that folder> <dump>\n",
-                         shown.c_str(), shown.c_str());
+                         shown.c_str());
             std::fprintf(g_rec.out, "# clock %s\n", local_time("%Y-%m-%d %H:%M:%S").c_str());
             std::fflush(g_rec.out);
         }
@@ -450,6 +450,21 @@ void replay_initial_save(const fs::path &save) {
     std::error_code ec;
     if (save.empty() || !fs::is_regular_file(save, ec)) {
         std::fprintf(g_rec.out, "# save none (new game)\n");
+    } else if (save.filename() == "game.ie4") {
+        // GO stores its header and player state separately. A recording needs both, never just one.
+        const auto head = save.parent_path() / "head.ie4";
+        const auto head_copy = session_file("replays", g.id, ".head-ie4");
+        const auto game_copy = session_file("replays", g.id, ".game-ie4");
+        const bool head_ok = fs::is_regular_file(head, ec) && !ec &&
+                             fs::copy_file(head, head_copy, fs::copy_options::none, ec) && !ec;
+        const bool game_ok = head_ok && fs::copy_file(save, game_copy, fs::copy_options::none, ec) && !ec;
+        if (head_ok && game_ok) {
+            std::fprintf(g_rec.out, "# save %s.head-ie4 as head.ie4 and %s.game-ie4 as game.ie4\n", g.id.c_str(), g.id.c_str());
+        } else {
+            // Do not present an incomplete pair as a replayable save, or touch a pre-existing copy.
+            if (head_ok) fs::remove(head_copy, ec);
+            std::fprintf(g_rec.out, "# initial save pair could not be copied\n");
+        }
     } else {
         std::fprintf(g_rec.out, "# save %s.sav (the game's %s)\n", g.id.c_str(), save.filename().string().c_str());
         fs::copy_file(save, session_file("replays", g.id, ".sav"), fs::copy_options::overwrite_existing, ec);

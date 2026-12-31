@@ -56,6 +56,11 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_bl
 void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out);
 void release_lcd_texture(SDL_GPUTexture *texture);
 
+// Reads the bottom screen's pictures at `width` x `height` places and hands them over (RGBA, on the game's thread), a
+// few frames after they were drawn and never waiting for the graphics card. Asked for before the game starts.
+using ScreenPlaces = void (*)(const uint8_t *rgba);
+void watch_bottom_screen(int width, int height, ScreenPlaces seen);
+
 // where a command list's time went, for YW2_FPS's slow-list report (counts and nanoseconds)
 struct Costs {
     int pipelines = 0, textures = 0, downloads = 0;
