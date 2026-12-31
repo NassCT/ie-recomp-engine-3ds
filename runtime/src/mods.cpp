@@ -389,7 +389,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
             const std::u8string name = it->path().generic_u8string();
             const uint64_t size = it->file_size(one);
             const auto date = it->last_write_time(one).time_since_epoch().count();
-            files.push_back(std::string(name.begin(), name.end()) + "|" + std::to_string(size) + "|" + std::to_string(date) + "\n");
+            files.push_back(std::string(name.begin(), name.end()) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(date)) + "\n");
         }
         std::sort(files.begin(), files.end());
         applied += "[" + std::to_string(files.size()) + "]\n";
