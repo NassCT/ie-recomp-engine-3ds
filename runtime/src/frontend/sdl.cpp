@@ -6043,7 +6043,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (live) {
             const bool ours = !photo_st.active && !goal_replay::active();
-            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && themed_menus(), layout.shown[1]);
+            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && themed_menus() && !s.second_window, layout.shown[1]); // the second window shows the game's own menus
         }
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {

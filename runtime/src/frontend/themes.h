@@ -291,6 +291,13 @@ struct Sheet {
         if (areas.ok >= 0) return button(cx - 85, ui::L("OK"), true, areas.ok);
         button(cx - 190, ui::L("Yes"), yes, areas.yes), button(cx + 20, ui::L("No"), !yes, areas.no);
     }
+    // On the side where no line can be under the answers: a second click would be one.
+    void question(const std::string &text, float cx, bool yes, KitAnswers areas) const {
+        veil();
+        panel(cx - 288, 260, 576, 190);
+        lines(cx - 264, 318, 24, 32, look.ink, text, 528, 2, 0.5f, Say::Bold);
+        answers(cx, 380, yes, areas);
+    }
     void veil() const { dl->AddRectFilled(ImVec2(0, 0), size, look.veil); }
 };
 

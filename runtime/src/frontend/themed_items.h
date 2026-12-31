@@ -114,10 +114,7 @@ int themed_items_page(SDL_Renderer *renderer, const ItemsView &v, const PageMous
     } else if (v.mode == ItemsMode::Discard) {
         char text[256];
         std::snprintf(text, sizeof text, ui::L("Throw away one %s?"), v.chosen.name.c_str());
-        b.veil();
-        b.panel(330, 260, 620, 190);
-        b.lines(360, 318, 24, 32, b.look.ink, text, 560, 2, 0.5f, Say::Bold);
-        b.answers(640, 380, v.yes, {.yes = kItemsYes, .no = kItemsNo});
+        b.question(text, px + pw / 2, v.yes, {.yes = kItemsYes, .no = kItemsNo});
     } else { // beside the team, which shows what each gets
         const int n = int(v.spent.size());
         const float line = std::min(34.0f, 400.0f / float(std::max(n, 1))), css = std::min(22.0f, line * 0.8f), h = 140 + line * float(n), py = 356 - h / 2;

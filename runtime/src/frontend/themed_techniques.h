@@ -214,10 +214,7 @@ int themed_techniques_page(SDL_Renderer *renderer, const TechView &v, const Page
             b.action(C_B, ui::L("Back"), kTechBack);
             if (v.forgetting.empty()) std::snprintf(text, sizeof text, ui::L("Teach %s to %s?"), v.learning.c_str(), who.name.c_str());
             else std::snprintf(text, sizeof text, ui::L("Forget %s and learn %s?"), v.forgetting.c_str(), v.learning.c_str());
-            b.veil();
-            b.panel(330, 260, 620, 190);
-            b.lines(360, 318, 24, 32, b.look.ink, text, 560, 2, 0.5f, Say::Bold);
-            b.answers(640, 380, v.yes, {.yes = kTechYes, .no = kTechNo});
+            b.question(text, v.forgetting.empty() ? x + w / 2 : lx + lw / 2, v.yes, {.yes = kTechYes, .no = kTechNo});
             break;
         case TechMode::Options: {
             b.action(C_B, ui::L("Back"), kTechBack);

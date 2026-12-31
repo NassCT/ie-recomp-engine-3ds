@@ -162,10 +162,7 @@ int themed_shop_page(SDL_Renderer *renderer, const ShopView &v, const PageMouse 
     if (v.mode == ShopMode::Sure) {
         std::snprintf(text, sizeof text, v.selling ? ui::L("Sell %d x %s for %d?") : ui::L("Buy %d x %s for %d?"), v.amount, v.chosen.name.c_str(), v.total);
         const int before = g_kit.clicked;
-        b.veil();
-        b.panel(330, 260, 620, 190);
-        b.lines(360, 318, 24, 32, b.look.ink, text, 560, 2, 0.5f, Say::Bold);
-        b.answers(640, 380, v.yes, {.yes = kShopYes, .no = kShopNo});
+        b.question(text, px + pw / 2, v.yes, {.yes = kShopYes, .no = kShopNo});
         if ((mouse.clicked || mouse.menu) && before < 0 && g_kit.clicked < 0) g_kit.clicked = kShopBack;
     }
     return b.end(v.dark);

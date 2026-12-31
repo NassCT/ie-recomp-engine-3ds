@@ -11,9 +11,6 @@
 #include <cstring>
 #include <vector>
 
-namespace kernel {
-uint64_t ticks() { return 0; }
-} // namespace kernel
 // The GPU renderer is not part of this program.
 namespace kernel {
 uint64_t ticks() { return 0; }
