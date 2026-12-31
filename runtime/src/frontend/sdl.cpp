@@ -42,6 +42,7 @@
 #include "log.h"
 #include "memory.h"
 #include "saves.h"
+#include "page_surround.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
 #include "phone_pad_skin.h"
@@ -1538,6 +1539,21 @@ SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, 
     return mode;
 }
 
+// The bands around a page that is not as wide as the window (page_surround.h); `part` is the texels of `tex` it shows.
+void draw_page_surround(SDL_Renderer *renderer, SDL_Texture *tex, const SDL_FRect &part, const SDL_FRect &at, float width, float height) {
+    static constexpr int kIndex[6] = {0, 1, 2, 0, 2, 3};
+    SDL_BlendMode was = SDL_BLENDMODE_NONE;
+    SDL_GetTextureBlendMode(tex, &was);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE); // the alpha the game leaves in its pictures says nothing
+    for (const SurroundQuad &quad : page_surround({at.x, at.y, at.w, at.h}, width, height, {part.x, part.y, part.w, part.h}, float(tex->w), float(tex->h))) {
+        if (quad[1].x <= quad[0].x) continue;
+        SDL_Vertex v[4];
+        for (size_t i = 0; i < 4; i++) v[i] = {{quad[i].x, quad[i].y}, {quad[i].light, quad[i].light, quad[i].light, 1.0f}, {quad[i].u, quad[i].v}};
+        SDL_RenderGeometry(renderer, tex, v, 4, kIndex, 6);
+    }
+    SDL_SetTextureBlendMode(tex, was);
+}
+
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
 void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRect &dst) {
     constexpr int kCell = 4;
@@ -2357,6 +2373,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool mouse_touching = false; // the mouse is the stylus this frame: the cursor hides
     game::button_play::View button_view; // what the buttons act on in a match, this frame
     match_hud::Scene match_scene;        // the match for our own display, this frame
+    uint32_t movie_pictures = 0;         // the last count seen (pica::movie_pictures)
+    uint64_t movie_until = 0;            // a movie is on screen until then
+    bool movie_shown = false;
     uint64_t field_alone_until = 0;      // a moment more than the match says: a 3D scene takes a while to load
     bool hud_pressed = false;            // the mouse's button is down since our commands were shown
     int hud_command = 0;                 // Input::command
@@ -5845,6 +5864,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             layout.field_alone = alone;
             apply_layout();
         }
+        if (const uint32_t n = pica::movie_pictures.load(std::memory_order_relaxed); n != movie_pictures) {
+            movie_pictures = n;
+            movie_until = SDL_GetTicks() + 300;
+        }
+        if (!paused) movie_shown = SDL_GetTicks() < movie_until;
         const float px_per_unit = output_pixels_per_unit(renderer);
         // Only the space behind the two unchanged game screens; no image filter.
         if (phone_mode && layout.phone_visible && !paused && !photo_st.active) SDL_SetRenderDrawColor(renderer, 5, 12, 27, 255);
@@ -5913,6 +5937,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_SetTextureAlphaModFloat(t, layout.alpha[i]);
                 SDL_SetTextureScaleMode(t, mode);
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
+            }
+            // a 4:3 page in a wide window, or a pitch that ends before its edge; not with the colours for colour-blind
+            // players, which only the picture gets
+            if (i == 1 && layout.framed && i == layout.first && s.widescreen_margin > 0 && !movie_shown && !page.shown && !goal_replay::active() && !post_passes.accessibility_active()) {
+                const pica::SceneInfo scene = pica::scene_info();
+                const float margin = (layout.src[1].w - float(BOTTOM_WIDTH)) / 2, unit = layout.rect[1].w / layout.src[1].w;
+                const float left = std::max(0.0f, scene.bottom_left + margin), right = std::min(layout.src[1].w, scene.bottom_right + margin);
+                // a widened town has no edge: only a page (no margin) and a pitch have
+                if (right > left && (margin <= 0.0f || scene.bottom_pitch))
+                    draw_page_surround(renderer, t, {src.x + left * k, src.y, (right - left) * k, src.h},
+                                       {layout.rect[1].x + left * unit, layout.rect[1].y, (right - left) * unit, layout.rect[1].h}, layout.w, layout.h);
             }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);

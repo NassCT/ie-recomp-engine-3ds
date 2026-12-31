@@ -2,6 +2,7 @@
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
 #include "gx_capture.h"
 #include "internal.h"
+#include "page_columns.h"
 #include "pica.h"
 #include "state_io.h"
 #include "gpu/gpu.h"
@@ -547,6 +548,7 @@ public:
     void start() {
         maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
         draw_flat_world = false;
+        lo_ = 1e9f, hi_ = -1e9f;
     }
     void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         if (!maybe_) return;
@@ -555,22 +557,59 @@ public:
                 maybe_ = draw_flat_world = false;
                 return;
             }
-            draw_flat_world |= std::fabs(v->a[POS + 1]) > 1.05f;
+            const float y = v->a[POS + 1];
+            draw_flat_world |= std::fabs(y) > 1.05f;
+            lo_ = std::min(lo_, y), hi_ = std::max(hi_, y);
         }
     }
     // Whether the draw was part of it. The triangles given one vertex at a time, after it, are not looked at.
     bool finish() {
         const bool was = draw_flat_world;
         maybe_ = draw_flat_world = false;
+        if (was) columns.add(lo_, hi_);
         return was;
     }
+    SceneColumns columns; // of the bottom frame being drawn
 
 private:
     bool maybe_ = false;
+    float lo_ = 0, hi_ = 0;
 } flat_world;
+
+// The box of a 2D draw on the touch screen, for the columns its page draws on (page_columns.h). In widescreen only.
+class PageDraw {
+public:
+    void start() {
+        int margin = 0, scale = 1;
+        requested_enhancement(&margin, &scale);
+        flat_ = margin > 0 && current_target_geometry().screen == ScreenKind::Bottom;
+        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f;
+    }
+    void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+        if (!flat_) return;
+        for (const Vertex *v : {&v0, &v1, &v2}) {
+            if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) {
+                flat_ = false;
+                return;
+            }
+            xlo_ = std::min(xlo_, v->a[POS]), xhi_ = std::max(xhi_, v->a[POS]);
+            ylo_ = std::min(ylo_, v->a[POS + 1]), yhi_ = std::max(yhi_, v->a[POS + 1]);
+        }
+    }
+    void finish() {
+        if (flat_ && xlo_ <= xhi_) page_columns.add(xlo_, xhi_, ylo_, yhi_);
+        flat_ = false;
+    }
+    PageColumns page_columns; // of the bottom frame being drawn
+
+private:
+    bool flat_ = false;
+    float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0;
+} page_draw;
 
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     flat_world.add(v0, v1, v2);
+    page_draw.add(v0, v1, v2);
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
@@ -585,10 +624,12 @@ void start_deferring() {
     deferring = active_widescreen_margin(tg.screen) > 0;
     draw_fills_screen = false;
     flat_world.start();
+    page_draw.start();
 }
 
 void finish_deferring() {
     draw_geom.valid = false;
+    page_draw.finish();
     if (!deferring) return;
     // Stretch full-screen 2D layers (fades, sky, speed lines) when 3D is active on the widened screen;
     // keep Bottom 2D touch controls centered (anchor = 0), while Top-3D HUD elements may anchor cleanly.
@@ -1110,6 +1151,9 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
+        page_draw.page_columns.finish(scene_published.bottom_left, scene_published.bottom_right);
+        scene_published.bottom_pitch = scene_flat_world;
+        flat_world.columns.finish(scene_published.bottom_left, scene_published.bottom_right);
         pending_bottom_had_3d = scene_published.bottom_3d_draws > 0 || scene_flat_world;
         scene_flat_world = false;
         published_bottom_3d_draws.store(scene_published.bottom_3d_draws, std::memory_order_release);

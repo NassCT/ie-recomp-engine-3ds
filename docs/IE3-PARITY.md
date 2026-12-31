@@ -82,6 +82,12 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 panels matching the other game it came from. The option is gone from the pause menu and `hud_size`
 is erased on save in `ie_config.cpp`.
 
+**Around a 4:3 page, with Widescreen on** (`frontend/page_surround.h`, `draw_page_surround` in `sdl.cpp`): the first and
+last columns of the page's background (`PageColumns`, `video/page_columns.h`) go on up to the edges of the window, a
+quarter darker at the far end, as on IE1 and IE2. In a match wider than the pitch, the pitch's own last columns do
+(`SceneColumns`). Only the window draws it: the game's picture is unchanged. Movies (`movie_pictures`, counted by the
+Y2R) keep their black bands.
+
 **Camera zoom works in the towns only, with Widescreen on**: range is **60–120 %** (default `100`).
 Below `100` shows more of the place; above `100` moves closer. The field of a match is flat, so
 nothing changes there. Speech bubbles stay where the game placed them.
