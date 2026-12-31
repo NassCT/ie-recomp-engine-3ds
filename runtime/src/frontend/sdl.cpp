@@ -1043,12 +1043,15 @@ void play_audio_tail(SDL_AudioStream *stream) {
     audio_history.push(tail, audio::kTailSamples);
 }
 
+struct AudioFit { SDL_AudioDeviceID device = 0; int freq = 0, frames = 0; } audio_fit; // audio_lock
+
 void fit_audio_device_locked() {
     if (!audio_stream) return;
     SDL_AudioSpec spec{};
     int frames = 0;
     const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(audio_stream);
     if (!dev || !SDL_GetAudioDeviceFormat(dev, &spec, &frames) || spec.freq <= 0) return;
+    audio_fit = {dev, spec.freq, frames};
     const double block = double(frames) * double(AUDIO_RATE) / double(spec.freq);
     if (audio_diagnostics_enabled()) audio_diagnostic.break_interval();
     audio_pacer.set_min_target(int(2.0 * block + double(AUDIO_RATE) / 60.0));
@@ -1057,6 +1060,20 @@ void fit_audio_device_locked() {
     LOG("audio: %s, %s, %d Hz, %d ch, blocks of %d samples (%.1f ms), target %.0f ms",
         driver ? driver : "?", name ? name : "?", spec.freq, spec.channels, frames,
         double(frames) * 1e3 / double(spec.freq), double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+}
+
+// Another default device of the same format (speakers to headphones) sends no event, whatever its
+// block size: looked at about once a second.
+void refit_audio_device_locked() {
+    static Uint64 next = 0;
+    const Uint64 now = SDL_GetTicks();
+    if (!audio_stream || now < next) return;
+    next = now + 1000;
+    SDL_AudioSpec spec{};
+    int frames = 0;
+    const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(audio_stream);
+    if (!dev || !SDL_GetAudioDeviceFormat(dev, &spec, &frames) || spec.freq <= 0) return;
+    if (dev != audio_fit.device || spec.freq != audio_fit.freq || frames != audio_fit.frames) fit_audio_device_locked();
 }
 
 // Replaces any queued audio with a 4-5 ms linear fade-out so pause/menu open and DSP sleep never click.
@@ -1885,6 +1902,7 @@ void play_audio(const int16_t *samples, int frames) {
         return;
     }
 
+    refit_audio_device_locked();
     const int underrun = audio_underrun_samples.exchange(0, std::memory_order_relaxed);
     const bool was_gap = std::exchange(audio_gap, false);
     const int effective_underrun = was_gap ? 0 : underrun;
