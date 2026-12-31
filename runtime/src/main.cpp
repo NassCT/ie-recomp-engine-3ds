@@ -6,6 +6,7 @@
 #include "frontend/frontend.h"
 #include "frontend/handoff.h"
 #include "game/closed_services.h"
+#include "game/go_walk.h"
 #include "game/link_plus.h"
 #include "game/one_eye.h"
 #include "game/save_store.h"
@@ -114,6 +115,7 @@ void game_main(const char *dump_path) {
         game::closed_services::install();
         game::link_plus::install();
     }
+    if (known && std::string(known->game) == "iego") game::go_walk::install();
     kernel::run(game);
 }
 

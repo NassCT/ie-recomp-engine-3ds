@@ -22,6 +22,7 @@
 #include "game/pages.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
+#include "go_screens.h"
 #include "goal_replay.h"
 #include "photo_look.h"
 #include "savestate.h"
@@ -115,6 +116,10 @@ int frame_width[2] = {TOP_WIDTH, BOTTOM_WIDTH}, frame_height[2] = {SCREEN_HEIGHT
 // frames rendered on the GPU: the texture to show instead of `frames`
 SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
+// Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
+std::atomic<bool> go_watched{false};
+std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words
+void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2)), std::memory_order_relaxed); }
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -1242,6 +1247,8 @@ struct Layout {
     float top_width = TOP_WIDTH;       // the top screen's current width (400 native, wider during Top-3D widescreen)
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
+    bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
+    bool film_words = false;           // ... one of its films, its words on the bottom screen
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
@@ -1291,6 +1298,9 @@ struct Layout {
         framed = r.framed;
         first = r.first;
     }
+
+    // the screens changed places, by the player's choice or to follow the action (action_first)
+    bool swapped() const { return settings().swap_screens != (action_first && top_3d_focus); }
 
     void update() {
         const Settings &s = settings();
@@ -1365,6 +1375,8 @@ struct Layout {
         in.second_window = s.second_window;
         in.swap_screens = s.swap_screens;
         in.top_3d_focus = top_3d_focus;
+        in.action_first = action_first;
+        in.film_words = film_words;
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
@@ -2085,6 +2097,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     const bool black = is_rgba_solid_black(rgba, width, height);
+    if (screen == 1 && go_watched.load(std::memory_order_relaxed)) go_bottom_seen(go_screens::look(rgba, width, height));
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
     frame_width[screen] = width, frame_height[screen] = height;
@@ -2665,6 +2678,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     update_audio_focus_gain();
     layout.game = game_id;
+    if (known && std::strcmp(known->game, "iego") == 0) {
+        layout.action_first = true;
+        go_watched = true;
+        pica::gpu::watch_bottom_screen(go_screens::kAcross, go_screens::kDown,
+                                       [](const uint8_t *rgba) { go_bottom_seen(go_screens::look(rgba)); });
+    }
     refresh_phone_window();
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -2825,7 +2844,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (bench.running()) main_t += ui::L(" [benchmark]");
         SDL_SetWindowTitle(window, main_t.c_str());
         if (sub.window) {
-            const int sec = second_win::secondary_screen(s.swap_screens);
+            const int sec = second_win::secondary_screen(layout.swapped());
             const std::string sub_t = title + " - " + ui::L(sec == 1 ? "Bottom screen" : "Top screen");
             SDL_SetWindowTitle(sub.window, sub_t.c_str());
         }
@@ -2872,7 +2891,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     auto open_second_window = [&]() -> bool {
         if (sub.window) return true;
-        const int sec = second_win::secondary_screen(s.swap_screens);
+        const int sec = second_win::secondary_screen(layout.swapped());
         const SDL_DisplayID main_disp = SDL_GetDisplayForWindow(window);
         const SDL_DisplayID target_disp = pick_second_display();
         SDL_Rect u{0, 0, 1280, 800};
@@ -2983,7 +3002,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (windowed || !want_scale) applied_window_scale = want_scale;
         if (sub.window && sub.renderer) {
-            const int sec = second_win::secondary_screen(s.swap_screens);
+            const int sec = second_win::secondary_screen(layout.swapped());
             sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                              sub_presentation());
@@ -3018,7 +3037,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_GetWindowSize(sub.window, &win_w, &win_h);
         SDL_GetCurrentRenderOutputSize(sub.renderer, &out_w, &out_h);
         if (!second_win::can_present_window(minimized, win_w, win_h, out_w, out_h)) return;
-        const int sec = second_win::secondary_screen(s.swap_screens);
+        const int sec = second_win::secondary_screen(layout.swapped());
         const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         if (want_w != sub.logical_w) {
             sub.logical_w = want_w;
@@ -5452,7 +5471,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 integer_frame(sub.window, sub.renderer, fsw, fsh);
             float tx = 0.0f, ty = 0.0f;
             if (touch_router.map_window_point(ptr_wid, main_win_id, sub.id, layout.as_result(), fmw, fmh, fsw, fsh, px,
-                                              py, s.swap_screens, ldown, tx, ty)) {
+                                              py, layout.swapped(), ldown, tx, ty)) {
                 in.touching = true;
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
@@ -5784,16 +5803,24 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
                 const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
-                const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames;
+                // GO: a match being prepared behind its lessons draws its pitch under the background
+                const bool go_behind = layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 1);
+                const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames && !go_behind;
                 // Avoid double-counting a single game frame when top and bottom transfers land on
                 // separate 60 Hz ticks: advance on top updates, or on bottom updates when top has no 3D.
                 if (top_adv || !top_3d) {
                     const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
-                    const bool bot_black = !screen_has_frame[1] || screen_solid_black[1];
+                    const bool bot_black = !screen_has_frame[1] || screen_solid_black[1] || go_behind;
                     if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;
                         LOG("layout: active 3D focus -> %s screen", layout.top_3d_focus ? "top" : "bottom");
+                    }
+                    if (const bool words = layout.action_first && layout.top_3d_focus && !top_3d &&
+                                           (go_bottom.load(std::memory_order_relaxed) & 4);
+                        words != layout.film_words) {
+                        layout.film_words = words;
+                        need_layout = true;
                     }
                 }
             }
@@ -5811,7 +5838,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
             }
             const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
-            const bool secondary_black = screen_has_frame[small_idx] && screen_solid_black[small_idx];
+            const bool secondary_black =
+                screen_has_frame[small_idx] &&
+                (screen_solid_black[small_idx] ||
+                 (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2)));
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
             const int cur_gf = game_frames.load(std::memory_order_relaxed);
@@ -5931,7 +5961,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (layout.framed && i != layout.first) { // frame the inset
+            if (layout.framed && i != layout.first && !(i == 1 && layout.film_words)) { // frame the inset
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }

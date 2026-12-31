@@ -6,6 +6,7 @@
 #include "service.h"
 
 #include "frontend/frontend.h"
+#include "game/go_walk.h"
 #include "log.h"
 #include "memory.h"
 
@@ -108,6 +109,7 @@ struct Hid : Service {
         }();
         if (env_latch || frontend::is_headless() || frontend::is_scripted_input())
             touch_latch.apply(in, kernel::ticks_to_ns(now));
+        game::go_walk::frame(in.buttons);
 
         // pad: header (ticks, index, raw state, circle pad) and 8 entries of 0x10 bytes at 0x28
         pad_index = (pad_index + 1) % 8;
