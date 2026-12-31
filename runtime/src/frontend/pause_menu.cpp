@@ -4835,8 +4835,8 @@ const ThemeLook *pause_look() {
 }
 
 // The nearest letters to the game's, asked for by the arcade theme alone.
-void load_game_letters() {
-    if (g_st.fonts.game || !g_look_letters) return;
+void load_game_letters(bool asked) {
+    if (g_st.fonts.game || !asked) return;
     ImFontConfig embedded;
     embedded.FontDataOwnedByAtlas = false;
     size_t size = 0;
@@ -4850,7 +4850,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     if (!g_st.initialized || !g_st.open) return Action::None;
     sync_accessibility();
     const Dressed dressed(pause_look());
-    load_game_letters();
+    load_game_letters(g_look_letters);
 
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
@@ -6137,6 +6137,9 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "tournament_page.h"
 #include "train_page.h"
 #include "field_menu.h"
+// after them
+#include "themes.h"
+#include "themed_equipment.h"
 
 namespace frontend::pause_menu {
 
@@ -6147,6 +6150,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     SDL_GetWindowSize(window, &w, &h);
     if (w <= 0 || h <= 0) return -1;
     sync_accessibility();
+    load_game_letters(themed_menus() && sheet_theme() == MenuTheme::Arcade);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -6155,7 +6159,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     switch (view.kind) {
         case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
         case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
-        case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
+        case Kind::Equipment: area = themed_menus() ? themed_equipment_page(renderer, view.equipment, mouse) : draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
         case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
         case Kind::Techniques: area = draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
         case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;

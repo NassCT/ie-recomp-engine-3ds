@@ -6006,7 +6006,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active(), layout.shown[1]);
+        if (live) {
+            const bool ours = !photo_st.active && !goal_replay::active();
+            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && themed_menus(), layout.shown[1]);
+        }
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle

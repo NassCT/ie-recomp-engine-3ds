@@ -52,8 +52,8 @@ struct View {
 void install();
 
 // Whether they take the place of the game's screens.
-// `touch`: the window shows the touch screen.
-void set_on(bool value, bool touch);
+// `themed`: only the pages drawn in the themes. `touch`: the window shows the touch screen.
+void set_on(bool value, bool themed, bool touch);
 // Another state of the game was loaded.
 void state_loaded();
 

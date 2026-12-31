@@ -33,6 +33,7 @@ constexpr Screen::Where kEquipment = {
     .touch = kModule + 0x94198u,
     .size = 0x1620,
     .ready = 6,
+    .themed = true,
 };
 
 // Of the screen.

@@ -45,8 +45,8 @@ void install() {
     game_settings::install();
 }
 
-void set_on(bool value, bool touch) {
-    native::set_on(value);
+void set_on(bool value, bool themed, bool touch) {
+    native::set_on(value, themed);
     field_menu::set_on(touch);
 }
 void state_loaded() { field_menu::state_loaded(), game_settings::state_loaded(); } // the pages see it by themselves

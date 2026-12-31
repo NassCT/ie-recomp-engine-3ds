@@ -56,8 +56,9 @@ struct Input {
 
 // Whether the pages take the place of the game's screens: from the next time one opens, or once it is back in its plain
 // list. From any thread.
-void set_on(bool value);
-bool is_on();
+// `themed`: only those that have the menus' themes (Where::themed), whatever `value` is.
+void set_on(bool value, bool themed = false);
+bool is_on(); // all of them
 
 // A screen of the game with a page in front of it.
 class Screen {
@@ -71,6 +72,7 @@ public:
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
         uint32_t plain = 0; // what it does while none of its own menus is open; ~0: whatever is there
+        bool themed = false; // its page is drawn in the themes too (frontend/themes.h)
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -98,6 +100,7 @@ protected:
 
 private:
     static bool on_call(Ctx *ctx, uint32_t address, RecompFn);
+    bool offered() const; // set_on
     bool asks(uint32_t screen) const;
     uint32_t state(uint32_t screen, uint32_t which = 0) const;
     void hide();

@@ -69,6 +69,8 @@ int normalize_replay_seconds(int seconds);
 bool trials_shown();
 // The looks of [video] theme other than Inazuma are hidden with them. NTR_THEME=<name> asks for one, as in the DS games' engine.
 bool themes_offered();
+// The game's own menus in the theme too, those that are done: a trial, with NTR_THEME alone.
+bool themed_menus();
 // [video] theme, the same names as in the launcher and the DS games: "arcade", "victory_dark", "victory_light" (any case, and
 // their older names), else "inazuma"
 std::string normalize_theme(const std::string &value);

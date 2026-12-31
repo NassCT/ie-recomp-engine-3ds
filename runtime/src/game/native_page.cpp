@@ -19,7 +19,7 @@ constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
 constexpr uint32_t kText = 0x0017AF84u; // (number)
 
-std::atomic<bool> on{false};
+std::atomic<bool> on{false}, on_themed{false};
 
 std::vector<Screen *> &screens() {
     static std::vector<Screen *> all;
@@ -48,7 +48,7 @@ float darkness(int frames, int leaving) {
     return frames >= kFadeFrames ? 0.0f : 1 - float(frames) / float(kFadeFrames);
 }
 
-void set_on(bool value) { on.store(value, std::memory_order_relaxed); }
+void set_on(bool value, bool themed) { on.store(value, std::memory_order_relaxed), on_themed.store(themed, std::memory_order_relaxed); }
 bool is_on() { return on.load(std::memory_order_relaxed); }
 
 void Screen::install() {
@@ -85,8 +85,10 @@ uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its
     return where_.state_size == 1 ? memory.u8(at) : memory.u32(at);
 }
 
+bool Screen::offered() const { return is_on() || (where_.themed && on_themed.load(std::memory_order_relaxed)); }
+
 bool Screen::asks(uint32_t screen) const {
-    return is_on() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted(screen);
+    return offered() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted(screen);
 }
 
 // Once a frame of the game, before its screen's: the page's own. True: the screen skips this one. It enters its other
@@ -100,7 +102,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
-    if (screen_ && !is_on()) { // the game's own were asked for meanwhile: its screen is behind, and goes on from there
+    if (screen_ && !offered()) { // the game's own were asked for meanwhile: its screen is behind, and goes on from there
         hide();
         closed();
         screen_ = 0;
