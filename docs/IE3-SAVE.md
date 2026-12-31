@@ -276,7 +276,7 @@ A tournament (`0x1C` bytes; written by the module at `+0x252B34`, read at `+0x24
 
 | Offset | Size | Field |
 |---|---|---|
-| `+0x00` | `u8` | bits 3 to 7: the cup, 1 to 16 (`0` = « None »); bits 1 and 2: which of its three names (`TournamentNameNN.dat`, `0x20` bytes each); bit 0: a rule the game drew, probably FP and TP given back |
+| `+0x00` | `u8` | bits 3 to 7: the cup, 1 to 16 (`0` = « None »); bits 1 and 2: which of its three names (`TournamentNameNN.dat`, `0x20` bytes each); bit 0: « FP TP Auto Rec. » (FP and TP given back) |
 | `+0x01` | 7 × `u8` | the opponents, `0` to `15` in `TournamentTeamNN.dat` (16 × 8 bytes: `u16` team, then its level at `+5`) |
 | `+0x08` | 3 × `u8` | the prizes, `0` to `15` in `TournamentItemNN.dat` (16 × 12 bytes) |
 | `+0x0B` | 17 bytes | name of the player who made it, ended by a zero |
@@ -286,7 +286,15 @@ shows a maker's name without its zero past its box. The tool and the launcher se
 player that has only such values; the game asks which one, and where it keeps the answer was not found. It stays
 with the team; for one put straight among the favourites (always, in the launcher), it also goes in the first free place of
 the player's own tournaments, which the game itself offers when a received team becomes a favourite. Seen in Team Ogre Attacks!: the cup, its seven teams and the friend's name, in « Set Your
-Connect Team ». The cups of Bomb Blast and Lightning Bolt were not compared, and no such tournament was played.
+Connect Team ». A friend's tournament was played to its end (three matches, the
+score helped by the robot): « Victory! », « Tournaments Won 1 », one item won; it stays in the list, can be played again, and is
+still in the save.
+
+**Bomb Blast and Lightning Bolt have no tournaments.** The `Tournament*.dat` files and the texts of the tournament mode are only in the
+`inazuma3_ogre` tree. A team that comes with a tournament was tried in both: it shows, goes to the favourites without a question about the
+tournament; in Bomb Blast, « Set Your Connect Team » offers none either, a whole match against that team was played, and the save
+keeps the tournament's bytes, which do no harm (seen after the match). A Team Ogre Attacks! save opened in Bomb Blast beside the
+tournament maid still shows her, since the save holds the characters of the map: she says nothing and the game goes on.
 
 In memory, the block is a buffer whose pointer is at `0x08B41CFC`; a team takes `0x810` bytes there (`0x40` more after
 `+0x90`: the rest of the description). Code, as offsets in `ina_main3ogre`: save `0x1777B8`, load `0x1D294`, one's own
