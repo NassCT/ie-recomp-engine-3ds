@@ -98,6 +98,7 @@ int main() {
 
     // the picture: every number once, below the count, shares between 0 and 1; the same for a frozen moment
     w::Volume v;
+    v.puddles.pass("mr02b05", 1, true, 60);
     for (int pass = 0; pass < 2; pass++) {
         for (const P p : {P{70, 0, -30}, P{130, 0, -30}, P{100, 0, 14}}) v.corner(clip_of(p).data());
         assert(v.settle(c, look, {.fog = 1, .rain = 1, .wind = .2f}, "mr02b05", 60) && v.seen.empty());
@@ -166,11 +167,12 @@ int main() {
 
     // the water: there on arriving in the rain, filling and drying slowly, none in the dry, none against a wall
     w::Puddles pond;
-    const auto wetness = [&](float rain_now, double at) { return pond.step(land, "mr02b07", {}, rain_now, at), pond.wet(); };
-    assert(wetness(0, 10) == 0 && wetness(1, 11) < .05f && wetness(1, 12) > 0);
+    const auto wetness = [&](float rain_now, double at) { return pond.pass("mr02b07", rain_now, false, at), pond.wet(); };
+    assert(wetness(.01f, 10) == 0 && wetness(1, 11) < .05f && wetness(1, 12) > 0); // the rain begins
     double at = 12;
     while (at < 100) wetness(1, at += 1);
-    assert(pond.wet() == 1);
+    assert(pond.wet() == 1 && pond.depth(land, 100, 100) == -1);
+    pond.lay(land, {});
     int under = 0;
     for (int k = 0; k < w::Puddles::kSide; k++)
         for (int i = 0; i < w::Puddles::kSide; i++) under += pond.depth(land, i, k) > 0;
@@ -181,6 +183,8 @@ int main() {
     assert(pond.wet() > .4f && pond.wet() < .8f);
     for (int i = 0; i < 120; i++) wetness(0, at += 1);
     assert(pond.wet() == 0);
-    assert(wetness(1, at += 60) == 1); // not looked at for a while
+    assert(wetness(1, at += 30) > .3f && pond.wet() < .5f); // the time spent in a menu counts
+    pond.pass("mr20b05", .6f, true, at += 1);
+    assert(pond.wet() == .8f && pond.depth(land, 100, 100) == -1); // elsewhere, where it was raining already
     std::puts("weather volume: ok");
 }

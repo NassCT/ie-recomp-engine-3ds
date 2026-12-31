@@ -15,19 +15,22 @@ public:
     static constexpr float kCell = Plot::kCell / 2;
     static constexpr float kMargin = .06f; // the wet ground around the water
 
-    void step(const Ground &ground, std::string_view map, std::span<const Lamp> lamps, float rain, double seconds) {
-        const bool arrived = !known_ || map != std::string_view(map_.data(), map_.size()) || seconds < last_ || seconds > last_ + 2;
+    // The time that goes by, wherever nothing else is drawn too. `settled`: this weather was there before one came, and
+    // so was its water; else it has just begun.
+    void pass(std::string_view map, float rain, bool settled, double seconds) {
         const float full = rain > 0 ? .5f + .5f * rain : 0;
-        if (arrived) {
-            wet_ = full, known_ = true;
+        if (!known_ || map != std::string_view(map_.data(), map_.size()) || seconds < last_) {
+            wet_ = settled ? full : 0, known_ = true, hollow_.clear();
             for (size_t i = 0; i < map_.size(); i++) map_[i] = i < map.size() ? map[i] : '\0';
         } else {
             const float passed = float(seconds - last_);
             wet_ = wet_ < full ? std::min(full, wet_ + passed / 75) : std::max(full, wet_ - passed / 150);
         }
         last_ = seconds;
-        if (wet_ <= 0) return;
-        if (arrived || hollow_.empty() || !(plot_ == ground.plot())) move(ground.plot(), lamps, arrived || hollow_.empty());
+    }
+    // Where the hollows are, around the camera.
+    void lay(const Ground &ground, std::span<const Lamp> lamps) {
+        if (wet_ > 0 && (hollow_.empty() || !(plot_ == ground.plot()))) move(ground.plot(), lamps, hollow_.empty());
     }
     void clear() { known_ = false, wet_ = 0; }
     float wet() const { return wet_; }
@@ -35,7 +38,7 @@ public:
     // How far a corner of the grid is under water; below 0 out of it, by at most kMargin where the ground is wet. -1: far
     // from any, or not on the ground known.
     float depth(const Ground &ground, int i, int k) const {
-        if (wet_ <= 0 || i < 0 || k < 0 || i >= kSide - 2 || k >= kSide - 2) return -1;
+        if (wet_ <= 0 || hollow_.empty() || i < 0 || k < 0 || i >= kSide - 2 || k >= kSide - 2) return -1;
         const float h = hollow_[size_t(k) * size_t(kSide) + size_t(i)] - std::lerp(.86f, .635f, wet_);
         if (h <= -.25f) return -1;
         const int a = i / 2, b = k / 2, c = (i + 1) / 2, d = (k + 1) / 2;

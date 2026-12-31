@@ -189,7 +189,7 @@ struct Volume {
         if (air.fog > 0) mist.step(relief, air.wind, seconds, {look.at[0], look.at[2]});
         if (map != place) ground.forget(), place = map;
         ground.survey(relief);
-        puddles.step(ground, map, lamps.lamps, air.rain, seconds);
+        puddles.lay(ground, lamps.lamps);
         return true;
     }
 };

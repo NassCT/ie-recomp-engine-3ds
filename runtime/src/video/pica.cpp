@@ -620,7 +620,8 @@ void look_at_atmosphere() {
     if (a.match) a.camera.look = weather::kSceneLook;
     static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
     const bool known = volume_trial && !a.match && weather::volume_place(w.name());
-    if (!known) a.volume.puddles.clear();
+    if (known) a.volume.puddles.pass(w.name(), a.sky.air.rain, a.seconds >= a.sky.since + weather::kChange, a.seconds);
+    else a.volume.puddles.clear();
     a.volume.lamps = {weather::lamps_of(w.name()), weather::Lamplight::needed(weather::over_world(a.sky))};
     a.map = w.map;
     // the water stays a while after the rain
