@@ -710,6 +710,11 @@ struct Control {
                 pica::set_draws(a != 0);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
+            } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
+                // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
+                if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+            } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                pica::request_draw_log((dir / (std::string(arg) + "_draws.txt")).string());
             }
         }
         static int last_frame = -1000;

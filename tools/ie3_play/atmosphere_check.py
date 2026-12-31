@@ -293,8 +293,7 @@ def capture(args, root, prepared, map_label, variant, trace=None):
                                             for name in ("llvmpipe", "lavapipe", "swiftshader", "software device"))
         if args.renderer == "gpu" and not result["gpu_active"]:
             raise RuntimeError("No actual GPU renderer; not a GPU comparison")
-        result["daylight_traces"] = log.count("host daylight rgb=")
-        result["fog_traces"] = log.count("host fog level=")
+        result["sky_traces"] = log.count("added sky: light")
         return result
     finally:
         session.close()
@@ -368,9 +367,8 @@ def main():
     if args.out.is_relative_to(REPO) or args.out.exists():
         parser.error("Output must be new and outside the repo")
     binary = args.engine.read_bytes()
-    if (b"host daylight rgb=%.2f/%.2f/%.2f screen=bottom" not in binary
-            or b"host fog level=%d flip=%d renderer=%s screen=bottom" not in binary):
-        parser.error("This engine does not contain the corrected atmosphere trial")
+    if b"added sky: light" not in binary:
+        parser.error("This engine does not contain the atmosphere trial")
     del binary
     if args.seed_save:
         sys.path.insert(0, str(REPO / "tools"))

@@ -1,139 +1,382 @@
 #pragma once
-// First IE3 weather trial. Reuse the PICA's real per-fragment, depth-dependent fog stage,
-// with a separate host-generated LUT. No guest fog registers or game assets are changed.
+// Inazuma Eleven 3's added weather (hidden trial): what falls and drifts in the world of the lower screen, and a mist
+// that thickens with the distance through the PICA's own fog stage. Only shapes and tables here, without the game
+// (test_weather); pica.cpp draws them after the world and before the flat layers.
 #include "daylight.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
-#include <limits>
 #include <string_view>
+#include <utility>
 
 namespace pica::weather {
 
-enum class Mode { Default, Dynamic, Fog };
+using daylight::Tint;
+
+enum class Mode { Default, Dynamic, Fog, Rain, Storm, Snow, Blizzard, Leaves };
+inline constexpr std::array<std::string_view, 8> kModes = {"default", "dynamic", "fog", "rain", "storm", "snow", "blizzard", "leaves"};
 inline Mode mode_from_name(std::string_view name) {
-    return name == "dynamic" ? Mode::Dynamic : name == "fog" ? Mode::Fog : Mode::Default;
+    for (size_t i = 0; i < kModes.size(); i++)
+        if (kModes[i] == name) return Mode(i);
+    return Mode::Default;
 }
-inline const char *name(Mode mode) { return mode == Mode::Dynamic ? "dynamic" : mode == Mode::Fog ? "fog" : "default"; }
-inline constexpr int kStrengths = 16;
+inline const char *name(Mode mode) { return kModes[size_t(mode)].data(); }
 
-// A deliberately limited weather cycle: ten minutes clear, ten minutes fog. The last ten
-// emulated seconds of each turn blend to the next. The existing game's weather remains
-// unmodified, including its fog wherever it already uses the PICA's fog stage.
-inline int strength(Mode mode, uint64_t seconds) {
-    if (mode == Mode::Default) return 0;
-    if (mode == Mode::Fog) return kStrengths;
-    const uint64_t phase = seconds % 1200u;
-    if (phase < 590) return 0;
-    if (phase < 600) return int((phase - 590) * kStrengths / 10);
-    if (phase < 1190) return kStrengths;
-    return int((1200 - phase) * kStrengths / 10);
+// How much of each thing is in the air, 0 to 1.
+struct Air {
+    float fog = 0, rain = 0, snow = 0, leaves = 0, wind = 0, gloom = 0;
+    static constexpr int kParts = 6;
+    float *parts() { return &fog; }
+    const float *parts() const { return &fog; }
+    bool active() const { return fog > 0 || rain > 0 || snow > 0 || leaves > 0 || gloom > 0; }
+};
+inline Air air_of(Mode mode) {
+    switch (mode) {
+    case Mode::Fog: return {.fog = 1, .wind = .15f, .gloom = .10f};
+    case Mode::Rain: return {.fog = .30f, .rain = .60f, .wind = .20f, .gloom = .55f};
+    case Mode::Storm: return {.fog = .45f, .rain = 1, .wind = .80f, .gloom = 1};
+    case Mode::Snow: return {.fog = .35f, .snow = .60f, .wind = .15f, .gloom = .15f};
+    case Mode::Blizzard: return {.fog = 1, .snow = 1, .wind = 1, .gloom = .25f};
+    case Mode::Leaves: return {.leaves = 1, .wind = .35f};
+    case Mode::Default:
+    case Mode::Dynamic: break;
+    }
+    return {};
+}
+// The changing weather: ten minutes of play each, mostly clear; snow instead of rain where the ground is white.
+inline Mode current(Mode mode, bool cold, double seconds) {
+    if (mode != Mode::Dynamic) return mode;
+    constexpr std::array<Mode, 8> mild = {Mode::Default, Mode::Leaves, Mode::Default, Mode::Rain,
+                                          Mode::Default, Mode::Fog,    Mode::Default, Mode::Storm};
+    constexpr std::array<Mode, 8> white = {Mode::Default, Mode::Snow, Mode::Default, Mode::Blizzard,
+                                           Mode::Default, Mode::Fog,  Mode::Default, Mode::Snow};
+    const size_t turn = size_t(uint64_t(std::max(0.0, seconds) / 600) % mild.size());
+    return cold ? white[turn] : mild[turn];
 }
 
-// PICA fog sees the normalized depth after z/w buffering. The usual depth tests tell us
-// which end is farther, even in a reversed buffer. Ambiguous / disabled tests are excluded.
-inline bool ordered_depth(unsigned test) { return test >= 4 && test <= 7; }
-inline bool reversed_depth(unsigned test) { return test >= 6 && test <= 7; }
-inline float smooth(float t) { const float x = std::clamp(t, 0.0f, 1.0f); return x * x * (3 - 2 * x); }
-inline float retained(float far_depth, int level) {
-    return 1.0f - .34f * (float(std::clamp(level, 0, kStrengths)) / kStrengths) * smooth((far_depth - .30f) / .70f);
-}
+// From one weather to the next in ten seconds of play. Arriving somewhere finds its weather already there.
+inline constexpr double kChange = 10;
+struct Sky {
+    Air air, from_air;
+    Tint light, from_light;
+    double last = 0, since = -kChange;
+    Mode weather = Mode::Default;
+    daylight::Mode hour = daylight::Mode::Default;
+    std::array<char, 7> map{};
+    bool known = false;
+
+    void step(const daylight::Where &w, Mode asked, daylight::Mode asked_hour, double seconds) {
+        const Mode now = current(asked, daylight::cold(w.name()), seconds);
+        if (!known || map != w.map || seconds < last || seconds > last + 2) {
+            since = seconds - kChange; // nothing to come from: elsewhere, another moment, or not looked at for a while
+        } else if (now != weather || asked_hour != hour) {
+            from_air = air, from_light = light, since = seconds;
+        }
+        const float done = float(std::clamp((seconds - since) / kChange, 0.0, 1.0));
+        const Air to = air_of(now);
+        for (int i = 0; i < Air::kParts; i++) air.parts()[i] = from_air.parts()[i] + (to.parts()[i] - from_air.parts()[i]) * done;
+        if (done >= 1) air = to;
+        const Tint lit = daylight::tint(asked_hour, w.place, seconds);
+        light = done >= 1 ? lit : daylight::mix(from_light, lit, done);
+        last = seconds, weather = now, hour = asked_hour, map = w.map, known = true;
+    }
+    bool active() const { return air.active() || light.active(); }
+};
+// What the light of the hour and the clouds leave of the world's colours.
+inline Tint over_world(const Sky &sky) { return sky.light * daylight::mix({}, {.72f, .78f, .88f}, sky.air.gloom); }
+
+// ---- the mist, by the PICA's fog stage ----
+// Entry i of its table is the share of the pixel's own colour kept at depth i / 128: an 11-bit base and a signed
+// 13-bit step to the next, over 2047.
 using Lut = std::array<uint32_t, 128>;
-
-// Format of the PICA fog table: 11-bit unsigned base, signed 13-bit delta, both scaled
-// by 2047, exactly the convention of raster.cpp and gpu.cpp's existing fog-LUT upload.
-inline Lut make_lut(int level) {
+// How the game's projection turns a distance into a depth: depth = far - near / distance.
+struct Depth {
+    float at_far = 0, near = 0;
+    bool valid() const { return std::isfinite(at_far) && std::isfinite(near) && near > 0 && at_far > .5f; }
+    float distance(float depth) const { return depth >= at_far ? 1e9f : near / (at_far - depth); }
+};
+inline Depth depth_of(const float (&projection)[4][4], float scale, float offset) {
+    // clip z = z2 * z + z3 and w = -z, z negative in front of the eye
+    return {offset - scale * projection[2][2], -scale * projection[2][3]};
+}
+inline float smooth(float t) { const float x = std::clamp(t, 0.0f, 1.0f); return x * x * (3 - 2 * x); }
+// `look`: the distance the camera looks at. Clear in front of it, half there a little past it, thickest at the back.
+inline float kept(float distance, float look, float fog) {
+    return 1 - fog * (.20f * smooth(distance / look / .8f) + .62f * smooth((distance / look - .70f) / .95f));
+}
+inline Lut make_lut(const Depth &depth, float look, float fog) {
     Lut out{};
-    const auto sample = [&](int i) { return int(std::lround(2047.0f * retained(float(i) / 128, level))); };
-    for (int i = 0; i < 128; ++i) {
-        const int base = sample(i), delta = sample(i + 1) - base;
-        out[i] = uint32_t(base << 13) | (uint32_t(delta) & 0x1FFFu);
+    const auto sample = [&](int i) { return int(std::lround(2047 * kept(depth.distance(float(i) / 128), look, fog))); };
+    for (int i = 0; i < 128; i++) {
+        const int base = sample(i), step = sample(i + 1) - base;
+        out[size_t(i)] = uint32_t(base << 13) | (uint32_t(step) & 0x1FFFu);
     }
     return out;
 }
-inline const std::shared_ptr<const Lut>& table(int level) {
-    static const auto tables = [] {
-        std::array<std::shared_ptr<const Lut>, kStrengths + 1> out;
-        for (int i = 0; i <= kStrengths; ++i) out[i] = std::make_shared<const Lut>(make_lut(i));
-        return out;
-    }();
-    return tables[size_t(std::clamp(level, 0, kStrengths))];
-}
-
-// Host state only. The table is shared so queued draws keep the exact sample; nothing is
-// carried across draws except immutable tables. A draw must confirm that every triangle is
-// perspective world geometry before this candidate can affect any pixel.
-struct Fog {
-    int level = 0;
-    bool flipped = false;
+struct Fog { // for one draw; the table is shared, so queued draws keep theirs
+    std::shared_ptr<const Lut> table;
     std::array<uint8_t, 3> color{};
-    bool active() const { return level > 0; }
 };
-inline Fog choose(Mode mode, uint64_t seconds, unsigned depth_test, bool guest_fog, daylight::Tint light) {
-    if (guest_fog || !ordered_depth(depth_test)) return {};
-    Fog f;
-    f.level = strength(mode, seconds);
-    f.flipped = reversed_depth(depth_test);
-    // Neutral blue-grey mist, dimmed with the existing time of day rather than glowing at
-    // night. The game still provides all geometry, textures, materials and silhouettes.
-    f.color = {uint8_t(std::lround(182 * light.r)), uint8_t(std::lround(192 * light.g)), uint8_t(std::lround(206 * light.b))};
-    return f;
-}
+inline constexpr Tint kMist{.74f, .78f, .84f};
 
-// Diagnostic only. PICA's fog LUT sees the normalized z/w depth, not metres.
-// These extrema use the same vertex calculation as raster.cpp::project and
-// pica.vert (including W buffering and reversed depth). They are raw geometry
-// vertex bounds, not a histogram of visible fragments after clipping/stencil.
-// A later real trace can guide calibration; none of this changes the fog table.
-struct DepthTrace {
-    unsigned samples = 0, outside_z = 0, invalid = 0;
-    float depth_min = 1, depth_max = 0;
-    float w_min = std::numeric_limits<float>::infinity(), w_max = 0;
-    void vertex(const float *clip, float scale, float offset, bool wbuffer, bool flipped) {
-        const float z = clip[2], w = clip[3];
-        if (!(w > 0) || !std::isfinite(w) || !std::isfinite(z) || !std::isfinite(scale) || !std::isfinite(offset)) {
-            ++invalid;
-            return;
-        }
-        // Keep the CPU renderer's operation order. At a vertex the GPU
-        // computes the same value as gl_Position.z / w (or v_wdepth).
-        float depth = offset + z * (1.0f / w) * scale;
-        if (wbuffer) depth *= w;
-        if (!std::isfinite(depth)) { ++invalid; return; }
-        if (z > 0 || z < -w) ++outside_z;
-        depth = std::clamp(depth, 0.0f, 1.0f);
-        if (flipped) depth = 1.0f - depth;
-        depth_min = std::min(depth_min, depth);
-        depth_max = std::max(depth_max, depth);
-        w_min = std::min(w_min, w);
-        w_max = std::max(w_max, w);
-        ++samples;
-    }
-};
-
+// A draw takes the mist once all its triangles are known to be the world's. A plane facing the camera over the whole
+// screen is a layer, not something standing in the mist.
 struct DrawGuard {
     bool seen = false, world = true, depth_set = false, same_depth = true;
     float first_w = 0, xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
-    void triangle(bool is_world) { seen = true; world &= is_world; }
-    // Even in the original (not widened) viewport, a camera-facing plane covering the
-    // entire LCD is an overlay, not a fogged model. A small billboard in the world may
-    // have the same W but cannot cover the screen. A varied-depth mesh is still geometry.
+    void triangle(bool is_world) { seen = true, world &= is_world; }
     void vertex(const float *clip) {
         const float w = clip[3];
-        if (!(w > 0) || !std::isfinite(w) || !std::isfinite(clip[0]) || !std::isfinite(clip[1])) { same_depth = false; return; }
+        if (!(w > 0) || !std::isfinite(w) || !std::isfinite(clip[0]) || !std::isfinite(clip[1])) {
+            same_depth = false;
+            return;
+        }
         if (!depth_set) first_w = w, depth_set = true;
         else if (std::fabs(w - first_w) > .001f * first_w) same_depth = false;
         const float x = clip[0] / w, y = clip[1] / w;
-        xlo = std::min(xlo, x); xhi = std::max(xhi, x);
-        ylo = std::min(ylo, y); yhi = std::max(yhi, y);
+        xlo = std::min(xlo, x), xhi = std::max(xhi, x);
+        ylo = std::min(ylo, y), yhi = std::max(yhi, y);
     }
     bool allowed() const {
         const bool plane = depth_set && same_depth && xlo <= -.99f && xhi >= .99f && ylo <= -.99f && yhi >= .99f;
         return seen && world && !plane;
     }
 };
+// The world has a perspective (w is the distance); the flat layers have w = 1.
+inline bool world_triangle(float w0, float w1, float w2) {
+    if (!std::isfinite(w0) || !std::isfinite(w1) || !std::isfinite(w2)) return false;
+    return std::fabs(w0 - 1) > 1e-4f || std::fabs(w1 - 1) > 1e-4f || std::fabs(w2 - 1) > 1e-4f;
+}
+
+// ---- what falls and drifts ----
+struct Camera {
+    float view[3][4];       // world to view, a rotation and a move
+    float projection[4][4]; // view to clip
+    float look = 0;         // how far it looks
+
+    bool valid() const {
+        for (const auto &row : view)
+            for (float v : row)
+                if (!std::isfinite(v)) return false;
+        for (int a = 0; a < 3; a++)
+            for (int b = a; b < 3; b++) {
+                const float dot = view[a][0] * view[b][0] + view[a][1] * view[b][1] + view[a][2] * view[b][2];
+                if (std::fabs(dot - float(a == b)) > .01f) return false;
+            }
+        return std::isfinite(look) && look > .5f && look < 2000;
+    }
+    // The camera of a point and what it looks at, upright. False when it looks straight up or down.
+    bool aim(const daylight::Look &l) {
+        look = l.distance();
+        const float fx = (l.at[0] - l.eye[0]) / look, fy = (l.at[1] - l.eye[1]) / look, fz = (l.at[2] - l.eye[2]) / look;
+        const float side = std::hypot(fx, fz);
+        if (!(look > .5f) || !(side > 1e-3f)) return false;
+        const float right[3] = {-fz / side, 0, fx / side};
+        const float up[3] = {-fy * fx / side, side, -fy * fz / side}, back[3] = {-fx, -fy, -fz};
+        for (int i = 0; i < 3; i++) view[0][i] = right[i], view[1][i] = up[i], view[2][i] = back[i];
+        for (auto &row : view) row[3] = -(row[0] * l.eye[0] + row[1] * l.eye[1] + row[2] * l.eye[2]);
+        return valid();
+    }
+    // The rows a program of the game draws with, when they are this camera's (the ground's, not a model's): the picture
+    // may be a step ahead or behind what the memory says now.
+    bool take(const float (&rows)[3][4]) {
+        Camera other = *this;
+        std::memcpy(other.view, rows, sizeof rows);
+        for (int r = 0; r < 3; r++) {
+            for (int i = 0; i < 3; i++)
+                if (!(std::fabs(rows[r][i] - view[r][i]) < .05f)) return false;
+            if (!(std::fabs(rows[r][3] - view[r][3]) < .05f * look)) return false;
+        }
+        if (!other.valid()) return false;
+        *this = other;
+        return true;
+    }
+    std::array<float, 3> eye() const {
+        std::array<float, 3> e{};
+        for (int i = 0; i < 3; i++) e[size_t(i)] = -(view[0][i] * view[0][3] + view[1][i] * view[1][3] + view[2][i] * view[2][3]);
+        return e;
+    }
+};
+struct Corner {
+    float clip[4], rgba[4];
+};
+
+// The same numbers for a given particle at every frame: its place, its pace, its phase.
+inline float noise(uint32_t i, uint32_t salt) {
+    uint32_t h = i * 0x9E3779B1u ^ salt * 0x85EBCA77u;
+    h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12)) * 0x297A2D39u;
+    return float((h ^ (h >> 15)) >> 8) / float(1 << 24);
+}
+
+// Particles live in a box of the world that repeats along each axis; the copy drawn is the one in front of the camera,
+// so they stay in the world when it moves. The box follows the camera's distance by steps, not to slide with a zoom.
+template <class Triangle>
+class Falling {
+public:
+    Falling(const Camera &c, const Air &air, Tint light, double seconds, Triangle &&out)
+        : c_(c), air_(air), light_(light), t_(seconds), out_(out), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
+        const std::array<float, 3> e = c.eye();
+        for (size_t i = 0; i < 3; i++) middle_[i] = e[i] - c.view[2][i] * c.look * .62f;
+        box_ = 26 * unit_;
+    }
+
+    void draw() {
+        const uint32_t mist = count(kPuffs, air_.fog), rain = count(kDrops, air_.rain), snow = count(kFlakes, air_.snow),
+                       leaves = count(kLeaves, air_.leaves);
+        id_ = 0;
+        for (uint32_t i = 0; i < mist; i++) id_ = i * kPuffSides, puff(i);
+        for (uint32_t i = 0; i < rain; i++) id_ = kPuffs * kPuffSides + i, drop(i);
+        for (uint32_t i = 0; i < snow; i++) id_ = kPuffs * kPuffSides + kDrops + i * kFlakeSides, flake(i);
+        for (uint32_t i = 0; i < leaves; i++) id_ = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + i * 2, leaf(i);
+    }
+
+    static constexpr uint32_t kPuffs = 18, kDrops = 1500, kFlakes = 2200, kLeaves = 260, kPuffSides = 16, kFlakeSides = 6;
+    static constexpr uint32_t kTriangles = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + kLeaves * 2;
+
+private:
+    using P = std::array<float, 3>;
+    static uint32_t count(uint32_t most, float share) { return uint32_t(std::lround(float(most) * std::clamp(share, 0.0f, 1.0f))); }
+
+    // Particle i's place now: it started somewhere in the box and moved at (x, y, z) units a second.
+    P place(uint32_t i, uint32_t salt, const P &speed) const {
+        P p{};
+        for (size_t a = 0; a < 3; a++) {
+            const double at = double(noise(i, salt + uint32_t(a))) * box_ + t_ * speed[a] * unit_ - middle_[a];
+            p[a] = middle_[a] + float(at - std::floor(at / box_ + .5) * box_);
+        }
+        return p;
+    }
+    P to_view(const P &p) const {
+        P v{};
+        for (int r = 0; r < 3; r++) v[size_t(r)] = c_.view[r][0] * p[0] + c_.view[r][1] * p[1] + c_.view[r][2] * p[2] + c_.view[r][3];
+        return v;
+    }
+    P turn(const P &d) const {
+        P v{};
+        for (int r = 0; r < 3; r++) v[size_t(r)] = c_.view[r][0] * d[0] + c_.view[r][1] * d[1] + c_.view[r][2] * d[2];
+        return v;
+    }
+    Corner corner(float x, float y, float z, Tint colour, float alpha) const {
+        Corner k;
+        for (int r = 0; r < 4; r++) k.clip[r] = c_.projection[r][0] * x + c_.projection[r][1] * y + c_.projection[r][2] * z + c_.projection[r][3];
+        k.rgba[0] = std::min(1.0f, colour.r * light_.r), k.rgba[1] = std::min(1.0f, colour.g * light_.g);
+        k.rgba[2] = std::min(1.0f, colour.b * light_.b), k.rgba[3] = alpha;
+        return k;
+    }
+    // In front of the camera and near the picture (the wide screens show more at the sides).
+    bool near_picture(const P &v, float margin) const {
+        if (v[2] > -.30f * c_.look) return false; // not in its face
+        const float reach = -v[2];
+        const float fx = std::hypot(c_.projection[0][0], c_.projection[1][0]), fy = std::hypot(c_.projection[0][1], c_.projection[1][1]);
+        return std::fabs(v[0]) * fx < reach * 2.6f + margin * fx && std::fabs(v[1]) * fy < reach * 1.3f + margin * fy;
+    }
+
+    // Soft at the rim, all its colour in the middle. (ux, uy): its long half, `wide` times as long as the other one.
+    template <int Sides>
+    void disc(const P &v, float ux, float uy, float wide, Tint colour, float alpha) {
+        static const auto circle = [] {
+            std::array<std::array<float, 2>, Sides + 1> out{};
+            for (int i = 0; i <= Sides; i++) out[size_t(i)] = {float(std::cos(i * 6.283185307 / Sides)), float(std::sin(i * 6.283185307 / Sides))};
+            return out;
+        }();
+        const auto rim = [&](int i) {
+            const float along = circle[size_t(i)][0], across = circle[size_t(i)][1] / wide;
+            return corner(v[0] + ux * along - uy * across, v[1] + uy * along + ux * across, v[2], colour, 0);
+        };
+        const Corner middle = corner(v[0], v[1], v[2], colour, alpha);
+        Corner last = rim(0);
+        for (int i = 1; i <= Sides; i++) {
+            const Corner next = rim(i);
+            out_(id_++, middle, last, next);
+            last = next;
+        }
+    }
+    // A streak from v along d, facing the camera, fading at its tail.
+    void streak(const P &v, const P &d, float half, Tint colour, float alpha) {
+        const float n = std::hypot(d[0], d[1]);
+        if (n < 1e-5f) return;
+        const float sx = -d[1] / n * half, sy = d[0] / n * half;
+        const Corner a = corner(v[0] - sx, v[1] - sy, v[2], colour, alpha), b = corner(v[0] + sx, v[1] + sy, v[2], colour, alpha);
+        const Corner e = corner(v[0] - d[0], v[1] - d[1], v[2] - d[2], colour, 0);
+        out_(id_, a, b, e);
+    }
+
+    void drop(uint32_t i) {
+        const float pace = 17 + 6 * noise(i, 15);
+        const P speed = {(1.2f + 7 * air_.wind) * pace / 20, -pace, 1.5f * air_.wind};
+        const P v = to_view(place(i, 11, speed));
+        if (!near_picture(v, 1)) return;
+        const float length = (.030f + .022f * noise(i, 16)) * unit_;
+        P d = turn(speed);
+        for (float &x : d) x *= length;
+        streak(v, d, .020f * unit_, {.80f, .87f, .98f}, .30f + .25f * noise(i, 17));
+    }
+    void flake(uint32_t i) {
+        const float pace = 1.5f + 1.3f * noise(i, 25), gust = air_.wind * air_.wind;
+        const P speed = {.5f + 13 * gust, -(pace + 5 * gust), .3f + 2.5f * gust};
+        P p = place(i, 21, speed);
+        const float phase = 6.2832f * noise(i, 26), sway = (1 - gust) * .35f * unit_;
+        p[0] += sway * float(std::sin(std::fmod(t_ * (.7 + .8 * noise(i, 27)), 6.283185307) + phase));
+        const P v = to_view(p);
+        if (!near_picture(v, 1)) return;
+        const float size = (.055f + .075f * noise(i, 28) * noise(i, 29)) * unit_;
+        // drawn out along its way by the wind
+        const P way = turn(speed);
+        const float n = std::hypot(way[0], way[1]), wide = 1 + 3.5f * gust;
+        const float ux = n > 1e-5f ? way[0] / n : 1, uy = n > 1e-5f ? way[1] / n : 0, along = size * (1 + 2.6f * gust);
+        disc<int(kFlakeSides)>(v, ux * along, uy * along, wide, {1, 1, 1}, .95f - .20f * gust);
+    }
+    void leaf(uint32_t i) {
+        constexpr std::array<Tint, 4> colours = {Tint{.86f, .45f, .13f}, {.78f, .27f, .13f}, {.91f, .68f, .22f}, {.60f, .38f, .16f}};
+        const P speed = {.9f + 2.2f * air_.wind, -(.75f + .5f * noise(i, 35)), .25f};
+        P p = place(i, 31, speed);
+        const float phase = 6.2832f * noise(i, 36), spin = float(std::fmod(t_ * (1.3 + 1.7 * noise(i, 37)), 6.283185307)) + phase;
+        p[0] += .5f * unit_ * std::sin(spin * .5f + phase), p[1] += .12f * unit_ * std::cos(spin);
+        const P v = to_view(p);
+        if (!near_picture(v, 1)) return;
+        const float size = (.15f + .07f * noise(i, 38)) * unit_, flat = .25f + .75f * std::fabs(std::cos(spin));
+        const float ux = std::cos(phase + spin * .4f) * size, uy = std::sin(phase + spin * .4f) * size;
+        const float wx = -uy * .48f * flat, wy = ux * .48f * flat;
+        Tint colour = colours[size_t(noise(i, 39) * 3.999f)];
+        const float shade = .72f + .28f * flat;
+        colour = colour * Tint{shade, shade, shade};
+        const Corner a = corner(v[0] + ux, v[1] + uy, v[2], colour, 1), b = corner(v[0] + wx, v[1] + wy, v[2], colour, 1);
+        const Corner d = corner(v[0] - ux, v[1] - uy, v[2], colour, 1), e = corner(v[0] - wx, v[1] - wy, v[2], colour, 1);
+        out_(id_, a, b, d), out_(id_ + 1, a, d, e);
+    }
+    // A bank of mist, wide and low. Faint near the camera and at the edges of the box, where it comes and goes.
+    void puff(uint32_t i) {
+        const P speed = {.35f + 3.5f * air_.wind * air_.wind, 0, .12f};
+        const P p = place(i, 41, speed), v = to_view(p);
+        const float rx = (3.0f + 2.5f * noise(i, 44)) * unit_;
+        if (!near_picture(v, rx)) return;
+        float edge = 1;
+        for (size_t a = 0; a < 3; a++) edge *= std::clamp((.5f - std::fabs(p[a] - middle_[a]) / box_) * 6, 0.0f, 1.0f);
+        const float ahead = std::clamp((-v[2] / c_.look - .45f) / .30f, 0.0f, 1.0f);
+        const float alpha = .30f * air_.fog * edge * ahead;
+        if (alpha > .004f) disc<int(kPuffSides)>(v, rx, 0, 2.4f, {.93f, .95f, .98f}, alpha);
+    }
+
+    const Camera &c_;
+    const Air air_;
+    const Tint light_;
+    const double t_;
+    Triangle &out_;
+    const float unit_;
+    std::array<float, 3> middle_{};
+    float box_ = 0;
+    uint32_t id_ = 0; // of the next triangle: a particle's own are the same ones at every frame
+};
+// `out` takes a triangle's number (below kFallingTriangles, always the same for a given particle) and its corners.
+inline constexpr uint32_t kFallingTriangles = Falling<void (*)(uint32_t, const Corner &, const Corner &, const Corner &)>::kTriangles;
+template <class Triangle>
+void falling(const Camera &c, const Air &air, Tint light, double seconds, Triangle &&out) {
+    Falling<Triangle>(c, air, light, seconds, std::forward<Triangle>(out)).draw();
+}
 
 } // namespace pica::weather

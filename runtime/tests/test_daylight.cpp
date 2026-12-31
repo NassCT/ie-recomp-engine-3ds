@@ -1,81 +1,70 @@
 #include "video/daylight.h"
 
 #include <cassert>
-#include <cmath>
 #include <cstdio>
-#include <limits>
 #include <map>
+#include <string>
 
-namespace dl = pica::daylight;
-struct Memory {
+namespace d = pica::daylight;
+
+// The game's memory, as far as these reads go.
+struct Mem {
     std::map<uint32_t, uint8_t> bytes;
-    bool readable(uint32_t a, uint32_t n) const {
-        for (uint32_t i = 0; i < n; ++i) if (!bytes.count(a + i)) return false;
-        return true;
-    }
-    uint8_t u8(uint32_t a) const { return bytes.at(a); }
-    uint32_t u32(uint32_t a) const {
-        return uint32_t(u8(a)) | uint32_t(u8(a + 1)) << 8 | uint32_t(u8(a + 2)) << 16 | uint32_t(u8(a + 3)) << 24;
-    }
-    void fill(uint32_t a, unsigned n) { for (unsigned i = 0; i < n; ++i) bytes[a + i] = 0; }
-    void w32(uint32_t a, uint32_t v) { for (unsigned i = 0; i < 4; ++i) bytes[a + i] = uint8_t(v >> (8 * i)); }
-    void map(std::string_view s) {
-        fill(dl::kMapDirty, 15);
-        for (unsigned i = 0; i < 10 && i < s.size(); ++i) bytes[dl::kMapLabel + i] = uint8_t(s[i]);
-    }
+    bool mapped = true;
+    bool readable(uint32_t, uint32_t) const { return mapped; }
+    uint8_t u8(uint32_t a) const { const auto i = bytes.find(a); return i == bytes.end() ? uint8_t(0) : i->second; }
+    uint32_t u32(uint32_t a) const { return u8(a) | uint32_t(u8(a + 1)) << 8 | uint32_t(u8(a + 2)) << 16 | uint32_t(u8(a + 3)) << 24; }
+    void text(uint32_t a, const std::string &s) { for (size_t i = 0; i <= s.size(); i++) bytes[a + uint32_t(i)] = i < s.size() ? uint8_t(s[i]) : uint8_t(0); }
+    void word(uint32_t a, uint32_t v) { for (uint32_t i = 0; i < 4; i++) bytes[a + i] = uint8_t(v >> (8 * i)); }
 };
 
 int main() {
-    Memory m;
-    assert(!dl::outdoor_field(m));
-    constexpr uint32_t field = 0x15000000;
-    m.fill(dl::kScene, 2); m.bytes[dl::kScene] = 3;
-    m.w32(dl::kField, field); m.fill(field, dl::kBag + 9); m.w32(field, dl::kFieldClass);
-    // Verified real Mark's Street free-field object: state 0, X bag sprite 6 shown.
-    m.bytes[field + dl::kFieldState] = 0;
-    m.bytes[field + dl::kBag + 3] = 4;
-    m.bytes[field + dl::kBag + 6] = 6;
-    m.bytes[field + dl::kBag + 8] = 1;
-    m.w32(dl::kMenu, 0); m.fill(dl::kFade, 9); m.map("mr02b05_mn");
-    assert(dl::outdoor_field(m));
-    // These are actual indoor/cave/sewer identifiers, including misleading 'b' maps.
-    for (auto map : {"mr02i12_mn", "mr19i01_mn", "mr16b40_mn", "mr35b12_mn", "mr32b11_mn", "mr88b42_mn", "unknown_mn"}) {
-        m.map(map); assert(!dl::outdoor_field(m));
-    }
-    m.map("mr02b15_mn"); assert(dl::outdoor_field(m));
-    m.bytes[dl::kMapDirty] = 1; assert(!dl::outdoor_field(m)); m.bytes[dl::kMapDirty] = 0;
-    m.bytes[dl::kPending] = 2; assert(!dl::outdoor_field(m)); m.bytes[dl::kPending] = 0;
-    m.w32(dl::kMenu, 1); assert(!dl::outdoor_field(m)); m.w32(dl::kMenu, 0);
-    m.bytes[dl::kFade + 8] = 1; assert(!dl::outdoor_field(m)); m.bytes[dl::kFade + 8] = 0;
-    m.bytes[field + dl::kFieldState] = 13; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kFieldState] = 0;
-    m.bytes[field + dl::kBag + 8] = 0; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 8] = 1;
-    m.bytes[field + dl::kBag + 3] = 2; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 3] = 4;
-    m.bytes[field + dl::kBag + 6] = 0; assert(!dl::outdoor_field(m)); m.bytes[field + dl::kBag + 6] = 6;
-    assert(dl::outdoor_field(m));
-    m.w32(field, 0xDEADBEEF); assert(!dl::outdoor_field(m)); m.w32(field, dl::kFieldClass);
-    m.bytes[dl::kScene] = 2; assert(!dl::outdoor_field(m)); m.bytes[dl::kScene] = 3;
-    m.bytes.erase(dl::kMapLabel + 10); assert(!dl::outdoor_field(m));
+    Mem m;
+    m.bytes[d::kScene] = 3;
+    m.text(d::kMap, "mr02b05"), m.text(d::kMapLabel, "mr02b05_mn");
+    assert(d::where(m).place == d::Place::Day && d::where(m).name() == "mr02b05");
+    m.bytes[d::kScene] = 1; // a match, the title screen
+    assert(d::where(m).place == d::Place::None);
+    m.bytes[d::kScene] = 3;
+    m.text(d::kMap, "mr10b05"); // the closing scenes: a map the minimap does not name
+    assert(d::where(m).place == d::Place::None);
+    m.text(d::kMapLabel, "mr10b05_mn");
+    assert(d::where(m).place == d::Place::Day && d::cold(d::where(m).name()));
+    m.mapped = false;
+    assert(d::where(m).place == d::Place::None);
 
-    assert(dl::mode_from_name("bad") == dl::Mode::Default);
-    assert(!dl::tint(dl::Mode::Default, UINT64_MAX).active());
-    assert(!dl::tint(dl::Mode::Dynamic, 0).active()); // noon
-    const auto dusk = dl::tint(dl::Mode::Dynamic, 7 * 60), manual = dl::tint(dl::Mode::Sunset, 123);
-    assert(dusk.r == manual.r && dusk.g == manual.g && dusk.b == manual.b && manual.active());
-    assert(dl::tint(dl::Mode::Dynamic, 12 * 60).active()); // midnight
-    for (uint64_t t = 0; t < 24 * 60; ++t) {
-        const auto a = dl::tint(dl::Mode::Dynamic, t), b = dl::tint(dl::Mode::Dynamic, t + 1), loop = dl::tint(dl::Mode::Dynamic, t + 24 * 60);
-        assert(a.r >= .7f && a.r <= 1 && a.g >= .7f && a.g <= 1 && a.b >= .7f && a.b <= 1);
-        assert(std::fabs(a.r - b.r) < .01f && std::fabs(a.g - b.g) < .01f && std::fabs(a.b - b.b) < .01f);
-        assert(a.r == loop.r && a.g == loop.g && a.b == loop.b);
+    // interiors, the Sea Turtle's own mist, Mount Magnitude, unknown and cut names stay as they are
+    for (const char *map : {"mr02i05", "mr33b11", "mr33b20", "mr34b12", "mr32b14", "mr31b16", "mr99b99", "mr02b0", " mr02b0", "02b05 m", ""})
+        assert(d::place_of(map) == d::Place::None);
+    assert(d::place_of("mr01b07") == d::Place::Day && d::place_of("mr88b51") == d::Place::Day);
+    assert(d::place_of("mr02b91") == d::Place::Evening && d::place_of("mr88b03") == d::Place::Evening);
+    assert(d::place_of("mr10b03") == d::Place::Night && d::place_of("mr88b01") == d::Place::Night);
+    assert(!d::cold("mr02b05"));
+
+    // the camera
+    m.mapped = true;
+    m.word(d::kCamera, 0x149BB180);
+    const float at[6] = {-8, 17.75f, 12.5f, -8, .25f, -10};
+    for (uint32_t i = 0; i < 6; i++) m.word(0x149BB180 + d::kCameraEye + 4 * i, uint32_t(int32_t(at[i] * 4096)));
+    const d::Look look = d::look_of(m);
+    assert(look.eye[1] == 17.75f && look.at[2] == -10 && std::fabs(look.distance() - std::hypot(17.5f, 22.5f)) < 1e-3f);
+    m.word(d::kCamera, 0);
+    assert(d::look_of(m).distance() == 0);
+
+    // a day goes round without a jump, from an untouched noon; a place painted at another hour keeps it
+    assert(!d::tint(d::Mode::Dynamic, d::Place::Day, 0).active());
+    d::Tint last = d::tint(d::Mode::Dynamic, d::Place::Day, 0);
+    for (int s = 1; s <= 2 * 24 * 60; s++) {
+        const d::Tint now = d::tint(d::Mode::Dynamic, d::Place::Day, s);
+        assert(std::fabs(now.r - last.r) < .02f && std::fabs(now.g - last.g) < .02f && std::fabs(now.b - last.b) < .02f);
+        assert(now.r > .4f && now.r <= 1 && now.g > .4f && now.g <= 1 && now.b > .4f && now.b <= 1);
+        last = now;
     }
-    assert(dl::world_triangle(true, true, false, 1, 2, 3));
-    assert(!dl::world_triangle(true, true, false, 1, 1, 1)); // flat UI even when it uses depth
-    assert(!dl::world_triangle(true, false, false, 1, 2, 3));
-    assert(!dl::world_triangle(false, true, false, 1, 2, 3)); // upper/minimap LCD
-    assert(!dl::world_triangle(true, true, true, 1, 2, 3)); // fullscreen effect
-    assert(!dl::world_triangle(true, true, false, std::numeric_limits<float>::quiet_NaN(), 2, 3));
-    float rgba[4] = {.5f, .5f, .5f, .25f};
-    dl::light_rgb(manual, rgba);
-    assert(rgba[0] == .5f && rgba[1] < .5f && rgba[2] < rgba[1] && rgba[3] == .25f);
-    std::puts("daylight: outdoor guards, 24-minute cycle, RGB/alpha and UI separation passed");
+    for (const auto mode : {d::Mode::Dynamic, d::Mode::Sunset, d::Mode::Dawn, d::Mode::Night}) {
+        assert(!d::tint(mode, d::Place::Evening, 500).active() && !d::tint(mode, d::Place::Night, 500).active());
+        assert(d::mode_from_name(d::name(mode)) == mode);
+    }
+    assert(d::mode_from_name("bogus") == d::Mode::Default && !d::tint(d::Mode::Default, d::Place::Day, 700).active());
+    assert(d::painted(d::Place::Night).active() && !d::painted(d::Place::Day).active());
+    std::puts("daylight: ok");
 }

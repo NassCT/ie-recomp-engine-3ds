@@ -1403,14 +1403,10 @@ void begin_draw() {
 void end_draw() {
     if (gpu::active()) return gpu::end_draw();
     if (cur.skip || triangles.empty()) return;
-    // The guest's own fog always wins. The extra weather uses its exact per-fragment fog
-    // stage, with a separate immutable host table, only after all triangles were confirmed.
-    if (!cur.fog && cur.depth && cur.depth_test && weather_draw_allowed()) {
-        const auto &fog = weather_candidate();
-        cur.fog = true;
-        cur.fog_flip = fog.flipped;
-        cur.fog_color = {fog.color[0], fog.color[1], fog.color[2], 255};
-        cur.fog_lut = weather::table(fog.level);
+    if (!cur.fog && cur.depth && added_mist_allowed()) { // the PICA's own fog stage, with our table
+        cur.fog = true, cur.fog_flip = false;
+        cur.fog_color = {added_mist()->color[0], added_mist()->color[1], added_mist()->color[2], 255};
+        cur.fog_lut = added_mist()->table;
     }
     for (const Triangle &t : triangles) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
     batch.push_back({cur, std::move(triangles)});

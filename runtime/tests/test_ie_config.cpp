@@ -832,7 +832,7 @@ static void test_daylight_config() {
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "dynamic");
-    v.sky_time = "bogus"; v.sky_weather = "rain";
+    v.sky_time = "bogus"; v.sky_weather = "hail";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
