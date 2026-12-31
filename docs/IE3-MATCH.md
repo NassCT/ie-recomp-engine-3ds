@@ -346,3 +346,10 @@ The words at the end of a match of four are sprite 1 of the field's screen, a 32
 
 - The other decisions (pass, shot), the half-time side change in the map (the keepers are read live, so the statistics follow it).
 - *Bomb Blast* / *Lightning Bolt* (`inazuma3` tree) and the Japanese cartridges: not measured.
+
+## The stadium
+
+`logic/fieldinf.dat` holds the 148 stadiums: rows of `0x180` bytes from offset `0x480`, with the pitch's name (7
+letters, `mf15g01`), the name of its stage at `+0x10` and the stadium's name at `+0x90` (Shift-JIS). During a match
+(scene `0x08B1E465` = 2) the row played in is at `0x08B44340`. Changing that row of the file through a local mod opens
+any stadium in the first 4v4: this is how the pitches of `daylight::pitch_of` were looked at.

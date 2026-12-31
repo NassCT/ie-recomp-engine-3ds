@@ -33,6 +33,13 @@ inline constexpr uint32_t kCamera = 0x08B1E100u, kCameraEye = 0x40;
 // The hour the game itself painted a place at. None: inside, unknown, or a place with a weather of its own.
 enum class Place { None, Day, Evening, Night };
 
+// A name of 7 letters in a list of them, each with a space before and after.
+inline bool among(std::string_view list, std::string_view name) {
+    for (size_t at = 1; name.size() == 7 && at + 7 < list.size(); at += 8)
+        if (list.substr(at, 7) == name) return true;
+    return false;
+}
+
 // Each map was opened in the game and looked at. Left out on purpose: the interiors, caves and towers; the Sea Turtle's
 // path (mr33b11 to b20), where the game draws its own mist; Mount Magnitude; the maps not seen. An unknown map stays
 // as it is.
@@ -47,19 +54,29 @@ inline Place place_of(std::string_view map) {
         " mr33b07 mr33b08 mr88b40 mr88b41 mr88b42 mr88b51 ";
     constexpr std::string_view evening = " mr02b91 mr14b01 mr14b02 mr28b01 mr28b02 mr88b02 mr88b03 ";
     constexpr std::string_view night = " mr10b03 mr16b01 mr16b02 mr16b03 mr20b02 mr88b01 ";
-    if (map.size() != 7) return Place::None;
-    const auto among = [&](std::string_view list) {
-        for (size_t at = 1; at + 7 < list.size(); at += 8)
-            if (list.substr(at, 7) == map) return true;
-        return false;
-    };
-    return among(day) ? Place::Day : among(evening) ? Place::Evening : among(night) ? Place::Night : Place::None;
+    return among(day, map) ? Place::Day : among(evening, map) ? Place::Evening : among(night, map) ? Place::Night : Place::None;
 }
 // The snow country: the changing weather brings snow there rather than rain.
-inline bool cold(std::string_view map) { return map.substr(0, 5) == "mr10b"; }
+inline bool cold(std::string_view map) { return map.substr(0, 5) == "mr10b" || among(" mf18g01 mf30g01 mf33g01 mf64g01 mf71g01 ", map); }
 
+// The matches: the scene, then the record of the stadium played in, which starts with the name of its pitch.
+inline constexpr uint32_t kMatchScene = 2, kPitch = 0x08B44340u;
+// Each was played in and its scenes looked at. Left out: the stadiums with a roof, the warehouses, caves and corridors,
+// the trainings, the pitches that show nothing, the fields of fire and of ice of the end. An unknown one stays as it is.
+inline Place pitch_of(std::string_view pitch) {
+    constexpr std::string_view day =
+        " mf03g11 mf04g11 mf05g11 mf06g01 mf06g11 mf07g01 mf07g11 mf08g01 mf08g11 mf09g01 mf10g01 mf11g01 mf12g01 mf13g01"
+        " mf15g01 mf17g01 mf18g01 mf18g11 mf19g01 mf21g01 mf21g11 mf23g01 mf24g01 mf25g01 mf28g01 mf29g01 mf29g11 mf30g11"
+        " mf31g01 mf31g11 mf32g01 mf32g11 mf33g01 mf35g01 mf35g11 mf36g11 mf39g11 mf40g11 mf41g11 mf42g11 mf43g11 mf44g11"
+        " mf45g11 mf46g11 mf47g11 mf48g11 mf50g11 mf53g01 mf54g01 mf55g01 mf56g01 mf57g01 mf59g01 mf61g01 mf63g01 mf64g01"
+        " mf65g01 mf65g11 mf66g01 mf68g01 mf68g11 mf69g11 mf71g01 mf71g11 mf85g11 mf86g11 ";
+    constexpr std::string_view evening = " mf17g11 mf22g01 mf34g01 mf67g01 ";
+    constexpr std::string_view night = " mf10g11 mf16g01 mf24g11 mf25g11 mf30g01 mf69g01 mf70g01 mf70g11 ";
+    return among(day, pitch) ? Place::Day : among(evening, pitch) ? Place::Evening : among(night, pitch) ? Place::Night : Place::None;
+}
 struct Where {
     Place place = Place::None;
+    bool match = false;
     std::array<char, 7> map{};
     std::string_view name() const { return {map.data(), map.size()}; }
 };
@@ -69,7 +86,15 @@ struct Where {
 // nothing is added.
 template <class Mem>
 Where where(const Mem &m) {
-    if (!m.readable(kScene, 1) || m.u8(kScene) != kFieldScene || !m.readable(kMap, 8) || !m.readable(kMapLabel, 7) || m.u8(kMap + 7) != 0) return {};
+    if (!m.readable(kScene, 1)) return {};
+    if (m.u8(kScene) == kMatchScene) {
+        if (!m.readable(kPitch, 8) || m.u8(kPitch + 7) != 0) return {};
+        Where w;
+        for (uint32_t i = 0; i < w.map.size(); i++) w.map[i] = char(m.u8(kPitch + i));
+        w.place = pitch_of(w.name()), w.match = true;
+        return w;
+    }
+    if (m.u8(kScene) != kFieldScene || !m.readable(kMap, 8) || !m.readable(kMapLabel, 7) || m.u8(kMap + 7) != 0) return {};
     Where w;
     for (uint32_t i = 0; i < w.map.size(); i++) {
         w.map[i] = char(m.u8(kMap + i));
