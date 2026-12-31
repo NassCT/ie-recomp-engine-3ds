@@ -458,6 +458,7 @@ add_executable(test_wave4_hle
     runtime/src/hle/frd.cpp
     runtime/src/hle/shared_font.cpp
     runtime/src/hle/hid.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/hle/dsp.cpp
     runtime/src/audio/dsp_hle.cpp
 )
