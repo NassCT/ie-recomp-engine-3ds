@@ -5592,13 +5592,15 @@ void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v
 }
 
 double g_fps_counter = -1; // set_fps_counter
+bool g_fps_page = false;
 
 // The pictures per second, under the speedrun timer when it has the same corner (the DS engine's fps_counter).
-void draw_fps_counter(ImDrawList *dl, float top) {
+void draw_fps_counter(ImDrawList *dl, float top, float width) {
     char text[16];
     std::snprintf(text, sizeof text, "%.0f FPS", g_fps_counter);
     const float pad = U(6);
-    const ImVec2 t = text_size(g_st.fonts.heavy, 12, text), lo(U(10), top);
+    const ImVec2 t = text_size(g_st.fonts.heavy, 12, text);
+    const ImVec2 lo = g_fps_page ? ImVec2((width - t.x) / 2 - pad, U(2)) : ImVec2(U(10), top); // above a page's title and words
     dl->AddRectFilled(lo, ImVec2(lo.x + t.x + pad * 2, lo.y + t.y + pad), rgba(6, 14, 40, 0.72f), U(3));
     text_at(dl, g_st.fonts.heavy, 12, ImVec2(lo.x + pad, lo.y + pad / 2), IM_COL32_WHITE, text);
 }
@@ -5608,7 +5610,7 @@ int corner_index(const std::string &corner) {
 }
 } // namespace
 
-void set_fps_counter(double fps) { g_fps_counter = fps; }
+void set_fps_counter(double fps, bool page) { g_fps_counter = fps, g_fps_page = page; }
 
 bool hud_speedrun_wanted() {
     if (speedrun::take_card()) g_card_since = SDL_GetTicksNS();
@@ -5753,7 +5755,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     const int corner = corner_index(settings().speedrun_corner);
     const float timer_foot = show_timer ? draw_speedrun_overlay(dl, screen, speedrun::timer(), corner) : 0;
-    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10));
+    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10), screen.x);
     if (card > 0) {
         speedrun::MatchView v;
         if (speedrun::match_view(v)) draw_match_card(dl, screen, v, card);
