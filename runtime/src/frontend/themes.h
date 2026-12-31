@@ -291,7 +291,7 @@ struct Sheet {
         if (areas.ok >= 0) return button(cx - 85, ui::L("OK"), true, areas.ok);
         button(cx - 190, ui::L("Yes"), yes, areas.yes), button(cx + 20, ui::L("No"), !yes, areas.no);
     }
-    // On the side where no line can be under the answers: a second click would be one.
+    // On the side where a second click on an answer does nothing: no line that buys or gives under them.
     void question(const std::string &text, float cx, bool yes, KitAnswers areas) const {
         veil();
         panel(cx - 288, 260, 576, 190);

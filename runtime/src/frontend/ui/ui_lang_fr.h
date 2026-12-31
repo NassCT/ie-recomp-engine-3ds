@@ -1133,6 +1133,8 @@ inline constexpr UiText kUiFrench[] = {
      "Aucun temps intermédiaire pour l'instant : ils arrivent tout seuls, à chaque chapitre et à chaque match gagné."},
     {"No. %d",
      "n° %d"},
+    {"Nobody in the reserve.",
+     "Personne en réserve."},
     {"Nobody.",
      "Personne."},
     {"None",

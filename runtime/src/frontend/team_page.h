@@ -947,7 +947,7 @@ int draw_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse &m
         }
         // A click beside what is open closes it.
         if (!free && (mouse.clicked || mouse.menu) && menu_before < 0 && g_kit.clicked < 0) g_kit.clicked = kTeamBack;
-        team_drag(v, free, ImVec2(x0, list_y), ImVec2(x1, f.H), [&](const TeamPlayer &who, ImVec2 m) { // a plate that follows the mouse
+        team_drag(v, free, ImVec2(0, list_y), ImVec2(f.W, f.H), [&](const TeamPlayer &who, ImVec2 m) { // a plate that follows the mouse
             const float high = plate * 0.31f;
             const ImVec2 lo(m.x - plate * 0.3f, m.y - high * 0.6f), hi(lo.x + plate, lo.y + high);
             TeamView held;

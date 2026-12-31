@@ -1133,6 +1133,8 @@ inline constexpr UiText kUiGerman[] = {
      "Noch keine Zwischenzeit: Sie kommen von selbst, bei jedem Kapitel und jedem gewonnenen Spiel."},
     {"No. %d",
      "Nr. %d"},
+    {"Nobody in the reserve.",
+     "Niemand in der Reserve."},
     {"Nobody.",
      "Niemand."},
     {"None",

@@ -1133,6 +1133,8 @@ inline constexpr UiText kUiSpanish[] = {
      "Aún no hay parciales: llegan solos, en cada capítulo y en cada partido ganado."},
     {"No. %d",
      "n.º %d"},
+    {"Nobody in the reserve.",
+     "No hay nadie en la reserva."},
     {"Nobody.",
      "Nadie."},
     {"None",

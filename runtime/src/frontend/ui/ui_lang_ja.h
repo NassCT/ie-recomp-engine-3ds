@@ -1133,6 +1133,8 @@ inline constexpr UiText kUiJapanese[] = {
      "スプリットはまだありません。章ごとと試合クリアごとに自動で入ります。"},
     {"No. %d",
      "No.%d"},
+    {"Nobody in the reserve.",
+     "控えに選手がいない。"},
     {"Nobody.",
      "だれもいません。"},
     {"None",

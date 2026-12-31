@@ -41,27 +41,27 @@ void sheet_place_marks(const Sheet &b, const TeamView &v, const TeamPlayer &p, i
 
 // The place in letters on the console's yellow plate.
 void sheet_tag(const Sheet &b, float x, float cy, int position, ImU32 ink, ImU32 ground) {
-    b.box(x, cy - 12, 46, 24, ink), b.box(x + 3, cy - 9, 40, 18, ground);
-    b.say(x + 4, cy, 17, ink, kit_position(position, false), 38, 0.5f, Say::Bold);
+    b.box(x, cy - 12, 42, 24, ink), b.box(x + 2, cy - 10, 38, 20, ground);
+    b.say(x + 3, cy, 17, ink, kit_position(position, false), 36, 0.5f, Say::Bold);
 }
 
 // A line of the arcade look. `kind`: 0 on the pitch, 1 on the bench, 2 in the reserve.
 void sheet_line_place(const Sheet &b, SDL_Renderer *renderer, const TeamView &v, const TeamPlayer &p, int place, float x, float y, float w, int kind, bool free) {
     constexpr ImU32 kRow[3] = {rgba(222, 82, 0), rgba(160, 56, 10), kAsh}, kCell[3] = {rgba(198, 66, 0), rgba(134, 44, 8), kAshCell};
-    constexpr float h = 46, face = 96, number = 46;
+    constexpr float h = 46, face = 88, number = 42;
     const ImU32 line = kind == 2 ? kAshDeep : b.look.line;
     const bool hover = place >= 0 && team_touch(p, place, b.at(x, y), b.at(x + w, y + h), free);
     b.box(x, y, w, h, line);
     b.box(x, y, face, h - 4, kCell[kind]), b.box(x + face + 4, y, w - face - number - 8, h - 4, kRow[kind]), b.box(x + w - number, y, number, h - 4, kCell[kind]);
     if (hover) b.box(x, y, w, h - 4, rgba(255, 255, 255, 0.16f));
     if (p.uid) {
-        const float cy = y + 21, name = x + face + 12, end = x + w - number - 8;
-        sheet_tag(b, x + 4, cy, p.position, kind == 2 ? kAshInk : kPale, kind == 2 ? kAshDeep : line);
-        b.picture(renderer, p, x + 52, y, 42, 42);
-        const float badge = p.captain || p.locked ? 22.0f : 0.0f;
-        b.say(name, cy, 25, IM_COL32_WHITE, p.name.c_str(), end - badge - name, 0, Say::Bold);
-        if (p.captain) b.say(end - 18, cy, 22, kPale, "C", 18, 0.5f, Say::Bold);
-        else if (p.locked) b.mark("lock", end - 9, cy, 18, IM_COL32_WHITE, kRow[kind]);
+        const float cy = y + 21, name = x + face + 11, end = x + w - number - 8;
+        sheet_tag(b, x + 3, cy, p.position, kind == 2 ? kAshInk : kPale, kind == 2 ? kAshDeep : line);
+        b.picture(renderer, p, x + 46, y, 42, 42);
+        b.say(name, cy, 24, IM_COL32_WHITE, p.name.c_str(), end - name, 0, Say::Bold);
+        if (p.captain || p.locked) b.box(x + face - 18, y, 18, 18, kSun);
+        if (p.captain) b.say(x + face - 18, y + 9, 16, kNight, "C", 18, 0.5f, Say::Bold);
+        else if (p.locked) b.mark("lock", x + face - 9, y + 9, 13, kNight, kSun);
         const SheetNumber n = sheet_number(v, p, place);
         if (n.sign) b.box(x + w - number, y, number, h - 4, n.sign > 0 ? rgba(24, 132, 58) : rgba(140, 16, 24));
         b.say(x + w - number + 2, cy, 23, IM_COL32_WHITE, n.text, number - 4, 0.5f, Say::Bold);
@@ -404,12 +404,12 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
     // The two lists, and what is over them.
     const TeamGrid &g = v.grid;
     const int lines = kTeamPlayers / std::max(1, g.across);
-    const float step = orange ? 46 : 122, list_x = orange ? 588 : 556, list_y = orange ? 142 : 126, list_w = orange ? 222 : kSheetCardW, head = orange ? 117 : 102;
+    const float step = orange ? 46 : 122, list_x = orange ? 572 : 556, list_y = orange ? 142 : 126, list_w = orange ? 238 : kSheetCardW, head = orange ? 117 : 102;
     const float list_b = list_y + step * float(g.rows);
     if (orange) b.box(36, 92, 792, 472, kEmberDeep), b.box(40, 96, 784, 464, kEmberList);
     const auto place_xy = [&](int i) {
         const int row = g.down ? i % lines : i / g.across, column = g.down ? i / lines : i % g.across;
-        return orange ? ImVec2(48 + 266 * float(column), list_y + step * float(row)) : ImVec2(44 + 123 * float(column), list_y + step * float(row));
+        return orange ? ImVec2(48 + 260 * float(column), list_y + step * float(row)) : ImVec2(44 + 123 * float(column), list_y + step * float(row));
     };
     {
         const float first = orange ? 52 : 44;
@@ -419,7 +419,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
         x += b.say(x, head, 19, orange ? IM_COL32_WHITE : b.look.soft, ui::L("Bench"), 90, 0, Say::Bold) + 22;
         if (std::any_of(std::begin(v.team), std::end(v.team), [](const TeamPlayer &p) { return p.walking; })) {
             b.box(x, head - 2, 18, 4, kWalks), x += 26;
-            b.say(x, head, 19, orange ? IM_COL32_WHITE : b.look.soft, ui::L("walks with you"), (orange ? 566 : 530) - x, 0, Say::Bold);
+            b.say(x, head, 19, orange ? IM_COL32_WHITE : b.look.soft, ui::L("walks with you"), (orange ? 560 : 530) - x, 0, Say::Bold);
         }
     }
     const TeamPlayer nobody;
@@ -427,7 +427,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
         const int place = v.slot[i];
         const ImVec2 at = place_xy(i);
         const TeamPlayer &p = place >= 0 ? v.team[place] : nobody;
-        if (orange) sheet_line_place(b, renderer, v, p, place, at.x, at.y, 260, i >= kTeamEleven, free);
+        if (orange) sheet_line_place(b, renderer, v, p, place, at.x, at.y, 254, i >= kTeamEleven, free);
         else sheet_card_place(b, renderer, v, p, place, at.x, at.y, i >= kTeamEleven, free);
     }
     if (!orange) b.box(list_x - 12, list_y - 8, list_w + 32, list_b - list_y + 2, faded(sheet_reserve(b), 0.16f), 12);
@@ -440,7 +440,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
     team_bar(b.dl, v, b.at(orange ? 814 : 676, list_y), b.at(orange ? 821 : 684, list_b - 14), free);
 
     // The reserve's title, or the search in its place.
-    const float head_w = orange ? 232 : 144, head_x = orange ? list_x : list_x - 12;
+    const float head_w = orange ? 248 : 144, head_x = orange ? list_x : list_x - 12;
     const ImU32 purple = orange ? kAshInk : sheet_reserve(b);
     if (v.mode == TeamMode::Typing || !v.search.empty()) {
         const bool typing = v.mode == TeamMode::Typing;
@@ -453,7 +453,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
         if (!v.search.empty()) b.say(head_x + head_w - 28, head, 21, purple, "x", 24, 0.5f, Say::Bold);
     } else {
         const float sx = head_x + head_w - 30, used = b.say(head_x, head, orange ? 23 : 20, orange ? IM_COL32_WHITE : purple, ui::L("Reserve"), head_w - 74, 0, Say::Bold) + 6;
-        std::snprintf(text, sizeof text, v.found == v.reserve ? "%d" : "%d/%d", v.found, v.reserve);
+        std::snprintf(text, sizeof text, v.found == v.reserve || !orange ? "%d" : "%d/%d", v.found, v.reserve); // the cards' list is narrow
         b.say(head_x + used, head, 20, purple, text, sx - 4 - head_x - used, 0, Say::Bold);
         if (free && b.zone(sx, head - 15, 30, 30, kTeamSearch)) b.box(sx, head - 15, 30, 30, faded(purple, 0.35f), 4);
         b.mark("search", sx + 15, head, 19, purple, orange ? kEmberList : b.look.border);
@@ -464,7 +464,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
     const float under = orange ? 536 : 628;
     sheet_line_strengths(b, v, orange ? 52 : 44, under, orange ? 520 : 480);
     {
-        const float x = orange ? list_x : list_x - 12, w = orange ? 232 : 144;
+        const float x = orange ? list_x : list_x - 12, w = orange ? 248 : 144;
         const bool sorted = v.sort || v.position || v.element_shown, hover = filters && b.zone(x, under - 17, w, 34, v.mode == TeamMode::Arrange ? int(kTeamBack) : int(kTeamArrangeOpen));
         b.box(x, under - 17, w, 34, orange ? sorted || hover ? kAshCell : kAshDeep : sorted || hover ? rgba(110, 84, 196) : b.look.border, orange ? 0 : 6);
         const ImU32 ink = orange || sorted || hover ? IM_COL32_WHITE : purple;
@@ -523,7 +523,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
     const auto veil = [&](bool left) { // over one side: the other shows the choice
         const float middle = orange ? 838 : 700;
         if (left) b.box(orange ? 36 : 32, 84, middle - 36, 562, b.look.veil, b.orange ? 0 : 10);
-        else if (orange) b.box(580, 92, middle - 580, 472, b.look.veil), b.box(middle, 84, 418, 548, b.look.veil); // not the words under the lists
+        else if (orange) b.box(566, 92, middle - 566, 472, b.look.veil), b.box(middle, 84, 418, 548, b.look.veil); // not the words under the lists
         else b.box(538, 84, 718, 562, b.look.veil, 10);
     };
     constexpr float menu_x = 366, menu_y = 350;
@@ -557,7 +557,7 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
         TeamView alone;
         alone.place = alone.carried = -2;
         const float x = (m.x - b.ox) / b.s, y = (m.y - b.oy) / b.s;
-        if (orange) sheet_line_place(b, renderer, alone, held, -1, x - 80, y - 30, 260, 0, false), b.frame(x - 80, y - 34, 260, 50, 4, IM_COL32_WHITE);
+        if (orange) sheet_line_place(b, renderer, alone, held, -1, x - 80, y - 30, 254, 0, false), b.frame(x - 80, y - 34, 254, 50, 4, IM_COL32_WHITE);
         else sheet_card_place(b, renderer, alone, held, -1, x - 56, y - 60, false, false), b.frame(x - 60, y - 64, 120, 116, 4, kHeld, 12);
     });
     return b.end(v.dark);

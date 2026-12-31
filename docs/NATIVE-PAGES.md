@@ -11,21 +11,24 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 ## In the menu themes
 
-`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows four of these pages without `NTR_INTERFACE`, in the looks of the
-pause menu: **Equipment**, **Techniques**, **Formation** and the **shops** (`.themed` of `Screen::Where`). The other screens
-stay the console's. A hidden trial, as in the DS games' engine, whose layout they follow.
+`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows seven of these pages without `NTR_INTERFACE`, in the looks of the
+pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation** and the **shops** (`.themed` of `Screen::Where`). The other screens
+stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen |
-| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h` | the pages, over the same views and click areas as the older ones |
+| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h` | the pages, over the same views and click areas as the older ones |
+
+The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
+each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
 
 A page closed stays black for three frames (`Screen::leave`), or the frame of the game's small screen would flash before the
 next one. High contrast gives the dark cards on black. A window that is not 16:9 keeps the sheet whole, the ground goes on around it.
 
-Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught and
-sold for real; the openings and closings frame by frame; 4:3. Not seen: a real gamepad or touch screen, Windows, the other editions.
+Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught, given, thrown away and
+sold for real, a real save; the openings and closings frame by frame; 4:3, 21:9; the second window. Not seen: a real gamepad or touch screen, Windows, the other editions.
 
 ## How it works
 
