@@ -395,10 +395,18 @@ void log_guest_threads() {
     std::fclose(tmp);
 }
 
-// the save the game reads: its save folder's ina3*_save.dat (empty for a new game)
+// The save the game reads (empty for a new game). GO writes its header at first boot,
+// but only a real save creates game.ie4; the two files belong together.
 std::filesystem::path game_save_file(uint64_t program_id) {
     std::error_code ec;
     const std::filesystem::path dir = save_folder(program_id);
+    if (const KnownDump *d = find_dump(program_id); d && std::strcmp(d->game, "iego") == 0) {
+        const auto game = dir / "game.ie4", head = dir / "head.ie4";
+        if (std::filesystem::is_regular_file(game, ec) && !ec && std::filesystem::file_size(game, ec) > 0 && !ec &&
+            std::filesystem::is_regular_file(head, ec) && !ec && std::filesystem::file_size(head, ec) > 0 && !ec)
+            return game;
+        return {};
+    }
     for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = e.path().filename().string();
         if (e.is_regular_file(ec) && achievements::is_ie3_save_filename(name)) return e.path();
@@ -2196,14 +2204,25 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto init_achievements_runtime = [&](uint64_t program_id, const KnownDump *known) {
         std::filesystem::path exe_dir;
         if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
-        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         auto &ach = achievements::manager();
+        const char *tile = ie_recomp_tile_slug(program_id);
+        if (!tile) {
+            // No GO achievements are defined; don't load IE3 progress or open an unsupported hub session.
+            ach.load_definitions({});
+            ach.load_state({});
+            if (known && std::strcmp(known->game, "iego") == 0) {
+                hle::fs::set_save_write_callback([](const std::filesystem::path &path, uint64_t bytes) {
+                    // head.ie4 exists even for a new game; only the non-empty gameplay file counts as a save.
+                    if (bytes && path.filename() == "game.ie4") session::game_saved();
+                });
+            }
+            return;
+        }
+        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         const bool loaded = !def_path.empty() && ach.load_definitions(def_path);
         const std::filesystem::path state_path = platform::game_dir(program_id) / "achievements.json";
         ach.load_state(state_path);
-        const char *tile = ie_recomp_tile_slug(program_id);
-        if (!tile) tile = ie_stem(program_id);
-        const std::string rl_game = tile ? (std::string("ie-recomp--") + tile) : std::string("ie-recomp--ie3");
+        const std::string rl_game = std::string("ie-recomp--") + tile;
         const std::string rl_ver = (known && known->version && *known->version) ? known->version : "ie3_eur";
         ach.set_rl_info(rl_game, rl_ver);
         ach.init_rl_session();

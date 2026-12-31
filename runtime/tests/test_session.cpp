@@ -59,6 +59,44 @@ void test_parse_and_format() {
     check(!session::parse_range("1-2:JUMP", from, to, back), "unknown name refused");
 }
 
+void test_go_initial_save_pair() {
+    // These are synthetic bytes, not game data. Both pieces, with the original names in the replay,
+    // must survive for playback from a separate save directory.
+    session::reset_for_test();
+    const fs::path data = fresh_dir("go-save-pair");
+    fs::create_directories(data);
+    const auto head = data / "head.ie4", game = data / "game.ie4";
+    std::ofstream(head, std::ios::binary) << "HEAD";
+    std::ofstream(game, std::ios::binary) << "GAME";
+    session::Options o;
+    o.logs = session::logs_dir(data);
+    o.record = true;
+    session::begin(o);
+    session::replay_initial_save(game);
+    session::end("test complete");
+    const auto id = session::id();
+    const auto folder = o.logs / "replays";
+    check(read_all(folder / (id + ".head-ie4")) == "HEAD", "GO header copied");
+    check(read_all(folder / (id + ".game-ie4")) == "GAME", "GO gameplay file copied");
+    check(contains(read_all(folder / (id + ".txt")), "# save " + id + ".head-ie4 as head.ie4 and " + id + ".game-ie4 as game.ie4"), "GO replay names both files");
+    session::reset_for_test();
+    // An orphan gameplay file is not a complete replay snapshot.
+    const auto incomplete = data / "incomplete";
+    fs::create_directories(incomplete);
+    std::ofstream(incomplete / "game.ie4", std::ios::binary) << "GAME";
+    o.logs = session::logs_dir(incomplete);
+    session::begin(o);
+    session::replay_initial_save(incomplete / "game.ie4");
+    session::end("test complete");
+    const auto incomplete_id = session::id();
+    const auto incomplete_folder = o.logs / "replays";
+    check(!fs::exists(incomplete_folder / (incomplete_id + ".head-ie4")), "no orphan GO header copy");
+    check(!fs::exists(incomplete_folder / (incomplete_id + ".game-ie4")), "no orphan GO gameplay copy");
+    check(contains(read_all(incomplete_folder / (incomplete_id + ".txt")), "# initial save pair could not be copied"), "incomplete pair not marked replayable");
+    session::reset_for_test();
+    fs::remove_all(data);
+}
+
 void test_session_files() {
     session::reset_for_test();
     const fs::path data = fresh_dir("files");
@@ -242,6 +280,7 @@ void test_build_version() {
 
 int main() {
     test_parse_and_format();
+    test_go_initial_save_pair();
     test_session_files();
     test_untracked_and_log_file_env();
     test_crashed();
