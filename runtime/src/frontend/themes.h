@@ -203,17 +203,17 @@ struct Sheet {
         dl->AddText(font, px, ImVec2(mid.x - ts.x / 2, mid.y - ts.y / 2), IM_COL32_WHITE, k.key.c_str());
     }
     // The player's own key for a control; its width.
-    float key(int control, float x, float cy, bool draw = true) const {
+    float key(int control, float x, float cy, bool draw = true, int named = 0) const {
         g_u = s * 0.8f;
-        const ControlKey k = control_key(control);
+        const ControlKey k = control_key(control, named);
         if (k && draw && k.pad) draw_control_key(dl, ox + x * s, oy + cy * s, k);
         else if (k && draw) cap(x, cy, k);
         g_u = s;
         return k.width / s;
     }
-    // What a key does now, clickable: from the right of the last line.
-    void action(int control, const char *label, int area, bool on = true) {
-        const float css = 22, kw = key(control, 0, 0, false), lw = wide(css, label, Say::Bold), w = 14 + (kw ? kw + 8 : 0) + lw + 16, h = 50, y = orange ? 641 : 650;
+    // What a key does now, clickable: from the right of the last line. `named`: of control_key().
+    void action(int control, const char *label, int area, bool on = true, int named = 0) {
+        const float css = 22, kw = key(control, 0, 0, false, named), lw = wide(css, label, Say::Bold), w = 14 + (kw ? kw + 8 : 0) + lw + 16, h = 50, y = orange ? 641 : 650;
         const float x = right - w;
         const bool hover = on && zone(x, y, w, h, area);
         if (orange) {
@@ -223,7 +223,7 @@ struct Sheet {
         } else if (hover) {
             box(x, y + 3, w, h - 6, look.border, 8);
         }
-        key(control, x + 14, y + h / 2);
+        key(control, x + 14, y + h / 2, true, named);
         say(x + 14 + (kw ? kw + 8 : 0), y + h / 2, css, orange ? on ? IM_COL32_WHITE : rgba(130, 130, 130) : on ? look.ink : look.off, label, lw + 1, 0, Say::Bold);
         right = x - (orange ? 16 : 6);
     }

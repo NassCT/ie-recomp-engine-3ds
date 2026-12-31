@@ -161,6 +161,7 @@ struct PageMouse {
 // shows its 3D. Returns the area the mouse did something on, -1: none.
 // The look the game's own menus have: 0: none, 1: the arcade one, 2: one with cards.
 int theme_look();
+bool touch_alone(); // a phone without a keyboard
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene);
 void forget_page(); // it has closed: its pictures leave the graphics card
 

@@ -6164,9 +6164,11 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_transfer.h"
 #include "themed_lineup.h"
 #include "themed_friendly.h"
+#include "themed_name.h"
 
 namespace frontend::pause_menu {
 
+bool touch_alone() { return SDL_HasScreenKeyboardSupport() && !SDL_HasKeyboard(); }
 int theme_look() { return !themed_menus() ? 0 : sheet_theme() == MenuTheme::Arcade ? 1 : 2; }
 
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene) {
@@ -6203,6 +6205,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
         case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
+        case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
         case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

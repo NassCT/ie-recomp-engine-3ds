@@ -4742,6 +4742,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!ev.key.repeat) pages::press(page.view, kTeamSearch);
                 return true;
             }
+            if (page.view.kind == pages::Kind::Name) {
+                const SDL_Keycode key = ev.key.key;
+                if ((key >= SDLK_F1 && key <= SDLK_F12) || (key >= SDLK_F13 && key <= SDLK_F24)) return false; // they write nothing: the shortcuts stay
+                if (key == SDLK_BACKSPACE) pages::press(page.view, kNameErase);
+                else if (ev.key.repeat) return true;
+                else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) pages::press(page.view, kNameOk);
+                else if (key == SDLK_ESCAPE) pages::press(page.view, kNameBack);
+                return true;
+            }
             switch (ev.key.key) {
             case SDLK_BACKSPACE: pages::press(page.view, kTeamErase); break;
             case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_ESCAPE: case SDLK_DOWN: pages::press(page.view, kTeamSearchEnd); break;
@@ -4785,7 +4794,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!page.shown || page.view.behind) page.mouse = {};
             if (was && !page.shown) pause_menu::forget_page();
         }
-        const bool typing = live && page.shown && page.view.typing();
+        // The entry of a name has its own keys: no keyboard of a phone over them.
+        const bool own_keys = page.view.kind == game::pages::Kind::Name && pause_menu::touch_alone();
+        const bool typing = live && page.shown && page.view.typing() && !own_keys;
         if (typing != page.typing) {
             if (typing) SDL_StartTextInput(window);
             else SDL_StopTextInput(window);
