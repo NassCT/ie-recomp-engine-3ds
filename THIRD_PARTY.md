@@ -20,7 +20,7 @@ The project and runtime dependencies listed here use permissive open-source lice
 | **Inter** (outlines of its letters) | Copyright 2016 The Inter Project Authors ([rsms/inter](https://github.com/rsms/inter)) | SIL OFL 1.1 | `runtime/src/video/game_font.inc`, [`OFL-Inter.txt`](runtime/src/frontend/ui/fonts/OFL-Inter.txt) |
 | **Kanit** | Copyright 2020 The Kanit Project Authors ([cadsondemak/kanit](https://github.com/cadsondemak/kanit)) | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-Kanit.txt`](runtime/src/frontend/ui/fonts/OFL-Kanit.txt) |
 | **Noto Sans JP** (subset) | Copyright 2014–2021 Adobe (with Reserved Font Name 'Source') | SIL OFL 1.1 | `fonts_embedded.h`, [`OFL-NotoSansJP.txt`](runtime/src/frontend/ui/fonts/OFL-NotoSansJP.txt) |
-| **SDL3** | `3.4.16` in Linux CI ([libsdl.org](https://libsdl.org)) | zlib License | Linked at build time; staged in kits (`licenses/LICENSE-SDL3.txt`) |
+| **SDL3** | `3.4.16` in Linux CI, `3.4.22` in Windows CI ([libsdl.org](https://libsdl.org)) | zlib License | Linked at build time; staged in kits (`licenses/LICENSE-SDL3.txt`) |
 | **`memmap2`** | `0.9.11` (`Cargo.lock`) | MIT OR Apache-2.0 | Rust dependency of `tools/ctrx` (memory-mapped dump reading) |
 | **`libc`** | `0.2.191` (`Cargo.lock`) | MIT OR Apache-2.0 | Transitive Unix FFI dependency of `memmap2` in `tools/ctrx` |
 
@@ -110,7 +110,7 @@ Three open-source font families are embedded in `runtime/src/frontend/ui/fonts_e
 
 ## External libraries (linked at build time)
 
-- **SDL3** (`3.4.16` in Linux CI, [zlib License](https://libsdl.org/license.php)): windowing, `SDL_GPU` / `SDL_Renderer` backend, audio output, and controller input.
+- **SDL3** (`3.4.16` in Linux CI, `3.4.22` in Windows CI, [zlib License](https://libsdl.org/license.php)): windowing, `SDL_GPU` / `SDL_Renderer` backend, audio output, and controller input.
 - **`memmap2`** `0.9.11` (MIT OR Apache-2.0): memory-mapped dump reading in `tools/ctrx`.
 - **`libc`** `0.2.191` (MIT OR Apache-2.0): transitive Unix FFI crate used by `memmap2` in `tools/ctrx`.
 

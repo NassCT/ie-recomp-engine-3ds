@@ -8,10 +8,12 @@
 
 Refused: anything that could be game data or game code (a dump or title image, an unpacked
 RomFS or ExeFS, a CRO module, a save or savestate, the C the recompiler made from a game, a
-built game module), and a package without the clockwork program or its tools. The game is
-built on the player's PC from their own dump; packages and the repository hold only the
-project's own code.
+built game module), a package without the clockwork program or its tools, and a Windows
+program that needs a library neither Windows nor the package has (Microsoft's "Visual C++
+Redistributable": without it, the program does not start). The game is built on the player's PC from their own dump; packages and the repository hold only the project's
+own code.
 """
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,6 +31,8 @@ FORBIDDEN_PARTS = {"romfs", "exefs", "extracted", "generated", "savestates", "sy
 # Built game executables/modules: ie3*, yw*, blasters*, busters2*.
 GAME_STEM_PREFIXES = ("ie3", "ie3_eur", "yw1", "yw2", "yw3", "blasters", "busters2")
 BINARY_SUFFIXES = {"", ".exe", ".so", ".dll", ".dylib", ".pdb"}
+# Microsoft's C++ libraries, installed by its "Visual C++ Redistributable" only.
+VISUAL_CPP = ("msvcp", "vcruntime", "concrt")
 # The generated C is split in chunks: recomp_0000.c, cro_<module>_0000.c, and cro_<module>.h.
 GENERATED_PREFIXES = ("recomp_", "cro_")
 # The project's own sources that start like generated chunks.
@@ -78,6 +82,58 @@ def problems_in(names, package=True):
     return out
 
 
+def pe_imports(data):
+    """The libraries a Windows program or DLL names in its import table, lower case; [] when it is not one."""
+    try:
+        if data[:2] != b"MZ":
+            return []
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe:pe + 4] != b"PE\0\0":
+            return []
+        count, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+        header = pe + 24
+        directories = header + (112 if struct.unpack_from("<H", data, header)[0] == 0x20B else 96)
+        table = struct.unpack_from("<I", data, directories + 8)[0]
+        sections = [struct.unpack_from("<4I", data, header + optional + 40 * i + 8) for i in range(count)]
+
+        def at(address):
+            for size, start, raw_size, raw in sections:
+                if start <= address < start + max(size, raw_size):
+                    return raw + address - start
+            raise ValueError("address outside the sections")
+
+        out = []
+        if table:
+            entry = at(table)
+            while name := struct.unpack_from("<I", data, entry + 12)[0]:
+                begin = at(name)
+                out.append(data[begin:data.index(b"\0", begin)].decode("ascii").lower())
+                entry += 20
+        return out
+    except (struct.error, ValueError) as e:
+        raise ValueError(f"unreadable Windows program: {e}") from e
+
+
+def missing_libraries(path):
+    """The Visual C++ libraries a zip's Windows programs need and the zip does not have beside them."""
+    out = []
+    if not path.endswith(".zip"):
+        return out
+    with zipfile.ZipFile(path) as z:
+        here = {PurePosixPath(n).name.lower() for n in z.namelist()}
+        for name in z.namelist():
+            if PurePosixPath(name).suffix.lower() not in (".exe", ".dll"):
+                continue
+            try:
+                needed = pe_imports(z.read(name))
+            except ValueError as e:
+                out.append(f"{name}: {e}")
+                continue
+            out += [f"{name} needs {lib}, which a PC may not have" for lib in needed
+                    if lib.startswith(VISUAL_CPP) and lib not in here]
+    return out
+
+
 def package_names(path):
     if path.endswith(".zip"):
         with zipfile.ZipFile(path) as z:
@@ -97,7 +153,7 @@ def main(argv):
                                    check=True).stdout.splitlines()
             found = problems_in(names, package=False)
         else:
-            found = problems_in(package_names(arg))
+            found = problems_in(package_names(arg)) + missing_libraries(arg)
         for p in found:
             print(f"{arg}: {p}")
         bad += len(found)
