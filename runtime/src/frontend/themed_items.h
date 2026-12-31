@@ -8,18 +8,6 @@
 namespace frontend::pause_menu {
 namespace {
 
-// The tabs of a page, side by side.
-void sheet_tab(const Sheet &b, float x, float y, float w, float h, const char *label, bool on, bool free, int area) {
-    const bool hover = free && b.zone(x, y, w, h, area);
-    if (b.orange) {
-        b.box(x, y, w, h, on ? b.look.chosen : hover ? b.look.row : kEmberDeep), b.frame(x, y, w, h, 3, on ? b.look.chosen_edge : kEmberLine);
-    } else {
-        b.box(x, y, w, h, on ? b.look.chosen : hover ? b.look.card_lit : faded(b.look.border, 0.65f), 8);
-        if (on && b.glass) b.box(x, y + h - 3, w, 3, b.look.gold);
-    }
-    b.say(x + 10, y + h / 2, 21, on || b.orange ? IM_COL32_WHITE : b.look.soft, label, w - 20, 0.5f, Say::Bold);
-}
-
 // A line of the bag: its picture, its name, what it gives, how many there are.
 void sheet_item(const Sheet &b, const ItemsLine &item, float x, float y, float w, float h, bool here, bool lit, bool hover) {
     const bool on = here && lit;

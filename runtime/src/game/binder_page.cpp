@@ -37,6 +37,7 @@ constexpr Screen::Where kIndex = {
     .state = 208,
     .state_size = 1,
     .plain = ~0u,
+    .themed = true,
 };
 
 // Of the screen.

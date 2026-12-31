@@ -357,7 +357,8 @@ int try_on(team::Page &p) {
     return last.missing;
 }
 
-// Everything of a player's sheet but the stats.
+} // namespace
+
 void read_sheet(uint32_t entry, TeamView &v) {
     const std::optional<Person> who = person(memory, entry);
     if (!who) return;
@@ -387,6 +388,8 @@ void read_sheet(uint32_t entry, TeamView &v) {
         v.techniques.push_back(std::move(t));
     }
 }
+
+namespace {
 
 void describe(const team::Page &kept, TeamView &v) {
     v = {};
