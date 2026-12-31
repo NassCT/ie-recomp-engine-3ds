@@ -106,6 +106,7 @@ void game_main(const char *dump_path) {
         if (!known) fatal("IE Recomp doesn't recognize this game.");
         if (!game_code::load_module(frontend::code_binary(*known, dump().has_update()), &why)) fatal("%s", why.c_str());
     }
+    game_code::warm_up();
     game = load_game();
     const char *stem = frontend::ie_stem(dump().program_id());
     savestate::init(stem ? stem : "ie3");
