@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -28,6 +30,18 @@ constexpr uint32_t kRepeated = 0x08B1E388u; // the buttons pressed, those that r
 constexpr uint32_t kAsked = 0x08B41D18u, kNoScreens = kAsked + 279, kFromFormation = kAsked + 289, kFromFriends = kAsked + 290;
 
 inline const GameMemory memory;
+
+// How light the game's touch screen is, 0 while all black or white; from kFading, the other's.
+constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, which its screens wait for; the touch screen's at +8
+constexpr uint32_t kLight = 2; // from each: how far it is from its own light, -256 all black, 256 all white
+inline float light(uint32_t fading = kFading + 8) { return 1 - std::min(std::abs(float(int16_t(memory.u16(fading + kLight)))) / 256, 1.0f); }
+
+// Whether the light or one of the pictures still moves, which the game's menus wait for.
+inline bool moving() {
+    constexpr uint32_t kBox = 0x08B1E2C0u; // -> the pictures that move
+    const uint32_t box = memory.u32(kBox);
+    return memory.u8(kFading) || memory.u8(kFading + 8) || (box && (memory.u32(box + 0x404) || memory.u32(box + 0x40C) || memory.u32(box + 0x414) || memory.u32(box + 0x41C)));
+}
 
 inline void write16(uint32_t at, uint32_t v) {
     const uint16_t half = uint16_t(v);
@@ -56,8 +70,10 @@ struct Input {
 
 // Whether the pages take the place of the game's screens: from the next time one opens, or once it is back in its plain
 // list. From any thread.
-void set_on(bool value);
-bool is_on();
+// `look`: the menus' theme. With one, the pages that have them (Where::themed) are on, whatever `value` is.
+void set_on(bool value, int look = 0);
+int look(); // 0: no theme, 1: the arcade one, 2: one with cards
+bool is_on(); // all of them
 
 // A screen of the game with a page in front of it.
 class Screen {
@@ -71,6 +87,11 @@ public:
         uint32_t aside = ~0u; // its state while it shows something else, a message: the page waits behind it
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
         uint32_t plain = 0; // what it does while none of its own menus is open; ~0: whatever is there
+        uint32_t passing = 0; // a bit for each state it only goes through, between two questions: the page stays lit there
+        bool themed = false; // its page is drawn in the themes too (frontend/themes.h)
+        // The game's screen keeps its own menu, from the state `ready` on: the page shows it, says what buttons it gets
+        // (gives) and exists in the themes alone.
+        bool live = false;
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -87,6 +108,7 @@ protected:
     enum class News : uint8_t { None, Loaded, Opened }; // another state of the game was loaded; the page has just opened
     virtual void frame(const Game &game, uint32_t screen, News news, const Input &in) = 0; // the screen is ready
     virtual void show(bool dark) = 0; // to the window; dark: nothing yet, or no longer
+    virtual uint32_t gives(uint32_t, const Input &) { return 0; } // of a `live` one: the buttons for the game's menu, once a frame
     virtual void opens() {} // before the game does
     virtual void closed() {}
     virtual void loaded() {} // another state of the game
@@ -98,15 +120,19 @@ protected:
 
 private:
     static bool on_call(Ctx *ctx, uint32_t address, RecompFn);
+    bool offered() const; // set_on
     bool asks(uint32_t screen) const;
+    bool is_ready(uint32_t state) const { return where_.live ? state >= where_.ready : state == where_.ready; }
     uint32_t state(uint32_t screen, uint32_t which = 0) const;
     void hide();
+    void leave();
     bool run(Ctx *ctx, uint32_t screen, bool opening);
     int next_area();
 
     const Where where_;
     uint32_t screen_ = 0; // 0: closed
     bool open_ = false, back_ = false;
+    bool begun_ = false; // the page has had a frame since the screen opened
     bool aside_ = false; // the page leaves the screen alone for now
     uint32_t pressed_ = 0, loads_ = 0;
     bool shown_ = false, behind_ = false;

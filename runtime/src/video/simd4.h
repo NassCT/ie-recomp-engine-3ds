@@ -1,7 +1,8 @@
 #pragma once
 // Four floats, four integers or sixteen bytes at a time, for the software renderer (raster.cpp): SSE2, which
-// every x86-64 processor has, or plain loops elsewhere (PICA_PLAIN_SIMD forces them, for the tests). Both give the
-// same bits as the scalar code they replace: no fused multiply-add, no approximate reciprocal.
+// every x86-64 processor has, NEON, which every arm64 one has (phones, Macs), or plain loops elsewhere
+// (PICA_PLAIN_SIMD forces them, for the tests). All give the same bits as the scalar code they replace: no fused
+// multiply-add, no approximate reciprocal.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -14,6 +15,12 @@
 #include <emmintrin.h>
 #else
 #define PICA_SSE2 0
+#endif
+#if !defined(PICA_PLAIN_SIMD) && !PICA_SSE2 && defined(__aarch64__) && defined(__ARM_NEON) && !defined(__ARM_BIG_ENDIAN)
+#define PICA_NEON 1
+#include <arm_neon.h>
+#else
+#define PICA_NEON 0
 #endif
 
 namespace pica::simd {
@@ -92,6 +99,8 @@ inline B16 sub_sat(B16 a, B16 b) { return {_mm_subs_epu8(a.v, b.v)}; }
 inline B16 choose(B16 mask, B16 a, B16 b) {
     return {_mm_or_si128(_mm_and_si128(mask.v, a.v), _mm_andnot_si128(mask.v, b.v))};
 }
+// byte `Channel` of each pixel, as a number
+template <int Channel> inline I4 channel(B16 a) { return {_mm_and_si128(_mm_srli_epi32(a.v, 8 * Channel), _mm_set1_epi32(0xFF))}; }
 // byte `channel` of each pixel, in its four bytes
 template <int Channel> inline B16 spread(B16 a) {
     __m128i x = _mm_and_si128(_mm_srli_epi32(a.v, 8 * Channel), _mm_set1_epi32(0xFF));
@@ -139,6 +148,125 @@ inline void mix_four(const void *row, const void *under, int x, int y, void *out
     const __m128i sum = _mm_madd_epi16(_mm_unpacklo_epi16(mix_row(row), mix_row(under)), _mm_set1_epi32((y << 16) | (256 - y)));
     const __m128i r = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 256 + 32768)), 16);
     const int32_t word = _mm_cvtsi128_si32(_mm_packus_epi16(_mm_packs_epi32(r, r), zero));
+    std::memcpy(out, &word, sizeof word);
+}
+
+#elif PICA_NEON
+
+struct F4 {
+    float32x4_t v;
+};
+struct I4 {
+    int32x4_t v;
+};
+struct B16 {
+    uint8x16_t v;
+};
+namespace detail {
+inline F4 keep(uint32x4_t mask, float32x4_t a) { return {vreinterpretq_f32_u32(vandq_u32(mask, vreinterpretq_u32_f32(a)))}; }
+inline uint32x4_t finite(float32x4_t a) { return vceqzq_f32(vsubq_f32(a, a)); }
+inline uint32_t bits(uint32x4_t mask) {
+    alignas(16) static constexpr uint32_t BIT[4] = {1, 2, 4, 8};
+    return vaddvq_u32(vandq_u32(mask, vld1q_u32(BIT)));
+}
+inline uint32x4_t fits(float32x4_t a) { // in an int32_t
+    return vandq_u32(vcgeq_f32(a, vdupq_n_f32(-2147483648.0f)), vcltq_f32(a, vdupq_n_f32(2147483648.0f)));
+}
+} // namespace detail
+
+inline F4 load(const float *p) { return {vld1q_f32(p)}; }
+inline void store(float *p, F4 a) { vst1q_f32(p, a.v); }
+inline F4 splat(float f) { return {vdupq_n_f32(f)}; }
+inline F4 operator+(F4 a, F4 b) { return {vaddq_f32(a.v, b.v)}; }
+inline F4 operator-(F4 a, F4 b) { return {vsubq_f32(a.v, b.v)}; }
+inline F4 operator*(F4 a, F4 b) { return {vmulq_f32(a.v, b.v)}; }
+inline F4 operator/(F4 a, F4 b) { return {vdivq_f32(a.v, b.v)}; }
+// not vminq/vmaxq, which treat NaN and the two zeros otherwise
+inline F4 least(F4 a, F4 b) { return {vbslq_f32(vcltq_f32(a.v, b.v), a.v, b.v)}; }
+inline F4 most(F4 a, F4 b) { return {vbslq_f32(vcgtq_f32(a.v, b.v), a.v, b.v)}; }
+inline F4 if_finite(F4 test, F4 a) { return detail::keep(detail::finite(test.v), a.v); }
+inline F4 if_nonzero(F4 test, F4 a) { return detail::keep(vmvnq_u32(vceqzq_f32(test.v)), a.v); }
+
+inline F4 negate(F4 a) { return {vnegq_f32(a.v)}; }
+inline F4 root(F4 a) { return {vsqrtq_f32(a.v)}; }
+inline F4 times(F4 a, F4 b) {
+    const float32x4_t r = vmulq_f32(a.v, b.v);
+    const uint32x4_t numbers = vandq_u32(vceqq_f32(a.v, a.v), vceqq_f32(b.v, b.v));
+    return detail::keep(vornq_u32(vceqq_f32(r, r), numbers), r);
+}
+inline F4 one_if_ge(F4 a, F4 b) { return detail::keep(vcgeq_f32(a.v, b.v), vdupq_n_f32(1.0f)); }
+inline F4 one_if_lt(F4 a, F4 b) { return detail::keep(vcltq_f32(a.v, b.v), vdupq_n_f32(1.0f)); }
+inline uint32_t bits_eq(F4 a, F4 b) { return detail::bits(vceqq_f32(a.v, b.v)); }
+inline uint32_t bits_lt(F4 a, F4 b) { return detail::bits(vcltq_f32(a.v, b.v)); }
+inline uint32_t bits_le(F4 a, F4 b) { return detail::bits(vcleq_f32(a.v, b.v)); }
+inline bool any_nan(F4 a) { return vminvq_u32(vceqq_f32(a.v, a.v)) == 0; }
+inline void transpose(F4 &a, F4 &b, F4 &c, F4 &d) {
+    const float32x4x2_t ac = vzipq_f32(a.v, c.v), bd = vzipq_f32(b.v, d.v);
+    const float32x4x2_t low = vzipq_f32(ac.val[0], bd.val[0]), high = vzipq_f32(ac.val[1], bd.val[1]);
+    a.v = low.val[0], b.v = low.val[1], c.v = high.val[0], d.v = high.val[1];
+}
+
+inline I4 load(const int32_t *p) { return {vld1q_s32(p)}; }
+inline void store(int32_t *p, I4 a) { vst1q_s32(p, a.v); }
+inline I4 splat(int32_t i) { return {vdupq_n_s32(i)}; }
+inline I4 operator+(I4 a, I4 b) { return {vaddq_s32(a.v, b.v)}; }
+inline F4 to_float(I4 a) { return {vcvtq_f32_s32(a.v)}; }
+// as SSE2: the smallest integer for what does not fit
+inline I4 truncate(F4 a) { return {vbslq_s32(detail::fits(a.v), vcvtq_s32_f32(a.v), vdupq_n_s32(INT32_MIN))}; }
+inline I4 floor_i(F4 a) { return {vbslq_s32(detail::fits(a.v), vcvtmq_s32_f32(a.v), vdupq_n_s32(INT32_MIN))}; }
+inline I4 if_finite2(F4 x, F4 y, I4 a, I4 other) {
+    return {vbslq_s32(vandq_u32(detail::finite(x.v), detail::finite(y.v)), a.v, other.v)};
+}
+inline B16 pack_rgba(I4 r, I4 g, I4 b, I4 a) {
+    const int32x4_t rg = vorrq_s32(r.v, vshlq_n_s32(g.v, 8)), ba = vorrq_s32(vshlq_n_s32(b.v, 16), vshlq_n_s32(a.v, 24));
+    return {vreinterpretq_u8_s32(vorrq_s32(rg, ba))};
+}
+
+inline B16 load_bytes(const void *p) { return {vld1q_u8(static_cast<const uint8_t *>(p))}; }
+inline void store_bytes(void *p, B16 a) { vst1q_u8(static_cast<uint8_t *>(p), a.v); }
+inline B16 splat_word(uint32_t w) { return {vreinterpretq_u8_u32(vdupq_n_u32(w))}; }
+inline B16 invert(B16 a) { return {vmvnq_u8(a.v)}; }
+inline B16 add_sat(B16 a, B16 b) { return {vqaddq_u8(a.v, b.v)}; }
+inline B16 sub_sat(B16 a, B16 b) { return {vqsubq_u8(a.v, b.v)}; }
+inline B16 choose(B16 mask, B16 a, B16 b) { return {vbslq_u8(mask.v, a.v, b.v)}; }
+template <int Channel> inline I4 channel(B16 a) {
+    const uint32x4_t up = vshlq_n_u32(vreinterpretq_u32_u8(a.v), 24 - 8 * Channel); // the byte, on top
+    return {vreinterpretq_s32_u32(vshrq_n_u32(up, 24))};
+}
+template <int Channel> inline B16 spread(B16 a) {
+    const uint32x4_t up = vshlq_n_u32(vreinterpretq_u32_u8(a.v), 24 - 8 * Channel); // the byte, on top
+    return {vreinterpretq_u8_u32(vmulq_n_u32(vshrq_n_u32(up, 24), 0x01010101u))};
+}
+namespace detail {
+inline uint8x8_t div255(uint16x8_t x) { // of 0..65025
+    return vshrn_n_u16(vaddq_u16(vaddq_u16(x, vdupq_n_u16(1)), vshrq_n_u16(x, 8)), 8);
+}
+} // namespace detail
+inline B16 mul255(B16 a, B16 b) {
+    return {vcombine_u8(detail::div255(vmull_u8(vget_low_u8(a.v), vget_low_u8(b.v))),
+                        detail::div255(vmull_u8(vget_high_u8(a.v), vget_high_u8(b.v))))};
+}
+inline B16 mix255(B16 a, B16 b, B16 c) {
+    const uint8x16_t inv = vmvnq_u8(c.v);
+    return {vcombine_u8(
+        detail::div255(vmlal_u8(vmull_u8(vget_low_u8(a.v), vget_low_u8(c.v)), vget_low_u8(b.v), vget_low_u8(inv))),
+        detail::div255(vmlal_u8(vmull_u8(vget_high_u8(a.v), vget_high_u8(c.v)), vget_high_u8(b.v), vget_high_u8(inv))))};
+}
+inline B16 add_signed(B16 a, B16 b) {
+    const auto half = [](uint8x8_t x, uint8x8_t y) {
+        return vqmovun_s16(vsubq_s16(vreinterpretq_s16_u16(vaddl_u8(x, y)), vdupq_n_s16(128)));
+    };
+    return {vcombine_u8(half(vget_low_u8(a.v), vget_low_u8(b.v)), half(vget_high_u8(a.v), vget_high_u8(b.v)))};
+}
+inline B16 reverse_words(B16 a) { return {vrev32q_u8(a.v)}; }
+inline void mix_four(const void *row, const void *under, int x, int y, void *out) {
+    const auto mix_row = [&](const void *p) { // 0..65280
+        const uint16x8_t two = vmovl_u8(vld1_u8(static_cast<const uint8_t *>(p)));
+        return vmla_n_u16(vmul_n_u16(vget_low_u16(two), uint16_t(256 - x)), vget_high_u16(two), uint16_t(x));
+    };
+    const uint32x4_t sum = vmlal_n_u16(vmull_n_u16(mix_row(row), uint16_t(256 - y)), mix_row(under), uint16_t(y));
+    const uint16x4_t r = vrshrn_n_u32(sum, 16); // rounded
+    const uint32_t word = vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(r, r))), 0);
     std::memcpy(out, &word, sizeof word);
 }
 
@@ -253,6 +381,9 @@ inline B16 sub_sat(B16 a, B16 b) {
 }
 inline B16 choose(B16 mask, B16 a, B16 b) {
     return detail::each<B16>(16, [&](int i) { return uint8_t((mask.v[i] & a.v[i]) | (~mask.v[i] & b.v[i])); });
+}
+template <int Channel> inline I4 channel(B16 a) {
+    return detail::each<I4>(4, [&](int i) { return int32_t(a.v[4 * i + Channel]); });
 }
 template <int Channel> inline B16 spread(B16 a) {
     return detail::each<B16>(16, [&](int i) { return a.v[(i & ~3) + Channel]; });

@@ -198,6 +198,17 @@ inline int screen_widescreen_margin(ScreenKind screen, int bottom_margin, bool h
     return 0;
 }
 
+// A 2D draw over exactly one quarter of the screen, from its middle to a corner: a picture of the whole screen that the
+// game keeps as one corner and draws four times, turned over (Inazuma Eleven 3's dark veil over a match, while a thought
+// is told). In widescreen the four are stretched as one full-screen picture is.
+inline bool screen_quarter(float xlo, float xhi, float ylo, float yhi) {
+    constexpr float kNear = 0.005f; // less than a pixel
+    const auto half = [](float lo, float hi) {
+        return (std::fabs(lo) < kNear && std::fabs(hi - 1) < kNear) || (std::fabs(lo + 1) < kNear && std::fabs(hi) < kNear);
+    };
+    return half(xlo, xhi) && half(ylo, yhi);
+}
+
 // Per-screen latched 3D state for widescreen target allocation (updated only at frame boundaries
 // so a screen's render target margin never changes mid-frame). Enters widescreen on the next
 // frame after any 3D draw; reverts to native 2D after `off_frames` consecutive 2D-only frames

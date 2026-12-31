@@ -778,6 +778,11 @@ bool trials_shown() {
 
 bool themes_offered() { return trials_shown() || std::getenv("NTR_THEME"); }
 
+bool themed_menus() {
+    const char *asked = std::getenv("NTR_THEME");
+    return asked && *asked && to_lower_ascii(asked) != "original";
+}
+
 std::string normalize_theme(const std::string &value) {
     const std::string v = to_lower_ascii(trim_ascii(value));
     if (v == "orange" || v == "flame") return "arcade";
@@ -792,7 +797,7 @@ std::string normalize_text_speed(const std::string &value) {
 
 std::string normalize_match_difficulty(const std::string &value) {
     const std::string v = to_lower_ascii(trim_ascii(value));
-    return (v == "hard" || v == "expert") ? v : "normal";
+    return (v == "hard" || v == "expert" || v == "legend") ? v : "normal";
 }
 
 std::string normalize_speedrun_corner(const std::string &value) {

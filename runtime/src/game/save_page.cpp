@@ -37,6 +37,7 @@ constexpr Screen::Where kSave = {
     .state = 12,
     .state_size = 1,
     .plain = 1, // the card alone, no question
+    .themed = true,
 };
 constexpr uint32_t kImage = 648; // of the screen: the address of the room where the game puts its save together
 
@@ -181,6 +182,8 @@ void SaveScreen::describe(SaveView &v) {
     if (!v.any) return;
     const uint32_t saved = memory.u32(kSummary + kSavedFrames);
     v.last.player = text_at(kSummary + kSavedPlayer, kNameSize), v.last.team = text_at(kSummary + kSavedTeam, kNameSize - 1);
+    for (SaveCard *const card : {&v.now, &v.last})
+        if (card->team.find_first_not_of('?') == std::string::npos) card->team.clear(); // "???": not chosen yet
     v.last.chapter = memory.u8(kSummary + kSavedChapter), v.last.level = memory.u8(kSummary + kSavedLevel);
     v.last.members = memory.u8(kSummary + kSavedMembers);
     time_played(v.last, saved);

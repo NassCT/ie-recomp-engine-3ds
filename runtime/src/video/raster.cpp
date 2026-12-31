@@ -74,6 +74,8 @@ enum class BlendFast : uint8_t {
     AlphaOverKeepDstA,      // RGB: ADD(SA, 1-SA), A: ADD(0, 1)
     AlphaOverOneMinusSrcA,  // RGB: ADD(SA, 1-SA), A: ADD(1, 1-SA)
     AdditiveSrcAKeepDstA,   // RGB: ADD(SA, 1),    A: ADD(0, 1)
+    MultiplyKeepDstA,       // RGB: ADD(0, S),     A: ADD(0, 1)
+    LightenKeepDstA,        // RGB: ADD(D, 1),     A: ADD(0, 1)
 };
 
 struct TevStage {
@@ -345,6 +347,11 @@ inline Rgba blend(const State &st, Rgba src, Rgba dst) {
             return {uint8_t(std::min(div255(src.r * sa) + dst.r, 255)),
                     uint8_t(std::min(div255(src.g * sa) + dst.g, 255)),
                     uint8_t(std::min(div255(src.b * sa) + dst.b, 255)), dst.a};
+        case BlendFast::MultiplyKeepDstA:
+            return {uint8_t(div255(src.r * dst.r)), uint8_t(div255(src.g * dst.g)), uint8_t(div255(src.b * dst.b)), dst.a};
+        case BlendFast::LightenKeepDstA:
+            return {uint8_t(std::min(div255(src.r * dst.r) + dst.r, 255)), uint8_t(std::min(div255(src.g * dst.g) + dst.g, 255)),
+                    uint8_t(std::min(div255(src.b * dst.b) + dst.b, 255)), dst.a};
         case BlendFast::General: break;
         }
     }
@@ -870,10 +877,14 @@ void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
             const B16 s = load_bytes(&c[i]), d = load_bytes(&dst[i]), sa = spread<3>(s);
             B16 r;
             if (st.blend_fast == BlendFast::AdditiveSrcAKeepDstA) r = add_sat(mul255(s, sa), d);
+            else if (st.blend_fast == BlendFast::MultiplyKeepDstA) r = mul255(s, d);
+            else if (st.blend_fast == BlendFast::LightenKeepDstA) r = add_sat(mul255(s, d), d);
             else r = mix255(s, d, sa);
             switch (st.blend_fast) {
             case BlendFast::AlphaOverSrcA: r = choose(alpha, s, r); break;
             case BlendFast::AlphaOverKeepDstA:
+            case BlendFast::MultiplyKeepDstA:
+            case BlendFast::LightenKeepDstA:
             case BlendFast::AdditiveSrcAKeepDstA: r = choose(alpha, d, r); break;
             case BlendFast::AlphaOverOneMinusSrcA: r = choose(alpha, add_sat(s, mul255(d, invert(sa))), r); break;
             default: break;
@@ -894,18 +905,28 @@ void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
     }
 }
 
+// The depths are between 0 and 1 here.
 void fog_span(const State &st, int n, const Lane<float> &depth, Pixels &color) {
+    using namespace simd;
+    Lane<float> base, step;
+    Lane<int32_t> at;
+    const F4 one = splat(1.0f), last = splat(127.0f), whole = splat(2047.0f);
+    for (int k = 0; k < n; k += 4) {
+        const F4 d = simd::load(&depth.v[k]);
+        store(&at.v[k], truncate(least((st.fog_flip ? one - d : d) * splat(128.0f), last)));
+    }
     for (int k = 0; k < n; k++) {
-        const float at = (st.fog_flip ? 1.0f - depth[k] : depth[k]) * 128.0f;
-        const float i = std::isfinite(at) ? std::clamp(std::floor(at), 0.0f, 127.0f) : 0.0f;
-        const uint32_t e = (*st.fog_lut)[size_t(std::clamp(int(i), 0, 127))];
-        const float diff = float(int32_t(e << 19) >> 19) / 2047.0f;
-        const float raw = float((e >> 13) & 0x7FF) / 2047.0f + diff * (at - i);
-        const float f = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 0.0f;
-        Rgba &c = color[k];
-        c.r = uint8_t(f * c.r + (1.0f - f) * st.fog_color.r);
-        c.g = uint8_t(f * c.g + (1.0f - f) * st.fog_color.g);
-        c.b = uint8_t(f * c.b + (1.0f - f) * st.fog_color.b);
+        const uint32_t e = (*st.fog_lut)[size_t(at[k])];
+        step[k] = float(int32_t(e << 19) >> 19), base[k] = float((e >> 13) & 0x7FF);
+    }
+    const F4 r = splat(float(st.fog_color.r)), g = splat(float(st.fog_color.g)), b = splat(float(st.fog_color.b));
+    for (int k = 0; k < n; k += 4) {
+        const F4 d = simd::load(&depth.v[k]), x = (st.fog_flip ? one - d : d) * splat(128.0f);
+        const F4 raw = simd::load(&base.v[k]) / whole + simd::load(&step.v[k]) / whole * (x - to_float(simd::load(&at.v[k])));
+        const F4 f = least(most(raw, splat(0.0f)), one), left = one - f;
+        const B16 c = load_bytes(&color[k]);
+        const auto mixed = [&](I4 from, F4 to) { return truncate(f * to_float(from) + left * to); };
+        store_bytes(&color[k], pack_rgba(mixed(channel<0>(c), r), mixed(channel<1>(c), g), mixed(channel<2>(c), b), channel<3>(c)));
     }
 }
 
@@ -1177,6 +1198,10 @@ void latch_output_merger() {
                 else if (sf_a == 1 && df_a == 7) cur.blend_fast = BlendFast::AlphaOverOneMinusSrcA;
             } else if (sf_rgb == 6 && df_rgb == 1 && sf_a == 0 && df_a == 1) {
                 cur.blend_fast = BlendFast::AdditiveSrcAKeepDstA;
+            } else if (sf_rgb == 0 && df_rgb == 2 && sf_a == 0 && df_a == 1) {
+                cur.blend_fast = BlendFast::MultiplyKeepDstA;
+            } else if (sf_rgb == 4 && df_rgb == 1 && sf_a == 0 && df_a == 1) {
+                cur.blend_fast = BlendFast::LightenKeepDstA;
             }
         }
     }

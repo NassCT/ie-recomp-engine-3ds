@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# The C and C++ runtimes go inside the Windows program: a PC without Microsoft's "Visual C++ Redistributable"
+# has no MSVCP140.dll or VCRUNTIME140.dll, and Windows then refuses to start it (tools/check_package.py checks it).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 required)" OFF)
 
 # The fibers guest threads and Level-5's tasks run on (runtime/src/kernel/fiber.cpp); MSVC has no
@@ -71,6 +75,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
     runtime/src/game/button_play_hook.cpp
@@ -81,6 +86,11 @@ add_library(runtime OBJECT
     runtime/src/frontend/match_hud.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/capsule_page.cpp
+    runtime/src/game/transfer_page.cpp
+    runtime/src/game/lineup_page.cpp
+    runtime/src/game/friendly_page.cpp
+    runtime/src/game/name_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp
@@ -95,6 +105,7 @@ add_library(runtime OBJECT
     runtime/src/game/blog_page.cpp
     runtime/src/game/records_page.cpp
     runtime/src/game/help_page.cpp
+    runtime/src/game/relations_page.cpp
     runtime/src/game/shirts_page.cpp
     runtime/src/game/tournament_page.cpp
     runtime/src/game/train_page.cpp
@@ -161,6 +172,7 @@ add_library(runtime OBJECT
     runtime/src/memory.cpp
     runtime/src/mods.cpp
     runtime/src/platform.cpp
+    runtime/src/resume_file.cpp
     runtime/src/savestate.cpp
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/letters.cpp
@@ -453,6 +465,15 @@ else()
     target_compile_options(test_kernel_fs PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_kernel_fs COMMAND test_kernel_fs)
+
+add_executable(test_resume_file runtime/tests/test_resume_file.cpp runtime/src/resume_file.cpp)
+target_include_directories(test_resume_file PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_resume_file PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_resume_file PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_resume_file COMMAND test_resume_file)
 
 add_executable(test_video_cro
     runtime/tests/test_video_cro.cpp
@@ -952,6 +973,10 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
 endforeach()
 target_compile_definitions(test_pica_perf_equiv_plain PRIVATE PICA_PLAIN_SIMD)
 
+add_executable(test_simd4 runtime/tests/test_simd4.cpp runtime/tests/simd4_plain.cpp)
+target_include_directories(test_simd4 PRIVATE runtime/src)
+add_test(NAME test_simd4 COMMAND test_simd4)
+
 # Draws a recording of the game's GPU work (docs/development/RENDERER-BENCH.md); built on request:
 # cmake --build build --target bench_gx
 add_executable(bench_gx EXCLUDE_FROM_ALL
@@ -1073,6 +1098,7 @@ add_executable(test_match_view
     runtime/tests/test_match_view.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/match_view.cpp
     runtime/src/game/cartridge_names.cpp
     runtime/src/frontend/match_hud.cpp
@@ -1107,6 +1133,7 @@ add_executable(test_button_play
     runtime/tests/test_button_play.cpp
     runtime/src/game/button_play.cpp
     runtime/src/game/match_ai.cpp
+    runtime/src/game/match_legend.cpp
     runtime/src/game/music_volume.cpp
     runtime/src/game/match_duel.cpp
 )
@@ -1152,6 +1179,36 @@ else()
     target_compile_options(test_team_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_team_rules COMMAND test_team_rules)
+
+# the boards of friendly matches: their rules
+add_executable(test_friendly_rules
+    runtime/tests/test_friendly_rules.cpp
+)
+target_include_directories(test_friendly_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_friendly_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_friendly_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_friendly_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_friendly_rules COMMAND test_friendly_rules)
+
+# the entry of a name: its keys
+add_executable(test_name_rules
+    runtime/tests/test_name_rules.cpp
+)
+target_include_directories(test_name_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_name_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_name_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_name_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_name_rules COMMAND test_name_rules)
 
 # the Items page: its rules
 add_executable(test_items_rules
@@ -1326,6 +1383,20 @@ else()
 endif()
 add_test(NAME test_index_rules COMMAND test_index_rules)
 
+add_executable(test_relations_rules
+    runtime/tests/test_relations_rules.cpp
+)
+target_include_directories(test_relations_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_relations_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_relations_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_relations_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_relations_rules COMMAND test_relations_rules)
+
 add_executable(test_binder_rules
     runtime/tests/test_binder_rules.cpp
 )
@@ -1463,6 +1534,14 @@ else()
     target_compile_options(test_wide_field PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_wide_field COMMAND test_wide_field)
+add_executable(test_page_surround runtime/tests/test_page_surround.cpp)
+target_include_directories(test_page_surround PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_page_surround PRIVATE /W4)
+else()
+    target_compile_options(test_page_surround PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_page_surround COMMAND test_page_surround)
 
 add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
 target_include_directories(test_link_plus PRIVATE runtime/src)
@@ -1498,6 +1577,7 @@ add_executable(test_mods
     runtime/tests/test_mods.cpp
     runtime/src/audio/sad.cpp
     runtime/src/mods.cpp
+    runtime/src/resume_file.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/dump.cpp

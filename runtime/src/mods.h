@@ -60,6 +60,11 @@ Discovery discover(const std::filesystem::path &data_dir, const std::string &gam
 
 void apply(Dump &dump, const std::string &game, uint64_t program_id);
 
+// What apply() put over the game: the folders in order, and their files' names, sizes and dates. Two starts
+// with the same text play the same game.
+// Empty unless the resume is wanted (resume_file.h).
+const std::string &applied_print();
+
 // the enabled mods' texture folders (textures/ and hd/textures/), in the order mods apply (set by apply),
 // and the game's id
 const std::vector<std::filesystem::path> &texture_folders();

@@ -22,7 +22,7 @@ use the [IE Recomp launcher](https://github.com/NassCT/ie-recomp).
 | `runtime/module` | what a game's generated C is linked with to make its module |
 | `config/ie3_eur` | the accepted dumps (`dumps.json`) and frame-hash checkpoints (`checkpoints.json`) |
 | `tools/tests` | Python tests (no dump needed); the Rust unit tests are in the crates (`cargo test`) |
-| `tools/check_package.py` | refuses game data in a package or in the repository (`--git`) |
+| `tools/check_package.py` | refuses game data in a package or in the repository (`--git`), and a Windows program that needs a library a PC may not have (`MSVCP140.dll`, `VCRUNTIME140.dll`: the C and C++ runtimes are inside our programs) |
 | `tools/check_hashes.py` | checks a run's frame hashes against the checkpoints |
 | `tools/check_audio.py` | checks a run's sound from its WAV dump: level, silence, spectrum, length, skips |
 | `docs/clockwork` | the upstream project's design notes (Yo-kai Watch), kept for reference |

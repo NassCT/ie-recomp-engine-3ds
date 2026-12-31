@@ -5,6 +5,7 @@
 #include "mods.h"
 #include "frontend/frontend.h"
 #include "frontend/handoff.h"
+#include "hle/fs.h"
 #include "game/closed_services.h"
 #include "game/go_walk.h"
 #include "game/link_plus.h"
@@ -118,7 +119,10 @@ void game_main(const char *dump_path) {
         game::link_plus::install();
         game::wide_field::install();
     }
-    if (known && std::string(known->game) == "iego") game::go_walk::install();
+    if (known && std::string(known->game) == "iego") {
+        game::go_walk::install();
+        hle::fs::wait_for_frames(frontend::game_frame_count);
+    }
     kernel::run(game);
 }
 

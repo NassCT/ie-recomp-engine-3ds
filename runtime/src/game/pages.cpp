@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 #include "binder_page.h"
 #include "blog_page.h"
+#include "capsule_page.h"
 #include "pages.h"
 
 #include "equipment_page.h"
@@ -12,9 +13,13 @@
 #include "formation_page.h"
 #include "help_page.h"
 #include "index_page.h"
+#include "friendly_page.h"
+#include "name_page.h"
 #include "items_page.h"
+#include "lineup_page.h"
 #include "native_page.h"
 #include "records_page.h"
+#include "relations_page.h"
 #include "save_page.h"
 #include "shirts_page.h"
 #include "shop_page.h"
@@ -22,6 +27,7 @@
 #include "techniques_page.h"
 #include "tournament_page.h"
 #include "train_page.h"
+#include "transfer_page.h"
 
 namespace game::pages {
 
@@ -39,18 +45,25 @@ void install() {
     records_page::install();
     help_page::install();
     shirts_page::install();
+    relations_page::install();
     tournament_page::install();
     train_page::install();
+    capsule_page::install();
+    transfer_page::install();
+    lineup_page::install();
+    friendly_page::install();
+    name_page::install();
     field_menu::install();
     game_settings::install();
 }
 
-void set_on(bool value, bool touch) {
-    native::set_on(value);
+void set_on(bool value, int look, bool touch) {
+    native::set_on(value, look);
     field_menu::set_on(touch);
 }
 void state_loaded() { field_menu::state_loaded(), game_settings::state_loaded(); } // the pages see it by themselves
 bool settings_asked() { return field_menu::settings_asked(); }
+bool dark() { return field_menu::dark(); }
 float menu_button() { return field_menu::bag(); }
 
 bool shown(View &out) {
@@ -67,8 +80,14 @@ bool shown(View &out) {
                : records_page::shown(out.records)      ? Kind::Records
                : help_page::shown(out.help)            ? Kind::Help
                : shirts_page::shown(out.shirts)        ? Kind::Shirts
+               : relations_page::shown(out.relations)  ? Kind::Relations
                : tournament_page::shown(out.tournament) ? Kind::Tournament
                : train_page::shown(out.train)          ? Kind::Train
+               : capsule_page::shown(out.capsule)      ? Kind::Capsule
+               : transfer_page::shown(out.transfer)    ? Kind::Transfer
+               : lineup_page::shown(out.lineup)        ? Kind::Lineup
+               : friendly_page::shown(out.friendly)    ? Kind::Friendly
+               : name_page::shown(out.name)            ? Kind::Name
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -90,8 +109,14 @@ void press(const View &view, int area) {
         case Kind::Records: return records_page::press(area);
         case Kind::Help: return help_page::press(area);
         case Kind::Shirts: return shirts_page::press(area);
+        case Kind::Relations: return relations_page::press(area);
         case Kind::Tournament: return tournament_page::press(area);
         case Kind::Train: return train_page::press(area);
+        case Kind::Capsule: return capsule_page::press(area);
+        case Kind::Transfer: return transfer_page::press(area);
+        case Kind::Lineup: return lineup_page::press(area);
+        case Kind::Friendly: return friendly_page::press(area);
+        case Kind::Name: return name_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

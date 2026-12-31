@@ -9,6 +9,66 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 `[video] interface` of an older file no longer counts and leaves it at its first save. The letters have their own setting
 (REDRAWN-PICTURES.md).
 
+## In the menu themes
+
+`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
+pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches and the entry of a name have a page with a theme only.
+The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
+
+| File (`runtime/src/frontend`) | What |
+|---|---|
+| `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
+| `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
+| `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+
+The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
+each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
+
+The field's menu covers the game's picture and shows the four who walk with the hero (their uids: `kMatch + 0x4CC`, two bytes each); the
+bag that opens it stays the game's. Under a themed page the small screen keeps its place (`covered_until`, `sdl.cpp`). Seen on 2026-12-31: the four looks, its lists by
+button and mouse, the third one with the story's bits put in memory, the openings and closings frame by frame, German in 4:3 and 21:9.
+
+A page closed stays black for three frames (`Screen::leave`), or the frame of the game's small screen would flash before the
+next one. High contrast gives the dark cards on black. A window that is not 16:9 keeps the sheet whole, the ground goes on around it.
+
+Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught, given, thrown away and
+sold for real, a real save; the openings and closings frame by frame; 4:3, 21:9; the second window. Not seen: a real gamepad or touch screen, Windows, the other editions.
+
+**The capsule machines** are the first page where the game's screen keeps its buttons and stylus methods:
+they also move it from a state to the next (`+0x1F6`: 2 choose, 4 coin in, 5 and 6 turning, 7 fallen, 9 "call them?", 10 "give up?", 11 an item), and the stylus one drives the coin.
+`Where::live` says so: the hook of the buttons puts there the one button the page asks for (`gives`), the arrows then A for a click. The draw, the coins spent, the player who joins
+stay the game's. Seen on 2026-12-31: the four looks by buttons, Inazuma by mouse alone, a player who joined the team, one refused, German in 4:3 and 21:9; the item and the empty
+machine were put in memory. After "Yes" with a full club, the game's own screen comes, without a theme.
+
+**The transfers** (the left terminal of the dormitory) are two such screens. The teams: `+0xFD8` its state (4 a menu opens, 5 it waits, 6 it leaves), `+0xFD9` 0 the list or 3 the question,
+`+8` the page of six and `+0xFA4` the line in it, 60 bytes a team from `+0x6C` (name, number at 52, open at 58). The players: `+0x14` its state (6, 7, 8 the same team again, 10 it leaves),
+`+0x15` 0 the list, 1 "invite them?", 2 another search, 3 the price; `+0xAC` how many, `+0xB4` 8 bytes each (uid, price line). What they say is the text of the game's box (`0x08B317C8`).
+A page of the game's list is a column of ours. After its last words the screen leaves on a press the game's box takes: `View::talks` gives it the click.
+
+**The line-ups** (Infos, `Composition`): one screen for Solo, one for the three Multi (which one: `0x08B41AE2`, 0 to 2). Both keep the 16 of the team and 104 lines of players, 88 bytes a line in Solo
+and 80 in Multi, and the cursor as a list, a line of 8, a scroll and a page (`Fields` in `lineup_page.cpp`). `+0x70` their state (5 a menu opens, 6 it waits), `+0x71` 0 choose, 1 one is held, 2 the swap shows,
+3 (Multi, by Y) "keep the Solo team?", which copies it. Solo exchanges two of the team, or one of them with one from outside; Multi the second alone. A column of the page is two pages of the game's list:
+to go anywhere in a button or two, the page writes the list's page, or its line, one short of the target and gives R or an arrow. Seen on 2026-12-31: the four looks, a swap in Solo and in Multi, the copy,
+by buttons and by mouse, German in 4:3 and 21:9, the openings and closings frame by frame. Not seen: the times the story asks for a player there, an empty place of the team.
+
+**The friendly matches** are two screens on one page: the board, then who plays. The ten boards are `logic/PracticeGameN<language>.dat`, 94 bytes a square: its kind (start, match, chest, played in town), the half of
+the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps.
+The save keeps 88 bytes a board from `0x08B41718`: a word a square (wins from bit 5, best rank in bits 2 to 4; for a chest, taken in bits 11 and 12, to take from bit 13), then the squares known (`+0x48`) and open (`+0x50`).
+A chest reached is not one to open: only its word says so. Board: state `+0x2A` (5 ready, 4 between two questions: `Where::passing` keeps the page lit), `+0x2B` 0 choose, 1 leave?, 2 play?, 3 a prize; square `+0x3D3`.
+Who plays: state `+0x0C`, `+0x0D` 0 choose, 1 start?, 2 refused (`+0x248` why), 3 "it will save", 4 which team for two consoles (`+0x23C`), 5 the words on the link, answered by the page; `+0x234` who (0 ours, 1 to 3 Multi, 4 two consoles).
+The page answers "leave?", "play?" and "start?" itself. Seen on 2026-12-31: board 0 by buttons and mouse up to the kick-off, with our team and with a Multi one, then a match played to its end by the test bot (one goal put in memory) and counted on the board; two consoles up to the save page; a savestate taken on each screen;
+the four looks, German in 4:3 and 21:9, the openings and closings frame by frame. The nine other boards, the two prizes and the condition refused with the board's number or its squares put in memory, the three other
+refusals with their number put there. Not seen: a match asked for in town, two consoles linked.
+
+**The entry of a name** (class `0xF3EF44`) serves the player, a new team, the search of a player and the passwords: `0x08B41D18` says which (+4), the length
+in bytes (+8) and the letters (+12). Its three keyboards (small, capitals, accents) are squares of two bytes, 24 across and 6 down, a letter of
+one byte written twice; `0xA082` to `0xA882` are the keys that write nothing. The page puts them on five lines, in the French order in French (`name::keys`), and gives each letter to the game's own
+function for a key (`+0x1A2EEC`), which counts, erases, plays the sounds and refuses. The player's keyboard writes in it at once: Enter confirms, Esc leaves, Backspace erases, F1 to F24 keep their shortcuts (`page_event`, `sdl.cpp`); a letter the
+game does not have loses its accent, or is refused. The cursor shows for a gamepad only. Its two refusals and the word after a right password are said over the page.
+Seen on 2026-12-31: a new game's name by keyboard, buttons and mouse, leaving and confirming, a wrong password, a savestate, the openings and closings frame by frame, the four looks,
+German in 4:3 and 21:9; the team's name, the refused name and the right password with a byte put in memory.
+
 ## How it works
 
 Unlike on DS, **the game's screen still runs** and the page stands in front of it. `game/native_page.cpp` hooks five
@@ -42,8 +102,14 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
 | `game/records_page.cpp` | the records |
 | `game/shirts_page.cpp` | the shirts |
+| `game/relations_page.cpp`, `relations_rules.h` | the relations' map (a terminal of the dormitory): who can join, what it costs, the chests; its rules: `test_relations_rules` |
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
 | `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
+| `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
+| `game/transfer_page.cpp`, `transfer_view.h` | the transfers: the teams, then the players of one of them |
+| `game/lineup_page.cpp`, `lineup_view.h` | the line-ups, Solo and Multi 1 to 3 |
+| `game/name_page.cpp`, `name_view.h`, `name_rules.h` | the entry of a name or a password |
+| `game/friendly_page.cpp`, `friendly_view.h`, `friendly_rules.h` | the boards of friendly matches, then who plays |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |

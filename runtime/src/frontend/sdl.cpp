@@ -44,8 +44,10 @@
 #include "log.h"
 #include "memory.h"
 #include "saves.h"
+#include "page_surround.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_lifecycle.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
 #include "android_haptic.h"
@@ -140,7 +142,7 @@ void set_match_difficulty(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_MATCH_DIFFICULTY");
     const int level = game::match_ai::level_from_text(forced ? forced : chosen);
     if (game::match_ai::level.exchange(level) != level)
-        LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
+        LOG("[match] difficulty %s", level == 3 ? "legend" : level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
 // Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.
@@ -697,6 +699,8 @@ struct Control {
                 // "state save N" / "state load N": a savestate slot, as the shortcuts do
                 if (std::string(arg) == "save") savestate::request_save(a);
                 else if (std::string(arg) == "load") savestate::request_load(a);
+                // "state keep MS": what the phone does when it puts the game away
+                else if (std::string(arg) == "keep") std::thread([a] { savestate::resume_keep(a); }).detach();
             } else if (w == "rewind" && set_until(line, 1, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, rewinding = true;
@@ -1570,6 +1574,21 @@ SDL_ScaleMode present_scale_mode(float native_w, float native_h, float frame_h, 
     return mode;
 }
 
+// The bands around a page that is not as wide as the window (page_surround.h); `part` is the texels of `tex` it shows.
+void draw_page_surround(SDL_Renderer *renderer, SDL_Texture *tex, const SDL_FRect &part, const SDL_FRect &at, float width, float height) {
+    static constexpr int kIndex[6] = {0, 1, 2, 0, 2, 3};
+    SDL_BlendMode was = SDL_BLENDMODE_NONE;
+    SDL_GetTextureBlendMode(tex, &was);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE); // the alpha the game leaves in its pictures says nothing
+    for (const SurroundQuad &quad : page_surround({at.x, at.y, at.w, at.h}, width, height, {part.x, part.y, part.w, part.h}, float(tex->w), float(tex->h))) {
+        if (quad[1].x <= quad[0].x) continue;
+        SDL_Vertex v[4];
+        for (size_t i = 0; i < 4; i++) v[i] = {{quad[i].x, quad[i].y}, {quad[i].light, quad[i].light, quad[i].light, 1.0f}, {quad[i].u, quad[i].v}};
+        SDL_RenderGeometry(renderer, tex, v, 4, kIndex, 6);
+    }
+    SDL_SetTextureBlendMode(tex, was);
+}
+
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
 void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRect &dst) {
     constexpr int kCell = 4;
@@ -2337,6 +2356,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (phone_mode) SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    phone_lifecycle::before_init();
 #endif
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
@@ -2354,6 +2374,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::fflush(nullptr);
         std::_Exit(0);
     }
+#ifdef __ANDROID__
+    phone_lifecycle::install();
+#endif
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
     if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
@@ -2406,6 +2429,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool mouse_touching = false; // the mouse is the stylus this frame: the cursor hides
     game::button_play::View button_view; // what the buttons act on in a match, this frame
     match_hud::Scene match_scene;        // the match for our own display, this frame
+    uint32_t movie_pictures = 0;         // the last count seen (pica::movie_pictures)
+    uint64_t movie_until = 0;            // a movie is on screen until then
+    bool movie_shown = false;
     uint64_t field_alone_until = 0;      // a moment more than the match says: a 3D scene takes a while to load
     bool hud_pressed = false;            // the mouse's button is down since our commands were shown
     int hud_command = 0;                 // Input::command
@@ -4667,7 +4693,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
     SDL_FRect menu_button{}; // in the window
-    bool menu_button_pressed = false, menu_page_pressed = false; // where the stylus was put down
+    bool menu_button_pressed = false, menu_page_pressed = false, menu_page_talks = false; // where the stylus was put down
     auto draw_menu_button = [&](const SDL_FRect &at, bool live) {
         float light = 0;
         draw_over(button_over, at, live, [&] { return (light = game::pages::menu_button()) > 0; }, [&](const SDL_FRect &area) {
@@ -4685,8 +4711,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::pages::View view;
         pause_menu::PageMouse mouse;
         SDL_Texture *kept = nullptr;
+        int covered_until = 0; // in the game's frames: a page in the menus' themes stands over both screens, or did a moment ago
         uint64_t said_at = 0; // the last picture where the page was not alone behind something the game does
     } page;
+    auto letters_held = [&] { return page.typing || page.keys_out; }; // the keys held are what is typed in a page: no shortcut either
     auto lose_page_mouse = [&] { // let go where the window does not see it: a player held is not put down
         page.mouse.clicked = page.mouse.menu = page.mouse.held = false;
         page.mouse.lost = true;
@@ -4712,6 +4740,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!page.typing) {
                 if (ev.key.key != SDLK_F || !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) return false;
                 if (!ev.key.repeat) pages::press(page.view, kTeamSearch);
+                return true;
+            }
+            if (page.view.kind == pages::Kind::Name) {
+                const SDL_Keycode key = ev.key.key;
+                if ((key >= SDLK_F1 && key <= SDLK_F12) || (key >= SDLK_F13 && key <= SDLK_F24)) return false; // they write nothing: the shortcuts stay
+                if (key == SDLK_BACKSPACE) pages::press(page.view, kNameErase);
+                else if (ev.key.repeat) return true;
+                else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) pages::press(page.view, kNameOk);
+                else if (key == SDLK_ESCAPE) pages::press(page.view, kNameBack);
                 return true;
             }
             switch (ev.key.key) {
@@ -4757,7 +4794,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!page.shown || page.view.behind) page.mouse = {};
             if (was && !page.shown) pause_menu::forget_page();
         }
-        const bool typing = live && page.shown && page.view.typing();
+        // The entry of a name has its own keys: no keyboard of a phone over them.
+        const bool own_keys = page.view.kind == game::pages::Kind::Name && pause_menu::touch_alone();
+        const bool typing = live && page.shown && page.view.typing() && !own_keys;
         if (typing != page.typing) {
             if (typing) SDL_StartTextInput(window);
             else SDL_StopTextInput(window);
@@ -4805,6 +4844,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Release every held finger and suspend the game/audio before
                 // Android sends the activity to the background.
                 if (!phone_background) resume_phone_on_foreground = !paused;
+                if (!phone_background && !paused) savestate::resume_keep(1500);
                 phone_background = true;
                 cancel_phone_touch();
                 if (!paused) set_game_paused(true, false);
@@ -4812,6 +4852,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (phone_mode && e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 phone_background = false;
+                if (audio_stream) SDL_ResumeAudioStreamDevice(audio_stream);
+                savestate::resume_forget(); // what is kept is behind the game from now on
                 if (resume_phone_on_foreground) set_game_paused(false);
                 resume_phone_on_foreground = false;
                 apply_layout();
@@ -5245,6 +5287,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
 
         if (phone_background) {
+            if (audio_stream) SDL_PauseAudioStreamDevice(audio_stream); // not even silence: the battery
             SDL_Delay(50);
             continue;
         }
@@ -5436,7 +5479,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!paused) {
             Input in;
             in.buttons = keyboard_buttons(SDL_GetKeyboardState(nullptr), in.circle_x, in.circle_y);
-            if (page.typing || page.keys_out) { // what is typed in a page is not for the game
+            if (letters_held()) { // what is typed in a page is not for the game
                 int count = 0;
                 const bool *keys = SDL_GetKeyboardState(&count);
                 page.keys_out = page.typing || std::find(keys, keys + count, true) != keys + count;
@@ -5449,7 +5492,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 bool turbo_held = false;
                 if (focus.any() && !s.hold_toggles) {
                     const bool *ks = SDL_GetKeyboardState(nullptr);
-                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                    if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                         for (int sc : s.shortcut_keys[SC_TURBO])
                             turbo_held = turbo_held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
                     for (SDL_Gamepad *g : pads)
@@ -5540,7 +5583,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         for (int code : s.shortcut_pad[SC_TOUCH]) touch_held = touch_held || pad_pressed(g, code);
                         for (int code : s.shortcut_pad[SC_TOUCH_TAP]) tap_held = tap_held || pad_pressed(g, code);
                     }
-                    if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+                    if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                         const bool *ks = SDL_GetKeyboardState(nullptr);
                         auto key_held = [&](int sc) { return sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]; };
                         for (int sc : s.shortcut_keys[SC_TOUCH]) touch_held = touch_held || key_held(sc);
@@ -5591,7 +5634,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
                 menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
-                menu_page_pressed = page.shown && page.view.kind == game::pages::Kind::Menu;
+                menu_page_pressed = page.shown && page.view.over_a_menu();
+                menu_page_talks = page.shown && page.view.talks();
                 dialogue_pressed = -1;
                 for (size_t i = 0; i < dialogue_answers.size() && i < dialogue_shown.answers.size(); i++) {
                     if (!SDL_PointInRectFloat(&at, &dialogue_answers[i])) continue;
@@ -5600,16 +5644,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             dialogue_touching = pen_down;
-            if (!pen_down) menu_button_pressed = menu_page_pressed = false;
+            if (!pen_down) menu_button_pressed = menu_page_pressed = menu_page_talks = false;
             if (menu_button_pressed) {
                 in.touching = false;
                 in.buttons |= BTN_X;
             }
             // The game's own menu runs behind the port's, whose lines are elsewhere; and the click that closes it is not
             // one on the field.
-            if (menu_page_pressed || (page.shown && page.view.kind == game::pages::Kind::Menu)) in.touching = false;
+            if (menu_page_pressed || (page.shown && page.view.over_a_menu())) in.touching = false;
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
-            if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
+            if (page.shown && dialogue_answers.empty() && ((page.view.behind && mouse_down) || (page.view.talks() && menu_page_talks && pen_down))) {
                 in.touching = true;
                 in.touch_x = 160, in.touch_y = 200, in.touch_beside = 0;
             }
@@ -5641,7 +5685,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (control_ff) return true;
             if (!focus.any() || s.hold_toggles) return false; // [accessibility] hold_toggles: presses switch it
             const SDL_Keymod mods = SDL_GetModState();
-            if (!(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+            if (!letters_held() && !(mods & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                 const bool *ks = SDL_GetKeyboardState(nullptr);
                 for (int sc : s.shortcut_keys[SC_FAST_FORWARD]) {
                     if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]) return true;
@@ -5665,7 +5709,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.rewind && !paused && focus.any()) {
                 held = phone_mode && phone_pad.pressed(phone::Control::Rewind);
                 const bool *ks = SDL_GetKeyboardState(nullptr);
-                if (!(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
+                if (!letters_held() && !(SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)))
                     for (int sc : s.shortcut_keys[SC_REWIND])
                         held = held || (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT && ks[sc]);
                 for (SDL_Gamepad *g : pads)
@@ -5913,7 +5957,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const float dt = small_lift_at ? float(double(now - small_lift_at) / 1e9) : 0.0f;
             small_lift_at = now;
             // not under the mouse that holds it, and no touch that changes place while the stylus is down
-            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game::button_play::reading())) {
+            // Under a page of the menus' themes there is nothing to read, nor just after it, while the game's screens change.
+            if (page.shown && !page.view.behind && pause_menu::theme_look()) page.covered_until = game_frames.load(std::memory_order_relaxed) + 16;
+            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game_frames.load(std::memory_order_relaxed) >= page.covered_until && game::button_play::reading())) {
                 layout.pip_up = small_lift.up();
                 layout.update();
             }
@@ -5929,6 +5975,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             layout.field_alone = alone;
             apply_layout();
         }
+        if (const uint32_t n = pica::movie_pictures.load(std::memory_order_relaxed); n != movie_pictures) {
+            movie_pictures = n;
+            movie_until = SDL_GetTicks() + 300;
+        }
+        if (!paused) movie_shown = SDL_GetTicks() < movie_until;
         const float px_per_unit = output_pixels_per_unit(renderer);
         // Only the space behind the two unchanged game screens; no image filter.
         if (phone_mode && layout.phone_visible && !paused && !photo_st.active) SDL_SetRenderDrawColor(renderer, 5, 12, 27, 255);
@@ -5998,15 +6049,30 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_SetTextureScaleMode(t, mode);
                 SDL_RenderTexture(renderer, t, &src, &layout.rect[i]);
             }
+            // a 4:3 page in a wide window, or a pitch that ends before its edge; not with the colours for colour-blind
+            // players, which only the picture gets
+            if (i == 1 && layout.framed && i == layout.first && s.widescreen_margin > 0 && !movie_shown && !page.shown && !goal_replay::active() && !post_passes.accessibility_active()) {
+                const pica::SceneInfo scene = pica::scene_info();
+                const float margin = (layout.src[1].w - float(BOTTOM_WIDTH)) / 2, unit = layout.rect[1].w / layout.src[1].w;
+                const float left = std::max(0.0f, scene.bottom_left + margin), right = std::min(layout.src[1].w, scene.bottom_right + margin);
+                // a widened town has no edge: only a page (no margin) and a pitch have
+                if (right > left && (margin <= 0.0f || scene.bottom_pitch))
+                    draw_page_surround(renderer, t, {src.x + left * k, src.y, (right - left) * k, src.h},
+                                       {layout.rect[1].x + left * unit, layout.rect[1].y, (right - left) * unit, layout.rect[1].h}, layout.w, layout.h);
+            }
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT) { // frame the inset (not a film's words)
+            const bool nothing = game_frames.load(std::memory_order_relaxed) < page.covered_until && game::pages::dark(); // black between two pages
+            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT && !nothing) { // frame the inset (not a film's words)
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
         }
-        if (live) game::pages::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && !photo_st.active && !goal_replay::active(), layout.shown[1]);
+        if (live) {
+            const bool ours = !photo_st.active && !goal_replay::active();
+            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && !s.second_window ? pause_menu::theme_look() : 0, layout.shown[1]); // the second window shows the game's own menus
+        }
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
@@ -6257,7 +6323,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::set_match(match_scene);
             const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
             const bool fps_shown = s.show_fps && shown_fps >= 0 && !photo_st.active;
-            pause_menu::set_fps_counter(fps_shown ? shown_fps : -1);
+            pause_menu::set_fps_counter(fps_shown ? shown_fps : -1, page.shown);
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
             Rect hints_area{};

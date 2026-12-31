@@ -27,9 +27,9 @@
 
 namespace game::match_ai {
 
-enum Level { kNormal = 0, kHard = 1, kExpert = 2 };
+enum Level { kNormal = 0, kHard = 1, kExpert = 2, kLegend = 3 }; // legend: a trial, not in the menu (match_legend.h)
 
-int level_from_text(const std::string &text); // "hard" 1, "expert" 2, anything else 0
+int level_from_text(const std::string &text); // "hard" 1, "expert" 2, "legend" 3, anything else 0
 inline std::atomic<int> level{kNormal};       // the one chosen in the menu
 
 struct Tuning {

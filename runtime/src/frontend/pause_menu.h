@@ -159,6 +159,9 @@ struct PageMouse {
 };
 // One of the port's own pages (game/pages.h) over the whole window. `scene`: the game's small screen, for a page that
 // shows its 3D. Returns the area the mouse did something on, -1: none.
+// The look the game's own menus have: 0: none, 1: the arcade one, 2: one with cards.
+int theme_look();
+bool touch_alone(); // a phone without a keyboard
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene);
 void forget_page(); // it has closed: its pictures leave the graphics card
 
@@ -187,7 +190,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 // them): called once a frame, it also takes the card when a match ends (speedrun_game.h).
 bool hud_speedrun_wanted();
 // The pictures shown in the last second, for the counter over the game ([video] show_fps); < 0: none.
-void set_fps_counter(double fps);
+// `page`: one of the port's own pages is shown, with its title in the corner; the counter is then in the middle.
+void set_fps_counter(double fps, bool page);
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement = nullptr);
 

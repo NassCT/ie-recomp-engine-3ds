@@ -37,6 +37,7 @@ constexpr Screen::Where kBlog = {
     .others = 1u << kReading,
     .state = 0x34,
     .plain = ~0u,
+    .themed = true,
 };
 constexpr uint32_t kState = 0x34, kGamePage = 0x3C; // of the screen; its own list has four posts a page
 constexpr uint32_t kFadeOut = kModule + 0x18BE10u;  // (frames)

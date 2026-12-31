@@ -74,6 +74,10 @@ int g_audio_fade_out_calls = 0;
 bool g_audio_fade_out_saw_unlocked_kernel = false;
 } // namespace
 
+namespace hle::fs {
+bool in_data_folder(const std::filesystem::path &) { return false; }
+} // namespace hle::fs
+
 namespace platform {
 std::filesystem::path data_dir() { return g_test_data_dir; }
 std::filesystem::path state_dir() { return g_test_data_dir; }

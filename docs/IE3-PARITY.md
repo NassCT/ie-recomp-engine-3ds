@@ -68,7 +68,7 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | **SMOOTHNESS** Frame rate limit | Original, 60 FPS, Unlimited | Original 3DS (30 FPS) [default], 60 FPS, Unlimited | same | `Smooth` option removed; `fps_cap` stores `60` (default), `30`, or `0` (`unlimited`); `interpolate_3d` defaults to `false`; 60 FPS and Unlimited require `gpu_renderer` |
 | VSync | Auto, On, Off | Auto, On, Off | same | |
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
-| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, menus left | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row` |
+| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-two game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row`; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches and the entry of a name wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
 | 3D drawn by | Processor / GPU | Processor (greyed out) | 3DS | shown as `missing_row`; IE3's 3D is drawn on the GPU renderer or selected API |
 | Performance benchmark | removed from menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it |
@@ -81,6 +81,12 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 **HUD size did nothing** (checked in game, 2026-12-23, at 60, 100 and 120 %). IE3 has no 2D edge
 panels matching the other game it came from. The option is gone from the pause menu and `hud_size`
 is erased on save in `ie_config.cpp`.
+
+**Around a 4:3 page, with Widescreen on** (`frontend/page_surround.h`, `draw_page_surround` in `sdl.cpp`): the first and
+last columns of the page's background (`PageColumns`, `video/page_columns.h`) go on up to the edges of the window, a
+quarter darker at the far end, as on IE1 and IE2. In a match wider than the pitch, the pitch's own last columns do
+(`SceneColumns`). Only the window draws it: the game's picture is unchanged. Movies (`movie_pictures`, counted by the
+Y2R) keep their black bands.
 
 **Camera zoom works in the towns only, with Widescreen on**: range is **60–120 %** (default `100`).
 Below `100` shows more of the place; above `100` moves closer. The field of a match is flat, so
@@ -183,17 +189,31 @@ A rising wind bends the way of what falls without moving it elsewhere: the dista
 Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
 The clock is the game's own: a pause holds it.
 
-**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in Mark's street `mr02b05`
-only; `relief.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
+**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in every place outdoors
+that `daylight.h` knows, not in matches; `relief.h`, `lamps.h`, `puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
 give for each half unit around the camera the highest thing there and whether something stands on the ground.
 
 - The rain stops at the first roof under it, and splashes on whatever is highest: ground, roof, wall top.
 - The mist is a fluid seen from above (128 x 128 cells, 30 steps a second): the wind pushes it, it goes around walls,
   hedges and people, and who walks through leaves a gap. It is drawn as 7 sheets one above the other, lit from one
   side, so roofs and wall tops come out of it.
-- Cost on the test machine: about 2 ms for a step of the fluid, no shader and no texture, the same in both renderers.
-- Not there yet: the scenery outside the picture is unknown, the ground is taken as level (stairs and slopes), no light
-  of the lamps in the mist, no puddles, and nothing measured on a phone.
+- The street lamps come on as the light goes: a little at sunset, half in a storm by day, all of it at night. They bring
+  the ground around them back out of the night, and light the mist, the drops and a ball of wet air. Their places are
+  written down by hand, read on the scenery's shapes, in ten maps: `mr02b02`, `mr02b07`, `mr02b08`, `mr20b01`, `mr20b04`,
+  `mr20b05`, `mr21b02`, `mr24b01`, `mr25b02`, `mr27b01`. Elsewhere no lamp comes on; `mr21b05` has some, to be written.
+  The eight nearest are lit at once.
+- Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
+  arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
+  of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
+- People, walls, cars and posts near a lamp are drawn again over themselves in its light, with their own texture for the
+  holes to stay holes: a wall only on the side that faces the lamp, a person from any side.
+- Lawns are told by the colour of the ground's texture, and stay without water. So does the snow country.
+- Cost on the test machine, at night in the rain: about 5 ms of processor for a picture (12 before the heights were taken
+  every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
+  there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
+  checked to give the same bytes on 8 million runs of pixels.
+- Not there yet: the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
+  colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
 sample from noise and sines, no recording, and nothing in the cartridge to take them from. It is the DS engine's own
@@ -211,14 +231,14 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 | Story scene with dialogue, bag and menu | yes | not tried |
 | A match of 11 (pitch and scenes): rain, storm, snow, blizzard, mist, leaves, hours | yes | night with snow |
 | Photo mode: a town with the camera turned, the scenes of a match | rain, blizzard | not tried |
-| The weather that knows the scenery, Mark's street | mist, rain | mist, storm |
+| The weather that knows the scenery | Mark's street: mist, rain; station and Federation: mist, rain, storm, night, sunset, drying; about 90 maps opened in the rain at night, 19 walked in, 4 of them in the mist too | Mark's street: mist, storm; station: rain and storm at night, with in-between pictures |
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place
 of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music.
 
 Seen on the way: in photo mode, turning the camera in a scene of a match puts large brown shapes around the players
-(their outlines), with or without weather. Not looked into.
+(their outlines). Mended on the branch of the marks and shadows (c6cccbf), to come with its merge.
 
 To try it in a running game with a control folder (`YW2_CONTROL`): `sky night snow`. `drawlog name` writes the draws of
 one frame. With the GPU trace on, each frame with something added logs `added sky: light ... triangles`.
@@ -306,7 +326,8 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`);
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: twenty-two pages wear the themes, hidden);
+  still the console's in the themes: the town map, everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
   `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native

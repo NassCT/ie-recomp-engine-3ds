@@ -16,11 +16,11 @@ constexpr ImU32 kDsRow = rgba(222, 82, 0), kDsChosen = rgba(255, 140, 28), kDsRo
 constexpr ImU32 kDsBlack = rgba(24, 24, 24), kDsEdge = rgba(231, 231, 231);
 constexpr ImU32 kNight = rgba(23, 35, 58), kBar[2] = {rgba(13, 139, 255), rgba(10, 73, 207)}, kSun = rgba(255, 180, 0);
 
-enum class MenuTheme { Arcade, VictoryLight, VictoryDark };
+enum class MenuTheme { Arcade, VictoryLight, VictoryDark, Inazuma }; // the last for the game's menus alone
 
-// The page's ground and its bar on top, for lengths of a 720 lines high window scaled by `s`.
-void theme_page(ImDrawList *dl, ImVec2 size, MenuTheme theme, float s) {
-    const auto down = [&](float y) { return std::floor(y * s + 0.5f); };
+// The page's ground and its bar on top. `sx`, `sy`: where a sheet of 1280 x 720 scaled by `s` starts in the window.
+void theme_page(ImDrawList *dl, ImVec2 size, MenuTheme theme, float s, float sx = 0, float sy = 0) {
+    const auto down = [&](float y) { return std::floor(sy + y * s + 0.5f); };
     if (theme == MenuTheme::Arcade) {
         dl->AddRectFilledMultiColor(ImVec2(0, 0), size, rgba(52, 20, 16), rgba(52, 20, 16), rgba(98, 36, 14), rgba(98, 36, 14));
         dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(size.x, down(60)), rgba(34, 14, 14), rgba(140, 46, 10), rgba(140, 46, 10), rgba(34, 14, 14));
@@ -32,7 +32,17 @@ void theme_page(ImDrawList *dl, ImVec2 size, MenuTheme theme, float s) {
         dl->AddRectFilled(a, ImVec2(a.x + t, b.y), kEmberRim), dl->AddRectFilled(ImVec2(b.x - t, a.y), b, kEmberRim);
         return;
     }
-    const auto at = [&](float x, float y) { return ImVec2(std::floor(x * s + 0.5f), down(y)); };
+    const auto at = [&](float x, float y) { return ImVec2(std::floor(sx + x * s + 0.5f), down(y)); };
+    if (theme == MenuTheme::Inazuma) {
+        dl->AddRectFilledMultiColor(ImVec2(0, 0), size, rgba(5, 11, 30), rgba(12, 30, 82), rgba(6, 13, 36), rgba(5, 11, 30));
+        for (float x = -size.y * 0.53f; x < size.x * 0.6f; x += 46 * s) // the launcher's speed lines
+            dl->AddLine(ImVec2(x + size.y * 0.53f, 0), ImVec2(x, size.y), rgba(120, 190, 255, 0.05f * std::clamp(1 - x / (size.x * 0.6f), 0.0f, 1.0f)), 2 * s);
+        const float line = down(76), strip = size.x * 0.4f, high = std::ceil(3 * s);
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(size.x, line), rgba(3, 7, 20, 0.88f));
+        dl->AddRectFilled(ImVec2(0, line), ImVec2(size.x, line + 1), rgba(120, 190, 255, 0.3f));
+        dl->AddRectFilledMultiColor(ImVec2(0, line), ImVec2(strip, line + high), rgba(58, 208, 255), rgba(42, 107, 255), rgba(42, 107, 255), rgba(58, 208, 255));
+        return;
+    }
     const bool dark = theme == MenuTheme::VictoryDark;
     if (dark) dl->AddRectFilledMultiColor(ImVec2(0, 0), size, rgba(12, 28, 72), rgba(16, 38, 94), rgba(6, 13, 38), rgba(9, 21, 56));
     else dl->AddRectFilledMultiColor(ImVec2(0, 0), size, rgba(226, 234, 242), rgba(214, 225, 235), rgba(188, 205, 221), rgba(204, 217, 229));
@@ -40,12 +50,12 @@ void theme_page(ImDrawList *dl, ImVec2 size, MenuTheme theme, float s) {
     const float y1 = down(76);
     dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(size.x, y1), kBar[0], kBar[1], kBar[1], kBar[0]);
     dl->AddRectFilled(ImVec2(0, y1), ImVec2(size.x, y1 + std::ceil(3 * s)), rgba(8, 58, 159, 0.4f));
-    constexpr float lean = 28;
-    const ImVec2 sun[4] = {ImVec2(0, 0), at(90 + lean, 0), at(90, 76), ImVec2(0, y1)};
+    const float top = -sy / std::max(s, 0.01f), lean = 28 * (76 - top) / 76;
+    const ImVec2 sun[4] = {ImVec2(0, 0), at(90 + lean, top), at(90, 76), ImVec2(0, y1)};
     dl->AddConvexPolyFilled(sun, 4, kSun);
     for (int i = 0; i < 3; i++) {
         const float x = 100 + 13 * float(i);
-        const ImVec2 stripe[4] = {at(x + lean, 0), at(x + lean + 5, 0), at(x + 5, 76), at(x, 76)};
+        const ImVec2 stripe[4] = {at(x + lean, top), at(x + lean + 5, top), at(x + 5, 76), at(x, 76)};
         dl->AddConvexPolyFilled(stripe, 4, rgba(255, 255, 255, 0.8f));
     }
 }

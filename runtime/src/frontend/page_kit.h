@@ -25,6 +25,7 @@ void forget_page_pictures() {
 
 // The text at its size, smaller when it is wider than `room`, vertically centred on cy. Returns its width.
 float kit_text(ImDrawList *dl, ImFont *font, float css, float x, float cy, ImU32 col, const char *text, float room, float align = 0) {
+    font = hand(font, css, text);
     ImVec2 ts = text_size(font, css, text);
     float px = text_px(font, css);
     if (ts.x > room && ts.x > 0) {

@@ -29,7 +29,7 @@ E_TEAMS = 0x08         # 20 teams of 0x7D0 bytes
 E_RECORDS = 0x9C48     # 20 records of 0x28 bytes: the friend's figures (play time, wins, best players)
 E_OWN_CUPS = 0x9F68    # 4 tournaments of 0x1C bytes: one's own
 E_CUPS = 0x9FD8        # 20 tournaments of 0x1C bytes: the one each friend sent
-TEAMS = 20
+TEAMS, FAVOURITES, OWN_CUPS = 20, 10, 4  # the favourites are the last ten places
 TEAM_SIZE, RECORD_SIZE, CUP_SIZE = 0x7D0, 0x28, 0x1C
 
 # A team, as in the save. In memory it takes 0x810 bytes: 0x40 bytes more after +0x90, which the save leaves out.
@@ -160,6 +160,20 @@ def team_from_save(d: bytes | bytearray) -> bytearray:
     return t
 
 
+def cup_from_save(d: bytes | bytearray) -> bytes:
+    """The first of the player's own tournaments, or nothing. The game asks which one to send."""
+    if not d[s.H_HAS_EXTRA] or s.u32(d, s.EXTRA_RANGE[0]) != VERSION:
+        return b""
+    for i in range(OWN_CUPS):
+        o = s.EXTRA_RANGE[0] + E_OWN_CUPS + i * CUP_SIZE
+        cup = bytes(d[o:o + CUP_SIZE])
+        # Cup 1 to 16, one of its three names, seven opponents and three prizes among its sixteen, the maker's name
+        # (the game always writes its last byte as zero).
+        if 1 <= cup[0] >> 3 <= 16 and cup[0] >> 1 & 3 < 3 and max(cup[1:11]) < 16 and not cup[-1]:
+            return cup
+    return b""
+
+
 def recruited(d: bytes | bytearray) -> int:
     return sum(b.bit_count() for b in d[S_RECRUITED:S_RECRUITED + 0x148])
 
@@ -203,7 +217,8 @@ def teams(d: bytes | bytearray) -> list[dict]:
     return out
 
 
-def put(d: bytearray, team: bytes | bytearray, record: bytes | bytearray, place: int | None = None) -> int:
+def put(d: bytearray, team: bytes | bytearray, record: bytes | bytearray, place: int | None = None,
+        cup: bytes = b"") -> int:
     """Writes a team in a place: the one asked for, else that of the same player and team names, else the first empty one."""
     base = _extra(d)
     at = [base + E_TEAMS + i * TEAM_SIZE for i in range(TEAMS)]
@@ -221,6 +236,15 @@ def put(d: bytearray, team: bytes | bytearray, record: bytes | bytearray, place:
     d[at[i]:at[i] + TEAM_SIZE] = team
     o = base + E_RECORDS + i * RECORD_SIZE
     d[o:o + RECORD_SIZE] = record
+    if cup:
+        d[at[i] + T_FLAGS] |= 2
+        o = base + E_CUPS + i * CUP_SIZE
+        d[o:o + CUP_SIZE] = cup
+        if i >= FAVOURITES:  # the game asks to keep it when a received team becomes a favourite
+            own = [base + E_OWN_CUPS + k * CUP_SIZE for k in range(OWN_CUPS)]
+            free = [o for o in own if not d[o] >> 3]
+            if free and all(d[o:o + CUP_SIZE] != cup for o in own):
+                d[free[0]:free[0] + CUP_SIZE] = cup
     s.fix_crcs(d)
     return i + 1
 
@@ -268,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 remove(d, args.remove)
             if args.add:
                 friend = args.add.read_bytes()
-                put(d, team_from_save(friend), record_from_save(friend), args.place)
+                put(d, team_from_save(friend), record_from_save(friend), args.place, cup_from_save(friend))
             args.out.write_bytes(bytes(d))
         print(json.dumps(teams(d), ensure_ascii=False, indent=2))
     except (OSError, s.SaveError) as e:

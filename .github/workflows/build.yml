@@ -24,6 +24,9 @@ concurrency:
 env:
   SDL3_VERSION: 3.4.16
   SDL3_SHA256: 7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68
+  # SDL's own Windows build: it needs no library of Microsoft's "Visual C++ Redistributable", unlike vcpkg's
+  SDL3_WINDOWS_VERSION: 3.4.22
+  SDL3_WINDOWS_SHA256: 8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b
 
 jobs:
   build:
@@ -85,11 +88,16 @@ jobs:
       - name: Configure SDL3 prefix (Linux)
         if: runner.os == 'Linux'
         run: echo "CMAKE_PREFIX_PATH=$HOME/sdl3" >> "$GITHUB_ENV"
-      - name: Libraries (Windows)
+      - name: SDL3 from its SHA-256 verified Windows release (Windows)
         if: runner.os == 'Windows'
         run: |
-          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "sdl3[vulkan]" --triplet x64-windows
-          echo "CMAKE_ARGS=-DCMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows" >> "$GITHUB_ENV"
+          zip="SDL3-devel-$SDL3_WINDOWS_VERSION-VC.zip"
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_WINDOWS_VERSION/$zip" -o "$zip"
+          echo "$SDL3_WINDOWS_SHA256  $zip" | sha256sum -c -
+          home=$(cygpath -m "$HOME")
+          7z x -y "-o$home" "$zip" > /dev/null
+          rm "$zip"
+          echo "SDL3_WINDOWS=$home/SDL3-$SDL3_WINDOWS_VERSION" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:
@@ -98,17 +106,16 @@ jobs:
       - name: Runtime
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            cmake -B build $CMAKE_ARGS
+            cmake -B build "-DSDL3_DIR=$SDL3_WINDOWS/cmake"
+            mkdir -p build/Release
+            cp "$SDL3_WINDOWS/lib/x64/SDL3.dll" build/Release/
             cmake --build build --config Release --parallel 4
             ctest --test-dir build -C Release --output-on-failure --timeout 120
             LIB_ARGS=()
             for dll in build/Release/*.dll; do
               [ -f "$dll" ] && LIB_ARGS+=(--lib "$dll")
             done
-            LIC_ARGS=()
-            if [ -f "$VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/sdl3/copyright" ]; then
-              LIC_ARGS+=(--license "LICENSE-SDL3.txt=$VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/sdl3/copyright")
-            fi
+            LIC_ARGS=(--license "LICENSE-SDL3.txt=$SDL3_WINDOWS/LICENSE.txt")
             python tools/kit.py \
               --clockwork build/Release/clockwork.exe \
               --ctrx target/release/ctrx.exe \

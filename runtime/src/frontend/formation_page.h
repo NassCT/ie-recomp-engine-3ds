@@ -73,11 +73,11 @@ void form_card(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, c
     }
 }
 
-// What the mouse does with a card between two pictures, and the face that follows it.
-void form_drag(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, float side) {
+// What the mouse does with a card between two pictures. True: the carried player follows it.
+bool form_dragging(const FormationView &v) {
     FormDrag &d = g_form_drag;
     const PageMouse &m = g_kit.mouse;
-    if (!m.inside) return;
+    if (!m.inside) return false;
     const int over = std::exchange(d.over, -1);
     if (m.clicked && !m.lost) { // before the button's end: a quick click can hold both
         if (v.mode == FormMode::Carry && over >= 0) g_kit.clicked = kFormPick + over;
@@ -90,18 +90,24 @@ void form_drag(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, f
         else if (d.place >= 0 && !m.lost && over == d.place) g_kit.clicked = kFormPick + over; // pressed and let go: a click
         d.place = -1;
         d.moving = false;
-        return;
+        return false;
     }
-    if (d.place < 0) return;
+    if (d.place < 0) return false;
     if (!d.moving) {
-        if (std::hypot(m.x - d.from.x, m.y - d.from.y) < U(6)) return;
+        if (std::hypot(m.x - d.from.x, m.y - d.from.y) < U(6)) return false;
         d.moving = true;
         d.before = d.place;
         g_kit.clicked = kFormDrag + d.place;
-        return;
+        return false;
     }
-    if (!v.dragged || v.carried < 0) return; // not yet, or refused
+    if (!v.dragged || v.carried < 0) return false; // not yet, or refused
     if (over >= 0 && over != d.before) g_kit.clicked = kFormOver + (d.before = over);
+    return true;
+}
+
+void form_drag(ImDrawList *dl, SDL_Renderer *renderer, const FormationView &v, float side) {
+    if (!form_dragging(v)) return;
+    const PageMouse &m = g_kit.mouse;
     const float high = side * 0.31f; // a plate that follows the mouse
     const ImVec2 lo(m.x - side * 0.3f, m.y - high * 0.6f), hi(lo.x + side, lo.y + high);
     TeamView held;

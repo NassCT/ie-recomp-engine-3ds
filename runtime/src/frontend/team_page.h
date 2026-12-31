@@ -15,7 +15,7 @@ constexpr const ImU32 (&kTeamElement)[5] = kTheme.element;
 constexpr ImU32 kTeamMore = kTheme.more, kTeamLess = kTheme.less;
 
 const char *team_element(int element) {
-    const char *const names[5] = {"", ui::L("Wind"), ui::L("Wood"), ui::L("Fire"), ui::L("Earth")};
+    const char *const names[5] = {"", ui::L("Air"), ui::L("Wood"), ui::L("Fire"), ui::L("Earth")};
     return names[element];
 }
 
@@ -382,10 +382,10 @@ void team_sheet(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, ImVec
 
 // The bar of the reserve: how far it is, and the mouse moves it.
 void team_bar(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi, bool free) {
-    const int hidden = v.rows - kTeamRows;
+    const int hidden = v.rows - v.grid.rows;
     if (hidden <= 0) return;
     const PageMouse &m = g_kit.mouse;
-    const float all = hi.y - lo.y, size = std::max(U(28), all * float(kTeamRows) / float(v.rows)), room = all - size;
+    const float all = hi.y - lo.y, size = std::max(U(28), all * float(v.grid.rows) / float(v.rows)), room = all - size;
     const bool hover = free && kit_hovered(ImVec2(lo.x - U(4), lo.y), ImVec2(hi.x + U(4), hi.y));
     if (hover && m.clicked) g_team_drag.bar = true;
     if (g_team_drag.bar && m.held) {
@@ -400,7 +400,9 @@ void team_bar(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi, bool free
 }
 
 // What the mouse does with a card between two pictures, and the card that follows it.
-void team_drag(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, bool free, float card_w, ImVec2 list_lo, ImVec2 list_hi) {
+// `held(player, mouse)` draws the one who is carried.
+template <class Held>
+void team_drag(const TeamView &v, bool free, ImVec2 list_lo, ImVec2 list_hi, Held &&held) {
     TeamDrag &d = g_team_drag;
     const PageMouse &m = g_kit.mouse;
     if (!m.inside) return; // drawn for a picture: the mouse is not there
@@ -435,7 +437,7 @@ void team_drag(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, bool f
     if (over >= 0 && over != before) g_kit.clicked = kTeamOver + (before = over);
     // Held over the edge of the reserve: it moves.
     const double now = ImGui::GetTime();
-    const bool up = m.y < list_lo.y + U(14) && m.y > list_lo.y - U(24), down = m.y > list_hi.y - U(14);
+    const bool in = m.x > list_lo.x - U(24) && m.x < list_hi.x + U(24), up = in && m.y < list_lo.y + U(14) && m.y > list_lo.y - U(24), down = in && m.y > list_hi.y - U(14) && m.y < list_hi.y + U(40);
     if ((up || down) && now - d.scrolled > 0.16 && g_kit.clicked < 0) {
         d.scrolled = now;
         g_kit.clicked = up ? kTeamPrevious : kTeamNext;
@@ -446,15 +448,7 @@ void team_drag(ImDrawList *dl, SDL_Renderer *renderer, const TeamView &v, bool f
     for (int i = 0; i < kTeamShown; i++)
         if (v.shown[i].uid && v.shown_place[i] == v.carried) who = &v.shown[i];
     if (who) d.face = *who;
-    const float high = card_w * 0.31f; // a plate that follows the mouse
-    const ImVec2 lo(m.x - card_w * 0.3f, m.y - high * 0.6f), hi(lo.x + card_w, lo.y + high);
-    TeamView held;
-    held.team[0] = d.face;
-    held.team[0].rated = held.team[0].refuses = held.team[0].walking = false;
-    held.place = -1;
-    glow(dl, lo, hi, 0, kTheme.lift, U(18), U(8));
-    team_plate(dl, renderer, held, 0, lo, hi, false);
-    team_outline(dl, lo, hi, kOrange, 3);
+    held(d.face, ImVec2(m.x, m.y));
 }
 
 // The stadium at night, all drawn: the stands, then the pitch seen from the side line with our goal on the left.
@@ -953,7 +947,17 @@ int draw_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse &m
         }
         // A click beside what is open closes it.
         if (!free && (mouse.clicked || mouse.menu) && menu_before < 0 && g_kit.clicked < 0) g_kit.clicked = kTeamBack;
-        team_drag(dl, renderer, v, free, plate, ImVec2(x0, list_y), ImVec2(x1, f.H));
+        team_drag(v, free, ImVec2(0, list_y), ImVec2(f.W, f.H), [&](const TeamPlayer &who, ImVec2 m) { // a plate that follows the mouse
+            const float high = plate * 0.31f;
+            const ImVec2 lo(m.x - plate * 0.3f, m.y - high * 0.6f), hi(lo.x + plate, lo.y + high);
+            TeamView held;
+            held.team[0] = who;
+            held.team[0].rated = held.team[0].refuses = held.team[0].walking = false;
+            held.place = -1;
+            glow(dl, lo, hi, 0, kTheme.lift, U(18), U(8));
+            team_plate(dl, renderer, held, 0, lo, hi, false);
+            team_outline(dl, lo, hi, kOrange, 3);
+        });
     }
     return f.end(v.dark);
 }

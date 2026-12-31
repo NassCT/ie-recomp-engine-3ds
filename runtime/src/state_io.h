@@ -103,6 +103,11 @@ public:
         if (loading_ && ok() && std::memcmp(got, tag, 4) != 0) fail(std::string("section ") + tag + " is not in its place");
     }
 
+    // Loading must leave the disk as it is: a file the game had open is opened only when it is there, whole and
+    // in the data folder; the load fails otherwise. Without it, a missing file is made again, empty, and a save
+    // that needs it is repaired (the quick slots).
+    bool disk_untouched = false;
+
     // tables of the parts of the engine for one savestate (kernel objects, dynamic services)
     void *kernel = nullptr;
     void *services = nullptr;

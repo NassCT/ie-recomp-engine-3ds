@@ -3535,7 +3535,7 @@ void draw_game_page() {
 
     section_header(ui::L("MATCH"), true);
     static const char *const kDifficulties[] = {"normal", "hard", "expert"};
-    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" ? 2 : 0;
+    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" || s.match_difficulty == "legend" ? 2 : 0;
     if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
                    {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
                    ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
@@ -4835,8 +4835,8 @@ const ThemeLook *pause_look() {
 }
 
 // The nearest letters to the game's, asked for by the arcade theme alone.
-void load_game_letters() {
-    if (g_st.fonts.game || !g_look_letters) return;
+void load_game_letters(bool asked) {
+    if (g_st.fonts.game || !asked) return;
     ImFontConfig embedded;
     embedded.FontDataOwnedByAtlas = false;
     size_t size = 0;
@@ -4850,7 +4850,7 @@ Action render(SDL_Window *window, SDL_Renderer *renderer) {
     if (!g_st.initialized || !g_st.open) return Action::None;
     sync_accessibility();
     const Dressed dressed(pause_look());
-    load_game_letters();
+    load_game_letters(g_look_letters);
 
     int win_w = 1280, win_h = 720;
     SDL_GetWindowSize(window, &win_w, &win_h);
@@ -5592,13 +5592,15 @@ void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v
 }
 
 double g_fps_counter = -1; // set_fps_counter
+bool g_fps_page = false;
 
 // The pictures per second, under the speedrun timer when it has the same corner (the DS engine's fps_counter).
-void draw_fps_counter(ImDrawList *dl, float top) {
+void draw_fps_counter(ImDrawList *dl, float top, float width) {
     char text[16];
     std::snprintf(text, sizeof text, "%.0f FPS", g_fps_counter);
     const float pad = U(6);
-    const ImVec2 t = text_size(g_st.fonts.heavy, 12, text), lo(U(10), top);
+    const ImVec2 t = text_size(g_st.fonts.heavy, 12, text);
+    const ImVec2 lo = g_fps_page ? ImVec2((width - t.x) / 2 - pad, U(2)) : ImVec2(U(10), top); // above a page's title and words
     dl->AddRectFilled(lo, ImVec2(lo.x + t.x + pad * 2, lo.y + t.y + pad), rgba(6, 14, 40, 0.72f), U(3));
     text_at(dl, g_st.fonts.heavy, 12, ImVec2(lo.x + pad, lo.y + pad / 2), IM_COL32_WHITE, text);
 }
@@ -5608,7 +5610,7 @@ int corner_index(const std::string &corner) {
 }
 } // namespace
 
-void set_fps_counter(double fps) { g_fps_counter = fps; }
+void set_fps_counter(double fps, bool page) { g_fps_counter = fps, g_fps_page = page; }
 
 bool hud_speedrun_wanted() {
     if (speedrun::take_card()) g_card_since = SDL_GetTicksNS();
@@ -5753,7 +5755,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     const int corner = corner_index(settings().speedrun_corner);
     const float timer_foot = show_timer ? draw_speedrun_overlay(dl, screen, speedrun::timer(), corner) : 0;
-    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10));
+    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10), screen.x);
     if (card > 0) {
         speedrun::MatchView v;
         if (speedrun::match_view(v)) draw_match_card(dl, screen, v, card);
@@ -6134,11 +6136,40 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "records_page.h"
 #include "help_page.h"
 #include "shirts_page.h"
+#include "relations_page.h"
 #include "tournament_page.h"
 #include "train_page.h"
 #include "field_menu.h"
+// after them
+#include "themes.h"
+#include "themed_parts.h"
+#include "themed_equipment.h"
+#include "themed_techniques.h"
+#include "themed_formation.h"
+#include "themed_shop.h"
+#include "themed_items.h"
+#include "themed_team.h"
+#include "themed_save.h"
+#include "themed_blog.h"
+#include "themed_records.h"
+#include "themed_help.h"
+#include "themed_shirts.h"
+#include "themed_binder.h"
+#include "themed_index.h"
+#include "themed_relations.h"
+#include "themed_menu.h"
+#include "themed_tournament.h"
+#include "themed_train.h"
+#include "themed_capsule.h"
+#include "themed_transfer.h"
+#include "themed_lineup.h"
+#include "themed_friendly.h"
+#include "themed_name.h"
 
 namespace frontend::pause_menu {
+
+bool touch_alone() { return SDL_HasScreenKeyboardSupport() && !SDL_HasKeyboard(); }
+int theme_look() { return !themed_menus() ? 0 : sheet_theme() == MenuTheme::Arcade ? 1 : 2; }
 
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene) {
     using game::pages::Kind;
@@ -6147,28 +6178,35 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     SDL_GetWindowSize(window, &w, &h);
     if (w <= 0 || h <= 0) return -1;
     sync_accessibility();
+    load_game_letters(themed_menus() && sheet_theme() == MenuTheme::Arcade);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     keep_window_keys();
     int area = -1;
     switch (view.kind) {
-        case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
-        case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
-        case Kind::Equipment: area = draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
-        case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
-        case Kind::Techniques: area = draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
-        case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
-        case Kind::Shop: area = draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
-        case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
-        case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
-        case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
-        case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
-        case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
-        case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
-        case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
-        case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
-        case Kind::Menu: area = draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
+        case Kind::Team: area = view.team.grid.across ? themed_team_page(renderer, view.team, mouse) : draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
+        case Kind::Items: area = themed_menus() ? themed_items_page(renderer, view.items, mouse) : draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
+        case Kind::Equipment: area = themed_menus() ? themed_equipment_page(renderer, view.equipment, mouse) : draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
+        case Kind::Formation: area = themed_menus() ? themed_formation_page(renderer, view.formation, mouse) : draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::Techniques: area = themed_menus() ? themed_techniques_page(renderer, view.techniques, mouse) : draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
+        case Kind::Save: area = themed_menus() ? themed_save_page(renderer, view.save, mouse) : draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
+        case Kind::Shop: area = themed_menus() ? themed_shop_page(renderer, view.shop, mouse) : draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
+        case Kind::Binder: area = themed_menus() ? themed_binder_page(renderer, view.binder, mouse) : draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
+        case Kind::Index: area = themed_menus() ? themed_index_page(renderer, view.index, mouse) : draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
+        case Kind::Blog: area = themed_menus() ? themed_blog_page(renderer, view.blog, mouse) : draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
+        case Kind::Records: area = themed_menus() ? themed_records_page(renderer, view.records, mouse) : draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
+        case Kind::Help: area = themed_menus() ? themed_help_page(renderer, view.help, mouse) : draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
+        case Kind::Shirts: area = themed_menus() ? themed_shirts_page(scene, view.shirts, mouse) : draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
+        case Kind::Relations: area = themed_menus() ? themed_relations_page(renderer, view.relations, mouse) : draw_relations_page(renderer, view.relations, mouse, float(w), float(h)); break;
+        case Kind::Tournament: area = themed_menus() ? themed_tournament_page(renderer, view.tournament, mouse) : draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
+        case Kind::Train: area = themed_menus() ? themed_train_page(renderer, view.train, mouse) : draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
+        case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
+        case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
+        case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
+        case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
+        case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
+        case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }
     ImGui::Render();

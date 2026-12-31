@@ -62,7 +62,8 @@ void theme_veil(ImDrawList *dl, ImVec2 size) {
     dl->AddRectFilledMultiColor(ImVec2(middle, 0), size, b, c, c, b);
 }
 
-// The key or the button bound to a control, for the device used last; nothing when none is bound.
+// The key or the button bound to a control, for the device used last; nothing when none is bound. `named`: this key of the
+// keyboard in its place, where the keyboard writes.
 struct ControlKey {
     int code = 0;
     std::string key; // "" for a gamepad's button
@@ -70,11 +71,11 @@ struct ControlKey {
     float width = 0, height = 0;
     explicit operator bool() const { return width > 0; }
 };
-ControlKey control_key(int control) {
+ControlKey control_key(int control, int named = 0) {
     const Settings &s = settings();
     ControlKey k;
     k.pad = active_ui_family() != UiFamily::Keyboard;
-    k.code = k.pad ? s.pad[control] : s.keys[control];
+    k.code = k.pad ? s.pad[control] : named ? named : s.keys[control];
     if (k.code == (k.pad ? int(PAD_NONE) : 0)) return k;
     k.height = U(30);
     if (!k.pad) {

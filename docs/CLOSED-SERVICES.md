@@ -83,8 +83,10 @@ What each entry does without a second console (Team Ogre, English, Linux, 2026-1
 
 A team can come with a **tournament** (card `+0x95` bit 1, tournament in the received list). It works without a console: a team
 put among the received ones with an invented tournament shows the clip, START asks « Save tournament? » then which of the four
-places, and the save holds it among the player's own. Where the story plays them was not looked for.
+places, and the save holds it among the player's own. The story plays them with the « Tournament Match Mode Maid » of the FF Stadium
+Hall (map `mr20i03`, at (-10.2, 1.8); met with a save of chapter 2, step 22000): « New Tournament » draws one, « Current Tournaments »
+lists the player's four. A friend's one was played there to its end. Only Team Ogre Attacks! has tournaments: Bomb Blast and
+Lightning Bolt take the team and never speak of its tournament (IE3-SAVE.md).
 
-Missing, in this order: `ie3_friends.py` and the launcher leave the friend's tournament out, and put the team straight in the
-favourites, where the game does not offer to save one; they always share Connect team 1 (or the story's), not the one chosen;
-the sending itself (`cecd`), which only the second console needs.
+`ie3_friends.py` and the launcher send the friend's first tournament with the team (IE3-SAVE.md, « Extra block »). Missing: they
+always share Connect team 1 (or the story's), not the one chosen; the sending itself (`cecd`), which only the second console needs.

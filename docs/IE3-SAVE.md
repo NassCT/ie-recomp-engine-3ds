@@ -226,7 +226,7 @@ the team of another save there. Offsets from `0x5A68`:
 | `+0x0004` | 2 | `u16` teams met so far (« Challenges ») |
 | `+0x0008` | 20 × `0x7D0` | the teams. Places 1–10: « Recently received teams »; 11–20: « Favourite teams » |
 | `+0x9C48` | 20 × `0x28` | the figures of each team's player (« Play Records ») |
-| `+0x9F68` | 4 × `0x1C` | the player's own tournaments: seven `u32` of packed bits, the first for the cup, the second for the first opponent; all zero = « None ». Only partly read: `0x0A` then `0x0A` gives « River Bank Cup » against « Brainwashing » and six « Inazuma Kids FC » |
+| `+0x9F68` | 4 × `0x1C` | the player's own tournaments (below) |
 | `+0x9FD8` | 20 × `0x1C` | the tournament sent by each player met |
 
 A team (`0x7D0` bytes; « from » = where the sender's game takes it in its own save):
@@ -277,6 +277,30 @@ The launcher refuses a team file with any of these but the captain and the team 
 an unknown formation becomes 1 and an unknown crest 101; the rest is refused, by the tool too. Formations of eleven players are 1 to
 49 (`fmt.pkb`).
 
+A tournament (`0x1C` bytes; written by the module at `+0x252B34`, read at `+0x24EA60` and `+0x24F228`):
+
+| Offset | Size | Field |
+|---|---|---|
+| `+0x00` | `u8` | bits 3 to 7: the cup, 1 to 16 (`0` = « None »); bits 1 and 2: which of its three names (`TournamentNameNN.dat`, `0x20` bytes each); bit 0: « FP TP Auto Rec. » (FP and TP given back) |
+| `+0x01` | 7 × `u8` | the opponents, `0` to `15` in `TournamentTeamNN.dat` (16 × 8 bytes: `u16` team, then its level at `+5`) |
+| `+0x08` | 3 × `u8` | the prizes, `0` to `15` in `TournamentItemNN.dat` (16 × 12 bytes) |
+| `+0x0B` | 17 bytes | name of the player who made it, ended by a zero |
+
+The game empties a place with a value outside these ranges (`+0x11998C`; seen with a false cup, name, opponent and prize), but
+shows a maker's name without its zero past its box. The tool and the launcher send the first tournament of a
+player that has only such values; the game asks which one, and where it keeps the answer was not found. It stays
+with the team; for one put straight among the favourites (always, in the launcher), it also goes in the first free place of
+the player's own tournaments, which the game itself offers when a received team becomes a favourite. Seen in Team Ogre Attacks!: the cup, its seven teams and the friend's name, in « Set Your
+Connect Team ». A friend's tournament was played to its end (three matches, the
+score helped by the robot): « Victory! », « Tournaments Won 1 », one item won; it stays in the list, can be played again, and is
+still in the save.
+
+**Bomb Blast and Lightning Bolt have no tournaments.** The `Tournament*.dat` files and the texts of the tournament mode are only in the
+`inazuma3_ogre` tree. A team that comes with a tournament was tried in both: it shows, goes to the favourites without a question about the
+tournament; in Bomb Blast, « Set Your Connect Team » offers none either, a whole match against that team was played, and the save
+keeps the tournament's bytes, which do no harm (seen after the match). A Team Ogre Attacks! save opened in Bomb Blast beside the
+tournament maid still shows her, since the save holds the characters of the map: she says nothing and the game goes on.
+
 In memory, the block is a buffer whose pointer is at `0x08B41CFC`; a team takes `0x810` bytes there (`0x40` more after
 `+0x90`: the rest of the description). Code, as offsets in `ina_main3ogre`: save `0x1777B8`, load `0x1D294`, one's own
 team made for sending `0x1C158`, reception `0x12395C`.
@@ -292,7 +316,7 @@ team made for sending `0x1C158`, reception `0x12395C`.
 - three matches were played to the end against it (0-1, then 3-2 twice, the score helped by the test bot): right name, emblem and line-up on the screens before the match and on
   the scoreboard. The game then saved, and started again at the title screen by itself. A team put directly among the favourites (place 11) is offered for a match too.
 
-Not seen: a team that came from a real console, one sent with a tournament, the other cartridges.
+Not seen: a team that came from a real console, the other cartridges.
 
 ## Hybrid EU / Shift-JIS text encoding
 

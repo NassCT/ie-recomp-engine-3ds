@@ -277,6 +277,38 @@ int main() {
         CHECK(mode_of(p) == TeamMode::List);
         CHECK(back(p).leave == Leave::Menu);
     }
+    for (const uint8_t look : {1, 2}) {  // the page of the themes: the team in a list, the reserve beside it
+        Page p = team_of(16, 100);
+        p.look = look;
+        arrange(p, info);
+        CHECK(rows(p) == 100 && last_scroll(p) == 100 - grid(p).rows);
+        p.place = p.scroll = 0;
+        press(p, kLeft, 0, info), press(p, kUp, 0, info);
+        CHECK(position_of(p, p.place) == 0);  // nobody that way
+        for (int i = 0; i < grid(p).across; i++) press(p, kRight, 0, info);
+        CHECK(p.place == 16);  // the reserve, at the same height
+        for (int i = 0; i < grid(p).rows; i++) press(p, kDown, 0, info);
+        CHECK(p.place == 16 + grid(p).rows && p.scroll == 1);
+        press(p, kLeft, 0, info);
+        CHECK(position_of(p, p.place) == kTeamSize - 1);  // the last of the team
+        press(p, kR, 0, info), press(p, kR, 0, info);
+        CHECK(p.place == 16 + 1 + grid(p).rows && p.scroll == 1 + grid(p).rows);
+        bool seen[kPlaces] = {true};
+        int found = 1;
+        for (bool more = true; more;) {
+            more = false;
+            for (int from = 0; from < kPlaces; from++) {
+                if (!seen[from]) continue;
+                for (const uint16_t key : {kUp, kDown, kLeft, kRight}) {
+                    p.place = uint8_t(from), p.scroll = 0;
+                    show_place(p);
+                    press(p, key, 0, info);
+                    if (!seen[p.place]) seen[p.place] = more = true, found++;
+                }
+            }
+        }
+        CHECK(found == 116);
+    }
     {  // the shirts' numbers: two players swap theirs, a free one is only taken
         Page p = team_of(16, 4);
         for (int i = 0; i < kTeamSize; i++) p.at[i].number = uint8_t(i + 1);

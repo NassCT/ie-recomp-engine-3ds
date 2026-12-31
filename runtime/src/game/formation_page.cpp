@@ -16,6 +16,7 @@
 #include "native_page.h"
 #include "portrait.h"
 #include "roster.h"
+#include "team_rules.h"
 
 namespace game::formation_page {
 namespace {
@@ -34,6 +35,7 @@ constexpr Screen::Where kFormation = {
     .ready = 6,
     .state = 0x22,
     .state_size = 1,
+    .themed = true,
 };
 
 // Of the screen.
@@ -157,16 +159,19 @@ void apply(const Game &game, uint32_t screen, const form::Result &r, const Look 
     }
 }
 
-// How good each player is in each role, by the weights of the Players page.
+// How good each player is in each role, by the reckoning of the Players page (less for one whose position is another).
 void rate(const Look &now) {
     for (int i = 0; i < kFormPlaces; i++) {
         const uint16_t uid = now.f.players[i].uid;
         if (g_page.rated[i] == uid) continue;
         g_page.rated[i] = uid;
+        team::Player one;
+        one.uid = uid;
+        for (uint32_t k = 0; uid && k < 7; k++) one.stats[k + 1] = memory.u8(now.entries[i] + kStats + k);
+        const std::optional<Person> who = uid ? person(memory, now.entries[i]) : std::nullopt;
         for (int role = 1; role <= 4; role++) {
-            int stats[7] = {};
-            for (uint32_t k = 0; uid && k < 7; k++) stats[k] = memory.u8(now.entries[i] + kStats + k);
-            g_page.good[i][role - 1] = int16_t(std::lround(team::rating(stats, role) * float(form::kGoodUnit)));
+            const float good = who ? team::fitness(one, who->position, role, kTeamBalanced) : 0.0f; // an empty place counts for nothing
+            g_page.good[i][role - 1] = int16_t(std::lround(good * float(form::kGoodUnit)));
         }
     }
 }
