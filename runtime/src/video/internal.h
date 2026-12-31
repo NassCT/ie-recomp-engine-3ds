@@ -340,6 +340,8 @@ struct DrawGeom {
     bool full_width; // reaches both sides (a banner, a title bar): stretched to the wide screen's edges
 };
 extern DrawGeom draw_geom;
+// the draw is part of a scene without perspective that goes beside the 4:3 picture: it is not stretched
+extern bool draw_flat_world;
 
 struct ShadowTarget {
     uint8_t *color, *depth;

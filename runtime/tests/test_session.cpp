@@ -55,6 +55,12 @@ void test_parse_and_format() {
     session::Pad back;
     check(session::parse_range("12-30:" + text, from, to, back), "parse_range ok");
     check(from == 12 && to == 30 && back == p, "parse_range round trip");
+    // beside the 4:3 area, in widescreen
+    p.touch_x = 0, p.touch_beside = -40;
+    check(session::format_pad(p).find("TOUCH@-40,120") != std::string::npos, "format_pad beside the left edge");
+    check(session::parse_range("1-2:" + session::format_pad(p), from, to, back) && back == p, "round trip on the left");
+    p.touch_x = 319, p.touch_beside = 50;
+    check(session::parse_range("1-2:" + session::format_pad(p), from, to, back) && back == p, "round trip on the right");
     check(!session::parse_range("30-12:A", from, to, back), "reversed range refused");
     check(!session::parse_range("1-2:JUMP", from, to, back), "unknown name refused");
 }

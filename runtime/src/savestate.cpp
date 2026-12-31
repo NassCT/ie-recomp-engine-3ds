@@ -38,6 +38,7 @@
 #include "frontend/frontend.h"
 #include "frontend/speedrun_game.h"
 #include "frontend/ui/ui_lang.h"
+#include "game/wide_field.h"
 #include "game_code.h"
 #include "hle/cro.h"
 #include "hle/service.h"
@@ -331,6 +332,7 @@ bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *befo
     }
     kernel::resume_loaded();
     pica::after_load(memory == nullptr); // a rewind step keeps the host's images (see rewind_take)
+    game::wide_field::state_loaded();
     g_loaded.store(true, std::memory_order_release);
     g_loads.fetch_add(1, std::memory_order_release);
     return io.ok();

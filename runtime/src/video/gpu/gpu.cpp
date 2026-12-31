@@ -2784,6 +2784,7 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         bool full_screen = draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
                            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f &&
                             xhi >= 0.99f);
+        full_screen &= !draw_flat_world;
         if (!full_screen) ky[0] = ky[1] = ky[2] = cur_ky;
         // the camera pulled back: the 3D scene drawn smaller about the middle
         if (!full_screen && perspective) {

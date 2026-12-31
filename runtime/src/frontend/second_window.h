@@ -84,7 +84,7 @@ inline void initial_size(int screen, float top_width, int scale, int usable_w, i
 // (unless `clamp_outside` is true for an active drag that originated on the bottom screen).
 inline bool map_second_window_touch(float win_w, float win_h, float wx, float wy, bool swap_screens,
                                     bool clamp_outside, float &tx, float &ty,
-                                    float bottom_width = float(BOTTOM_WIDTH)) {
+                                    float bottom_width = float(BOTTOM_WIDTH), int16_t *beside = nullptr) {
     if (secondary_screen(swap_screens) != 1) return false;
     if (win_w <= 0.0f || win_h <= 0.0f) return false;
     const float bw = sanitized_bottom_width(bottom_width);
@@ -95,6 +95,7 @@ inline bool map_second_window_touch(float win_w, float win_h, float wx, float wy
     const float ny = std::clamp((wy - r.y) / r.h, 0.0f, 1.0f);
     const float margin = std::max(0.0f, (bw - float(BOTTOM_WIDTH)) * 0.5f);
     tx = std::clamp(nx * bw - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    if (beside) *beside = beside_touch(nx * bw - margin);
     ty = std::clamp(ny * float(SCREEN_HEIGHT), 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
     return true;
 }
@@ -128,7 +129,7 @@ struct TouchRouter {
     bool map_window_point(uint32_t window_id, uint32_t main_window_id, uint32_t sub_window_id,
                           const ScreenLayoutResult &main_layout, float main_win_w, float main_win_h,
                           float sub_win_w, float sub_win_h, float wx, float wy, bool swap_screens,
-                          bool button_down, float &tx, float &ty) {
+                          bool button_down, float &tx, float &ty, int16_t *beside = nullptr) {
         if (!button_down) {
             drag_window_id = 0;
             return false;
@@ -137,7 +138,7 @@ struct TouchRouter {
         bool hit = false;
         if (sub_window_id != 0 && window_id == sub_window_id) {
             const float bw = sanitized_bottom_width(main_layout.src[1].w);
-            hit = map_second_window_touch(sub_win_w, sub_win_h, wx, wy, swap_screens, clamp, tx, ty, bw);
+            hit = map_second_window_touch(sub_win_w, sub_win_h, wx, wy, swap_screens, clamp, tx, ty, bw, beside);
         } else if (window_id == main_window_id) {
             if (clamp && main_layout.shown[1] && main_layout.rect[1].w > 0.0f && main_layout.rect[1].h > 0.0f &&
                 main_win_w > 0.0f && main_win_h > 0.0f && main_layout.w > 0.0f && main_layout.h > 0.0f) {
@@ -152,10 +153,11 @@ struct TouchRouter {
                 const float ny = std::clamp((ly - r.y) / r.h, 0.0f, 1.0f);
                 const float margin = std::max(0.0f, (c.w - float(BOTTOM_WIDTH)) * 0.5f);
                 tx = std::clamp(c.x + nx * c.w - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+                if (beside) *beside = beside_touch(c.x + nx * c.w - margin);
                 ty = std::clamp(c.y + ny * c.h, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
                 hit = true;
             } else {
-                hit = map_window_touch(main_layout, main_win_w, main_win_h, wx, wy, tx, ty);
+                hit = map_window_touch(main_layout, main_win_w, main_win_h, wx, wy, tx, ty, beside);
             }
         }
         if (hit && drag_window_id == 0) drag_window_id = window_id;
