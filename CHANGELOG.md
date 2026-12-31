@@ -27,6 +27,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Android : préparation locale d’IE3 (en développement)**. Une bibliothèque ARM64 sans jeu réutilise le compilateur LLVM du kit DS, lit la cartouche par descripteur, génère le C par petites unités, reprend les objets compilés et prépare le module ABI 3 de l’édition reconnue. Le kit ne contient ni cartouche ni code de jeu. Essai sur téléphone nécessaire.
 
 ### Modifié
+- **Android et Mac : le processeur dessine quatre points (ou seize octets) à la fois**, comme déjà sur PC (instructions NEON). Images identiques. À mesurer sur téléphone.
 - **Inazuma Eleven GO (essai) : l'action toujours en grand, au même endroit.** GO dessine le terrain sur l'écran du haut et les matchs sur celui du bas : ce que l'on joue garde maintenant la première place dans toutes les dispositions, la carte et le score restent en haut à droite, sans couvrir les dialogues ni la tâche. Les films et les tutoriels, qui passaient en tout petit, prennent la fenêtre ; les paroles des films sont en sous-titres.
 - **Inazuma Eleven GO (essai) : le héros se déplace plus vite sur le terrain** (4,8 au lieu de 3 ; GO n'a pas de bouton pour courir). B maintenu rend la vitesse d'origine. Les matchs gardent la leur.
 - **Jouer avec les boutons** (essai caché) : le repère du joueur n’est plus dessiné sur le porteur du ballon, où il recouvrait la flèche jaune du jeu. Il reste sur le défenseur choisi et pendant le placement.
