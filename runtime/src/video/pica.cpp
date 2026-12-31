@@ -501,12 +501,17 @@ public:
         std::memcpy(kept_, vs.f[photo::kProjection].v, sizeof kept_);
         std::memcpy(rows_, kept_, sizeof rows_);
         if (!photo::is_perspective(rows_)) return;
-        photo::move_projection(rows_, photo::camera->view, photo::camera->pivot[screen_]);
+        std::memcpy(view_, vs.f[photo::kView].v, sizeof view_);
+        float view[3][4];
+        std::memcpy(view, view_, sizeof view);
+        if (!photo::move_view(rows_, view, photo::camera->view, photo::camera->pivot[screen_]))
+            photo::move_projection(rows_, photo::camera->view, photo::camera->pivot[screen_]);
         std::memcpy(vs.f[photo::kProjection].v, rows_, sizeof rows_);
+        std::memcpy(vs.f[photo::kView].v, view, sizeof view);
         moved_ = true;
     }
     ~PhotoDraw() {
-        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_);
+        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_), std::memcpy(vs.f[photo::kView].v, view_, sizeof view_);
         measuring = nullptr;
     }
     PhotoDraw(const PhotoDraw &) = delete;
@@ -548,7 +553,7 @@ public:
 private:
     int screen_ = -1;
     bool moved_ = false;
-    float kept_[4][4], rows_[4][4];
+    float kept_[4][4], rows_[4][4], view_[3][4];
 };
 
 // The added light and weather, on the game thread. Once per picture of the lower screen: where the game is and what is in

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 #include "video/photo_camera.h"
 
+#include <array>
 #include <cstdio>
 
 using namespace pica::photo;
@@ -71,6 +72,23 @@ int main() {
     v.zoom = 2;
     CHECK(near(see(through(v), 0.3, 0.2, -10).x, 2 * see(game, 0.3, 0.2, -10).x));
     CHECK(near(see(through(v), 0.3, 0.2, -10).y, 2 * see(game, 0.3, 0.2, -10).y) && near(see(through(v), 0, 0, -10).w, 10));
+
+    // shared between the view and the projection: the same picture, and nothing left in the last number of the w row
+    v = {};
+    v.yaw = 0.7f, v.pitch = -0.4f, v.roll = 0.3f, v.pan_x = 0.2f, v.pan_y = -0.1f, v.dolly = 0.3f, v.zoom = 1.5f;
+    float view[3][4] = {{0.8f, 0, 0.6f, 3}, {0, 1, 0, -2}, {-0.6f, 0, 0.8f, -9}};
+    const float before[3][4] = {{0.8f, 0, 0.6f, 3}, {0, 1, 0, -2}, {-0.6f, 0, 0.8f, -9}};
+    Projection shared = game;
+    CHECK(move_view(shared.rows, view, v, 10) && shared.rows[3][3] == 0);
+    for (const auto &q : {std::array{1.0, 2.0, 3.0}, std::array{-4.0, 0.5, 1.0}, std::array{0.0, 0.0, 0.0}}) {
+        const auto eye = [&](const float (&rows)[3][4], int r) { return rows[r][0] * q[0] + rows[r][1] * q[1] + rows[r][2] * q[2] + rows[r][3]; };
+        const Point a = see(through(v), eye(before, 0), eye(before, 1), eye(before, 2));
+        const Point b = see(shared, eye(view, 0), eye(view, 1), eye(view, 2));
+        CHECK(near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w));
+    }
+    view[0][0] = 5; // no view: left alone
+    shared = game;
+    CHECK(!move_view(shared.rows, view, v, 10) && std::memcmp(shared.rows, game.rows, sizeof game.rows) == 0);
 
     if (failures == 0) std::printf("test_photo_camera: ok\n");
     return failures != 0;

@@ -27,6 +27,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Mode photo d’IE3 (caché) : plus de taches brunes autour des joueurs** quand la caméra tourne dans une scène de match. Le programme du jeu qui épaissit leur contour prenait la vue tournée pour une vue à plat. Le ballon écrasé venait de là aussi. Test `test_photo_camera`.
 - **Plantage possible avec le rendu par carte graphique et les images intermédiaires**, quand une table de lumière ou de brouillard changeait au milieu d’une image. Trouvé en essayant la météo.
 - **Son : écouteurs branchés en cours de partie.** Une sortie de même format mais avec d’autres blocs de son ne prévient pas : la marge est maintenant recalculée dans la seconde.
 - **Android : reprendre IE3 après un résultat de préparation endommagé ou lié à une autre cartouche.** Le résultat généré est conservé dans une archive privée hors de la liste des modules prêts, sans écrasement, copie ni suppression. Les erreurs d’accès ambiguës restent bloquées ; les modules installés et sauvegardes ne sont jamais touchés. Essai sur téléphone à faire.
