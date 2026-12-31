@@ -696,6 +696,8 @@ struct Control {
                 // "state save N" / "state load N": a savestate slot, as the shortcuts do
                 if (std::string(arg) == "save") savestate::request_save(a);
                 else if (std::string(arg) == "load") savestate::request_load(a);
+                // "state keep MS": what the phone does when it puts the game away
+                else if (std::string(arg) == "keep") std::thread([a] { savestate::resume_keep(a); }).detach();
             } else if (w == "rewind" && set_until(line, 1, frame)) {
                 std::lock_guard lk(lock);
                 held = {}, rewinding = true;
@@ -4803,6 +4805,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Release every held finger and suspend the game/audio before
                 // Android sends the activity to the background.
                 if (!phone_background) resume_phone_on_foreground = !paused;
+                if (!phone_background && !paused) savestate::resume_keep(1500);
                 phone_background = true;
                 cancel_phone_touch();
                 if (!paused) set_game_paused(true, false);
@@ -4810,6 +4813,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (phone_mode && e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 phone_background = false;
+                savestate::resume_forget(); // what is kept is behind the game from now on
                 if (resume_phone_on_foreground) set_game_paused(false);
                 resume_phone_on_foreground = false;
                 apply_layout();

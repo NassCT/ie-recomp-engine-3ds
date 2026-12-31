@@ -1220,6 +1220,20 @@ void retry_refused_saves() {
 
 void wait_for_frames(int (*frames)()) { load_frames = frames; }
 
+bool saves_settled() {
+    std::lock_guard lk(host_files_lock);
+    if (!refused_saves.empty()) return false;
+    for (const auto &[path, held] : stored_saves) {
+        if (const auto save = held.lock(); save && save->version != save->committed) return false;
+    }
+    return true;
+}
+
+std::vector<stdfs::path> kept_folders() {
+    const stdfs::path top = platform::state_dir();
+    return {game_root(), top / "extdata", top / "sdmc", top / "cec"};
+}
+
 bool in_data_folder(const stdfs::path &p) {
     std::error_code ec, ec2;
     const stdfs::path root = stdfs::weakly_canonical(platform::state_dir(), ec), at = stdfs::weakly_canonical(p, ec2);

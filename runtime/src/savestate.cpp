@@ -41,15 +41,18 @@
 #include "game/wide_field.h"
 #include "game_code.h"
 #include "hle/cro.h"
+#include "hle/fs.h"
 #include "hle/service.h"
 #include "hle/task.h"
 #include "kernel/fiber.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "memory.h"
+#include "mods.h"
 #include "platform.h"
 #include "savestate_codec.h"
 #include "pool.h"
+#include "resume_file.h"
 #include "state_io.h"
 #include "state_writes.h"
 #include "video/pica.h"
@@ -57,6 +60,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -310,12 +314,14 @@ std::vector<uint8_t> capture(size_t reserve, std::string &error) {
 // Loads `payload` as the state of the game (kernel lock held, at the safe point). When it fails
 // partway, the state from before is loaded back. Returns false (with `error`) when it failed.
 // `memory` loads the guest memory first when the payload has none (rewind states).
+// `disk_untouched`: see state::Io.
 bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *before, std::string &error,
-           void (*memory)() = nullptr, const char *what = "a rewind state") {
+           void (*memory)() = nullptr, const char *what = "a rewind state", bool disk_untouched = false) {
     kernel::retire_all();
     if (memory) memory();
     std::vector<uint8_t> copy = payload; // Io reads from a vector it may not own
     state::Io io(copy, true);
+    io.disk_untouched = disk_untouched;
     serialize_all(io, memory == nullptr);
     if (!io.ok()) {
         error = io.error();
@@ -323,6 +329,7 @@ bool apply(const std::vector<uint8_t> &payload, const std::vector<uint8_t> *befo
             kernel::retire_all();
             std::vector<uint8_t> back = *before;
             state::Io undo(back, true);
+            undo.disk_untouched = disk_untouched;
             serialize_all(undo);
             if (!undo.ok()) fatal("a savestate could not be loaded, nor the game brought back as it was (%s)",
                                   undo.error().c_str());
@@ -462,6 +469,7 @@ void rewind_clear();
 bool replay_begin(int from_tag);
 bool replay_step();
 bool replay_end();
+bool replay_under_way();
 
 bool load_slot(int slot) {
     const std::string label = "Slot " + std::to_string(slot);
@@ -555,14 +563,116 @@ void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
     throw kernel::Retired{};
 }
 
+// ---- going on after the phone ended the program ----
+//
+// One state apart from the player's slots (resume_file.h), asked for when the phone puts the game away
+// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet.
+
+bool resume_on() {
+    static const bool on = [] {
+        const char *asked = std::getenv("IE3_RESUME");
+        return asked && std::string(asked) == "1";
+    }();
+    return on;
+}
+
+stdfs::path resume_path() { return platform::data_dir() / "savestates" / (g_stem + ".resume"); }
+
+// this program, this game with its update, and the mods as they were applied
+resume_file::Print resume_maker() {
+    resume_file::Sha256 h;
+    h.add(std::to_string(build_fingerprint()));
+    h.add(mods::applied_print());
+    return h.done();
+}
+
+enum class Resume { Idle, Asked, Taking, Dropped, Done };
+std::mutex g_resume_lock;
+std::condition_variable g_resume_cv;
+Resume g_resume = Resume::Idle;
+bool g_resume_kept = false;
+bool g_resume_look = false; // the start has not looked for a resume file yet (kernel lock)
+
+// Kernel lock held, at a safe point. True when the file is whole and on the disk.
+bool resume_take() {
+    std::string why;
+    const auto no = [&](const std::string &reason) {
+        LOG("resume: not kept (%s)", reason.c_str());
+        return false;
+    };
+    if (replay_under_way()) return no("a replay");
+    if (frontend::rewind_held()) return no("the rewind");
+    if (!hle::fs::saves_settled()) return no("the game is saving");
+    resume_file::Print saves{};
+    if (!resume_file::print_folders(hle::fs::kept_folders(), saves, why)) return no(why);
+    pica::before_save();
+    const std::vector<uint8_t> payload = capture(size_t(96) << 20, why);
+    if (payload.empty()) return no(why);
+    const std::vector<uint8_t> packed = lz_compress(payload);
+    std::error_code ec;
+    stdfs::create_directories(resume_path().parent_path(), ec);
+    if (!resume_file::write(resume_path(), resume_maker(), saves, payload.size(), packed, why)) return no(why);
+    LOG("resume: kept (%zu KiB, %zu KiB in the file)", payload.size() >> 10, packed.size() >> 10);
+    return true;
+}
+
+// Kernel lock held, at the first safe point, with the boot state taken. True when the game goes on from the file.
+bool resume_go_on() {
+    g_resume_look = false;
+    if (!resume_on()) {
+        if (!resume_file::discard(resume_path())) LOG("resume: an old file stays");
+        return false;
+    }
+    std::string why;
+    resume_file::Print saves{};
+    if (g_boot.empty() || !resume_file::print_folders(hle::fs::kept_folders(), saves, why)) {
+        resume_file::discard(resume_path());
+        LOG("resume: a normal start (%s)", why.empty() ? "no boot state" : why.c_str());
+        return false;
+    }
+    resume_file::Taken file = resume_file::take(resume_path(), resume_maker(), saves);
+    if (!file.there) return false;
+    std::vector<uint8_t> payload;
+    if (file.good && !lz_decompress(file.packed, payload, size_t(file.size))) file.good = false, file.why = "damaged";
+    if (!file.good) {
+        LOG("resume: a normal start (%s)", file.why.c_str());
+        return false;
+    }
+    std::string error;
+    if (!apply(payload, &g_boot, error, nullptr, "the resume file", true)) {
+        LOG("resume: a normal start (%s)", error.c_str());
+        return true; // from the boot state, with new threads
+    }
+    LOG("resume: the game goes on where it was");
+    frontend::achievements::manager().notify_rl_casual("save_state");
+    frontend::speedrun::assist("save_state");
+    rewind_clear();
+    return true;
+}
+
 // At the safe point (kernel.cpp): carries out the pending request. After a load, this host thread's
 // guest thread is gone: it unwinds (kernel::Retired) and ends.
 void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
     if (!kernel::can_save()) return; // a thread is busy: the next safe point
     if (g_boot_wanted) take_boot_state();
+    if (g_resume_look && resume_go_on()) throw kernel::Retired{};
     if (g_restart.load(std::memory_order_acquire)) {
         restart_now();
         throw kernel::Retired{};
+    }
+    if (std::unique_lock ask(g_resume_lock); g_resume == Resume::Asked) {
+        g_resume = Resume::Taking;
+        ask.unlock();
+        const bool kept = resume_take();
+        ask.lock();
+        if (g_resume == Resume::Dropped) { // nobody waits for it any more: the game may have gone on
+            resume_file::discard(resume_path());
+            g_resume = Resume::Idle;
+        } else {
+            g_resume = Resume::Done;
+            g_resume_kept = kept;
+        }
+        g_resume_cv.notify_all();
     }
     Request request;
     int slot;
@@ -1090,6 +1200,8 @@ bool replay_end() {
     return true;
 }
 
+bool replay_under_way() { return g_replay_on.load(std::memory_order_acquire); }
+
 } // namespace
 
 // ---- the frontend's side ----
@@ -1099,6 +1211,7 @@ void init(const std::string &stem) {
     kernel::savestate_safe_point = safe_point;
     kernel::restart_application = restart_application;
     g_boot_wanted = true; // before the game's first instruction
+    g_resume_look = true;
     kernel::savestate_pending.store(true, std::memory_order_release);
     rewind_configure(true, 30, REWIND_EVERY); // until the settings are read
 }
@@ -1106,6 +1219,31 @@ void init(const std::string &stem) {
 void request_save(int slot) {
     if (slot >= 1 && slot <= SLOTS) post(Request::Save, slot);
 }
+
+bool resume_keep(int wait_ms) {
+    if (!resume_on()) return false;
+    std::unique_lock lk(g_resume_lock);
+    if (g_resume != Resume::Idle) return false;
+    g_resume = Resume::Asked;
+    kernel::savestate_pending.store(true, std::memory_order_release);
+    const auto done = [] { return g_resume == Resume::Done; };
+    if (!g_resume_cv.wait_for(lk, std::chrono::milliseconds(wait_ms), done)) {
+        if (g_resume == Resume::Asked) { // no safe point came: nothing is kept
+            g_resume = Resume::Idle;
+            LOG("resume: not kept (the game was busy)");
+            return false;
+        }
+        if (!g_resume_cv.wait_for(lk, std::chrono::seconds(4), done)) { // under way, but the phone waits no longer
+            g_resume = Resume::Dropped;
+            LOG("resume: not kept (it took too long)");
+            return false;
+        }
+    }
+    g_resume = Resume::Idle;
+    return g_resume_kept;
+}
+
+bool resume_forget() { return resume_file::discard(resume_path()); }
 
 void set_event_hook(void (*hook)(Event what, int slot)) { g_event_hook.store(hook, std::memory_order_release); }
 

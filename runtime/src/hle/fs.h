@@ -41,6 +41,11 @@ bool save_refused();
 void retry_refused_saves();
 uint32_t refused_saves_written(); // how many were written after all
 
+// False while a save holds something the disk does not have yet: a write in several parts, or one it refused.
+bool saves_settled();
+// The folders with everything the game keeps: its save, its secure values, what is on the SD card.
+std::vector<std::filesystem::path> kept_folders();
+
 // Inside the data folder, once its links are followed: the only place a state may name when the disk must
 // stay as it is (state::Io::disk_untouched).
 bool in_data_folder(const std::filesystem::path &path);

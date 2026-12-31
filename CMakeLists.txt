@@ -161,6 +161,7 @@ add_library(runtime OBJECT
     runtime/src/memory.cpp
     runtime/src/mods.cpp
     runtime/src/platform.cpp
+    runtime/src/resume_file.cpp
     runtime/src/savestate.cpp
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/letters.cpp
@@ -452,6 +453,15 @@ else()
     target_compile_options(test_kernel_fs PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_kernel_fs COMMAND test_kernel_fs)
+
+add_executable(test_resume_file runtime/tests/test_resume_file.cpp runtime/src/resume_file.cpp)
+target_include_directories(test_resume_file PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_resume_file PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_resume_file PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_resume_file COMMAND test_resume_file)
 
 add_executable(test_video_cro
     runtime/tests/test_video_cro.cpp
