@@ -36,6 +36,13 @@ constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, whic
 constexpr uint32_t kLight = 2; // from each: how far it is from its own light, -256 all black, 256 all white
 inline float light(uint32_t fading = kFading + 8) { return 1 - std::min(std::abs(float(int16_t(memory.u16(fading + kLight)))) / 256, 1.0f); }
 
+// Whether the light or one of the pictures still moves, which the game's menus wait for.
+inline bool moving() {
+    constexpr uint32_t kBox = 0x08B1E2C0u; // -> the pictures that move
+    const uint32_t box = memory.u32(kBox);
+    return memory.u8(kFading) || memory.u8(kFading + 8) || (box && (memory.u32(box + 0x404) || memory.u32(box + 0x40C) || memory.u32(box + 0x414) || memory.u32(box + 0x41C)));
+}
+
 inline void write16(uint32_t at, uint32_t v) {
     const uint16_t half = uint16_t(v);
     std::memcpy(mem::ptr(at), &half, 2);
