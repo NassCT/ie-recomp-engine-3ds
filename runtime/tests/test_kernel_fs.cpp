@@ -1691,6 +1691,17 @@ void test_save_store() {
 }
 // A library applet (the network agreement of IE3's StreetPass page): the game waits until it is registered, asks it for a
 // block to keep the screens in, starts it, and waits for its end. Each wait had no end when the answer never came.
+// Which loads wait for the game's pictures (GO), and until when.
+void test_large_loads_wait_for_the_game() {
+    using namespace hle::fs;
+    CHECK(load_waits(0x10000, 12) && load_waits(714020, 12));
+    CHECK(!load_waits(0xFFFF, 12));   // small files and music streams come at once
+    CHECK(!load_waits(714020, 1));    // the main thread waits for its own load
+    CHECK(load_held(0, 0) && load_held(1, 199999999)); // the picture under way does not count
+    CHECK(!load_held(2, 0));
+    CHECK(!load_held(0, 200000000));  // the game shows nothing: it goes on all the same
+}
+
 void test_library_applet_answers() {
     constexpr uint32_t ERROR_APPLET = 0x406, SCREENS = GUEST_SCRATCH_BASE + 0x700u, PARAMETER = GUEST_SCRATCH_BASE + 0x1000u;
     hle::register_apt();
@@ -1772,6 +1783,7 @@ int main() {
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();
+    test_large_loads_wait_for_the_game();
     test_library_applet_answers();
     test_loaded_state_keeps_the_handover_request();
     std::printf("test_kernel_fs: ok\n");

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -20,12 +21,15 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace stdfs = std::filesystem;
 
 namespace hle {
 namespace {
+
+int (*load_frames)() = nullptr; // fs::wait_for_frames
 
 // result codes (module FS)
 constexpr uint32_t ERR_FILE_NOT_FOUND = 0xC8804470;
@@ -370,6 +374,10 @@ struct File : Service {
                             self = kernel::current_thread();
                             if (self) kernel::release_cpu();
                         }
+                        // the main thread (1) waits for its own loads: nothing to be ahead of
+                        const bool held = self && load_frames && fs::load_waits(len, self->id);
+                        const int first_frame = held ? load_frames() : 0;
+                        const uint64_t asked = held ? kernel::ticks() : 0;
                         req.lock->unlock();
                         {
                             struct ReacquireGuard {
@@ -382,6 +390,9 @@ struct File : Service {
                             } guard{req.lock, self};
                             got = is_update ? dump().read_update_romfs(offset, tmp, len)
                                             : dump().read_romfs(offset, tmp, len);
+                            while (held && fs::load_held(load_frames() - first_frame,
+                                                         kernel::ticks_to_ns(kernel::ticks() - asked)))
+                                std::this_thread::sleep_for(std::chrono::milliseconds(1));
                         }
                         if (got && !mem::range_committed(dest, uint32_t(got))) {
                             req.reply(1, 0, kernel::RESULT_INVALID_COMBINATION);
@@ -1168,6 +1179,8 @@ void retry_refused_saves() {
         if (auto cb = save_write_cb.load(std::memory_order_acquire); cb && size) cb(save->path, size);
     }
 }
+
+void wait_for_frames(int (*frames)()) { load_frames = frames; }
 
 void set_save_store(SaveStore *store) { save_store.store(store, std::memory_order_release); }
 

@@ -21,6 +21,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ### Modifié
 - **Inazuma Eleven GO (essai) : l'action toujours en grand, au même endroit.** GO dessine le terrain sur l'écran du haut et les matchs sur celui du bas : ce que l'on joue garde maintenant la première place dans toutes les dispositions, la carte et le score restent en haut à droite, sans couvrir les dialogues ni la tâche. Les films et les tutoriels, qui passaient en tout petit, prennent la fenêtre ; les paroles des films sont en sous-titres.
 - **Inazuma Eleven GO (essai) : le héros se déplace plus vite sur le terrain** (4,8 au lieu de 3 ; GO n'a pas de bouton pour courir). B maintenu rend la vitesse d'origine. Les matchs gardent la leur.
+- **Inazuma Eleven GO (essai) : le décor n'est plus tout bleu en changeant de lieu.** Le nouveau décor arrivait avant que le jeu ait effacé l'ancien, et ne trouvait plus de place en mémoire. Les gros fichiers d'un lieu attendent maintenant deux images du jeu, comme sur une cartouche qui est moins rapide.
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé

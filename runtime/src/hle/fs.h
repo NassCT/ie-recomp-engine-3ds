@@ -39,4 +39,17 @@ bool save_refused();
 void retry_refused_saves();
 uint32_t refused_saves_written(); // how many were written after all
 
+// Large loads that wait for the game's own pictures, as `frames` counts them (null: off). A cartridge
+// takes longer than a picture to give a place's scenery; Inazuma Eleven GO counts on it. Its loading
+// thread asks for the new place, and its main thread frees the old one at its next picture: when the
+// bytes come at once, the new scenery finds no memory left and the place stays empty, all blue.
+void wait_for_frames(int (*frames)());
+constexpr uint32_t kHeldLoadBytes = 0x10000; // only loads this large
+constexpr int kHeldLoadFrames = 2;           // the picture under way, and a whole one
+constexpr uint64_t kHeldLoadNs = 200000000;  // at most, of the game's time: it may show nothing meanwhile
+constexpr bool load_waits(uint32_t bytes, uint32_t thread_id) { return bytes >= kHeldLoadBytes && thread_id != 1; }
+constexpr bool load_held(int frames_since, uint64_t ns_since) {
+    return frames_since < kHeldLoadFrames && ns_since < kHeldLoadNs;
+}
+
 } // namespace hle::fs
