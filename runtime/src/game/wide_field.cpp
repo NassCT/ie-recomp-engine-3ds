@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "wide_field.h"
 
+#include <atomic>
 #include <cstring>
 #include <iterator>
 
@@ -56,6 +57,23 @@ bool on_question(Ctx *ctx, uint32_t, RecompFn fn) {
     return true;
 }
 
+// --- The matches ---------------------------------------------------------------------------------------------------
+
+// (column, row, width, height): 1 when that box touches the 4:3 picture. The game asks it before drawing a player of the
+// pitch, and what goes with them. It calls it directly: the recompiler leaves these calls to us (CALLED_THROUGH_RUNTIME).
+constexpr uint32_t kBoxQuestion = native::kModule + 0x17D304u;
+
+constexpr uint16_t kBoxFirst = 0x1812; // ADDS R2, R2, R0: another edition may have something else there
+
+bool on_box_question(Ctx *ctx, uint32_t, RecompFn) {
+    if (!memory.readable(kBoxQuestion, 2) || memory.u16(kBoxQuestion) != kBoxFirst) return false;
+    int margin = 0, scale = 1;
+    pica::requested_enhancement(&margin, &scale);
+    if (margin <= 0) return false;
+    ctx->r[0] = box_shown(int32_t(ctx->r[0]), int32_t(ctx->r[1]), int32_t(ctx->r[2]), int32_t(ctx->r[3]), margin);
+    return true;
+}
+
 // --- The bag -------------------------------------------------------------------------------------------------------
 
 // The field's own touches: (its menu, {x, y, down, not valid}), called every frame of a town. While the stylus drags the
@@ -75,6 +93,9 @@ bool was_down = false, held = false;
 Stylus stylus;
 uint32_t shown_menu = 0;   // the field's, once touched
 bool always_drawn = false; // show_bag
+int shown_frames = 0;      // since the field said so: its menu goes with it
+constexpr int kGone = 8;    // pictures drawn without it: the field is no longer there, or stands behind a page
+std::atomic<bool> jumped{false};
 
 int s16(uint32_t at) { return int16_t(memory.u16(at)); }
 void write16(uint32_t at, int v) { const uint16_t w = uint16_t(v); std::memcpy(mem::ptr(at), &w, 2); }
@@ -102,6 +123,7 @@ void turn_bag(uint32_t icon, bool beside) {
 // too, unless a picture is marked as always drawn: the bag's is, there. Before each drawing.
 void show_bag(Ctx *ctx) {
     constexpr uint32_t kLayerCount = 0x780, kLayerSprites = 0x784, kPictureSize = 0x10B8, kPictureFlags = 0xC, kAlways = 0x200;
+    if (shown_menu && ++shown_frames > kGone) shown_menu = 0;
     const uint32_t layer = ctx->r[0], menu = shown_menu;
     if (!menu || !memory.readable(menu + kIcon, 0x10) || memory.u16(menu + kIcon) != kIconButton) return;
     const bool beside = bag_beside(s16(menu + kIcon + kIconX));
@@ -126,7 +148,8 @@ bool on_touch(Ctx *ctx, uint32_t, RecompFn fn) {
     const uint32_t icon = ctx->r[0] + kIcon, point = ctx->r[1];
     if (!memory.readable(icon, 0x10) || !memory.readable(point, 8)) return false;
     if (memory.u16(icon) != kIconButton || memory.u16(icon + 2) != kIconGives) return false;
-    shown_menu = ctx->r[0];
+    if (jumped.exchange(false)) wanted = kNone, was_down = held = false, stylus = {};
+    shown_menu = ctx->r[0], shown_frames = 0;
     int margin = 0, scale = 1;
     pica::requested_enhancement(&margin, &scale);
 
@@ -159,14 +182,18 @@ bool on_touch(Ctx *ctx, uint32_t, RecompFn fn) {
         write16(icon + kIconX, wanted);
         write16(kSavedPlace, bag_place(wanted));
     }
+    else if (margin <= 0 && memory.u8(icon + kIconDragged)) wanted = kNone; // placed without widescreen
     turn_bag(icon, bag_beside(s16(icon + kIconX)));
     return true;
 }
 
 } // namespace
 
+void state_loaded() { jumped.store(true); }
+
 void install() {
     kernel::add_call_hook({kFieldTouch}, on_touch);
+    kernel::add_call_hook({kBoxQuestion}, on_box_question);
     hidden_sprites::add_source(no_sprite, show_bag);
     if (const uint32_t at = on_screen_question()) kernel::add_call_hook({at}, on_question);
     else LOG("widescreen: unknown edition; the people beside the 4:3 picture stay out");

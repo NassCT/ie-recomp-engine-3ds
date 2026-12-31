@@ -22,6 +22,11 @@ inline bool person_shown(int x, int y, int margin, float zoom) {
     return from_middle >= -across && from_middle < across && from_row >= -down && from_row < down;
 }
 
+// A box of the pitch, touching the picture.
+constexpr bool box_shown(int x, int y, int width, int height, int margin) {
+    return x + width >= -ds_columns(margin) && x < kWidth + ds_columns(margin) && y + height >= 0 && y < kHeight;
+}
+
 // The bag's icon, of kBagSize columns, goes where the player drags it: from kBagLeft to kBagRight in the 4:3 picture, the
 // same way up to the edges of the widened one. The game itself, and so the save, only ever has a 4:3 place.
 constexpr int kBagLeft = 1, kBagRight = 224, kBagSize = 32;
@@ -55,6 +60,7 @@ private:
     int beside_ = 0, left_ = 0;
 };
 
-void install(); // once the game is loaded, before it starts
+void install();      // once the game is loaded, before it starts
+void state_loaded(); // a quick save, or a step back: the bag is where it was then
 
 } // namespace game::wide_field

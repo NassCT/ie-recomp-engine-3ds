@@ -43,6 +43,16 @@ void bag() {
     }
 }
 
+void pitch() {
+    // without widescreen: the game's own answer (17D304)
+    CHECK(box_shown(-32, 100, 32, 32, 0) && !box_shown(-33, 100, 32, 32, 0));
+    CHECK(box_shown(255, 100, 32, 32, 0) && !box_shown(256, 100, 32, 32, 0));
+    CHECK(box_shown(100, -32, 32, 32, 0) && !box_shown(100, -33, 32, 32, 0));
+    CHECK(box_shown(100, 191, 32, 32, 0) && !box_shown(100, 192, 32, 32, 0));
+    CHECK(box_shown(-75, 100, 32, 32, k169) && !box_shown(-76, 100, 32, 32, k169));
+    CHECK(box_shown(351, 100, 32, 32, k219) && !box_shown(352, 100, 32, 32, k219));
+}
+
 void stylus() {
     Stylus s;
     CHECK(s.column(100, true, 0) == 100);
@@ -67,6 +77,7 @@ void stylus() {
 int main() {
     people();
     bag();
+    pitch();
     stylus();
     return g_failed != 0;
 }

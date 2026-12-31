@@ -25,6 +25,7 @@ namespace pica {
 bool draw_fills_screen = false;
 int draw_anchor = 0;
 DrawGeom draw_geom;
+bool draw_flat_world = false;
 
 uint32_t regs[REG_COUNT];
 ShaderSetup vs;
@@ -68,6 +69,7 @@ uint8_t *phys(uint32_t paddr, uint32_t size) {
 namespace {
 
 void count_draw(bool is_3d);
+bool scene_flat_world = false; // of the bottom frame being drawn (FlatWorld)
 
 // ---- uniform and program uploads ----
 
@@ -537,7 +539,38 @@ private:
     float kept_[4][4], rows_[4][4];
 };
 
+// The pitch of a match, on the touch screen: a scene seen straight from above, whose vertices all have w = 1 as 2D has.
+// It writes the depth, which the 2D does not, and goes beside the 4:3 picture. The picture is then widened as for 3D, but
+// it is not said to have 3D: what the frontend puts in front (a technique on the top screen) is chosen with that.
+class FlatWorld {
+public:
+    void start() {
+        maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
+        draw_flat_world = false;
+    }
+    void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+        if (!maybe_) return;
+        for (const Vertex *v : {&v0, &v1, &v2}) {
+            if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) {
+                maybe_ = draw_flat_world = false;
+                return;
+            }
+            draw_flat_world |= std::fabs(v->a[POS + 1]) > 1.05f;
+        }
+    }
+    // Whether the draw was part of it. The triangles given one vertex at a time, after it, are not looked at.
+    bool finish() {
+        const bool was = draw_flat_world;
+        maybe_ = draw_flat_world = false;
+        return was;
+    }
+
+private:
+    bool maybe_ = false;
+} flat_world;
+
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    flat_world.add(v0, v1, v2);
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
@@ -551,6 +584,7 @@ void start_deferring() {
     const TargetGeometry tg = current_target_geometry();
     deferring = active_widescreen_margin(tg.screen) > 0;
     draw_fills_screen = false;
+    flat_world.start();
 }
 
 void finish_deferring() {
@@ -698,6 +732,7 @@ void draw(bool indexed) {
     end_draw();
     log_draw_end(n, indexed, w);
     count_draw(n && std::fabs(w - 1.0f) > 1e-4f);
+    if (flat_world.finish()) scene_flat_world = true;
 }
 
 // ---- scene statistics (for the frontend's context-aware layout) ----
@@ -1006,6 +1041,7 @@ void reset_scene_widescreen_state() {
     wide_latch_bottom.store(false, std::memory_order_release);
     pending_top_had_3d = false;
     pending_bottom_had_3d = false;
+    scene_flat_world = false;
 }
 
 bool screen_widescreen_3d(ScreenKind screen) {
@@ -1074,7 +1110,8 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
-        pending_bottom_had_3d = scene_published.bottom_3d_draws > 0;
+        pending_bottom_had_3d = scene_published.bottom_3d_draws > 0 || scene_flat_world;
+        scene_flat_world = false;
         published_bottom_3d_draws.store(scene_published.bottom_3d_draws, std::memory_order_release);
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);
         scene_building.bottom_draws = scene_building.bottom_3d_draws = 0;
