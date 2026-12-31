@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FRONT = ROOT / "runtime" / "src" / "frontend"
 POST = ROOT / "runtime" / "src" / "video" / "post"
-KEYS = ("color_filter", "color_strength", "ui_scale", "high_contrast", "reduce_flashes", "hold_toggles")
+KEYS = ("color_filter", "color_strength", "ui_scale", "high_contrast", "reduce_flashes", "hold_toggles", "match_markers")
 
 
 class AccessibilitySettingsTest(unittest.TestCase):
@@ -25,11 +25,11 @@ class AccessibilitySettingsTest(unittest.TestCase):
         text = (FRONT / "ie_config.cpp").read_text(encoding="utf-8")
         section = text.split('"[accessibility]\\n"')[1].split('"\\n"')[0]
         for line in ("color_filter = off", "color_strength = 100", "ui_scale = 100", "high_contrast = false",
-                     "reduce_flashes = false", "hold_toggles = false"):
+                     "reduce_flashes = false", "hold_toggles = false", "match_markers = false"):
             self.assertIn(line + "\\n", section, line)
         header = (FRONT / "settings.h").read_text(encoding="utf-8")
         for decl in ('std::string color_filter = "off";', "int color_strength = 100;", "int ui_scale = 100;",
-                     "bool high_contrast = false;", "bool reduce_flashes = false;", "bool hold_toggles = false;"):
+                     "bool high_contrast = false;", "bool reduce_flashes = false;", "bool hold_toggles = false;", "bool match_markers = false;"):
             self.assertIn(decl, header)
 
     def test_read_written_and_shared(self):
@@ -43,7 +43,7 @@ class AccessibilitySettingsTest(unittest.TestCase):
     def test_pause_menu(self):
         ui = (FRONT / "pause_menu.cpp").read_text(encoding="utf-8")
         self.assertIn('section_header(ui::L("COLOURS AND FLASHES"));', ui)
-        for row in ("a11y_filter", "a11y_strength", "a11y_scale", "a11y_contrast", "a11y_flashes", "a11y_hold"):
+        for row in ("a11y_filter", "a11y_strength", "a11y_scale", "a11y_contrast", "a11y_flashes", "a11y_hold", "a11y_match_markers"):
             self.assertIn(f'"{row}"', ui)
         self.assertIn("case kPageAccessibility: draw_accessibility_page(); break;", ui)
         # the notices follow the chosen size too
@@ -64,6 +64,7 @@ class AccessibilitySettingsTest(unittest.TestCase):
         self.assertIn("sync_accessibility(); // the pause menu's Accessibility page may have changed it", sdl)
         self.assertIn("if (s.hold_toggles) {", sdl)
         self.assertIn("!s.hold_toggles", sdl)
+        self.assertIn("settings().match_markers && trials_shown()", sdl)
 
 
 def _tool(*names):

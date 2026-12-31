@@ -520,6 +520,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "color_strength = 100\n"
       << "ui_scale = 100\n"
       << "high_contrast = false\n"
+      << "match_markers = false\n"
       << "reduce_flashes = false\n"
       << "hold_toggles = false\n"
       << "\n"
@@ -726,6 +727,7 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.color_strength = ini.get_int("accessibility", "color_strength", 0, 100, 100);
     v.ui_scale = ini.get_int("accessibility", "ui_scale", 75, 200, 100);
     v.high_contrast = ini.get_bool("accessibility", "high_contrast", false);
+    v.match_markers = ini.get_bool("accessibility", "match_markers", false);
     v.reduce_flashes = ini.get_bool("accessibility", "reduce_flashes", false);
     v.hold_toggles = ini.get_bool("accessibility", "hold_toggles", false);
     v.photo_size = ini.get_int("photo", "size", 1, 4, 4);
@@ -788,6 +790,7 @@ void store_accessibility(IniFile &ini, const IeConfigValues &v) {
     ini.set("accessibility", "color_strength", std::to_string(std::clamp(v.color_strength, 0, 100)));
     ini.set("accessibility", "ui_scale", std::to_string(std::clamp(v.ui_scale, 75, 200)));
     ini.set("accessibility", "high_contrast", v.high_contrast ? "true" : "false");
+    ini.set("accessibility", "match_markers", v.match_markers ? "true" : "false");
     ini.set("accessibility", "reduce_flashes", v.reduce_flashes ? "true" : "false");
     ini.set("accessibility", "hold_toggles", v.hold_toggles ? "true" : "false");
     ini.set("photo", "size", std::to_string(std::clamp(v.photo_size, 1, 4)));

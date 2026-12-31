@@ -143,6 +143,7 @@ struct Settings {
     int color_strength = 100;             // percent, 0..100 (the menu offers 25, 50, 75, 100)
     int ui_scale = 100;                   // percent, 75..200: the pause menu and the notices
     bool high_contrast = false;           // the pause menu on a plain black frame
+    bool match_markers = false;           // trial: distinct visual button-play markers
     bool reduce_flashes = false;          // full-screen white flashes rise a little at a time
     bool hold_toggles = false;            // fast-forward and Auto-A switch on a press
 

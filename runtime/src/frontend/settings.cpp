@@ -437,6 +437,7 @@ void Settings::load() {
         else if (k == "color_strength") color_strength = std::clamp(std::atoi(v.c_str()), 0, 100);
         else if (k == "ui_scale") ui_scale = std::clamp(std::atoi(v.c_str()), 75, 200);
         else if (k == "high_contrast") high_contrast = b;
+        else if (k == "match_markers") match_markers = b;
         else if (k == "reduce_flashes") reduce_flashes = b;
         else if (k == "hold_toggles") hold_toggles = b;
         else if (k == "match_stats") match_stats = b;
@@ -566,6 +567,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     color_strength = v.color_strength;
     ui_scale = v.ui_scale;
     high_contrast = v.high_contrast;
+    match_markers = v.match_markers;
     reduce_flashes = v.reduce_flashes;
     hold_toggles = v.hold_toggles;
     photo_size = v.photo_size;
@@ -676,6 +678,7 @@ void Settings::save() const {
         v.color_strength = color_strength;
         v.ui_scale = ui_scale;
         v.high_contrast = high_contrast;
+        v.match_markers = match_markers;
         v.reduce_flashes = reduce_flashes;
         v.hold_toggles = hold_toggles;
         v.photo_size = std::clamp(photo_size, 1, 4);
@@ -799,6 +802,7 @@ void Settings::save() const {
           << "color_strength=" << std::clamp(color_strength, 0, 100) << "\n"
           << "ui_scale=" << std::clamp(ui_scale, 75, 200) << "\n"
           << "high_contrast=" << high_contrast << "\n"
+          << "match_markers=" << match_markers << "\n"
           << "reduce_flashes=" << reduce_flashes << "\n"
           << "hold_toggles=" << hold_toggles << "\n"
           << "match_stats=" << match_stats << "\n"

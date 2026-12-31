@@ -205,6 +205,12 @@ played by `tools/ie3_play/mini.py`'s rules (first goal wins, 0-0 when the time i
 
 The field is read in the game, `0x08B44340` + 0xDC: its left, top, right and bottom, 20.12 (64, 25, 448, 375 in a battle).
 
+Trial accessibility option (`NTR_TRIALS=1`, default off) **Distinct match markers** applies
+to the existing button-play indicators, even when the native HUD is off. A white chevron
+marks the controlled player and a hollow diamond marks the already-computed pass target.
+Each shape fits inside the actual rendered bottom screen or is omitted if it cannot fit.
+No new player read, target calculation, commands or game rule are introduced.
+
 ## The match shown by the port
 
 `[video] interface = native` (Pause › Display › « Game interface » › New; `NTR_INTERFACE` wins). `game/match_view.{h,cpp}` reads the match once a frame, on the game's thread; `frontend/match_hud.{h,cpp}`

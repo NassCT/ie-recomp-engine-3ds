@@ -35,6 +35,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.effective_widescreen_margin == 54);
     CHECK(v.layout == "hybrid");
     CHECK(v.phone_screens == "auto" && v.touch_controls == "auto");
+    CHECK(!v.match_markers);
     CHECK(v.touch_opacity == 60 && v.touch_size == 100 && v.touch_autohide == 5);
     CHECK(v.second_window == false);
     CHECK(v.swap_screens == false);
@@ -874,8 +875,10 @@ static void test_phone_settings() {
     CHECK(!v.touch_haptic && !v.touch_left_handed); // both off in an ordinary build
     ini.set("touch", "haptic", "true");
     ini.set("touch", "left_handed", "true");
+    ini.set("accessibility", "match_markers", "true");
     v = load_ie_values(ini, 16.f/9.f, 60.f);
     CHECK(!v.touch_haptic && !v.touch_left_handed);
+    CHECK(v.match_markers); // persisted, renderer separately gates trials
 
     set_trials("1");
     v = load_ie_values(ini, 16.f/9.f, 60.f);
@@ -886,6 +889,7 @@ static void test_phone_settings() {
     CHECK(restored.phone_screens == v.phone_screens && restored.touch_controls == v.touch_controls);
     CHECK(restored.touch_opacity == 35 && restored.touch_size == 140 && restored.touch_autohide == 0);
     CHECK(restored.touch_haptic == v.touch_haptic && restored.touch_left_handed == v.touch_left_handed);
+    CHECK(restored.match_markers == v.match_markers);
     out.set("video", "phone_screens", "bad");
     out.set("touch", "controls", "bad");
     out.set("touch", "opacity", "200");

@@ -5,6 +5,7 @@
 // uploads the two finished 400x240/320x240 images each frame, so SDL_Renderer on whichever
 // backend the platform prefers (Metal, D3D, Vulkan, OpenGL) is all that is needed.
 #include "accessibility.h"
+#include "match_marker_geometry.h"
 #include "achievements.h"
 #include "audio/audio_pacer.h"
 #include "audio/audio_telemetry.h"
@@ -1764,8 +1765,24 @@ void draw_button_play(SDL_Renderer *r, const game::button_play::View &v, const S
         };
         if (y - w * 1.6f >= dst.y) arrow(1.5f * ky, dark), arrow(0, inside);
     };
-    if (v.target) over(v.target_x, v.target_y, 4.5f, {1, 1, 1, 1});
-    if (v.marker) over(v.marker_x, v.marker_y, 6, yellow);
+    if (settings().match_markers && trials_shown()) {
+        auto distinct=[&](int at_x,int at_y,match_markers::Role role) {
+            if (at_x < -8 || at_x >= BOTTOM_WIDTH + 8 || at_y < 0 || at_y >= SCREEN_HEIGHT + 30) return;
+            const auto mesh=match_markers::geometry({dst.x,dst.y,dst.w,dst.h},
+                left+float(at_x)*kx,dst.y+(float(at_y)-42)*ky,ky,role);
+            SDL_Vertex vertices[72]{};
+            for (int i=0;i<mesh.count;++i) for (int j=0;j<3;++j) {
+                const auto &t=mesh.triangles[i];
+                vertices[3*i+j]={{t.p[j].x,t.p[j].y},t.white?SDL_FColor{1,1,1,1}:dark,{}};
+            }
+            if (mesh.count) SDL_RenderGeometry(r,nullptr,vertices,mesh.count*3,nullptr,0);
+        };
+        if (v.target) distinct(v.target_x,v.target_y,match_markers::Role::PassTarget);
+        if (v.marker) distinct(v.marker_x,v.marker_y,match_markers::Role::Mover);
+    } else {
+        if (v.target) over(v.target_x, v.target_y, 4.5f, {1, 1, 1, 1});
+        if (v.marker) over(v.marker_x, v.marker_y, 6, yellow);
+    }
     if (v.choice) {
         const auto frame = [&](float inset, float thick, SDL_FColor c) {
             const float x0 = left + float(std::max(v.area.x0, 0)) * kx + inset, y0 = dst.y + float(std::max(v.area.y0, 0)) * ky + inset;
