@@ -67,5 +67,6 @@ Seen in the game (Team Ogre, French, Linux, 2026-12-26, a save of chapter 11): t
 game restarted; the 4 pages of items, one taken, saved; « Continue » goes on; what was taken stays grey; leaving without taking
 leaves the save as it was. Not seen: a full team, the 3 marked players, the other cartridges and languages, Windows.
 
-**StreetPass Challenge** is not done and was hardly studied: it plays the team received from another console. A hint of the game says that it also passes on favourite
-tournaments. No gift of its own was found so far.
+**StreetPass Challenge** plays the team received from another console. The passing itself is not done. Where the save keeps the received teams is known,
+and a team put there by `tools/ie3_friends.py` can be played (IE3-SAVE.md, « Extra block »). A team carries two item ids, probably gifts: not confirmed. A hint of
+the game says that it also passes on favourite tournaments.
