@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 #include "binder_page.h"
 #include "blog_page.h"
+#include "capsule_page.h"
 #include "pages.h"
 
 #include "equipment_page.h"
@@ -23,6 +24,7 @@
 #include "techniques_page.h"
 #include "tournament_page.h"
 #include "train_page.h"
+#include "transfer_page.h"
 
 namespace game::pages {
 
@@ -43,6 +45,8 @@ void install() {
     relations_page::install();
     tournament_page::install();
     train_page::install();
+    capsule_page::install();
+    transfer_page::install();
     field_menu::install();
     game_settings::install();
 }
@@ -73,6 +77,8 @@ bool shown(View &out) {
                : relations_page::shown(out.relations)  ? Kind::Relations
                : tournament_page::shown(out.tournament) ? Kind::Tournament
                : train_page::shown(out.train)          ? Kind::Train
+               : capsule_page::shown(out.capsule)      ? Kind::Capsule
+               : transfer_page::shown(out.transfer)    ? Kind::Transfer
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -97,6 +103,8 @@ void press(const View &view, int area) {
         case Kind::Relations: return relations_page::press(area);
         case Kind::Tournament: return tournament_page::press(area);
         case Kind::Train: return train_page::press(area);
+        case Kind::Capsule: return capsule_page::press(area);
+        case Kind::Transfer: return transfer_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }
