@@ -89,6 +89,7 @@ add_library(runtime OBJECT
     runtime/src/game/transfer_page.cpp
     runtime/src/game/lineup_page.cpp
     runtime/src/game/friendly_page.cpp
+    runtime/src/game/name_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp
@@ -1190,6 +1191,21 @@ else()
     target_compile_options(test_friendly_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_friendly_rules COMMAND test_friendly_rules)
+
+# the entry of a name: its keys
+add_executable(test_name_rules
+    runtime/tests/test_name_rules.cpp
+)
+target_include_directories(test_name_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_name_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_name_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_name_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_name_rules COMMAND test_name_rules)
 
 # the Items page: its rules
 add_executable(test_items_rules

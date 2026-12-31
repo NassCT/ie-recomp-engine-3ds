@@ -13,14 +13,14 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups and the friendly matches have a page with a theme only.
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches and the entry of a name have a page with a theme only.
 The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
@@ -61,6 +61,14 @@ The page answers "leave?", "play?" and "start?" itself. Seen on 2026-12-31: boar
 the four looks, German in 4:3 and 21:9, the openings and closings frame by frame. The nine other boards, the two prizes and the condition refused with the board's number or its squares put in memory, the three other
 refusals with their number put there. Not seen: a match asked for in town, two consoles linked.
 
+**The entry of a name** (class `0xF3EF44`) serves the player, a new team, the search of a player and the passwords: `0x08B41D18` says which (+4), the length
+in bytes (+8) and the letters (+12). Its three keyboards (small, capitals, accents) are squares of two bytes, 24 across and 6 down, a letter of
+one byte written twice; `0xA082` to `0xA882` are the keys that write nothing. The page puts them on five lines, in the French order in French (`name::keys`), and gives each letter to the game's own
+function for a key (`+0x1A2EEC`), which counts, erases, plays the sounds and refuses. The player's keyboard writes in it at once: Enter confirms, Esc leaves, Backspace erases, F1 to F24 keep their shortcuts (`page_event`, `sdl.cpp`); a letter the
+game does not have loses its accent, or is refused. The cursor shows for a gamepad only. Its two refusals and the word after a right password are said over the page.
+Seen on 2026-12-31: a new game's name by keyboard, buttons and mouse, leaving and confirming, a wrong password, a savestate, the openings and closings frame by frame, the four looks,
+German in 4:3 and 21:9; the team's name, the refused name and the right password with a byte put in memory.
+
 ## How it works
 
 Unlike on DS, **the game's screen still runs** and the page stands in front of it. `game/native_page.cpp` hooks five
@@ -100,6 +108,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
 | `game/transfer_page.cpp`, `transfer_view.h` | the transfers: the teams, then the players of one of them |
 | `game/lineup_page.cpp`, `lineup_view.h` | the line-ups, Solo and Multi 1 to 3 |
+| `game/name_page.cpp`, `name_view.h`, `name_rules.h` | the entry of a name or a password |
 | `game/friendly_page.cpp`, `friendly_view.h`, `friendly_rules.h` | the boards of friendly matches, then who plays |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
