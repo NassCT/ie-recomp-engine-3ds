@@ -327,9 +327,11 @@ Taken take(const fs::path &file, const Print &made_by, const Print &saves) {
     erase(taken);
     out.there = !gone(file);
     if (!out.there) return out;
+    Handle *reading = nullptr;
     const auto refuse = [&](const char *what) {
         out.why = what;
         out.packed.clear();
+        if (reading) reading->close(); // Windows keeps a file that is open
         discard(file);
         return out;
     };
@@ -338,6 +340,7 @@ Taken take(const fs::path &file, const Print &made_by, const Print &saves) {
     if (ec || !gone(file) || !sync_folder(file.parent_path())) return refuse("it cannot be used up");
 
     Handle in(taken, false);
+    reading = &in;
     uint8_t head[HEAD] = {};
     if (!in || in.read(head, HEAD) != int64_t(HEAD) || std::memcmp(head, MAGIC, sizeof MAGIC) != 0)
         return refuse("not one of ours");
