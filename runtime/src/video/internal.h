@@ -385,6 +385,10 @@ extern uint32_t lighting_lut_version; // bumped by every LUT write
 // clips, rasterizes and shades one triangle (clip-space vertices) into the current render target
 void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2);
 // called when a draw starts, to latch per-draw state (render target, textures, TEV)
+// Where the vertices of the draw being made come from: the game's arrays, by their order or by indices, or elsewhere.
+enum class DrawFrom { Elsewhere, Arrays, Indices };
+extern DrawFrom draw_from;
+
 void begin_draw();
 // wall-clock time spent per stage, for YW2_FPS (nanoseconds)
 extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setup, time_vertices, vertex_count;

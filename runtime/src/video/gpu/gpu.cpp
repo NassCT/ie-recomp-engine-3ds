@@ -479,6 +479,7 @@ struct DrawRec {
     // do halfway, on something that turns
     uint64_t match = 0;
     uint64_t alike = 0;   // the same, whatever texture it is drawn with
+    uint64_t source = 0;  // which piece of a model it is (source_of_draw), for the in-between frames; 0: not known
     uint64_t picture = 0; // what the memory of its first texture holds; 0: not read (the graphics card's own)
     uint32_t tris = 0, hfirst = 0, hcount = 0, cull = 0;
     size_t mids = 0;
@@ -1558,6 +1559,7 @@ constexpr double kVblankNs = 16715000; // as in hle/gsp.cpp
 std::atomic<double> rate_wanted{0}; // pictures a second (set_picture_rate)
 std::atomic<double> rate_shown{0};  // those made now, for the other threads (0: one in-between frame, at a VBlank)
 constexpr float JUMP = 0.5f;     // mean movement (in clip-space units) past which a draw jumped
+constexpr float FAR_JUMP = 1.5f; // and one known to be the same piece
 
 // a frame's draws as drawn: for each, by match key (draws alike share one), its triangles before
 // culling, where each one's three vertices are in `verts` (-1: culled), and where it was on screen
@@ -1566,8 +1568,9 @@ struct FrameRecord {
         uint32_t tris, slots; // count, and its first entry in `slots`
         uint32_t order;       // its place among the frame's draws
         float cx, cy;         // its vertices' mean place in normalized device coordinates
-        uint64_t alike, picture; // as DrawRec's
+        uint64_t alike, picture, source; // as DrawRec's
         bool taken = false;   // matched to a draw of the next frame
+        bool stable = false;  // its `source` was in the frame before too: that piece comes back, no other takes its place
     };
     std::unordered_map<uint64_t, std::vector<Draw>> draws;
     std::vector<int32_t> slots;
@@ -1714,14 +1717,19 @@ const GpuVertex *triangle_of(const FrameRecord &frame, const FrameRecord::Draw &
 // swap the pieces of two balls, or two tiles of the ground that both leave the screen. `picture`: in a menu, only
 // one that shows the same (0: any): a list redrawn puts other words in the same memory, and they would slide
 // from one button to the next
-FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, uint64_t picture, float cx, float cy,
+// `source`: which piece of a model it is (0: any). Two like pieces of the sky or of the stands, one where the other was a
+// frame before as the camera turns, are told apart by it alone
+FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, uint64_t picture, uint64_t source, float cx, float cy,
                                 const Triangles &tris, uint32_t &follow) {
     auto it = last_frame.draws.find(key);
     if (it == last_frame.draws.end()) return nullptr;
     FrameRecord::Draw *best = nullptr, *next = nullptr;
-    const auto fits = [&](const FrameRecord::Draw &c) {
+    const auto alike = [&](const FrameRecord::Draw &c) {
         return !c.taken && c.tris == count && (!picture || !c.picture || c.picture == picture);
     };
+    // was the same piece drawn last frame?
+    const bool known = source && std::any_of(it->second.begin(), it->second.end(), [&](const auto &c) { return c.source == source && alike(c); });
+    const auto fits = [&](const FrameRecord::Draw &c) { return alike(c) && (known ? c.source == source : !source || !c.stable); };
     size_t left = 0;
     for (FrameRecord::Draw &c : it->second)
         if (fits(c)) left++, best = &c;
@@ -1834,7 +1842,7 @@ void interpolate_batch() {
         float cx, cy;
         if (d.count) centroid(&vertices[d.first], d.count, cx, cy);
         else centroid(&hidden[d.hfirst], d.hcount, cx, cy);
-        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy, d.alike, d.picture});
+        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy, d.alike, d.picture, d.source});
         d.interpolated = mo.moving;
         if (!d.interpolated) continue;
         d.mids = mo.mids();
@@ -1850,7 +1858,7 @@ void interpolate_batch() {
         interp_stats.draws++;
         const bool deep = std::fabs(tris[0].second->pos[3] - 1.0f) > 1e-4f;
         const FrameRecord::Draw *was =
-            nearest_last(last_frame, d.match, d.tris, deep ? 0 : d.picture, cx, cy, tris, this_frame.follow);
+            nearest_last(last_frame, d.match, d.tris, deep ? 0 : d.picture, deep ? d.source : 0, cx, cy, tris, this_frame.follow);
         if (!was && deep && d.tris == 2) was = same_place(last_frame, d, tris); // (a person is one rectangle)
         if (was && !deep && other_parts(last_frame, *was, tris)) was = nullptr;
         if (!was) {
@@ -1859,6 +1867,7 @@ void interpolate_batch() {
             continue;
         }
         interp_stats.matched++;
+        if (deep && d.source && was->source == d.source) this_frame.draws[d.match].back().stable = true;
         bool perspective = false;
         double moved = 0;
         int n = 0, pairs = 0;
@@ -1874,7 +1883,10 @@ void interpolate_batch() {
         }
         // (one that was all behind the eye comes from another shot, or right past it: nowhere to come from)
         bool jumped = n ? moved / n > JUMP : pairs > 0;
-        if (perspective) mo.seen_3d++, mo.lost_3d += jumped;
+        if (perspective) mo.seen_3d++, mo.lost_3d += jumped; // before what follows: a new shot is told by it
+        // (the same piece of a model, in a shot where the camera turns fast: left where it is, it would part from the pieces
+        // around it, which move, and show the black behind. A new shot shows no in-between frame at all, see lost_3d)
+        if (jumped && perspective && d.source && was->source == d.source) jumped = n && moved / n > FAR_JUMP;
         interp_stats.jumped += jumped;
         if (jumped) {
             stay();
@@ -2476,6 +2488,28 @@ void begin_list() {
     }
 }
 
+// The part of a model a draw shows: where its vertices are in the game's memory, and what the first one holds. A piece
+// of the scenery keeps both from one frame to the next, however fast the camera turns.
+uint64_t source_of_draw() {
+    if (draw_from == DrawFrom::Elsewhere) return 0;
+    const uint32_t *loader = &regs[ATTR_LOADER], base = (regs[ATTR_BASE] & 0x1FFFFFFE) << 3;
+    uint32_t first = regs[VERTEX_OFFSET];
+    const uint32_t indices = regs[INDEX_BUFFER], stride = (loader[2] >> 16) & 0xFF;
+    const bool indexed = draw_from == DrawFrom::Indices;
+    if (indexed) {
+        const bool wide = indices >> 31;
+        const uint8_t *at = phys(base + (indices & 0x0FFFFFFF), wide ? 2 : 1);
+        if (!at) return 0;
+        first = wide ? uint32_t(at[0]) | uint32_t(at[1]) << 8 : at[0];
+    }
+    const uint32_t address = base + (loader[0] & 0x0FFFFFFF) + first * stride;
+    const uint8_t *vertex = stride ? phys(address, stride) : nullptr;
+    if (!vertex) return 0;
+    uint64_t h = mix(mix(mix(1, address), indexed ? indices : 0), regs[VERTEX_COUNT]);
+    for (uint32_t i = 0; i < stride; i++) h = (h ^ vertex[i]) * 0x100000001B3ull;
+    return h | 1; // 0: not known
+}
+
 void begin_draw() {
     cur_skip = true;
     uint32_t dim = regs[FB_DIM];
@@ -2502,6 +2536,7 @@ void begin_draw() {
     cur_tex0 = regs[TEX0_ADDR];
     cur_picture = 0;
     cur_tris = 0;
+    if (cur_hidden) d.source = source_of_draw();
 
     FragUniforms &u = d.fu;
     std::memset(&u, 0, sizeof u);

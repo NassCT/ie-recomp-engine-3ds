@@ -24,6 +24,7 @@
 namespace pica {
 
 bool draw_fills_screen = false;
+DrawFrom draw_from = DrawFrom::Elsewhere;
 int draw_anchor = 0;
 DrawGeom draw_geom;
 
@@ -620,7 +621,9 @@ void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
     pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
+    draw_from = indexed ? DrawFrom::Indices : DrawFrom::Arrays;
     begin_draw();
+    draw_from = DrawFrom::Elsewhere;
     start_deferring();
     log_draw_begin();
     auto t_shade = std::chrono::steady_clock::now();
