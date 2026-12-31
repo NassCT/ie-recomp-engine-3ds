@@ -36,6 +36,7 @@
 #include "video/picture_lines.h"
 #include "video/picture_words.h"
 #include "video/redraw.h"
+#include "video/soft_shadows.h"
 
 #include <SDL3/SDL.h>
 
@@ -134,6 +135,7 @@ struct Surface {
     bool reload; // guest memory has content the texture lacks
     bool fresh;  // just created: cleared before first use (GPU memory starts with leftovers)
     bool drawn;  // the GPU drew into it since guest memory last had its contents
+    bool sampled = false; // depth: a shader reads it (soft shadows)
     bool solid_black = false; // cleared to RGB(0,0,0) via memory_fill, or under a black veil, and nothing drawn since
     // guest memory when it and the texture last agreed (loaded, downloaded or filled): if it
     // changes, the CPU put something else there (memory is reused, e.g. for streamed map data)
@@ -218,6 +220,12 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
 }
 
 void out_of_gpu_memory();
+bool soft_shadows_here();
+
+SDL_GPUTextureUsageFlags surface_usage(const Surface &s) {
+    if (!s.depth) return SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    return SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (s.sampled ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
+}
 
 SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
@@ -231,20 +239,20 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     requested_enhancement(&req_margin, &scale);
     const int margin = active_widescreen_margin(tg.screen);
     const uint32_t vis_h = tg.visible_h ? tg.visible_h : h;
+    const bool sampled = depth && soft_shadows_here();
     for (auto &s : surfaces)
-        if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth &&
+        if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth && s->sampled == sampled &&
             s->scale == scale && s->margin == margin && s->screen == tg.screen && s->vis_height == vis_h) {
             s->last_used = use_clock;
             return s.get();
         }
     auto s = std::make_unique<Surface>();
-    s->addr = addr, s->width = w, s->height = h, s->format = format, s->depth = depth;
+    s->addr = addr, s->width = w, s->height = h, s->format = format, s->depth = depth, s->sampled = sampled;
     s->screen = tg.screen, s->vis_height = vis_h, s->pad_y = tg.pad_y;
     s->scale = scale, s->margin = margin;
     s->tw = w * uint32_t(scale), s->th = (h + 2 * uint32_t(margin)) * uint32_t(scale);
     const auto kind = depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    const SDL_GPUTextureUsageFlags use = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
-                                               : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const SDL_GPUTextureUsageFlags use = surface_usage(*s);
     s->tex = try_make_texture(s->tw, s->th, kind, use);
     if (!s->tex) out_of_gpu_memory(), s->tex = try_make_texture(s->tw, s->th, kind, use);
     if (!s->tex) {
@@ -485,6 +493,8 @@ struct DrawRec {
     size_t mids = 0;
     uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
     bool interpolated = false;
+    bool shadows = false; // no draw: the soft shadows, on what is drawn before it
+    soft_shadows::View view;
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
@@ -1482,6 +1492,102 @@ SDL_GPUShader *make_shader(const ShaderSelection &sel, const ShaderCode &code, S
     return s;
 }
 
+// ---- soft shadows (soft_shadows.h) ----
+
+struct ShadowUniforms { // shaders/soft_shadows.frag
+    float to_place[4], to_far[4];
+    int32_t size[4];
+};
+SDL_GPUGraphicsPipeline *shadow_find = nullptr, *shadow_soften = nullptr;
+SDL_GPUTexture *shadow_squares = nullptr; // the light left and the distance; as large as the largest target needs
+uint32_t shadow_w = 0, shadow_h = 0;
+bool shadow_failed = false; // this card can't: the game goes on without them
+
+void release_soft_shadows() {
+    if (shadow_find) SDL_ReleaseGPUGraphicsPipeline(dev, shadow_find), shadow_find = nullptr;
+    if (shadow_soften) SDL_ReleaseGPUGraphicsPipeline(dev, shadow_soften), shadow_soften = nullptr;
+    if (shadow_squares) SDL_ReleaseGPUTexture(dev, shadow_squares), shadow_squares = nullptr;
+    shadow_w = shadow_h = 0, shadow_failed = false;
+}
+
+SDL_GPUGraphicsPipeline *shadow_pipeline(const ShaderCode &code, uint32_t textures_n, SDL_GPUTextureFormat format, bool darkens) {
+    SDL_GPUShader *fs = make_shader(select_shader_backend(SDL_GetGPUShaderFormats(dev)), code, SDL_GPU_SHADERSTAGE_FRAGMENT, textures_n, 1);
+    if (!fs) return nullptr;
+    SDL_GPUColorTargetDescription color{};
+    color.format = format;
+    if (darkens) { // what is there times the light; its alpha stays
+        auto &b = color.blend_state;
+        b.enable_blend = true;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    }
+    SDL_GPUGraphicsPipelineCreateInfo pi{};
+    pi.vertex_shader = vs_full, pi.fragment_shader = fs;
+    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pi.target_info.color_target_descriptions = &color;
+    pi.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    SDL_ReleaseGPUShader(dev, fs);
+    return p;
+}
+
+// The option is on, and the card has what it takes (made the first time).
+bool soft_shadows_here() {
+    if (shadow_failed || !soft_shadows::on.load(std::memory_order_relaxed)) return false;
+    if (shadow_find && shadow_soften) return true;
+    const ShaderCode find{SPIRV_soft_shadows_frag, sizeof SPIRV_soft_shadows_frag, MSL_soft_shadows_frag, sizeof MSL_soft_shadows_frag};
+    const ShaderCode soften{SPIRV_soft_shadows_soften_frag, sizeof SPIRV_soft_shadows_soften_frag, MSL_soft_shadows_soften_frag,
+                            sizeof MSL_soft_shadows_soften_frag};
+    if (SDL_GPUTextureSupportsFormat(dev, depth_format, SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
+        SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        shadow_find = shadow_pipeline(find, 1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
+        shadow_soften = shadow_pipeline(soften, 2, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
+    }
+    if (shadow_find && shadow_soften) return true;
+    LOG("gpu: no soft shadows on this graphics card");
+    release_soft_shadows();
+    shadow_failed = true;
+    return false;
+}
+
+// Between two render passes: darkens `color`, whose 3D left its depth in `depth`.
+void draw_soft_shadows(SDL_GPUCommandBuffer *cmd, const DrawRec &d, SDL_GPUTexture *color, SDL_GPUTexture *depth) {
+    const uint32_t step = uint32_t(std::max(1, d.color->scale / 2));
+    const uint32_t w = std::min(d.color->tw, d.depth->tw) / step, h = std::min(d.color->th, d.depth->th) / step;
+    if (!shadow_find || !shadow_soften || !w || !h) return;
+    if (w > shadow_w || h > shadow_h) {
+        if (shadow_squares) SDL_ReleaseGPUTexture(dev, shadow_squares); // (SDL keeps it until the card is done with it)
+        shadow_w = std::max(w, shadow_w), shadow_h = std::max(h, shadow_h);
+        shadow_squares = try_make_texture(shadow_w, shadow_h, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
+                                          SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        if (!shadow_squares) shadow_w = shadow_h = 0;
+    }
+    if (!shadow_squares) return; // no memory: this picture goes without
+    const soft_shadows::View &v = d.view;
+    const ShadowUniforms u{{v.ax, v.cx, v.ay, v.cy}, {v.a, v.b, v.w_buffer ? 1.0f : 0.0f, float(step)}, {int32_t(w), int32_t(h), 0, 0}};
+    const auto pass_over = [&](SDL_GPUTexture *into, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *with, uint32_t wide, uint32_t high,
+                               uint32_t textures_n) {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = into;
+        ct.load_op = load, ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, with);
+        const SDL_Rect part{0, 0, int(wide), int(high)};
+        SDL_SetGPUScissor(pass, &part);
+        const SDL_GPUTextureSamplerBinding tex[2] = {{depth, nearest_clamp}, {shadow_squares, nearest_clamp}};
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, textures_n);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        pass_count++;
+    };
+    pass_over(shadow_squares, SDL_GPU_LOADOP_DONT_CARE, shadow_find, w, h, 1);
+    pass_over(color, SDL_GPU_LOADOP_LOAD, shadow_soften, std::min(d.color->tw, d.depth->tw), std::min(d.color->th, d.depth->th), 2);
+}
+
 // ---- LCD frames ----
 
 // Each LCD framebuffer's GPU images, round robin
@@ -1824,6 +1930,10 @@ void interpolate_batch() {
     for (DrawRec &d : batch) {
         Motion &mo = motion[screen_of(d.color)];
         if (!mo.on || mo.right_eye) continue;
+        if (d.shadows) {
+            d.interpolated = mo.moving, d.mids = mo.moving ? mo.mids() : 0;
+            continue;
+        }
         FrameRecord &this_frame = mo.now, &last_frame = mo.last;
         const SmoothClock::Plan &between = mo.between;
         // in the game's order, which is the one to draw in (a letter's own come first, for write_letters)
@@ -1933,9 +2043,7 @@ void sync_twins(SDL_GPUCommandBuffer *cmd, const std::vector<Surface *> &reloade
         const size_t mids = mo.mids();
         while (s->twins.size() < mids) {
             const auto format = s->depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-            SDL_GPUTexture *t = try_make_texture(s->tw, s->th, format,
-                                                 s->depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
-                                                          : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            SDL_GPUTexture *t = try_make_texture(s->tw, s->th, format, surface_usage(*s));
             if (!t) {
                 mo.no_memory = true; // (this frame goes without, and plan_between makes fewer)
                 break;
@@ -2107,6 +2215,7 @@ void discard_interp_frame(Motion &m) {
 void cleanup_init_resources() {
     if (!dev) return;
     if (lcd_lock) SDL_DestroyMutex(lcd_lock), lcd_lock = nullptr;
+    release_soft_shadows();
     if (blit_pipeline) SDL_ReleaseGPUGraphicsPipeline(dev, blit_pipeline), blit_pipeline = nullptr;
     if (linear_clamp) SDL_ReleaseGPUSampler(dev, linear_clamp), linear_clamp = nullptr;
     if (nearest_clamp) SDL_ReleaseGPUSampler(dev, nearest_clamp), nearest_clamp = nullptr;
@@ -2749,6 +2858,14 @@ void begin_draw() {
         cur_ky = 1.0f; // sub-viewport keeps native width centered inside widened target
         d.viewport = {vx * float(s), (H + float(m) - (vy + 2.0f * hh)) * float(s), 2.0f * hw * float(s),
                       2.0f * hh * float(s), 0.0f, 1.0f};
+    }
+    if (soft_shadows::due(d.depth && d.depth->sampled)) { // the solid parts of the 3D are drawn
+        DrawRec now;
+        now.color = d.color, now.depth = d.depth, now.shadows = true;
+        const float half = d.viewport.h / 2 * cur_ky; // (the wider view goes past the game's: see triangle)
+        if (soft_shadows::view_of(d.viewport.x, d.viewport.w / 2, d.viewport.y + d.viewport.h / 2 + half, -half,
+                                  cur_ky != 1.0f ? camera_zoom() : 1.0f, now.view))
+            batch.push_back(std::move(now));
     }
     int sx0 = 0, sy0 = 0, sx1 = int(w) - 1, sy1 = int(h) - 1 + 2 * m;
     if (regs[SCISSOR_MODE] & 3) { // include mode (exclude mode is rare and not done here)
@@ -3449,6 +3566,11 @@ void flush() {
     Surface *bc = nullptr, *bd = nullptr;
     PassState pass_state;
     for (const DrawRec &d : batch) {
+        if (d.shadows) {
+            if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
+            draw_soft_shadows(cmd, d, d.color->tex, d.depth->tex);
+            continue;
+        }
         if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
@@ -3467,8 +3589,13 @@ void flush() {
         SDL_GPUTexture *bound_color = nullptr, *bound_depth = nullptr;
         PassState twin_state;
         for (const DrawRec &d : batch) {
-            if (m >= d.mids || !d.icount[m]) continue;
+            if (m >= d.mids || !(d.icount[m] || d.shadows)) continue;
             SDL_GPUTexture *color = d.color->twins[m], *depth = d.depth ? d.depth->twins[m] : nullptr;
+            if (d.shadows) {
+                if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
+                draw_soft_shadows(cmd, d, color, depth);
+                continue;
+            }
             if (!pass || bound_color != color || bound_depth != depth) {
                 if (pass) SDL_EndGPURenderPass(pass);
                 SDL_GPUColorTargetInfo ct{};

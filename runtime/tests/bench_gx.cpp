@@ -2,7 +2,7 @@
 // sum of every byte it left in memory after each command, to compare two versions of the renderer.
 // docs/development/RENDERER-BENCH.md
 //
-//   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
+//   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--shadows 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
 //   bench_gx <file.gxcap> --photo <yaw,pitch,roll,right,up,forward,zoom,hide 2D> <picture>: through photo mode's
 //   camera, the two screens in <picture>0.ppm and <picture>1.ppm
 //
@@ -14,6 +14,7 @@
 #include "video/gx_capture.h"
 #include "video/internal.h"
 #include "video/pica.h"
+#include "video/soft_shadows.h"
 
 #include <algorithm>
 #include <chrono>
@@ -103,6 +104,7 @@ int main(int argc, char **argv) {
         else if (a == "--margin") margin = std::atoi(next());
         else if (a == "--threads") threads = std::atoi(next());
         else if (a == "--repeat") repeat = std::max(1, std::atoi(next()));
+        else if (a == "--shadows") pica::soft_shadows::on = std::atoi(next()) != 0;
         else if (a == "--smooth") smooth = std::atoi(next()) != 0;
         else if (a == "--sums") sums = next();
         else if (a == "--photo") view = next(), picture = next();

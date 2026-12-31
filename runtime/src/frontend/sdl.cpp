@@ -56,6 +56,7 @@
 #include "video/gx_capture.h"
 #include "video/pica.h"
 #include "video/res_auto.h"
+#include "video/soft_shadows.h"
 #include "video/target_classify.h"
 #include "video/upscale.h"
 #include "platform.h"
@@ -2125,6 +2126,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
                 game::text_speed::set(hs.text_speed);
                 set_match_difficulty(hs.match_difficulty);
                 game::ground::on.store(hs.ground_marks, std::memory_order_relaxed);
+                pica::soft_shadows::on.store(hs.soft_shadows, std::memory_order_relaxed);
                 game::button_play::wanted.store(hs.button_play, std::memory_order_relaxed);
                 game::button_play::second_way.store(hs.button_style != "first", std::memory_order_relaxed);
                 set_screens(hs.screens);
@@ -5560,6 +5562,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
         game::ground::on.store(s.ground_marks, std::memory_order_relaxed);
+        pica::soft_shadows::on.store(s.soft_shadows, std::memory_order_relaxed);
         game::button_play::wanted.store(s.button_play, std::memory_order_relaxed);
         game::button_play::second_way.store(s.button_style != "first", std::memory_order_relaxed);
         set_screens(s.screens);

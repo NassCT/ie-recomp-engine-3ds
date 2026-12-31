@@ -11,6 +11,7 @@
 // a command list's draws are rasterized in parallel by a thread pool (controllable via
 // YW2_3D_THREADS) over interleaved 8-row strips so every pixel sees its triangles in exact order.
 #include "internal.h"
+#include "soft_shadows.h"
 #include "pica.h"
 
 #include "gpu/gpu.h"
@@ -1396,6 +1397,15 @@ void begin_draw() {
     if (cur.depth && cur.depth_test && !cur.stencil && cur.depth_func == 0) return;
     latch_tev();
     latch_rasterizer();
+    if (soft_shadows::due(cur.color && cur.depth)) { // the solid parts of the 3D are drawn
+        soft_shadows::View view;
+        const float zoom = cur.wide && cur.wide_k != 1.0f ? camera_zoom() : 1.0f;
+        if (soft_shadows::view_of(cur.vx, cur.half_w, float(cur.height) - cur.vy, -cur.half_h, zoom, view)) {
+            flush_draws();
+            soft_shadows::darken({cur.color, cur.depth, cur.width, cur.height, cur.color_format, cur.depth_format, cur.wide ? cur.scale : 1},
+                                 view, [](void (*work)(int, int)) { raster_pool().run_lanes(work); });
+        }
+    }
     triangles.clear();
     cur.skip = false;
 }

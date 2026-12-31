@@ -1,6 +1,6 @@
 # Copyright (c) 2026 NassCT
 # SPDX-License-Identifier: MIT
-"""Validates all 5 embedded Metal Shading Language (MSL 2.3) PICA200 shaders in
+"""Validates all the embedded Metal Shading Language (MSL 2.3) PICA200 shaders in
 runtime/src/video/gpu/shaders.inc against SDL3 GPU Metal resource-binding conventions
 and checks that SPIR-V and MSL shaders stay synchronized with GLSL sources."""
 import re
@@ -25,6 +25,8 @@ SHADER_NAMES = (
     "fullscreen_vert",
     "blit_lcd_frag",
     "pica_wdepth_frag",
+    "soft_shadows_frag",
+    "soft_shadows_soften_frag",
 )
 
 
@@ -209,6 +211,8 @@ class MetalMslShadersTest(unittest.TestCase):
             ("fullscreen.vert", "fullscreen_vert", []),
             ("blit_lcd.frag", "blit_lcd_frag", []),
             ("pica.frag", "pica_wdepth_frag", ["-DWDEPTH"]),
+            ("soft_shadows.frag", "soft_shadows_frag", []),
+            ("soft_shadows.frag", "soft_shadows_soften_frag", ["-DSOFTEN"]),
         )
         attr_re = re.compile(r"\[\[\s*(?:buffer|texture|sampler|attribute|color|depth|user|clip_distance|vertex_id|position|stage_in|early_fragment_tests)[^\]]*\]\]")
         with tempfile.TemporaryDirectory() as td:

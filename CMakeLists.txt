@@ -167,6 +167,7 @@ add_library(runtime OBJECT
     runtime/src/video/picture_labels.cpp
     runtime/src/video/picture_lines.cpp
     runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
@@ -429,6 +430,7 @@ add_executable(test_video_cro
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
     runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -749,6 +751,7 @@ add_executable(test_pica_padded_targets
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
     runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -770,6 +773,36 @@ else()
     target_link_libraries(test_pica_padded_targets PRIVATE m)
 endif()
 add_test(NAME test_pica_padded_targets COMMAND test_pica_padded_targets)
+
+add_executable(test_soft_shadows
+    runtime/tests/test_soft_shadows.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/video/lighting.cpp
+    runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
+    runtime/src/video/gx_capture.cpp
+    runtime/src/video/transfer.cpp
+    runtime/src/video/shader.cpp
+    runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
+    runtime/src/video/raster.cpp
+    runtime/src/video/widescreen.cpp
+)
+target_include_directories(test_soft_shadows PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_soft_shadows PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_soft_shadows PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_soft_shadows PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_soft_shadows PRIVATE /W4)
+else()
+    target_compile_options(test_soft_shadows PRIVATE -Wall -Wextra)
+    target_link_libraries(test_soft_shadows PRIVATE m)
+endif()
+add_test(NAME test_soft_shadows COMMAND test_soft_shadows)
 
 add_executable(test_second_window
     runtime/tests/test_second_window.cpp
@@ -847,6 +880,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/video/lighting.cpp
         runtime/src/video/pica.cpp
         runtime/src/video/pitch_marks.cpp
+        runtime/src/video/soft_shadows.cpp
         runtime/src/video/gx_capture.cpp
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
@@ -879,6 +913,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
     runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp

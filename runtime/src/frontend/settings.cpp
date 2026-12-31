@@ -429,6 +429,7 @@ void Settings::load() {
         else if (k == "button_style") button_style = v == "second" ? "second" : "first";
         else if (k == "text_speed") text_speed = normalize_text_speed(v);
         else if (k == "ground_marks") ground_marks = b;
+        else if (k == "lighting") soft_shadows = v == "soft";
         else if (k == "match_difficulty") match_difficulty = normalize_match_difficulty(v);
         else if (k == "fast_forward_speed") fast_forward_speed = clamp_fast_forward_speed(std::atoi(v.c_str()));
         else if (k == "rewind") rewind = b;
@@ -469,7 +470,7 @@ void Settings::load() {
                 }
             }
     }
-    if (!trials_shown()) button_play = ground_marks = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
+    if (!trials_shown()) button_play = ground_marks = soft_shadows = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
 }
 
 void Settings::load_ie_config(const std::filesystem::path &path, const std::string &game_title,
@@ -555,6 +556,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     button_style = v.button_style;
     match_difficulty = v.match_difficulty;
     ground_marks = v.ground_marks;
+    soft_shadows = v.soft_shadows;
     fast_forward_speed = v.fast_forward_speed;
     rewind = v.rewind;
     rewind_seconds = v.rewind_seconds;
@@ -666,6 +668,7 @@ void Settings::save() const {
         v.button_style = button_style;
         v.match_difficulty = normalize_match_difficulty(match_difficulty);
         v.ground_marks = ground_marks;
+        v.soft_shadows = soft_shadows;
         v.fast_forward_speed = clamp_fast_forward_speed(fast_forward_speed);
         v.rewind = rewind;
         v.rewind_seconds = rewind_seconds;
@@ -799,6 +802,7 @@ void Settings::save() const {
           << "text_speed=" << normalize_text_speed(text_speed) << "\n"
           << "match_difficulty=" << normalize_match_difficulty(match_difficulty) << "\n"
           << "ground_marks=" << ground_marks << "\n"
+          << "lighting=" << (soft_shadows ? "soft" : "game") << "\n"
           << "fast_forward_speed=" << clamp_fast_forward_speed(fast_forward_speed) << "\n"
           << "rewind=" << rewind << "\n"
           << "rewind_seconds=" << rewind_seconds << "\n"

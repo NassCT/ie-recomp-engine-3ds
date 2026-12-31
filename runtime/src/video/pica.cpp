@@ -4,6 +4,7 @@
 #include "internal.h"
 #include "pica.h"
 #include "pitch_marks.h"
+#include "soft_shadows.h"
 #include "state_io.h"
 #include "gpu/gpu.h"
 
@@ -1038,6 +1039,7 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
         pitch_marks::frame_done(screen == ScreenKind::Top);
+        soft_shadows::frame_done(screen == ScreenKind::Top);
     }
     if (screen == ScreenKind::Top) {
         if (right_eye) {
