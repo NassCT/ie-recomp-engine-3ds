@@ -169,6 +169,13 @@ A rising wind bends the way of what falls without moving it elsewhere: the dista
 Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
 The clock is the game's own: a pause holds it.
 
+**The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
+sample from noise and sines, no recording, and nothing in the cartridge to take them from. It is the DS engine's own
+file, so both games sound alike. After each picture of the lower screen, `pica.cpp` says what is in the air
+(`weather_heard.h`); the thread that mixes the sound adds it to what the player hears, never to the mix the game gets
+back. Where nothing is drawn (interiors, films, closing scenes, menus without the world) nothing is heard, after a
+fade of 0.6 s (half a second later when the lower screen gets no picture at all). The storm draws no lightning here, so its thunder stays far: a roll every 10 to 26 s.
+
 **Checked on 2026-12-31**, by looking at captures of the real game:
 
 | What | Processor renderer | Graphics card renderer (llvmpipe, a software one) |
@@ -179,13 +186,13 @@ The clock is the game's own: a pause holds it.
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** matches, a real graphics card, Windows, Android, photo mode with weather, 21:9, every place
-of the table with every weather, snow lying on the ground, sounds. The pause menu shows the new names as Default.
+of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music. The pause menu shows the new names as Default.
 
 To try it in a running game with a control folder (`YW2_CONTROL`): `sky night snow`. `drawlog name` writes the draws of
 one frame. With the GPU trace on, each frame with something added logs `added sky: light ... triangles`.
 `tools/ie3_play/atmosphere_check.py` compares a street and the inside of a house with and without an effect, on the
 same quick state. `test_daylight` and `test_weather` cover the places, the hours, the cycles, the 10 s changes, the mist
-table and the particles.
+table and the particles; `test_weather_sound` the sounds.
 
 ## Accessibility
 

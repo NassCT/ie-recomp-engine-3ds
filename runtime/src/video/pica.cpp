@@ -5,6 +5,7 @@
 #include "pica.h"
 #include "state_io.h"
 #include "gpu/gpu.h"
+#include "audio/weather_heard.h"
 
 #include "log.h"
 #include "memory.h"
@@ -583,7 +584,10 @@ constexpr std::array<uint32_t, 17> kFrame = {COLOR_ADDR, DEPTH_ADDR, FB_DIM, COL
                                              DEPTH_OFFSET, DEPTHMAP_ENABLE, COLOR_WRITE_ALLOW, DEPTH_STENCIL_READ_ALLOW, DEPTH_STENCIL_WRITE_ALLOW};
 constexpr int kModelView = 3; // where the programs of the game keep a model turned into the view, 3 rows
 
-void next_atmosphere() { atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = false; }
+void next_atmosphere() {
+    audio::weather_air.show(atmosphere.here && atmosphere.world ? atmosphere.sky.air : weather::Air{});
+    atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = false;
+}
 
 void look_at_atmosphere() {
     Atmosphere &a = atmosphere;
