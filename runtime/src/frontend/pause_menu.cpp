@@ -204,7 +204,7 @@ ImFont *hand(ImFont *font, float css, const char *text) {
     for (const char *p = text; *p;) {
         unsigned c = 0;
         p += std::max(1, ImTextCharFromUtf8(&c, p, nullptr));
-        if (!g_st.fonts.game->IsGlyphInFont(ImWchar(c))) return g_st.fonts.bold;
+        if (c != '\n' && !g_st.fonts.game->IsGlyphInFont(ImWchar(c))) return g_st.fonts.bold;
     }
     return g_st.fonts.game;
 }
@@ -6142,6 +6142,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_parts.h"
 #include "themed_equipment.h"
 #include "themed_techniques.h"
+#include "themed_formation.h"
 
 namespace frontend::pause_menu {
 
@@ -6162,7 +6163,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
         case Kind::Items: area = draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
         case Kind::Equipment: area = themed_menus() ? themed_equipment_page(renderer, view.equipment, mouse) : draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
-        case Kind::Formation: area = draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
+        case Kind::Formation: area = themed_menus() ? themed_formation_page(renderer, view.formation, mouse) : draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
         case Kind::Techniques: area = themed_menus() ? themed_techniques_page(renderer, view.techniques, mouse) : draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
         case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
         case Kind::Shop: area = draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;

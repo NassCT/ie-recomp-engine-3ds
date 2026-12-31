@@ -34,6 +34,7 @@ constexpr Screen::Where kFormation = {
     .ready = 6,
     .state = 0x22,
     .state_size = 1,
+    .themed = true,
 };
 
 // Of the screen.
