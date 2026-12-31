@@ -4,7 +4,7 @@
 // firmware's structures.
 //
 // Within a region, multi-word integers are "middle-endian" (two 16-bit halves, high first)
-// unless noted; floats and the dirty-flag words are plain little-endian.
+// unless noted; floats, dirty-flag words, and the auxiliary PCM32 mixes are plain little-endian.
 #include "dsp_hle.h"
 #include "state_io.h"
 
@@ -766,7 +766,7 @@ void begin_frame() {
         for (int s = 0; s < SAMPLES_PER_FRAME; s++)
             for (int ch = 0; ch < 4; ch++) {
                 uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
-                aux_in[a][s][ch] = int32_t(read.u32dsp(off));
+                aux_in[a][s][ch] = int32_t(read.u32le(off));
             }
     }
 }
@@ -820,7 +820,7 @@ void end_frame(const int16_t *out_stereo) {
         for (int s = 0; s < SAMPLES_PER_FRAME; s++)
             for (int ch = 0; ch < 4; ch++) {
                 uint32_t off = base + (ch * SAMPLES_PER_FRAME + s) * 4;
-                write.put32dsp(off, uint32_t(mixes[a + 1][s][ch]));
+                write.put32le(off, uint32_t(mixes[a + 1][s][ch]));
             }
     }
     for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) write.put16(FINAL_SAMPLES + s * 2, uint16_t(out_stereo[s]));
