@@ -165,6 +165,7 @@ Story scenes with dialogue, the bag and the menus are drawn over the weather, ne
 - The registers are those the world was drawn with, put back afterwards.
 
 **Changes.** Going from one weather or hour to another takes 10 s. A new map starts with its weather already there.
+A rising wind bends the way of what falls without moving it elsewhere: the distance travelled is summed over time.
 Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
 The clock is the game's own: a pause holds it.
 

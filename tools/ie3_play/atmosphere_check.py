@@ -72,7 +72,7 @@ language = en
 
 
 def guard(m):
-    # The same positive field/map/bag facts as video/daylight.h, using the
+    # A settled free field: stricter than video/daylight.h, which only needs the scene and the map. Read in the
     # actual child's guest memory (never a guessed location name or save label).
     rd = m.read_bytes
     u8 = lambda a: rd(a, 1)[0]

@@ -567,7 +567,7 @@ struct Atmosphere {
     daylight::Tint painted;
     weather::Sky sky;
     weather::Camera camera;
-    std::array<uint32_t, 12> frame{}; // the registers of kFrame as the world had them: the flat layers have their own
+    std::array<uint32_t, 17> frame{}; // the registers of kFrame as the world had them: the flat layers have their own
     // the mist's table, made again when the mist, the camera's distance or its projection moves
     std::shared_ptr<const weather::Lut> table;
     weather::Depth table_depth;
@@ -578,8 +578,8 @@ struct Atmosphere {
     weather::DrawGuard guard;
 } atmosphere;
 
-// How the world lands on the screen: its window, its depths and what it may write.
-constexpr std::array<uint32_t, 12> kFrame = {VIEWPORT_WIDTH, VIEWPORT_HEIGHT, VIEWPORT_XY, SCISSOR_MODE, SCISSOR_MIN, SCISSOR_MAX, DEPTH_SCALE,
+// How the world lands on the screen: where it is drawn, its window, its depths and what it may write.
+constexpr std::array<uint32_t, 17> kFrame = {COLOR_ADDR, DEPTH_ADDR, FB_DIM, COLOR_FORMAT, DEPTH_FORMAT, VIEWPORT_WIDTH, VIEWPORT_HEIGHT, VIEWPORT_XY, SCISSOR_MODE, SCISSOR_MIN, SCISSOR_MAX, DEPTH_SCALE,
                                              DEPTH_OFFSET, DEPTHMAP_ENABLE, COLOR_WRITE_ALLOW, DEPTH_STENCIL_READ_ALLOW, DEPTH_STENCIL_WRITE_ALLOW};
 constexpr int kModelView = 3; // where the programs of the game keep a model turned into the view, 3 rows
 
@@ -699,7 +699,7 @@ void draw_falling() {
     int triangles = 0;
     if (a.sky.air.active()) {
         begin_draw();
-        weather::falling(camera, a.sky.air, left * a.painted, a.seconds, [&](uint32_t id, const weather::Corner &p, const weather::Corner &q, const weather::Corner &r) {
+        weather::falling(camera, a.sky.air, left * a.painted, a.sky.travel, [&](uint32_t id, const weather::Corner &p, const weather::Corner &q, const weather::Corner &r) {
             Vertex v[3]{};
             const weather::Corner *corners[3] = {&p, &q, &r};
             for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], corners[i]->clip, 16), std::memcpy(&v[i].a[COLOR], corners[i]->rgba, 16);
@@ -1215,7 +1215,10 @@ void commit_widescreen_frame(ScreenKind screen, bool right_eye) {
 }
 
 void scene_frame_done(ScreenKind screen, bool right_eye) {
-    if (screen == ScreenKind::Bottom) next_atmosphere();
+    if (screen == ScreenKind::Bottom) {
+        if (atmosphere.world && !atmosphere.done) draw_falling(), flush_draws(); // (a world with nothing flat over it)
+        next_atmosphere();
+    }
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
     }

@@ -88,6 +88,23 @@ int main() {
     play("mr02b05", w::Mode::Storm, d::Mode::Night, 5);
     assert(sky.air.rain > .4f && sky.air.rain < .6f && sky.light.r > .7f && sky.light.r < .8f);
 
+    // while the wind rises, late in a long game, what falls keeps going its way: no jump from one frame to the next
+    for (const auto to : {w::Mode::Storm, w::Mode::Blizzard}) {
+        sky.step(at("mr10b05"), to == w::Mode::Storm ? w::Mode::Rain : w::Mode::Snow, d::Mode::Default, t = 36000);
+        std::vector<std::array<float, 2>> was(w::kFallingTriangles, {9, 9}), now = was;
+        int followed = 0, jumped = 0;
+        for (int i = 0; i < 100; i++, was = now) {
+            sky.step(at("mr10b05"), to, d::Mode::Default, t += 1. / 30);
+            now.assign(now.size(), {9, 9});
+            w::falling(c, sky.air, {}, sky.travel, [&](uint32_t id, const w::Corner &p, const w::Corner &, const w::Corner &) {
+                now[id] = {p.clip[0] / p.clip[3], p.clip[1] / p.clip[3]};
+                if (was[id][0] == 9) return;
+                followed++, jumped += std::hypot(now[id][0] - was[id][0], now[id][1] - was[id][1]) > .5f;
+            });
+        }
+        assert(followed > 10000 && jumped < followed / 50); // (those that left by a side of the box and came back)
+    }
+
     // the changing weather never brings rain to the snow country, and starts clear
     assert(w::current(w::Mode::Dynamic, false, 0) == w::Mode::Default && w::current(w::Mode::Dynamic, true, 0) == w::Mode::Default);
     bool rains = false;
@@ -103,7 +120,7 @@ int main() {
         for (double s : {0.0, 12.3, 86400.0 * 30}) {
             int n = 0, seen = 0;
             uint32_t last = 0;
-            w::falling(c, w::air_of(mode), {}, s, [&](uint32_t id, const w::Corner &p, const w::Corner &q, const w::Corner &r) {
+            w::falling(c, w::air_of(mode), {}, {s, s * .8, s * .64}, [&](uint32_t id, const w::Corner &p, const w::Corner &q, const w::Corner &r) {
                 assert(!n++ || id > last); // each its own number, in order: the pictures in between follow it
                 last = id;
                 assert(id < w::kFallingTriangles);
@@ -119,7 +136,7 @@ int main() {
     // a particle keeps its place in the world when the camera moves
     const auto places = [](const w::Camera &camera) {
         std::vector<std::array<float, 3>> out;
-        w::falling(camera, {.leaves = 1}, {}, 40, [&](uint32_t, const w::Corner &p, const w::Corner &, const w::Corner &r) {
+        w::falling(camera, {.leaves = 1}, {}, {40}, [&](uint32_t, const w::Corner &p, const w::Corner &, const w::Corner &r) {
             // back from the clip space: the middle of the leaf in the view, then in the world
             const float x = (p.clip[1] + r.clip[1]) / 2 / -5.3374f, y = (p.clip[0] + r.clip[0]) / 2 / 7.116f, z = -p.clip[3];
             std::array<float, 3> o{};

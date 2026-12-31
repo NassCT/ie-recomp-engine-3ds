@@ -60,10 +60,16 @@ inline Mode current(Mode mode, bool cold, double seconds) {
 
 // From one weather to the next in ten seconds of play. Arriving somewhere finds its weather already there.
 inline constexpr double kChange = 10;
+// How far the wind has carried things: its strength and that strength squared, added up over time. Places follow from
+// these rather than from the clock times the wind of the moment, which would throw everything about as the wind rises.
+struct Travel {
+    double seconds = 0, wind = 0, gust = 0;
+};
 struct Sky {
     Air air, from_air;
     Tint light, from_light;
     double last = 0, since = -kChange;
+    Travel travel;
     Mode weather = Mode::Default;
     daylight::Mode hour = daylight::Mode::Default;
     std::array<char, 7> map{};
@@ -82,6 +88,11 @@ struct Sky {
         if (done >= 1) air = to;
         const Tint lit = daylight::tint(asked_hour, w.place, seconds);
         light = done >= 1 ? lit : daylight::mix(from_light, lit, done);
+        if (known && seconds > last && seconds <= last + 2) {
+            const double passed = seconds - last;
+            travel.wind += passed * air.wind, travel.gust += passed * air.wind * air.wind;
+        }
+        travel.seconds = seconds;
         last = seconds, weather = now, hour = asked_hour, map = w.map, known = true, resting = false;
     }
     // Nothing asked and nothing left in the air: only the moment is kept, for the first change to start from a clear sky.
@@ -220,8 +231,8 @@ inline float noise(uint32_t i, uint32_t salt) {
 template <class Triangle>
 class Falling {
 public:
-    Falling(const Camera &c, const Air &air, Tint light, double seconds, Triangle &&out)
-        : c_(c), air_(air), light_(light), t_(seconds), out_(out), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
+    Falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out)
+        : c_(c), air_(air), light_(light), travel_(travel), out_(out), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
         const std::array<float, 3> e = c.eye();
         for (size_t i = 0; i < 3; i++) middle_[i] = e[i] - c.view[2][i] * c.look * .62f;
         box_ = 26 * unit_;
@@ -244,11 +255,21 @@ private:
     using P = std::array<float, 3>;
     static uint32_t count(uint32_t most, float share) { return uint32_t(std::lround(float(most) * std::clamp(share, 0.0f, 1.0f))); }
 
-    // Particle i's place now: it started somewhere in the box and moved at (x, y, z) units a second.
-    P place(uint32_t i, uint32_t salt, const P &speed) const {
+    // How a kind of particle moves, in units a second: in still air, and what the wind and its square add.
+    struct Pace {
+        P still{}, wind{}, gust{};
+    };
+    P speed(const Pace &pace) const {
+        P v{};
+        for (size_t a = 0; a < 3; a++) v[a] = pace.still[a] + pace.wind[a] * air_.wind + pace.gust[a] * air_.wind * air_.wind;
+        return v;
+    }
+    // Particle i's place now: it started somewhere in the box and went its way since.
+    P place(uint32_t i, uint32_t salt, const Pace &pace) const {
         P p{};
         for (size_t a = 0; a < 3; a++) {
-            const double at = double(noise(i, salt + uint32_t(a))) * box_ + t_ * speed[a] * unit_ - middle_[a];
+            const double way = travel_.seconds * pace.still[a] + travel_.wind * pace.wind[a] + travel_.gust * pace.gust[a];
+            const double at = double(noise(i, salt + uint32_t(a))) * box_ + way * unit_ - middle_[a];
             p[a] = middle_[a] + float(at - std::floor(at / box_ + .5) * box_);
         }
         return p;
@@ -270,12 +291,14 @@ private:
         k.rgba[2] = std::min(1.0f, colour.b * light_.b), k.rgba[3] = alpha;
         return k;
     }
-    // In front of the camera and near the picture (the wide screens show more at the sides).
+    // In front of the camera and near the picture (the wide screens show more at the sides, up and down in the console's
+    // memory). By the projection, which the photo mode turns.
     bool near_picture(const P &v, float margin) const {
-        if (v[2] > -.30f * c_.look) return false; // not in its face
-        const float reach = -v[2];
-        const float fx = std::hypot(c_.projection[0][0], c_.projection[1][0]), fy = std::hypot(c_.projection[0][1], c_.projection[1][1]);
-        return std::fabs(v[0]) * fx < reach * 2.6f + margin * fx && std::fabs(v[1]) * fy < reach * 1.3f + margin * fy;
+        const auto row = [&](int r) { return c_.projection[r][0] * v[0] + c_.projection[r][1] * v[1] + c_.projection[r][2] * v[2] + c_.projection[r][3]; };
+        const auto focal = [&](int r) { return std::hypot(c_.projection[r][0], c_.projection[r][1], c_.projection[r][2]); };
+        const float ahead = row(3);
+        if (ahead < .30f * c_.look) return false; // not in its face
+        return std::fabs(row(0)) < ahead * 1.3f + margin * focal(0) && std::fabs(row(1)) < ahead * 2.6f + margin * focal(1);
     }
 
     // Soft at the rim, all its colour in the middle. (ux, uy): its long half, `wide` times as long as the other one.
@@ -309,35 +332,35 @@ private:
     }
 
     void drop(uint32_t i) {
-        const float pace = 17 + 6 * noise(i, 15);
-        const P speed = {(1.2f + 7 * air_.wind) * pace / 20, -pace, 1.5f * air_.wind};
-        const P v = to_view(place(i, 11, speed));
+        const float fall = 17 + 6 * noise(i, 15);
+        const Pace pace = {{1.2f * fall / 20, -fall, 0}, {7 * fall / 20, 0, 1.5f}, {}};
+        const P v = to_view(place(i, 11, pace));
         if (!near_picture(v, 1)) return;
         const float length = (.030f + .022f * noise(i, 16)) * unit_;
-        P d = turn(speed);
+        P d = turn(speed(pace));
         for (float &x : d) x *= length;
         streak(v, d, .020f * unit_, {.80f, .87f, .98f}, .30f + .25f * noise(i, 17));
     }
     void flake(uint32_t i) {
-        const float pace = 1.5f + 1.3f * noise(i, 25), gust = air_.wind * air_.wind;
-        const P speed = {.5f + 13 * gust, -(pace + 5 * gust), .3f + 2.5f * gust};
-        P p = place(i, 21, speed);
+        const float gust = air_.wind * air_.wind;
+        const Pace pace = {{.5f, -(1.5f + 1.3f * noise(i, 25)), .3f}, {}, {13, -5, 2.5f}};
+        P p = place(i, 21, pace);
         const float phase = 6.2832f * noise(i, 26), sway = (1 - gust) * .35f * unit_;
-        p[0] += sway * float(std::sin(std::fmod(t_ * (.7 + .8 * noise(i, 27)), 6.283185307) + phase));
+        p[0] += sway * float(std::sin(std::fmod(travel_.seconds * (.7 + .8 * noise(i, 27)), 6.283185307) + phase));
         const P v = to_view(p);
         if (!near_picture(v, 1)) return;
         const float size = (.055f + .075f * noise(i, 28) * noise(i, 29)) * unit_;
         // drawn out along its way by the wind
-        const P way = turn(speed);
+        const P way = turn(speed(pace));
         const float n = std::hypot(way[0], way[1]), wide = 1 + 3.5f * gust;
         const float ux = n > 1e-5f ? way[0] / n : 1, uy = n > 1e-5f ? way[1] / n : 0, along = size * (1 + 2.6f * gust);
         disc<int(kFlakeSides)>(v, ux * along, uy * along, wide, {1, 1, 1}, .95f - .20f * gust);
     }
     void leaf(uint32_t i) {
         constexpr std::array<Tint, 4> colours = {Tint{.86f, .45f, .13f}, {.78f, .27f, .13f}, {.91f, .68f, .22f}, {.60f, .38f, .16f}};
-        const P speed = {.9f + 2.2f * air_.wind, -(.75f + .5f * noise(i, 35)), .25f};
-        P p = place(i, 31, speed);
-        const float phase = 6.2832f * noise(i, 36), spin = float(std::fmod(t_ * (1.3 + 1.7 * noise(i, 37)), 6.283185307)) + phase;
+        const Pace pace = {{.9f, -(.75f + .5f * noise(i, 35)), .25f}, {2.2f, 0, 0}, {}};
+        P p = place(i, 31, pace);
+        const float phase = 6.2832f * noise(i, 36), spin = float(std::fmod(travel_.seconds * (1.3 + 1.7 * noise(i, 37)), 6.283185307)) + phase;
         p[0] += .5f * unit_ * std::sin(spin * .5f + phase), p[1] += .12f * unit_ * std::cos(spin);
         const P v = to_view(p);
         if (!near_picture(v, 1)) return;
@@ -353,8 +376,8 @@ private:
     }
     // A bank of mist, wide and low. Faint near the camera and at the edges of the box, where it comes and goes.
     void puff(uint32_t i) {
-        const P speed = {.35f + 3.5f * air_.wind * air_.wind, 0, .12f};
-        const P p = place(i, 41, speed), v = to_view(p);
+        const Pace pace = {{.35f, 0, .12f}, {}, {3.5f, 0, 0}};
+        const P p = place(i, 41, pace), v = to_view(p);
         const float rx = (3.0f + 2.5f * noise(i, 44)) * unit_;
         if (!near_picture(v, rx)) return;
         float edge = 1;
@@ -367,7 +390,7 @@ private:
     const Camera &c_;
     const Air air_;
     const Tint light_;
-    const double t_;
+    const Travel travel_;
     Triangle &out_;
     const float unit_;
     std::array<float, 3> middle_{};
@@ -377,8 +400,8 @@ private:
 // `out` takes a triangle's number (below kFallingTriangles, always the same for a given particle) and its corners.
 inline constexpr uint32_t kFallingTriangles = Falling<void (*)(uint32_t, const Corner &, const Corner &, const Corner &)>::kTriangles;
 template <class Triangle>
-void falling(const Camera &c, const Air &air, Tint light, double seconds, Triangle &&out) {
-    Falling<Triangle>(c, air, light, seconds, std::forward<Triangle>(out)).draw();
+void falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out) {
+    Falling<Triangle>(c, air, light, travel, std::forward<Triangle>(out)).draw();
 }
 
 } // namespace pica::weather
