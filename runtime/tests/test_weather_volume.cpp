@@ -100,10 +100,19 @@ int main() {
     w::Volume v;
     v.puddles.pass("mr02b05", 1, true, 60);
     for (int pass = 0; pass < 2; pass++) {
-        for (const P p : {P{70, 0, -30}, P{130, 0, -30}, P{100, 0, 14}}) v.corner(clip_of(p).data());
-        assert(v.settle(c, look, {.fog = 1, .rain = 1, .wind = .2f}, "mr02b05", 60) && v.seen.empty());
+        w::Volume::Shape shape{};
+        int i = 0;
+        for (const P p : {P{70, 0, -30}, P{130, 0, -30}, P{100, 0, 14}}) { std::memcpy(shape.clip[i], clip_of(p).data(), 16), shape.paint[i][0] = p[0], shape.paint[i++][1] = p[2]; }
+        shape.cloth = 5, v.seen = {shape};
+        const auto paint = [](uint32_t cloth, float u, float) { // what the ground is painted with: a lawn from x = 104 on
+            assert(cloth == 5);
+            return u > 104 ? w::Tint{60, 150, 20} : w::Tint{120, 120, 120};
+        };
+        assert(v.settle(c, look, {.fog = 1, .rain = 1, .wind = .2f}, "mr02b05", 60, paint));
     }
     assert(std::fabs(v.relief.top(100, 0)) < .01f);
+    const auto bare = [&](float x) { return v.ground.open(int(x / w::Plot::kCell) - v.ground.plot().x, -v.ground.plot().z); };
+    assert(bare(100) == 1 && bare(107) == 0 && std::fabs(v.ground.under(107, 0, 9)) < .01f); // no water on the lawn, but it is the ground
     const auto drawn = [&](w::Air air) {
         std::set<uint32_t> ids;
         double sum = 0;
@@ -127,7 +136,7 @@ int main() {
     assert(needed({}) == 0 && needed({.52f, .60f, .86f}) == 1);
     assert(needed({1, .80f, .64f}) > .05f && needed({1, .80f, .64f}) < needed({.72f, .78f, .88f}) && needed({.72f, .78f, .88f}) < 1);
     assert(w::lamps_of("mr02b07").size() == 4 && w::lamps_of("mr20b05").size() == 2 && w::lamps_of("mr02b05").empty() && w::lamps_of("").empty());
-    static constexpr w::Lamp posts[] = {{98, 3.2f, -3}, {104, 3, 2, .6f}};
+    static constexpr w::Lamp posts[] = {{98, 3.2f, -3}, {104, 3, -3, .6f}};
     const w::Lamplight light{posts, 1};
     assert(light.lit() && light.at(98, 2, -3) > 2 * light.at(98, 0, 1) && light.at(98, 0, -20) == 0);
     assert(!(w::Lamplight{posts, 0}.lit()) && !(w::Lamplight{{}, 1}.lit()));
@@ -141,6 +150,28 @@ int main() {
         brightest = std::max(brightest, a.rgba[0]);
     });
     assert(pools.size() > 200 && brightest > .8f);
+    // what stands there is lit on the side of the lamp, a person from any side, the flat ground by the pools alone
+    w::Volume around = v;
+    around.seen.clear();
+    const auto stand = [&](P p, P q, P t) {
+        w::Volume::Shape s{};
+        s.at = {p, q, t}, s.ahead = true;
+        around.seen = {s};
+        float most = 0;
+        int pieces = 0;
+        w::lamplit(around, c, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
+            for (const w::Corner &x : k) most = std::max(most, x.rgba[0]), assert(x.rgba[0] >= 0 && x.rgba[0] <= 1 && std::isfinite(x.clip[3]));
+            pieces++;
+        });
+        return std::pair{pieces, most};
+    };
+    const auto wall_lit = stand({94, 0, -6}, {104, 0, -6}, {94, 8, -6}); // behind the lamp, facing it and the eye
+    assert(wall_lit.first > 8 && wall_lit.second > .5f);
+    assert(stand({94, 0, -1}, {104, 0, -1}, {94, 8, -1}).first == 0); // in front of it: we see its dark side
+    const auto person = stand({97.5f, 0, -1}, {98.5f, 0, -1}, {98, 1.6f, -1});
+    assert(person.first == 1 && person.second > .1f && person.second < wall_lit.second);
+    assert(stand({90, 0, -10}, {110, 0, -10}, {100, 0, 10}).first == 0);
+    assert(stand({94, 0, -60}, {104, 0, -60}, {94, 8, -60}).first == 0);
     // the mirror: the lamp shows between its foot and the eye, not behind it nor at its side
     r.begin(w::Plot::around(100, 0), 0);
     ground(r);
@@ -149,20 +180,20 @@ int main() {
     assert(shine(98.2f, -.3f) > .5f && shine(98.2f, -6) < .05f && shine(95, -.3f) < .05f);
     float none = 0;
     const float sky = mirror.colour(100, 0, 8, {}, none).r;
-    for (float x = 90; x < 110; x += 1) r.triangle({x, 0, 6}, {x + 1, 0, 6}, {x, 9, 6}), r.triangle({x + 1, 0, 6}, {x + 1, 9, 6}, {x, 9, 6});
-    assert(mirror.colour(100, 0, 8, {}, none).r < .5f * sky); // a wall behind the water
+    quad(r, {90, 9, 2}, {110, 9, 2}, {110, 9, 6}, {90, 9, 6});
+    assert(mirror.colour(100, 0, 8, {}, none).r < .5f * sky); // a house behind the water
 
     // the ground: known where it is flat, kept under someone who comes to stand on it, forgotten elsewhere
     w::Ground land;
     r.begin(w::Plot::around(0, 0), 0);
     ground(r);
-    land.survey(r);
+    land.survey(r, [](int, int) { return false; });
     assert(land.level(cell(3), row(3)) == 0 && land.open(cell(3), row(3)) == 1);
     r.begin(w::Plot::around(0, 0), 0);
     ground(r), wall(r, 2.6f, 3, 3.4f, 3, 0, 1.6f);
-    land.survey(r);
+    land.survey(r, [](int, int) { return false; });
     assert(land.level(cell(3), row(3)) == 0 && land.under(3, 3, 7) == 0);
-    land.forget(), land.survey(r);
+    land.forget(), land.survey(r, [](int, int) { return false; });
     assert(land.level(cell(3), row(3)) == w::kNoGround && land.level(cell(8), row(8)) == 0 && land.level(-1, 400) == w::kNoGround);
 
     // the water: there on arriving in the rain, filling and drying slowly, none in the dry, none against a wall

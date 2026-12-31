@@ -92,6 +92,8 @@ inline B16 sub_sat(B16 a, B16 b) { return {_mm_subs_epu8(a.v, b.v)}; }
 inline B16 choose(B16 mask, B16 a, B16 b) {
     return {_mm_or_si128(_mm_and_si128(mask.v, a.v), _mm_andnot_si128(mask.v, b.v))};
 }
+// byte `Channel` of each pixel, as a number
+template <int Channel> inline I4 channel(B16 a) { return {_mm_and_si128(_mm_srli_epi32(a.v, 8 * Channel), _mm_set1_epi32(0xFF))}; }
 // byte `channel` of each pixel, in its four bytes
 template <int Channel> inline B16 spread(B16 a) {
     __m128i x = _mm_and_si128(_mm_srli_epi32(a.v, 8 * Channel), _mm_set1_epi32(0xFF));
@@ -253,6 +255,9 @@ inline B16 sub_sat(B16 a, B16 b) {
 }
 inline B16 choose(B16 mask, B16 a, B16 b) {
     return detail::each<B16>(16, [&](int i) { return uint8_t((mask.v[i] & a.v[i]) | (~mask.v[i] & b.v[i])); });
+}
+template <int Channel> inline I4 channel(B16 a) {
+    return detail::each<I4>(4, [&](int i) { return int32_t(a.v[4 * i + Channel]); });
 }
 template <int Channel> inline B16 spread(B16 a) {
     return detail::each<B16>(16, [&](int i) { return a.v[(i & ~3) + Channel]; });

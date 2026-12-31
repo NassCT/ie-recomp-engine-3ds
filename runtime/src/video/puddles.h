@@ -39,7 +39,7 @@ public:
     // from any, or not on the ground known.
     float depth(const Ground &ground, int i, int k) const {
         if (wet_ <= 0 || hollow_.empty() || i < 0 || k < 0 || i >= kSide - 2 || k >= kSide - 2) return -1;
-        const float h = hollow_[size_t(k) * size_t(kSide) + size_t(i)] - std::lerp(.86f, .635f, wet_);
+        const float h = hollow_[size_t(k) * size_t(kSide) + size_t(i)] - between(.86f, .635f, wet_);
         if (h <= -.25f) return -1;
         const int a = i / 2, b = k / 2, c = (i + 1) / 2, d = (k + 1) / 2;
         const float open = .25f * (ground.open(a, b) + ground.open(c, b) + ground.open(a, d) + ground.open(c, d));
@@ -86,23 +86,25 @@ public:
     // `light`: of the hour, on what is not a lamp.
     Tint colour(float x, float y, float z, Tint light, float &lamp) const {
         float dx = x - eye_[0], dy = y - eye_[1], dz = z - eye_[2];
-        const float n = std::hypot(dx, dy, dz);
+        const float n = length(dx, dy, dz);
         dx /= n, dy /= -n, dz /= n;
         dx += shake_ * (soft_noise(x * 2.2 + seconds_ * 2.6, z * 2.2, 95) - .5f) * 2;
         dz += shake_ * (soft_noise(x * 2.2, z * 2.2 - seconds_ * 2.3, 96) - .5f) * 2;
         float open = 1;
-        for (const float s : {.5f, 1.0f, 1.6f, 2.4f, 3.4f, 4.6f, 6.0f, 8.0f, 10.5f})
+        for (const float s : {.5f, 1.2f, 2.2f, 3.6f, 5.5f, 9.0f})
             open = std::min(open, .5f + (y + .15f + dy * s - relief_.top(x + dx * s, z + dz * s)) / (.5f + .15f * s));
         open = smooth(open);
         lamp = 0;
-        for (const Lamp &l : lamps_.lamps)
+        for (const Lamp &l : lamps_.lamps) {
+            if (std::fabs(x - l.x) > 6 || std::fabs(z - l.z) > 6) continue; // it shows near its foot
             for (int side = l.side > 0 ? -1 : 0; side <= (l.side > 0 ? 1 : 0); side++) {
                 float lx = l.x + float(side) * l.side - x, ly = l.y - y, lz = l.z - z;
-                const float far = std::hypot(lx, ly, lz);
+                const float far = length(lx, ly, lz);
                 lx = lx / far - dx, ly = ly / far - dy, lz = lz / far - dz;
                 const float across = lx * right_[0] + lz * right_[1], along2 = std::max(0.0f, lx * lx + ly * ly + lz * lz - across * across);
                 lamp += (l.side > 0 ? .55f : 1) * std::exp(-across * across / .010f - along2 / .10f);
             }
+        }
         lamp = (1 - std::exp(-1.2f * lamp)) * lamps_.on;
         return daylight::mix({.19f, .21f, .27f}, {.70f, .77f, .86f}, open) * light;
     }

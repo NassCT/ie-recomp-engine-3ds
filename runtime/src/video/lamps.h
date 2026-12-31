@@ -2,6 +2,7 @@
 // The street lamps of the places where the weather knows the scenery (weather_volume.h), and the light they give: on
 // the ground, in the mist and on the drops. Only numbers here, without the game (test_weather_volume).
 #include "daylight.h"
+#include "relief.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,7 @@ struct Lamplight {
     // What reaches a point of the air, 0 to about 1.
     float at(float x, float y, float z) const {
         float sum = 0;
-        for (const Lamp &l : lamps) sum += fall(std::hypot(x - l.x, y - l.y, z - l.z), 4);
+        for (const Lamp &l : lamps) sum += fall(length(x - l.x, y - l.y, z - l.z), 4);
         return on * std::min(sum, 1.2f);
     }
     static constexpr float kReach = 8;

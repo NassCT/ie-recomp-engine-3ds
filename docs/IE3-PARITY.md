@@ -196,11 +196,15 @@ give for each half unit around the camera the highest thing there and whether so
 - Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
   arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
   of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
-- Cost on the test machine: about 2 ms for a step of the fluid; the whole game takes 1.14 s of processor a second in the
-  square with rain, puddles and lamps, for 0.95 without anything. No shader and no texture, the same in both renderers.
+- People, walls, cars and posts near a lamp are drawn again over themselves in its light, with their own texture for the
+  holes to stay holes: a wall only on the side that faces the lamp, a person from any side.
+- Lawns are told by the colour of the ground's texture, and stay without water.
+- Cost on the test machine, at night in the rain: about 5 ms of processor for a picture (12 before the heights were taken
+  every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
+  there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
+  checked to give the same bytes on 8 million runs of pixels.
 - Not there yet: the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
-  colours of the scenery, only its shape; it also lies on lawns, whose ground is not told apart; the lamps do not light
-  the walls nor the people; nothing measured on a phone.
+  colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
 sample from noise and sines, no recording, and nothing in the cartridge to take them from. It is the DS engine's own

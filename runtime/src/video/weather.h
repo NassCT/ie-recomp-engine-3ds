@@ -285,10 +285,10 @@ inline float noise(uint32_t i, uint32_t salt) {
 
 // The same, soft: from one whole number to the next.
 inline float soft_noise(double x, double z, uint32_t salt) {
-    const double fx = std::floor(x), fz = std::floor(z);
+    const int fx = whole(x), fz = whole(z);
     const float tx = smooth(float(x - fx)), tz = smooth(float(z - fz));
-    const auto n = [&](int a, int b) { return noise(uint32_t(int64_t(fx) + a) * 7919u + uint32_t(int64_t(fz) + b), salt); };
-    return std::lerp(std::lerp(n(0, 0), n(1, 0), tx), std::lerp(n(0, 1), n(1, 1), tx), tz);
+    const auto n = [&](int a, int b) { return noise(uint32_t(fx + a) * 7919u + uint32_t(fz + b), salt); };
+    return between(between(n(0, 0), n(1, 0), tx), between(n(0, 1), n(1, 1), tx), tz);
 }
 
 // Particles live in a box of the world that repeats along each axis; the copy drawn is the one in front of the camera,
