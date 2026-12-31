@@ -67,6 +67,11 @@ int normalize_replay_seconds(int seconds);
 // [game] text_speed: "fast" or "instant" (any case), else "game"
 // NTR_TRIALS=1: what is hidden for now (the buttons in the matches, the statistics, the timer) is shown and follows the file.
 bool trials_shown();
+// The looks of [video] theme other than Inazuma are hidden with them. NTR_THEME=<name> asks for one, as in the DS games' engine.
+bool themes_offered();
+// [video] theme, the same names as in the launcher and the DS games: "arcade", "victory_dark", "victory_light" (any case, and
+// their older names), else "inazuma"
+std::string normalize_theme(const std::string &value);
 std::string normalize_text_speed(const std::string &value);
 // [game] match_difficulty: "hard" or "expert" (any case), else "normal"
 std::string normalize_match_difficulty(const std::string &value);
@@ -121,10 +126,13 @@ struct IeConfigValues {
     bool interpolate_3d = false;
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
+    std::string theme = "inazuma";    // the look of the pause menu: inazuma, arcade, victory_dark, victory_light (themes_offered)
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
     bool gpu_renderer = true;
     int camera_zoom = 100;                     // 60..120
+    std::string sky_time = "default";           // hidden IE3 trial: a name of pica::daylight::kModes
+    std::string sky_weather = "default";        // hidden IE3 trial: a name of pica::weather::kModes
     std::string post_aa = "off";               // off, smaa (GPU renderer)
     bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                      // 1..4: window size in stacked and side-by-side

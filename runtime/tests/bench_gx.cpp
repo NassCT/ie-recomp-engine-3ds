@@ -25,6 +25,10 @@
 #include <vector>
 
 // The GPU renderer is not part of this program.
+namespace kernel {
+uint64_t ticks() { return 0; }
+}
+
 namespace pica::gpu {
 Costs costs{};
 void shutdown() {}
@@ -34,6 +38,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
 void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void drifting(uint32_t) {}
 void end_draw() {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }

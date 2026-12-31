@@ -278,9 +278,10 @@ public:
             return true;
         }
         float tx, ty;
-        if (!stylus_ && map_touch(g.screens, x, y, tx, ty)) {
+        int16_t beside = 0;
+        if (!stylus_ && map_touch(g.screens, x, y, tx, ty, &beside)) {
             stylus_ = std::make_pair(id, std::make_pair(x, y));
-            stylus_pulse_ = std::make_pair(tx, ty);
+            stylus_pulse_ = Stylus{tx, ty, beside};
         }
         return false;
     }
@@ -320,13 +321,15 @@ public:
             // A stroke retains the stylus until lift, even if it strays
             // past the screen's edge; it cannot start on an on-screen button.
             float tx, ty;
+            int16_t beside = 0;
             if (r.w > .001f && r.h > .001f && map_touch(g.screens,
-                    std::clamp(x, r.x, r.x + r.w - .001f), std::clamp(y, r.y, r.y + r.h - .001f), tx, ty)) touch = {tx, ty};
+                    std::clamp(x, r.x, r.x + r.w - .001f), std::clamp(y, r.y, r.y + r.h - .001f), tx, ty, &beside)) touch = Stylus{tx, ty, beside};
         }
         if (touch) {
             in.touching = true;
-            in.touch_x = uint16_t(touch->first);
-            in.touch_y = uint16_t(touch->second);
+            in.touch_x = uint16_t(touch->x);
+            in.touch_y = uint16_t(touch->y);
+            in.touch_beside = touch->beside;
         }
         return in;
     }
@@ -349,7 +352,8 @@ private:
     }
     std::map<FingerId, Held> fingers_;
     std::optional<std::pair<FingerId, std::pair<float,float>>> stylus_;
-    std::optional<std::pair<float,float>> stylus_pulse_;
+    struct Stylus { float x, y; int16_t beside; };
+    std::optional<Stylus> stylus_pulse_;
     uint32_t pulse_ = 0, direction_pulse_ = 0;
     std::optional<std::pair<float,float>> circle_pulse_;
     std::optional<Control> action_;

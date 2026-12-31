@@ -227,6 +227,12 @@ static void lean(std::vector<uint8_t> &cover, int width, int height, float foot,
 
 enum Part { kRim = 1, kLetters = 2 };
 
+// std::lround of what is not negative, without a call to the library for each pixel.
+static uint8_t rounded(float v) {
+    const int whole = int(v);
+    return uint8_t(whole + (v - float(whole) >= 0.5f));
+}
+
 static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, int width, int height, int scale, int parts) {
     const auto at = [&](int x, int y) { return size_t(y) * size_t(width) + size_t(x); };
     const std::span<const Word> texts = words(line);
@@ -289,25 +295,35 @@ static void write_line(const Line &line, const uint8_t *rgba, uint8_t *large, in
         const float in = std::clamp((float(y) + 0.5f) / float(scale) + float(top - line.top) - 0.5f, 0.0f, float(rows - 1));
         const int first = std::min(int(in), std::max(0, rows - 2));
         const uint8_t *above = row[size_t(first)], *below = row[size_t(std::min(first + 1, rows - 1))];
-        for (int x = 0; x < w; x++) {
-            const float letter = !(parts & kLetters) ? 0.0f : float(cover[size_t(y) * size_t(w) + size_t(x)]) / 255;
-            const int far = second.empty() ? 0 : second[size_t(y) * size_t(w) + size_t(x)];
-            const int back = !(parts & kLetters) ? 0 : behind[size_t(y) * size_t(w) + size_t(x)];
-            const int dark = line.drop && parts & kLetters ? shadow[size_t(y) * size_t(w) + size_t(x)] : 0;
-            if (letter <= 0 && !back && !dark && !far) continue;
-            uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale + x));
+        std::array<float, 3> mix;
+        for (int c = 0; c < 3; c++) mix[size_t(c)] = float(above[c]) + (float(below[c]) - float(above[c])) * (in - float(first));
+        // what hides all that is under it: most of the pixels of a letter, and of what is around it
+        const std::array<uint8_t, 4> letter_only{rounded(mix[0]), rounded(mix[1]), rounded(mix[2]), 255};
+        const std::array<uint8_t, 4> edge_only{uint8_t(line.edge >> 16), uint8_t(line.edge >> 8), uint8_t(line.edge), 255};
+        const size_t of_row = size_t(y) * size_t(w);
+        const uint8_t *covers = parts & kLetters ? &cover[of_row] : nullptr, *backs = parts & kLetters ? &behind[of_row] : nullptr;
+        const uint8_t *fars = second.empty() ? nullptr : &second[of_row], *darks = covers && line.drop ? &shadow[of_row] : nullptr;
+        uint8_t *p = large + 4 * (size_t(top * scale + y) * size_t(width * scale) + size_t(left * scale));
+        for (int x = 0; x < w; x++, p += 4) {
+            const int letter = covers ? covers[x] : 0, back = backs ? backs[x] : 0;
+            const int far = fars ? fars[x] : 0, dark = darks ? darks[x] : 0;
+            if (letter == 255) {
+                std::memcpy(p, letter_only.data(), 4);
+                continue;
+            }
             const auto over = [&](const std::array<float, 3> &with, float part) {
                 const float below_it = float(p[3]) / 255 * (1 - part), all = part + below_it;
-                if (all <= 0) return;
-                for (int c = 0; c < 3; c++) p[c] = uint8_t(std::lround((with[c] * part + float(p[c]) * below_it) / all));
-                p[3] = uint8_t(std::lround(all * 255));
+                for (int c = 0; c < 3; c++) p[c] = rounded((with[size_t(c)] * part + float(p[c]) * below_it) / all);
+                p[3] = rounded(all * 255);
             };
-            if (dark) over(drop, float(dark) / 255);
-            if (far) over(rim, float(far) / 255);
-            over(edge, float(back) / 255);
-            std::array<float, 3> mix;
-            for (int c = 0; c < 3; c++) mix[c] = float(above[c]) + (float(below[c]) - float(above[c])) * (in - float(first));
-            over(mix, letter);
+            if (back == 255) {
+                std::memcpy(p, edge_only.data(), 4);
+            } else {
+                if (dark) over(drop, float(dark) / 255);
+                if (far) over(rim, float(far) / 255);
+                if (back) over(edge, float(back) / 255);
+            }
+            if (letter) over(mix, float(letter) / 255);
         }
     }
 }

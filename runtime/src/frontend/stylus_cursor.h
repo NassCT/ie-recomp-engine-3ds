@@ -18,6 +18,7 @@ struct StylusCursor {
     static constexpr uint64_t kShownNs = 3'000'000'000ull; // the cursor fades out after 3 s unused
 
     float x = kWidth / 2, y = kHeight / 2; // touch-screen pixels
+    float reach = 0;            // how far beside them it goes, on each side: the columns of widescreen
     int stick = 1;              // 0 off, 1 right, 2 left
     float speed = 4;            // 1-10: touch-screen pixels per frame with the stick all the way
     bool accelerate = true;
@@ -49,12 +50,13 @@ struct StylusCursor {
                 held_frames = d > 0.9f ? held_frames + 1 : 0;
                 step *= 1 + std::min(1.5f, float(held_frames) / 40.0f);
             }
-            x = std::clamp(x + ax / tilt * step, 0.0f, kWidth - 0.01f);
+            x += ax / tilt * step;
             y = std::clamp(y + ay / tilt * step, 0.0f, kHeight - 0.01f);
             moved = true;
         } else {
             held_frames = 0;
         }
+        x = std::clamp(x, -reach, kWidth + reach - 0.01f);
         if (tap_held && !tap_was_held) tap_left = kTapFrames;
         tap_was_held = tap_held;
         pen = touch_held || tap_left > 0;
@@ -63,8 +65,9 @@ struct StylusCursor {
         return pen;
     }
 
-    // The touch point the game gets.
+    // The touch point the game gets; `touch_beside`: Input's.
     uint16_t touch_x() const { return uint16_t(std::clamp(int(x), 0, int(kWidth) - 1)); }
+    int16_t touch_beside() const { return int16_t(int(std::floor(x)) - int(touch_x())); }
     uint16_t touch_y() const { return uint16_t(std::clamp(int(y), 0, int(kHeight) - 1)); }
 
     // How visible the cursor is at `now`: 1, fading over its last half second, 0 when hidden.

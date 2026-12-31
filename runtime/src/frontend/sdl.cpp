@@ -23,6 +23,7 @@
 #include "game/pages.h"
 #include "game/text_speed.h"
 #include "game/save_store.h"
+#include "go_screens.h"
 #include "goal_replay.h"
 #include "photo_look.h"
 #include "savestate.h"
@@ -117,6 +118,10 @@ int frame_width[2] = {TOP_WIDTH, BOTTOM_WIDTH}, frame_height[2] = {SCREEN_HEIGHT
 // frames rendered on the GPU: the texture to show instead of `frames`
 SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
+// Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
+std::atomic<bool> go_watched{false};
+std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words
+void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2)), std::memory_order_relaxed); }
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -397,10 +402,18 @@ void log_guest_threads() {
     std::fclose(tmp);
 }
 
-// the save the game reads: its save folder's ina3*_save.dat (empty for a new game)
+// The save the game reads (empty for a new game). GO writes its header at first boot,
+// but only a real save creates game.ie4; the two files belong together.
 std::filesystem::path game_save_file(uint64_t program_id) {
     std::error_code ec;
     const std::filesystem::path dir = save_folder(program_id);
+    if (const KnownDump *d = find_dump(program_id); d && std::strcmp(d->game, "iego") == 0) {
+        const auto game = dir / "game.ie4", head = dir / "head.ie4";
+        if (std::filesystem::is_regular_file(game, ec) && !ec && std::filesystem::file_size(game, ec) > 0 && !ec &&
+            std::filesystem::is_regular_file(head, ec) && !ec && std::filesystem::file_size(head, ec) > 0 && !ec)
+            return game;
+        return {};
+    }
     for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = e.path().filename().string();
         if (e.is_regular_file(ec) && achievements::is_ie3_save_filename(name)) return e.path();
@@ -478,7 +491,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 
 // YW2_CONTROL=<dir>: input driven step by step from outside, for unattended play. Lines appended to
 // <dir>/cmd run in order: "hold <buttons> <frames>" (buttons joined by +: a b x y l r start select
-// up down left right, cup cdown cleft cright), "tap <x> <y> <frames>" (bottom screen), "wait <frames>",
+// up down left right, cup cdown cleft cright), "tap <x> <y> <frames>" (bottom screen; x beyond 0-319 is beside it, in widescreen), "wait <frames>",
 // "shot <name>" (the window, or both screens with no window, as <dir>/<name>.png) and "log <text>"
 // (a marker in the log). Frames are VBlanks (60 a second); with a "g" after the number
 // ("tap 50 80 3g") they are frames the game drew, which is what its menus count: a slow machine
@@ -491,6 +504,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 // - "until?" is the same wait, but a time-out is no failure: the lines that follow and start with
 //   "? " run only when the last "until?" timed out (to tap again when a tap came too early).
 // "wshot <name>" saves the window as shown, our overlays included.
+// "photo <name>" takes a photo of the photo mode (NTR_PHOTO_REPLAY=1, with a window).
 // "menu <page> <name>" opens the pause menu on a page (NTR_UI_PAGE's names) and saves the window as <name>.png.
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
 // "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
@@ -533,6 +547,8 @@ struct Control {
     // "menu <page> <name>": the pause menu opened on that page (NTR_UI_PAGE's names), saved as
     // <dir>/<name>.png a few frames later, then closed (screenshots of the menu during play)
     std::string menu_page, menu_name;
+    // "photo <name>": a photo of the photo mode, now, with the look and view of NTR_PHOTO_LOOK and NTR_PHOTO_VIEW
+    std::string photo_file;
     // "wshot <name>": the window as shown, our overlays included (the speedrun timer, notices)
     std::string window_shot;
 
@@ -568,7 +584,7 @@ struct Control {
         std::lock_guard lk(lock);
         in.buttons |= held.buttons;
         if (held.circle_x || held.circle_y) in.circle_x = held.circle_x, in.circle_y = held.circle_y;
-        if (held.touching) in.touching = true, in.touch_x = held.touch_x, in.touch_y = held.touch_y;
+        if (held.touching) in.touching = true, in.touch_x = held.touch_x, in.touch_y = held.touch_y, in.touch_beside = held.touch_beside;
     }
 
     // each window frame (headless: each game frame): reads new commands, advances them, takes a due
@@ -644,7 +660,8 @@ struct Control {
                 held = parse_buttons(arg);
             } else if (w == "tap" && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2 && set_until(line, 3, frame)) {
                 std::lock_guard lk(lock);
-                held = {}, held.touching = true, held.touch_x = uint16_t(a), held.touch_y = uint16_t(b);
+                held = {}, held.touching = true, held.touch_x = uint16_t(std::clamp(a, 0, 319)), held.touch_y = uint16_t(b);
+                held.touch_beside = int16_t(std::clamp(a - held.touch_x, -120, 120));
             } else if (w == "finger" && std::getenv("NTR_PHONE_CONTROLS")) {
                 // Desktop phone integration tests inject actual SDL finger
                 // events, never the game's input structure. x/y are normalized.
@@ -691,6 +708,8 @@ struct Control {
                 std::lock_guard lk(lock);
                 held = {}, fast_forward.store(clamp_fast_forward_speed(sp));
                 if (headless.load(std::memory_order_acquire)) kernel::set_speed(fast_forward.load());
+            } else if (w == "photo" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                photo_file = (dir / (std::string(arg) + ".png")).string();
             } else if (w == "wshot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 window_shot = (dir / (std::string(arg) + ".png")).string();
             } else if (char name[64] = {};
@@ -712,6 +731,11 @@ struct Control {
                 pica::set_draws(a != 0);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
+            } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
+                // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
+                if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+            } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                pica::request_draw_log((dir / (std::string(arg) + "_draws.txt")).string());
             }
         }
         static int last_frame = -1000;
@@ -1236,6 +1260,8 @@ struct Layout {
     float top_width = TOP_WIDTH;       // the top screen's current width (400 native, wider during Top-3D widescreen)
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
+    bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
+    bool film_words = false;           // ... one of its films, its words on the bottom screen
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
@@ -1285,6 +1311,9 @@ struct Layout {
         framed = r.framed;
         first = r.first;
     }
+
+    // the screens changed places, by the player's choice or to follow the action (action_first)
+    bool swapped() const { return settings().swap_screens != (action_first && top_3d_focus); }
 
     void update() {
         const Settings &s = settings();
@@ -1359,6 +1388,8 @@ struct Layout {
         in.second_window = s.second_window;
         in.swap_screens = s.swap_screens;
         in.top_3d_focus = top_3d_focus;
+        in.action_first = action_first;
+        in.film_words = film_words;
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
@@ -1891,13 +1922,13 @@ Input input() {
         const session::Pad p = session::played(sample);
         in = {};
         in.buttons = p.buttons, in.circle_x = p.circle_x, in.circle_y = p.circle_y;
-        in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y;
+        in.touching = p.touching, in.touch_x = p.touch_x, in.touch_y = p.touch_y, in.touch_beside = p.touch_beside;
         in.command = p.command;
     } else if (session::recording()) {
         session::Pad p;
         p.buttons = in.buttons & 0xCFFFu, p.circle_x = in.circle_x, p.circle_y = in.circle_y;
         p.touching = in.touching;
-        if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y;
+        if (in.touching) p.touch_x = in.touch_x, p.touch_y = in.touch_y, p.touch_beside = in.touch_beside;
         p.command = in.command;
         session::replay_record(sample, p);
     }
@@ -2079,6 +2110,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     const bool black = is_rgba_solid_black(rgba, width, height);
+    if (screen == 1 && go_watched.load(std::memory_order_relaxed)) go_bottom_seen(go_screens::look(rgba, width, height));
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
     frame_width[screen] = width, frame_height[screen] = height;
@@ -2200,14 +2232,25 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto init_achievements_runtime = [&](uint64_t program_id, const KnownDump *known) {
         std::filesystem::path exe_dir;
         if (const char *base = SDL_GetBasePath(); base && *base) exe_dir = std::filesystem::path(base);
-        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         auto &ach = achievements::manager();
+        const char *tile = ie_recomp_tile_slug(program_id);
+        if (!tile) {
+            // No GO achievements are defined; don't load IE3 progress or open an unsupported hub session.
+            ach.load_definitions({});
+            ach.load_state({});
+            if (known && std::strcmp(known->game, "iego") == 0) {
+                hle::fs::set_save_write_callback([](const std::filesystem::path &path, uint64_t bytes) {
+                    // head.ie4 exists even for a new game; only the non-empty gameplay file counts as a save.
+                    if (bytes && path.filename() == "game.ie4") session::game_saved();
+                });
+            }
+            return;
+        }
+        const std::filesystem::path def_path = achievements::find_definitions_path(exe_dir, platform::data_dir());
         const bool loaded = !def_path.empty() && ach.load_definitions(def_path);
         const std::filesystem::path state_path = platform::game_dir(program_id) / "achievements.json";
         ach.load_state(state_path);
-        const char *tile = ie_recomp_tile_slug(program_id);
-        if (!tile) tile = ie_stem(program_id);
-        const std::string rl_game = tile ? (std::string("ie-recomp--") + tile) : std::string("ie-recomp--ie3");
+        const std::string rl_game = std::string("ie-recomp--") + tile;
         const std::string rl_ver = (known && known->version && *known->version) ? known->version : "ie3_eur";
         ach.set_rl_info(rl_game, rl_ver);
         ach.init_rl_session();
@@ -2257,6 +2300,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ui::set_language_code(s.ui_language);
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
+        pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+        pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
+        pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2599,6 +2645,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
+    pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+    pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
+    pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
     // smoothed edges on the finished screens ([video] post_aa)
     post::Passes post_passes;
@@ -2650,6 +2699,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     update_audio_focus_gain();
     layout.game = game_id;
+    if (known && std::strcmp(known->game, "iego") == 0) {
+        layout.action_first = true;
+        go_watched = true;
+        pica::gpu::watch_bottom_screen(go_screens::kAcross, go_screens::kDown,
+                                       [](const uint8_t *rgba) { go_bottom_seen(go_screens::look(rgba)); });
+    }
     refresh_phone_window();
     layout.update();
     SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -2810,7 +2865,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (bench.running()) main_t += ui::L(" [benchmark]");
         SDL_SetWindowTitle(window, main_t.c_str());
         if (sub.window) {
-            const int sec = second_win::secondary_screen(s.swap_screens);
+            const int sec = second_win::secondary_screen(layout.swapped());
             const std::string sub_t = title + " - " + ui::L(sec == 1 ? "Bottom screen" : "Top screen");
             SDL_SetWindowTitle(sub.window, sub_t.c_str());
         }
@@ -2857,7 +2912,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 
     auto open_second_window = [&]() -> bool {
         if (sub.window) return true;
-        const int sec = second_win::secondary_screen(s.swap_screens);
+        const int sec = second_win::secondary_screen(layout.swapped());
         const SDL_DisplayID main_disp = SDL_GetDisplayForWindow(window);
         const SDL_DisplayID target_disp = pick_second_display();
         SDL_Rect u{0, 0, 1280, 800};
@@ -2968,7 +3023,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (windowed || !want_scale) applied_window_scale = want_scale;
         if (sub.window && sub.renderer) {
-            const int sec = second_win::secondary_screen(s.swap_screens);
+            const int sec = second_win::secondary_screen(layout.swapped());
             sub.logical_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                              sub_presentation());
@@ -3003,7 +3058,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_GetWindowSize(sub.window, &win_w, &win_h);
         SDL_GetCurrentRenderOutputSize(sub.renderer, &out_w, &out_h);
         if (!second_win::can_present_window(minimized, win_w, win_h, out_w, out_h)) return;
-        const int sec = second_win::secondary_screen(s.swap_screens);
+        const int sec = second_win::secondary_screen(layout.swapped());
         const float want_w = second_win::native_screen_width(sec, layout.top_width, layout.bottom_width);
         if (want_w != sub.logical_w) {
             sub.logical_w = want_w;
@@ -3120,6 +3175,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
+    int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
     // A few times after the start, whether there is anything in the middle of the window (a band of it, read back). A
@@ -4328,7 +4384,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     const int test_goal_at = std::getenv("NTR_REPLAY_GOAL") ? std::atoi(std::getenv("NTR_REPLAY_GOAL")) : -1;
     const int test_replay_at = std::getenv("NTR_REPLAY_AT") ? std::atoi(std::getenv("NTR_REPLAY_AT")) : -1;
     const int test_photo_at = std::getenv("NTR_PHOTO_FRAME") ? std::atoi(std::getenv("NTR_PHOTO_FRAME")) : -1;
-    const char *test_photo_out = std::getenv("NTR_PHOTO_OUT");
+    std::string test_photo_out = std::getenv("NTR_PHOTO_OUT") ? std::getenv("NTR_PHOTO_OUT") : "";
     bool test_goal_done = false, test_replay_done = false, test_photo_done = false, test_photo_closing = false, test_photo_asked = false;
 
     uint64_t last_scene = 0;
@@ -5233,7 +5289,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 test_replay_done = true;
                 start_replay();
             }
-            if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && test_photo_out && screen_has_frame[0]) {
+            if (control && !photo_st.active && screen_has_frame[0]) {
+                std::lock_guard lk(control.lock);
+                if (!control.photo_file.empty()) {
+                    test_photo_out = std::exchange(control.photo_file, {});
+                    test_photo_done = true, test_photo_asked = test_photo_closing = false;
+                    open_photo();
+                }
+            }
+            if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && !test_photo_out.empty() && screen_has_frame[0]) {
                 test_photo_done = true;
                 open_photo();
             }
@@ -5436,11 +5500,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (sub.window && sub.renderer && sub_presentation() == SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)
                 integer_frame(sub.window, sub.renderer, fsw, fsh);
             float tx = 0.0f, ty = 0.0f;
+            int16_t beside = 0;
             if (touch_router.map_window_point(ptr_wid, main_win_id, sub.id, layout.as_result(), fmw, fmh, fsw, fsh, px,
-                                              py, s.swap_screens, ldown, tx, ty)) {
+                                              py, layout.swapped(), ldown, tx, ty, &beside)) {
                 in.touching = true;
                 in.touch_x = uint16_t(tx);
                 in.touch_y = uint16_t(ty);
+                in.touch_beside = beside;
             }
             // The commands of a match are ours: a click takes one. The game's buttons are not drawn, so no stylus reaches
             // them until it is up again (below, the pad's too).
@@ -5482,10 +5548,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                 }
                 const bool was_down = stylus.pen;
+                stylus.reach = std::max(0.0f, (layout.src[1].w - float(BOTTOM_WIDTH)) / 2);
                 if (stylus.tick(ax, ay, touch_held, tap_held, SDL_GetTicksNS()) && !in.touching) {
                     in.touching = true;
                     in.touch_x = stylus.touch_x();
                     in.touch_y = stylus.touch_y();
+                    in.touch_beside = stylus.touch_beside();
                     if (!was_down && log_cfg::diagnostic)
                         LOG("input: controller touch at %d,%d", int(in.touch_x), int(in.touch_y));
                 }
@@ -5506,7 +5574,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 in.buttons |= touch.buttons;
                 if (touch.circle_x || touch.circle_y) in.circle_x = touch.circle_x, in.circle_y = touch.circle_y;
                 if (touch.touching && !our_commands) {
-                    in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y;
+                    in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y; in.touch_beside = touch.touch_beside;
                     mouse_touching = true;
                 }
             }
@@ -5519,7 +5587,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_FPoint at = {mx, my};
                 if (!mouse_down) {
                     const SDL_FRect &to = layout.rect[1];
-                    stylus_draw_point(float(in.touch_x), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
+                    stylus_draw_point(float(in.touch_x + in.touch_beside), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
                 menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
@@ -5543,11 +5611,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
             if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
                 in.touching = true;
-                in.touch_x = 160, in.touch_y = 200;
+                in.touch_x = 160, in.touch_y = 200, in.touch_beside = 0;
             }
             if (pen_down && dialogue_pressed >= 0) {
                 in.touching = true;
-                in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y);
+                in.touch_x = uint16_t(dialogue_press.x), in.touch_y = uint16_t(dialogue_press.y), in.touch_beside = 0;
             } else if (!dialogue_answers.empty()) {
                 in.touching = false;
             }
@@ -5771,16 +5839,28 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
                 const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
-                const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames;
+                // GO: a match being prepared behind its lessons draws its pitch under the background
+                // (for a moment already: a match that fades to black stays where it is)
+                constexpr int kBehindFrames = 10;
+                if (!layout.action_first || !(go_bottom.load(std::memory_order_relaxed) & 1)) go_behind_frames = 0;
+                else if (go_behind_frames < kBehindFrames) ++go_behind_frames;
+                const bool go_behind = go_behind_frames >= kBehindFrames;
+                const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames && !go_behind;
                 // Avoid double-counting a single game frame when top and bottom transfers land on
                 // separate 60 Hz ticks: advance on top updates, or on bottom updates when top has no 3D.
                 if (top_adv || !top_3d) {
                     const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
-                    const bool bot_black = !screen_has_frame[1] || screen_solid_black[1];
+                    const bool bot_black = !screen_has_frame[1] || screen_solid_black[1] || go_behind;
                     if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;
                         LOG("layout: active 3D focus -> %s screen", layout.top_3d_focus ? "top" : "bottom");
+                    }
+                    if (const bool words = layout.action_first && layout.top_3d_focus && !top_3d &&
+                                           (go_bottom.load(std::memory_order_relaxed) & 4);
+                        words != layout.film_words) {
+                        layout.film_words = words;
+                        need_layout = true;
                     }
                 }
             }
@@ -5798,7 +5878,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
             }
             const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
-            const bool secondary_black = screen_has_frame[small_idx] && screen_solid_black[small_idx];
+            const bool secondary_black =
+                screen_has_frame[small_idx] &&
+                (screen_solid_black[small_idx] ||
+                 (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2)));
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
             const int cur_gf = game_frames.load(std::memory_order_relaxed);
@@ -5918,7 +6001,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (layout.framed && i != layout.first) { // frame the inset
+            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT) { // frame the inset (not a film's words)
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
@@ -5928,7 +6011,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
             draw_dialogue(page.shown ? SDL_FRect{(layout.w - width) / 2, 0, width, layout.h} : layout.rect[1], live);
-            if (!page.shown) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
+            if (!page.shown && layout.src[1].h >= SCREEN_HEIGHT) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }
         {
             // a quick save's picture of a screen drawn by the GPU: read through a target

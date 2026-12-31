@@ -3,6 +3,7 @@
 #include "service.h"
 
 #include "audio/dsp_hle.h"
+#include "audio/weather_heard.h"
 #include "frontend/frontend.h"
 #include "log.h"
 #include "memory.h"
@@ -129,6 +130,7 @@ struct Dsp : Service {
     struct {
         int frames = 0, waits = 0, unanswered = 0;
     } stats; // for RECOMP_TRACE=dsp
+    audio::WeatherHeard weather{audio::SAMPLE_RATE};
     int late_frames = 0; // of the last 2000, those played without the game's answer
 
     static uint64_t ns_between(uint64_t a, uint64_t b) { return b > a ? b - a : 0; }
@@ -186,7 +188,10 @@ struct Dsp : Service {
             kernel::k().host_work.fetch_add(1, std::memory_order_acq_rel); // no savestate meanwhile
             kernel::k().lock.unlock();
             audio::mix_frame(mix_out.data());
-            frontend::play_audio(mix_out.data(), audio::SAMPLES_PER_FRAME);
+            // the added weather goes to the player only: the game gets back its own mix below
+            auto heard = mix_out;
+            weather.mix(heard.data(), audio::SAMPLES_PER_FRAME, audio::weather_air);
+            frontend::play_audio(heard.data(), audio::SAMPLES_PER_FRAME);
             kernel::k().lock.lock();
             kernel::k().host_work.fetch_sub(1, std::memory_order_acq_rel);
             pumping = false;

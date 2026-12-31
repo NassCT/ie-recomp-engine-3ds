@@ -20,6 +20,7 @@
 #include "headroom.h"
 #include "blend_const.h"
 #include "in_flight.h"
+#include "pipelines_ahead.h"
 #include "self_test.h"
 #include "shader_select.h"
 #include "smooth_clock.h"
@@ -406,11 +407,7 @@ int64_t now_ns() {
         .count();
 }
 
-SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
-    auto it = pipelines.find(k);
-    if (it != pipelines.end()) return it->second;
-    int64_t t0 = now_ns();
-
+SDL_GPUGraphicsPipeline *make_pipeline(const PipelineKey &k) { // on any thread
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0, vb.pitch = sizeof(GpuVertex), vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[6];
@@ -454,7 +451,22 @@ SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
     info.target_info.num_color_targets = 1;
     info.target_info.has_depth_stencil_target = k.has_depth;
     info.target_info.depth_stencil_format = depth_format;
-    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    return SDL_CreateGPUGraphicsPipeline(dev, &info);
+}
+
+PipelinesAhead<SDL_GPUGraphicsPipeline *> pipelines_ahead;
+
+SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
+    auto it = pipelines.find(k);
+    if (it != pipelines.end()) return it->second;
+    static const bool stats = std::getenv("YW2_FPS") != nullptr;
+    int64_t t0 = now_ns();
+    SDL_GPUGraphicsPipeline *p = pipelines_ahead.take(k);
+    if (stats)
+        LOG("pipeline %s: {0x%08x, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}", p ? "ready" : "made now",
+            k.blend_cfg, k.blend, k.color_mask, k.depth_test, k.depth_func, k.depth_write, k.stencil, k.stencil_func,
+            k.stencil_fail, k.stencil_zfail, k.stencil_zpass, k.stencil_read, k.stencil_write, k.has_depth, k.frag_variant);
+    if (!p) p = make_pipeline(k);
     if (!p) return nullptr;
     pipelines.emplace(k, p);
     costs.pipelines++, costs.pipeline_ns += now_ns() - t0;
@@ -495,6 +507,7 @@ struct DrawRec {
     bool interpolated = false;
     bool shadows = false; // no draw: the soft shadows, on what is drawn before it
     soft_shadows::View view;
+    bool drifts = false; // many small things, each followed alone (drifting)
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
@@ -505,6 +518,8 @@ struct TextureUpload {
     uint32_t w, h;
     uint32_t x = 0, y = 0;
     bool part = false; // of the texture: the rest stays
+    std::shared_ptr<const std::vector<uint8_t>> kept = {}; // in place of `rgba`: a picture of megabytes is not copied
+    const std::vector<uint8_t> &pixels() const { return kept ? *kept : rgba; }
 };
 struct SurfaceLoad {
     Surface *surface;
@@ -644,6 +659,59 @@ void release_fence(SDL_GPUFence *f) { SDL_ReleaseGPUFence(dev, f); }
 void submit(SDL_GPUCommandBuffer *cmd) {
     in_flight.add(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
                   wait_fence, release_fence);
+}
+
+// ---- the bottom screen's picture, read at a few places (watch_bottom_screen) ----
+
+struct Watch {
+    uint32_t w = 0, h = 0;
+    ScreenPlaces seen = nullptr;
+    SDL_GPUTexture *tex = nullptr;
+    SDL_GPUTransferBuffer *tb = nullptr;
+    SDL_GPUFence *fence = nullptr; // a reading under way
+} watch;
+
+void close_watch() {
+    if (watch.fence) SDL_WaitForGPUFences(dev, true, &watch.fence, 1), SDL_ReleaseGPUFence(dev, watch.fence);
+    if (watch.tb) SDL_ReleaseGPUTransferBuffer(dev, watch.tb);
+    if (watch.tex) SDL_ReleaseGPUTexture(dev, watch.tex);
+    watch.fence = nullptr, watch.tb = nullptr, watch.tex = nullptr;
+}
+
+// Takes the last reading if it is there, then starts one of `shown`: one at a time.
+void watch_picture(SDL_GPUTexture *shown, int width, int height) {
+    if (!watch.seen) return;
+    const uint32_t bytes = watch.w * watch.h * 4;
+    if (watch.fence) {
+        if (!SDL_QueryGPUFence(dev, watch.fence)) return;
+        SDL_ReleaseGPUFence(dev, watch.fence), watch.fence = nullptr;
+        if (const void *px = SDL_MapGPUTransferBuffer(dev, watch.tb, false)) {
+            watch.seen(static_cast<const uint8_t *>(px));
+            SDL_UnmapGPUTransferBuffer(dev, watch.tb);
+        }
+    }
+    if (!watch.tex)
+        watch.tex = try_make_texture(watch.w, watch.h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                     SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (!watch.tb) {
+        const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0};
+        watch.tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+    }
+    SDL_GPUCommandBuffer *cmd = watch.tex && watch.tb ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+    if (!cmd) return;
+    SDL_GPUBlitInfo blit{};
+    blit.source.texture = shown, blit.source.w = uint32_t(width), blit.source.h = uint32_t(height);
+    blit.destination.texture = watch.tex, blit.destination.w = watch.w, blit.destination.h = watch.h;
+    blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    blit.filter = SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(cmd, &blit);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion from{};
+    from.texture = watch.tex, from.w = watch.w, from.h = watch.h, from.d = 1;
+    const SDL_GPUTextureTransferInfo to{watch.tb, 0, watch.w, watch.h};
+    SDL_DownloadFromGPUTexture(copy, &from, &to);
+    SDL_EndGPUCopyPass(copy);
+    watch.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
 }
 
 SDL_GPUTexture *acquire_staging_tex(uint32_t w, uint32_t h) {
@@ -878,7 +946,7 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 // The pictures drawn again lately: the steps of a character follow each other at one address.
 constexpr size_t REDRAWN_MAX_BYTES = 128u << 20;
 struct Redrawn {
-    std::vector<uint8_t> rgba;
+    std::shared_ptr<const std::vector<uint8_t>> rgba;
     uint64_t last_used = 0;
 };
 std::unordered_map<uint64_t, Redrawn> redrawn;
@@ -904,12 +972,17 @@ bool is_text(const Texture &t, uint64_t h) {
 
 // The same picture `scale` times larger, its pixels kept.
 std::vector<uint8_t> repeat(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height, uint32_t scale) {
-    std::vector<uint8_t> out(rgba.size() * scale * scale);
-    const size_t row = size_t(width) * scale * 4;
+    std::vector<uint8_t> out, wide(size_t(width) * scale * 4);
+    out.reserve(rgba.size() * scale * scale);
     for (size_t y = 0; y < height; y++) {
-        uint8_t *to = &out[y * scale * row];
-        for (size_t x = 0; x < size_t(width) * scale; x++) std::memcpy(to + 4 * x, &rgba[(y * width + x / scale) * 4], 4);
-        for (size_t k = 1; k < scale; k++) std::memcpy(to + k * row, to, row);
+        const uint8_t *from = &rgba[y * width * 4];
+        uint8_t *to = wide.data();
+        for (size_t x = 0; x < width; x++, from += 4) {
+            uint32_t pixel;
+            std::memcpy(&pixel, from, 4);
+            for (uint32_t k = 0; k < scale; k++, to += 4) std::memcpy(to, &pixel, 4);
+        }
+        for (uint32_t k = 0; k < scale; k++) out.insert(out.end(), wide.begin(), wide.end());
     }
     return out;
 }
@@ -922,25 +995,26 @@ int redraw_scale(const Texture &t, uint64_t h) {
 }
 
 // `words`: those of the picture in our letters too.
-const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
+std::shared_ptr<const std::vector<uint8_t>> draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
     Redrawn &r = redrawn[(!smooth ? ~h : words ? h : h * 0x9E3779B97F4A7C15) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
-    if (r.rgba.empty()) {
+    if (!r.rgba) {
         const picture_lines::Sheet *lines = words ? picture_lines::find(h) : nullptr;
         const auto labels = words && !lines ? picture_labels::find(h) : std::span<const picture_labels::Line>{};
         const std::vector<uint8_t> bare = labels.empty() ? std::vector<uint8_t>{} : picture_labels::without(labels, rgba, int(t.width), int(t.height));
         const std::vector<uint8_t> &from = labels.empty() ? rgba : bare;
-        r.rgba = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
+        std::vector<uint8_t> large = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
         if (lines)
-            picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_lines::write(*lines, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (!labels.empty())
-            picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_labels::write(labels, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (picture_words::Name name; words && picture_words::read(rgba.data(), int(t.width), int(t.height), name))
-            picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
-        redrawn_bytes += r.rgba.size();
+            picture_words::write(name, large.data(), int(t.width), int(t.height), scale);
+        r.rgba = std::make_shared<const std::vector<uint8_t>>(std::move(large));
+        redrawn_bytes += r.rgba->size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
             const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });
-            redrawn_bytes -= old->second.rgba.size();
+            redrawn_bytes -= old->second.rgba->size();
             redrawn.erase(old);
         }
     }
@@ -1033,18 +1107,19 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (hd) {
         u.rgba = hd->rgba;
     } else if (ours) {
-        u.rgba = ours->rgba;
+        u.kept = {ours, &ours->rgba};
     } else {
         u.rgba.resize(size_t(t.width) * t.height * 4);
         decode_texture(t, u.rgba.data());
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
-        if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
+        if (larger > 1) u.kept = draw_again(t, h, larger, again, letters, u.rgba);
     }
+    const std::vector<uint8_t> &pixels = u.pixels();
     size_t i = 3;
-    while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
-    it->second.opaque = i >= u.rgba.size();
+    while (i < pixels.size() && pixels[i] == 255) i += 4;
+    it->second.opaque = i >= pixels.size();
     if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1089,9 +1164,9 @@ letters::Sheet font_sheet(const Texture &t) {
     return k.sheet;
 }
 
-void update_luts(bool lighting, bool fog) {
+void update_luts(bool lighting, bool fog, const uint32_t *fog_table = fog_lut) {
     bool lights_changed = lighting && lut_version_done != lighting_lut_version;
-    bool fog_changed = fog && std::memcmp(fog_done, fog_lut, sizeof fog_done) != 0;
+    bool fog_changed = fog && std::memcmp(fog_done, fog_table, sizeof fog_done) != 0;
     if (!lights_changed && !fog_changed) return;
     if (!batch.empty()) flush(); // earlier draws keep the old tables
     for (int t = 0; t < 24; t++)
@@ -1101,13 +1176,17 @@ void update_luts(bool lighting, bool fog) {
             lut_pixels[(t * 256 + i) * 2] = float(e & 0xFFF) / 4095.0f;
             lut_pixels[(t * 256 + i) * 2 + 1] = (e >> 23) & 1 ? -diff : diff;
         }
-    for (int i = 0; i < 128; i++) {
-        uint32_t e = fog_lut[i];
-        lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
-        lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+    // A draw without fog may update the lighting rows, but must not unnecessarily
+    // replace the last fog row. Otherwise the next host-fog draw flushes a second time.
+    if (fog_changed) {
+        for (int i = 0; i < 128; i++) {
+            uint32_t e = fog_table[i];
+            lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
+            lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+        }
+        std::memcpy(fog_done, fog_table, sizeof fog_done);
     }
     lut_version_done = lighting_lut_version;
-    std::memcpy(fog_done, fog_lut, sizeof fog_done);
     lut_upload = true;
 }
 
@@ -1313,7 +1392,7 @@ void out_of_gpu_memory() {
 void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     auto align16 = [](size_t n) -> size_t { return (n + 15u) & ~size_t(15u); };
     size_t total = 0;
-    for (auto &u : texture_uploads) total = align16(total) + u.rgba.size();
+    for (auto &u : texture_uploads) total = align16(total) + u.pixels().size();
     for (auto &l : surface_loads) total = align16(total) + l.rgba.size();
     if (lut_upload) total = align16(total) + lut_pixels.size() * sizeof(float);
     const size_t vbytes = vertices.size() * sizeof(GpuVertex);
@@ -1369,9 +1448,10 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     items.reserve(texture_uploads.size() + surface_loads.size());
     for (auto &u : texture_uploads) {
         at = align16(at);
-        std::memcpy(map + at, u.rgba.data(), u.rgba.size());
+        const std::vector<uint8_t> &pixels = u.pixels();
+        std::memcpy(map + at, pixels.data(), pixels.size());
         items.push_back({at, u.tex, u.w, u.h, u.x, u.y, u.part});
-        at += u.rgba.size();
+        at += pixels.size();
     }
     for (size_t i = 0; i < surface_loads.size(); ++i) {
         if (!loaded[i]) continue;
@@ -1992,7 +2072,7 @@ void interpolate_batch() {
             }
         }
         // (one that was all behind the eye comes from another shot, or right past it: nowhere to come from)
-        bool jumped = n ? moved / n > JUMP : pairs > 0;
+        bool jumped = !d.drifts && (n ? moved / n > JUMP : pairs > 0);
         if (perspective) mo.seen_3d++, mo.lost_3d += jumped; // before what follows: a new shot is told by it
         // (the same piece of a model, in a shot where the camera turns fast: left where it is, it would part from the pieces
         // around it, which move, and show the black behind. A new shot shows no in-between frame at all, see lost_3d)
@@ -2006,7 +2086,10 @@ void interpolate_batch() {
             d.ifirst[m] = uint32_t(vertices.size() + mid.size());
             for (const auto &[id, v] : tris) {
                 GpuVertex t[3] = {v[0], v[1], v[2]};
-                if (const GpuVertex *l = triangle_of(last_frame, *was, id))
+                const GpuVertex *l = triangle_of(last_frame, *was, id);
+                // (one that left by a side of its box came back by the other)
+                if (l && d.drifts && !(went(l[0], v[0]) >= 0 && went(l[0], v[0]) < JUMP)) l = nullptr;
+                if (l)
                     for (int k = 0; k < 3; k++) lerp_vertex(t[k], l[k], v[k], between.at[m]);
                 if (faces_away(d.cull, t)) continue;
                 mid.insert(mid.end(), t, t + 3);
@@ -2479,6 +2562,9 @@ bool init(SDL_GPUDevice *device) {
     std::memset(fog_done, 0xFF, sizeof fog_done);
     in_flight.limit = in_flight_limit(
         SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr));
+    std::vector<PipelineKey> foreseen(std::begin(kForeseenPipelines), std::end(kForeseenPipelines));
+    std::erase_if(foreseen, [](const PipelineKey &k) { return pipelines.contains(k); }); // the drawing test's
+    pipelines_ahead.start(foreseen, make_pipeline);
     ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),
         sel.backend == ShaderBackend::Msl ? "MSL" : "SPIR-V");
@@ -2492,6 +2578,7 @@ void shutdown() {
     if (!dev) return;
 
     in_flight.drain(0, wait_fence, release_fence);
+    close_watch();
     if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
     upload_tb_cap = 0;
     if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
@@ -2515,6 +2602,7 @@ void shutdown() {
     }
     surfaces.clear();
 
+    pipelines_ahead.stop([](SDL_GPUGraphicsPipeline *p) { SDL_ReleaseGPUGraphicsPipeline(dev, p); });
     for (auto &[key, p] : pipelines)
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev, p);
     pipelines.clear();
@@ -2803,7 +2891,10 @@ void begin_draw() {
         for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
     }
     if (lighting) fill_lighting(u);
-    update_luts(lighting, fog);
+    // The added mist's table is reserved before the vertices arrive: update_luts can flush earlier draws, which must not
+    // happen in end_draw, on a draw half recorded.
+    const weather::Fog *mist = !fog && d.depth ? added_mist() : nullptr;
+    update_luts(lighting, fog || mist, mist ? mist->table->data() : fog_lut);
     d.depth_map[0] = f24(regs[DEPTH_SCALE]), d.depth_map[1] = f24(regs[DEPTH_OFFSET]);
 
     // fixed-function state (canonicalized to avoid duplicate PSOs for inactive state bits)
@@ -2912,6 +3003,8 @@ bool fit_viewport(DrawRec &d) {
     return true;
 }
 
+void drifting(uint32_t id) { cur.drifts = true, cur_tris = id; }
+
 void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     if (cur_skip) return;
     uint32_t tri = cur_tris++;
@@ -2936,6 +3029,7 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         bool full_screen = draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
                            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f &&
                             xhi >= 0.99f);
+        full_screen &= !draw_flat_world;
         if (!full_screen) ky[0] = ky[1] = ky[2] = cur_ky;
         // the camera pulled back: the 3D scene drawn smaller about the middle
         if (!full_screen && perspective) {
@@ -3347,6 +3441,10 @@ void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
     cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
+    if (!(cur.fu.flags[0] & 2) && cur.depth && (cur.count || cur.hcount) && added_mist_allowed()) {
+        cur.fu.flags[0] = (cur.fu.flags[0] & ~4) | 2;
+        for (int c = 0; c < 3; ++c) cur.fu.fog_color[c] = float(added_mist()->color[c]) / 255.0f;
+    }
     // The texture smoothing leaves those pictures alone, whatever the camera zoom.
     if (cur_sharp[0] || cur_sharp[1] || cur_sharp[2]) {
         if (faces_camera(vertices.data() + cur.first, cur.count))
@@ -3364,6 +3462,7 @@ void end_draw() {
         scale_hud(cur.first, cur.count, hud);
     if (cur.count || cur.hcount) { // (all of it hidden: for the in-between frames)
         cur.tris = cur_tris, cur.match = match_key(cur, cur_tex0), cur.alike = match_key(cur, 0), cur.picture = cur_picture;
+        if (cur.drifts) cur.match = cur.alike = mix(cur.color->addr, 0xD21F7); // (whatever the game drew last left in the registers)
         batch.push_back(cur);
     }
 }
@@ -3879,6 +3978,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         if (q_mid_tex[m]) blit(src->twins[m], q_mid_tex[m]);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
     submit(cmd);
+    if (scr == ScreenKind::Bottom) watch_picture(lcd_target, w, h); // (still counted in lcd_blits_in_flight)
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
@@ -3922,6 +4022,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     frame_done();
     if (top) finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
     return true;
+}
+
+void watch_bottom_screen(int width, int height, ScreenPlaces seen) {
+    watch.w = uint32_t(width), watch.h = uint32_t(height), watch.seen = seen;
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {

@@ -1,0 +1,135 @@
+// Inazuma Eleven GO: its screens, its hero's speed. No game data: the pictures are made here.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "frontend/go_screens.h"
+#include "frontend/screen_layout.h"
+#include "game/go_walk.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace frontend;
+
+static int failures = 0;
+#define CHECK(x) \
+    do { \
+        if (!(x)) std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x), failures++; \
+    } while (0)
+
+struct Picture {
+    std::vector<uint8_t> px;
+    explicit Picture(uint8_t r, uint8_t g, uint8_t b) : px(320 * 240 * 4) { box(0, 0, 320, 240, r, g, b); }
+    void box(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
+        for (int j = y; j < y + h; j++)
+            for (int i = x; i < x + w; i++) {
+                uint8_t *p = px.data() + (j * 320 + i) * 4;
+                p[0] = r, p[1] = g, p[2] = b, p[3] = 255;
+            }
+    }
+    go_screens::Look look() const { return go_screens::look(px.data(), 320, 240); }
+};
+
+static void test_pictures() {
+    Picture film(0, 0, 0); // black, with two lines of words
+    CHECK(film.look().behind && film.look().words && film.look().empty); // between two sentences
+    film.box(60, 110, 200, 3, 255, 255, 255);
+    film.box(60, 130, 160, 3, 255, 255, 255);
+    CHECK(film.look().words);
+    CHECK(film.look().behind && !film.look().empty);
+    film.box(32, 60, 256, 120, 16, 60, 130); // the question "Skip this movie?"
+    CHECK(!film.look().behind && !film.look().words);
+
+    Picture lesson(4, 16, 60); // the dark blue background, and its lightning bolt
+    lesson.box(0, 0, 320, 60, 2, 6, 24);
+    CHECK(lesson.look().behind && lesson.look().empty && !lesson.look().words);
+    lesson.box(305, 222, 10, 12, 250, 220, 40);
+    CHECK(lesson.look().behind && lesson.look().empty);
+    lesson.box(20, 40, 280, 30, 220, 220, 220);
+    CHECK(!lesson.look().behind && !lesson.look().empty);
+
+    CHECK(!Picture(70, 130, 60).look().behind);   // a map
+    CHECK(!Picture(70, 200, 240).look().behind);  // the keyboard of a name
+    CHECK(!go_screens::look(nullptr, 320, 240).behind);
+}
+
+// The action takes the same place whichever screen the game draws it on.
+static void test_one_place_for_the_action() {
+    for (const char *layout : {"stacked", "side-by-side", "second_window", "hybrid", "single"}) {
+        ScreenLayoutInput in;
+        in.layout = layout;
+        in.widescreen_shape = "16:9";
+        in.top_width = in.bottom_width = 428.0f;
+        in.action_first = true;
+        in.top_3d_focus = true;
+        const ScreenLayoutResult field = compute_screen_layout(in);
+        in.top_3d_focus = false;
+        const ScreenLayoutResult match = compute_screen_layout(in);
+        const Rect a = field.rect[0], b = match.rect[1];
+        CHECK(field.shown[0] && match.shown[1]);
+        CHECK(a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h);
+        in.swap_screens = true; // the player's choice still changes them over
+        const Rect c = compute_screen_layout(in).rect[1];
+        CHECK(std::strcmp(layout, "second_window") == 0 || c.x != b.x || c.y != b.y);
+    }
+}
+
+// A window for each screen: the main one keeps its size, whichever screen it shows.
+static void test_two_windows_keep_their_size() {
+    ScreenLayoutInput in;
+    in.second_window = in.action_first = true;
+    in.top_3d_focus = true;
+    const ScreenLayoutResult field = compute_screen_layout(in);
+    in.top_3d_focus = false;
+    const ScreenLayoutResult match = compute_screen_layout(in);
+    CHECK(field.w == match.w && field.h == match.h);
+    CHECK(field.shown[0] && !field.shown[1] && match.shown[1] && !match.shown[0]);
+    CHECK(match.rect[1].x == 40.0f && match.rect[1].w == 320.0f);
+    float x = 0, y = 0;
+    CHECK(map_touch(match, 40.0f + 160.0f, 120.0f, x, y) && x == 160.0f && y == 120.0f);
+}
+
+static void test_small_screen_stays_up() {
+    ScreenLayoutInput in;
+    in.layout = "single";
+    in.widescreen_shape = "16:9";
+    in.top_width = in.bottom_width = 428.0f;
+    in.action_first = true;
+    for (bool top : {true, false}) {
+        in.top_3d_focus = top;
+        const Rect small = compute_screen_layout(in).rect[top ? 1 : 0];
+        CHECK(small.y == 4.0f && small.y + small.h <= kReadingTop);
+        CHECK(small.x + small.w <= 428.0f);
+    }
+    in.top_3d_focus = in.film_words = true; // subtitles: whole, low, in the middle
+    const ScreenLayoutResult film = compute_screen_layout(in);
+    CHECK(film.rect[1].y > 150.0f && film.rect[1].y + film.rect[1].h <= 240.0f);
+    CHECK(std::fabs(film.rect[1].x + film.rect[1].w / 2 - 214.0f) < 0.1f);
+    CHECK(std::fabs(film.rect[1].w / film.rect[1].h - film.src[1].w / film.src[1].h) < 0.01f);
+    in.top_3d_focus = in.film_words = false;
+    in.pip_spot = "top-left"; // a place the player chose stays
+    const Rect chosen = compute_screen_layout(in).rect[0];
+    in.action_first = false;
+    CHECK(chosen.x == compute_screen_layout(in).rect[0].x);
+}
+
+static void test_speed() {
+    using namespace game::go_walk;
+    float run, walk;
+    std::memcpy(&run, &kRunSpeed, 4), std::memcpy(&walk, &kGameSpeed, 4);
+    CHECK(walk == 3.0f && run > walk && run <= 2 * walk);
+    CHECK(speed(0) == kRunSpeed && speed(1) == kRunSpeed);
+    CHECK(speed(kSlowButton) == kGameSpeed && speed(kSlowButton | 0x40) == kGameSpeed);
+}
+
+int main() {
+    test_pictures();
+    test_one_place_for_the_action();
+    test_two_windows_keep_their_size();
+    test_small_screen_stays_up();
+    test_speed();
+    std::printf(failures ? "%d failed\n" : "all passed\n", failures);
+    return failures != 0;
+}

@@ -182,7 +182,7 @@ def make_synthetic_save(
     struct.pack_into("<H", buf, ie3_save.T_DEFAULT_FIELD_BOOTS, 971)
     struct.pack_into("<H", buf, ie3_save.T_DEFAULT_GK_BOOTS, 971)
     struct.pack_into("<H", buf, ie3_save.T_GLOVES_ID, 991)
-    struct.pack_into("<H", buf, ie3_save.T_EMBLEM_OR_COACH, 1)
+    struct.pack_into("<H", buf, ie3_save.T_CONNECT_FORMATION_ID, 1)
     struct.pack_into("<H", buf, ie3_save.T_ACTIVE_GLOVES_ID, 991)
     for idx, uid in enumerate((lineup_story + [0] * 16)[:16]):
         struct.pack_into("<H", buf, ie3_save.T_LINEUP_STORY + 2 * idx, uid)

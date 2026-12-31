@@ -87,6 +87,7 @@ struct Pad {
     int16_t circle_x = 0, circle_y = 0;
     bool touching = false;
     uint16_t touch_x = 0, touch_y = 0;
+    int16_t touch_beside = 0; // frontend::Input::touch_beside
     uint8_t command = 0; // frontend::Input::command
     bool operator==(const Pad &) const = default;
 };

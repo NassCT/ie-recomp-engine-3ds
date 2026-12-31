@@ -3,6 +3,7 @@
 #include "simd4.h"
 #include "color.h"
 #include "target_classify.h"
+#include "weather.h"
 
 #include <cstdint>
 #include <cstring>
@@ -340,6 +341,8 @@ struct DrawGeom {
     bool full_width; // reaches both sides (a banner, a title bar): stretched to the wide screen's edges
 };
 extern DrawGeom draw_geom;
+// the draw is part of a scene without perspective that goes beside the 4:3 picture: it is not stretched
+extern bool draw_flat_world;
 
 struct ShadowTarget {
     uint8_t *color, *depth;
@@ -390,6 +393,10 @@ enum class DrawFrom { Elsewhere, Arrays, Indices };
 extern DrawFrom draw_from;
 
 void begin_draw();
+// The mist added to the world (weather.h), if the draw under way may take it: its table is ready before the vertices
+// arrive, but the draw only takes it at its end, once every triangle is known to be the world's.
+const weather::Fog *added_mist();
+bool added_mist_allowed();
 // wall-clock time spent per stage, for YW2_FPS (nanoseconds)
 extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setup, time_vertices, vertex_count;
 

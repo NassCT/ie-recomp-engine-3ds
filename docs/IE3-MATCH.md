@@ -210,6 +210,7 @@ to the existing button-play indicators, even when the native HUD is off. A white
 marks the controlled player and a hollow diamond marks the already-computed pass target.
 Each shape fits inside the actual rendered bottom screen or is omitted if it cannot fit.
 No new player read, target calculation, commands or game rule are introduced.
+The player with the ball gets no marker of ours: the game already draws its yellow arrow over him.
 
 ## The match shown by the port
 
@@ -367,3 +368,10 @@ Drawing (`video/pitch_marks.h`) goes through the game's own path, so both render
 
 - The other decisions (pass, shot), the half-time side change in the map (the keepers are read live, so the statistics follow it).
 - *Bomb Blast* / *Lightning Bolt* (`inazuma3` tree) and the Japanese cartridges: not measured.
+
+## The stadium
+
+`logic/fieldinf.dat` holds the 148 stadiums: rows of `0x180` bytes from offset `0x480`, with the pitch's name (7
+letters, `mf15g01`), the name of its stage at `+0x10` and the stadium's name at `+0x90` (Shift-JIS). During a match
+(scene `0x08B1E465` = 2) the row played in is at `0x08B44340`. Changing that row of the file through a local mod opens
+any stadium in the first 4v4: this is how the pitches of `daylight::pitch_of` were looked at.

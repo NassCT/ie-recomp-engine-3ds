@@ -27,6 +27,19 @@ pub fn set_module(module: Option<(String, String)>) {
     MODULE.with(|m| *m.borrow_mut() = module);
 }
 
+/// The functions the runtime answers for in some cases (kernel::add_call_hook), though the game calls them directly:
+/// those calls go through recomp_call_indirect too, which looks at the hooks. By module (the prefix of its functions).
+const CALLED_THROUGH_RUNTIME: &[(&str, u32)] = &[
+    ("cro_ina_main3ogre_", 0x0017_d304), // is a box in the 4:3 picture? (game/wide_field.cpp)
+];
+
+fn called_through_runtime(addr: u32) -> bool {
+    MODULE.with(|m| match &*m.borrow() {
+        Some((prefix, _)) => CALLED_THROUGH_RUNTIME.contains(&(prefix.as_str(), addr)),
+        None => false,
+    })
+}
+
 pub fn fn_name(addr: u32) -> String {
     MODULE.with(|m| match &*m.borrow() {
         Some((prefix, _)) => format!("{prefix}f_{addr:08x}"),
@@ -209,6 +222,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn is_function(&self, addr: u32) -> bool {
+        if called_through_runtime(addr) {
+            return false;
+        }
         self.analysis.functions.contains_key(&addr)
     }
 
@@ -1749,6 +1765,22 @@ mod tests {
             c.contains("recomp_unhandled(ctx, 0x0010000cu"),
             "expected VMRS pc, FPSID to emit recomp_unhandled:\n{c}"
         );
+    }
+
+    #[test]
+    fn a_function_the_runtime_answers_for_is_called_through_it() {
+        // BL to itself, at the address of the match module's question and at another one
+        let emitted = |prefix: &str, entry: u32| {
+            let analysis = make_analysis(entry, &[(entry, 0xEBFF_FFFE), (entry + 4, 0xE12F_FF1E)]);
+            let (noreturn, variants) = (HashSet::new(), Variants::default());
+            set_module(Some((prefix.to_string(), "base".to_string())));
+            let c = Emitter::new(&analysis, &noreturn, &variants).function(&analysis.functions[&entry]);
+            set_module(None);
+            c
+        };
+        assert!(emitted("cro_ina_main3ogre_", 0x17d304).contains("recomp_call_indirect(ctx, (base + 0x0017d304u));"));
+        assert!(!emitted("cro_ina_main3ogre_", 0x17d404).contains("recomp_call_indirect"));
+        assert!(!emitted("cro_ina_menu_", 0x17d304).contains("recomp_call_indirect"));
     }
 
     #[test]

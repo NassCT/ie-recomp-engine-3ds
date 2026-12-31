@@ -11,6 +11,9 @@
 #include <cstring>
 #include <vector>
 
+namespace kernel {
+uint64_t ticks() { return 0; }
+} // namespace kernel
 // The GPU renderer is not part of this program.
 namespace pica::gpu {
 Costs costs{};
@@ -22,6 +25,7 @@ void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
 void end_draw() {}
+void drifting(uint32_t) {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
 bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }

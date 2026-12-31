@@ -108,6 +108,8 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/wide_field.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/game/ground_marks_hook.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
@@ -329,6 +331,41 @@ if(NOT WIN32)
     add_test(NAME test_host_pages_16k COMMAND test_host_pages)
     set_tests_properties(test_host_pages_16k PROPERTIES ENVIRONMENT "NTR_HOST_PAGE=16384")
 endif()
+add_executable(test_weather runtime/tests/test_weather.cpp)
+target_include_directories(test_weather PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather COMMAND test_weather)
+add_executable(test_weather_volume runtime/tests/test_weather_volume.cpp)
+target_include_directories(test_weather_volume PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_volume PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_volume PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_volume COMMAND test_weather_volume)
+
+add_executable(test_weather_sound runtime/tests/test_weather_sound.cpp)
+target_include_directories(test_weather_sound PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_sound PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_sound PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_sound COMMAND test_weather_sound)
+
+add_executable(test_daylight runtime/tests/test_daylight.cpp)
+target_include_directories(test_daylight PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_daylight PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_daylight PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_daylight COMMAND test_daylight)
+
 add_executable(test_ie_config
     runtime/tests/test_ie_config.cpp
     runtime/src/frontend/ie_config.cpp
@@ -462,6 +499,7 @@ add_executable(test_wave4_hle
     runtime/src/hle/frd.cpp
     runtime/src/hle/shared_font.cpp
     runtime/src/hle/hid.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/hle/dsp.cpp
     runtime/src/audio/dsp_hle.cpp
 )
@@ -725,6 +763,16 @@ else()
     target_compile_options(test_gpu_in_flight PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
+
+add_executable(test_gpu_pipelines_ahead runtime/tests/test_gpu_pipelines_ahead.cpp)
+target_include_directories(test_gpu_pipelines_ahead PRIVATE runtime/src)
+target_link_libraries(test_gpu_pipelines_ahead PRIVATE Threads::Threads)
+if(MSVC)
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_pipelines_ahead COMMAND test_gpu_pipelines_ahead)
 
 add_executable(test_gpu_self_test runtime/tests/test_gpu_self_test.cpp)
 target_include_directories(test_gpu_self_test PRIVATE runtime/src)
@@ -1407,6 +1455,15 @@ else()
 endif()
 add_test(NAME test_closed_services COMMAND test_closed_services)
 
+add_executable(test_wide_field runtime/tests/test_wide_field.cpp)
+target_include_directories(test_wide_field PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_wide_field PRIVATE /W4)
+else()
+    target_compile_options(test_wide_field PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_wide_field COMMAND test_wide_field)
+
 add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
 target_include_directories(test_link_plus PRIVATE runtime/src)
 if(MSVC)
@@ -1415,6 +1472,15 @@ else()
     target_compile_options(test_link_plus PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_link_plus COMMAND test_link_plus)
+
+add_executable(test_go runtime/tests/test_go.cpp)
+target_include_directories(test_go PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_go PRIVATE /W4)
+else()
+    target_compile_options(test_go PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_go COMMAND test_go)
 
 add_executable(test_level5
     runtime/tests/test_level5.cpp

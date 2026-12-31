@@ -24,6 +24,9 @@ void take_pass_counts(int *passes, int *flushes); // render passes and batches s
 void begin_list(); // a command list starts: textures may have changed since the last one
 void begin_draw();
 void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2);
+// The draw under way is many small things on their own (what falls from the sky): the next triangle is number `id`, the
+// same thing at every frame, and each is followed alone from one frame to the next. Called last with their number in all.
+void drifting(uint32_t id);
 void end_draw();
 void flush();
 
@@ -52,6 +55,11 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_bl
 // The main SDL render thread destroys any wrapping SDL_Texture first, then calls release_lcd_texture().
 void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out);
 void release_lcd_texture(SDL_GPUTexture *texture);
+
+// Reads the bottom screen's pictures at `width` x `height` places and hands them over (RGBA, on the game's thread), a
+// few frames after they were drawn and never waiting for the graphics card. Asked for before the game starts.
+using ScreenPlaces = void (*)(const uint8_t *rgba);
+void watch_bottom_screen(int width, int height, ScreenPlaces seen);
 
 // where a command list's time went, for YW2_FPS's slow-list report (counts and nanoseconds)
 struct Costs {
