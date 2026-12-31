@@ -1252,10 +1252,10 @@ void commit_widescreen_frame(ScreenKind screen, bool right_eye) {
 }
 
 void scene_frame_done(ScreenKind screen, bool right_eye) {
-    if (screen == ScreenKind::Bottom) {
-        if (atmosphere.world && !atmosphere.done) draw_falling(), flush_draws(); // (a world with nothing flat over it)
-        next_atmosphere();
-    }
+    // a world with nothing flat over it, before its screen is shown
+    if (atmosphere.world && !atmosphere.done && !right_eye && (screen == ScreenKind::Bottom || (screen == ScreenKind::Top && atmosphere.screen == screen)))
+        atmosphere.done = true, draw_falling(), flush_draws();
+    if (screen == ScreenKind::Bottom) next_atmosphere();
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
     }
