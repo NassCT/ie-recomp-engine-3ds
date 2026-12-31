@@ -38,6 +38,7 @@ constexpr Screen::Where kShop = {
     .state = 20,
     .state_size = 1,
     .plain = 1, // the list, no question
+    .themed = true,
 };
 
 // Of the screen.

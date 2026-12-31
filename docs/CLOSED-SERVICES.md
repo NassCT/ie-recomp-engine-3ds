@@ -67,5 +67,26 @@ Seen in the game (Team Ogre, French, Linux, 2026-12-26, a save of chapter 11): t
 game restarted; the 4 pages of items, one taken, saved; « Continue » goes on; what was taken stays grey; leaving without taking
 leaves the save as it was. Not seen: a full team, the 3 marked players, the other cartridges and languages, Windows.
 
-**StreetPass Challenge** is not done and was hardly studied: it plays the team received from another console. A hint of the game says that it also passes on favourite
-tournaments. No gift of its own was found so far.
+**StreetPass Challenge** plays the team received from another console. The passing itself is not done. Where the save keeps the received teams is known,
+and a team put there by `tools/ie3_friends.py` can be played (IE3-SAVE.md, « Extra block »). A team carries two item ids; winning against it gave neither, so what they are for is not known. A hint of
+the game says that it also passes on favourite tournaments.
+
+What each entry does without a second console (Team Ogre, English, Linux, 2026-12-31, a save of chapter 5):
+
+| Entry | Today |
+|---|---|
+| Set Your Connect Team | opens; one of the three Connect teams (11 players needed) or a received team, with or without a tournament. The end of the choice was not seen, and nothing is sent |
+| Organise Your Teams | opens on the three Connect teams |
+| Edit Your StreetPass Profile | opens: description, team name and emblem, strip |
+| StreetPass Connection | the question, then « Failed to activate »: no `cecd` service |
+| Received Connect Teams | works with added teams: the card, the players and formation, the records, a match, START to keep a received team or delete a favourite |
+
+A team can come with a **tournament** (card `+0x95` bit 1, tournament in the received list). It works without a console: a team
+put among the received ones with an invented tournament shows the clip, START asks « Save tournament? » then which of the four
+places, and the save holds it among the player's own. The story plays them with the « Tournament Match Mode Maid » of the FF Stadium
+Hall (map `mr20i03`, at (-10.2, 1.8); met with a save of chapter 2, step 22000): « New Tournament » draws one, « Current Tournaments »
+lists the player's four. A friend's one was played there to its end. Only Team Ogre Attacks! has tournaments: Bomb Blast and
+Lightning Bolt take the team and never speak of its tournament (IE3-SAVE.md).
+
+`ie3_friends.py` and the launcher send the friend's first tournament with the team (IE3-SAVE.md, « Extra block »). Missing: they
+always share Connect team 1 (or the story's), not the one chosen; the sending itself (`cecd`), which only the second console needs.

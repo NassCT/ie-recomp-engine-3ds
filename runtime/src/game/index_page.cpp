@@ -36,6 +36,7 @@ constexpr Screen::Where kIndex = {
     .ready = 5,
     .state = 0x1C88,
     .plain = ~0u,
+    .themed = true,
 };
 
 // Of the screen: the list it shows, the first of all; and of that one what it was asked to do.

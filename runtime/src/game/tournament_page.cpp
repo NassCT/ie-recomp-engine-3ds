@@ -33,6 +33,7 @@ constexpr Screen::Where kTable = {
     .state = 0x24,
     .state_size = 1,
     .plain = ~0u,
+    .themed = true,
 };
 constexpr uint32_t kNumber = 0x1C; // of the table, which names its picture
 

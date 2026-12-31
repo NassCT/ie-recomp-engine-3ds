@@ -33,6 +33,7 @@ constexpr Screen::Where kShirts = {
     .ready = 5,
     .state_size = 1,
     .plain = 1, // the list; the others are questions
+    .themed = true,
 };
 constexpr uint32_t kState = 0x10, kLeaving = 6, kLeaveTo = 0x0C; // 0: the field
 

@@ -850,6 +850,11 @@ void test_recomp_tile_slug() {
     CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7C00ull), "ie3bomb") == 0);  // AXBZ
     CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7D00ull), "ie3spark") == 0); // AXSP
     CHECK(std::strcmp(ie_recomp_tile_slug(0x00040000000F7E00ull), "ie3spark") == 0); // AXSZ
+    // GO has its own settings/save stems, but no IE3 achievements catalogue or hub tile.
+    CHECK(ie_recomp_tile_slug(0x0004000000112F00ull) == nullptr);
+    CHECK(ie_recomp_tile_slug(0x0004000000113000ull) == nullptr);
+    CHECK(std::strcmp(ie_stem(0x0004000000112F00ull), "iegolight") == 0);
+    CHECK(std::strcmp(ie_stem(0x0004000000113000ull), "iegoshadow") == 0);
     CHECK(ie_recomp_tile_slug(0ull) == nullptr);
     CHECK(ie_recomp_tile_slug(0x0004000000123400ull) == nullptr);
 

@@ -2,7 +2,7 @@
 // sum of every byte it left in memory after each command, to compare two versions of the renderer.
 // docs/development/RENDERER-BENCH.md
 //
-//   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
+//   bench_gx <file.gxcap> [--scale N] [--margin N] [--smooth 0|1] [--shadows 0|1] [--threads N] [--repeat N] [--sums <out.txt>]
 //   bench_gx <file.gxcap> --photo <yaw,pitch,roll,right,up,forward,zoom,hide 2D> <picture>: through photo mode's
 //   camera, the two screens in <picture>0.ppm and <picture>1.ppm
 //
@@ -14,6 +14,7 @@
 #include "video/gx_capture.h"
 #include "video/internal.h"
 #include "video/pica.h"
+#include "video/soft_shadows.h"
 
 #include <algorithm>
 #include <chrono>
@@ -24,6 +25,10 @@
 #include <vector>
 
 // The GPU renderer is not part of this program.
+namespace kernel {
+uint64_t ticks() { return 0; }
+}
+
 namespace pica::gpu {
 Costs costs{};
 void shutdown() {}
@@ -33,6 +38,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
 void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void drifting(uint32_t) {}
 void end_draw() {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
@@ -103,6 +109,7 @@ int main(int argc, char **argv) {
         else if (a == "--margin") margin = std::atoi(next());
         else if (a == "--threads") threads = std::atoi(next());
         else if (a == "--repeat") repeat = std::max(1, std::atoi(next()));
+        else if (a == "--shadows") pica::soft_shadows::on = std::atoi(next()) != 0;
         else if (a == "--smooth") smooth = std::atoi(next()) != 0;
         else if (a == "--sums") sums = next();
         else if (a == "--photo") view = next(), picture = next();

@@ -27,8 +27,12 @@ struct SceneInfo {
     std::vector<uint64_t> bottom_textures; // signatures
     uint64_t serial = 0;
     uint64_t top_serial = 0, bottom_serial = 0;
+    float bottom_left = 0, bottom_right = 320; // the columns a 2D page or a match's pitch draws on, in widescreen (page_columns.h)
+    bool bottom_pitch = false; // they are a pitch's
 };
 SceneInfo scene_info();
+// How many pictures of a movie the game has had converted (hle/y2r.cpp).
+inline std::atomic<uint32_t> movie_pictures{0};
 // Enables/disables per-draw bottom-screen texture signature hashing used only by standalone smart layout.
 void set_smart_layout_active(bool on);
 bool smart_layout_active();
@@ -88,6 +92,11 @@ void set_hud_scale(float scale);
 // widescreen: the 3D camera's zoom, 0.6-1.2 (1: the game's own; less pulls back to show more of the
 // scene around the middle as well as at the sides, >1 zooms in)
 void set_camera_zoom(float zoom);
+// Hidden IE3 trial: light the actual outdoor world, before the screen UI.
+void set_daylight_supported(bool supported);
+bool daylight_supported();
+void set_daylight_mode(const std::string &name);
+void set_weather_mode(const std::string &name);
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60
 void set_frame_interpolation(bool on);
 // how many pictures a second it then makes, on a screen faster than 60 Hz: one for each refresh (below

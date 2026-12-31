@@ -554,7 +554,8 @@ void Logic::open_play(const Moment &now, const Pad &pad, Result &out) {
     const int me = selected_, kicker = now.kicker;
     const bool set_piece = still_ >= 4;
     if (me >= 0) {
-        out.view.marker = true, out.view.player = me;
+        out.view.marker = me != f.holder; // the game has its own arrow over the player with the ball
+        out.view.player = me;
         out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
         out.view.marker_y = int((f.p[me].z - f.cz) * kScale);
     }
@@ -744,7 +745,7 @@ Result Logic::frame(const Memory &m, uint32_t manager, const Pad &pad) {
     if (!ours(f, selected_) || (f.p[selected_].keeper && !holding && selected_ != f.receiver)) selected_ = nearest_ours(f, f.bx, f.bz, -1);
     const int me = selected_;
     if (me >= 0) {
-        out.view.marker = true;
+        out.view.marker = me != f.holder; // the game has its own arrow over the player with the ball
         out.view.player = me;
         out.view.marker_x = int((f.p[me].x - f.cx) * kScale);
         out.view.marker_y = int((f.p[me].z - f.cz) * kScale);

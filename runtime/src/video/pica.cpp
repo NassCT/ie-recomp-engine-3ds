@@ -2,12 +2,18 @@
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
 #include "gx_capture.h"
 #include "internal.h"
+#include "page_columns.h"
 #include "pica.h"
+#include "pitch_marks.h"
+#include "soft_shadows.h"
 #include "state_io.h"
+#include "weather_volume.h"
 #include "gpu/gpu.h"
+#include "audio/weather_heard.h"
 
 #include "log.h"
 #include "memory.h"
+#include "kernel/kernel.h"
 #include "pool.h"
 
 #include <algorithm>
@@ -22,9 +28,22 @@
 
 namespace pica {
 
+namespace {
+// The added light and weather (daylight.h, weather.h): asked for by the settings, drawn by the game thread.
+std::atomic<bool> daylight_game{false};
+std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
+std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
+}
+void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
+bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
+void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
+void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
+
 bool draw_fills_screen = false;
+DrawFrom draw_from = DrawFrom::Elsewhere;
 int draw_anchor = 0;
 DrawGeom draw_geom;
+bool draw_flat_world = false;
 
 uint32_t regs[REG_COUNT];
 ShaderSetup vs;
@@ -68,6 +87,7 @@ uint8_t *phys(uint32_t paddr, uint32_t size) {
 namespace {
 
 void count_draw(bool is_3d);
+bool scene_flat_world = false; // of the bottom frame being drawn (FlatWorld)
 
 // ---- uniform and program uploads ----
 
@@ -347,6 +367,7 @@ bool fills_screen(const std::vector<const Vertex *> &tris) {
         area += std::fabs((x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0])) / 2;
     }
     float height = xhi - xlo;
+    if (screen_quarter(xlo, xhi, ylo, yhi)) return area >= 0.98f;
     if (ylo > -0.98f || yhi < 0.98f) return false;
     // reaching all four edges: a frame around the screen (e.g. the name entry's backdrop ring),
     // however little of the middle it covers
@@ -476,6 +497,22 @@ int side_of(const std::vector<const Vertex *> &tris) {
     return side;
 }
 
+// The vertex program asks whether the projection is flat, by the last number of its w row, and has the model's place in its
+// own rows: Inazuma Eleven 3's, for all its 3D. See photo::move_scene.
+bool tells_flat() {
+    static uint32_t version = 0;
+    static bool tells = false;
+    if (version == vs.code_version) return tells;
+    version = vs.code_version;
+    bool asks = false, places = false;
+    for (const uint32_t op : vs.code) {
+        const uint32_t from = (op >> 12) & 0x7F; // the first source, 0x20 and up: a constant
+        asks = asks || (op >> 26 == 0x13 && from == 0x20 + photo::kProjection + 3);
+        places = places || (op >> 26 == 0x02 && from == 0x20 + photo::kModelView);
+    }
+    return tells = asks && places;
+}
+
 // Photo mode's free camera, around one draw: the projection the program reads is the moved one.
 class PhotoDraw {
 public:
@@ -487,12 +524,22 @@ public:
         std::memcpy(kept_, vs.f[photo::kProjection].v, sizeof kept_);
         std::memcpy(rows_, kept_, sizeof rows_);
         if (!photo::is_perspective(rows_)) return;
-        photo::move_projection(rows_, photo::camera->view, photo::camera->pivot[screen_]);
+        std::memcpy(place_, vs.f[photo::kModelView].v, sizeof place_);
+        const photo::View &view = photo::camera->view;
+        const double pivot = photo::camera->pivot[screen_];
+        if (tells_flat()) {
+            float place[3][4];
+            std::memcpy(place, place_, sizeof place);
+            photo::move_scene(rows_, place, view, pivot);
+            std::memcpy(vs.f[photo::kModelView].v, place, sizeof place);
+        } else {
+            photo::move_projection(rows_, view, pivot);
+        }
         std::memcpy(vs.f[photo::kProjection].v, rows_, sizeof rows_);
         moved_ = true;
     }
     ~PhotoDraw() {
-        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_);
+        if (moved_) std::memcpy(vs.f[photo::kProjection].v, kept_, sizeof kept_), std::memcpy(vs.f[photo::kModelView].v, place_, sizeof place_);
         measuring = nullptr;
     }
     PhotoDraw(const PhotoDraw &) = delete;
@@ -534,16 +581,343 @@ public:
 private:
     int screen_ = -1;
     bool moved_ = false;
-    float kept_[4][4], rows_[4][4];
+    float kept_[4][4], rows_[4][4], place_[3][4];
 };
 
+// The pitch of a match, on the touch screen: a scene seen straight from above, whose vertices all have w = 1 as 2D has.
+// It writes the depth, which the 2D does not, and goes beside the 4:3 picture. The picture is then widened as for 3D, but
+// it is not said to have 3D: what the frontend puts in front (a technique on the top screen) is chosen with that.
+class FlatWorld {
+public:
+    void start() {
+        maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
+        draw_flat_world = false;
+        lo_ = 1e9f, hi_ = -1e9f;
+    }
+    void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+        if (!maybe_) return;
+        for (const Vertex *v : {&v0, &v1, &v2}) {
+            if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) {
+                maybe_ = draw_flat_world = false;
+                return;
+            }
+            const float y = v->a[POS + 1];
+            draw_flat_world |= std::fabs(y) > 1.05f;
+            lo_ = std::min(lo_, y), hi_ = std::max(hi_, y);
+        }
+    }
+    // Whether the draw was part of it. The triangles given one vertex at a time, after it, are not looked at.
+    bool finish() {
+        const bool was = draw_flat_world;
+        maybe_ = draw_flat_world = false;
+        if (was) columns.add(lo_, hi_);
+        return was;
+    }
+    SceneColumns columns; // of the bottom frame being drawn
+
+private:
+    bool maybe_ = false;
+    float lo_ = 0, hi_ = 0;
+} flat_world;
+
+// The added light and weather, on the game thread. Once per picture of the lower screen: where the game is and what is in
+// the air there. The mist goes on each draw of the world through the PICA's fog stage; the light and what falls are drawn
+// once, between the world and the first flat layer over it (menus, texts and fades stay above, untouched).
+struct GuestMem {
+    bool readable(uint32_t addr, uint32_t count) const {
+        return count && addr <= UINT32_MAX - (count - 1) && mem::is_committed(addr) && mem::is_committed(addr + count - 1);
+    }
+    uint8_t u8(uint32_t addr) const { return *mem::ptr(addr); }
+    uint32_t u32(uint32_t addr) const { uint32_t value; std::memcpy(&value, mem::ptr(addr), sizeof value); return value; }
+};
+struct Atmosphere {
+    bool looked = false, here = false; // this picture: the place was read; something is added to it
+    bool world = false, done = false;  // its world has begun; what falls in it has been drawn
+    bool match = false, flat = false;  // a match; its pitch seen from above, on this picture
+    ScreenKind screen = ScreenKind::Bottom; // where that world is
+    double seconds = 0;
+    bool aimed = false; // the memory has a camera
+    bool exact = false; // the camera is the one the ground was drawn with
+    daylight::Tint painted;
+    weather::Sky sky;
+    weather::Camera camera;
+    std::array<uint32_t, 17> frame{}; // the registers of kFrame as the world had them: the flat layers have their own
+    // the mist's table, made again when the mist, the camera's distance or its projection moves
+    std::shared_ptr<const weather::Lut> table;
+    weather::Depth table_depth;
+    float table_look = 0, table_fog = -1, table_cover = 0;
+    // the draw under way
+    bool misty = false;
+    weather::Fog fog;
+    weather::DrawGuard guard;
+    bool deep = false; // the scenery is being measured for the trial of the weather that knows it
+    weather::Volume volume;
+    daylight::Look looks;
+    std::array<char, 7> map{};
+    std::vector<std::array<uint32_t, 9>> cloths; // the registers of kCloth, for each draw measured
+    bool cloth = false;                          // the draw under way has its own
+} atmosphere;
+
+// How the world lands on the screen: where it is drawn, its window, its depths and what it may write.
+constexpr std::array<uint32_t, 17> kFrame = {COLOR_ADDR, DEPTH_ADDR, FB_DIM, COLOR_FORMAT, DEPTH_FORMAT, VIEWPORT_WIDTH, VIEWPORT_HEIGHT, VIEWPORT_XY, SCISSOR_MODE, SCISSOR_MIN, SCISSOR_MAX, DEPTH_SCALE,
+                                             DEPTH_OFFSET, DEPTHMAP_ENABLE, COLOR_WRITE_ALLOW, DEPTH_STENCIL_READ_ALLOW, DEPTH_STENCIL_WRITE_ALLOW};
+// What a draw is painted with: the first texture, its test and the sides it shows.
+constexpr std::array<uint32_t, 9> kCloth = {TEX_CONFIG, TEX0_BORDER, TEX0_DIM, TEX0_PARAM, TEX0_PARAM + 1, TEX0_ADDR, TEX0_FORMAT, ALPHA_TEST, CULL_MODE};
+constexpr int kModelView = 3; // where the programs of the game keep a model turned into the view, 3 rows
+
+void next_atmosphere() {
+    audio::weather_air.show(atmosphere.here && atmosphere.world ? atmosphere.sky.air : weather::Air{});
+    atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = atmosphere.flat = false;
+}
+
+void look_at_atmosphere() {
+    Atmosphere &a = atmosphere;
+    a.looked = true;
+    const auto hour = daylight_mode.load(std::memory_order_relaxed);
+    const auto weather_now = weather_mode.load(std::memory_order_relaxed);
+    if (!daylight_supported()) return;
+    a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
+    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0) return a.sky.rest(a.seconds);
+    const daylight::Where w = daylight::where(GuestMem{});
+    if (w.place == daylight::Place::None) return;
+    a.sky.step(w, weather_now, hour, a.seconds);
+    a.painted = daylight::painted(w.place);
+    a.match = w.match;
+    a.looks = daylight::look_of(GuestMem{});
+    const bool aimed = a.camera.aim(a.looks);
+    if (a.match) a.camera.look = weather::kSceneLook;
+    static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
+    const bool known = volume_trial && !a.match && weather::volume_place(w.name());
+    if (known && !daylight::cold(w.name())) a.volume.puddles.pass(w.name(), a.sky.air.rain, a.seconds >= a.sky.since + weather::kChange, a.seconds);
+    else a.volume.puddles.clear();
+    a.volume.lamps = {weather::nearest(weather::lamps_of(w.name()), a.looks.at[0], a.looks.at[2], a.volume.near), weather::Lamplight::needed(weather::over_world(a.sky))};
+    a.map = w.map;
+    // the water stays a while after the rain
+    a.here = (a.sky.active() || a.volume.puddles.wet() > 0) && (aimed || a.match);
+    a.aimed = aimed, a.exact = false;
+    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || a.volume.puddles.wet() > 0 || a.volume.lamps.lit());
+    a.volume.seen.clear(), a.cloths.clear();
+}
+
+void start_mist() {
+    Atmosphere &a = atmosphere;
+    const unsigned test = (regs[DEPTH_COLOR_MASK] >> 4) & 7u;
+    // the game's own fog always wins; the depth must grow with the distance, as everywhere in this game
+    const float cover = a.match ? std::round(weather::cover_of(a.sky.air) * 64) / 64 : 0;
+    if ((a.sky.air.fog <= 0 && cover <= 0) || (regs[TEV_BUFFER_CONFIG] & 7u) == 5u || (test != 4 && test != 5)) return;
+    const weather::Depth depth = weather::depth_of(a.camera.projection, f24(regs[DEPTH_SCALE]), f24(regs[DEPTH_OFFSET]), !(regs[DEPTHMAP_ENABLE] & 1));
+    if (!depth.valid()) return;
+    // by steps, not to make and upload a table for each breath of the camera
+    const float look = std::exp(std::round(std::log(a.camera.look) * 50) / 50), fog = std::round(a.sky.air.fog * 64) / 64;
+    if (fog <= 0 && cover <= 0) return;
+    if (!a.table || look != a.table_look || fog != a.table_fog || cover != a.table_cover || depth != a.table_depth) {
+        a.table = std::make_shared<const weather::Lut>(weather::make_lut(depth, look, fog, cover));
+        a.table_look = look, a.table_fog = fog, a.table_cover = cover, a.table_depth = depth;
+    }
+    // light added to the picture fades into the mist, rather than turning into it
+    const bool adds = ((regs[COLOR_OP] >> 8) & 1) && ((regs[BLEND_FUNC] >> 20) & 0xF) == 1;
+    const daylight::Tint colour = adds ? daylight::Tint{0, 0, 0} : weather::kMist * a.painted;
+    a.fog = {a.table, {uint8_t(std::lround(255 * colour.r)), uint8_t(std::lround(255 * colour.g)), uint8_t(std::lround(255 * colour.b))}};
+    a.misty = true;
+}
+
+// Before each draw: does it belong to the world, and is this the moment for what falls in it?
+void draw_falling();
+void start_atmosphere() {
+    Atmosphere &a = atmosphere;
+    a.misty = false, a.fog = {}, a.guard = {}, a.cloth = false;
+    const ScreenKind screen = current_target_geometry().screen;
+    if ((a.looked && !a.here) || (screen != ScreenKind::Bottom && screen != ScreenKind::Top)) return;
+    if (!a.looked) look_at_atmosphere();
+    // the towns are on the lower screen; a match has its pitch there and its scenes on the upper one
+    if (!a.here || a.done || screen != (a.world ? a.screen : a.match ? screen : ScreenKind::Bottom)) return;
+    float projection[4][4];
+    std::memcpy(projection, vs.f[photo::kProjection].v, sizeof projection);
+    float rows[3][4];
+    std::memcpy(rows, vs.f[kModelView].v, sizeof rows);
+    if (weather::Pitch pitch; a.match && !a.world && screen == ScreenKind::Bottom && !photo::is_perspective(projection)) {
+        if ((regs[DEPTH_COLOR_MASK] & 1u) && weather::pitch_rows(rows, pitch) && weather::over_pitch(a.camera, pitch)) {
+            a.world = a.flat = true, a.screen = screen;
+            for (size_t i = 0; i < kFrame.size(); i++) a.frame[i] = regs[kFrame[i]];
+        }
+    } else if (a.flat) {
+        if (weather::panel_rows(rows)) a.done = true, draw_falling();
+    } else if (photo::is_perspective(projection)) {
+        if (!(regs[DEPTH_COLOR_MASK] & 1u) || !a.aimed) return; // a sky drawn first, behind everything
+        if (!a.world) std::memcpy(a.camera.projection, projection, sizeof projection), a.world = true, a.screen = screen;
+        if (!a.exact) a.exact = a.match ? a.camera.take_scene(rows) : a.camera.take(rows);
+        for (size_t i = 0; i < kFrame.size(); i++) a.frame[i] = regs[kFrame[i]];
+        start_mist();
+    } else if (a.world) {
+        a.done = true;
+        draw_falling();
+    }
+}
+
+void draw_with_atmosphere(const Vertex &a, const Vertex &b, const Vertex &c) {
+    if (atmosphere.misty) {
+        const bool world = !draw_fills_screen && weather::world_triangle(a.a[POS + 3], b.a[POS + 3], c.a[POS + 3]);
+        atmosphere.guard.triangle(world);
+        if (world)
+            for (const Vertex *v : {&a, &b, &c}) atmosphere.guard.vertex(&v->a[POS]);
+    }
+    if (atmosphere.deep && atmosphere.world && !atmosphere.done && !draw_fills_screen && atmosphere.volume.seen.size() < weather::Volume::kMost &&
+        (regs[DEPTH_COLOR_MASK] & 0x1000u) && current_target_geometry().screen == atmosphere.screen &&
+        weather::world_triangle(a.a[POS + 3], b.a[POS + 3], c.a[POS + 3])) {
+        if (!atmosphere.cloth) {
+            atmosphere.cloth = true;
+            auto &kept = atmosphere.cloths.emplace_back();
+            for (size_t i = 0; i < kCloth.size(); i++) kept[i] = regs[kCloth[i]];
+        }
+        weather::Volume::Shape &shape = atmosphere.volume.seen.emplace_back();
+        shape.cloth = uint32_t(atmosphere.cloths.size() - 1);
+        const Vertex *v[3] = {&a, &b, &c};
+        for (int i = 0; i < 3; i++) std::memcpy(shape.clip[i], &v[i]->a[POS], 16), std::memcpy(shape.paint[i], &v[i]->a[TEX0], 8);
+    }
+    draw_triangle(a, b, c);
+}
+
+// The light of the hour over the whole world, then the mist's banks and what falls, tested against the world's depth.
+void draw_falling() {
+    Atmosphere &a = atmosphere;
+    static uint32_t kept[REG_COUNT];
+    std::memcpy(kept, regs, sizeof kept);
+    const uint32_t depth_test = 4u << 4 | 1u; // closer than what is there; no depth written
+    for (size_t i = 0; i < kFrame.size(); i++) regs[kFrame[i]] = a.frame[i];
+    regs[TEX_CONFIG] = 0, regs[TEV_BUFFER_CONFIG] = 0, regs[LIGHTING_OFF] = 1;
+    static constexpr uint32_t stages[6] = {0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8};
+    for (uint32_t stage : stages) { // the corners' colour, then the same through the other stages
+        regs[stage] = stage == stages[0] ? 0 : 0x000F000F;
+        for (uint32_t i = 1; i < 5; i++) regs[stage + i] = 0;
+    }
+    regs[CULL_MODE] = 0, regs[ALPHA_TEST] = 0, regs[STENCIL_TEST] = 0;
+    regs[COLOR_OP] = (regs[COLOR_OP] & ~0x3FFu) | 0x100u;
+    const bool filled = draw_fills_screen;
+    const int anchor = draw_anchor;
+    draw_anchor = 0;
+
+    a.misty = false; // a world with nothing flat over it still had it: ours is not to be veiled twice
+    const daylight::Tint left = weather::over_world(a.sky);
+    // one colour over the whole picture, the margins of a wide screen too
+    const auto cover = [&](daylight::Tint colour, float alpha, uint32_t blend) {
+        regs[BLEND_FUNC] = blend, regs[DEPTH_COLOR_MASK] = 0x700u;
+        draw_fills_screen = true;
+        begin_draw();
+        Vertex v[4]{};
+        for (int i = 0; i < 4; i++) {
+            v[i].a[POS] = i & 1 ? 1.0f : -1.0f, v[i].a[POS + 1] = i & 2 ? 1.0f : -1.0f, v[i].a[POS + 2] = -.5f, v[i].a[POS + 3] = 1;
+            v[i].a[COLOR] = colour.r, v[i].a[COLOR + 1] = colour.g, v[i].a[COLOR + 2] = colour.b, v[i].a[COLOR + 3] = alpha;
+        }
+        draw_triangle(v[0], v[1], v[2]), draw_triangle(v[1], v[3], v[2]);
+        end_draw();
+    };
+    constexpr uint32_t over = 1u << 28 | 0u << 24 | 7u << 20 | 6u << 16;
+    if (left.active()) cover(left, 1, 1u << 28 | 0u << 24 | 2u << 20 | 0u << 16); // what is there times ours; alpha: kept
+    if (a.flat && a.sky.air.fog > 0) cover(weather::kMist * a.painted * a.sky.light, weather::kPitchVeil * a.sky.air.fog, over);
+    draw_fills_screen = false;
+    weather::Camera camera = a.camera;
+    if (photo::camera) photo::move_projection(camera.projection, photo::camera->view, photo::camera->pivot[a.screen == ScreenKind::Top ? 0 : 1]);
+    const auto dress = [&](uint32_t cloth) {
+        for (size_t i = 0; i < kCloth.size(); i++) regs[kCloth[i]] = a.cloths[cloth][i];
+    };
+    const auto undress = [&] { regs[TEX_CONFIG] = 0, regs[ALPHA_TEST] = 0, regs[CULL_MODE] = 0; };
+    std::vector<Texture> textures;
+    const auto paint = [&](uint32_t cloth, float u, float v) {
+        if (textures.empty()) textures.resize(a.cloths.size());
+        Texture &t = textures[cloth];
+        if (!t.data) dress(cloth), t = load_texture(0), undress();
+        if (!t.data) return daylight::Tint{0, 0, 0};
+        const Rgba c = sample_texture(t, u, v);
+        return daylight::Tint{float(c.r), float(c.g), float(c.b)};
+    };
+    const bool deep = a.deep && a.volume.settle(camera, a.looks, a.sky.air, {a.map.data(), a.map.size()}, a.seconds, paint);
+    regs[DEPTH_COLOR_MASK] = 0x700u | (a.flat ? 0 : depth_test); // the pitch has one depth: over it all
+    int triangles = 0;
+    const auto out = [&](uint32_t id, const weather::Corner &p, const weather::Corner &q, const weather::Corner &r) {
+        Vertex v[3]{};
+        const weather::Corner *corners[3] = {&p, &q, &r};
+        for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], corners[i]->clip, 16), std::memcpy(&v[i].a[COLOR], corners[i]->rgba, 16);
+        if (gpu::active()) gpu::drifting(id);
+        draw_triangle(v[0], v[1], v[2]);
+        triangles++;
+    };
+    if (deep && a.volume.lamps.lit()) {
+        regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 1u << 20 | 4u << 16; // what is there, and ours times it; alpha: kept
+        begin_draw();
+        weather::lamplight(a.volume, camera, out);
+        if (gpu::active()) gpu::drifting(weather::kPoolTriangles);
+        end_draw();
+        // what stands there, a draw for each of the game's: the texture gives its holes, the corners the light
+        regs[0x0C0] = 3u << 16;
+        uint32_t cloth = UINT32_MAX;
+        weather::lamplit(a.volume, camera, [&](const weather::Volume::Shape &shape, const weather::Corner (&k)[3], const float (&on)[3][2]) {
+            if (shape.cloth != cloth) {
+                if (cloth != UINT32_MAX) end_draw();
+                cloth = shape.cloth, dress(cloth), begin_draw();
+            }
+            Vertex v[3]{};
+            for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], k[i].clip, 16), std::memcpy(&v[i].a[COLOR], k[i].rgba, 16), std::memcpy(&v[i].a[TEX0], on[i], 8);
+            draw_triangle(v[0], v[1], v[2]);
+            triangles++;
+        });
+        if (cloth != UINT32_MAX) end_draw();
+        undress(), regs[0x0C0] = 0;
+    }
+    regs[BLEND_FUNC] = over;
+    if (a.sky.air.active() || deep) {
+        begin_draw();
+        const daylight::Tint lit = left * a.painted;
+        if (deep) weather::surroundings(a.volume, camera, a.sky.air, lit, a.seconds, [&](uint32_t id, const auto &...k) { out(weather::kFallingTriangles + id, k...); });
+        weather::falling(camera, a.sky.air, lit, a.sky.travel, out, deep ? &a.volume.relief : nullptr, deep ? a.volume.lamps : weather::Lamplight{});
+        if (gpu::active()) gpu::drifting(weather::kFallingTriangles + (deep ? weather::kVolumeTriangles : 0));
+        end_draw();
+    }
+    LOG_GPU("added sky: light %.2f/%.2f/%.2f fog %.2f rain %.2f snow %.2f leaves %.2f wind %.2f, %d triangles", double(left.r),
+            double(left.g), double(left.b), double(a.sky.air.fog), double(a.sky.air.rain), double(a.sky.air.snow),
+            double(a.sky.air.leaves), double(a.sky.air.wind), triangles);
+    draw_fills_screen = filled, draw_anchor = anchor;
+    std::memcpy(regs, kept, sizeof kept);
+}
+// The box of a 2D draw on the touch screen, for the columns its page draws on (page_columns.h). In widescreen only.
+class PageDraw {
+public:
+    void start() {
+        int margin = 0, scale = 1;
+        requested_enhancement(&margin, &scale);
+        flat_ = margin > 0 && current_target_geometry().screen == ScreenKind::Bottom;
+        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f;
+    }
+    void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+        if (!flat_) return;
+        for (const Vertex *v : {&v0, &v1, &v2}) {
+            if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) {
+                flat_ = false;
+                return;
+            }
+            xlo_ = std::min(xlo_, v->a[POS]), xhi_ = std::max(xhi_, v->a[POS]);
+            ylo_ = std::min(ylo_, v->a[POS + 1]), yhi_ = std::max(yhi_, v->a[POS + 1]);
+        }
+    }
+    void finish() {
+        if (flat_ && xlo_ <= xhi_) page_columns.add(xlo_, xhi_, ylo_, yhi_);
+        flat_ = false;
+    }
+    PageColumns page_columns; // of the bottom frame being drawn
+
+private:
+    bool flat_ = false;
+    float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0;
+} page_draw;
+
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    flat_world.add(v0, v1, v2);
+    page_draw.add(v0, v1, v2);
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
     }
     if (PhotoDraw::measuring) PhotoDraw::measure(v0, v1, v2);
-    if (!deferring) return draw_triangle(v0, v1, v2);
+    if (!deferring) return draw_with_atmosphere(v0, v1, v2);
     deferred.push_back(&v0), deferred.push_back(&v1), deferred.push_back(&v2);
 }
 
@@ -551,10 +925,13 @@ void start_deferring() {
     const TargetGeometry tg = current_target_geometry();
     deferring = active_widescreen_margin(tg.screen) > 0;
     draw_fills_screen = false;
+    flat_world.start();
+    page_draw.start();
 }
 
 void finish_deferring() {
     draw_geom.valid = false;
+    page_draw.finish();
     if (!deferring) return;
     // Stretch full-screen 2D layers (fades, sky, speed lines) when 3D is active on the widened screen;
     // keep Bottom 2D touch controls centered (anchor = 0), while Top-3D HUD elements may anchor cleanly.
@@ -568,7 +945,7 @@ void finish_deferring() {
         const int side = side_of(deferred);
         if (is_top) draw_anchor = side;
     }
-    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_triangle(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
+    for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_with_atmosphere(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
     deferred.clear();
     deferring = draw_fills_screen = false;
     draw_anchor = 0;
@@ -617,8 +994,13 @@ std::atomic<bool> draws_off{false};
 
 void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
+    atmosphere.misty = false; // the marks are drawn with alpha: the mist of the draw before would show their whole square
+    pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
+    start_atmosphere();
+    draw_from = indexed ? DrawFrom::Indices : DrawFrom::Arrays;
     begin_draw();
+    draw_from = DrawFrom::Elsewhere;
     start_deferring();
     log_draw_begin();
     auto t_shade = std::chrono::steady_clock::now();
@@ -698,6 +1080,7 @@ void draw(bool indexed) {
     end_draw();
     log_draw_end(n, indexed, w);
     count_draw(n && std::fabs(w - 1.0f) > 1e-4f);
+    if (flat_world.finish()) scene_flat_world = true;
 }
 
 // ---- scene statistics (for the frontend's context-aware layout) ----
@@ -762,6 +1145,7 @@ void write_fixed_attr(uint32_t value) {
     if (immediate_count < 16) immediate[immediate_count++] = v;
     if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
+        start_atmosphere();
         begin_draw();
         prepare_shader(vs);
         const Vertex v = shade(immediate, OutputMap());
@@ -840,6 +1224,9 @@ uint32_t byte_mask(uint32_t nibble) {
 }
 
 } // namespace
+
+const weather::Fog *added_mist() { return atmosphere.misty ? &atmosphere.fog : nullptr; }
+bool added_mist_allowed() { return atmosphere.misty && atmosphere.guard.allowed(); }
 
 namespace {
 void process_command_list(uint32_t addr, uint32_t size) {
@@ -1006,6 +1393,7 @@ void reset_scene_widescreen_state() {
     wide_latch_bottom.store(false, std::memory_order_release);
     pending_top_had_3d = false;
     pending_bottom_had_3d = false;
+    scene_flat_world = false;
 }
 
 bool screen_widescreen_3d(ScreenKind screen) {
@@ -1030,8 +1418,14 @@ void commit_widescreen_frame(ScreenKind screen, bool right_eye) {
 }
 
 void scene_frame_done(ScreenKind screen, bool right_eye) {
+    // a world with nothing flat over it, before its screen is shown
+    if (atmosphere.world && !atmosphere.done && !right_eye && (screen == ScreenKind::Bottom || (screen == ScreenKind::Top && atmosphere.screen == screen)))
+        atmosphere.done = true, draw_falling(), flush_draws();
+    if (screen == ScreenKind::Bottom) next_atmosphere();
     if (screen == ScreenKind::Top || screen == ScreenKind::Bottom) {
         anchored.clear(), centered.clear();
+        pitch_marks::frame_done(screen == ScreenKind::Top);
+        soft_shadows::frame_done(screen == ScreenKind::Top);
     }
     if (screen == ScreenKind::Top) {
         if (right_eye) {
@@ -1074,7 +1468,11 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
-        pending_bottom_had_3d = scene_published.bottom_3d_draws > 0;
+        page_draw.page_columns.finish(scene_published.bottom_left, scene_published.bottom_right);
+        scene_published.bottom_pitch = scene_flat_world;
+        flat_world.columns.finish(scene_published.bottom_left, scene_published.bottom_right);
+        pending_bottom_had_3d = scene_published.bottom_3d_draws > 0 || scene_flat_world;
+        scene_flat_world = false;
         published_bottom_3d_draws.store(scene_published.bottom_3d_draws, std::memory_order_release);
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);
         scene_building.bottom_draws = scene_building.bottom_3d_draws = 0;

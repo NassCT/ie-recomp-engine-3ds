@@ -12,41 +12,48 @@ struct RelationsCamera {
     float x = 0, y = 0, scale = 0; // the map's point in the middle, the pixels of one of its units; 0: not placed yet
 } g_relations_camera;
 
-void relations_node(ImDrawList *dl, SDL_Renderer *renderer, const RelationsNode &n, ImVec2 at, float half, bool chosen, bool free, int area) {
+struct RelationsInks {
+    ImU32 ground, plate, chosen, edge, more, waiting, member, soft, off, closed, hover;
+};
+const RelationsInks &relations_inks() {
+    static const RelationsInks inks = {kTheme.ground, kTheme.plate_bottom, kTheme.on, kTheme.edge, kTheme.more, kTheme.accent, kTheme.level, kTheme.soft, kTheme.off_ink, kTheme.same, kTheme.hover};
+    return inks;
+}
+
+void relations_node(ImDrawList *dl, SDL_Renderer *renderer, const RelationsNode &n, ImVec2 at, float half, bool chosen, bool free, int area, const RelationsInks &inks) {
     using enum RelationsNode::State;
     using enum RelationsNode::Kind;
     const bool faces = half > U(15), done = n.state == Member || (n.kind == Gate && n.state == Free), ready = n.state == Free && n.kind != Gate;
     const float size = n.kind == Player ? half : half * 0.8f, round = size * (n.kind == Gate ? 1 : 0.35f);
     const ImVec2 lo(at.x - size, at.y - size), hi(at.x + size, at.y + size);
     const bool hover = free && kit_zone(lo, hi, area);
-    const ImU32 edge = n.kind == Gate && done ? kTheme.soft : ready ? kTheme.more : n.state == Member ? kTheme.level : n.state == Waiting ? kTheme.accent : kTheme.edge;
-    dl->AddRectFilled(ImVec2(lo.x - U(2), lo.y - U(2)), ImVec2(hi.x + U(2), hi.y + U(2)), kTheme.ground, round);
+    const ImU32 edge = n.kind == Gate && done ? inks.soft : ready ? inks.more : n.state == Member ? inks.member : n.state == Waiting ? inks.waiting : inks.edge;
+    dl->AddRectFilled(ImVec2(lo.x - U(2), lo.y - U(2)), ImVec2(hi.x + U(2), hi.y + U(2)), inks.ground, round);
     if (faces && n.who.uid) {
         page_face(dl, renderer, n.who, lo, hi, round, n.state == Waiting ? 0.45f : 1.0f, ImDrawFlags_RoundCornersAll);
     } else {
-        dl->AddRectFilled(lo, hi, faces || n.state == Far ? kTheme.plate_bottom : faded(edge, n.state == Waiting ? 0.35f : 1.0f), round);
-        if (faces && n.kind == Player && !n.edge) kit_text(dl, g_st.fonts.heavy, 20, lo.x, at.y, kTheme.off_ink, "?", hi.x - lo.x, 0.5f);
-        if (faces && n.kind == Chest) draw_icon(dl, "star", at, half * 1.1f, ready ? kTheme.more : done ? kTheme.soft : kTheme.off_ink, kTheme.plate_bottom, 0);
+        dl->AddRectFilled(lo, hi, faces || n.state == Far ? inks.plate : faded(edge, n.state == Waiting ? 0.35f : 1.0f), round);
+        if (faces && n.kind == Player && !n.edge) kit_text(dl, g_st.fonts.heavy, 20, lo.x, at.y, inks.off, "?", hi.x - lo.x, 0.5f);
+        if (faces && n.kind == Chest) draw_icon(dl, "star", at, half * 1.1f, ready ? inks.more : done ? inks.soft : inks.off, inks.plate, 0);
     }
     if (ready) {
         const float beat = 0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 4);
-        dl->AddRect(ImVec2(lo.x - U(3), lo.y - U(3)), ImVec2(hi.x + U(3), hi.y + U(3)), faded(kTheme.more, 0.3f + 0.5f * beat), round, 0, U(3));
+        dl->AddRect(ImVec2(lo.x - U(3), lo.y - U(3)), ImVec2(hi.x + U(3), hi.y + U(3)), faded(inks.more, 0.3f + 0.5f * beat), round, 0, U(3));
     }
     dl->AddRect(lo, hi, edge, round, 0, n.state == Far ? 1 : std::max(half * 0.09f, 1.5f));
     if (faces && (n.kind == Gate || n.edge || n.state == Member || n.state == Waiting) && !(ready || (n.kind == Chest && !done))) { // done, or closed
         const bool alone = n.kind == Gate || (n.edge && !n.who.uid);
         const float r = half * (alone ? 0.42f : 0.36f);
         const ImVec2 mark = alone ? at : ImVec2(hi.x - r * 0.5f, hi.y - r * 0.5f);
-        const ImU32 col = done ? edge : n.state == Far ? kTheme.off_ink : kTheme.accent;
-        if (!alone || n.edge) dl->AddCircleFilled(mark, r, alone ? kTheme.plate_bottom : kTheme.ground);
-        draw_icon(dl, done ? "check" : "lock", mark, r * (alone ? 2.2f : 1.5f), col, kTheme.ground, 0);
+        const ImU32 col = done ? edge : n.state == Far ? inks.off : inks.waiting;
+        if (!alone || n.edge) dl->AddCircleFilled(mark, r, alone ? inks.plate : inks.ground);
+        draw_icon(dl, done ? "check" : "lock", mark, r * (alone ? 2.2f : 1.5f), col, inks.ground, 0);
     }
-    if (hover && !chosen) dl->AddRectFilled(lo, hi, kTheme.hover, round);
-    if (chosen) dl->AddRect(ImVec2(lo.x - U(4), lo.y - U(4)), ImVec2(hi.x + U(4), hi.y + U(4)), kTheme.on, round + U(3), 0, U(3.5f));
+    if (hover && !chosen) dl->AddRectFilled(lo, hi, inks.hover, round);
+    if (chosen) dl->AddRect(ImVec2(lo.x - U(4), lo.y - U(4)), ImVec2(hi.x + U(4), hi.y + U(4)), inks.chosen, round + U(3), 0, U(3.5f));
 }
 
-void relations_map(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView &v, ImVec2 lo, ImVec2 hi) {
-    theme_panel(dl, lo, hi);
+void relations_map(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView &v, ImVec2 lo, ImVec2 hi, const RelationsInks &inks) {
     const float w = hi.x - lo.x, h = hi.y - lo.y, all = std::min(w / kRelationsWide, h / kRelationsHigh);
     const RelationsNode &here = v.nodes[size_t(v.node)];
     // Around the chosen one, never past the map's sides.
@@ -68,16 +75,27 @@ void relations_map(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView &
     for (const bool open : {false, true})
         for (const RelationsLink &link : v.links)
             if (link.open == open)
-                dl->AddLine(place(v.nodes[size_t(link.a)]), place(v.nodes[size_t(link.b)]), open ? kTheme.on : kTheme.same, c.scale * (open ? 3.0f : 2.0f));
+                dl->AddLine(place(v.nodes[size_t(link.a)]), place(v.nodes[size_t(link.b)]), open ? inks.chosen : inks.closed, c.scale * (open ? 3.0f : 2.0f));
     const float half = 11 * c.scale;
     const bool free = !v.asking && kit_hovered(lo, hi);
     for (int i = 0; i < int(v.nodes.size()); i++) {
         const ImVec2 at = place(v.nodes[size_t(i)]);
         if (at.x < lo.x - half || at.x > hi.x + half || at.y < lo.y - half || at.y > hi.y + half || i == v.node) continue;
-        relations_node(dl, renderer, v.nodes[size_t(i)], at, half, false, free, kRelationsNode + i);
+        relations_node(dl, renderer, v.nodes[size_t(i)], at, half, false, free, kRelationsNode + i, inks);
     }
-    relations_node(dl, renderer, here, place(here), half, true, false, 0);
+    relations_node(dl, renderer, here, place(here), half, true, false, 0, inks);
     dl->PopClipRect();
+}
+
+// What there is to say of the chosen one.
+std::string relations_says(const RelationsView &v) {
+    using enum RelationsNode::State;
+    using enum RelationsNode::Kind;
+    const RelationsNode &here = v.nodes[size_t(v.node)];
+    if (!v.got.empty()) return v.got;
+    if (here.kind == Chest && here.state == Member) return ui::L("Already opened");
+    if (here.state == Far) return here.edge || here.kind == Chest ? "???" : ui::L("Recruit the players that lead here first.");
+    return here.back && v.can ? ui::L("Has left the club, and can come back.") : v.says;
 }
 
 // The chosen player, and what it takes for them to join; or the gate, or the chest.
@@ -91,12 +109,7 @@ void relations_sheet(ImDrawList *dl, SDL_Renderer *renderer, const RelationsView
     char text[160];
     float y = lo.y + 40 * fit;
     const ImU32 col = here.state == Free ? kTheme.more : here.state == Waiting ? kTheme.accent : kTheme.soft;
-    const std::string said = !v.got.empty()                                       ? v.got
-                             : here.kind == Chest && here.state == Member         ? ui::L("Already opened")
-                             : here.state == Far && (here.edge || here.kind == Chest) ? "???"
-                             : here.state == Far                                  ? ui::L("Recruit the players that lead here first.")
-                             : here.back && v.can                                 ? ui::L("Has left the club, and can come back.")
-                                                                                  : v.says;
+    const std::string said = relations_says(v);
     if (v.known) {
         const TeamPlayer &p = s.chosen;
         const float head = 104 * fit, side = head;
@@ -190,7 +203,8 @@ int draw_relations_page(SDL_Renderer *renderer, const RelationsView &v, const Pa
     }
     kit_text(dl, g_st.fonts.heavy, 19, left + keys, head, v.free ? kTheme.more : kTheme.soft, text, w, 0.5f);
 
-    relations_map(dl, renderer, v, ImVec2(x0, top), ImVec2(split - 14 * fit, bottom));
+    theme_panel(dl, ImVec2(x0, top), ImVec2(split - 14 * fit, bottom));
+    relations_map(dl, renderer, v, ImVec2(x0, top), ImVec2(split - 14 * fit, bottom), relations_inks());
     relations_sheet(dl, renderer, v, ImVec2(split, top), ImVec2(x1, bottom), fit);
     if (v.asking) {
         dl->AddRectFilled(ImVec2(0, 0), ImVec2(f.W, f.H), kTheme.shadow);

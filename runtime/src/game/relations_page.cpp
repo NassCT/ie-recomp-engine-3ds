@@ -36,6 +36,7 @@ constexpr Screen::Where kRelations = {
     .ready = 5,
     .state = 0xD4,
     .state_size = 1, // then what it does: 0 the map, else a question or a message
+    .themed = true,
 };
 
 // Of the screen.
@@ -80,6 +81,8 @@ public:
     RelationsScreen() : PageScreen(kRelations) {}
 
 private:
+    bool wanted(uint32_t) const override { return look() != 0; } // with the menus' themes only, for now
+
     // The map, and what the save says of it: the game opened the gates and the links as its screen did, and nothing changes
     // while it is open but the chests.
     void read(const Game &game, uint32_t screen) {

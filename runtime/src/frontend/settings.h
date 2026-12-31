@@ -89,12 +89,15 @@ struct Settings {
     int filter = FILTER_SHARP;
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    std::string theme = "inazuma"; // the pause menu's look: inazuma, arcade, victory_dark, victory_light (themes_offered)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     bool resolution_auto = false;
     int resolution = 2; // internal resolution of the 3D render targets, times native (1-8)
     int hud_size = 80;  // percent: 2D HUD scaling (not for IE3, whose screens it does not change: always 100)
     int camera_zoom = 100; // percent, in widescreen: the 3D scene's size (less shows more of it)
+    std::string sky_time = "default"; // hidden IE3 trial: a name of pica::daylight::kModes
+    std::string sky_weather = "default"; // hidden IE3 trial: a name of pica::weather::kModes
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)
     bool ai_upscale = false;          // GPU renderer: textures upscaled by Real-ESRGAN (video/upscale.h)
@@ -127,6 +130,8 @@ struct Settings {
     bool button_play = false;        // [game] the matches with the buttons; false: with the stylus, as on the console
     std::string button_style = "first"; // [game] the way they are played: first, or second (on trial) (game/button_play.h)
     std::string match_difficulty = "normal"; // [game] the rival teams: normal, hard, expert
+    bool soft_shadows = false;            // [video] lighting = soft; trial: less light where surfaces are close (video/soft_shadows.h)
+    bool ground_marks = false;            // [video] trial: what the techniques leave on the pitch
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;                   // holding the rewind shortcut goes back in time
     int rewind_seconds = kRewindSecondsDefault; // how far: 10, 30, 60 or 120 s

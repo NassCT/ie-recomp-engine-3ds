@@ -57,6 +57,7 @@ struct Page {
     uint8_t scroll = 0;    // the first row of the reserve shown
     uint8_t shown = 0;     // players in `order`
     uint8_t walkers = 0;
+    uint8_t look = 0;      // of the page: which of kTeamGrids
     uint8_t leave = 0;     // where it goes when it closes
     uint8_t swapped[2] = {};
     uint8_t formation = 0;
@@ -237,8 +238,9 @@ inline int sort_value(const Player& who, const Info& info, int sort) {
     }
 }
 
-inline int rows(const Page& p) { return (p.shown + kTeamColumns - 1) / kTeamColumns; }
-inline int last_scroll(const Page& p) { return std::max(0, rows(p) - kTeamRows); }
+inline const TeamGrid& grid(const Page& p) { return kTeamGrids[p.look % std::size(kTeamGrids)]; }
+inline int rows(const Page& p) { return (p.shown + grid(p).columns - 1) / grid(p).columns; }
+inline int last_scroll(const Page& p) { return std::max(0, rows(p) - grid(p).rows); }
 
 // Where a place is on the page: the 16 slots of the team, then the reserve as it is shown; -1 when it is not there.
 inline int position_of(const Page& p, int place) {
@@ -255,8 +257,8 @@ inline void show_place(Page& p) {  // the row of the chosen place is one of thos
     p.scroll = uint8_t(std::min<int>(p.scroll, last_scroll(p)));
     const int at = position_of(p, p.place) - kTeamSize;
     if (at < 0) return;
-    const int row = at / kTeamColumns;
-    p.scroll = uint8_t(std::clamp<int>(p.scroll, std::max(0, row - kTeamRows + 1), row));
+    const int row = at / grid(p).columns;
+    p.scroll = uint8_t(std::clamp<int>(p.scroll, std::max(0, row - grid(p).rows + 1), row));
 }
 
 // The reserve, filtered and sorted. `info(uid)`: an Info. Numbers go from the highest, names and kinds from the first;
@@ -734,10 +736,33 @@ inline int nearest_slot(const Page& p, Dot from, int across, int down, int skip,
     return best;
 }
 
+// Between the two lists, on the page of the themes: from one to the other at the same height.
+inline int beside(const Page& p, int at, int across, int down) {
+    const TeamGrid& l = grid(p);
+    const int lines = kTeamSize / l.across;
+    const auto place_at = [&](int row, int column) { return l.down ? column * lines + row : row * l.across + column; };
+    if (at < kTeamSize) {
+        const int row = l.down ? at % lines : at / l.across, column = l.down ? at / lines : at % l.across;
+        if (across > 0 && column == l.across - 1) return p.shown ? kTeamSize + std::min((p.scroll + row * l.rows / lines) * l.columns, (rows(p) - 1) * l.columns) : at;
+        if (across) return column + across < 0 ? at : place_at(row, column + across);
+        return row + down >= 0 && row + down < lines ? place_at(row + down, column) : at;
+    }
+    const int i = at - kTeamSize, row = i / l.columns, column = i % l.columns;
+    if (across < 0 && !column) return place_at(std::clamp(row - p.scroll, 0, l.rows - 1) * lines / l.rows, l.across - 1);
+    if (across) return column + across < l.columns && i + across < p.shown ? at + across : at;
+    return row + down >= 0 && row + down < rows(p) ? kTeamSize + std::min(i + down * l.columns, p.shown - 1) : at;
+}
+
 inline Result move(Page& p, int across, int down) {
     const int at = position_of(p, p.place);
     if (at < 0) {  // hidden by a filter: to the first one shown
         go_to(p, p.shown ? kTeamSize : 0);
+        return {Sound::Move};
+    }
+    if (grid(p).across) {
+        const int to = beside(p, at, across, down);
+        if (to == at) return {};
+        go_to(p, to);
         return {Sound::Move};
     }
     if (at >= kTeamSize) {
@@ -765,12 +790,13 @@ inline Result turn(Page& p, int by) {  // L and R: the rows of the reserve befor
     const int at = position_of(p, p.place);
     if (at < kTeamSize) {
         if (!p.shown) return {Sound::No};
-        go_to(p, by > 0 ? kTeamSize + p.scroll * kTeamColumns : kTeamSize + (rows(p) - 1) * kTeamColumns);
-    } else if (by < 0 && at < kTeamSize + kTeamColumns) {
+        go_to(p, by > 0 ? kTeamSize + p.scroll * grid(p).columns : kTeamSize + (rows(p) - 1) * grid(p).columns);
+    } else if (by < 0 && at < kTeamSize + grid(p).columns) {
         go_to(p, 0);
     } else {
-        p.scroll = uint8_t(std::clamp(p.scroll + by * kTeamRows, 0, last_scroll(p)));
-        go_to(p, std::max(kTeamSize + (at - kTeamSize) % kTeamColumns, at + by * kTeamShown));
+        const TeamGrid& l = grid(p);
+        p.scroll = uint8_t(std::clamp(p.scroll + by * l.rows, 0, last_scroll(p)));
+        go_to(p, std::max(kTeamSize + (at - kTeamSize) % l.columns, at + by * l.columns * l.rows));
     }
     return {Sound::Ok};
 }

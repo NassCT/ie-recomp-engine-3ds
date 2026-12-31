@@ -333,6 +333,17 @@ SaveVault::Opened SaveVault::open() {
     return out;
 }
 
+bool SaveVault::look(Image &image) {
+    const std::optional<std::string> console = read_file(console_), ours = read_file(ours_);
+    std::error_code ec;
+    if (!console || !ours || console->size() < kImageSize || fs::exists(part_, ec) || ec) return false;
+    const Decoded decoded = decode(*ours);
+    if (decoded.status != DecodeStatus::Ok || decoded.image != to_image(*console)) return false;
+    print_ = fingerprint(console);
+    image = decoded.image;
+    return true;
+}
+
 bool SaveVault::commit(const Image &image, const SaveInfo &info, std::string &error, std::vector<std::string> *notes) {
     error.clear();
     const std::string seen = print_, there = console_print();

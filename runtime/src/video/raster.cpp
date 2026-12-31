@@ -11,6 +11,7 @@
 // a command list's draws are rasterized in parallel by a thread pool (controllable via
 // YW2_3D_THREADS) over interleaved 8-row strips so every pixel sees its triangles in exact order.
 #include "internal.h"
+#include "soft_shadows.h"
 #include "pica.h"
 
 #include "gpu/gpu.h"
@@ -73,6 +74,8 @@ enum class BlendFast : uint8_t {
     AlphaOverKeepDstA,      // RGB: ADD(SA, 1-SA), A: ADD(0, 1)
     AlphaOverOneMinusSrcA,  // RGB: ADD(SA, 1-SA), A: ADD(1, 1-SA)
     AdditiveSrcAKeepDstA,   // RGB: ADD(SA, 1),    A: ADD(0, 1)
+    MultiplyKeepDstA,       // RGB: ADD(0, S),     A: ADD(0, 1)
+    LightenKeepDstA,        // RGB: ADD(D, 1),     A: ADD(0, 1)
 };
 
 struct TevStage {
@@ -122,6 +125,7 @@ struct State {
     bool wide = false;  // drawing into the enhanced shadow of a top- or bottom-screen target
     ScreenKind screen = ScreenKind::Unknown;
     float wide_k = 1.0f; // its width over the original visible width (for the wider 3D frustum)
+    bool full_width = false; // wide, and drawn over the whole of the original width
     int scale = 1, margin = 0;
     uint32_t orig_height = 0, pad_y = 0;
     bool skip = true;
@@ -343,6 +347,11 @@ inline Rgba blend(const State &st, Rgba src, Rgba dst) {
             return {uint8_t(std::min(div255(src.r * sa) + dst.r, 255)),
                     uint8_t(std::min(div255(src.g * sa) + dst.g, 255)),
                     uint8_t(std::min(div255(src.b * sa) + dst.b, 255)), dst.a};
+        case BlendFast::MultiplyKeepDstA:
+            return {uint8_t(div255(src.r * dst.r)), uint8_t(div255(src.g * dst.g)), uint8_t(div255(src.b * dst.b)), dst.a};
+        case BlendFast::LightenKeepDstA:
+            return {uint8_t(std::min(div255(src.r * dst.r) + dst.r, 255)), uint8_t(std::min(div255(src.g * dst.g) + dst.g, 255)),
+                    uint8_t(std::min(div255(src.b * dst.b) + dst.b, 255)), dst.a};
         case BlendFast::General: break;
         }
     }
@@ -868,10 +877,14 @@ void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
             const B16 s = load_bytes(&c[i]), d = load_bytes(&dst[i]), sa = spread<3>(s);
             B16 r;
             if (st.blend_fast == BlendFast::AdditiveSrcAKeepDstA) r = add_sat(mul255(s, sa), d);
+            else if (st.blend_fast == BlendFast::MultiplyKeepDstA) r = mul255(s, d);
+            else if (st.blend_fast == BlendFast::LightenKeepDstA) r = add_sat(mul255(s, d), d);
             else r = mix255(s, d, sa);
             switch (st.blend_fast) {
             case BlendFast::AlphaOverSrcA: r = choose(alpha, s, r); break;
             case BlendFast::AlphaOverKeepDstA:
+            case BlendFast::MultiplyKeepDstA:
+            case BlendFast::LightenKeepDstA:
             case BlendFast::AdditiveSrcAKeepDstA: r = choose(alpha, d, r); break;
             case BlendFast::AlphaOverOneMinusSrcA: r = choose(alpha, add_sat(s, mul255(d, invert(sa))), r); break;
             default: break;
@@ -892,18 +905,28 @@ void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
     }
 }
 
+// The depths are between 0 and 1 here.
 void fog_span(const State &st, int n, const Lane<float> &depth, Pixels &color) {
+    using namespace simd;
+    Lane<float> base, step;
+    Lane<int32_t> at;
+    const F4 one = splat(1.0f), last = splat(127.0f), whole = splat(2047.0f);
+    for (int k = 0; k < n; k += 4) {
+        const F4 d = simd::load(&depth.v[k]);
+        store(&at.v[k], truncate(least((st.fog_flip ? one - d : d) * splat(128.0f), last)));
+    }
     for (int k = 0; k < n; k++) {
-        const float at = (st.fog_flip ? 1.0f - depth[k] : depth[k]) * 128.0f;
-        const float i = std::isfinite(at) ? std::clamp(std::floor(at), 0.0f, 127.0f) : 0.0f;
-        const uint32_t e = (*st.fog_lut)[size_t(std::clamp(int(i), 0, 127))];
-        const float diff = float(int32_t(e << 19) >> 19) / 2047.0f;
-        const float raw = float((e >> 13) & 0x7FF) / 2047.0f + diff * (at - i);
-        const float f = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 0.0f;
-        Rgba &c = color[k];
-        c.r = uint8_t(f * c.r + (1.0f - f) * st.fog_color.r);
-        c.g = uint8_t(f * c.g + (1.0f - f) * st.fog_color.g);
-        c.b = uint8_t(f * c.b + (1.0f - f) * st.fog_color.b);
+        const uint32_t e = (*st.fog_lut)[size_t(at[k])];
+        step[k] = float(int32_t(e << 19) >> 19), base[k] = float((e >> 13) & 0x7FF);
+    }
+    const F4 r = splat(float(st.fog_color.r)), g = splat(float(st.fog_color.g)), b = splat(float(st.fog_color.b));
+    for (int k = 0; k < n; k += 4) {
+        const F4 d = simd::load(&depth.v[k]), x = (st.fog_flip ? one - d : d) * splat(128.0f);
+        const F4 raw = simd::load(&base.v[k]) / whole + simd::load(&step.v[k]) / whole * (x - to_float(simd::load(&at.v[k])));
+        const F4 f = least(most(raw, splat(0.0f)), one), left = one - f;
+        const B16 c = load_bytes(&color[k]);
+        const auto mixed = [&](I4 from, F4 to) { return truncate(f * to_float(from) + left * to); };
+        store_bytes(&color[k], pack_rgba(mixed(channel<0>(c), r), mixed(channel<1>(c), g), mixed(channel<2>(c), b), channel<3>(c)));
     }
 }
 
@@ -1175,6 +1198,10 @@ void latch_output_merger() {
                 else if (sf_a == 1 && df_a == 7) cur.blend_fast = BlendFast::AlphaOverOneMinusSrcA;
             } else if (sf_rgb == 6 && df_rgb == 1 && sf_a == 0 && df_a == 1) {
                 cur.blend_fast = BlendFast::AdditiveSrcAKeepDstA;
+            } else if (sf_rgb == 0 && df_rgb == 2 && sf_a == 0 && df_a == 1) {
+                cur.blend_fast = BlendFast::MultiplyKeepDstA;
+            } else if (sf_rgb == 4 && df_rgb == 1 && sf_a == 0 && df_a == 1) {
+                cur.blend_fast = BlendFast::LightenKeepDstA;
             }
         }
     }
@@ -1370,6 +1397,7 @@ void begin_draw() {
     if (cur.wide) {
         const uint32_t vis_h = shadow.vis_height ? shadow.vis_height : cur.orig_height;
         cur.wide_k = float(vis_h + 2u * uint32_t(shadow.margin)) / float(vis_h);
+        cur.full_width = std::fabs(2.0f * f24(regs[VIEWPORT_HEIGHT]) - float(vis_h)) <= 2.0f;
         cur.color = shadow.color, cur.depth = shadow.depth;
         cur.width = shadow.width, cur.height = shadow.height;
         cur.pad_y = shadow.pad_y;
@@ -1396,6 +1424,15 @@ void begin_draw() {
     if (cur.depth && cur.depth_test && !cur.stencil && cur.depth_func == 0) return;
     latch_tev();
     latch_rasterizer();
+    if (soft_shadows::due(cur.color && cur.depth)) { // the solid parts of the 3D are drawn
+        soft_shadows::View view;
+        const float zoom = cur.wide && cur.wide_k != 1.0f ? camera_zoom() : 1.0f;
+        if (soft_shadows::view_of(cur.vx, cur.half_w, float(cur.height) - cur.vy, -cur.half_h, zoom, view)) {
+            flush_draws();
+            soft_shadows::darken({cur.color, cur.depth, cur.width, cur.height, cur.color_format, cur.depth_format, cur.wide ? cur.scale : 1},
+                                 view, [](void (*work)(int, int)) { raster_pool().run_lanes(work); });
+        }
+    }
     triangles.clear();
     cur.skip = false;
 }
@@ -1403,6 +1440,11 @@ void begin_draw() {
 void end_draw() {
     if (gpu::active()) return gpu::end_draw();
     if (cur.skip || triangles.empty()) return;
+    if (!cur.fog && cur.depth && added_mist_allowed()) { // the PICA's own fog stage, with our table
+        cur.fog = true, cur.fog_flip = false;
+        cur.fog_color = {added_mist()->color[0], added_mist()->color[1], added_mist()->color[2], 255};
+        cur.fog_lut = added_mist()->table;
+    }
     for (const Triangle &t : triangles) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
     batch.push_back({cur, std::move(triangles)});
     triangles.clear();
@@ -1478,9 +1520,9 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         const bool allow_2d_stretch =
             (cur.screen == ScreenKind::Top) ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
                                             : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
-        const bool stretch_2d =
+        const bool stretch_2d = !draw_flat_world && (
             draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
-            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f);
+            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f));
         if (stretch_2d) {
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] *= cur.wide_k;
             ky = cur.wide_k;
@@ -1493,6 +1535,8 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         } else if (draw_anchor) { // 2D on the sides keeps its distance from the (new) screen edge
             for (int i = 0; i < 3; i++) in[i].a[POS + 1] += float(draw_anchor) * (cur.wide_k - 1.0f) * in[i].a[POS + 3];
             ky = cur.wide_k; // clipped at the wide screen's edges
+        } else if (cur.full_width) { // 2D in the middle may go beside it, as the sprites the game moves there do
+            ky = cur.wide_k;
         }
     }
     // clipping is only needed when a vertex is outside

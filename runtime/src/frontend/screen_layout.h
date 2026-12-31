@@ -293,6 +293,10 @@ struct ScreenLayoutInput {
     bool second_window = false;
     bool swap_screens = false;
     bool top_3d_focus = false; // dynamic Top promotion during Top-3D Hissatsu/cutscenes (Hybrid & Single only)
+    // Inazuma Eleven GO moves its action from one screen to the other: the screen that has it (top_3d_focus) takes
+    // the first place in every layout, and the small screen stays at the top, off the dialogues and the task's line.
+    bool action_first = false;
+    bool film_words = false; // ... and the bottom screen has a film's words only: over the film's lower edge, as subtitles
     bool pip = true;
     bool small_left = true;      // hybrid: the small screen on the window's left (video.wide_side), as on DS
     bool hide_blank_pip = false; // auto-hide solid-black secondary PiP in Single layout only
@@ -371,11 +375,12 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     if (in.second_window || in.layout == "second_window" || in.layout == "second-window" ||
         in.layout == "separate") {
         // Bottom touch screen carries the main 3D gameplay; top screen is the secondary monitor.
-        const int primary = in.swap_screens ? 0 : 1;
+        const int primary = in.swap_screens != (in.action_first && in.top_3d_focus) ? 0 : 1;
         const int secondary = 1 - primary;
-        out.w = W[primary];
+        // the window keeps its shape when the action changes screens
+        out.w = in.action_first ? std::max(W[0], W[1]) : W[primary];
         out.h = H;
-        out.rect[primary] = {0.0f, 0.0f, W[primary], H};
+        out.rect[primary] = {(out.w - W[primary]) / 2, 0.0f, W[primary], H};
         out.rect[secondary] = {0.0f, 0.0f, 0.0f, 0.0f};
         out.shown[primary] = true;
         out.shown[secondary] = false;
@@ -385,7 +390,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     }
 
     if (in.layout == "stacked") {
-        const int top = in.swap_screens ? 1 : 0;
+        const int top = in.swap_screens != (in.action_first && !in.top_3d_focus) ? 1 : 0;
         const int bot = 1 - top;
         out.w = std::max(W[0], W[1]);
         out.h = 2.0f * H;
@@ -398,7 +403,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
 
     if (in.layout == "side-by-side") {
         constexpr float kGap = 4.0f;
-        const int left = in.swap_screens ? 1 : 0;
+        const int left = in.swap_screens != (in.action_first && !in.top_3d_focus) ? 1 : 0;
         const int right = 1 - left;
         out.w = W[left] + kGap + W[right];
         out.h = H;
@@ -428,6 +433,15 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
                 inset = {inset.x + inset.w - most, inset.y + inset.h - h, most, h};
             }
             out.rect[big] = beside_pip(out.rect[big], inset, out.w);
+        } else if (automatic && in.film_words && small == 1) {
+            // their lines are all between these rows of the bottom screen; what is left out is black
+            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f;
+            const float wide = W[1] * kTall / kRows;
+            out.src[1].y = kFrom, out.src[1].h = kRows;
+            inset = {(out.w - wide) / 2, H - kTall - 4.0f, wide, kTall};
+            out.alpha[1] = 0.85f;
+        } else if (automatic && in.action_first) {
+            inset = raised_pip(inset, 1.0f);
         } else if (big == 1 && automatic && in.pip_up > 0.0f) {
             inset = raised_pip(inset, in.pip_up);
         }
@@ -510,8 +524,14 @@ inline bool window_to_logical(float win_w, float win_h, float canvas_w, float ca
 // Maps logical canvas coordinates to native bottom-screen touch coordinates [0, 320) x [0, 240).
 // When the bottom screen is widened (src[1].w > 320), the centered 4:3 touch area maps 1:1 and
 // touches in the widened left/right 3D margins clamp cleanly to 0 or 319.9999.
+// `beside` gets how far into a margin they are (below 0 on the left), 0 for the 4:3 area.
 // Returns false if the bottom screen is hidden, occluded by a top-screen PiP, or missed.
-inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, float &tx, float &ty) {
+inline int16_t beside_touch(float x) {
+    const int column = int(std::floor(x));
+    return int16_t(column - std::clamp(column, 0, BOTTOM_WIDTH - 1));
+}
+inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, float &tx, float &ty,
+                      int16_t *beside = nullptr) {
     if (!layout.shown[1]) return false;
     if (layout.framed && layout.first == 1 && layout.shown[0] && point_in_rect(layout.rect[0], lx, ly)) return false;
     const Rect &r = layout.rect[1];
@@ -521,15 +541,16 @@ inline bool map_touch(const ScreenLayoutResult &layout, float lx, float ly, floa
     const float ny = (ly - r.y) / r.h;
     const float margin = std::max(0.0f, (c.w - float(BOTTOM_WIDTH)) * 0.5f);
     tx = std::clamp(c.x + nx * c.w - margin, 0.0f, float(BOTTOM_WIDTH) - 1e-4f);
+    if (beside) *beside = beside_touch(c.x + nx * c.w - margin);
     ty = std::clamp(c.y + ny * c.h, 0.0f, float(SCREEN_HEIGHT) - 1e-4f);
     return true;
 }
 
 inline bool map_window_touch(const ScreenLayoutResult &layout, float win_w, float win_h, float wx, float wy, float &tx,
-                             float &ty) {
+                             float &ty, int16_t *beside = nullptr) {
     float lx = 0.0f, ly = 0.0f;
     if (!window_to_logical(win_w, win_h, layout.w, layout.h, wx, wy, lx, ly)) return false;
-    return map_touch(layout, lx, ly, tx, ty);
+    return map_touch(layout, lx, ly, tx, ty, beside);
 }
 
 } // namespace frontend

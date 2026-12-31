@@ -7,13 +7,16 @@
 
 #include "binder_view.h"
 #include "blog_view.h"
+#include "capsule_view.h"
 #include "equipment_view.h"
 #include "field_menu_view.h"
 #include "formation_view.h"
 #include "help_view.h"
 #include "index_view.h"
 #include "items_view.h"
+#include "lineup_view.h"
 #include "records_view.h"
+#include "relations_view.h"
 #include "save_view.h"
 #include "shirts_view.h"
 #include "shop_view.h"
@@ -21,10 +24,11 @@
 #include "techniques_view.h"
 #include "tournament_view.h"
 #include "train_view.h"
+#include "transfer_view.h"
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Tournament, Train, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Train, Capsule, Transfer, Lineup, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -41,10 +45,16 @@ struct View {
     RecordsView records;
     HelpView help;
     ShirtsView shirts;
+    RelationsView relations;
     TournamentView tournament;
     TrainView train;
+    CapsuleView capsule;
+    TransferView transfer;
+    LineupView lineup;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
+    bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Menu; } // which still looks at the stylus
+    bool talks() const { return kind == Kind::Transfer && transfer.step == TransferStep::Said; } // a click anywhere goes on, for the game
     bool typing() const { return (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }
 };
 
@@ -52,8 +62,8 @@ struct View {
 void install();
 
 // Whether they take the place of the game's screens.
-// `touch`: the window shows the touch screen.
-void set_on(bool value, bool touch);
+// `look`: the menus' theme (native_page.h), for the pages drawn in it. `touch`: the window shows the touch screen.
+void set_on(bool value, int look, bool touch);
 // Another state of the game was loaded.
 void state_loaded();
 
@@ -63,6 +73,8 @@ bool shown(View &out);
 void press(const View &view, int area);
 // The light of the button that takes the place of the field's bag; 0: there is none.
 float menu_button();
+// The game has faded its two screens to black.
+bool dark();
 // Once: the line of the settings was chosen in the field's menu; the pause menu has them (game_settings.h).
 bool settings_asked();
 

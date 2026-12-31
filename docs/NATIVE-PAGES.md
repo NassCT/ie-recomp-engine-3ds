@@ -9,6 +9,49 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 `[video] interface` of an older file no longer counts and leaves it at its first save. The letters have their own setting
 (REDRAWN-PICTURES.md).
 
+## In the menu themes
+
+`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
+pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers and the line-ups have a page with a theme only.
+The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
+
+| File (`runtime/src/frontend`) | What |
+|---|---|
+| `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
+| `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
+| `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+
+The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
+each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
+
+The field's menu covers the game's picture and shows the four who walk with the hero (their uids: `kMatch + 0x4CC`, two bytes each); the
+bag that opens it stays the game's. Under a themed page the small screen keeps its place (`covered_until`, `sdl.cpp`). Seen on 2026-12-31: the four looks, its lists by
+button and mouse, the third one with the story's bits put in memory, the openings and closings frame by frame, German in 4:3 and 21:9.
+
+A page closed stays black for three frames (`Screen::leave`), or the frame of the game's small screen would flash before the
+next one. High contrast gives the dark cards on black. A window that is not 16:9 keeps the sheet whole, the ground goes on around it.
+
+Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught, given, thrown away and
+sold for real, a real save; the openings and closings frame by frame; 4:3, 21:9; the second window. Not seen: a real gamepad or touch screen, Windows, the other editions.
+
+**The capsule machines** are the first page where the game's screen keeps its buttons and stylus methods:
+they also move it from a state to the next (`+0x1F6`: 2 choose, 4 coin in, 5 and 6 turning, 7 fallen, 9 "call them?", 10 "give up?", 11 an item), and the stylus one drives the coin.
+`Where::live` says so: the hook of the buttons puts there the one button the page asks for (`gives`), the arrows then A for a click. The draw, the coins spent, the player who joins
+stay the game's. Seen on 2026-12-31: the four looks by buttons, Inazuma by mouse alone, a player who joined the team, one refused, German in 4:3 and 21:9; the item and the empty
+machine were put in memory. After "Yes" with a full club, the game's own screen comes, without a theme.
+
+**The transfers** (the left terminal of the dormitory) are two such screens. The teams: `+0xFD8` its state (4 a menu opens, 5 it waits, 6 it leaves), `+0xFD9` 0 the list or 3 the question,
+`+8` the page of six and `+0xFA4` the line in it, 60 bytes a team from `+0x6C` (name, number at 52, open at 58). The players: `+0x14` its state (6, 7, 8 the same team again, 10 it leaves),
+`+0x15` 0 the list, 1 "invite them?", 2 another search, 3 the price; `+0xAC` how many, `+0xB4` 8 bytes each (uid, price line). What they say is the text of the game's box (`0x08B317C8`).
+A page of the game's list is a column of ours. After its last words the screen leaves on a press the game's box takes: `View::talks` gives it the click.
+
+**The line-ups** (Infos, `Composition`): one screen for Solo, one for the three Multi (which one: `0x08B41AE2`, 0 to 2). Both keep the 16 of the team and 104 lines of players, 88 bytes a line in Solo
+and 80 in Multi, and the cursor as a list, a line of 8, a scroll and a page (`Fields` in `lineup_page.cpp`). `+0x70` their state (5 a menu opens, 6 it waits), `+0x71` 0 choose, 1 one is held, 2 the swap shows,
+3 (Multi, by Y) "keep the Solo team?", which copies it. Solo exchanges two of the team, or one of them with one from outside; Multi the second alone. A column of the page is two pages of the game's list:
+to go anywhere in a button or two, the page writes the list's page, or its line, one short of the target and gives R or an arrow. Seen on 2026-12-31: the four looks, a swap in Solo and in Multi, the copy,
+by buttons and by mouse, German in 4:3 and 21:9, the openings and closings frame by frame. Not seen: the times the story asks for a player there, an empty place of the team.
+
 ## How it works
 
 Unlike on DS, **the game's screen still runs** and the page stands in front of it. `game/native_page.cpp` hooks five
@@ -42,8 +85,12 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/blog_page.cpp`, `blog_rules.h` | the blog; its rules: `test_blog_rules` |
 | `game/records_page.cpp` | the records |
 | `game/shirts_page.cpp` | the shirts |
+| `game/relations_page.cpp`, `relations_rules.h` | the relations' map (a terminal of the dormitory): who can join, what it costs, the chests; its rules: `test_relations_rules` |
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
 | `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
+| `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
+| `game/transfer_page.cpp`, `transfer_view.h` | the transfers: the teams, then the players of one of them |
+| `game/lineup_page.cpp`, `lineup_view.h` | the line-ups, Solo and Multi 1 to 3 |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |

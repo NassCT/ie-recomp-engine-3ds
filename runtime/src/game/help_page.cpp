@@ -35,6 +35,7 @@ constexpr Screen::Where kHelp = {
     .ready = 4,
     .state = 0x34,
     .plain = ~0u,
+    .themed = true,
 };
 constexpr uint32_t kState = 0x34, kLeaving = 5;
 constexpr uint32_t kFadeOut = kModule + 0x18BE10u; // (frames)

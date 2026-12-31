@@ -214,6 +214,8 @@ struct FilmSprites {
     bool goal() const { return word || score; }
 };
 FilmSprites film_sprites(const button_play::Memory &m, uint32_t manager);
+// The match seen from above is on the small screen, in play or placed.
+bool seen_from_above(const button_play::Memory &m, uint32_t manager);
 
 // Takes the command at `place` of the list, with the game's own handler of its button: it refuses with its own sound
 // what it refuses. False when the game does not wait for one, or for a shot on its way: that handler is not a function

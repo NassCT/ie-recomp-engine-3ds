@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# The C and C++ runtimes go inside the Windows program: a PC without Microsoft's "Visual C++ Redistributable"
+# has no MSVCP140.dll or VCRUNTIME140.dll, and Windows then refuses to start it (tools/check_package.py checks it).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 required)" OFF)
 
 # The fibers guest threads and Level-5's tasks run on (runtime/src/kernel/fiber.cpp); MSVC has no
@@ -82,6 +86,9 @@ add_library(runtime OBJECT
     runtime/src/frontend/match_hud.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/capsule_page.cpp
+    runtime/src/game/transfer_page.cpp
+    runtime/src/game/lineup_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp
@@ -96,6 +103,7 @@ add_library(runtime OBJECT
     runtime/src/game/blog_page.cpp
     runtime/src/game/records_page.cpp
     runtime/src/game/help_page.cpp
+    runtime/src/game/relations_page.cpp
     runtime/src/game/shirts_page.cpp
     runtime/src/game/tournament_page.cpp
     runtime/src/game/train_page.cpp
@@ -109,6 +117,9 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/wide_field.cpp
+    runtime/src/game/go_walk.cpp
+    runtime/src/game/ground_marks_hook.cpp
     runtime/src/game/pages.cpp
     runtime/src/game/hidden_sprites.cpp
     runtime/src/game/control_words.cpp
@@ -159,6 +170,7 @@ add_library(runtime OBJECT
     runtime/src/memory.cpp
     runtime/src/mods.cpp
     runtime/src/platform.cpp
+    runtime/src/resume_file.cpp
     runtime/src/savestate.cpp
     runtime/src/video/gpu/gpu.cpp
     runtime/src/video/letters.cpp
@@ -166,6 +178,8 @@ add_library(runtime OBJECT
     runtime/src/video/pica.cpp
     runtime/src/video/picture_labels.cpp
     runtime/src/video/picture_lines.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/raster.cpp
@@ -327,6 +341,41 @@ if(NOT WIN32)
     add_test(NAME test_host_pages_16k COMMAND test_host_pages)
     set_tests_properties(test_host_pages_16k PROPERTIES ENVIRONMENT "NTR_HOST_PAGE=16384")
 endif()
+add_executable(test_weather runtime/tests/test_weather.cpp)
+target_include_directories(test_weather PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather COMMAND test_weather)
+add_executable(test_weather_volume runtime/tests/test_weather_volume.cpp)
+target_include_directories(test_weather_volume PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_volume PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_volume PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_volume COMMAND test_weather_volume)
+
+add_executable(test_weather_sound runtime/tests/test_weather_sound.cpp)
+target_include_directories(test_weather_sound PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_sound PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_sound PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_sound COMMAND test_weather_sound)
+
+add_executable(test_daylight runtime/tests/test_daylight.cpp)
+target_include_directories(test_daylight PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_daylight PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_daylight PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_daylight COMMAND test_daylight)
+
 add_executable(test_ie_config
     runtime/tests/test_ie_config.cpp
     runtime/src/frontend/ie_config.cpp
@@ -415,6 +464,15 @@ else()
 endif()
 add_test(NAME test_kernel_fs COMMAND test_kernel_fs)
 
+add_executable(test_resume_file runtime/tests/test_resume_file.cpp runtime/src/resume_file.cpp)
+target_include_directories(test_resume_file PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_resume_file PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_resume_file PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_resume_file COMMAND test_resume_file)
+
 add_executable(test_video_cro
     runtime/tests/test_video_cro.cpp
     runtime/src/log.cpp
@@ -427,6 +485,8 @@ add_executable(test_video_cro
     runtime/src/hle/gsp.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -458,6 +518,7 @@ add_executable(test_wave4_hle
     runtime/src/hle/frd.cpp
     runtime/src/hle/shared_font.cpp
     runtime/src/hle/hid.cpp
+    runtime/src/game/go_walk.cpp
     runtime/src/hle/dsp.cpp
     runtime/src/audio/dsp_hle.cpp
 )
@@ -722,6 +783,16 @@ else()
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
 
+add_executable(test_gpu_pipelines_ahead runtime/tests/test_gpu_pipelines_ahead.cpp)
+target_include_directories(test_gpu_pipelines_ahead PRIVATE runtime/src)
+target_link_libraries(test_gpu_pipelines_ahead PRIVATE Threads::Threads)
+if(MSVC)
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_pipelines_ahead PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_pipelines_ahead COMMAND test_gpu_pipelines_ahead)
+
 add_executable(test_gpu_self_test runtime/tests/test_gpu_self_test.cpp)
 target_include_directories(test_gpu_self_test PRIVATE runtime/src)
 if(MSVC)
@@ -746,6 +817,8 @@ add_executable(test_pica_padded_targets
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -767,6 +840,36 @@ else()
     target_link_libraries(test_pica_padded_targets PRIVATE m)
 endif()
 add_test(NAME test_pica_padded_targets COMMAND test_pica_padded_targets)
+
+add_executable(test_soft_shadows
+    runtime/tests/test_soft_shadows.cpp
+    runtime/src/log.cpp
+    runtime/src/memory.cpp
+    runtime/src/video/lighting.cpp
+    runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
+    runtime/src/video/gx_capture.cpp
+    runtime/src/video/transfer.cpp
+    runtime/src/video/shader.cpp
+    runtime/src/video/texture.cpp
+    runtime/src/game/control_words.cpp
+    runtime/src/video/raster.cpp
+    runtime/src/video/widescreen.cpp
+)
+target_include_directories(test_soft_shadows PRIVATE runtime/src runtime/include)
+target_compile_definitions(test_soft_shadows PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_soft_shadows PRIVATE Threads::Threads)
+if(WIN32)
+    target_compile_definitions(test_soft_shadows PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_soft_shadows PRIVATE /W4)
+else()
+    target_compile_options(test_soft_shadows PRIVATE -Wall -Wextra)
+    target_link_libraries(test_soft_shadows PRIVATE m)
+endif()
+add_test(NAME test_soft_shadows COMMAND test_soft_shadows)
 
 add_executable(test_second_window
     runtime/tests/test_second_window.cpp
@@ -843,6 +946,8 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/memory.cpp
         runtime/src/video/lighting.cpp
         runtime/src/video/pica.cpp
+        runtime/src/video/pitch_marks.cpp
+        runtime/src/video/soft_shadows.cpp
         runtime/src/video/gx_capture.cpp
         runtime/src/video/transfer.cpp
         runtime/src/video/shader.cpp
@@ -866,6 +971,10 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
 endforeach()
 target_compile_definitions(test_pica_perf_equiv_plain PRIVATE PICA_PLAIN_SIMD)
 
+add_executable(test_simd4 runtime/tests/test_simd4.cpp runtime/tests/simd4_plain.cpp)
+target_include_directories(test_simd4 PRIVATE runtime/src)
+add_test(NAME test_simd4 COMMAND test_simd4)
+
 # Draws a recording of the game's GPU work (docs/development/RENDERER-BENCH.md); built on request:
 # cmake --build build --target bench_gx
 add_executable(bench_gx EXCLUDE_FROM_ALL
@@ -874,6 +983,8 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/memory.cpp
     runtime/src/video/lighting.cpp
     runtime/src/video/pica.cpp
+    runtime/src/video/pitch_marks.cpp
+    runtime/src/video/soft_shadows.cpp
     runtime/src/video/gx_capture.cpp
     runtime/src/video/transfer.cpp
     runtime/src/video/shader.cpp
@@ -1006,6 +1117,14 @@ else()
     target_compile_options(test_match_view PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_match_view COMMAND test_match_view)
+
+# what the techniques leave on the pitch: the rules alone
+add_executable(test_ground_marks runtime/tests/test_ground_marks.cpp)
+target_include_directories(test_ground_marks PRIVATE runtime/src)
+if(NOT MSVC)
+    target_compile_options(test_ground_marks PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_ground_marks COMMAND test_ground_marks)
 
 # the matches from the buttons: the logic, over a made-up memory
 add_executable(test_button_play
@@ -1232,6 +1351,20 @@ else()
 endif()
 add_test(NAME test_index_rules COMMAND test_index_rules)
 
+add_executable(test_relations_rules
+    runtime/tests/test_relations_rules.cpp
+)
+target_include_directories(test_relations_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_relations_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_relations_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_relations_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_relations_rules COMMAND test_relations_rules)
+
 add_executable(test_binder_rules
     runtime/tests/test_binder_rules.cpp
 )
@@ -1361,6 +1494,23 @@ else()
 endif()
 add_test(NAME test_closed_services COMMAND test_closed_services)
 
+add_executable(test_wide_field runtime/tests/test_wide_field.cpp)
+target_include_directories(test_wide_field PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_wide_field PRIVATE /W4)
+else()
+    target_compile_options(test_wide_field PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_wide_field COMMAND test_wide_field)
+add_executable(test_page_surround runtime/tests/test_page_surround.cpp)
+target_include_directories(test_page_surround PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_page_surround PRIVATE /W4)
+else()
+    target_compile_options(test_page_surround PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_page_surround COMMAND test_page_surround)
+
 add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
 target_include_directories(test_link_plus PRIVATE runtime/src)
 if(MSVC)
@@ -1369,6 +1519,15 @@ else()
     target_compile_options(test_link_plus PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_link_plus COMMAND test_link_plus)
+
+add_executable(test_go runtime/tests/test_go.cpp)
+target_include_directories(test_go PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_go PRIVATE /W4)
+else()
+    target_compile_options(test_go PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_go COMMAND test_go)
 
 add_executable(test_level5
     runtime/tests/test_level5.cpp
@@ -1386,6 +1545,7 @@ add_executable(test_mods
     runtime/tests/test_mods.cpp
     runtime/src/audio/sad.cpp
     runtime/src/mods.cpp
+    runtime/src/resume_file.cpp
     runtime/src/frontend/session.cpp
     runtime/src/frontend/ie_config.cpp
     runtime/src/dump.cpp

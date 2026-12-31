@@ -6,6 +6,7 @@
 #include "service.h"
 
 #include "frontend/frontend.h"
+#include "game/go_walk.h"
 #include "log.h"
 #include "memory.h"
 
@@ -31,6 +32,7 @@ struct TouchLatch {
     static constexpr uint64_t MAX_NS = 400000000;
     bool shown = false;            // what the game is told
     uint16_t x = 0, y = 0;         // where, while shown
+    int16_t beside = 0;
     int since_frame = 0;           // the game frame the current state began at
     uint64_t since_ns = 0;
 
@@ -41,9 +43,9 @@ struct TouchLatch {
         if (in.touching != shown && held_long_enough) {
             shown = in.touching, since_frame = frame, since_ns = now_ns;
         }
-        if (shown && in.touching) x = in.touch_x, y = in.touch_y;
+        if (shown && in.touching) x = in.touch_x, y = in.touch_y, beside = in.touch_beside;
         in.touching = shown;
-        if (shown) in.touch_x = x, in.touch_y = y;
+        if (shown) in.touch_x = x, in.touch_y = y, in.touch_beside = beside;
     }
 };
 
@@ -108,6 +110,8 @@ struct Hid : Service {
         }();
         if (env_latch || frontend::is_headless() || frontend::is_scripted_input())
             touch_latch.apply(in, kernel::ticks_to_ns(now));
+        frontend::game_touch_beside.store(in.touching ? in.touch_beside : 0, std::memory_order_relaxed);
+        game::go_walk::frame(in.buttons);
 
         // pad: header (ticks, index, raw state, circle pad) and 8 entries of 0x10 bytes at 0x28
         pad_index = (pad_index + 1) % 8;

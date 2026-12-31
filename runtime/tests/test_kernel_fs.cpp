@@ -130,6 +130,7 @@ namespace {
 std::filesystem::path g_test_state_dir;
 bool g_test_ie_recomp_mode = true;
 std::map<std::string, std::shared_ptr<hle::Service>> g_services;
+std::map<std::string, std::shared_ptr<hle::Service> (*)()> g_dynamic; // what a savestate makes again
 } // namespace
 
 Dump &dump() {
@@ -159,7 +160,7 @@ void handle_request(std::unique_lock<std::mutex> &, Ctx *, Service &) {}
 }
 void Request::push_static_buffer(Response &, uint32_t, const void *, uint32_t) {}
 uint32_t Request::static_buffer_size(uint32_t) const { return 0; }
-void register_dynamic(const char *, std::shared_ptr<Service> (*)()) {}
+void register_dynamic(const char *kind, std::shared_ptr<Service> (*make)()) { g_dynamic[kind] = make; }
 void service_ref(state::Io &, std::shared_ptr<Service> &) {}
 bool is_valid_shared_font(const std::vector<uint8_t> &) { return false; }
 bool relocate_shared_font(std::vector<uint8_t> &, uint32_t) { return false; }
@@ -1637,6 +1638,101 @@ void test_save_store() {
     };
     static std::atomic<int> told{0};
     hle::fs::set_save_write_callback([](const stdfs::path &, uint64_t bytes) { told += bytes == 65536; });
+    // Loading a state with the disk untouched: the save opens as it is, or the load is refused; no file changes.
+    {
+        const auto disk = [&] {
+            std::map<std::string, std::string> all;
+            for (const auto &e : stdfs::recursive_directory_iterator(g_test_state_dir))
+                all[e.path().string()] = e.is_regular_file() ? file(e.path()) : "";
+            return all;
+        };
+        const auto state_of = [&](hle::Service &s) {
+            std::vector<uint8_t> bytes;
+            state::Io io(bytes, false);
+            s.state(io);
+            CHECK(io.ok());
+            return bytes;
+        };
+        const auto load = [&](std::vector<uint8_t> bytes, bool untouched, const char *kind = "fs.file") {
+            auto made = g_dynamic.at(kind)();
+            state::Io io(bytes, true);
+            io.disk_untouched = untouched;
+            made->state(io);
+            return io.ok() ? made : nullptr;
+        };
+        const auto refused = [&](const std::vector<uint8_t> &bytes) {
+            const auto was = disk();
+            const bool no = !load(bytes, true);
+            return no && disk() == was;
+        };
+        f = open();
+        const std::vector<uint8_t> whole = state_of(*f);
+        run(*f, {(0x0808u << 16)});
+        f = nullptr;
+        auto was = disk();
+        f = load(whole, true);
+        CHECK(f && disk() == was);
+        CHECK(run(*f, {(0x0802u << 16) | (3u << 6) | 2u, 0u, 0u, 16u, 0u, BUF}, out) == kernel::RESULT_OK);
+        CHECK(out[2] == 16 && *mem::ptr(BUF) == 'c');
+        // what the game wrote and the disk does not have yet is not put aside for an older state
+        std::memset(mem::ptr(BUF), 'c', 16);
+        CHECK(run(*f, {(0x0803u << 16) | (4u << 6) | 2u, 0u, 0u, 16u, 0u, 0u, BUF}) == kernel::RESULT_OK);
+        CHECK(refused(whole));
+        CHECK(run(*f, {(0x0808u << 16)}) == kernel::RESULT_OK);
+        f = nullptr;
+        same('c');
+        // one of the two files gone, cut, or different; a commit under way
+        const std::string bytes_dat = file(dat), bytes_ours = file(ours);
+        const auto put = [](const stdfs::path &p, const std::string &b) { std::ofstream(p, std::ios::binary) << b; };
+        stdfs::remove(dat);
+        CHECK(refused(whole));
+        put(dat, bytes_dat.substr(0, 100));
+        CHECK(refused(whole));
+        put(dat, std::string(65536, 'q'));
+        CHECK(refused(whole));
+        put(dat, bytes_dat);
+        stdfs::remove(ours);
+        CHECK(refused(whole));
+        put(ours, bytes_ours.substr(0, bytes_ours.size() / 2));
+        CHECK(refused(whole));
+        put(ours, bytes_ours);
+        put(stdfs::path(ours) += ".part", "1 2");
+        CHECK(refused(whole));
+        stdfs::remove(stdfs::path(ours) += ".part");
+        CHECK(load(whole, true) != nullptr);
+
+        // a plain file, which no store keeps
+        const auto text = [](std::vector<uint8_t> &b, const std::string &s) {
+            const uint64_t n = s.size();
+            b.insert(b.end(), reinterpret_cast<const uint8_t *>(&n), reinterpret_cast<const uint8_t *>(&n) + 8);
+            b.insert(b.end(), s.begin(), s.end());
+        };
+        const auto plain = [&](const std::string &path) {
+            std::vector<uint8_t> b(5 + 8 + 1); // the flags, the bytes written, writable
+            b.back() = 1;
+            text(b, path);
+            return b;
+        };
+        put(g_test_state_dir / "other.bin", "hello");
+        was = disk();
+        CHECK(load(plain("@state/other.bin"), true) != nullptr && disk() == was);
+        CHECK(refused(plain("@state/missing.bin")) && refused(plain("@state/none/missing.bin")));
+        CHECK(refused(plain("@state/../ie3_outside.bin")) && refused(plain("")) && refused(plain("@state/game")));
+        const stdfs::path outside = stdfs::temp_directory_path() / "ie3_test_kernel_fs_outside.bin";
+        put(outside, "keep");
+        CHECK(refused(plain("@state/../" + outside.filename().string())) && refused(plain(outside.string())));
+#ifndef _WIN32
+        stdfs::create_symlink(outside, g_test_state_dir / "link.bin");
+        CHECK(refused(plain("@state/link.bin")));
+        stdfs::remove(g_test_state_dir / "link.bin");
+#endif
+        CHECK(file(outside) == "keep");
+        stdfs::remove(outside);
+        // the quick slots go on as before
+        CHECK(load(plain("@state/missing.bin"), false) != nullptr && stdfs::exists(g_test_state_dir / "missing.bin"));
+        stdfs::remove(g_test_state_dir / "missing.bin");
+    }
+
     f = open(); // the game has its save open while the disk goes away
     refuse(true);
     std::memset(mem::ptr(WHOLE), 'd', 65536);
@@ -1689,6 +1785,18 @@ void test_save_store() {
     hle::fs::set_save_store(nullptr);
     stdfs::remove_all(g_test_state_dir, ec);
 }
+
+// Which loads wait for the game's pictures (GO), and until when.
+void test_large_loads_wait_for_the_game() {
+    using namespace hle::fs;
+    CHECK(load_waits(0x10000, 12) && load_waits(714020, 12));
+    CHECK(!load_waits(0xFFFF, 12));   // small files and music streams come at once
+    CHECK(!load_waits(714020, 1));    // the main thread waits for its own load
+    CHECK(load_held(0, 0) && load_held(1, 199999999)); // the picture under way does not count
+    CHECK(!load_held(2, 0));
+    CHECK(!load_held(0, 200000000));  // the game shows nothing: it goes on all the same
+}
+
 // A library applet (the network agreement of IE3's StreetPass page): the game waits until it is registered, asks it for a
 // block to keep the screens in, starts it, and waits for its end. Each wait had no end when the answer never came.
 void test_library_applet_answers() {
@@ -1772,6 +1880,7 @@ int main() {
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();
+    test_large_loads_wait_for_the_game();
     test_library_applet_answers();
     test_loaded_state_keeps_the_handover_request();
     std::printf("test_kernel_fs: ok\n");

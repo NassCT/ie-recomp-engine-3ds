@@ -24,6 +24,10 @@
         }                                                                                                              \
     } while (0)
 
+namespace kernel {
+uint64_t ticks() { return 0; }
+}
+
 // Minimal GPU stubs so this test links cleanly without SDL3 (works under CLOCKWORK_TESTS_ONLY=ON).
 namespace pica::gpu {
 Costs costs{};
@@ -34,6 +38,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
 void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void drifting(uint32_t) {}
 void end_draw() {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
@@ -626,7 +631,17 @@ void test_transfer_row_offset() {
     CHECK(transfer_row_offset(A, 256, 512, 4, A + 104u * ROW, 256, 4, 240, 400) == 104);
 }
 
+void test_screen_quarter() {
+    using pica::screen_quarter;
+    // the four corners of IE3's dark veil
+    CHECK(screen_quarter(-1, 0, 0, 1) && screen_quarter(0, 1, 0, 1) && screen_quarter(-1, 0, -1, 0) && screen_quarter(0, 1, -1, 0));
+    // the whole screen, a half, a card a few pixels short of the middle or of the corner
+    CHECK(!screen_quarter(-1, 1, -1, 1) && !screen_quarter(-1, 1, 0, 1) && !screen_quarter(0, 1, -1, 1));
+    CHECK(!screen_quarter(0.02f, 1, 0, 1) && !screen_quarter(0, 0.98f, 0, 1) && !screen_quarter(0, 1, -0.5f, 0.5f));
+}
+
 int main() {
+    test_screen_quarter();
     test_pure_classification();
     test_transfer_row_offset();
     test_padded_software_widescreen_and_scale();

@@ -34,6 +34,7 @@ constexpr Screen::Where kMoves = {
     .ready = 5,
     .state_size = 1,
     .plain = 1, // the player's six
+    .themed = true,
 };
 
 // Of the screen.

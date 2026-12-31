@@ -17,12 +17,15 @@
 #include "frontend/frontend.h"
 #include "hidden_sprites.h"
 #include "native_page.h"
+#include "portrait.h"
 #include "roster.h"
 
 namespace game::field_menu {
 namespace {
 
+using native::kFading;
 using native::kModule;
+using native::light;
 using native::memory;
 
 // --- The game's lists ----------------------------------------------------------------------------------------------
@@ -81,8 +84,6 @@ constexpr uint32_t kDeep = 8;
 
 constexpr uint32_t kPoints = 0x08B40F30u; // the prestige, then the friendship
 constexpr uint32_t kObjective = 0x08B37F4Au, kObjectiveSize = 64;
-constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, which the field waits for; the touch screen's at +8
-constexpr uint32_t kFade = kFading + 10; // how far that one is from its own light: -256 all black, 256 all white
 
 // The field: its state, and the bag in it: +2 the button it gives, +6 its sprite, +8 shown.
 constexpr uint32_t kField = 0x08B1E4CCu, kFieldClass = 0x00F3E8A8u, kFieldState = 12, kFieldReady = 13, kBag = 0x1AAu, kButtonX = 0x400;
@@ -114,12 +115,12 @@ uint32_t bag_sprite() { // 0: not shown
 }
 
 bool fading() { return memory.u8(kFading) || memory.u8(kFading + 8); }
-float light() { return 1 - std::min(std::abs(float(int16_t(memory.u16(kFade)))) / 256, 1.0f); }
 
 // --- A click, on the game's thread ---------------------------------------------------------------------------------
 
 std::atomic<bool> g_on{true};
-bool drawn() { return native::is_on() && g_on.load(std::memory_order_relaxed); }
+// With a theme too, over the whole window; the bag then stays the game's.
+bool drawn() { return (native::is_on() || native::look()) && g_on.load(std::memory_order_relaxed); }
 
 std::mutex g_lock; // over what the window's thread gives and reads
 int g_area = -1;
@@ -257,6 +258,28 @@ void read_team(const native::Game &game, MenuTeam &out) {
     if (out.emblem.id != kEmblemId + uint32_t(emblem)) out.emblem = team_emblem(emblem), out.emblem.id = kEmblemId + uint32_t(emblem);
 }
 
+constexpr uint32_t kWalkers = roster::kMatch + 0x4CC; // the uids of the four who walk with the hero, two bytes each
+
+void read_walkers(MenuWalker (&out)[4]) {
+    const roster::Shirt shirt = roster::shirt(memory);
+    const auto ours = roster::entries(memory);
+    int n = 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint16_t uid = memory.u16(kWalkers + 2 * i) & 0xFFF;
+        const auto at = std::find_if(ours.begin(), ours.end(), [&](const auto &one) { return one.first == uid; });
+        const std::optional<roster::Person> who = uid && at != ours.end() ? roster::person(memory, at->second) : std::nullopt;
+        if (!who) continue;
+        MenuWalker &w = out[n++];
+        if (w.player.uid != who->uid) w.player = {}, w.player.uid = who->uid, w.player.name = roster::nickname(memory, who->entry);
+        w.player.position = who->position, w.player.element = who->element, w.player.level = who->level;
+        w.fp = who->fp, w.fp_max = who->fp_max, w.tp = who->tp, w.tp_max = who->tp_max;
+        Portrait face;
+        portrait(memory, *who, shirt, true, face);
+        w.player.picture_id = face.id, w.player.picture = std::move(face.picture);
+    }
+    for (; n < 4; n++) out[n] = {};
+}
+
 void read(Ctx *ctx) {
     static FieldMenuView now;
     static bool was_open = false; // the words are read again each time it opens
@@ -270,25 +293,27 @@ void read(Ctx *ctx) {
             std::vector<uint8_t> letters(kObjectiveSize);
             for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
             now.objective = file_text(letters, 0, letters.size());
+            for (MenuWalker &who : now.walkers) who = {};
         }
         now.cursor.clear();
         for (uint32_t level = 0; level < depth(); level++) now.cursor.push_back(chosen_at(level));
         now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
         now.light = light();
         read_team(game, now.team);
+        read_walkers(now.walkers);
     }
     std::lock_guard lk(g_lock);
     if (open) g_view = now;
     if (!open || !was_open || fading()) g_area = -1; // too late: it would be played when the player comes back
     was_open = g_open = open;
-    g_bag = on && bag_sprite() ? light() : 0;
+    g_bag = on && native::is_on() && bag_sprite() ? light() : 0;
     g_frame = frontend::game_frame_count();
 }
 
 // The veil, the windows, the box of points and the bag.
 void hide(std::vector<int> &out) {
     if (!drawn()) return;
-    if (const uint32_t bag = bag_sprite()) out.push_back(int(bag));
+    if (const uint32_t bag = native::is_on() ? bag_sprite() : 0) out.push_back(int(bag));
     if (!known()) return;
     out.push_back(int(memory.u32(kMenu + kVeil)));
     if (const uint32_t box = memory.readable(kPointsBox, 4) ? memory.u32(kPointsBox) : 0; box && memory.readable(box, 12))
@@ -327,6 +352,8 @@ void press(int area) {
     std::lock_guard lk(g_lock);
     if (g_open) g_area = area;
 }
+
+bool dark() { return memory.readable(kFading, 16) && light() <= 0 && light(kFading) <= 0; }
 
 bool settings_asked() { return g_settings.exchange(false); }
 

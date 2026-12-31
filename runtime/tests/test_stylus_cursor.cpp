@@ -47,6 +47,22 @@ static void test_movement() {
     CHECK(near(st.x, x));
 }
 
+// in widescreen, the cursor goes beside the 4:3 area: the game's point stays at its edge
+static void test_beside() {
+    StylusCursor st;
+    st.accelerate = false;
+    st.speed = 4;
+    st.reach = 54;
+    CHECK(st.touch_beside() == 0);
+    for (int i = 0; i < 200; i++) st.tick(1.0f, 0.0f, false, false, 0);
+    CHECK(st.touch_x() == 319 && st.touch_beside() == 54);
+    for (int i = 0; i < 200; i++) st.tick(-1.0f, 0.0f, false, false, 0);
+    CHECK(st.touch_x() == 0 && st.touch_beside() == -54);
+    st.reach = 0; // widescreen turned off
+    st.tick(0.0f, 0.0f, false, false, 0);
+    CHECK(st.touch_x() == 0 && st.touch_beside() == 0);
+}
+
 static void test_acceleration() {
     StylusCursor slow, fast;
     slow.accelerate = false;
@@ -94,6 +110,7 @@ static void test_draw_point() {
 int main() {
     test_names();
     test_movement();
+    test_beside();
     test_acceleration();
     test_touch_and_tap();
     test_draw_point();

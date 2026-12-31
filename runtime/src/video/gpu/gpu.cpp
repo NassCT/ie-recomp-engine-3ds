@@ -20,6 +20,7 @@
 #include "headroom.h"
 #include "blend_const.h"
 #include "in_flight.h"
+#include "pipelines_ahead.h"
 #include "self_test.h"
 #include "shader_select.h"
 #include "smooth_clock.h"
@@ -36,6 +37,7 @@
 #include "video/picture_lines.h"
 #include "video/picture_words.h"
 #include "video/redraw.h"
+#include "video/soft_shadows.h"
 
 #include <SDL3/SDL.h>
 
@@ -134,6 +136,7 @@ struct Surface {
     bool reload; // guest memory has content the texture lacks
     bool fresh;  // just created: cleared before first use (GPU memory starts with leftovers)
     bool drawn;  // the GPU drew into it since guest memory last had its contents
+    bool sampled = false; // depth: a shader reads it (soft shadows)
     bool solid_black = false; // cleared to RGB(0,0,0) via memory_fill, or under a black veil, and nothing drawn since
     // guest memory when it and the texture last agreed (loaded, downloaded or filled): if it
     // changes, the CPU put something else there (memory is reused, e.g. for streamed map data)
@@ -218,6 +221,12 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
 }
 
 void out_of_gpu_memory();
+bool soft_shadows_here();
+
+SDL_GPUTextureUsageFlags surface_usage(const Surface &s) {
+    if (!s.depth) return SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    return SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | (s.sampled ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0);
+}
 
 SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
@@ -231,20 +240,20 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     requested_enhancement(&req_margin, &scale);
     const int margin = active_widescreen_margin(tg.screen);
     const uint32_t vis_h = tg.visible_h ? tg.visible_h : h;
+    const bool sampled = depth && soft_shadows_here();
     for (auto &s : surfaces)
-        if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth &&
+        if (s->addr == addr && s->width == w && s->height == h && s->format == format && s->depth == depth && s->sampled == sampled &&
             s->scale == scale && s->margin == margin && s->screen == tg.screen && s->vis_height == vis_h) {
             s->last_used = use_clock;
             return s.get();
         }
     auto s = std::make_unique<Surface>();
-    s->addr = addr, s->width = w, s->height = h, s->format = format, s->depth = depth;
+    s->addr = addr, s->width = w, s->height = h, s->format = format, s->depth = depth, s->sampled = sampled;
     s->screen = tg.screen, s->vis_height = vis_h, s->pad_y = tg.pad_y;
     s->scale = scale, s->margin = margin;
     s->tw = w * uint32_t(scale), s->th = (h + 2 * uint32_t(margin)) * uint32_t(scale);
     const auto kind = depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    const SDL_GPUTextureUsageFlags use = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
-                                               : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const SDL_GPUTextureUsageFlags use = surface_usage(*s);
     s->tex = try_make_texture(s->tw, s->th, kind, use);
     if (!s->tex) out_of_gpu_memory(), s->tex = try_make_texture(s->tw, s->th, kind, use);
     if (!s->tex) {
@@ -398,11 +407,7 @@ int64_t now_ns() {
         .count();
 }
 
-SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
-    auto it = pipelines.find(k);
-    if (it != pipelines.end()) return it->second;
-    int64_t t0 = now_ns();
-
+SDL_GPUGraphicsPipeline *make_pipeline(const PipelineKey &k) { // on any thread
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0, vb.pitch = sizeof(GpuVertex), vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[6];
@@ -446,7 +451,22 @@ SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
     info.target_info.num_color_targets = 1;
     info.target_info.has_depth_stencil_target = k.has_depth;
     info.target_info.depth_stencil_format = depth_format;
-    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    return SDL_CreateGPUGraphicsPipeline(dev, &info);
+}
+
+PipelinesAhead<SDL_GPUGraphicsPipeline *> pipelines_ahead;
+
+SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
+    auto it = pipelines.find(k);
+    if (it != pipelines.end()) return it->second;
+    static const bool stats = std::getenv("YW2_FPS") != nullptr;
+    int64_t t0 = now_ns();
+    SDL_GPUGraphicsPipeline *p = pipelines_ahead.take(k);
+    if (stats)
+        LOG("pipeline %s: {0x%08x, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}", p ? "ready" : "made now",
+            k.blend_cfg, k.blend, k.color_mask, k.depth_test, k.depth_func, k.depth_write, k.stencil, k.stencil_func,
+            k.stencil_fail, k.stencil_zfail, k.stencil_zpass, k.stencil_read, k.stencil_write, k.has_depth, k.frag_variant);
+    if (!p) p = make_pipeline(k);
     if (!p) return nullptr;
     pipelines.emplace(k, p);
     costs.pipelines++, costs.pipeline_ns += now_ns() - t0;
@@ -479,11 +499,15 @@ struct DrawRec {
     // do halfway, on something that turns
     uint64_t match = 0;
     uint64_t alike = 0;   // the same, whatever texture it is drawn with
+    uint64_t source = 0;  // which piece of a model it is (source_of_draw), for the in-between frames; 0: not known
     uint64_t picture = 0; // what the memory of its first texture holds; 0: not read (the graphics card's own)
     uint32_t tris = 0, hfirst = 0, hcount = 0, cull = 0;
     size_t mids = 0;
     uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
     bool interpolated = false;
+    bool drifts = false; // many small things, each followed alone (drifting)
+    bool shadows = false; // no draw: the soft shadows, on what is drawn before it
+    soft_shadows::View view;
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
@@ -494,6 +518,8 @@ struct TextureUpload {
     uint32_t w, h;
     uint32_t x = 0, y = 0;
     bool part = false; // of the texture: the rest stays
+    std::shared_ptr<const std::vector<uint8_t>> kept = {}; // in place of `rgba`: a picture of megabytes is not copied
+    const std::vector<uint8_t> &pixels() const { return kept ? *kept : rgba; }
 };
 struct SurfaceLoad {
     Surface *surface;
@@ -633,6 +659,59 @@ void release_fence(SDL_GPUFence *f) { SDL_ReleaseGPUFence(dev, f); }
 void submit(SDL_GPUCommandBuffer *cmd) {
     in_flight.add(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
                   wait_fence, release_fence);
+}
+
+// ---- the bottom screen's picture, read at a few places (watch_bottom_screen) ----
+
+struct Watch {
+    uint32_t w = 0, h = 0;
+    ScreenPlaces seen = nullptr;
+    SDL_GPUTexture *tex = nullptr;
+    SDL_GPUTransferBuffer *tb = nullptr;
+    SDL_GPUFence *fence = nullptr; // a reading under way
+} watch;
+
+void close_watch() {
+    if (watch.fence) SDL_WaitForGPUFences(dev, true, &watch.fence, 1), SDL_ReleaseGPUFence(dev, watch.fence);
+    if (watch.tb) SDL_ReleaseGPUTransferBuffer(dev, watch.tb);
+    if (watch.tex) SDL_ReleaseGPUTexture(dev, watch.tex);
+    watch.fence = nullptr, watch.tb = nullptr, watch.tex = nullptr;
+}
+
+// Takes the last reading if it is there, then starts one of `shown`: one at a time.
+void watch_picture(SDL_GPUTexture *shown, int width, int height) {
+    if (!watch.seen) return;
+    const uint32_t bytes = watch.w * watch.h * 4;
+    if (watch.fence) {
+        if (!SDL_QueryGPUFence(dev, watch.fence)) return;
+        SDL_ReleaseGPUFence(dev, watch.fence), watch.fence = nullptr;
+        if (const void *px = SDL_MapGPUTransferBuffer(dev, watch.tb, false)) {
+            watch.seen(static_cast<const uint8_t *>(px));
+            SDL_UnmapGPUTransferBuffer(dev, watch.tb);
+        }
+    }
+    if (!watch.tex)
+        watch.tex = try_make_texture(watch.w, watch.h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                     SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (!watch.tb) {
+        const SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0};
+        watch.tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+    }
+    SDL_GPUCommandBuffer *cmd = watch.tex && watch.tb ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+    if (!cmd) return;
+    SDL_GPUBlitInfo blit{};
+    blit.source.texture = shown, blit.source.w = uint32_t(width), blit.source.h = uint32_t(height);
+    blit.destination.texture = watch.tex, blit.destination.w = watch.w, blit.destination.h = watch.h;
+    blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    blit.filter = SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(cmd, &blit);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion from{};
+    from.texture = watch.tex, from.w = watch.w, from.h = watch.h, from.d = 1;
+    const SDL_GPUTextureTransferInfo to{watch.tb, 0, watch.w, watch.h};
+    SDL_DownloadFromGPUTexture(copy, &from, &to);
+    SDL_EndGPUCopyPass(copy);
+    watch.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
 }
 
 SDL_GPUTexture *acquire_staging_tex(uint32_t w, uint32_t h) {
@@ -867,7 +946,7 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 // The pictures drawn again lately: the steps of a character follow each other at one address.
 constexpr size_t REDRAWN_MAX_BYTES = 128u << 20;
 struct Redrawn {
-    std::vector<uint8_t> rgba;
+    std::shared_ptr<const std::vector<uint8_t>> rgba;
     uint64_t last_used = 0;
 };
 std::unordered_map<uint64_t, Redrawn> redrawn;
@@ -893,12 +972,17 @@ bool is_text(const Texture &t, uint64_t h) {
 
 // The same picture `scale` times larger, its pixels kept.
 std::vector<uint8_t> repeat(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height, uint32_t scale) {
-    std::vector<uint8_t> out(rgba.size() * scale * scale);
-    const size_t row = size_t(width) * scale * 4;
+    std::vector<uint8_t> out, wide(size_t(width) * scale * 4);
+    out.reserve(rgba.size() * scale * scale);
     for (size_t y = 0; y < height; y++) {
-        uint8_t *to = &out[y * scale * row];
-        for (size_t x = 0; x < size_t(width) * scale; x++) std::memcpy(to + 4 * x, &rgba[(y * width + x / scale) * 4], 4);
-        for (size_t k = 1; k < scale; k++) std::memcpy(to + k * row, to, row);
+        const uint8_t *from = &rgba[y * width * 4];
+        uint8_t *to = wide.data();
+        for (size_t x = 0; x < width; x++, from += 4) {
+            uint32_t pixel;
+            std::memcpy(&pixel, from, 4);
+            for (uint32_t k = 0; k < scale; k++, to += 4) std::memcpy(to, &pixel, 4);
+        }
+        for (uint32_t k = 0; k < scale; k++) out.insert(out.end(), wide.begin(), wide.end());
     }
     return out;
 }
@@ -911,25 +995,26 @@ int redraw_scale(const Texture &t, uint64_t h) {
 }
 
 // `words`: those of the picture in our letters too.
-const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
+std::shared_ptr<const std::vector<uint8_t>> draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
     Redrawn &r = redrawn[(!smooth ? ~h : words ? h : h * 0x9E3779B97F4A7C15) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
-    if (r.rgba.empty()) {
+    if (!r.rgba) {
         const picture_lines::Sheet *lines = words ? picture_lines::find(h) : nullptr;
         const auto labels = words && !lines ? picture_labels::find(h) : std::span<const picture_labels::Line>{};
         const std::vector<uint8_t> bare = labels.empty() ? std::vector<uint8_t>{} : picture_labels::without(labels, rgba, int(t.width), int(t.height));
         const std::vector<uint8_t> &from = labels.empty() ? rgba : bare;
-        r.rgba = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
+        std::vector<uint8_t> large = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
         if (lines)
-            picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_lines::write(*lines, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (!labels.empty())
-            picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_labels::write(labels, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (picture_words::Name name; words && picture_words::read(rgba.data(), int(t.width), int(t.height), name))
-            picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
-        redrawn_bytes += r.rgba.size();
+            picture_words::write(name, large.data(), int(t.width), int(t.height), scale);
+        r.rgba = std::make_shared<const std::vector<uint8_t>>(std::move(large));
+        redrawn_bytes += r.rgba->size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
             const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });
-            redrawn_bytes -= old->second.rgba.size();
+            redrawn_bytes -= old->second.rgba->size();
             redrawn.erase(old);
         }
     }
@@ -1022,18 +1107,19 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (hd) {
         u.rgba = hd->rgba;
     } else if (ours) {
-        u.rgba = ours->rgba;
+        u.kept = {ours, &ours->rgba};
     } else {
         u.rgba.resize(size_t(t.width) * t.height * 4);
         decode_texture(t, u.rgba.data());
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
-        if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
+        if (larger > 1) u.kept = draw_again(t, h, larger, again, letters, u.rgba);
     }
+    const std::vector<uint8_t> &pixels = u.pixels();
     size_t i = 3;
-    while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
-    it->second.opaque = i >= u.rgba.size();
+    while (i < pixels.size() && pixels[i] == 255) i += 4;
+    it->second.opaque = i >= pixels.size();
     if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1078,9 +1164,9 @@ letters::Sheet font_sheet(const Texture &t) {
     return k.sheet;
 }
 
-void update_luts(bool lighting, bool fog) {
+void update_luts(bool lighting, bool fog, const uint32_t *fog_table = fog_lut) {
     bool lights_changed = lighting && lut_version_done != lighting_lut_version;
-    bool fog_changed = fog && std::memcmp(fog_done, fog_lut, sizeof fog_done) != 0;
+    bool fog_changed = fog && std::memcmp(fog_done, fog_table, sizeof fog_done) != 0;
     if (!lights_changed && !fog_changed) return;
     if (!batch.empty()) flush(); // earlier draws keep the old tables
     for (int t = 0; t < 24; t++)
@@ -1090,13 +1176,17 @@ void update_luts(bool lighting, bool fog) {
             lut_pixels[(t * 256 + i) * 2] = float(e & 0xFFF) / 4095.0f;
             lut_pixels[(t * 256 + i) * 2 + 1] = (e >> 23) & 1 ? -diff : diff;
         }
-    for (int i = 0; i < 128; i++) {
-        uint32_t e = fog_lut[i];
-        lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
-        lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+    // A draw without fog may update the lighting rows, but must not unnecessarily
+    // replace the last fog row. Otherwise the next host-fog draw flushes a second time.
+    if (fog_changed) {
+        for (int i = 0; i < 128; i++) {
+            uint32_t e = fog_table[i];
+            lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
+            lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+        }
+        std::memcpy(fog_done, fog_table, sizeof fog_done);
     }
     lut_version_done = lighting_lut_version;
-    std::memcpy(fog_done, fog_lut, sizeof fog_done);
     lut_upload = true;
 }
 
@@ -1302,7 +1392,7 @@ void out_of_gpu_memory() {
 void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     auto align16 = [](size_t n) -> size_t { return (n + 15u) & ~size_t(15u); };
     size_t total = 0;
-    for (auto &u : texture_uploads) total = align16(total) + u.rgba.size();
+    for (auto &u : texture_uploads) total = align16(total) + u.pixels().size();
     for (auto &l : surface_loads) total = align16(total) + l.rgba.size();
     if (lut_upload) total = align16(total) + lut_pixels.size() * sizeof(float);
     const size_t vbytes = vertices.size() * sizeof(GpuVertex);
@@ -1358,9 +1448,10 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     items.reserve(texture_uploads.size() + surface_loads.size());
     for (auto &u : texture_uploads) {
         at = align16(at);
-        std::memcpy(map + at, u.rgba.data(), u.rgba.size());
+        const std::vector<uint8_t> &pixels = u.pixels();
+        std::memcpy(map + at, pixels.data(), pixels.size());
         items.push_back({at, u.tex, u.w, u.h, u.x, u.y, u.part});
-        at += u.rgba.size();
+        at += pixels.size();
     }
     for (size_t i = 0; i < surface_loads.size(); ++i) {
         if (!loaded[i]) continue;
@@ -1481,6 +1572,102 @@ SDL_GPUShader *make_shader(const ShaderSelection &sel, const ShaderCode &code, S
     return s;
 }
 
+// ---- soft shadows (soft_shadows.h) ----
+
+struct ShadowUniforms { // shaders/soft_shadows.frag
+    float to_place[4], to_far[4];
+    int32_t size[4];
+};
+SDL_GPUGraphicsPipeline *shadow_find = nullptr, *shadow_soften = nullptr;
+SDL_GPUTexture *shadow_squares = nullptr; // the light left and the distance; as large as the largest target needs
+uint32_t shadow_w = 0, shadow_h = 0;
+bool shadow_failed = false; // this card can't: the game goes on without them
+
+void release_soft_shadows() {
+    if (shadow_find) SDL_ReleaseGPUGraphicsPipeline(dev, shadow_find), shadow_find = nullptr;
+    if (shadow_soften) SDL_ReleaseGPUGraphicsPipeline(dev, shadow_soften), shadow_soften = nullptr;
+    if (shadow_squares) SDL_ReleaseGPUTexture(dev, shadow_squares), shadow_squares = nullptr;
+    shadow_w = shadow_h = 0, shadow_failed = false;
+}
+
+SDL_GPUGraphicsPipeline *shadow_pipeline(const ShaderCode &code, uint32_t textures_n, SDL_GPUTextureFormat format, bool darkens) {
+    SDL_GPUShader *fs = make_shader(select_shader_backend(SDL_GetGPUShaderFormats(dev)), code, SDL_GPU_SHADERSTAGE_FRAGMENT, textures_n, 1);
+    if (!fs) return nullptr;
+    SDL_GPUColorTargetDescription color{};
+    color.format = format;
+    if (darkens) { // what is there times the light; its alpha stays
+        auto &b = color.blend_state;
+        b.enable_blend = true;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    }
+    SDL_GPUGraphicsPipelineCreateInfo pi{};
+    pi.vertex_shader = vs_full, pi.fragment_shader = fs;
+    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pi.target_info.color_target_descriptions = &color;
+    pi.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    SDL_ReleaseGPUShader(dev, fs);
+    return p;
+}
+
+// The option is on, and the card has what it takes (made the first time).
+bool soft_shadows_here() {
+    if (shadow_failed || !soft_shadows::on.load(std::memory_order_relaxed)) return false;
+    if (shadow_find && shadow_soften) return true;
+    const ShaderCode find{SPIRV_soft_shadows_frag, sizeof SPIRV_soft_shadows_frag, MSL_soft_shadows_frag, sizeof MSL_soft_shadows_frag};
+    const ShaderCode soften{SPIRV_soft_shadows_soften_frag, sizeof SPIRV_soft_shadows_soften_frag, MSL_soft_shadows_soften_frag,
+                            sizeof MSL_soft_shadows_soften_frag};
+    if (SDL_GPUTextureSupportsFormat(dev, depth_format, SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
+        SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        shadow_find = shadow_pipeline(find, 1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
+        shadow_soften = shadow_pipeline(soften, 2, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
+    }
+    if (shadow_find && shadow_soften) return true;
+    LOG("gpu: no soft shadows on this graphics card");
+    release_soft_shadows();
+    shadow_failed = true;
+    return false;
+}
+
+// Between two render passes: darkens `color`, whose 3D left its depth in `depth`.
+void draw_soft_shadows(SDL_GPUCommandBuffer *cmd, const DrawRec &d, SDL_GPUTexture *color, SDL_GPUTexture *depth) {
+    const uint32_t step = uint32_t(std::max(1, d.color->scale / 2));
+    const uint32_t w = std::min(d.color->tw, d.depth->tw) / step, h = std::min(d.color->th, d.depth->th) / step;
+    if (!shadow_find || !shadow_soften || !w || !h) return;
+    if (w > shadow_w || h > shadow_h) {
+        if (shadow_squares) SDL_ReleaseGPUTexture(dev, shadow_squares); // (SDL keeps it until the card is done with it)
+        shadow_w = std::max(w, shadow_w), shadow_h = std::max(h, shadow_h);
+        shadow_squares = try_make_texture(shadow_w, shadow_h, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
+                                          SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        if (!shadow_squares) shadow_w = shadow_h = 0;
+    }
+    if (!shadow_squares) return; // no memory: this picture goes without
+    const soft_shadows::View &v = d.view;
+    const ShadowUniforms u{{v.ax, v.cx, v.ay, v.cy}, {v.a, v.b, v.w_buffer ? 1.0f : 0.0f, float(step)}, {int32_t(w), int32_t(h), 0, 0}};
+    const auto pass_over = [&](SDL_GPUTexture *into, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *with, uint32_t wide, uint32_t high,
+                               uint32_t textures_n) {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = into;
+        ct.load_op = load, ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, with);
+        const SDL_Rect part{0, 0, int(wide), int(high)};
+        SDL_SetGPUScissor(pass, &part);
+        const SDL_GPUTextureSamplerBinding tex[2] = {{depth, nearest_clamp}, {shadow_squares, nearest_clamp}};
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, textures_n);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        pass_count++;
+    };
+    pass_over(shadow_squares, SDL_GPU_LOADOP_DONT_CARE, shadow_find, w, h, 1);
+    pass_over(color, SDL_GPU_LOADOP_LOAD, shadow_soften, std::min(d.color->tw, d.depth->tw), std::min(d.color->th, d.depth->th), 2);
+}
+
 // ---- LCD frames ----
 
 // Each LCD framebuffer's GPU images, round robin
@@ -1558,6 +1745,7 @@ constexpr double kVblankNs = 16715000; // as in hle/gsp.cpp
 std::atomic<double> rate_wanted{0}; // pictures a second (set_picture_rate)
 std::atomic<double> rate_shown{0};  // those made now, for the other threads (0: one in-between frame, at a VBlank)
 constexpr float JUMP = 0.5f;     // mean movement (in clip-space units) past which a draw jumped
+constexpr float FAR_JUMP = 1.5f; // and one known to be the same piece
 
 // a frame's draws as drawn: for each, by match key (draws alike share one), its triangles before
 // culling, where each one's three vertices are in `verts` (-1: culled), and where it was on screen
@@ -1566,8 +1754,9 @@ struct FrameRecord {
         uint32_t tris, slots; // count, and its first entry in `slots`
         uint32_t order;       // its place among the frame's draws
         float cx, cy;         // its vertices' mean place in normalized device coordinates
-        uint64_t alike, picture; // as DrawRec's
+        uint64_t alike, picture, source; // as DrawRec's
         bool taken = false;   // matched to a draw of the next frame
+        bool stable = false;  // its `source` was in the frame before too: that piece comes back, no other takes its place
     };
     std::unordered_map<uint64_t, std::vector<Draw>> draws;
     std::vector<int32_t> slots;
@@ -1714,14 +1903,19 @@ const GpuVertex *triangle_of(const FrameRecord &frame, const FrameRecord::Draw &
 // swap the pieces of two balls, or two tiles of the ground that both leave the screen. `picture`: in a menu, only
 // one that shows the same (0: any): a list redrawn puts other words in the same memory, and they would slide
 // from one button to the next
-FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, uint64_t picture, float cx, float cy,
+// `source`: which piece of a model it is (0: any). Two like pieces of the sky or of the stands, one where the other was a
+// frame before as the camera turns, are told apart by it alone
+FrameRecord::Draw *nearest_last(FrameRecord &last_frame, uint64_t key, uint32_t count, uint64_t picture, uint64_t source, float cx, float cy,
                                 const Triangles &tris, uint32_t &follow) {
     auto it = last_frame.draws.find(key);
     if (it == last_frame.draws.end()) return nullptr;
     FrameRecord::Draw *best = nullptr, *next = nullptr;
-    const auto fits = [&](const FrameRecord::Draw &c) {
+    const auto alike = [&](const FrameRecord::Draw &c) {
         return !c.taken && c.tris == count && (!picture || !c.picture || c.picture == picture);
     };
+    // was the same piece drawn last frame?
+    const bool known = source && std::any_of(it->second.begin(), it->second.end(), [&](const auto &c) { return c.source == source && alike(c); });
+    const auto fits = [&](const FrameRecord::Draw &c) { return alike(c) && (known ? c.source == source : !source || !c.stable); };
     size_t left = 0;
     for (FrameRecord::Draw &c : it->second)
         if (fits(c)) left++, best = &c;
@@ -1816,6 +2010,10 @@ void interpolate_batch() {
     for (DrawRec &d : batch) {
         Motion &mo = motion[screen_of(d.color)];
         if (!mo.on || mo.right_eye) continue;
+        if (d.shadows) {
+            d.interpolated = mo.moving, d.mids = mo.moving ? mo.mids() : 0;
+            continue;
+        }
         FrameRecord &this_frame = mo.now, &last_frame = mo.last;
         const SmoothClock::Plan &between = mo.between;
         // in the game's order, which is the one to draw in (a letter's own come first, for write_letters)
@@ -1834,7 +2032,7 @@ void interpolate_batch() {
         float cx, cy;
         if (d.count) centroid(&vertices[d.first], d.count, cx, cy);
         else centroid(&hidden[d.hfirst], d.hcount, cx, cy);
-        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy, d.alike, d.picture});
+        this_frame.draws[d.match].push_back({d.tris, slots, this_frame.count++, cx, cy, d.alike, d.picture, d.source});
         d.interpolated = mo.moving;
         if (!d.interpolated) continue;
         d.mids = mo.mids();
@@ -1850,7 +2048,7 @@ void interpolate_batch() {
         interp_stats.draws++;
         const bool deep = std::fabs(tris[0].second->pos[3] - 1.0f) > 1e-4f;
         const FrameRecord::Draw *was =
-            nearest_last(last_frame, d.match, d.tris, deep ? 0 : d.picture, cx, cy, tris, this_frame.follow);
+            nearest_last(last_frame, d.match, d.tris, deep ? 0 : d.picture, deep ? d.source : 0, cx, cy, tris, this_frame.follow);
         if (!was && deep && d.tris == 2) was = same_place(last_frame, d, tris); // (a person is one rectangle)
         if (was && !deep && other_parts(last_frame, *was, tris)) was = nullptr;
         if (!was) {
@@ -1859,6 +2057,7 @@ void interpolate_batch() {
             continue;
         }
         interp_stats.matched++;
+        if (deep && d.source && was->source == d.source) this_frame.draws[d.match].back().stable = true;
         bool perspective = false;
         double moved = 0;
         int n = 0, pairs = 0;
@@ -1873,8 +2072,11 @@ void interpolate_batch() {
             }
         }
         // (one that was all behind the eye comes from another shot, or right past it: nowhere to come from)
-        bool jumped = n ? moved / n > JUMP : pairs > 0;
-        if (perspective) mo.seen_3d++, mo.lost_3d += jumped;
+        bool jumped = !d.drifts && (n ? moved / n > JUMP : pairs > 0);
+        if (perspective) mo.seen_3d++, mo.lost_3d += jumped; // before what follows: a new shot is told by it
+        // (the same piece of a model, in a shot where the camera turns fast: left where it is, it would part from the pieces
+        // around it, which move, and show the black behind. A new shot shows no in-between frame at all, see lost_3d)
+        if (jumped && perspective && d.source && was->source == d.source) jumped = n && moved / n > FAR_JUMP;
         interp_stats.jumped += jumped;
         if (jumped) {
             stay();
@@ -1884,7 +2086,10 @@ void interpolate_batch() {
             d.ifirst[m] = uint32_t(vertices.size() + mid.size());
             for (const auto &[id, v] : tris) {
                 GpuVertex t[3] = {v[0], v[1], v[2]};
-                if (const GpuVertex *l = triangle_of(last_frame, *was, id))
+                const GpuVertex *l = triangle_of(last_frame, *was, id);
+                // (one that left by a side of its box came back by the other)
+                if (l && d.drifts && !(went(l[0], v[0]) >= 0 && went(l[0], v[0]) < JUMP)) l = nullptr;
+                if (l)
                     for (int k = 0; k < 3; k++) lerp_vertex(t[k], l[k], v[k], between.at[m]);
                 if (faces_away(d.cull, t)) continue;
                 mid.insert(mid.end(), t, t + 3);
@@ -1921,9 +2126,7 @@ void sync_twins(SDL_GPUCommandBuffer *cmd, const std::vector<Surface *> &reloade
         const size_t mids = mo.mids();
         while (s->twins.size() < mids) {
             const auto format = s->depth ? depth_format : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-            SDL_GPUTexture *t = try_make_texture(s->tw, s->th, format,
-                                                 s->depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
-                                                          : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            SDL_GPUTexture *t = try_make_texture(s->tw, s->th, format, surface_usage(*s));
             if (!t) {
                 mo.no_memory = true; // (this frame goes without, and plan_between makes fewer)
                 break;
@@ -2095,6 +2298,7 @@ void discard_interp_frame(Motion &m) {
 void cleanup_init_resources() {
     if (!dev) return;
     if (lcd_lock) SDL_DestroyMutex(lcd_lock), lcd_lock = nullptr;
+    release_soft_shadows();
     if (blit_pipeline) SDL_ReleaseGPUGraphicsPipeline(dev, blit_pipeline), blit_pipeline = nullptr;
     if (linear_clamp) SDL_ReleaseGPUSampler(dev, linear_clamp), linear_clamp = nullptr;
     if (nearest_clamp) SDL_ReleaseGPUSampler(dev, nearest_clamp), nearest_clamp = nullptr;
@@ -2358,6 +2562,9 @@ bool init(SDL_GPUDevice *device) {
     std::memset(fog_done, 0xFF, sizeof fog_done);
     in_flight.limit = in_flight_limit(
         SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr));
+    std::vector<PipelineKey> foreseen(std::begin(kForeseenPipelines), std::end(kForeseenPipelines));
+    std::erase_if(foreseen, [](const PipelineKey &k) { return pipelines.contains(k); }); // the drawing test's
+    pipelines_ahead.start(foreseen, make_pipeline);
     ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),
         sel.backend == ShaderBackend::Msl ? "MSL" : "SPIR-V");
@@ -2371,6 +2578,7 @@ void shutdown() {
     if (!dev) return;
 
     in_flight.drain(0, wait_fence, release_fence);
+    close_watch();
     if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
     upload_tb_cap = 0;
     if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
@@ -2394,6 +2602,7 @@ void shutdown() {
     }
     surfaces.clear();
 
+    pipelines_ahead.stop([](SDL_GPUGraphicsPipeline *p) { SDL_ReleaseGPUGraphicsPipeline(dev, p); });
     for (auto &[key, p] : pipelines)
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev, p);
     pipelines.clear();
@@ -2476,6 +2685,28 @@ void begin_list() {
     }
 }
 
+// The part of a model a draw shows: where its vertices are in the game's memory, and what the first one holds. A piece
+// of the scenery keeps both from one frame to the next, however fast the camera turns.
+uint64_t source_of_draw() {
+    if (draw_from == DrawFrom::Elsewhere) return 0;
+    const uint32_t *loader = &regs[ATTR_LOADER], base = (regs[ATTR_BASE] & 0x1FFFFFFE) << 3;
+    uint32_t first = regs[VERTEX_OFFSET];
+    const uint32_t indices = regs[INDEX_BUFFER], stride = (loader[2] >> 16) & 0xFF;
+    const bool indexed = draw_from == DrawFrom::Indices;
+    if (indexed) {
+        const bool wide = indices >> 31;
+        const uint8_t *at = phys(base + (indices & 0x0FFFFFFF), wide ? 2 : 1);
+        if (!at) return 0;
+        first = wide ? uint32_t(at[0]) | uint32_t(at[1]) << 8 : at[0];
+    }
+    const uint32_t address = base + (loader[0] & 0x0FFFFFFF) + first * stride;
+    const uint8_t *vertex = stride ? phys(address, stride) : nullptr;
+    if (!vertex) return 0;
+    uint64_t h = mix(mix(mix(1, address), indexed ? indices : 0), regs[VERTEX_COUNT]);
+    for (uint32_t i = 0; i < stride; i++) h = (h ^ vertex[i]) * 0x100000001B3ull;
+    return h | 1; // 0: not known
+}
+
 void begin_draw() {
     cur_skip = true;
     uint32_t dim = regs[FB_DIM];
@@ -2502,6 +2733,7 @@ void begin_draw() {
     cur_tex0 = regs[TEX0_ADDR];
     cur_picture = 0;
     cur_tris = 0;
+    if (cur_hidden) d.source = source_of_draw();
 
     FragUniforms &u = d.fu;
     std::memset(&u, 0, sizeof u);
@@ -2659,7 +2891,10 @@ void begin_draw() {
         for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
     }
     if (lighting) fill_lighting(u);
-    update_luts(lighting, fog);
+    // The added mist's table is reserved before the vertices arrive: update_luts can flush earlier draws, which must not
+    // happen in end_draw, on a draw half recorded.
+    const weather::Fog *mist = !fog && d.depth ? added_mist() : nullptr;
+    update_luts(lighting, fog || mist, mist ? mist->table->data() : fog_lut);
     d.depth_map[0] = f24(regs[DEPTH_SCALE]), d.depth_map[1] = f24(regs[DEPTH_OFFSET]);
 
     // fixed-function state (canonicalized to avoid duplicate PSOs for inactive state bits)
@@ -2715,6 +2950,14 @@ void begin_draw() {
         d.viewport = {vx * float(s), (H + float(m) - (vy + 2.0f * hh)) * float(s), 2.0f * hw * float(s),
                       2.0f * hh * float(s), 0.0f, 1.0f};
     }
+    if (soft_shadows::due(d.depth && d.depth->sampled)) { // the solid parts of the 3D are drawn
+        DrawRec now;
+        now.color = d.color, now.depth = d.depth, now.shadows = true;
+        const float half = d.viewport.h / 2 * cur_ky; // (the wider view goes past the game's: see triangle)
+        if (soft_shadows::view_of(d.viewport.x, d.viewport.w / 2, d.viewport.y + d.viewport.h / 2 + half, -half,
+                                  cur_ky != 1.0f ? camera_zoom() : 1.0f, now.view))
+            batch.push_back(std::move(now));
+    }
     int sx0 = 0, sy0 = 0, sx1 = int(w) - 1, sy1 = int(h) - 1 + 2 * m;
     if (regs[SCISSOR_MODE] & 3) { // include mode (exclude mode is rare and not done here)
         int x0 = int(regs[SCISSOR_MIN] & 0x3FF), y0 = int((regs[SCISSOR_MIN] >> 16) & 0x3FF);
@@ -2760,6 +3003,8 @@ bool fit_viewport(DrawRec &d) {
     return true;
 }
 
+void drifting(uint32_t id) { cur.drifts = true, cur_tris = id; }
+
 void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     if (cur_skip) return;
     uint32_t tri = cur_tris++;
@@ -2784,6 +3029,7 @@ void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         bool full_screen = draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
                            (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f &&
                             xhi >= 0.99f);
+        full_screen &= !draw_flat_world;
         if (!full_screen) ky[0] = ky[1] = ky[2] = cur_ky;
         // the camera pulled back: the 3D scene drawn smaller about the middle
         if (!full_screen && perspective) {
@@ -3195,6 +3441,10 @@ void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
     cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
+    if (!(cur.fu.flags[0] & 2) && cur.depth && (cur.count || cur.hcount) && added_mist_allowed()) {
+        cur.fu.flags[0] = (cur.fu.flags[0] & ~4) | 2;
+        for (int c = 0; c < 3; ++c) cur.fu.fog_color[c] = float(added_mist()->color[c]) / 255.0f;
+    }
     // The texture smoothing leaves those pictures alone, whatever the camera zoom.
     if (cur_sharp[0] || cur_sharp[1] || cur_sharp[2]) {
         if (faces_camera(vertices.data() + cur.first, cur.count))
@@ -3212,6 +3462,7 @@ void end_draw() {
         scale_hud(cur.first, cur.count, hud);
     if (cur.count || cur.hcount) { // (all of it hidden: for the in-between frames)
         cur.tris = cur_tris, cur.match = match_key(cur, cur_tex0), cur.alike = match_key(cur, 0), cur.picture = cur_picture;
+        if (cur.drifts) cur.match = cur.alike = mix(cur.color->addr, 0xD21F7); // (whatever the game drew last left in the registers)
         batch.push_back(cur);
     }
 }
@@ -3414,6 +3665,11 @@ void flush() {
     Surface *bc = nullptr, *bd = nullptr;
     PassState pass_state;
     for (const DrawRec &d : batch) {
+        if (d.shadows) {
+            if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
+            draw_soft_shadows(cmd, d, d.color->tex, d.depth->tex);
+            continue;
+        }
         if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
@@ -3432,8 +3688,13 @@ void flush() {
         SDL_GPUTexture *bound_color = nullptr, *bound_depth = nullptr;
         PassState twin_state;
         for (const DrawRec &d : batch) {
-            if (m >= d.mids || !d.icount[m]) continue;
+            if (m >= d.mids || !(d.icount[m] || d.shadows)) continue;
             SDL_GPUTexture *color = d.color->twins[m], *depth = d.depth ? d.depth->twins[m] : nullptr;
+            if (d.shadows) {
+                if (pass) SDL_EndGPURenderPass(pass), pass = nullptr;
+                draw_soft_shadows(cmd, d, color, depth);
+                continue;
+            }
             if (!pass || bound_color != color || bound_depth != depth) {
                 if (pass) SDL_EndGPURenderPass(pass);
                 SDL_GPUColorTargetInfo ct{};
@@ -3717,6 +3978,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         if (q_mid_tex[m]) blit(src->twins[m], q_mid_tex[m]);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
     submit(cmd);
+    if (scr == ScreenKind::Bottom) watch_picture(lcd_target, w, h); // (still counted in lcd_blits_in_flight)
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
@@ -3760,6 +4022,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     frame_done();
     if (top) finish_top_frame_timing(now_ns() - t0, src->scale, top_has_3d() || bottom_has_3d());
     return true;
+}
+
+void watch_bottom_screen(int width, int height, ScreenPlaces seen) {
+    watch.w = uint32_t(width), watch.h = uint32_t(height), watch.seen = seen;
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {
