@@ -213,7 +213,7 @@ struct Volume {
 private:
     void follow(const daylight::Look &look, const Air &air, double seconds) {
         if (air.fog > 0) mist.step(relief, air.wind, seconds, {look.at[0], look.at[2]});
-        puddles.lay(ground, lamps.lamps);
+        puddles.lay(ground, lamps_of(place));
     }
     // Grass is told by its colour, more green than anything else, in the middle of a cell and around it.
     template <class Paint>
@@ -297,7 +297,7 @@ private:
     void pool(uint32_t l, const Lamp &lamp) {
         constexpr int side = kPoolSide;
         constexpr float cell = 2 * Lamplight::kReach / float(side);
-        if (lamp.y < v_.relief.floor || !seen(lamp.x, lamp.z, Lamplight::kReach)) return;
+        if (lamp.y < v_.relief.floor || lamp.y > v_.relief.floor + 8 || !seen(lamp.x, lamp.z, Lamplight::kReach)) return;
         std::array<Corner, size_t(side + 1)> before, now;
         for (int k = 0; k <= side; k++) {
             for (int i = 0; i <= side; i++) {

@@ -137,10 +137,17 @@ int main() {
     assert(needed({1, .80f, .64f}) > .05f && needed({1, .80f, .64f}) < needed({.72f, .78f, .88f}) && needed({.72f, .78f, .88f}) < 1);
     assert(w::lamps_of("mr02b07").size() == 4 && w::lamps_of("mr20b05").size() == 2 && w::lamps_of("mr02b05").empty() && w::lamps_of("").empty());
     // more lamps than are lit at once: the nearest; the glasses of a post
-    std::array<w::Lamp, w::kMostLamps> room;
+    std::array<w::Lamp, w::kMostLamps> room{};
     const auto cape = w::lamps_of("mr21b02"), close = w::nearest(cape, 30, 0, room);
-    assert(cape.size() > w::kMostLamps && close.size() == w::kMostLamps && close[0].x == 32.2f && w::nearest(w::lamps_of("mr02b07"), 0, 0, room).size() == 4);
+    assert(cape.size() > w::kMostLamps && close.size() == w::kMostLamps && w::nearest(w::lamps_of("mr02b07"), 0, 0, room).size() == 4);
     for (const auto &l : close) assert(l.x > 0);
+    const auto was = room;
+    w::nearest(cape, 12, 0, room);
+    int stayed = 0;
+    for (size_t i = 0; i < room.size(); i++)
+        for (size_t k = 0; k < was.size(); k++)
+            if (room[i].x == was[k].x && room[i].z == was[k].z) stayed++, assert(i == k);
+    assert(stayed > 0 && stayed < int(w::kMostLamps));
     for (int heads = 1; heads <= int(w::kMostHeads); heads++) {
         int seen = 0;
         w::Lamp{0, 3, 0, 1, 1, heads}.each([&](float x, float z, float) { seen++, assert(std::fabs(x) == std::fabs(z)); });

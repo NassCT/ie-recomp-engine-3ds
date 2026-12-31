@@ -57,12 +57,24 @@ inline std::span<const Lamp> lamps_of(std::string_view map) {
     if (map == "mr27b01") return brazil;
     return {};
 }
-// Those that are the nearest to a place, in `kept`.
+// Those that are the nearest to a place, in `kept`. One that stays among them keeps its number, which its triangles are
+// told by from one picture to the next.
 inline std::span<const Lamp> nearest(std::span<const Lamp> all, float x, float z, std::array<Lamp, kMostLamps> &kept) {
     if (all.size() <= kMostLamps) return all;
-    std::partial_sort_copy(all.begin(), all.end(), kept.begin(), kept.end(), [&](const Lamp &a, const Lamp &b) {
+    std::array<Lamp, kMostLamps> now;
+    std::partial_sort_copy(all.begin(), all.end(), now.begin(), now.end(), [&](const Lamp &a, const Lamp &b) {
         return (a.x - x) * (a.x - x) + (a.z - z) * (a.z - z) < (b.x - x) * (b.x - x) + (b.z - z) * (b.z - z);
     });
+    const auto in = [](const auto &some, const Lamp &l) {
+        return std::any_of(some.begin(), some.end(), [&](const Lamp &o) { return o.x == l.x && o.y == l.y && o.z == l.z; });
+    };
+    const auto before = kept;
+    auto free = kept.begin();
+    for (const Lamp &l : now) {
+        if (in(before, l)) continue;
+        while (in(now, *free)) free++;
+        *free++ = l;
+    }
     return kept;
 }
 inline constexpr daylight::Tint kLampLight{1, .80f, .48f};
