@@ -1791,7 +1791,7 @@ inline constexpr UiText kUiItalian[] = {
      "I pulsanti disegnati sullo schermo. Auto li mostra finché non è collegato nessun controller."},
     {"The buttons shown in the menus: the same choice as in the launcher's Settings.",
      "I pulsanti mostrati nei menu: la stessa scelta delle Impostazioni del launcher."},
-    {"The capsule is coming...",
+    {"The capsule is coming…",
      "La capsula sta arrivando…"},
     {"The coin is in. Turn the handle!",
      "Il gettone è inserito. Gira la manopola!"},

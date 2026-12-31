@@ -1791,7 +1791,7 @@ inline constexpr UiText kUiFrench[] = {
      "Les boutons dessinés à l'écran. Auto les montre tant qu'aucune manette n'est branchée."},
     {"The buttons shown in the menus: the same choice as in the launcher's Settings.",
      "Les boutons affichés dans les menus : le même choix que dans les Paramètres du launcher."},
-    {"The capsule is coming...",
+    {"The capsule is coming…",
      "La capsule arrive…"},
     {"The coin is in. Turn the handle!",
      "Le jeton est dedans. Tourne la poignée !"},

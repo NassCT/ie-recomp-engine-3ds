@@ -1791,7 +1791,7 @@ inline constexpr UiText kUiGerman[] = {
      "Die auf dem Bildschirm eingeblendeten Tasten. Auto zeigt sie an, solange kein Controller verbunden ist."},
     {"The buttons shown in the menus: the same choice as in the launcher's Settings.",
      "Die in den Menüs angezeigten Tastensymbole: dieselbe Auswahl wie in den Einstellungen des Launchers."},
-    {"The capsule is coming...",
+    {"The capsule is coming…",
      "Die Kapsel kommt …"},
     {"The coin is in. Turn the handle!",
      "Die Münze ist drin. Dreh am Griff!"},

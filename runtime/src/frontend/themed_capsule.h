@@ -146,7 +146,7 @@ int themed_capsule_page(SDL_Renderer *renderer, const CapsuleView &v, const Page
     std::string words = v.words;
     if (choosing) words = v.coins[v.coin] ? ui::L("Insert a coin, then turn the handle.\nOne coin gives one capsule.") : ui::L("You have none of these coins.");
     else if (v.step == CapsuleStep::Inserted) words = v.empty ? ui::L("The machine has nothing left for this coin.") : ui::L("The coin is in. Turn the handle!");
-    else if (words.empty()) words = ui::L("The capsule is coming...");
+    else if (words.empty()) words = ui::L("The capsule is coming…");
     b.lines(x + 36, wy + wh / 2, 26, 34, ink, words, w - 72, 3, 0.5f, Say::Bold);
 
     if (choosing) b.action(C_B, ui::L("Leave"), kCapsuleBack, v.free), b.action(C_A, ui::L("Insert the coin"), kCapsuleOk, v.free && v.coins[v.coin] > 0);
