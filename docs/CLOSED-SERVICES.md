@@ -85,6 +85,5 @@ A team can come with a **tournament** (card `+0x95` bit 1, tournament in the rec
 put among the received ones with an invented tournament shows the clip, START asks « Save tournament? » then which of the four
 places, and the save holds it among the player's own. Where the story plays them was not looked for.
 
-Missing, in this order: `ie3_friends.py` and the launcher leave the friend's tournament out, and put the team straight in the
-favourites, where the game does not offer to save one; they always share Connect team 1 (or the story's), not the one chosen;
-the sending itself (`cecd`), which only the second console needs.
+`ie3_friends.py` and the launcher send the friend's first tournament with the team (IE3-SAVE.md, « Extra block »). Missing: they
+always share Connect team 1 (or the story's), not the one chosen; the sending itself (`cecd`), which only the second console needs.
