@@ -9,6 +9,24 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 `[video] interface` of an older file no longer counts and leaves it at its first save. The letters have their own setting
 (REDRAWN-PICTURES.md).
 
+## In the menu themes
+
+`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows four of these pages without `NTR_INTERFACE`, in the looks of the
+pause menu: **Equipment**, **Techniques**, **Formation** and the **shops** (`.themed` of `Screen::Where`). The other screens
+stay the console's. A hidden trial, as in the DS games' engine, whose layout they follow.
+
+| File (`runtime/src/frontend`) | What |
+|---|---|
+| `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
+| `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen |
+| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h` | the pages, over the same views and click areas as the older ones |
+
+A page closed stays black for three frames (`Screen::leave`), or the frame of the game's small screen would flash before the
+next one. High contrast gives the dark cards on black. A window that is not 16:9 keeps the sheet whole, the ground goes on around it.
+
+Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught and
+sold for real; the openings and closings frame by frame; 4:3. Not seen: a real gamepad or touch screen, Windows, the other editions.
+
 ## How it works
 
 Unlike on DS, **the game's screen still runs** and the page stands in front of it. `game/native_page.cpp` hooks five

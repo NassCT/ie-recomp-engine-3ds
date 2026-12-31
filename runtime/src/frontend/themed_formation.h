@@ -44,7 +44,7 @@ void sheet_plate(const Sheet &b, SDL_Renderer *renderer, const FormationView &v,
     const ImU32 ring = b.look.chosen_edge;
     if (!p.uid) {
         b.box(x, y, w, h, b.orange ? kEmberDeep : b.theme == MenuTheme::VictoryLight ? rgba(214, 223, 233) : rgba(4, 11, 32, 0.6f), round);
-        b.frame(x, y, w, h, 2, hover && v.dragged ? kPale : b.orange ? kEmberFace : b.look.line, round);
+        b.frame(x, y, w, h, 2, v.carried >= 0 && !v.refuses[place] ? rgba(132, 224, 248) : b.orange ? kEmberFace : b.look.line, round);
         if (chosen) b.frame(x - 3, y - 3, w + 6, h + 6, 4, ring, round + 2);
         return;
     }
@@ -79,14 +79,19 @@ void sheet_plate(const Sheet &b, SDL_Renderer *renderer, const FormationView &v,
         b.mark(sign, at + 9, low, b.orange ? 15 : 17, b.orange ? IM_COL32_WHITE : colour[light ? 1 : 0], b.orange ? colour[1] : ground), at += 23;
     }
     at += b.say(at, low, 16, soft, kit_position(p.position, false), end - at - 4, 0, b.orange ? Say::Bold : Say::Plain) + 4;
-    const char *const sign = p.locked ? "lock" : v.key == place ? "star" : nullptr; // the story's padlock, the key player's star, or the captain's armband
-    if (sign || p.captain) {
-        const bool face = b.orange || end - at < 17; // no room: on the face
-        const float bx = face ? x + 1 : at, by = face ? y + 1 : low - 9;
+    float corner = x + 1; // the captain's armband, the story's padlock, the key player's star: after the place, then on the face
+    bool beside = !b.orange && end - at >= 17; // the console's letters are wide
+    const auto badge = [&](const char *sign) {
+        const float bx = beside ? at : corner, by = beside ? low - 9 : y + 1;
+        if (!beside) corner = x + h - 19;
+        beside = false;
         b.box(bx, by, 18, 18, kSun, b.orange ? 0 : 9);
         if (sign) b.mark(sign, bx + 9, by + 9, 13, kNight, kSun);
         else b.say(bx, by + 9, 14, kNight, "C", 18, 0.5f, Say::Bold);
-    }
+    };
+    if (p.captain) badge(nullptr);
+    if (p.locked) badge("lock");
+    if (v.key == place) badge("star");
     if (v.fp[place] < v.fp_max[place]) { // only of who is tired
         b.box(x, y + h - 5, h, 5, rgba(10, 16, 30));
         b.box(x + 1, y + h - 4, (h - 2) * std::clamp(float(v.fp[place]) / float(v.fp_max[place]), 0.0f, 1.0f), 3, rgba(255, 176, 60));

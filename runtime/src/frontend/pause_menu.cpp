@@ -204,7 +204,7 @@ ImFont *hand(ImFont *font, float css, const char *text) {
     for (const char *p = text; *p;) {
         unsigned c = 0;
         p += std::max(1, ImTextCharFromUtf8(&c, p, nullptr));
-        if (c != '\n' && !g_st.fonts.game->IsGlyphInFont(ImWchar(c))) return g_st.fonts.bold;
+        if (!g_st.fonts.game->IsGlyphInFont(ImWchar(c))) return g_st.fonts.bold;
     }
     return g_st.fonts.game;
 }

@@ -148,10 +148,17 @@ struct Sheet {
     }
     // On at most `most` lines around cy, each `step` below the last, smaller when it needs more. How many.
     int lines(float x, float cy, float css, float step, ImU32 col, const std::string &text, float room, int most, float align = 0, Say face = Say::Plain) const {
-        std::string cut;
+        std::string cut, flat = text;
+        std::replace(flat.begin(), flat.end(), '\n', ' ');
+        float widest = 1; // of a word, which is not cut either; Japanese has no spaces
+        for (size_t i = 0; i < flat.size() && std::none_of(flat.begin(), flat.end(), [](char c) { return uint8_t(c) >= 0xE3; });) {
+            const size_t next = std::min(flat.find(' ', i), flat.size());
+            widest = std::max(widest, wide(css, flat.substr(i, next - i).c_str(), face));
+            i = next + 1;
+        }
         int n = 0;
-        for (float small = 1;; small -= 0.06f) { // never cut: smaller until it fits
-            ImFont *const font = hand(letters(face, css), css, text.c_str());
+        for (float small = std::clamp((room - 1) / widest, 0.7f, 1.0f);; small -= 0.06f) { // never cut: smaller until it fits
+            ImFont *const font = hand(letters(face, css), css, flat.c_str());
             cut = in_lines(font, text_px(font, css * small * fit(face)), text.c_str(), room * s);
             n = 1 + int(std::count(cut.begin(), cut.end(), '\n'));
             if (n <= most || small < 0.6f) {

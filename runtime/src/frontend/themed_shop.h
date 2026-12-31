@@ -51,7 +51,7 @@ void sheet_gauge(const Sheet &b, const char *label, int now, int most, int gain,
     char text[24];
     const ImU32 ink = b.orange ? IM_COL32_WHITE : b.look.title;
     const float used = b.say(x, cy, 16, faded(b.orange ? IM_COL32_WHITE : colour, light), label, 30, 0, Say::Bold) + 5;
-    std::snprintf(text, sizeof text, "%d", now);
+    std::snprintf(text, sizeof text, gain > 0 && w < 150 ? "%d" : "%d/%d", now, most);
     const float number = b.say(x + used, cy, 18, faded(ink, light), text, w - used, 0, Say::Bold);
     if (gain > 0) {
         std::snprintf(text, sizeof text, "+%d", gain);
@@ -85,7 +85,8 @@ void sheet_customer(const Sheet &b, SDL_Renderer *renderer, const ShopView &v, i
         const bool fp = v.chosen.kind != 2, tp = v.chosen.kind != 1; // the one it does nothing for is not in the way
         const char *const full = off ? ui::L("Full") : "";
         const float fw = off ? std::min(b.wide(17, full) + 1, 70.0f) : 0, each = fp && tp ? (room - 14) / 2 : room;
-        b.say(left, up - 2, 21, ink, p.who.name.c_str(), room - fw - 8, 0, Say::Bold);
+        const bool tired = (fp && p.fp * 3 < p.fp_max) || (tp && p.tp * 3 < p.tp_max);
+        b.say(left, up - 2, 21, tired && !b.orange ? b.look.less : ink, p.who.name.c_str(), room - fw - 8, 0, Say::Bold);
         if (off) b.say(right - fw, up - 2, 17, faded(b.orange ? IM_COL32_WHITE : b.look.soft, 0.7f), full, fw);
         if (fp) sheet_gauge(b, ui::L("FP"), p.fp, p.fp_max, p.gain_fp, b.look.fp, left, low - 5, each, light);
         if (tp) sheet_gauge(b, ui::L("TP"), p.tp, p.tp_max, p.gain_tp, b.look.tp, fp ? left + each + 14 : left, low - 5, each, light);
