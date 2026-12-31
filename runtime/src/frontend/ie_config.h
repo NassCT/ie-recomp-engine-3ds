@@ -75,7 +75,7 @@ bool themed_menus();
 // their older names), else "inazuma"
 std::string normalize_theme(const std::string &value);
 std::string normalize_text_speed(const std::string &value);
-// [game] match_difficulty: "hard" or "expert" (any case), else "normal"
+// [game] match_difficulty: "hard", "expert" or "legend" (a trial, not in the menu), any case, else "normal"
 std::string normalize_match_difficulty(const std::string &value);
 // [ui] speedrun_corner: "top_right", "bottom_left", "bottom_right" (any case), else "top_left"
 std::string normalize_speedrun_corner(const std::string &value);

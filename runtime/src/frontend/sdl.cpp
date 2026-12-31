@@ -142,7 +142,7 @@ void set_match_difficulty(const std::string &chosen) {
     static const char *const forced = std::getenv("NTR_MATCH_DIFFICULTY");
     const int level = game::match_ai::level_from_text(forced ? forced : chosen);
     if (game::match_ai::level.exchange(level) != level)
-        LOG("[match] difficulty %s", level == 2 ? "expert" : level == 1 ? "hard" : "normal");
+        LOG("[match] difficulty %s", level == 3 ? "legend" : level == 2 ? "expert" : level == 1 ? "hard" : "normal");
 }
 
 // Whose screens the game shows ([video] interface). NTR_INTERFACE wins, for a script or a comparison: it is not saved.

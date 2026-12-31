@@ -3535,7 +3535,7 @@ void draw_game_page() {
 
     section_header(ui::L("MATCH"), true);
     static const char *const kDifficulties[] = {"normal", "hard", "expert"};
-    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" ? 2 : 0;
+    int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" || s.match_difficulty == "legend" ? 2 : 0;
     if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
                    {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
                    ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
