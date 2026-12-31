@@ -82,6 +82,12 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 panels matching the other game it came from. The option is gone from the pause menu and `hud_size`
 is erased on save in `ie_config.cpp`.
 
+**Around a 4:3 page, with Widescreen on** (`frontend/page_surround.h`, `draw_page_surround` in `sdl.cpp`): the first and
+last columns of the page's background (`PageColumns`, `video/page_columns.h`) go on up to the edges of the window, a
+quarter darker at the far end, as on IE1 and IE2. In a match wider than the pitch, the pitch's own last columns do
+(`SceneColumns`). Only the window draws it: the game's picture is unchanged. Movies (`movie_pictures`, counted by the
+Y2R) keep their black bands.
+
 **Camera zoom works in the towns only, with Widescreen on**: range is **60–120 %** (default `100`).
 Below `100` shows more of the place; above `100` moves closer. The field of a match is flat, so
 nothing changes there. Speech bubbles stay where the game placed them.
@@ -183,17 +189,26 @@ A rising wind bends the way of what falls without moving it elsewhere: the dista
 Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
 The clock is the game's own: a pause holds it.
 
-**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in Mark's street `mr02b05`
-only; `relief.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
+**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in Mark's street `mr02b05`,
+the station's square `mr02b07` and the forecourt of the Football Federation `mr20b05`; `relief.h`, `lamps.h`,
+`puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
 give for each half unit around the camera the highest thing there and whether something stands on the ground.
 
 - The rain stops at the first roof under it, and splashes on whatever is highest: ground, roof, wall top.
 - The mist is a fluid seen from above (128 x 128 cells, 30 steps a second): the wind pushes it, it goes around walls,
   hedges and people, and who walks through leaves a gap. It is drawn as 7 sheets one above the other, lit from one
   side, so roofs and wall tops come out of it.
-- Cost on the test machine: about 2 ms for a step of the fluid, no shader and no texture, the same in both renderers.
-- Not there yet: the scenery outside the picture is unknown, the ground is taken as level (stairs and slopes), no light
-  of the lamps in the mist, no puddles, and nothing measured on a phone.
+- The street lamps come on as the light goes: a little at sunset, half in a storm by day, all of it at night. They bring
+  the ground around them back out of the night, and light the mist, the drops and a ball of wet air. Their places are
+  written down by hand, read on the scenery's shapes: none in Mark's street, where no lamp was looked for.
+- Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
+  arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
+  of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
+- Cost on the test machine: about 2 ms for a step of the fluid; the whole game takes 1.14 s of processor a second in the
+  square with rain, puddles and lamps, for 0.95 without anything. No shader and no texture, the same in both renderers.
+- Not there yet: the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
+  colours of the scenery, only its shape; it also lies on lawns, whose ground is not told apart; the lamps do not light
+  the walls nor the people; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
 sample from noise and sines, no recording, and nothing in the cartridge to take them from. It is the DS engine's own
@@ -211,14 +226,14 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 | Story scene with dialogue, bag and menu | yes | not tried |
 | A match of 11 (pitch and scenes): rain, storm, snow, blizzard, mist, leaves, hours | yes | night with snow |
 | Photo mode: a town with the camera turned, the scenes of a match | rain, blizzard | not tried |
-| The weather that knows the scenery, Mark's street | mist, rain | mist, storm |
+| The weather that knows the scenery | Mark's street: mist, rain; station and Federation: mist, rain, storm, night, sunset, drying | Mark's street: mist, storm; station: storm at night |
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place
 of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music.
 
 Seen on the way: in photo mode, turning the camera in a scene of a match puts large brown shapes around the players
-(their outlines), with or without weather. Not looked into.
+(their outlines). Mended on the branch of the marks and shadows (c6cccbf), to come with its merge.
 
 To try it in a running game with a control folder (`YW2_CONTROL`): `sky night snow`. `drawlog name` writes the draws of
 one frame. With the GPU trace on, each frame with something added logs `added sky: light ... triangles`.

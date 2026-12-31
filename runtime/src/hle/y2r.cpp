@@ -199,6 +199,7 @@ struct Y2r : Service {
     void convert(Request &req) {
         const y2r::ClampedDims d = y2r::clamp_dimensions(line_width, lines, input_format, block_alignment);
         if (!d.valid) return;
+        pica::movie_pictures.fetch_add(1, std::memory_order_relaxed);
         const uint8_t in_fmt = input_format;
         const uint8_t out_fmt = output_format;
         const uint8_t rot = rotation;

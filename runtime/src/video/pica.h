@@ -27,8 +27,12 @@ struct SceneInfo {
     std::vector<uint64_t> bottom_textures; // signatures
     uint64_t serial = 0;
     uint64_t top_serial = 0, bottom_serial = 0;
+    float bottom_left = 0, bottom_right = 320; // the columns a 2D page or a match's pitch draws on, in widescreen (page_columns.h)
+    bool bottom_pitch = false; // they are a pitch's
 };
 SceneInfo scene_info();
+// How many pictures of a movie the game has had converted (hle/y2r.cpp).
+inline std::atomic<uint32_t> movie_pictures{0};
 // Enables/disables per-draw bottom-screen texture signature hashing used only by standalone smart layout.
 void set_smart_layout_active(bool on);
 bool smart_layout_active();

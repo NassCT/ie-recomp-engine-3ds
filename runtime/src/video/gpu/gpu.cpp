@@ -505,9 +505,9 @@ struct DrawRec {
     size_t mids = 0;
     uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
     bool interpolated = false;
+    bool drifts = false; // many small things, each followed alone (drifting)
     bool shadows = false; // no draw: the soft shadows, on what is drawn before it
     soft_shadows::View view;
-    bool drifts = false; // many small things, each followed alone (drifting)
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };

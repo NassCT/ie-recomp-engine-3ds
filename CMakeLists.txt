@@ -952,6 +952,10 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
 endforeach()
 target_compile_definitions(test_pica_perf_equiv_plain PRIVATE PICA_PLAIN_SIMD)
 
+add_executable(test_simd4 runtime/tests/test_simd4.cpp runtime/tests/simd4_plain.cpp)
+target_include_directories(test_simd4 PRIVATE runtime/src)
+add_test(NAME test_simd4 COMMAND test_simd4)
+
 # Draws a recording of the game's GPU work (docs/development/RENDERER-BENCH.md); built on request:
 # cmake --build build --target bench_gx
 add_executable(bench_gx EXCLUDE_FROM_ALL
@@ -1463,6 +1467,14 @@ else()
     target_compile_options(test_wide_field PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_wide_field COMMAND test_wide_field)
+add_executable(test_page_surround runtime/tests/test_page_surround.cpp)
+target_include_directories(test_page_surround PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_page_surround PRIVATE /W4)
+else()
+    target_compile_options(test_page_surround PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_page_surround COMMAND test_page_surround)
 
 add_executable(test_link_plus runtime/tests/test_link_plus.cpp)
 target_include_directories(test_link_plus PRIVATE runtime/src)
