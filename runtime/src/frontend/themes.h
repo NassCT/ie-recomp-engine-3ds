@@ -146,9 +146,14 @@ struct Sheet {
         if (room <= 0 || !*text) return 0;
         return std::min(room, kit_text(dl, letters(face, css), css * fit(face), ox + x * s, oy + cy * s, col, text, room * s, align) / s);
     }
-    // On at most `most` lines around cy, each `step` below the last, smaller when it needs more. How many.
-    int lines(float x, float cy, float css, float step, ImU32 col, const std::string &text, float room, int most, float align = 0, Say face = Say::Plain) const {
-        std::string cut, flat = text;
+    // Words broken into at most `most` lines, smaller when they need more, never cut.
+    struct Broken {
+        std::string text;
+        int count;
+        float css, step;
+    };
+    Broken broken(float css, float step, const std::string &text, float room, int most, Say face) const {
+        std::string flat = text;
         std::replace(flat.begin(), flat.end(), '\n', ' ');
         float widest = 1; // of a word, which is not cut either; Japanese has no spaces
         for (size_t i = 0; i < flat.size() && std::none_of(flat.begin(), flat.end(), [](char c) { return uint8_t(c) >= 0xE3; });) {
@@ -156,23 +161,32 @@ struct Sheet {
             widest = std::max(widest, wide(css, flat.substr(i, next - i).c_str(), face));
             i = next + 1;
         }
-        int n = 0;
-        for (float small = std::clamp((room - 1) / widest, 0.7f, 1.0f);; small -= 0.06f) { // never cut: smaller until it fits
+        for (float small = std::clamp((room - 1) / widest, 0.7f, 1.0f);; small -= 0.06f) {
             ImFont *const font = hand(letters(face, css), css, flat.c_str());
-            cut = in_lines(font, text_px(font, css * small * fit(face)), text.c_str(), room * s);
-            n = 1 + int(std::count(cut.begin(), cut.end(), '\n'));
-            if (n <= most || small < 0.6f) {
-                css *= small, step *= small;
-                break;
-            }
+            std::string cut = in_lines(font, text_px(font, css * small * fit(face)), text.c_str(), room * s);
+            const int n = 1 + int(std::count(cut.begin(), cut.end(), '\n'));
+            if (n <= most || small < 0.6f) return {std::move(cut), n, css * small, step * small};
         }
-        float y = cy - step * float(n - 1) / 2;
-        for (size_t i = 0; i <= cut.size(); y += step) {
-            const size_t next = std::min(cut.find('\n', i), cut.size());
-            say(x, y, css, col, cut.substr(i, next - i).c_str(), room, align, face);
+    }
+    void broken_at(float x, float cy, ImU32 col, const Broken &words, float room, float align, Say face) const { // cy: of the first line
+        for (size_t i = 0; i <= words.text.size(); cy += words.step) {
+            const size_t next = std::min(words.text.find('\n', i), words.text.size());
+            say(x, cy, words.css, col, words.text.substr(i, next - i).c_str(), room, align, face);
             i = next + 1;
         }
-        return n;
+    }
+    // On at most `most` lines around cy, each `step` below the last. How many.
+    int lines(float x, float cy, float css, float step, ImU32 col, const std::string &text, float room, int most, float align = 0, Say face = Say::Plain) const {
+        const Broken words = broken(css, step, text, room, most, face);
+        broken_at(x, cy - words.step * float(words.count - 1) / 2, col, words, room, align, face);
+        return words.count;
+    }
+    // The same from y down; where they end.
+    float text(float x, float y, float css, float step, ImU32 col, const std::string &text, float room, int most, Say face = Say::Plain) const {
+        if (text.empty()) return y;
+        const Broken words = broken(css, step, text, room, most, face);
+        broken_at(x, y + words.step / 2, col, words, room, 0, face);
+        return y + words.step * float(words.count);
     }
 
     // --- Parts ---

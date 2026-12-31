@@ -46,6 +46,7 @@ struct Person {
 std::vector<std::pair<uint16_t, uint32_t>> entries(const Memory &m, bool gone = false); // gone: those who left too
 uint32_t entry_of(const Memory &m, uint32_t uid);
 std::optional<Person> person(const Memory &m, uint32_t entry);
+std::string letters(const Memory &m, uint32_t at, size_t size); // the game's, up to a 0
 std::string name(const Memory &m, uint32_t entry); // "Mark Evans"
 std::string nickname(const Memory &m, uint32_t entry); // "Mark"
 

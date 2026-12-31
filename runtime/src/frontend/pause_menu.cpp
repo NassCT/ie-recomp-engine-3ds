@@ -6134,6 +6134,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "records_page.h"
 #include "help_page.h"
 #include "shirts_page.h"
+#include "relations_page.h"
 #include "tournament_page.h"
 #include "train_page.h"
 #include "field_menu.h"
@@ -6147,6 +6148,13 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_items.h"
 #include "themed_team.h"
 #include "themed_save.h"
+#include "themed_blog.h"
+#include "themed_records.h"
+#include "themed_help.h"
+#include "themed_shirts.h"
+#include "themed_binder.h"
+#include "themed_index.h"
+#include "themed_relations.h"
 
 namespace frontend::pause_menu {
 
@@ -6173,12 +6181,13 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Techniques: area = themed_menus() ? themed_techniques_page(renderer, view.techniques, mouse) : draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
         case Kind::Save: area = themed_menus() ? themed_save_page(renderer, view.save, mouse) : draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
         case Kind::Shop: area = themed_menus() ? themed_shop_page(renderer, view.shop, mouse) : draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
-        case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
-        case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
-        case Kind::Blog: area = draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
-        case Kind::Records: area = draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
-        case Kind::Help: area = draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
-        case Kind::Shirts: area = draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
+        case Kind::Binder: area = themed_menus() ? themed_binder_page(renderer, view.binder, mouse) : draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
+        case Kind::Index: area = themed_menus() ? themed_index_page(renderer, view.index, mouse) : draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;
+        case Kind::Blog: area = themed_menus() ? themed_blog_page(renderer, view.blog, mouse) : draw_blog_page(renderer, view.blog, mouse, float(w), float(h)); break;
+        case Kind::Records: area = themed_menus() ? themed_records_page(renderer, view.records, mouse) : draw_records_page(renderer, view.records, mouse, float(w), float(h)); break;
+        case Kind::Help: area = themed_menus() ? themed_help_page(renderer, view.help, mouse) : draw_help_page(renderer, view.help, mouse, float(w), float(h)); break;
+        case Kind::Shirts: area = themed_menus() ? themed_shirts_page(scene, view.shirts, mouse) : draw_shirts_page(scene, view.shirts, mouse, float(w), float(h)); break;
+        case Kind::Relations: area = themed_menus() ? themed_relations_page(renderer, view.relations, mouse) : draw_relations_page(renderer, view.relations, mouse, float(w), float(h)); break;
         case Kind::Tournament: area = draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
         case Kind::Train: area = draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Menu: area = draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;

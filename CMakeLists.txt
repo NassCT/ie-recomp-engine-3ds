@@ -99,6 +99,7 @@ add_library(runtime OBJECT
     runtime/src/game/blog_page.cpp
     runtime/src/game/records_page.cpp
     runtime/src/game/help_page.cpp
+    runtime/src/game/relations_page.cpp
     runtime/src/game/shirts_page.cpp
     runtime/src/game/tournament_page.cpp
     runtime/src/game/train_page.cpp
@@ -1333,6 +1334,20 @@ else()
     target_compile_options(test_index_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_index_rules COMMAND test_index_rules)
+
+add_executable(test_relations_rules
+    runtime/tests/test_relations_rules.cpp
+)
+target_include_directories(test_relations_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_relations_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_relations_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_relations_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_relations_rules COMMAND test_relations_rules)
 
 add_executable(test_binder_rules
     runtime/tests/test_binder_rules.cpp

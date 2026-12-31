@@ -35,18 +35,21 @@ void help_wheel(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float fit) {
     }
 }
 
+// The page before is large, and made again when it comes back.
+void help_forget(uint32_t shown) {
+    static uint32_t last = 0;
+    if (last == shown) return;
+    if (const auto old = g_kit.pictures.find(last); old != g_kit.pictures.end()) SDL_DestroyTexture(old->second), g_kit.pictures.erase(old);
+    last = shown;
+}
+
 int draw_help_page(SDL_Renderer* renderer, const HelpView& v, const PageMouse& mouse, float width, float height) {
     KitFrame f(width, height, mouse);
     ImDrawList* dl = f.dl;
     const float fit = f.fit, x0 = f.x0, x1 = f.x1, top = 92 * fit, bottom = f.H - 62 * fit;
     float x = page_title(f, ui::L("Help"));
     if (!v.ready) return f.end(v.dark);
-    // The page before is large, and made again when it comes back.
-    static uint32_t last = 0;
-    if (last != v.picture_id) {
-        if (const auto old = g_kit.pictures.find(last); old != g_kit.pictures.end()) SDL_DestroyTexture(old->second), g_kit.pictures.erase(old);
-        last = v.picture_id;
-    }
+    help_forget(v.picture_id);
 
     x += f.key(C_L, x, 50 * fit) + U(10);
     x = page_tab(dl, x, 50 * fit, ui::L("Controls"), v.tab == 0, true, kHelpTab);

@@ -30,6 +30,7 @@ constexpr Screen::Where kRecords = {
     .touch = kModule + 0xE5D1Cu,
     .size = 0x4E8,
     .ready = 5,
+    .themed = true,
 };
 constexpr uint32_t kState = 0x10, kLeaving = 6, kLeaveTo = 0x78; // of the screen: two words, 0 for the field
 
