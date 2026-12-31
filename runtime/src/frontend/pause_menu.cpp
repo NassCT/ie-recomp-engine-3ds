@@ -6158,6 +6158,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_menu.h"
 #include "themed_tournament.h"
 #include "themed_train.h"
+#include "themed_capsule.h"
 
 namespace frontend::pause_menu {
 
@@ -6193,6 +6194,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Relations: area = themed_menus() ? themed_relations_page(renderer, view.relations, mouse) : draw_relations_page(renderer, view.relations, mouse, float(w), float(h)); break;
         case Kind::Tournament: area = themed_menus() ? themed_tournament_page(renderer, view.tournament, mouse) : draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
         case Kind::Train: area = themed_menus() ? themed_train_page(renderer, view.train, mouse) : draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
+        case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
         case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

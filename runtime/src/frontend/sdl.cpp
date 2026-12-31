@@ -5612,7 +5612,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_RenderCoordinatesToWindow(renderer, at.x, at.y, &at.x, &at.y);
                 }
                 menu_button_pressed = menu_button.w > 0 && SDL_PointInRectFloat(&at, &menu_button);
-                menu_page_pressed = page.shown && page.view.kind == game::pages::Kind::Menu;
+                menu_page_pressed = page.shown && page.view.over_a_menu();
                 dialogue_pressed = -1;
                 for (size_t i = 0; i < dialogue_answers.size() && i < dialogue_shown.answers.size(); i++) {
                     if (!SDL_PointInRectFloat(&at, &dialogue_answers[i])) continue;
@@ -5628,7 +5628,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             // The game's own menu runs behind the port's, whose lines are elsewhere; and the click that closes it is not
             // one on the field.
-            if (menu_page_pressed || (page.shown && page.view.kind == game::pages::Kind::Menu)) in.touching = false;
+            if (menu_page_pressed || (page.shown && page.view.over_a_menu())) in.touching = false;
             // Over a page the box is in its middle, and the page hides the touch screen: a click anywhere goes on.
             if (page.shown && page.view.behind && dialogue_answers.empty() && mouse_down) {
                 in.touching = true;

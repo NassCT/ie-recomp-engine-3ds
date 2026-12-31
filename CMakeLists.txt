@@ -85,6 +85,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/match_hud.cpp
     runtime/src/game/dialogue_view.cpp
     runtime/src/game/dialogue_view_hook.cpp
+    runtime/src/game/capsule_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp

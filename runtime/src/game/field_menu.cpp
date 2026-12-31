@@ -23,7 +23,9 @@
 namespace game::field_menu {
 namespace {
 
+using native::kFading;
 using native::kModule;
+using native::light;
 using native::memory;
 
 // --- The game's lists ----------------------------------------------------------------------------------------------
@@ -82,8 +84,6 @@ constexpr uint32_t kDeep = 8;
 
 constexpr uint32_t kPoints = 0x08B40F30u; // the prestige, then the friendship
 constexpr uint32_t kObjective = 0x08B37F4Au, kObjectiveSize = 64;
-constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, which the field waits for; the touch screen's at +8
-constexpr uint32_t kFade = kFading + 10; // how far that one is from its own light: -256 all black, 256 all white
 
 // The field: its state, and the bag in it: +2 the button it gives, +6 its sprite, +8 shown.
 constexpr uint32_t kField = 0x08B1E4CCu, kFieldClass = 0x00F3E8A8u, kFieldState = 12, kFieldReady = 13, kBag = 0x1AAu, kButtonX = 0x400;
@@ -115,7 +115,6 @@ uint32_t bag_sprite() { // 0: not shown
 }
 
 bool fading() { return memory.u8(kFading) || memory.u8(kFading + 8); }
-float light(uint32_t of = kFade) { return 1 - std::min(std::abs(float(int16_t(memory.u16(of)))) / 256, 1.0f); }
 
 // --- A click, on the game's thread ---------------------------------------------------------------------------------
 
@@ -354,7 +353,7 @@ void press(int area) {
     if (g_open) g_area = area;
 }
 
-bool dark() { return memory.readable(kFading, 16) && light() <= 0 && light(kFade - 8) <= 0; }
+bool dark() { return memory.readable(kFading, 16) && light() <= 0 && light(kFading) <= 0; }
 
 bool settings_asked() { return g_settings.exchange(false); }
 

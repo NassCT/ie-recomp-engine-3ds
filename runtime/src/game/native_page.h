@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -28,6 +30,11 @@ constexpr uint32_t kRepeated = 0x08B1E388u; // the buttons pressed, those that r
 constexpr uint32_t kAsked = 0x08B41D18u, kNoScreens = kAsked + 279, kFromFormation = kAsked + 289, kFromFriends = kAsked + 290;
 
 inline const GameMemory memory;
+
+// How light the game's touch screen is, 0 while all black or white; from kFading, the other's.
+constexpr uint32_t kFading = 0x08B48920u; // not 0 while the light changes, which its screens wait for; the touch screen's at +8
+constexpr uint32_t kLight = 2; // from each: how far it is from its own light, -256 all black, 256 all white
+inline float light(uint32_t fading = kFading + 8) { return 1 - std::min(std::abs(float(int16_t(memory.u16(fading + kLight)))) / 256, 1.0f); }
 
 inline void write16(uint32_t at, uint32_t v) {
     const uint16_t half = uint16_t(v);
@@ -74,6 +81,9 @@ public:
         uint32_t state = 0x10, state_size = 4; // where its state is; what it does within that state comes next
         uint32_t plain = 0; // what it does while none of its own menus is open; ~0: whatever is there
         bool themed = false; // its page is drawn in the themes too (frontend/themes.h)
+        // The game's screen keeps its own menu, from the state `ready` on: the page shows it, says what buttons it gets
+        // (gives) and exists in the themes alone.
+        bool live = false;
     };
     explicit Screen(const Where &where) : where_(where) {}
     virtual ~Screen() = default;
@@ -90,6 +100,7 @@ protected:
     enum class News : uint8_t { None, Loaded, Opened }; // another state of the game was loaded; the page has just opened
     virtual void frame(const Game &game, uint32_t screen, News news, const Input &in) = 0; // the screen is ready
     virtual void show(bool dark) = 0; // to the window; dark: nothing yet, or no longer
+    virtual uint32_t gives(uint32_t, const Input &) { return 0; } // of a `live` one: the buttons for the game's menu, once a frame
     virtual void opens() {} // before the game does
     virtual void closed() {}
     virtual void loaded() {} // another state of the game
@@ -103,6 +114,7 @@ private:
     static bool on_call(Ctx *ctx, uint32_t address, RecompFn);
     bool offered() const; // set_on
     bool asks(uint32_t screen) const;
+    bool is_ready(uint32_t state) const { return where_.live ? state >= where_.ready : state == where_.ready; }
     uint32_t state(uint32_t screen, uint32_t which = 0) const;
     void hide();
     void leave();

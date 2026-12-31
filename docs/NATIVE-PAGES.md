@@ -13,14 +13,14 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index**, the **relations**, the **tournament**, the **training spots** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations page opens with a theme only.
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations and the capsule machines have a page with a theme only.
 The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
@@ -34,6 +34,12 @@ next one. High contrast gives the dark cards on black. A window that is not 16:9
 
 Seen in *The Ogre Attacks!*, Linux, processor renderer, French, 2026-12-31: the four looks; buttons and mouse, a player dragged, something put on, taught, given, thrown away and
 sold for real, a real save; the openings and closings frame by frame; 4:3, 21:9; the second window. Not seen: a real gamepad or touch screen, Windows, the other editions.
+
+**The capsule machines** are the one page where the game's screen keeps its buttons and stylus methods:
+they also move it from a state to the next (`+0x1F6`: 2 choose, 4 coin in, 5 and 6 turning, 7 fallen, 9 "call them?", 10 "give up?", 11 an item), and the stylus one drives the coin.
+`Where::live` says so: the hook of the buttons puts there the one button the page asks for (`gives`), the arrows then A for a click. The draw, the coins spent, the player who joins
+stay the game's. Seen on 2026-12-31: the four looks by buttons, Inazuma by mouse alone, a player who joined the team, one refused, German in 4:3 and 21:9; the item and the empty
+machine were put in memory. After "Yes" with a full club, the game's own screen comes, without a theme.
 
 ## How it works
 
@@ -71,6 +77,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/relations_page.cpp`, `relations_rules.h` | the relations' map (a terminal of the dormitory): who can join, what it costs, the chests; its rules: `test_relations_rules` |
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
 | `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
+| `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |
