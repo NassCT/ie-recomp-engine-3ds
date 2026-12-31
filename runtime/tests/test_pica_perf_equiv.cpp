@@ -28,6 +28,10 @@
         }                                                                                                              \
     } while (0)
 
+namespace kernel {
+uint64_t ticks() { return 0; }
+}
+
 // Minimal GPU stubs so this test builds cleanly without SDL3 (works under CLOCKWORK_TESTS_ONLY=ON).
 namespace pica::gpu {
 Costs costs{};
@@ -38,6 +42,7 @@ void take_pass_counts(int *passes, int *flushes) { *passes = 0, *flushes = 0; }
 void begin_list() {}
 void begin_draw() {}
 void triangle(const Vertex &, const Vertex &, const Vertex &) {}
+void drifting(uint32_t) {}
 void end_draw() {}
 void flush() {}
 bool memory_fill(uint32_t, uint32_t, uint32_t, uint32_t) { return false; }

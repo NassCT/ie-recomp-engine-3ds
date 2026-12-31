@@ -9,7 +9,9 @@
 #include "game/game_settings.h"
 #include "goal_replay.h"
 #include "hle/fs.h"
+#include "video/daylight.h"
 #include "video/pica.h"
+#include "video/weather.h"
 #include "mods.h"
 #include "nav_ring.h"
 #include "savestate.h"
@@ -3430,8 +3432,33 @@ void draw_game_page() {
     }
 
     section_header(ui::L("ATMOSPHERE"));
-    missing_row(ui::L("Time of day"), ui::L("Default"));
-    missing_row(ui::L("Weather"), ui::L("Default"));
+    if (trials_shown() && pica::daylight_supported()) {
+        namespace day = pica::daylight;
+        namespace air = pica::weather;
+        // In the lists' order; the names are the file's.
+        static constexpr day::Mode kHours[] = {day::Mode::Default, day::Mode::Dynamic, day::Mode::Dawn, day::Mode::Sunset, day::Mode::Night};
+        static constexpr air::Mode kWeathers[] = {air::Mode::Default, air::Mode::Dynamic, air::Mode::Leaves, air::Mode::Snow,
+                                                  air::Mode::Blizzard, air::Mode::Rain, air::Mode::Storm, air::Mode::Fog};
+        int hour = int(std::find(std::begin(kHours), std::end(kHours), day::mode_from_name(s.sky_time)) - std::begin(kHours));
+        if (choice_row("game_sky_time", ui::L("Time of day"), hour,
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Dawn"), ui::L("Sunset"), ui::L("Night")},
+                       ui::L("Trial: in the outdoor places whose light is known. Default: the game's own hour, nothing changes. Dynamic: a whole day goes by in 24 minutes."))) {
+            s.sky_time = day::name(kHours[hour]);
+            pica::set_daylight_mode(s.sky_time);
+            changed = true;
+        }
+        int weather = int(std::find(std::begin(kWeathers), std::end(kWeathers), air::mode_from_name(s.sky_weather)) - std::begin(kWeathers));
+        if (choice_row("game_sky_weather", ui::L("Weather"), weather,
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Autumn leaves"), ui::L("Snow"), ui::L("Blizzard"), ui::L("Rain"), ui::L("Storm"), ui::L("Fog")},
+                       ui::L("Trial: in the same outdoor places. Those with a weather of their own keep it. Default: the game's own weather, nothing changes. Dynamic: another one every ten minutes."))) {
+            s.sky_weather = air::name(kWeathers[weather]);
+            pica::set_weather_mode(s.sky_weather);
+            changed = true;
+        }
+    } else {
+        missing_row(ui::L("Time of day"), ui::L("Default"));
+        missing_row(ui::L("Weather"), ui::L("Default"));
+    }
 
     if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
@@ -4059,6 +4086,10 @@ void restore_page() {
         s.save();
         break;
     case kPageGame:
+        s.sky_time = d.sky_time;
+        pica::set_daylight_mode(s.sky_time);
+        s.sky_weather = d.sky_weather;
+        pica::set_weather_mode(s.sky_weather);
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.fast_forward_speed = d.fast_forward_speed;

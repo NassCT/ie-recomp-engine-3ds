@@ -711,6 +711,11 @@ struct Control {
                 pica::set_draws(a != 0);
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
+            } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
+                // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
+                if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+            } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                pica::request_draw_log((dir / (std::string(arg) + "_draws.txt")).string());
             }
         }
         static int last_frame = -1000;
@@ -2254,6 +2259,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             ui::set_language_code(s.ui_language);
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
+        pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+        pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
+        pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -2596,6 +2604,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
+    pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+    pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
+    pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
     // smoothed edges on the finished screens ([video] post_aa)
     post::Passes post_passes;

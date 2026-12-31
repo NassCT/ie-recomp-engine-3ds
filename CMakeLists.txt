@@ -327,6 +327,33 @@ if(NOT WIN32)
     add_test(NAME test_host_pages_16k COMMAND test_host_pages)
     set_tests_properties(test_host_pages_16k PROPERTIES ENVIRONMENT "NTR_HOST_PAGE=16384")
 endif()
+add_executable(test_weather runtime/tests/test_weather.cpp)
+target_include_directories(test_weather PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather COMMAND test_weather)
+
+add_executable(test_weather_sound runtime/tests/test_weather_sound.cpp)
+target_include_directories(test_weather_sound PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_weather_sound PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_weather_sound PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_weather_sound COMMAND test_weather_sound)
+
+add_executable(test_daylight runtime/tests/test_daylight.cpp)
+target_include_directories(test_daylight PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_daylight PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_daylight PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_daylight COMMAND test_daylight)
+
 add_executable(test_ie_config
     runtime/tests/test_ie_config.cpp
     runtime/src/frontend/ie_config.cpp

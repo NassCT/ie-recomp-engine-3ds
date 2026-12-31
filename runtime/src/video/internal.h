@@ -3,6 +3,7 @@
 #include "simd4.h"
 #include "color.h"
 #include "target_classify.h"
+#include "weather.h"
 
 #include <cstdint>
 #include <cstring>
@@ -388,6 +389,10 @@ extern uint32_t lighting_lut_version; // bumped by every LUT write
 void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2);
 // called when a draw starts, to latch per-draw state (render target, textures, TEV)
 void begin_draw();
+// The mist added to the world (weather.h), if the draw under way may take it: its table is ready before the vertices
+// arrive, but the draw only takes it at its end, once every triangle is known to be the world's.
+const weather::Fog *added_mist();
+bool added_mist_allowed();
 // wall-clock time spent per stage, for YW2_FPS (nanoseconds)
 extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setup, time_vertices, vertex_count;
 

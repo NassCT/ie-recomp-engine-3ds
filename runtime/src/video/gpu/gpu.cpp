@@ -484,6 +484,7 @@ struct DrawRec {
     size_t mids = 0;
     uint32_t ifirst[SmoothClock::kMostBetween] = {}, icount[SmoothClock::kMostBetween] = {};
     bool interpolated = false;
+    bool drifts = false; // many small things, each followed alone (drifting)
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
@@ -1078,9 +1079,9 @@ letters::Sheet font_sheet(const Texture &t) {
     return k.sheet;
 }
 
-void update_luts(bool lighting, bool fog) {
+void update_luts(bool lighting, bool fog, const uint32_t *fog_table = fog_lut) {
     bool lights_changed = lighting && lut_version_done != lighting_lut_version;
-    bool fog_changed = fog && std::memcmp(fog_done, fog_lut, sizeof fog_done) != 0;
+    bool fog_changed = fog && std::memcmp(fog_done, fog_table, sizeof fog_done) != 0;
     if (!lights_changed && !fog_changed) return;
     if (!batch.empty()) flush(); // earlier draws keep the old tables
     for (int t = 0; t < 24; t++)
@@ -1090,13 +1091,17 @@ void update_luts(bool lighting, bool fog) {
             lut_pixels[(t * 256 + i) * 2] = float(e & 0xFFF) / 4095.0f;
             lut_pixels[(t * 256 + i) * 2 + 1] = (e >> 23) & 1 ? -diff : diff;
         }
-    for (int i = 0; i < 128; i++) {
-        uint32_t e = fog_lut[i];
-        lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
-        lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+    // A draw without fog may update the lighting rows, but must not unnecessarily
+    // replace the last fog row. Otherwise the next host-fog draw flushes a second time.
+    if (fog_changed) {
+        for (int i = 0; i < 128; i++) {
+            uint32_t e = fog_table[i];
+            lut_pixels[(24 * 256 + i) * 2] = float((e >> 13) & 0x7FF) / 2047.0f;
+            lut_pixels[(24 * 256 + i) * 2 + 1] = float(int32_t(e << 19) >> 19) / 2047.0f;
+        }
+        std::memcpy(fog_done, fog_table, sizeof fog_done);
     }
     lut_version_done = lighting_lut_version;
-    std::memcpy(fog_done, fog_lut, sizeof fog_done);
     lut_upload = true;
 }
 
@@ -1873,7 +1878,7 @@ void interpolate_batch() {
             }
         }
         // (one that was all behind the eye comes from another shot, or right past it: nowhere to come from)
-        bool jumped = n ? moved / n > JUMP : pairs > 0;
+        bool jumped = !d.drifts && (n ? moved / n > JUMP : pairs > 0);
         if (perspective) mo.seen_3d++, mo.lost_3d += jumped;
         interp_stats.jumped += jumped;
         if (jumped) {
@@ -1884,7 +1889,10 @@ void interpolate_batch() {
             d.ifirst[m] = uint32_t(vertices.size() + mid.size());
             for (const auto &[id, v] : tris) {
                 GpuVertex t[3] = {v[0], v[1], v[2]};
-                if (const GpuVertex *l = triangle_of(last_frame, *was, id))
+                const GpuVertex *l = triangle_of(last_frame, *was, id);
+                // (one that left by a side of its box came back by the other)
+                if (l && d.drifts && !(went(l[0], v[0]) >= 0 && went(l[0], v[0]) < JUMP)) l = nullptr;
+                if (l)
                     for (int k = 0; k < 3; k++) lerp_vertex(t[k], l[k], v[k], between.at[m]);
                 if (faces_away(d.cull, t)) continue;
                 mid.insert(mid.end(), t, t + 3);
@@ -2659,7 +2667,10 @@ void begin_draw() {
         for (int c = 0; c < 3; c++) u.fog_color[c] = float((fc >> (8 * c)) & 0xFF) / 255.0f;
     }
     if (lighting) fill_lighting(u);
-    update_luts(lighting, fog);
+    // The added mist's table is reserved before the vertices arrive: update_luts can flush earlier draws, which must not
+    // happen in end_draw, on a draw half recorded.
+    const weather::Fog *mist = !fog && d.depth ? added_mist() : nullptr;
+    update_luts(lighting, fog || mist, mist ? mist->table->data() : fog_lut);
     d.depth_map[0] = f24(regs[DEPTH_SCALE]), d.depth_map[1] = f24(regs[DEPTH_OFFSET]);
 
     // fixed-function state (canonicalized to avoid duplicate PSOs for inactive state bits)
@@ -2759,6 +2770,8 @@ bool fit_viewport(DrawRec &d) {
     r.w = std::max(0, rx1 - r.x), r.h = std::max(0, ry1 - r.y);
     return true;
 }
+
+void drifting(uint32_t id) { cur.drifts = true, cur_tris = id; }
 
 void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     if (cur_skip) return;
@@ -3196,6 +3209,10 @@ void end_draw() {
     if (cur_skip) return;
     cur.count = uint32_t(vertices.size()) - cur.first;
     cur.hcount = uint32_t(hidden.size()) - cur.hfirst;
+    if (!(cur.fu.flags[0] & 2) && cur.depth && (cur.count || cur.hcount) && added_mist_allowed()) {
+        cur.fu.flags[0] = (cur.fu.flags[0] & ~4) | 2;
+        for (int c = 0; c < 3; ++c) cur.fu.fog_color[c] = float(added_mist()->color[c]) / 255.0f;
+    }
     // The texture smoothing leaves those pictures alone, whatever the camera zoom.
     if (cur_sharp[0] || cur_sharp[1] || cur_sharp[2]) {
         if (faces_camera(vertices.data() + cur.first, cur.count))
@@ -3213,6 +3230,7 @@ void end_draw() {
         scale_hud(cur.first, cur.count, hud);
     if (cur.count || cur.hcount) { // (all of it hidden: for the in-between frames)
         cur.tris = cur_tris, cur.match = match_key(cur, cur_tex0), cur.alike = match_key(cur, 0), cur.picture = cur_picture;
+        if (cur.drifts) cur.match = cur.alike = mix(cur.color->addr, 0xD21F7); // (whatever the game drew last left in the registers)
         batch.push_back(cur);
     }
 }

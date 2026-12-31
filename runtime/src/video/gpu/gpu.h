@@ -24,6 +24,9 @@ void take_pass_counts(int *passes, int *flushes); // render passes and batches s
 void begin_list(); // a command list starts: textures may have changed since the last one
 void begin_draw();
 void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2);
+// The draw under way is many small things on their own (what falls from the sky): the next triangle is number `id`, the
+// same thing at every frame, and each is followed alone from one frame to the next. Called last with their number in all.
+void drifting(uint32_t id);
 void end_draw();
 void flush();
 
