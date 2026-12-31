@@ -70,3 +70,21 @@ leaves the save as it was. Not seen: a full team, the 3 marked players, the othe
 **StreetPass Challenge** plays the team received from another console. The passing itself is not done. Where the save keeps the received teams is known,
 and a team put there by `tools/ie3_friends.py` can be played (IE3-SAVE.md, « Extra block »). A team carries two item ids; winning against it gave neither, so what they are for is not known. A hint of
 the game says that it also passes on favourite tournaments.
+
+What each entry does without a second console (Team Ogre, English, Linux, 2026-12-31, a save of chapter 5):
+
+| Entry | Today |
+|---|---|
+| Set Your Connect Team | opens; one of the three Connect teams (11 players needed) or a received team, with or without a tournament. The end of the choice was not seen, and nothing is sent |
+| Organise Your Teams | opens on the three Connect teams |
+| Edit Your StreetPass Profile | opens: description, team name and emblem, strip |
+| StreetPass Connection | the question, then « Failed to activate »: no `cecd` service |
+| Received Connect Teams | works with added teams: the card, the players and formation, the records, a match, START to keep a received team or delete a favourite |
+
+A team can come with a **tournament** (card `+0x95` bit 1, tournament in the received list). It works without a console: a team
+put among the received ones with an invented tournament shows the clip, START asks « Save tournament? » then which of the four
+places, and the save holds it among the player's own. Where the story plays them was not looked for.
+
+Missing, in this order: `ie3_friends.py` and the launcher leave the friend's tournament out, and put the team straight in the
+favourites, where the game does not offer to save one; they always share Connect team 1 (or the story's), not the one chosen;
+the sending itself (`cecd`), which only the second console needs.

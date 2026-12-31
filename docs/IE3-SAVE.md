@@ -221,7 +221,7 @@ the team of another save there. Offsets from `0x5A68`:
 | `+0x0004` | 2 | `u16` teams met so far (« Challenges ») |
 | `+0x0008` | 20 × `0x7D0` | the teams. Places 1–10: « Recently received teams »; 11–20: « Favourite teams » |
 | `+0x9C48` | 20 × `0x28` | the figures of each team's player (« Play Records ») |
-| `+0x9F68` | 4 × `0x1C` | the player's own tournaments |
+| `+0x9F68` | 4 × `0x1C` | the player's own tournaments: seven `u32` of packed bits, the first for the cup, the second for the first opponent; all zero = « None ». Only partly read: `0x0A` then `0x0A` gives « River Bank Cup » against « Brainwashing » and six « Inazuma Kids FC » |
 | `+0x9FD8` | 20 × `0x1C` | the tournament sent by each player met |
 
 A team (`0x7D0` bytes; « from » = where the sender's game takes it in its own save):
@@ -265,7 +265,8 @@ What the game does not check in a received team (tried in Team Ogre Attacks! on 
 | formation 0, or 50 to 64 (matches of four: 55 tried) | the opponent has nobody on the pitch |
 | formation `0xFFFF`; gloves 1024 or more (`item.dat` has 1024 records; 1023 is fine) | the game stops |
 | crest that no player can choose (20, 200) | no picture |
-| kit, boots, captain, team number, a player's equipment or techniques at `0xFFFF` | nothing seen up to the kick-off |
+| all techniques of its players at `0xFFFF` | the match starts, then the screen stays black in the second half (one try) |
+| kit, boots, captain, team number, a player's equipment at `0xFFFF` | nothing seen up to the kick-off |
 
 The launcher refuses a team file with any of these but the captain and the team number. When a team is taken from a save,
 an unknown formation becomes 1 and an unknown crest 101; the rest is refused, by the tool too. Formations of eleven players are 1 to
