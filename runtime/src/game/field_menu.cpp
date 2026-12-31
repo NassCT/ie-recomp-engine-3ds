@@ -294,13 +294,14 @@ void read(Ctx *ctx) {
             std::vector<uint8_t> letters(kObjectiveSize);
             for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
             now.objective = file_text(letters, 0, letters.size());
+            for (MenuWalker &who : now.walkers) who = {};
         }
         now.cursor.clear();
         for (uint32_t level = 0; level < depth(); level++) now.cursor.push_back(chosen_at(level));
         now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
         now.light = light();
         read_team(game, now.team);
-        if (native::look()) read_walkers(now.walkers);
+        read_walkers(now.walkers);
     }
     std::lock_guard lk(g_lock);
     if (open) g_view = now;

@@ -51,7 +51,7 @@ struct FieldMenuView {
     std::string points[2]; // the words for the two below: "Prestige", "Friendship"
     uint32_t prestige = 0, friendship = 0;
     MenuTeam team;
-    MenuWalker walkers[4]; // with a theme only; nobody: uid 0
+    MenuWalker walkers[4]; // drawn with a theme only; nobody: uid 0
     std::string objective; // of the story, as below the map
     float light = 1; // the screen's own fade, over it all
 };

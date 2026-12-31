@@ -13,17 +13,21 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index** and the **relations** (`.themed` of `Screen::Where`). The relations page opens with a theme only. The tournament, the training spots, the
-field's menu and the other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
+**players index**, the **relations** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations page opens with a theme only. The tournament, the training spots and
+the other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h` | the pages, over the same views and click areas as the older ones |
+| `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
+
+The field's menu covers the game's picture and shows the four who walk with the hero (their uids: `kMatch + 0x4CC`, two bytes each); the
+bag that opens it stays the game's. Under a themed page the small screen keeps its place (`covered_until`, `sdl.cpp`). Seen on 2026-12-31: the four looks, its lists by
+button and mouse, the third one with the story's bits put in memory, the openings and closings frame by frame, German in 4:3 and 21:9.
 
 A page closed stays black for three frames (`Screen::leave`), or the frame of the game's small screen would flash before the
 next one. High contrast gives the dark cards on black. A window that is not 16:9 keeps the sheet whole, the ground goes on around it.

@@ -12,11 +12,13 @@ void sheet_box(const Sheet &b, float x, float y, float w, float h, ImU32 ground,
     b.box(x - 12, y - 14, w + 24, h + 28, kDsBlack, 8), b.box(x - 8, y - 10, w + 16, h + 20, kDsEdge, 6), b.box(x - 4, y - 6, w + 8, h + 12, ground, round);
 }
 
-// The lines of one list; `path` leads to it, `chosen` is its line, `last` says the cursor is in it.
+// The lines of one list; `path` leads to it, `chosen` is its line, `last` says the cursor is in it. The third one has a
+// ground of its own, over the players.
 void sheet_menu_list(const Sheet &b, const std::vector<MenuLine> &all, std::vector<int> path, int chosen, bool last, float x, float y, float w, float step) {
     const float h = step - 8, high = step * float(all.size()) - 8;
     b.zone(x - 12, y - 14, w + 24, high + 28, -1); // between two lines: nothing, not back
     if (b.orange) sheet_box(b, x, y, w, high, kDsBlack);
+    else if (path.size() > 1) b.panel(x - 12, y - 12, w + 24, high + 24);
     path.push_back(0);
     for (size_t i = 0; i < all.size(); i++) {
         const MenuLine &line = all[i];
