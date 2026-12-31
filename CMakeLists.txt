@@ -184,6 +184,7 @@ add_library(runtime OBJECT
     runtime/src/video/soft_shadows.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -494,6 +495,7 @@ add_executable(test_video_cro
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
 )
 target_include_directories(test_video_cro PRIVATE runtime/src runtime/include)
@@ -826,6 +828,7 @@ add_executable(test_pica_padded_targets
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -856,6 +859,7 @@ add_executable(test_soft_shadows
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -940,6 +944,15 @@ else()
 endif()
 add_test(NAME test_photo_camera COMMAND test_photo_camera)
 
+add_executable(test_round_models runtime/tests/test_round_models.cpp)
+target_include_directories(test_round_models PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_round_models PRIVATE /W4)
+else()
+    target_compile_options(test_round_models PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_round_models COMMAND test_round_models)
+
 # the software renderer against its plain references; the second time with simd4.h's loops, as on a processor without SSE2
 foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
     add_executable(${equiv}
@@ -955,6 +968,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/video/shader.cpp
         runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+        runtime/src/video/clean_pictures.cpp
         runtime/src/video/raster.cpp
         runtime/src/video/widescreen.cpp
     )
@@ -992,6 +1006,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
