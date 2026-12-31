@@ -44,6 +44,7 @@ recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.s
 | `flee.py` | Runs away from a random battle |
 | `save_now.py [copy]` | Saves from the field and copies the save file; tries the menu sequence up to 3 times, with longer waits, until the file's save counter goes up (the pause menu opens late right after a scene) |
 | `talk_all.py [max]` | Walks to each person shown on the minimap (small blue dots) and talks to them, until the task text or the story step changes: for steps where the walkthrough does not say who moves the story on |
+| `atmosphere_check.py --help` | Recreates the two actual Mark’s Street/House project test quick-states on one trial build, then captures default/sunset/fog from the same camera. Uses private output only (see `docs/IE3-PARITY.md`); GPU results require an active GPU renderer. |
 | `state_check.py [slot] [frames]` | Quick save, play on, quick load: checks the game goes on exactly as before (same picture, same state), then holds rewind |
 | `doors.py` | Lists the exits and building doors of the loaded map: destination map id (e.g. `mr02i05` = Rai Rai Noodles, a door of the Shopping Arcade `mr02b09`) and world point of the door |
 | `maze.py <cartridge> X Z [seconds]` or `maze.py <cartridge> <map id>` | Walks to a world point, or to the door of that map, through a maze (Condor tower): plans the way on the minimap picture of the player's cartridge, whole even where the game shows it in the dark |
