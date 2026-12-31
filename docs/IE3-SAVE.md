@@ -204,19 +204,14 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `0x4344–0x4943` | `1,536` (`0x0600`) | Overworld actors | Active scene actor records |
 | `0x4944–0x521F` | `2,268` (`0x08DC`) | Location, objective & map | `0x4D4C` `map_label` (e.g. `mr02b05_mn`), `0x4D8C` `location_name` (NUL-terminated hybrid EU/Shift-JIS, read window 64 B), `0x4DCE` `objective` (64 B, hybrid EU/Shift-JIS), `0x4E8C` `map_id` (e.g. `mr02b05`) |
 | `0x5220–0x5A2B` | `2,060` (`0x080C`) | Story & quest flags | `0x5220` chest flags, a bit a chest (its number in `treasurebox.dat`, set = opened); `0x54A0` (live `0x08B2E004`) the script variables, `i32` each: variable *n* of the scripts is at `0x54A0 + 4 × (n − 65536)`. Known: `65541` = `0x54B4` `story_step` (`< 10100` = Prologue; `>= 10000` = active story), `65547` endings seen, `65588` password characters beaten (a bit each), `65598` robots of the ultimate dream tournament already there (a bit each) |
-<<<<<<< HEAD
 | `0x5A2C–0x5A67` | `60` (`0x003C`) | Sound state | `0x5A2C`, `0x5A2E`: `u16` sound banks loaded on the map, `0x5A30`: `u16` music, each the file number in `data_iz/sound/sound.pkb` + 1 (0 = none), bit 15 set = taken from the second archive; `0x5A32` `u16`, `0x5A34` `u32`: how the music plays. End of Body CRC range (`body_crc` ends at `0x5A67`) |
-| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
+| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Teams received by StreetPass (next section). Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
 | `0xFC70–0xFFFF` | `912` (`0x0390`) | Trailing padding | Outside all 4 CRCs |
 
 **A save moved from Team Ogre Attacks! to Bomb Blast or Lightning Bolt can hang on load.** Bomb and Lightning have a second
 sound archive (`sound_sb.pkb`, 6 files); Ogre has only `sound.pkb` and sometimes sets bit 15 for one of its files, which it
 ignores. Bomb and Lightning then look for a file that the second archive does not have, and wait for it for ever (seen on 2 of
 117 Ogre saves). It is how the game itself reads the save: clear bit 15 of `0x5A2C`, `0x5A2E` and `0x5A30` and fix the CRCs.
-=======
-| `0x5A2C–0x5A67` | `60` (`0x003C`) | Auxiliary state | End of Body CRC range (`body_crc` ends at `0x5A67`) |
-| `0x5A68–0xFC6F` | `41,480` (`0xA208`) | Extra block | Teams received by StreetPass (next section). Protected by `extra_crc` at `0x0094` when `has_extra != 0` |
-| `0xFC70–0xFFFF` | `912` (`0x0390`) | Trailing padding | Outside all 4 CRCs |
 
 ### Extra block: teams received by StreetPass (`0x5A68–0xFC6F`)
 
@@ -282,7 +277,6 @@ team made for sending `0x1C158`, reception `0x12395C`.
   the scoreboard. The game then saved, and started again at the title screen by itself. A team put directly among the favourites (place 11) is offered for a match too.
 
 Not seen: a team that came from a real console, one sent with a tournament, the other cartridges.
->>>>>>> origin/claude/project-thread-d3xynm
 
 ## Hybrid EU / Shift-JIS text encoding
 
