@@ -38,6 +38,12 @@ struct MenuTeam {
     Emblem emblem;
 };
 
+// One of the four who walk with the hero.
+struct MenuWalker {
+    TeamPlayer player;
+    int fp = 0, fp_max = 0, tp = 0, tp_max = 0;
+};
+
 struct FieldMenuView {
     std::string title;
     std::vector<MenuLine> lines; // the main list, each with its own
@@ -45,6 +51,7 @@ struct FieldMenuView {
     std::string points[2]; // the words for the two below: "Prestige", "Friendship"
     uint32_t prestige = 0, friendship = 0;
     MenuTeam team;
+    MenuWalker walkers[4]; // drawn with a theme only; nobody: uid 0
     std::string objective; // of the story, as below the map
     float light = 1; // the screen's own fade, over it all
 };

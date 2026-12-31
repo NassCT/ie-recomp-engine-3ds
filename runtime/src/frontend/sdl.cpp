@@ -4704,6 +4704,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         game::pages::View view;
         pause_menu::PageMouse mouse;
         SDL_Texture *kept = nullptr;
+        int covered_until = 0; // in the game's frames: a page in the menus' themes stands over both screens, or did a moment ago
         uint64_t said_at = 0; // the last picture where the page was not alone behind something the game does
     } page;
     auto letters_held = [&] { return page.typing || page.keys_out; }; // the keys held are what is typed in a page: no shortcut either
@@ -5933,7 +5934,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const float dt = small_lift_at ? float(double(now - small_lift_at) / 1e9) : 0.0f;
             small_lift_at = now;
             // not under the mouse that holds it, and no touch that changes place while the stylus is down
-            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game::button_play::reading())) {
+            // Under a page of the menus' themes there is nothing to read, nor just after it, while the game's screens change.
+            if (page.shown && !page.view.behind && pause_menu::theme_look()) page.covered_until = game_frames.load(std::memory_order_relaxed) + 16;
+            if (!pip_dragging && !mouse_touching && small_lift.update(dt, game_frames.load(std::memory_order_relaxed) >= page.covered_until && game::button_play::reading())) {
                 layout.pip_up = small_lift.up();
                 layout.update();
             }
@@ -6037,7 +6040,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT) { // frame the inset (not a film's words)
+            const bool nothing = game_frames.load(std::memory_order_relaxed) < page.covered_until && game::pages::dark(); // black between two pages
+            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT && !nothing) { // frame the inset (not a film's words)
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
