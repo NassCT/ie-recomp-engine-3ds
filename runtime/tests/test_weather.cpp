@@ -171,5 +171,43 @@ int main() {
     assert(guard.allowed());
     guard.triangle(w::world_triangle(1, 1, 1));
     assert(!guard.allowed());
+    // a match seen from above: its rows as the game sends them, those of a player's shadow and of a panel
+    w::Pitch pitch;
+    const float ground[3][4] = {{.000169541905f, 0, 0, -2.70833182f}, {0, 1.00000024f, 0, 4000.00024f}, {0, 0, .00016954192f, -1.37782824f}};
+    const float shadow[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, -1}}, panel[3][4] = {{0, 0, 0, 1}, {1, 0, 0, 0}, {0, 1, 0, 0}};
+    assert(w::pitch_rows(ground, pitch) && pitch.x == ground[0][3] && pitch.z == ground[2][3]);
+    assert(!w::pitch_rows(shadow, pitch) && !w::pitch_rows(panel, pitch));
+    assert(!w::panel_rows(ground) && !w::panel_rows(shadow) && w::panel_rows(panel));
+    // what lies on the ground goes by with it, 96 pixels for a unit of the scroll
+    const auto seen = [](w::Pitch at) {
+        w::Camera over{};
+        assert(w::over_pitch(over, at));
+        const float v = over.view[2][3], up = over.view[1][3], right = over.view[0][3], ahead = -v; // the world's middle, on the ground
+        return std::array<float, 2>{over.projection[1][0] * right / ahead * -160, over.projection[0][1] * up / ahead * 120};
+    };
+    const auto middle = seen({0, 0}), aside = seen({.1f, 0}), below = seen({0, .1f});
+    assert(std::fabs(middle[0]) < .01f && std::fabs(middle[1]) < .01f);
+    assert(std::fabs(aside[0] + 9.6f) < .05f && std::fabs(aside[1]) < .01f);
+    assert(std::fabs(below[0]) < .01f && std::fabs(below[1] - 9.6f) < .2f);
+    // a scene of a match: the camera is known from the rows of a model at 25 times its size, even leaning to a side, when
+    // they put the eye where it is
+    w::Camera scene = street();
+    const auto eye = scene.eye();
+    float scaled[3][4];
+    for (int i = 0; i < 4; i++) {
+        const float size = i < 3 ? 25.0f : 1.0f;
+        scaled[0][i] = (scene.view[0][i] * .8f - scene.view[1][i] * .6f) * size;
+        scaled[1][i] = (scene.view[0][i] * .6f + scene.view[1][i] * .8f) * size;
+        scaled[2][i] = scene.view[2][i] * size;
+    }
+    assert(!w::Camera(scene).take(scaled) && scene.take_scene(scaled) && scene.view[0][3] == scaled[0][3]);
+    for (size_t i = 0; i < 3; i++) assert(std::fabs(scene.eye()[i] - eye[i]) < 1e-3f);
+    scaled[0][3] += 3;
+    assert(!scene.take_scene(scaled));
+    // the depths of those scenes are the distance itself
+    const float lens[4][4] = {{0, 2.9f, 0, 0}, {-1.74f, 0, 0, 0}, {0, 0, 1, .1001f}, {0, 0, -1, 0}};
+    const w::Depth plain = w::depth_of(lens, -1.0f / 1024, 0, true);
+    assert(plain.valid() && std::fabs(plain.distance((20 - .1001f) / 1024) - 20) < .01f);
+    assert(w::kept(70, 12, 0, 1) < .01f && w::kept(10, 12, 0, 1) == 1);
     std::puts("weather: ok");
 }

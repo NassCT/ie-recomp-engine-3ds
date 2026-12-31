@@ -503,6 +503,7 @@ void start_session(uint64_t program_id, bool is_headless) {
 // - "until?" is the same wait, but a time-out is no failure: the lines that follow and start with
 //   "? " run only when the last "until?" timed out (to tap again when a tap came too early).
 // "wshot <name>" saves the window as shown, our overlays included.
+// "photo <name>" takes a photo of the photo mode (NTR_PHOTO_REPLAY=1, with a window).
 // "menu <page> <name>" opens the pause menu on a page (NTR_UI_PAGE's names) and saves the window as <name>.png.
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
 // "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
@@ -545,6 +546,8 @@ struct Control {
     // "menu <page> <name>": the pause menu opened on that page (NTR_UI_PAGE's names), saved as
     // <dir>/<name>.png a few frames later, then closed (screenshots of the menu during play)
     std::string menu_page, menu_name;
+    // "photo <name>": a photo of the photo mode, now, with the look and view of NTR_PHOTO_LOOK and NTR_PHOTO_VIEW
+    std::string photo_file;
     // "wshot <name>": the window as shown, our overlays included (the speedrun timer, notices)
     std::string window_shot;
 
@@ -704,6 +707,8 @@ struct Control {
                 std::lock_guard lk(lock);
                 held = {}, fast_forward.store(clamp_fast_forward_speed(sp));
                 if (headless.load(std::memory_order_acquire)) kernel::set_speed(fast_forward.load());
+            } else if (w == "photo" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
+                photo_file = (dir / (std::string(arg) + ".png")).string();
             } else if (w == "wshot" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 window_shot = (dir / (std::string(arg) + ".png")).string();
             } else if (char name[64] = {};
@@ -4377,7 +4382,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     const int test_goal_at = std::getenv("NTR_REPLAY_GOAL") ? std::atoi(std::getenv("NTR_REPLAY_GOAL")) : -1;
     const int test_replay_at = std::getenv("NTR_REPLAY_AT") ? std::atoi(std::getenv("NTR_REPLAY_AT")) : -1;
     const int test_photo_at = std::getenv("NTR_PHOTO_FRAME") ? std::atoi(std::getenv("NTR_PHOTO_FRAME")) : -1;
-    const char *test_photo_out = std::getenv("NTR_PHOTO_OUT");
+    std::string test_photo_out = std::getenv("NTR_PHOTO_OUT") ? std::getenv("NTR_PHOTO_OUT") : "";
     bool test_goal_done = false, test_replay_done = false, test_photo_done = false, test_photo_closing = false, test_photo_asked = false;
 
     uint64_t last_scene = 0;
@@ -5282,7 +5287,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 test_replay_done = true;
                 start_replay();
             }
-            if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && test_photo_out && screen_has_frame[0]) {
+            if (control && !photo_st.active && screen_has_frame[0]) {
+                std::lock_guard lk(control.lock);
+                if (!control.photo_file.empty()) {
+                    test_photo_out = std::exchange(control.photo_file, {});
+                    test_photo_done = true, test_photo_asked = test_photo_closing = false;
+                    open_photo();
+                }
+            }
+            if (test_photo_at >= 0 && !test_photo_done && gf >= test_photo_at && !test_photo_out.empty() && screen_has_frame[0]) {
                 test_photo_done = true;
                 open_photo();
             }

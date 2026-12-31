@@ -30,6 +30,17 @@ int main() {
     assert(d::where(m).place == d::Place::None);
     m.text(d::kMapLabel, "mr10b05_mn");
     assert(d::where(m).place == d::Place::Day && d::cold(d::where(m).name()));
+    assert(!d::where(m).match);
+    m.bytes[d::kScene] = 2; // a match: the pitch says where, whatever the town around
+    assert(d::where(m).place == d::Place::None);
+    m.text(d::kPitch, "mf03g11");
+    assert(d::where(m).match && d::where(m).place == d::Place::Day && d::where(m).name() == "mf03g11");
+    assert(d::pitch_of("mf17g11") == d::Place::Evening && d::pitch_of("mf10g11") == d::Place::Night);
+    for (const char *inside : {"mf03g01", "mf14g01", "mf62g01", "mf90g01", "mf20g11", ""}) assert(d::pitch_of(inside) == d::Place::None);
+    assert(d::cold("mf18g01") && !d::cold("mf03g11"));
+    m.text(d::kPitch, "mf99g991");
+    assert(d::where(m).place == d::Place::None);
+    m.bytes[d::kScene] = 3;
     m.mapped = false;
     assert(d::where(m).place == d::Place::None);
 

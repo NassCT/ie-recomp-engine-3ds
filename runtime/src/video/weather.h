@@ -3,6 +3,7 @@
 // that thickens with the distance through the PICA's own fog stage. Only shapes and tables here, without the game
 // (test_weather); pica.cpp draws them after the world and before the flat layers.
 #include "daylight.h"
+#include "relief.h"
 
 #include <algorithm>
 #include <array>
@@ -106,24 +107,33 @@ inline Tint over_world(const Sky &sky) { return sky.light * daylight::mix({}, {.
 // Entry i of its table is the share of the pixel's own colour kept at depth i / 128: an 11-bit base and a signed
 // 13-bit step to the next, over 2047.
 using Lut = std::array<uint32_t, 128>;
-// How the game's projection turns a distance into a depth: depth = far - near / distance.
+// How the game's projection turns a distance into a depth: depth = far - near / distance, or in the scenes of the matches,
+// which keep the distance itself (the PICA's other way to fill its depths), depth = far * distance + near.
 struct Depth {
     float at_far = 0, near = 0;
-    bool valid() const { return std::isfinite(at_far) && std::isfinite(near) && near > 0 && at_far > .5f; }
-    float distance(float depth) const { return depth >= at_far ? 1e9f : near / (at_far - depth); }
+    bool plain = false;
+    bool valid() const {
+        return std::isfinite(at_far) && std::isfinite(near) && (plain ? at_far > 1e-5f && std::fabs(near) < .1f : near > 0 && at_far > .5f);
+    }
+    float distance(float depth) const {
+        return plain ? std::max(0.0f, (depth - near) / at_far) : depth >= at_far ? 1e9f : near / (at_far - depth);
+    }
+    bool operator==(const Depth &) const = default;
 };
-inline Depth depth_of(const float (&projection)[4][4], float scale, float offset) {
+inline Depth depth_of(const float (&projection)[4][4], float scale, float offset, bool plain = false) {
     // clip z = z2 * z + z3 and w = -z, z negative in front of the eye
-    return {offset - scale * projection[2][2], -scale * projection[2][3]};
+    return {offset - scale * projection[2][2], plain ? scale * projection[2][3] : -scale * projection[2][3], plain};
 }
 inline float smooth(float t) { const float x = std::clamp(t, 0.0f, 1.0f); return x * x * (3 - 2 * x); }
 // `look`: the distance the camera looks at. Clear in front of it, half there a little past it, thickest at the back.
-inline float kept(float distance, float look, float fog) {
-    return 1 - fog * (.20f * smooth(distance / look / .8f) + .62f * smooth((distance / look - .70f) / .95f));
+// `cover`: the clouds and the snow over what is far behind, where a scene shows the sky.
+inline float kept(float distance, float look, float fog, float cover = 0) {
+    return (1 - fog * (.20f * smooth(distance / look / .8f) + .62f * smooth((distance / look - .70f) / .95f))) *
+           (1 - cover * smooth((distance / look - 1.5f) / 4));
 }
-inline Lut make_lut(const Depth &depth, float look, float fog) {
+inline Lut make_lut(const Depth &depth, float look, float fog, float cover = 0) {
     Lut out{};
-    const auto sample = [&](int i) { return int(std::lround(2047 * kept(depth.distance(float(i) / 128), look, fog))); };
+    const auto sample = [&](int i) { return int(std::lround(2047 * kept(depth.distance(float(i) / 128), look, fog, cover))); };
     for (int i = 0; i < 128; i++) {
         const int base = sample(i), step = sample(i + 1) - base;
         out[size_t(i)] = uint32_t(base << 13) | (uint32_t(step) & 0x1FFFu);
@@ -208,6 +218,20 @@ struct Camera {
         *this = other;
         return true;
     }
+    // The same in a scene of a match, whose camera may lean to a side, from the rows of a model at a scale of its own:
+    // the stadium's when they put the eye where the memory says it is.
+    bool take_scene(const float (&rows)[3][4]) {
+        const float n = std::hypot(rows[0][0], rows[0][1], rows[0][2]);
+        if (!(n > 1e-3f)) return false;
+        Camera other = *this;
+        for (int r = 0; r < 3; r++)
+            for (int i = 0; i < 4; i++) other.view[r][i] = i < 3 ? rows[r][i] / n : rows[r][i];
+        if (!other.valid()) return false;
+        const std::array<float, 3> here = eye(), there = other.eye();
+        if (std::hypot(here[0] - there[0], here[1] - there[1], here[2] - there[2]) > .05f * look) return false;
+        *this = other;
+        return true;
+    }
     std::array<float, 3> eye() const {
         std::array<float, 3> e{};
         for (int i = 0; i < 3; i++) e[size_t(i)] = -(view[0][i] * view[0][3] + view[1][i] * view[1][3] + view[2][i] * view[2][3]);
@@ -217,6 +241,38 @@ struct Camera {
 struct Corner {
     float clip[4], rgba[4];
 };
+
+// ---- the matches ----
+// The scenes of the duels, shots and techniques count in metres, near enough: what falls keeps one size from a wide
+// view to a close one.
+inline constexpr float kSceneLook = 12;
+inline float cover_of(const Air &air) { return .85f * std::clamp(std::max(air.gloom, air.snow), 0.0f, 1.0f); }
+
+// Between them a match is seen from above, flat, the players standing on the pitch: 96 pixels of the lower screen for
+// one unit of its scroll. Its rows are the scroll; those of the panels over it have no size.
+struct Pitch {
+    float x = 0, z = 0;
+};
+inline bool pitch_rows(const float (&rows)[3][4], Pitch &out) {
+    if (!(rows[0][0] > 0 && rows[0][0] < .01f && std::fabs(rows[2][2] - rows[0][0]) < 1e-6f && std::fabs(rows[1][1] - 1) < 1e-3f)) return false;
+    if (rows[0][1] != 0 || rows[0][2] != 0 || rows[2][0] != 0 || rows[2][1] != 0) return false;
+    if (!(std::fabs(rows[0][3]) < 100 && std::fabs(rows[2][3]) < 100)) return false;
+    out = {rows[0][3], rows[2][3]};
+    return true;
+}
+inline bool panel_rows(const float (&rows)[3][4]) { return rows[0][0] == 0; }
+// A camera leaning over that pitch, for what falls on it to come down the picture and to go by with the ground.
+inline bool over_pitch(Camera &c, Pitch pitch) {
+    constexpr float look = 28.5f, lean = .82f, wide = 2.175f, high = 2.9f; // lean: the sine of its angle to the ground
+    constexpr float units = 96 * look / (160 * wide);                      // of the world for one of the scroll
+    const float x = pitch.x * units, z = pitch.z * units / lean, level = std::sqrt(1 - lean * lean);
+    if (!c.aim({{x, lean * look, z + level * look}, {x, 0, z}})) return false;
+    const float flat[4][4] = {{0, high, 0, 0}, {-wide, 0, 0, 0}, {0, 0, .5f, 0}, {0, 0, -1, 0}}; // one depth for all
+    std::memcpy(c.projection, flat, sizeof flat);
+    return true;
+}
+// The mist has no distance to grow with there: a veil of it.
+inline constexpr float kPitchVeil = .34f;
 
 // The same numbers for a given particle at every frame: its place, its pace, its phase.
 inline float noise(uint32_t i, uint32_t salt) {
@@ -231,15 +287,15 @@ inline float noise(uint32_t i, uint32_t salt) {
 template <class Triangle>
 class Falling {
 public:
-    Falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out)
-        : c_(c), air_(air), light_(light), travel_(travel), out_(out), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
+    Falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief)
+        : c_(c), air_(air), light_(light), travel_(travel), out_(out), relief_(relief), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
         const std::array<float, 3> e = c.eye();
         for (size_t i = 0; i < 3; i++) middle_[i] = e[i] - c.view[2][i] * c.look * .62f;
         box_ = 26 * unit_;
     }
 
     void draw() {
-        const uint32_t mist = count(kPuffs, air_.fog), rain = count(kDrops, air_.rain), snow = count(kFlakes, air_.snow),
+        const uint32_t mist = relief_ ? 0 : count(kPuffs, air_.fog), rain = count(kDrops, air_.rain), snow = count(kFlakes, air_.snow),
                        leaves = count(kLeaves, air_.leaves);
         id_ = 0;
         for (uint32_t i = 0; i < mist; i++) id_ = i * kPuffSides, puff(i);
@@ -334,8 +390,8 @@ private:
     void drop(uint32_t i) {
         const float fall = 17 + 6 * noise(i, 15);
         const Pace pace = {{1.2f * fall / 20, -fall, 0}, {7 * fall / 20, 0, 1.5f}, {}};
-        const P v = to_view(place(i, 11, pace));
-        if (!near_picture(v, 1)) return;
+        const P p = place(i, 11, pace), v = to_view(p);
+        if (!near_picture(v, 1) || (relief_ && sheltered(*relief_, p))) return;
         const float length = (.030f + .022f * noise(i, 16)) * unit_;
         P d = turn(speed(pace));
         for (float &x : d) x *= length;
@@ -392,6 +448,7 @@ private:
     const Tint light_;
     const Travel travel_;
     Triangle &out_;
+    const Relief *relief_; // the scenery's heights, where they are known: no banks then, the mist is a field of its own
     const float unit_;
     std::array<float, 3> middle_{};
     float box_ = 0;
@@ -400,8 +457,8 @@ private:
 // `out` takes a triangle's number (below kFallingTriangles, always the same for a given particle) and its corners.
 inline constexpr uint32_t kFallingTriangles = Falling<void (*)(uint32_t, const Corner &, const Corner &, const Corner &)>::kTriangles;
 template <class Triangle>
-void falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out) {
-    Falling<Triangle>(c, air, light, travel, std::forward<Triangle>(out)).draw();
+void falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief = nullptr) {
+    Falling<Triangle>(c, air, light, travel, std::forward<Triangle>(out), relief).draw();
 }
 
 } // namespace pica::weather
