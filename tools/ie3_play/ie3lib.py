@@ -285,7 +285,8 @@ def placement_strokes():
             if go := stroke(p, bx + 110 * math.cos(way), bz + 110 * math.sin(way)):
                 out += go
                 break
-    return out
+    # who stands too near is under the buttons or off the screen: bring the ball to its middle first
+    return out or [f"hold {'down' if touch(bx, bz)[1] > 110 else 'up'} 30g", "wait 10g"]
 
 
 def force_home_plus1():
