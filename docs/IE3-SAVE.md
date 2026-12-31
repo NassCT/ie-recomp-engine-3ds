@@ -233,12 +233,13 @@ A team (`0x7D0` bytes; « from » = where the sender's game takes it in its own 
 | `+0x03` | `u8` | area | `0x0500` |
 | `+0x04` | `u32` | play time, in frames | |
 | `+0x08` | `u32` | prestige | |
-| `+0x0C` | `u16` | not identified | `0x04F8` |
+| `+0x0C` | `u16` | matches that player won against received teams | `0x04F8` |
+| `+0x0E` | `u8` | `1` once this team was beaten (the winner's `0x04F4` and `0x04F8` go up by 1) | |
 | `+0x10` | `u16` | « Challenges »: teams that player met | extra `+0x04` |
 | `+0x12` | `u16` | « Friends »: players recruited to date | bits set in the `0x148` bytes at `0x0784` |
 | `+0x20`, `+0x38` | 20 bytes each | player's name, twice | |
 | `+0x50` | 64 bytes | description, cut (128 bytes in memory) | `0x0588` |
-| `+0x90`, `+0x92` | `u16` each | two item ids, drawn at random by level. Probably the gifts: not confirmed | |
+| `+0x90`, `+0x92` | `u16` each | two item ids, drawn at random by level. Probably gifts, but a match won against a team with items 20 and 30 gave neither | |
 | `+0x95` | `u8` | bit 0: « Ogre » badge; bit 1: a tournament came along; bit 2: already looked at | |
 | `+0x96` | `u16` | not identified | `0x1048` |
 | `+0x98` | 16 × `0x6C` | the players, as in the roster (`0x11F8`) | |
@@ -268,7 +269,7 @@ team made for sending `0x1C158`, reception `0x12395C`.
   Connect team 1, it takes the story's team instead, which the game does not do;
 - the game loads the save, lists the team, shows its card, line-up, players and records, and writes the block back
   unchanged;
-- a match was played to the end against it (0-1): right name, emblem and line-up on the screens before the match and on
+- three matches were played to the end against it (0-1, then 3-2 twice, the score helped by the test bot): right name, emblem and line-up on the screens before the match and on
   the scoreboard. The game then saved, and started again at the title screen by itself. A team put directly among the favourites (place 11) is offered for a match too.
 
 Not seen: a team that came from a real console, one sent with a tournament, the other cartridges.

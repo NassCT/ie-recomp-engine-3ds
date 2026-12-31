@@ -39,7 +39,8 @@ T_LEVEL = 0x02         # u8: mean level of the team
 T_AREA = 0x03          # u8
 T_PLAY_FRAMES = 0x04   # u32
 T_PRESTIGE = 0x08      # u32
-T_AUX = 0x0C           # u16: low half of 0x04F8 of the save
+T_WON = 0x0C           # u16: matches won against received teams, 0x04F8 of the save
+                       # +0x0E: 1 once that team was beaten
 T_MET = 0x10           # u16: teams the friend met ("Challenges")
 T_FRIENDS = 0x12       # u16: players recruited so far ("Friends")
 T_NAME = 0x20          # 20 bytes: the player's name
@@ -51,6 +52,7 @@ T_PLAYERS = 0x98       # 16 players of 0x6C bytes, as in the roster
 T_HEADER = 0x758       # 0x4C bytes, as at 0x3C28
 T_LINEUP = 0x7A4       # u16[16]: the players' ids by place, 0 when empty
 H_FORMATION, H_CUP_FORMATION = 0x22, 0x48
+H_CREST, DEFAULT_CREST = 0x2D, 0x3A  # for a team without one: one that the game draws
 MESSAGE_LEN, NAME_LEN, HEADER_LEN = 0x40, 0x14, 0x4C
 
 # A record, shown by "Play Records"
@@ -112,7 +114,7 @@ def team_from_save(d: bytes | bytearray) -> bytearray:
     t[T_AREA] = d[s.B_AREA_ID]
     struct.pack_into("<I", t, T_PLAY_FRAMES, s.u32(d, s.B_PLAY_FRAMES))
     struct.pack_into("<I", t, T_PRESTIGE, s.u32(d, s.B_PRESTIGE))
-    struct.pack_into("<H", t, T_AUX, s.u16(d, 0x04F8))
+    struct.pack_into("<H", t, T_WON, s.u16(d, 0x04F8))
     struct.pack_into("<H", t, T_AUX2, s.u16(d, 0x1048))
     if d[s.H_HAS_EXTRA]:
         struct.pack_into("<H", t, T_MET, s.u16(d, s.EXTRA_RANGE[0] + E_COUNT))
@@ -125,6 +127,7 @@ def team_from_save(d: bytes | bytearray) -> bytearray:
     header = bytearray(d[s.T_NAME:s.T_NAME + HEADER_LEN])
     if header.startswith(b"Inazuma Jap"):  # the game shortens the national team's name
         header[7:0x1F] = bytes(0x1F - 7)
+    header[H_CREST] = header[H_CREST] or DEFAULT_CREST
     # The game always sends Connect team 1, and swaps the two formations so that its own comes first. When this tool
     # falls back on the story's team, the story's formation is already first.
     if place == s.T_LINEUP_CONNECT_1:
