@@ -31,6 +31,7 @@ constexpr Screen::Where kChoice = { // who trains
     .size = 0x4CC,
     .ready = 6,
     .plain = 0, // the list, no question
+    .themed = true,
 };
 constexpr Screen::Where kGiven = { // what it gave: the game trains the player as this one opens
     .cls = 0x00F3DE08u,
@@ -42,6 +43,7 @@ constexpr Screen::Where kGiven = { // what it gave: the game trains the player a
     .size = 0xA8,
     .ready = 5,
     .plain = ~0u,
+    .themed = true,
 };
 
 constexpr uint32_t kSpot = 0x08B3D684u; // which one, given to both screens
