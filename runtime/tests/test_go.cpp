@@ -76,6 +76,21 @@ static void test_one_place_for_the_action() {
     }
 }
 
+// A window for each screen: the main one keeps its size, whichever screen it shows.
+static void test_two_windows_keep_their_size() {
+    ScreenLayoutInput in;
+    in.second_window = in.action_first = true;
+    in.top_3d_focus = true;
+    const ScreenLayoutResult field = compute_screen_layout(in);
+    in.top_3d_focus = false;
+    const ScreenLayoutResult match = compute_screen_layout(in);
+    CHECK(field.w == match.w && field.h == match.h);
+    CHECK(field.shown[0] && !field.shown[1] && match.shown[1] && !match.shown[0]);
+    CHECK(match.rect[1].x == 40.0f && match.rect[1].w == 320.0f);
+    float x = 0, y = 0;
+    CHECK(map_touch(match, 40.0f + 160.0f, 120.0f, x, y) && x == 160.0f && y == 120.0f);
+}
+
 static void test_small_screen_stays_up() {
     ScreenLayoutInput in;
     in.layout = "single";
@@ -112,6 +127,7 @@ static void test_speed() {
 int main() {
     test_pictures();
     test_one_place_for_the_action();
+    test_two_windows_keep_their_size();
     test_small_screen_stays_up();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);

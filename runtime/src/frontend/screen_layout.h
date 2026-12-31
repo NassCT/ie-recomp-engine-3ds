@@ -377,9 +377,10 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         // Bottom touch screen carries the main 3D gameplay; top screen is the secondary monitor.
         const int primary = in.swap_screens != (in.action_first && in.top_3d_focus) ? 0 : 1;
         const int secondary = 1 - primary;
-        out.w = W[primary];
+        // the window keeps its shape when the action changes screens
+        out.w = in.action_first ? std::max(W[0], W[1]) : W[primary];
         out.h = H;
-        out.rect[primary] = {0.0f, 0.0f, W[primary], H};
+        out.rect[primary] = {(out.w - W[primary]) / 2, 0.0f, W[primary], H};
         out.rect[secondary] = {0.0f, 0.0f, 0.0f, 0.0f};
         out.shown[primary] = true;
         out.shown[secondary] = false;

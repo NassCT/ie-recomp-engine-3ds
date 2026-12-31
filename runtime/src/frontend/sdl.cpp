@@ -3154,6 +3154,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
+    int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
     // A few times after the start, whether there is anything in the middle of the window (a band of it, read back). A
@@ -5804,7 +5805,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 constexpr int kStaleScreenFrames = 3;
                 const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
                 // GO: a match being prepared behind its lessons draws its pitch under the background
-                const bool go_behind = layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 1);
+                // (for a moment already: a match that fades to black stays where it is)
+                constexpr int kBehindFrames = 10;
+                if (!layout.action_first || !(go_bottom.load(std::memory_order_relaxed) & 1)) go_behind_frames = 0;
+                else if (go_behind_frames < kBehindFrames) ++go_behind_frames;
+                const bool go_behind = go_behind_frames >= kBehindFrames;
                 const bool bot_3d = si.bottom_3d_draws > 0 && top_frames_without_bot < kStaleScreenFrames && !go_behind;
                 // Avoid double-counting a single game frame when top and bottom transfers land on
                 // separate 60 Hz ticks: advance on top updates, or on bottom updates when top has no 3D.
@@ -5961,7 +5966,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
-            if (layout.framed && i != layout.first && !(i == 1 && layout.film_words)) { // frame the inset
+            if (layout.framed && i != layout.first && layout.src[i].h >= SCREEN_HEIGHT) { // frame the inset (not a film's words)
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 160);
                 SDL_RenderRect(renderer, &layout.rect[i]);
             }
@@ -5971,7 +5976,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {
             const float width = std::min(layout.w, layout.h * 4 / 3); // over a page: in its middle
             draw_dialogue(page.shown ? SDL_FRect{(layout.w - width) / 2, 0, width, layout.h} : layout.rect[1], live);
-            if (!page.shown) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
+            if (!page.shown && layout.src[1].h >= SCREEN_HEIGHT) draw_stylus_cursor(renderer, stylus, mouse_touching, layout.rect[1], layout.src[1].x, layout.src[1].w);
         }
         {
             // a quick save's picture of a screen drawn by the GPU: read through a target
