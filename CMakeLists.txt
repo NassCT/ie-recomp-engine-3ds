@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# The C and C++ runtimes go inside the Windows program: a PC without Microsoft's "Visual C++ Redistributable"
+# has no MSVCP140.dll or VCRUNTIME140.dll, and Windows then refuses to start it (tools/check_package.py checks it).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 option(CLOCKWORK_TESTS_ONLY "Build only standalone C++ unit tests (no SDL3 required)" OFF)
 
 # The fibers guest threads and Level-5's tasks run on (runtime/src/kernel/fiber.cpp); MSVC has no
