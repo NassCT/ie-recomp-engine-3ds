@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "redraw.h"
 
-#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 
@@ -50,19 +50,45 @@ int apart(const Pixel &p, const Pixel &q) {
 constexpr int kSame = 40;
 bool same(const Pixel &p, const Pixel &q) { return apart(p, q) < kSame; }
 
-struct Picture {
-    const uint8_t *rgba;
-    int w, h;
-    Pixel at(int x, int y) const {
-        const uint8_t *p = rgba + (size_t(std::clamp(y, 0, h - 1)) * size_t(w) + size_t(std::clamp(x, 0, w - 1))) * 4;
-        return p[3] ? Pixel{p[0], p[1], p[2], p[3]} : Pixel{0, 0, 0, 0};
-    }
-};
+uint32_t word(const uint8_t *p) {
+    uint32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
 
-// The corner of the pixel at (x, y) towards (dx, dy): what cuts it, and whether the colour beside it (or the one above
+// The picture with its last pixels repeated twice around it: no neighbour to clamp. A transparent pixel is all zeros.
+struct Picture {
+    static constexpr int kAround = 2;
+    std::vector<uint8_t> bytes;
+    int w, h;
+    size_t line; // bytes from a row to the next
+
+    Picture(const uint8_t *rgba, int width, int height) : w(width), h(height), line(size_t(width + 2 * kAround) * 4) {
+        bytes.resize(line * size_t(height + 2 * kAround));
+        for (int y = 0; y < h; y++) {
+            uint8_t *to = &bytes[size_t(y + kAround) * line];
+            const uint8_t *from = rgba + size_t(y) * size_t(w) * 4;
+            std::memcpy(to + 4 * kAround, from, size_t(w) * 4);
+            for (int x = kAround; x < w + kAround; x++)
+                if (!to[4 * x + 3]) std::memset(to + 4 * x, 0, 4);
+            for (int k = 0; k < kAround; k++) {
+                std::memcpy(to + 4 * k, to + 4 * kAround, 4);
+                std::memcpy(to + 4 * (w + kAround + k), to + 4 * (w + kAround - 1), 4);
+            }
+        }
+        for (int k = 0; k < kAround; k++) {
+            std::memcpy(&bytes[size_t(k) * line], &bytes[kAround * line], line);
+            std::memcpy(&bytes[size_t(h + kAround + k) * line], &bytes[size_t(h + kAround - 1) * line], line);
+        }
+    }
+    const uint8_t *row(int y) const { return &bytes[size_t(y + kAround) * line + 4 * kAround]; }
+};
+Pixel pixel(const uint8_t *p) { return {p[0], p[1], p[2], p[3]}; }
+
+// The corner of the pixel `here` towards (dx, dy), in bytes: what cuts it, and whether the colour beside it (or the one above
 // or below) comes in.
-Cut corner(const Picture &pic, int x, int y, int dx, int dy, bool &beside) {
-    const auto at = [&](int i, int j) { return pic.at(x + i * dx, y + j * dy); };
+Cut corner(const uint8_t *here, ptrdiff_t dx, ptrdiff_t dy, bool &beside) {
+    const auto at = [&](int i, int j) { return pixel(here + i * dx + j * dy); };
     const Pixel e = at(0, 0), f = at(1, 0), h = at(0, 1);
     if (same(e, f) || same(e, h)) return kNone;
     // Part of a slanted line only if it goes on, one step further on a side: the corner of a frame, the end of a stroke and
@@ -81,25 +107,23 @@ Cut corner(const Picture &pic, int x, int y, int dx, int dy, bool &beside) {
 }
 
 // A transparent pixel takes the colour of a visible one beside it: a linear filter mixes the hidden colours in.
-std::vector<uint8_t> with_edges(const Picture &pic) {
-    std::vector<uint8_t> out(pic.rgba, pic.rgba + size_t(pic.w) * size_t(pic.h) * 4);
-    for (int y = 0; y < pic.h; y++)
-        for (int x = 0; x < pic.w; x++) {
-            uint8_t *to = &out[(size_t(y) * size_t(pic.w) + size_t(x)) * 4];
-            if (to[3]) continue;
-            static constexpr int kNear[8][2] = {{0, -1}, {-1, 0}, {1, 0}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
-            for (const auto &n : kNear) {
-                const Pixel p = pic.at(x + n[0], y + n[1]);
-                if (!p.a) continue;
-                to[0] = uint8_t(p.r), to[1] = uint8_t(p.g), to[2] = uint8_t(p.b);
-                break;
-            }
+uint32_t edge(const Picture &pic, const uint8_t *here, uint32_t original) {
+    const ptrdiff_t down = ptrdiff_t(pic.line);
+    for (const ptrdiff_t near : {-down, ptrdiff_t(-4), ptrdiff_t(4), down, -down - 4, -down + 4, down - 4, down + 4})
+        if (here[near + 3]) {
+            uint8_t out[4] = {here[near], here[near + 1], here[near + 2], 0};
+            return word(out);
         }
-    return out;
+    return original;
 }
 
 // `in` over a part of `out`. A transparent side gives no colour of its own.
 void mix(uint8_t *out, const Pixel &in, int part) {
+    if (out[3] == 255 && in.a == 255) { // the usual case: the same sum, divided by what the compiler knows
+        const auto both = [&](int was, int now) { return uint8_t(uint32_t(was * 255 * (256 - part) + now * 255 * part + 32640) / 65280u); };
+        out[0] = both(out[0], in.r), out[1] = both(out[1], in.g), out[2] = both(out[2], in.b);
+        return;
+    }
     const int a = out[3] * (256 - part), b = in.a * part, all = a + b;
     if (all) {
         out[0] = uint8_t((out[0] * a + in.r * b + all / 2) / all);
@@ -117,46 +141,45 @@ int scale_for(uint32_t width, uint32_t height) {
 }
 
 std::vector<uint8_t> enlarge(const uint8_t *rgba, uint32_t width, uint32_t height, int scale) {
-    const std::vector<uint8_t> edges = with_edges({rgba, int(width), int(height)});
-    rgba = edges.data();
-    const Picture pic{rgba, int(width), int(height)};
+    const Picture pic(rgba, int(width), int(height));
     const Cover &cover = kCover[scale - 2];
-    const size_t line = size_t(width) * size_t(scale) * 4;
-    std::vector<uint8_t> out(line * height * size_t(scale));
+    const size_t n = size_t(scale), line = width * n * 4;
+    const ptrdiff_t down = ptrdiff_t(pic.line);
+    std::vector<uint8_t> out, rows(line * n); // the rows of one row of the picture: they stay in the cache
+    out.reserve(rows.size() * height);
     for (int y = 0; y < pic.h; y++) {
-        uint8_t *row = &out[size_t(y) * size_t(scale) * line];
-        const uint8_t *from = rgba + size_t(y) * width * 4;
-        for (int x = 0; x < pic.w; x++)
-            for (int k = 0; k < scale; k++) std::memcpy(row + (size_t(x) * size_t(scale) + size_t(k)) * 4, from + size_t(x) * 4, 4);
-        for (int k = 1; k < scale; k++) std::memcpy(row + size_t(k) * line, row, line);
+        const uint8_t *from = pic.row(y), *original = rgba + size_t(y) * width * 4;
+        uint8_t *to = rows.data();
         for (int x = 0; x < pic.w; x++) {
-            uint32_t me, near;
-            std::memcpy(&me, from + size_t(x) * 4, 4);
+            const uint32_t me = from[4 * x + 3] ? word(from + 4 * x) : edge(pic, from + 4 * x, word(original + 4 * x));
+            for (size_t k = 0; k < n; k++, to += 4) std::memcpy(to, &me, 4);
+        }
+        for (size_t k = 1; k < n; k++) std::memcpy(&rows[k * line], rows.data(), line);
+        for (int x = 0; x < pic.w; x++) {
             // an outline has another colour on both sides of a corner: most pixels of a flat picture stop here
-            const auto differs = [&](int i, int j) {
-                const int nx = x + i, ny = y + j;
-                if (nx < 0 || ny < 0 || nx >= pic.w || ny >= pic.h) return false;
-                std::memcpy(&near, rgba + (size_t(ny) * width + size_t(nx)) * 4, 4);
-                return near != me;
-            };
-            const bool left = differs(-1, 0), right = differs(1, 0), up = differs(0, -1), down = differs(0, 1);
-            if (!((left || right) && (up || down))) continue;
+            const uint8_t *here = from + 4 * x;
+            const uint32_t me = word(here);
+            const bool left = word(here - 4) != me, right = word(here + 4) != me;
+            if (!left && !right) continue;
+            const bool above = word(here - down) != me, below = word(here + down) != me;
             for (int k = 0; k < 4; k++) {
-                const int dx = k & 1 ? -1 : 1, dy = k & 2 ? -1 : 1;
-                if (!(dx < 0 ? left : right) || !(dy < 0 ? up : down)) continue;
+                const bool back = k & 1, up = k & 2;
+                if (!(back ? left : right) || !(up ? above : below)) continue;
+                const ptrdiff_t dx = back ? -4 : 4, dy = up ? -down : down;
                 bool beside = false;
-                const Cut cut = corner(pic, x, y, dx, dy, beside);
+                const Cut cut = corner(here, dx, dy, beside);
                 if (cut == kNone) continue;
-                const Pixel in = beside ? pic.at(x + dx, y) : pic.at(x, y + dy);
+                const Pixel in = pixel(here + (beside ? dx : dy));
                 for (int j = 0; j < scale; j++)
                     for (int i = 0; i < scale; i++) {
                         const int part = cover[size_t(cut)][size_t(j * scale + i)];
                         if (!part) continue;
-                        const int ox = x * scale + (dx < 0 ? scale - 1 - i : i), oy = dy < 0 ? scale - 1 - j : j;
-                        mix(row + size_t(oy) * line + size_t(ox) * 4, in, part);
+                        const int ox = x * scale + (back ? scale - 1 - i : i), oy = up ? scale - 1 - j : j;
+                        mix(&rows[size_t(oy) * line + size_t(ox) * 4], in, part);
                     }
             }
         }
+        out.insert(out.end(), rows.begin(), rows.end());
     }
     return out;
 }
