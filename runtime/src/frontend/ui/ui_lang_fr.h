@@ -2032,7 +2032,7 @@ inline constexpr UiText kUiFrench[] = {
     {"Win:",
      "Victoire :"},
     {"Wind",
-     "Vent"},
+     "Air"},
     {"Window",
      "Fenêtre"},
     {"Window size",
