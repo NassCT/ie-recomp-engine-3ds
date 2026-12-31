@@ -229,6 +229,10 @@ inline B16 invert(B16 a) { return {vmvnq_u8(a.v)}; }
 inline B16 add_sat(B16 a, B16 b) { return {vqaddq_u8(a.v, b.v)}; }
 inline B16 sub_sat(B16 a, B16 b) { return {vqsubq_u8(a.v, b.v)}; }
 inline B16 choose(B16 mask, B16 a, B16 b) { return {vbslq_u8(mask.v, a.v, b.v)}; }
+template <int Channel> inline I4 channel(B16 a) {
+    const uint32x4_t up = vshlq_n_u32(vreinterpretq_u32_u8(a.v), 24 - 8 * Channel); // the byte, on top
+    return {vreinterpretq_s32_u32(vshrq_n_u32(up, 24))};
+}
 template <int Channel> inline B16 spread(B16 a) {
     const uint32x4_t up = vshlq_n_u32(vreinterpretq_u32_u8(a.v), 24 - 8 * Channel); // the byte, on top
     return {vreinterpretq_u8_u32(vmulq_n_u32(vshrq_n_u32(up, 24), 0x01010101u))};
