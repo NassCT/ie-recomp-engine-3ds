@@ -52,8 +52,8 @@ struct View {
 void install();
 
 // Whether they take the place of the game's screens.
-// `themed`: only the pages drawn in the themes. `touch`: the window shows the touch screen.
-void set_on(bool value, bool themed, bool touch);
+// `look`: the menus' theme (native_page.h), for the pages drawn in it. `touch`: the window shows the touch screen.
+void set_on(bool value, int look, bool touch);
 // Another state of the game was loaded.
 void state_loaded();
 

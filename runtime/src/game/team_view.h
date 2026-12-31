@@ -21,6 +21,14 @@ constexpr int kTeamPlaces = 116, kTeamPlayers = 16;     // places: the team's, t
 constexpr int kTeamEleven = 11, kTeamBench = kTeamPlayers - kTeamEleven;
 constexpr int kTeamColumns = 16, kTeamRows = 3;         // the reserve's grid, and its rows shown at once
 constexpr int kTeamShown = kTeamColumns * kTeamRows;
+// The page of the menus' themes has the team in a list instead of on the pitch: `across` a row, or read downwards in
+// columns; and the reserve beside it. By look: the native page's own, the arcade lines, the cards.
+struct TeamGrid {
+    int across = 0; // 0: on the pitch, the reserve under it
+    bool down = false;
+    int columns = kTeamColumns, rows = kTeamRows;
+};
+constexpr TeamGrid kTeamGrids[3] = {{}, {2, true, 1, 8}, {4, false, 1, 4}};
 constexpr int kTeamSearchMost = 12;                     // letters
 constexpr int kTeamNumbers = 20, kTeamNumberColumns = 5; // the shirts' numbers, as the page lays them out
 
@@ -109,6 +117,7 @@ struct TeamView {
     std::string search;
     int swapped[2] = {-1, -1};  // two places that have just changed players
     float fresh = 0;            // how lately, 1 to 0
+    TeamGrid grid;
     TeamPlayer team[kTeamPlayers];
     int slot[kTeamPlayers] = {};  // who is where: the eleven of the formation, then the bench; places of `team`, -1: nobody
     uint32_t formation = 0;       // its number; its name, and where its spots are (team_pitch.h)

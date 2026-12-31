@@ -56,8 +56,9 @@ struct Input {
 
 // Whether the pages take the place of the game's screens: from the next time one opens, or once it is back in its plain
 // list. From any thread.
-// `themed`: only those that have the menus' themes (Where::themed), whatever `value` is.
-void set_on(bool value, bool themed = false);
+// `look`: the menus' theme. With one, the pages that have them (Where::themed) are on, whatever `value` is.
+void set_on(bool value, int look = 0);
+int look(); // 0: no theme, 1: the arcade one, 2: one with cards
 bool is_on(); // all of them
 
 // A screen of the game with a page in front of it.

@@ -6145,8 +6145,12 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_formation.h"
 #include "themed_shop.h"
 #include "themed_items.h"
+#include "themed_team.h"
+#include "themed_save.h"
 
 namespace frontend::pause_menu {
+
+int theme_look() { return !themed_menus() ? 0 : sheet_theme() == MenuTheme::Arcade ? 1 : 2; }
 
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene) {
     using game::pages::Kind;
@@ -6162,12 +6166,12 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
     keep_window_keys();
     int area = -1;
     switch (view.kind) {
-        case Kind::Team: area = draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
+        case Kind::Team: area = view.team.grid.across ? themed_team_page(renderer, view.team, mouse) : draw_team_page(renderer, view.team, mouse, float(w), float(h)); break;
         case Kind::Items: area = themed_menus() ? themed_items_page(renderer, view.items, mouse) : draw_items_page(renderer, view.items, mouse, float(w), float(h)); break;
         case Kind::Equipment: area = themed_menus() ? themed_equipment_page(renderer, view.equipment, mouse) : draw_equipment_page(renderer, view.equipment, mouse, float(w), float(h)); break;
         case Kind::Formation: area = themed_menus() ? themed_formation_page(renderer, view.formation, mouse) : draw_formation_page(renderer, view.formation, mouse, float(w), float(h)); break;
         case Kind::Techniques: area = themed_menus() ? themed_techniques_page(renderer, view.techniques, mouse) : draw_techniques_page(renderer, view.techniques, mouse, float(w), float(h)); break;
-        case Kind::Save: area = draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
+        case Kind::Save: area = themed_menus() ? themed_save_page(renderer, view.save, mouse) : draw_save_page(renderer, view.save, mouse, float(w), float(h)); break;
         case Kind::Shop: area = themed_menus() ? themed_shop_page(renderer, view.shop, mouse) : draw_shop_page(renderer, view.shop, mouse, float(w), float(h)); break;
         case Kind::Binder: area = draw_binder_page(renderer, view.binder, mouse, float(w), float(h)); break;
         case Kind::Index: area = draw_index_page(renderer, view.index, mouse, float(w), float(h)); break;

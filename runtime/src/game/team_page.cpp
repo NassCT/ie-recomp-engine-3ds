@@ -43,6 +43,7 @@ constexpr Screen::Where kFriends = {
     .touch = kModule + 0x9A71Cu,
     .size = 0x8B98 + 4,
     .ready = 7,
+    .themed = true,
 };
 
 // The screen's list of players, a hundred bytes each: the team's 16 places, those who walk with the hero first, then
@@ -467,7 +468,7 @@ void describe(const team::Page &kept, TeamView &v) {
     }
     if (p.moved) v.swapped[0] = p.swapped[0], v.swapped[1] = p.swapped[1], v.fresh = float(p.moved) / team::kSwapFrames;
     for (int i = team::kTeamSize; i < team::kPlaces; i++) v.reserve += p.at[i].uid != 0;
-    v.found = p.shown, v.scroll = p.scroll, v.rows = team::rows(p);
+    v.found = p.shown, v.scroll = p.scroll, v.rows = team::rows(p), v.grid = team::grid(p);
 
     const Shirt worn = shirt(memory);
     int unpacked = 0; // faces drawn for the first time: a few in each picture, so that scrolling never waits
@@ -509,8 +510,8 @@ void describe(const team::Page &kept, TeamView &v) {
         v.team[place].arriving =
             i < kTeamEleven ? lineup[size_t(i)] != uid : std::find(lineup.begin() + kTeamEleven, lineup.end(), uid) == lineup.end();
     }
-    for (int i = 0; i < kTeamShown; i++) {
-        const int at = p.scroll * kTeamColumns + i;
+    for (int i = 0; i < v.grid.columns * v.grid.rows; i++) {
+        const int at = p.scroll * v.grid.columns + i;
         if (at >= p.shown) break;
         v.shown_place[i] = p.order[at];
         show(p.order[at], v.shown[i]);
@@ -549,6 +550,7 @@ private:
             open_page(screen, g_page, opened && back());
             g_page.frames = frames;
         }
+        if (const uint8_t look = uint8_t(native::look()); g_page.look != look) g_page.look = look, team::show_place(g_page);
         step(game, screen, g_page, in);
     }
     void describe(TeamView &v) override { team_page::describe(g_page, v); }

@@ -19,7 +19,8 @@ constexpr uint32_t kSelect = 4, kStart = 8;
 constexpr uint32_t kSounds = 0x08B269CCu, kPlaySound = kModule + 0x17D404u;
 constexpr uint32_t kText = 0x0017AF84u; // (number)
 
-std::atomic<bool> on{false}, on_themed{false};
+std::atomic<bool> on{false};
+std::atomic<int> theme_look{0};
 std::atomic<const void *> last_shown{nullptr}; // the page that was last given to the window
 constexpr int kShownFrames = 8, kBlackFrames = 3; // how long a page stays without news of it, and once closed
 
@@ -50,7 +51,8 @@ float darkness(int frames, int leaving) {
     return frames >= kFadeFrames ? 0.0f : 1 - float(frames) / float(kFadeFrames);
 }
 
-void set_on(bool value, bool themed) { on.store(value, std::memory_order_relaxed), on_themed.store(themed, std::memory_order_relaxed); }
+void set_on(bool value, int look) { on.store(value, std::memory_order_relaxed), theme_look.store(look, std::memory_order_relaxed); }
+int look() { return theme_look.load(std::memory_order_relaxed); }
 bool is_on() { return on.load(std::memory_order_relaxed); }
 
 void Screen::install() {
@@ -87,7 +89,7 @@ uint32_t Screen::state(uint32_t screen, uint32_t which) const { // 1: within its
     return where_.state_size == 1 ? memory.u8(at) : memory.u32(at);
 }
 
-bool Screen::offered() const { return is_on() || (where_.themed && on_themed.load(std::memory_order_relaxed)); }
+bool Screen::offered() const { return is_on() || (where_.themed && look()); }
 
 bool Screen::asks(uint32_t screen) const {
     return offered() && screen && memory.readable(screen, where_.size) && memory.u32(screen) == where_.cls && wanted(screen);
