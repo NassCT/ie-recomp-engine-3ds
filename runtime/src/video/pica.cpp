@@ -589,6 +589,7 @@ struct Atmosphere {
     bool deep = false; // the scenery is being measured for the trial of the weather that knows it
     weather::Volume volume;
     daylight::Look looks;
+    std::array<char, 7> map{};
 } atmosphere;
 
 // How the world lands on the screen: where it is drawn, its window, its depths and what it may write.
@@ -608,7 +609,7 @@ void look_at_atmosphere() {
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
     if (!daylight_supported()) return;
     a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
-    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active()) return a.sky.rest(a.seconds);
+    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
     if (w.place == daylight::Place::None) return;
     a.sky.step(w, weather_now, hour, a.seconds);
@@ -617,10 +618,15 @@ void look_at_atmosphere() {
     a.looks = daylight::look_of(GuestMem{});
     const bool aimed = a.camera.aim(a.looks);
     if (a.match) a.camera.look = weather::kSceneLook;
-    a.here = a.sky.active() && (aimed || a.match);
-    a.aimed = aimed, a.exact = false;
     static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
-    a.deep = volume_trial && a.here && !a.match && (a.sky.air.fog > 0 || a.sky.air.rain > 0) && weather::volume_place(w.name());
+    const bool known = volume_trial && !a.match && weather::volume_place(w.name());
+    if (!known) a.volume.puddles.clear();
+    a.volume.lamps = {weather::lamps_of(w.name()), weather::Lamplight::needed(weather::over_world(a.sky))};
+    a.map = w.map;
+    // the water stays a while after the rain
+    a.here = (a.sky.active() || a.volume.puddles.wet() > 0) && (aimed || a.match);
+    a.aimed = aimed, a.exact = false;
+    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || a.volume.puddles.wet() > 0 || a.volume.lamps.lit());
     a.volume.seen.clear();
 }
 
@@ -732,23 +738,30 @@ void draw_falling() {
     draw_fills_screen = false;
     weather::Camera camera = a.camera;
     if (photo::camera) photo::move_projection(camera.projection, photo::camera->view, photo::camera->pivot[a.screen == ScreenKind::Top ? 0 : 1]);
-    const bool deep = a.deep && a.volume.settle(camera, a.looks, a.sky.air.wind, a.seconds);
-    regs[BLEND_FUNC] = over;
+    const bool deep = a.deep && a.volume.settle(camera, a.looks, a.sky.air, {a.map.data(), a.map.size()}, a.seconds);
     regs[DEPTH_COLOR_MASK] = 0x700u | (a.flat ? 0 : depth_test); // the pitch has one depth: over it all
     int triangles = 0;
-    if (a.sky.air.active()) {
+    const auto out = [&](uint32_t id, const weather::Corner &p, const weather::Corner &q, const weather::Corner &r) {
+        Vertex v[3]{};
+        const weather::Corner *corners[3] = {&p, &q, &r};
+        for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], corners[i]->clip, 16), std::memcpy(&v[i].a[COLOR], corners[i]->rgba, 16);
+        if (gpu::active()) gpu::drifting(id);
+        draw_triangle(v[0], v[1], v[2]);
+        triangles++;
+    };
+    if (deep && a.volume.lamps.lit()) {
+        regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 1u << 20 | 4u << 16; // what is there, and ours times it; alpha: kept
         begin_draw();
-        const auto out = [&](uint32_t id, const weather::Corner &p, const weather::Corner &q, const weather::Corner &r) {
-            Vertex v[3]{};
-            const weather::Corner *corners[3] = {&p, &q, &r};
-            for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], corners[i]->clip, 16), std::memcpy(&v[i].a[COLOR], corners[i]->rgba, 16);
-            if (gpu::active()) gpu::drifting(id);
-            draw_triangle(v[0], v[1], v[2]);
-            triangles++;
-        };
+        weather::lamplight(a.volume, camera, out);
+        if (gpu::active()) gpu::drifting(weather::kPoolTriangles);
+        end_draw();
+    }
+    regs[BLEND_FUNC] = over;
+    if (a.sky.air.active() || deep) {
+        begin_draw();
         const daylight::Tint lit = left * a.painted;
         if (deep) weather::surroundings(a.volume, camera, a.sky.air, lit, a.seconds, [&](uint32_t id, const auto &...k) { out(weather::kFallingTriangles + id, k...); });
-        weather::falling(camera, a.sky.air, lit, a.sky.travel, out, deep ? &a.volume.relief : nullptr);
+        weather::falling(camera, a.sky.air, lit, a.sky.travel, out, deep ? &a.volume.relief : nullptr, deep ? a.volume.lamps : weather::Lamplight{});
         if (gpu::active()) gpu::drifting(weather::kFallingTriangles + (deep ? weather::kVolumeTriangles : 0));
         end_draw();
     }

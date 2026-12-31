@@ -91,6 +91,58 @@ private:
     std::vector<uint8_t> stands_;
 };
 
+// The flat ground near the height one walks at, as it has been seen since one came: someone who stands on it hides it
+// for a while, and it is still there.
+class Ground {
+public:
+    void forget() { level_.clear(); }
+    void survey(const Relief &relief) {
+        bool fresh = level_.empty();
+        if (fresh || !(plot_ == relief.plot)) move(relief.plot), fresh = true;
+        for (int k = 1; k < Plot::kSide - 1; k++)
+            for (int i = 1; i < Plot::kSide - 1; i++) {
+                const float y = relief.cell(i, k);
+                if (!(std::fabs(y - relief.floor) < .6f)) continue;
+                const auto level = [&](int a, int b) { return std::fabs(relief.cell(a, b) - y) < .02f; };
+                if (!level(i - 1, k) || !level(i + 1, k) || !level(i, k - 1) || !level(i, k + 1)) continue;
+                float &known = level_[Plot::at(i, k)];
+                fresh |= known == kNoGround, known = y;
+            }
+        if (!fresh) return;
+        open_.assign(level_.size(), 0);
+        for (int k = 1; k < Plot::kSide - 1; k++)
+            for (int i = 1; i < Plot::kSide - 1; i++) {
+                int around = 0;
+                for (int b = -1; b <= 1; b++)
+                    for (int a = -1; a <= 1; a++) around += level(i + a, k + b) != kNoGround;
+                open_[Plot::at(i, k)] = float(around) / 9;
+            }
+    }
+    const Plot &plot() const { return plot_; }
+    float level(int i, int k) const { return i < 0 || k < 0 || i >= Plot::kSide || k >= Plot::kSide || level_.empty() ? kNoGround : level_[Plot::at(i, k)]; }
+    // How much of the ground around a cell is flat.
+    float open(int i, int k) const { return i < 0 || k < 0 || i >= Plot::kSide || k >= Plot::kSide || open_.empty() ? 0 : open_[Plot::at(i, k)]; }
+    // At any place: the highest flat ground beside it, or else `floor`.
+    float under(float x, float z, float floor) const {
+        const int i = int(std::floor(x / Plot::kCell + .5f)) - plot_.x, k = int(std::floor(z / Plot::kCell + .5f)) - plot_.z;
+        if (const float here = level(i, k); here != kNoGround) return here;
+        float y = kNoGround;
+        for (int b = -1; b <= 1; b++)
+            for (int a = -1; a <= 1; a++) y = std::max(y, level(i + a, k + b));
+        return y == kNoGround ? floor : y;
+    }
+
+private:
+    void move(Plot to) { // what was known stays known, where the two plots meet
+        std::vector<float> next(size_t(Plot::kSide) * Plot::kSide);
+        for (int k = 0; k < Plot::kSide; k++)
+            for (int i = 0; i < Plot::kSide; i++) next[Plot::at(i, k)] = level(i + to.x - plot_.x, k + to.z - plot_.z);
+        level_.swap(next), plot_ = to;
+    }
+    Plot plot_;
+    std::vector<float> level_, open_;
+};
+
 inline bool sheltered(const Relief &relief, const std::array<float, 3> &p) { return p[1] < relief.roof(p[0], p[2]); }
 
 } // namespace pica::weather

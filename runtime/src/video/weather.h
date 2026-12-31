@@ -3,6 +3,7 @@
 // that thickens with the distance through the PICA's own fog stage. Only shapes and tables here, without the game
 // (test_weather); pica.cpp draws them after the world and before the flat layers.
 #include "daylight.h"
+#include "lamps.h"
 #include "relief.h"
 
 #include <algorithm>
@@ -282,13 +283,21 @@ inline float noise(uint32_t i, uint32_t salt) {
     return float((h ^ (h >> 15)) >> 8) / float(1 << 24);
 }
 
+// The same, soft: from one whole number to the next.
+inline float soft_noise(double x, double z, uint32_t salt) {
+    const double fx = std::floor(x), fz = std::floor(z);
+    const float tx = smooth(float(x - fx)), tz = smooth(float(z - fz));
+    const auto n = [&](int a, int b) { return noise(uint32_t(int64_t(fx) + a) * 7919u + uint32_t(int64_t(fz) + b), salt); };
+    return std::lerp(std::lerp(n(0, 0), n(1, 0), tx), std::lerp(n(0, 1), n(1, 1), tx), tz);
+}
+
 // Particles live in a box of the world that repeats along each axis; the copy drawn is the one in front of the camera,
 // so they stay in the world when it moves. The box follows the camera's distance by steps, not to slide with a zoom.
 template <class Triangle>
 class Falling {
 public:
-    Falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief)
-        : c_(c), air_(air), light_(light), travel_(travel), out_(out), relief_(relief), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
+    Falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief, Lamplight lamps)
+        : c_(c), air_(air), light_(light), travel_(travel), out_(out), relief_(relief), lamps_(lamps), unit_(std::pow(1.25f, std::round(std::log(c.look / 28.5f) / std::log(1.25f)))) {
         const std::array<float, 3> e = c.eye();
         for (size_t i = 0; i < 3; i++) middle_[i] = e[i] - c.view[2][i] * c.look * .62f;
         box_ = 26 * unit_;
@@ -395,7 +404,9 @@ private:
         const float length = (.030f + .022f * noise(i, 16)) * unit_;
         P d = turn(speed(pace));
         for (float &x : d) x *= length;
-        streak(v, d, .020f * unit_, {.80f, .87f, .98f}, .30f + .25f * noise(i, 17));
+        const float lamp = lamps_.lit() ? lamps_.at(p[0], p[1], p[2]) : 0;
+        const Tint colour{.80f + lamp * kLampLight.r / light_.r, .87f + lamp * kLampLight.g / light_.g, .98f + lamp * kLampLight.b / light_.b};
+        streak(v, d, .020f * unit_, colour, std::min(1.0f, .30f + .25f * noise(i, 17) + .4f * lamp));
     }
     void flake(uint32_t i) {
         const float gust = air_.wind * air_.wind;
@@ -449,6 +460,7 @@ private:
     const Travel travel_;
     Triangle &out_;
     const Relief *relief_; // the scenery's heights, where they are known: no banks then, the mist is a field of its own
+    const Lamplight lamps_;
     const float unit_;
     std::array<float, 3> middle_{};
     float box_ = 0;
@@ -457,8 +469,8 @@ private:
 // `out` takes a triangle's number (below kFallingTriangles, always the same for a given particle) and its corners.
 inline constexpr uint32_t kFallingTriangles = Falling<void (*)(uint32_t, const Corner &, const Corner &, const Corner &)>::kTriangles;
 template <class Triangle>
-void falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief = nullptr) {
-    Falling<Triangle>(c, air, light, travel, std::forward<Triangle>(out), relief).draw();
+void falling(const Camera &c, const Air &air, Tint light, const Travel &travel, Triangle &&out, const Relief *relief = nullptr, Lamplight lamps = {}) {
+    Falling<Triangle>(c, air, light, travel, std::forward<Triangle>(out), relief, lamps).draw();
 }
 
 } // namespace pica::weather
