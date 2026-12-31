@@ -1689,8 +1689,7 @@ void test_save_store() {
     hle::fs::set_save_store(nullptr);
     stdfs::remove_all(g_test_state_dir, ec);
 }
-// A library applet (the network agreement of IE3's StreetPass page): the game waits until it is registered, asks it for a
-// block to keep the screens in, starts it, and waits for its end. Each wait had no end when the answer never came.
+
 // Which loads wait for the game's pictures (GO), and until when.
 void test_large_loads_wait_for_the_game() {
     using namespace hle::fs;
@@ -1702,6 +1701,8 @@ void test_large_loads_wait_for_the_game() {
     CHECK(!load_held(0, 200000000));  // the game shows nothing: it goes on all the same
 }
 
+// A library applet (the network agreement of IE3's StreetPass page): the game waits until it is registered, asks it for a
+// block to keep the screens in, starts it, and waits for its end. Each wait had no end when the answer never came.
 void test_library_applet_answers() {
     constexpr uint32_t ERROR_APPLET = 0x406, SCREENS = GUEST_SCRATCH_BASE + 0x700u, PARAMETER = GUEST_SCRATCH_BASE + 0x1000u;
     hle::register_apt();
