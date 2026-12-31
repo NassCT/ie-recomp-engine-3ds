@@ -158,7 +158,7 @@ T_CAPTAIN_UID = 0x3C56
 T_DEFAULT_FIELD_BOOTS = 0x3C58
 T_DEFAULT_GK_BOOTS = 0x3C5A
 T_GLOVES_ID = 0x3C5C
-T_EMBLEM_OR_COACH = 0x3C70
+T_CONNECT_FORMATION_ID = 0x3C70
 T_ACTIVE_GLOVES_ID = 0x3C72
 T_LINEUP_STORY = 0x3C74
 T_LINEUP_BATTLE = 0x3C94
@@ -757,7 +757,7 @@ def info(d: bytes | bytearray) -> dict:
         "default_field_boots": u16(d, T_DEFAULT_FIELD_BOOTS),
         "default_gk_boots": u16(d, T_DEFAULT_GK_BOOTS),
         "team_gloves_id": u16(d, T_GLOVES_ID),
-        "team_emblem_or_coach": u16(d, T_EMBLEM_OR_COACH),
+        "connect_formation_id": u16(d, T_CONNECT_FORMATION_ID),
         "active_gloves_id": u16(d, T_ACTIVE_GLOVES_ID),
         "lineup_story": lineup(d, T_LINEUP_STORY),
         "lineup_battle": lineup(d, T_LINEUP_BATTLE),

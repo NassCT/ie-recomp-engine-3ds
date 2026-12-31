@@ -187,7 +187,8 @@ Contains **100 fixed-size slots** of **`0x6C` (108) bytes** each (`100 × 108 = 
 | `0x3C58` | 2 | `u16` | `default_field_boots` | Default boots ID for outfield players |
 | `0x3C5A` | 2 | `u16` | `default_gk_boots` | Default boots ID for goalkeeper |
 | `0x3C5C` | 2 | `u16` | `team_gloves_id` | Team goalkeeper gloves item ID |
-| `0x3C70` | 2 | `u16` | `team_emblem_or_coach` | Team emblem / coach ID |
+| `0x3C55` | 1 | `u8` | `team_crest` | Crest; `0` = none; 101 to 124 are those the player chooses from |
+| `0x3C70` | 2 | `u16` | `connect_formation_id` | Formation of the Connect team |
 | `0x3C72` | 2 | `u16` | `active_gloves_id` | Active goalkeeper gloves item ID |
 | `0x3C74` | 32 | `u16[16]` | `lineup_story` | Active 16-slot story squad UIDs (`0` = empty); drives `summary.team_level` (`0x0055`) and `active_party_count` (`0x0056`) |
 | `0x3C94` | 32 | `u16[16]` | `lineup_battle` | 16-slot 4v4 / battle squad UIDs |
@@ -256,6 +257,19 @@ A match is only offered against a **favourite** (code at module `+0x216840`: the
 START moves a team to the second). The game also wants the place taken, and 11 players or more, all known, none twice, all
 in the line-up (`+0x122F80`, `+0x12D85C`). One's own side needs a team name, an emblem (`u8` at `0x3C55`, `0` = none)
 and 11 players in the team chosen.
+
+What the game does not check in a received team (tried in Team Ogre Attacks! on a test save):
+
+| Value | Effect |
+|---|---|
+| formation 0, or 50 to 64 (matches of four: 55 tried) | the opponent has nobody on the pitch |
+| formation `0xFFFF`; gloves 1024 or more (`item.dat` has 1024 records; 1023 is fine) | the game stops |
+| crest that no player can choose (20, 200) | no picture |
+| kit, boots, captain, team number, a player's equipment or techniques at `0xFFFF` | nothing seen up to the kick-off |
+
+The launcher refuses a team file with any of these but the captain and the team number. When a team is taken from a save,
+an unknown formation becomes 1 and an unknown crest 101; the rest is refused, by the tool too. Formations of eleven players are 1 to
+49 (`fmt.pkb`).
 
 In memory, the block is a buffer whose pointer is at `0x08B41CFC`; a team takes `0x810` bytes there (`0x40` more after
 `+0x90`: the rest of the description). Code, as offsets in `ina_main3ogre`: save `0x1777B8`, load `0x1D294`, one's own

@@ -31,6 +31,8 @@ def player(slot: int) -> dict:
 def save(name: str = "Alex", team: str = "Friends FC", count: int = 12) -> bytearray:
     d = make_synthetic_save(player_name=name, team_name=team, players=[player(i) for i in range(count)],
                             lineup_story=[100 + i for i in range(count)] + [0] * (16 - count))
+    struct.pack_into("<H", d, s.T_NAME + f.H_FORMATION, 1)
+    struct.pack_into("<H", d, s.T_NAME + f.H_CUP_FORMATION, 1)
     struct.pack_into("<I", d, EXTRA, f.VERSION)
     for i in range(16):  # no Connect team
         struct.pack_into("<H", d, s.T_LINEUP_CONNECT_1 + 2 * i, 0)
@@ -118,6 +120,27 @@ class FriendsTeams(unittest.TestCase):
     def test_refusals(self) -> None:
         with self.assertRaises(s.SaveError):
             f.team_from_save(save(count=10))
+        for at, value in ((f.H_FORMATION, 0), (f.H_FORMATION, 50), (f.H_CUP_FORMATION, 0xFFFF)):
+            bad = save()
+            struct.pack_into("<H", bad, s.T_NAME + at, value)
+            s.fix_crcs(bad)
+            with self.subTest(at=at, value=value):
+                self.assertEqual(s.u16(f.team_from_save(bad), f.T_HEADER + at), 1)
+        # Past the end of the tables: kit, gloves (twice), a player's boots and technique.
+        for at, value in ((s.T_NAME + 0x26, f.KITS), (s.T_NAME + 0x34, f.ITEMS), (s.T_NAME + 0x4A, f.ITEMS),
+                          (0x11F8 + 0x10, f.ITEMS), (0x11F8 + f.PARTNERS, f.UIDS), (0x11F8 + 0x38 + 10, f.MOVES)):
+            bad = save()
+            struct.pack_into("<H", bad, at, value)
+            s.fix_crcs(bad)
+            with self.subTest(at=at), self.assertRaisesRegex(s.SaveError, "tables"):
+                f.team_from_save(bad)
+        for at, value in ((0x11F8 + s.P_LEVEL, b"\0"), (s.T_NAME, b"A" * 0x20)):
+            bad = save()
+            bad[at:at + len(value)] = value
+            s.fix_crcs(bad)
+            with self.subTest(at=at), self.assertRaises(s.SaveError):
+                f.team_from_save(bad)
+        self.assertEqual(f.team_from_save(save())[f.T_HEADER + f.H_CREST], f.CRESTS[0])
         old = save()
         struct.pack_into("<I", old, EXTRA, 1)
         s.fix_crcs(old)
