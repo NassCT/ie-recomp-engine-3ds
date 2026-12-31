@@ -66,12 +66,6 @@ constexpr uint32_t kSave = 0x08B40A60u, kFriendship = kSave + 0x4D4, kTeam = kSa
 
 // What the game says: its box of text, which these screens have under their lists.
 constexpr uint32_t kSaid = 0x08B317C8u, kSaidMost = 256, kSaying = 0x08B2E2C0u + 0x370D; // 1 to 3 as it writes
-constexpr uint32_t kBox = 0x08B1E2C0u; // -> the pictures that still move, which the menus wait for
-
-bool moving() {
-    const uint32_t box = memory.u32(kBox);
-    return memory.u8(kFading) || memory.u8(kFading + 8) || (box && (memory.u32(box + 0x404) || memory.u32(box + 0x40C) || memory.u32(box + 0x414) || memory.u32(box + 0x41C)));
-}
 
 // What both have: the mouse chooses a line, which the game's menu goes to with the arrows, and what the game says.
 class TransferScreen : public PageScreen<TransferView> {
