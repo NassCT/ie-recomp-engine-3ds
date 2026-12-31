@@ -6300,7 +6300,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::set_match(match_scene);
             const bool speedrun_hud = pause_menu::hud_speedrun_wanted() && !photo_st.active;
             const bool fps_shown = s.show_fps && shown_fps >= 0 && !photo_st.active;
-            pause_menu::set_fps_counter(fps_shown ? shown_fps : -1);
+            pause_menu::set_fps_counter(fps_shown ? shown_fps : -1, page.shown);
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
             Rect hints_area{};

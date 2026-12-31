@@ -189,7 +189,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 // them): called once a frame, it also takes the card when a match ends (speedrun_game.h).
 bool hud_speedrun_wanted();
 // The pictures shown in the last second, for the counter over the game ([video] show_fps); < 0: none.
-void set_fps_counter(double fps);
+// `page`: one of the port's own pages is shown, with its title in the corner; the counter is then in the middle.
+void set_fps_counter(double fps, bool page);
 void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::string &toast, const std::string &badge,
                         const AchievementToast *achievement = nullptr);
 
