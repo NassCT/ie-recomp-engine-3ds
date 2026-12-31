@@ -246,4 +246,13 @@ Checked with a mod saved by the launcher's editor (match 19, the Devil Army Z, 2
   with his guard (59 to 50);
 - what an item gives back (`item.dat`): mineral water at 1 in place of 25 gives 1 FP.
 
-Not checked: the filter, the other objectives.
+- « hold out » (kind 7) and « take the ball » (kind 8), on match 19 (rule 16). Lead, and steal, end the match at once; hold is
+  won only when the time is up. With the flags of the story rule (0x3F) a match one side holds went on to extra time and
+  the shoot-out, whose result decided it. Without 0x04, 0x08 (extra time, its two halves) and 0x10 (shoot-out) it ends
+  at the end of the second half, won by the side that held, even at 0-1. The game's own rules with a hold have none of the
+  three; the launcher's editor clears them (when both sides hold nobody wins by time, so they stay). Steal 2: the match
+  stopped at the second ball taken, for either side;
+- the filter of the opponent (`games.dat` 0x0F): at 0, a player already in the club is left out of the rival team
+  and his place on the pitch stays empty, so they start with ten (Scott Banyan put in team 63); at 1 he plays on both sides.
+
+The code: `has_won` at `ina_main3ogre+0x194758`, what follows a half at `+0x174BC4`, the filter at `+0x1094C` (5th argument).
