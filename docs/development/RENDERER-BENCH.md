@@ -70,3 +70,32 @@ The runs are not the same match, so the shares are rough. In the town and in 13 
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.
+
+## Hitches with a graphics card (2026-12-31)
+
+`YW2_FPS=1` names each list of GPU commands that held the game for more than 8 ms, and what it waited for. In a town and in a match the game's own threads take about a fifth to a half of one core; what stopped it was work done once, in the middle of a picture:
+
+- a pipeline for each new mix of blending, depth and stencil: 32 to 40 ms of the driver each (Mesa's software Vulkan, no cache kept by SDL). `gpu/pipelines_ahead.h` makes the 25 known ones on a thread of their own from the start; a log line "pipeline made now" shows one to add;
+- the pictures of a text written again in clean letters: up to 39 ms of the game's thread for one of 512x512 at x4. `picture_labels::write` on the pictures of a town and a match: 93 ms before, 42 ms after. `redraw::enlarge` on 151 textures: 78 ms before, 59 ms after.
+
+From the title to the street before the 11 against 11 match, then a few steps and the menu, three runs of each, one after the other (four cores shared with the software Vulkan):
+
+| | Before | After |
+|---|---|---|
+| Lists whose commands took more than 33 ms | 8, 9, 9 | 2, 2, 4 |
+| The longest | 165, 143, 167 ms | 100, 72, 78 ms |
+| Pipelines, in all | 346, 330, 339 ms | 0 ms |
+| Textures, in all | 385, 378, 362 ms | 243, 282, 279 ms |
+
+From the title to the pitch of the match against FFI Trials Team B, then 25 s of play, two runs of each:
+
+| | Before | After |
+|---|---|---|
+| Lists whose commands took more than 33 ms | 9, 9 | 4, 2 |
+| The longest | 184, 141 ms | 95, 86 ms |
+| Pipelines, in all | 436, 402 ms | 0 ms |
+| Textures, in all | 679, 700 ms | 679, 643 ms |
+
+What is left at the top is the reading of the game's font, once for each. No real graphics card was measured.
+
+The Vulkan validation layers (synchronization included) say nothing on the start with six screenshots, a town, a match, and a window resized, hidden and put back: the lost device of 2026-12-26 is still unexplained.

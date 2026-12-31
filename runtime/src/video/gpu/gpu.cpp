@@ -20,6 +20,7 @@
 #include "headroom.h"
 #include "blend_const.h"
 #include "in_flight.h"
+#include "pipelines_ahead.h"
 #include "self_test.h"
 #include "shader_select.h"
 #include "smooth_clock.h"
@@ -398,11 +399,7 @@ int64_t now_ns() {
         .count();
 }
 
-SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
-    auto it = pipelines.find(k);
-    if (it != pipelines.end()) return it->second;
-    int64_t t0 = now_ns();
-
+SDL_GPUGraphicsPipeline *make_pipeline(const PipelineKey &k) { // on any thread
     SDL_GPUVertexBufferDescription vb{};
     vb.slot = 0, vb.pitch = sizeof(GpuVertex), vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[6];
@@ -446,7 +443,22 @@ SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
     info.target_info.num_color_targets = 1;
     info.target_info.has_depth_stencil_target = k.has_depth;
     info.target_info.depth_stencil_format = depth_format;
-    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    return SDL_CreateGPUGraphicsPipeline(dev, &info);
+}
+
+PipelinesAhead<SDL_GPUGraphicsPipeline *> pipelines_ahead;
+
+SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
+    auto it = pipelines.find(k);
+    if (it != pipelines.end()) return it->second;
+    static const bool stats = std::getenv("YW2_FPS") != nullptr;
+    int64_t t0 = now_ns();
+    SDL_GPUGraphicsPipeline *p = pipelines_ahead.take(k);
+    if (stats)
+        LOG("pipeline %s: {0x%08x, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}", p ? "ready" : "made now",
+            k.blend_cfg, k.blend, k.color_mask, k.depth_test, k.depth_func, k.depth_write, k.stencil, k.stencil_func,
+            k.stencil_fail, k.stencil_zfail, k.stencil_zpass, k.stencil_read, k.stencil_write, k.has_depth, k.frag_variant);
+    if (!p) p = make_pipeline(k);
     if (!p) return nullptr;
     pipelines.emplace(k, p);
     costs.pipelines++, costs.pipeline_ns += now_ns() - t0;
@@ -495,6 +507,8 @@ struct TextureUpload {
     uint32_t w, h;
     uint32_t x = 0, y = 0;
     bool part = false; // of the texture: the rest stays
+    std::shared_ptr<const std::vector<uint8_t>> kept = {}; // in place of `rgba`: a picture of megabytes is not copied
+    const std::vector<uint8_t> &pixels() const { return kept ? *kept : rgba; }
 };
 struct SurfaceLoad {
     Surface *surface;
@@ -921,7 +935,7 @@ void dump_hd(const Texture &t, uint64_t h, const std::vector<uint8_t> &rgba) {
 // The pictures drawn again lately: the steps of a character follow each other at one address.
 constexpr size_t REDRAWN_MAX_BYTES = 128u << 20;
 struct Redrawn {
-    std::vector<uint8_t> rgba;
+    std::shared_ptr<const std::vector<uint8_t>> rgba;
     uint64_t last_used = 0;
 };
 std::unordered_map<uint64_t, Redrawn> redrawn;
@@ -947,12 +961,17 @@ bool is_text(const Texture &t, uint64_t h) {
 
 // The same picture `scale` times larger, its pixels kept.
 std::vector<uint8_t> repeat(const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height, uint32_t scale) {
-    std::vector<uint8_t> out(rgba.size() * scale * scale);
-    const size_t row = size_t(width) * scale * 4;
+    std::vector<uint8_t> out, wide(size_t(width) * scale * 4);
+    out.reserve(rgba.size() * scale * scale);
     for (size_t y = 0; y < height; y++) {
-        uint8_t *to = &out[y * scale * row];
-        for (size_t x = 0; x < size_t(width) * scale; x++) std::memcpy(to + 4 * x, &rgba[(y * width + x / scale) * 4], 4);
-        for (size_t k = 1; k < scale; k++) std::memcpy(to + k * row, to, row);
+        const uint8_t *from = &rgba[y * width * 4];
+        uint8_t *to = wide.data();
+        for (size_t x = 0; x < width; x++, from += 4) {
+            uint32_t pixel;
+            std::memcpy(&pixel, from, 4);
+            for (uint32_t k = 0; k < scale; k++, to += 4) std::memcpy(to, &pixel, 4);
+        }
+        for (uint32_t k = 0; k < scale; k++) out.insert(out.end(), wide.begin(), wide.end());
     }
     return out;
 }
@@ -965,25 +984,26 @@ int redraw_scale(const Texture &t, uint64_t h) {
 }
 
 // `words`: those of the picture in our letters too.
-const std::vector<uint8_t> &draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
+std::shared_ptr<const std::vector<uint8_t>> draw_again(const Texture &t, uint64_t h, int scale, bool smooth, bool words, const std::vector<uint8_t> &rgba) {
     Redrawn &r = redrawn[(!smooth ? ~h : words ? h : h * 0x9E3779B97F4A7C15) ^ (uint64_t(t.width) << 40 | uint64_t(t.height) << 20 | t.format)];
     r.last_used = ++redrawn_clock;
-    if (r.rgba.empty()) {
+    if (!r.rgba) {
         const picture_lines::Sheet *lines = words ? picture_lines::find(h) : nullptr;
         const auto labels = words && !lines ? picture_labels::find(h) : std::span<const picture_labels::Line>{};
         const std::vector<uint8_t> bare = labels.empty() ? std::vector<uint8_t>{} : picture_labels::without(labels, rgba, int(t.width), int(t.height));
         const std::vector<uint8_t> &from = labels.empty() ? rgba : bare;
-        r.rgba = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
+        std::vector<uint8_t> large = smooth ? redraw::enlarge(from.data(), t.width, t.height, scale) : repeat(from, t.width, t.height, uint32_t(scale));
         if (lines)
-            picture_lines::write(*lines, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_lines::write(*lines, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (!labels.empty())
-            picture_labels::write(labels, rgba.data(), r.rgba.data(), int(t.width), int(t.height), scale);
+            picture_labels::write(labels, rgba.data(), large.data(), int(t.width), int(t.height), scale);
         else if (picture_words::Name name; words && picture_words::read(rgba.data(), int(t.width), int(t.height), name))
-            picture_words::write(name, r.rgba.data(), int(t.width), int(t.height), scale);
-        redrawn_bytes += r.rgba.size();
+            picture_words::write(name, large.data(), int(t.width), int(t.height), scale);
+        r.rgba = std::make_shared<const std::vector<uint8_t>>(std::move(large));
+        redrawn_bytes += r.rgba->size();
         while (redrawn_bytes > REDRAWN_MAX_BYTES && redrawn.size() > 1) {
             const auto old = std::min_element(redrawn.begin(), redrawn.end(), [](const auto &a, const auto &b) { return a.second.last_used < b.second.last_used; });
-            redrawn_bytes -= old->second.rgba.size();
+            redrawn_bytes -= old->second.rgba->size();
             redrawn.erase(old);
         }
     }
@@ -1076,18 +1096,19 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (hd) {
         u.rgba = hd->rgba;
     } else if (ours) {
-        u.rgba = ours->rgba;
+        u.kept = {ours, &ours->rgba};
     } else {
         u.rgba.resize(size_t(t.width) * t.height * 4);
         decode_texture(t, u.rgba.data());
         dump_hd(t, h, u.rgba);
         // not one the game keeps rewriting (its text): each version would be upscaled for nothing
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
-        if (larger > 1) u.rgba = draw_again(t, h, larger, again, letters, u.rgba);
+        if (larger > 1) u.kept = draw_again(t, h, larger, again, letters, u.rgba);
     }
+    const std::vector<uint8_t> &pixels = u.pixels();
     size_t i = 3;
-    while (i < u.rgba.size() && u.rgba[i] == 255) i += 4;
-    it->second.opaque = i >= u.rgba.size();
+    while (i < pixels.size() && pixels[i] == 255) i += 4;
+    it->second.opaque = i >= pixels.size();
     if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1360,7 +1381,7 @@ void out_of_gpu_memory() {
 void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     auto align16 = [](size_t n) -> size_t { return (n + 15u) & ~size_t(15u); };
     size_t total = 0;
-    for (auto &u : texture_uploads) total = align16(total) + u.rgba.size();
+    for (auto &u : texture_uploads) total = align16(total) + u.pixels().size();
     for (auto &l : surface_loads) total = align16(total) + l.rgba.size();
     if (lut_upload) total = align16(total) + lut_pixels.size() * sizeof(float);
     const size_t vbytes = vertices.size() * sizeof(GpuVertex);
@@ -1416,9 +1437,10 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     items.reserve(texture_uploads.size() + surface_loads.size());
     for (auto &u : texture_uploads) {
         at = align16(at);
-        std::memcpy(map + at, u.rgba.data(), u.rgba.size());
+        const std::vector<uint8_t> &pixels = u.pixels();
+        std::memcpy(map + at, pixels.data(), pixels.size());
         items.push_back({at, u.tex, u.w, u.h, u.x, u.y, u.part});
-        at += u.rgba.size();
+        at += pixels.size();
     }
     for (size_t i = 0; i < surface_loads.size(); ++i) {
         if (!loaded[i]) continue;
@@ -2419,6 +2441,9 @@ bool init(SDL_GPUDevice *device) {
     std::memset(fog_done, 0xFF, sizeof fog_done);
     in_flight.limit = in_flight_limit(
         SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr));
+    std::vector<PipelineKey> foreseen(std::begin(kForeseenPipelines), std::end(kForeseenPipelines));
+    std::erase_if(foreseen, [](const PipelineKey &k) { return pipelines.contains(k); }); // the drawing test's
+    pipelines_ahead.start(foreseen, make_pipeline);
     ok.store(true, std::memory_order_release);
     LOG("gpu: renderer active (%s, %s)", SDL_GetGPUDeviceDriver(dev),
         sel.backend == ShaderBackend::Msl ? "MSL" : "SPIR-V");
@@ -2456,6 +2481,7 @@ void shutdown() {
     }
     surfaces.clear();
 
+    pipelines_ahead.stop([](SDL_GPUGraphicsPipeline *p) { SDL_ReleaseGPUGraphicsPipeline(dev, p); });
     for (auto &[key, p] : pipelines)
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev, p);
     pipelines.clear();
