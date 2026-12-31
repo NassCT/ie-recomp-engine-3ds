@@ -20,6 +20,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Android : préparation locale d’IE3 (en développement)**. Une bibliothèque ARM64 sans jeu réutilise le compilateur LLVM du kit DS, lit la cartouche par descripteur, génère le C par petites unités, reprend les objets compilés et prépare le module ABI 3 de l’édition reconnue. Le kit ne contient ni cartouche ni code de jeu. Essai sur téléphone nécessaire.
 
 ### Modifié
+- **Jouer avec les boutons** (essai caché) : le repère du joueur n’est plus dessiné sur le porteur du ballon, où il recouvrait la flèche jaune du jeu. Il reste sur le défenseur choisi et pendant le placement.
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
