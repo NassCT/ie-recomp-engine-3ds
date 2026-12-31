@@ -15,9 +15,9 @@ void sheet_post(const Sheet &b, SDL_Renderer *renderer, const BlogLine &post, fl
     float right = x + w - 18;
     if (post.fresh) {
         const char *const text = ui::L("New");
-        const float nw = b.wide(16, text, Say::Bold) + 16;
+        const float nw = b.wide(17, text, Say::Bold) + 16;
         b.box(right - nw, cy - 13, nw, 26, kSun, b.orange ? 0 : 4);
-        b.say(right - nw, cy, 16, rgba(43, 26, 0), text, nw, 0.5f, Say::Bold);
+        b.say(right - nw, cy, 17, rgba(43, 26, 0), text, nw, 0.5f, Say::Bold);
         right -= nw + 10;
     }
     b.lines(left, cy, 21, 24, b.row_ink(on, true), post.title, right - left, 2, 0, Say::Bold);

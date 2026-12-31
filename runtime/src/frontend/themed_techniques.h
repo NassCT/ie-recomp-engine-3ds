@@ -42,7 +42,7 @@ void sheet_technique(const Sheet &b, const TeamTechnique &t, int count, float x,
     float at = x + b.say(x, cy, 21, ink, t.name.c_str(), right - x - (t.sign ? 16 : 0) - (*many ? 40 : 0), 0, Say::Bold);
     if (t.sign) {
         const char sign[2] = {t.sign, 0};
-        b.say(at + 3, cy - 6, 15, soft, sign, 13, 0, Say::Bold), at += 16;
+        b.say(at + 3, cy - 6, 17, soft, sign, 15, 0, Say::Bold), at += 16;
     }
     if (*many) b.say(at + 8, cy, 19, soft, many, 32);
 }

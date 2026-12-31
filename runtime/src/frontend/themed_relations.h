@@ -42,18 +42,19 @@ void sheet_joining(const Sheet &b, SDL_Renderer *renderer, const RelationsView &
             b.say(cx, top + 38, 20, strong, text, cell - 4, 0.5f, Say::Bold);
         }
         at = top + 62;
-        const auto band = [&](float high) { sheet_band(b, in, at, room, high, 5); };
+        const int rows = int(s.techniques.size()) + (s.unknown > 0);
+        const float step = std::clamp((bottom - at - 56) / float(std::max(rows, 1)), 26.0f, 34.0f), high = step - 4; // two lines of words stay under them
         for (const TeamTechnique &t : s.techniques) {
-            band(30);
-            const float name = sheet_marks(b, t, in + 4, at + 15, 22, false, false), end = sheet_cost(b, t, in + room - 8, at + 15, b.look.tp, b.look.tp);
-            sheet_technique(b, t, 1, name, at + 15, end, ink, quiet);
-            at += 34;
+            sheet_band(b, in, at, room, high, 5);
+            const float name = sheet_marks(b, t, in + 4, at + high / 2, 22, false, false), end = sheet_cost(b, t, in + room - 8, at + high / 2, b.look.tp, b.look.tp);
+            sheet_technique(b, t, 1, name, at + high / 2, end, ink, quiet);
+            at += step;
         }
         if (s.unknown) {
-            band(30);
+            sheet_band(b, in, at, room, high, 5);
             std::snprintf(text, sizeof text, "%s: %d", ui::L("To learn"), s.unknown);
-            b.say(in + 12, at + 15, 19, b.look.off, text, room - 24, 0, Say::Bold);
-            at += 34;
+            b.say(in + 12, at + high / 2, 19, b.look.off, text, room - 24, 0, Say::Bold);
+            at += step;
         }
         at += 6;
         const float need = b.broken(20, 25, said, room, 4, Say::Bold).count * 25.0f;
