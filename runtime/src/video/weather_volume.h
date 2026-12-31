@@ -58,11 +58,11 @@ public:
         const bool first = !known_ || seconds < last_ || seconds > last_ + 1;
         if (first || !(relief.plot == plot_)) move(relief.plot, first);
         mark(relief);
-        const float passed = float(seconds - last_);
+        const float passed = float(seconds - walked_at_); // since the walker's last place, not since the last step
         walks_ = {};
         if (!first && passed > .01f && std::hypot(walker[0] - walker_[0], walker[1] - walker_[1]) < 14 * passed)
             walks_ = {(walker[0] - walker_[0]) / passed, (walker[1] - walker_[1]) / passed};
-        if (first || passed > .01f) walker_ = walker;
+        if (first || passed > .01f) walker_ = walker, walked_at_ = seconds;
         if (first) {
             for (int k = 0; k < kSide; k++)
                 for (int i = 0; i < kSide; i++) dense_[Plot::at(i, k)] = solid_[Plot::at(i, k)] ? 0 : bank(i, k, seconds);
@@ -162,7 +162,7 @@ private:
     Plot plot_;
     std::vector<float> dense_, u_, w_, push_, next_, other_;
     std::vector<uint8_t> solid_;
-    double last_ = 0;
+    double last_ = 0, walked_at_ = 0;
     uint32_t turn_ = 0;
     std::array<float, 2> walker_{}, walks_{};
     bool known_ = false;
