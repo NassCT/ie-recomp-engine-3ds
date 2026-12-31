@@ -52,7 +52,11 @@ T_PLAYERS = 0x98       # 16 players of 0x6C bytes, as in the roster
 T_HEADER = 0x758       # 0x4C bytes, as at 0x3C28
 T_LINEUP = 0x7A4       # u16[16]: the players' ids by place, 0 when empty
 H_FORMATION, H_CUP_FORMATION = 0x22, 0x48
-H_CREST, DEFAULT_CREST = 0x2D, 0x3A  # for a team without one: one that the game draws
+H_CREST = 0x2D
+CRESTS = range(101, 125)  # those a player chooses from; the first one for a team that has none
+ELEVENS = range(1, 50)    # the formations of eleven players (fmt.pkb)
+KITS, ITEMS, MOVES = 561, 1024, 512  # records of wearset.dat, item.dat, command.dat: past them the game may stop
+PARTNERS, UIDS = 0x1C, 0x1000  # two partners for each technique; the game reads a player's number on 12 bits
 MESSAGE_LEN, NAME_LEN, HEADER_LEN = 0x40, 0x14, 0x4C
 
 # A record, shown by "Play Records"
@@ -127,7 +131,11 @@ def team_from_save(d: bytes | bytearray) -> bytearray:
     header = bytearray(d[s.T_NAME:s.T_NAME + HEADER_LEN])
     if header.startswith(b"Inazuma Jap"):  # the game shortens the national team's name
         header[7:0x1F] = bytes(0x1F - 7)
-    header[H_CREST] = header[H_CREST] or DEFAULT_CREST
+    if header[H_CREST] not in CRESTS:
+        header[H_CREST] = CRESTS[0]
+    for at in (H_FORMATION, H_CUP_FORMATION):  # with one of a match of four, nobody is on the pitch
+        if s.u16(header, at) not in ELEVENS:
+            struct.pack_into("<H", header, at, ELEVENS[0])
     # The game always sends Connect team 1, and swaps the two formations so that its own comes first. When this tool
     # falls back on the story's team, the story's formation is already first.
     if place == s.T_LINEUP_CONNECT_1:
@@ -141,6 +149,14 @@ def team_from_save(d: bytes | bytearray) -> bytearray:
     for i, uid in enumerate(known):
         t[T_PLAYERS + i * s.PLAYER_SIZE:T_PLAYERS + (i + 1) * s.PLAYER_SIZE] = \
             d[roster[uid]:roster[uid] + s.PLAYER_SIZE]
+    players = [T_PLAYERS + i * s.PLAYER_SIZE for i in range(len(known))]
+    items = [T_HEADER + o for o in (0x30, 0x32, 0x34, 0x4A)] + [p + o for p in players for o in (0x0E, 0x10, 0x12, 0x14)]
+    if s.u16(t, T_HEADER + 0x26) >= KITS or any(s.u16(t, at) >= ITEMS for at in items) \
+            or any(s.u16(t, p + 0x38 + 2 * i) >= MOVES for p in players for i in range(6)) \
+            or any(s.u16(t, p + o) >= UIDS for p in players for o in (s.P_UID, *range(PARTNERS, PARTNERS + 24, 2))):
+        raise s.SaveError("the other save has a thing that is not in the game's tables")
+    if not all(1 <= t[p + s.P_LEVEL] <= 99 for p in players) or 0 not in header[:0x20]:
+        raise s.SaveError("the other save has a player's level or a team name that the game could not have written")
     return t
 
 
