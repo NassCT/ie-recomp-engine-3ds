@@ -801,6 +801,10 @@ else()
 endif()
 add_test(NAME test_savestate_codec COMMAND test_savestate_codec)
 
+add_executable(test_rewind_memory runtime/tests/test_rewind_memory.cpp)
+target_include_directories(test_rewind_memory PRIVATE runtime/src)
+add_test(NAME test_rewind_memory COMMAND test_rewind_memory)
+
 add_executable(test_task_fiber
     runtime/tests/test_task_fiber.cpp
     runtime/src/hle/task.cpp

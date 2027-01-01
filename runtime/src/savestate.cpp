@@ -50,6 +50,7 @@
 #include "memory.h"
 #include "mods.h"
 #include "platform.h"
+#include "rewind_memory.h"
 #include "savestate_codec.h"
 #include "pool.h"
 #include "resume_file.h"
@@ -747,7 +748,9 @@ struct RewindState {
 struct RewindBuffer {
     bool enabled = false;
     bool configured = false;      // the settings have been read
-    size_t budget = size_t(256) << 20; // bytes, all deltas together (as the DS engine)
+    size_t full = rewind_memory::kFull;   // the most bytes, all deltas together (as the DS engine)
+    size_t budget = rewind_memory::kFull; // now: less while the PC is short of memory
+    size_t freed = 0;                     // since the C library gave any back to the system
     int every = REWIND_EVERY;
     size_t capacity = 0;          // most older states kept
     PageStore store;              // the newest state's memory
@@ -981,11 +984,26 @@ void store_load_from(const PageStore &store) {
 void store_load() { store_load_from(g_rw.store); }
 void replay_store_load() { store_load_from(g_replay.store); }
 
-void rewind_shrink() {
-    while (!g_rw.older.empty() && (g_rw.older.size() > g_rw.capacity || g_rw.older_bytes > g_rw.budget)) {
+// drops the oldest states beyond the count or memory limits, `most` of them
+void rewind_shrink(size_t most = SIZE_MAX) {
+    for (; most > 0 && !g_rw.older.empty() && (g_rw.older.size() > g_rw.capacity || g_rw.older_bytes > g_rw.budget); most--) {
         g_rw.older_bytes -= g_rw.older.front().bytes();
+        g_rw.freed += g_rw.older.front().bytes();
         g_rw.older.pop_front();
     }
+}
+
+// Every two seconds: what the rewind may keep follows the memory the PC has left. Nothing is said to the player.
+void rewind_follow_memory() {
+    static auto next = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    next = now + std::chrono::seconds(2);
+    const size_t before = g_rw.budget;
+    const uint64_t left = rewind_memory::available();
+    g_rw.budget = rewind_memory::budget(before, g_rw.older_bytes, left, g_rw.full);
+    if (g_rw.budget < before)
+        LOG("rewind: %llu MB of memory left on this PC: %zu MB at most for the rewind", (unsigned long long)(left >> 20), g_rw.budget >> 20);
 }
 
 void rewind_drop() {
@@ -1055,7 +1073,12 @@ void rewind_take() {
         }
         g_rw.older_bytes += back.bytes();
         g_rw.older.push_back(std::move(back));
-        rewind_shrink();
+        rewind_follow_memory();
+        rewind_shrink(rewind_memory::kDropsAtOnce);
+#ifdef __GLIBC__
+        // it keeps what is freed between two blocks in use
+        if (g_rw.budget < g_rw.full && g_rw.freed >= rewind_memory::kGiveBack) malloc_trim(0), g_rw.freed = 0;
+#endif
     } else {
         store_capture(g_rw.store, nullptr);
     }
@@ -1370,7 +1393,7 @@ void rewind_configure(bool enabled, int seconds, int every) {
 
 void rewind_set_budget(size_t bytes) {
     std::lock_guard lk(g_rw_lock);
-    g_rw.budget = bytes;
+    g_rw.full = g_rw.budget = bytes;
     rewind_shrink();
 }
 
