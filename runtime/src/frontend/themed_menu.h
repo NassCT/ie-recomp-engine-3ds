@@ -1,6 +1,7 @@
 // The field's menu in the looks of themes.h, over the same view and with the same areas as field_menu.h: the lists and the
-// cursor are the game's, beside them the four who walk with the hero, the objective and the two points below. It covers the
-// game's picture. The same layout as in the DS games' engine. Included by pause_menu.cpp only, after field_menu.h.
+// cursor are the game's, beside them the chosen line, large, and a note of who walks with the hero; the objective
+// and the two points below. It covers the game's picture. The same layout as in the DS games' engine. Included by pause_menu.cpp
+// only, after field_menu.h.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -12,13 +13,11 @@ void sheet_box(const Sheet &b, float x, float y, float w, float h, ImU32 ground,
     b.box(x - 12, y - 14, w + 24, h + 28, kDsBlack, 8), b.box(x - 8, y - 10, w + 16, h + 20, kDsEdge, 6), b.box(x - 4, y - 6, w + 8, h + 12, ground, round);
 }
 
-// The lines of one list; `path` leads to it, `chosen` is its line, `last` says the cursor is in it. The third one has a
-// ground of its own, over the players.
+// The lines of one list; `path` leads to it, `chosen` is its line, `last` says the cursor is in it.
 void sheet_menu_list(const Sheet &b, const std::vector<MenuLine> &all, std::vector<int> path, int chosen, bool last, float x, float y, float w, float step) {
     const float h = step - 8, high = step * float(all.size()) - 8;
     b.zone(x - 12, y - 14, w + 24, high + 28, -1); // between two lines: nothing, not back
     if (b.orange) sheet_box(b, x, y, w, high, kDsBlack);
-    else if (path.size() > 1) b.panel(x - 12, y - 12, w + 24, high + 24);
     path.push_back(0);
     for (size_t i = 0; i < all.size(); i++) {
         const MenuLine &line = all[i];
@@ -38,62 +37,47 @@ void sheet_menu_list(const Sheet &b, const std::vector<MenuLine> &all, std::vect
     }
 }
 
-// One of the four who walk with the hero.
-void sheet_walker(const Sheet &b, SDL_Renderer *renderer, const MenuWalker &who, float x, float y, float w, float h) {
-    const TeamPlayer &p = who.player;
-    const float split = y + 236, in = b.orange ? 4 : 0;
-    if (b.orange) {
-        b.box(x - 4, y - 4, w + 8, h + 8, kEmberList), b.box(x, y, w, h, kEmberLine);
-        b.box(x + 4, y + 4, w - 8, split - y - 4, kEmberFace), b.box(x + 4, split + 4, w - 8, y + h - split - 8, kEmber);
-    } else {
-        b.card(x, y, w, h, 10);
-        if (p.uid) b.element_ground(x, y, w, split - y, p.element, 10, ImDrawFlags_RoundCornersTop);
-    }
-    if (!p.uid) return;
-    b.picture(renderer, p, x + in, y + 44, w - 2 * in, split - y - 44);
-    const ImU32 deep = kCard[std::clamp(p.element, 0, 4)][1], ink = b.orange ? IM_COL32_WHITE : b.look.title;
-    if (const char *const sign = sheet_element(p.element)) {
-        if (b.orange) b.box(x + 10, y + 10, 34, 34, IM_COL32_WHITE), b.box(x + 12, y + 12, 30, 30, deep);
-        b.mark(sign, x + 27, y + 27, b.orange ? 22 : 30, IM_COL32_WHITE, deep);
-    }
-    b.say(x + 12, split + 26, b.orange ? 29 : 28, ink, p.name.c_str(), w - 24, 0, Say::Bold);
-    if (const char *const place = kit_position(p.position, false); b.orange && *place) {
-        const float pw = b.wide(18, place, Say::Bold) + 14;
-        b.box(x + 12, split + 49, pw, 26, kPale), b.box(x + 15, split + 52, pw - 6, 20, kDsRowLine);
-        b.say(x + 12, split + 62, 18, kPale, place, pw, 0.5f, Say::Bold);
-    } else {
-        b.say(x + 12, split + 62, 21, b.look.soft, place, 52, 0, Say::Bold);
-    }
-    char text[48];
-    std::snprintf(text, sizeof text, "%s %d", ui::L("Lv."), p.level);
-    b.say(x + 68, split + 62, b.orange ? 21 : 23, ink, text, w - 80, 1, Say::Bold);
-    for (int k = 0; k < 2; k++) {
-        const int now = k ? who.tp : who.fp, most = std::max(1, k ? who.tp_max : who.fp_max);
-        const float gy = split + 98 + 44 * float(k);
-        const ImU32 colour = k ? b.look.tp : b.look.fp;
-        b.say(x + 12, gy, 22, colour, k ? ui::L("TP") : ui::L("FP"), 44, 0, Say::Bold);
-        std::snprintf(text, sizeof text, "%d", now);
-        b.say(x + 58, gy, 23, ink, text, w - 70, 1, Say::Bold);
-        b.box(x + 12, gy + 15, w - 24, 9, b.orange ? kEmberDeep : b.look.track, b.orange ? 0 : 4);
-        if (now > 0) b.box(x + 14, gy + 17, (w - 28) * std::min(float(now) / float(most), 1.0f), 5, colour, b.orange ? 0 : 2);
-    }
+// The chosen line, large: its sign and its name.
+void sheet_menu_sign(const Sheet &b, const MenuLine &line, float x, float y, float w, float h) {
+    if (b.orange) sheet_box(b, x, y, w, h, b.look.row);
+    else if (b.glass) b.card(x, y, w, h, 10);
+    else b.box(x, y + 4, w, h, b.look.edge, 10), b.dl->AddRectFilledMultiColor(b.at(x, y), b.at(x + w, y + h), kBar[0], kBar[0], kBar[1], kBar[1]);
+    b.mark(menu_icon(line.item), x + w / 2, y + h * 0.43f, std::min(w, h) * 0.52f, IM_COL32_WHITE, b.orange ? b.look.row : b.glass ? b.look.border : kBar[1]);
+    b.say(x + 12, y + h - 40, 32, IM_COL32_WHITE, line.label.c_str(), w - 24, 0.5f, Say::Bold);
 }
 
-// The team of the wireless games, in the place of the four while its line is chosen.
-void sheet_wireless(const Sheet &b, SDL_Renderer *renderer, const MenuTeam &team, float x, float y, float w) {
-    constexpr float h = 184, side = 136;
+// The team of the wireless games, while its line is chosen.
+void sheet_wireless(const Sheet &b, SDL_Renderer *renderer, const MenuTeam &team, float x, float y, float w, float h) {
+    constexpr float side = 150;
+    const float cx = x + w / 2;
     b.card(x, y, w, h, 10);
     const ImU32 ink = b.orange ? IM_COL32_WHITE : b.look.title, quiet = b.orange ? kEmberSoft : b.look.soft;
-    if (!team.emblem.picture) sheet_band(b, x + 24, y + 24, side, side, 9); // not chosen yet
-    page_emblem(b.dl, renderer, team.emblem, b.at(x + 24 + side / 2, y + 24 + side / 2), side * b.s);
-    const float left = x + 24 + side + 24, room = x + w - 20 - left;
-    b.say(left, y + 42, 34, ink, team.name.c_str(), room, 0, Say::Bold);
-    b.say(left, y + 84, 24, quiet, team.title.c_str(), room);
-    const char *const names[2] = {ui::L("Level"), ui::L("Wins")};
-    const int values[2] = {team.level, team.wins};
-    for (int i = 0; i < 2; i++) {
-        const float at = left + room / 2 * float(i), used = b.say(at, y + 138, 22, sheet_heading(b), names[i], room * 0.32f, 0, Say::Bold) + 10;
-        b.say(at + used, y + 138, 30, ink, std::to_string(values[i]).c_str(), room / 2 - used - 8, 0, Say::Bold);
+    if (!team.emblem.picture) sheet_band(b, cx - side / 2, y + 28, side, side, 9); // not chosen yet
+    page_emblem(b.dl, renderer, team.emblem, b.at(cx, y + 28 + side / 2), side * b.s);
+    b.say(x + 20, y + 216, 34, ink, team.name.c_str(), w - 40, 0.5f, Say::Bold);
+    b.say(x + 20, y + 256, 24, quiet, team.title.c_str(), w - 40, 0.5f);
+    const std::string level = std::string(ui::L("Level")) + " " + std::to_string(team.level), wins = std::string(ui::L("Wins")) + " " + std::to_string(team.wins);
+    b.say(x + 20, y + 314, 26, ink, level.c_str(), w - 40, 0.5f, Say::Bold);
+    b.say(x + 20, y + 354, 26, ink, wins.c_str(), w - 40, 0.5f, Say::Bold);
+}
+
+// The four who walk with the hero, as a note: no card, no frame, nothing that looks like a button.
+void sheet_menu_walkers(const Sheet &b, SDL_Renderer *renderer, const FieldMenuView &v, float x, float y, float w) {
+    const ImU32 ink = b.orange ? IM_COL32_WHITE : b.look.ink, quiet = b.orange ? kEmberSoft : b.look.soft;
+    b.zone(x, y, w, 46 + 62 * 4, -1); // a click on them does nothing: not back
+    b.say(x, y + 12, 22, quiet, ui::L("Walks with you"), w);
+    b.box(x, y + 32, w, 2, b.orange ? kEmberLine : b.look.line);
+    for (int i = 0; i < 4; i++) {
+        const MenuWalker &who = v.walkers[i];
+        if (!who.player.uid) continue;
+        const float ry = y + 46 + 62 * float(i), cy = ry + 28;
+        b.picture(renderer, who.player, x, ry, 56, 56);
+        b.say(x + 72, cy, 24, ink, who.player.name.c_str(), 116, 0, Say::Bold);
+        for (int k = 0; k < 2; k++) {
+            const float end = x + w - 112 * float(1 - k);
+            b.say(end - 74, cy, 20, quiet, k ? ui::L("TP") : ui::L("FP"), 36);
+            b.say(end - 46, cy, 22, ink, std::to_string(k ? who.tp : who.fp).c_str(), 46, 1);
+        }
     }
 }
 
@@ -102,40 +86,40 @@ int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const Page
     kit_zone(ImVec2(0, 0), b.size, menu_area({})); // a click beside the lines goes back
     b.ground(ui::L("Menu"), "player");
 
-    // The four, or the team of the wireless games.
-    constexpr float x = 640, w = 604, gap = 12, card = (w - 3 * gap) / 4;
-    const float top = b.orange ? 104 : 112, box_top = b.orange ? 94 : 104;
-    if (v.team.shown) sheet_wireless(b, renderer, v.team, x, box_top, w);
-    else
-        for (int i = 0; i < 4; i++) sheet_walker(b, renderer, v.walkers[i], x + float(i) * (card + gap), box_top, card, 424);
-
-    // The main list, then those of the chosen lines; a click on any of them is played on the game's. The third one goes
-    // over the four.
-    const float tall = 408, step = std::min(68.0f, tall / float(std::max<size_t>(v.lines.size(), 1)));
-    sheet_menu_list(b, v.lines, {}, v.cursor.empty() ? -1 : v.cursor[0], v.cursor.size() == 1, 44, top, 280, step);
+    // The main list, then those of the chosen lines; a click on any of them is played on the game's.
+    const float top = b.orange ? 104 : 112;
+    constexpr float main_w = 368, second = 444, second_w = 376, third = 856, third_w = 388, tall = 400, room = 408;
+    const float step = std::min(68.0f, room / float(std::max<size_t>(v.lines.size(), 1)));
+    const int chosen = v.cursor.empty() ? -1 : v.cursor[0];
+    sheet_menu_list(b, v.lines, {}, chosen, v.cursor.size() == 1, 44, top, main_w, step);
     const std::vector<MenuLine> *lines = &v.lines;
     std::vector<int> path;
     const MenuLine *last = nullptr;
-    float left = 354, y = top;
+    bool over = false, listed = false; // a third list; a second one
+    float y = top;
     for (size_t level = 0; level < v.cursor.size(); level++) {
         const int at = v.cursor[level], next = level + 1 < v.cursor.size() ? v.cursor[level + 1] : -1;
         if (at < 0 || at >= int(lines->size())) break;
         last = &(*lines)[size_t(at)];
         if (last->lines.empty() || !last->available) break;
         path.push_back(at);
-        const float high = std::min(58.0f, tall / float(last->lines.size()));
-        sheet_menu_list(b, last->lines, path, next, level + 2 == v.cursor.size(), left, y, 250, high);
+        const float high = std::min(68.0f, room / float(last->lines.size()));
+        sheet_menu_list(b, last->lines, path, next, level + 2 == v.cursor.size(), level ? third : second, y, level ? third_w : second_w, high);
+        listed = true, over = over || level;
         if (next < 0) break;
-        left += 274, y = std::min(y + high * float(next), top + 176);
+        y = std::min(y + high * float(next), top + 176); // the next one beside its line
         lines = &last->lines;
     }
-    if (v.cursor.size() == 1 && last && last->lines.empty()) { // nothing opens beside it: what it is, large
-        constexpr float side = 250;
-        if (b.orange) sheet_box(b, left, top, side, side, b.look.row);
-        else if (b.glass) b.card(left, top, side, side, 10);
-        else b.box(left, top + 4, side, side, b.look.edge, 10), b.dl->AddRectFilledMultiColor(b.at(left, top), b.at(left + side, top + side), kBar[0], kBar[0], kBar[1], kBar[1]);
-        b.mark(menu_icon(last->item), left + side / 2, top + 106, 132, IM_COL32_WHITE, b.orange ? b.look.row : b.glass ? b.look.border : kBar[1]);
-        b.say(left + 12, top + side - 34, 30, IM_COL32_WHITE, last->label.c_str(), side - 24, 0.5f, Say::Bold);
+    // Beside them: the team of the wireless games while its line is chosen, else the chosen line, large, where no list opens, and the four.
+    if (v.team.shown) {
+        sheet_wireless(b, renderer, v.team, third, top, third_w, tall);
+        b.zone(third, top, third_w, tall, -1); // shows, opens nothing
+    } else if (!over) {
+        if (last && !listed) {
+            sheet_menu_sign(b, *last, second, top, second_w, tall);
+            b.zone(second, top, second_w, tall, last->available ? menu_area(v.cursor) : -1); // taken for a button: it is one
+        }
+        sheet_menu_walkers(b, renderer, v, third + 8, top, third_w - 8);
     }
 
     // Below: the objective, the two points.
