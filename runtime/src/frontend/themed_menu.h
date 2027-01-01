@@ -1,6 +1,7 @@
 // The field's menu in the looks of themes.h, over the same view and with the same areas as field_menu.h: the lists and the
-// cursor are the game's, beside them the chosen line, large, the objective and the two points below. It covers the
-// game's picture. The same layout as in the DS games' engine. Included by pause_menu.cpp only, after field_menu.h.
+// cursor are the game's, beside them the chosen line, large, and a note of who walks with the hero; the objective
+// and the two points below. It covers the game's picture. The same layout as in the DS games' engine. Included by pause_menu.cpp
+// only, after field_menu.h.
 //
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
@@ -60,6 +61,26 @@ void sheet_wireless(const Sheet &b, SDL_Renderer *renderer, const MenuTeam &team
     b.say(x + 20, y + 354, 26, ink, wins.c_str(), w - 40, 0.5f, Say::Bold);
 }
 
+// The four who walk with the hero, as a note: no card, no frame, nothing that looks like a button.
+void sheet_menu_walkers(const Sheet &b, SDL_Renderer *renderer, const FieldMenuView &v, float x, float y, float w) {
+    const ImU32 ink = b.orange ? IM_COL32_WHITE : b.look.ink, quiet = b.orange ? kEmberSoft : b.look.soft;
+    b.zone(x, y, w, 46 + 62 * 4, -1); // a click on them does nothing: not back
+    b.say(x, y + 12, 22, quiet, ui::L("Walks with you"), w);
+    b.box(x, y + 32, w, 2, b.orange ? kEmberLine : b.look.line);
+    for (int i = 0; i < 4; i++) {
+        const MenuWalker &who = v.walkers[i];
+        if (!who.player.uid) continue;
+        const float ry = y + 46 + 62 * float(i), cy = ry + 28;
+        b.picture(renderer, who.player, x, ry, 56, 56);
+        b.say(x + 72, cy, 24, ink, who.player.name.c_str(), 116, 0, Say::Bold);
+        for (int k = 0; k < 2; k++) {
+            const float end = x + w - 112 * float(1 - k);
+            b.say(end - 74, cy, 20, quiet, k ? ui::L("TP") : ui::L("FP"), 36);
+            b.say(end - 46, cy, 22, ink, std::to_string(k ? who.tp : who.fp).c_str(), 46, 1);
+        }
+    }
+}
+
 int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const PageMouse &mouse) {
     Sheet b(mouse);
     kit_zone(ImVec2(0, 0), b.size, menu_area({})); // a click beside the lines goes back
@@ -73,7 +94,7 @@ int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const Page
     sheet_menu_list(b, v.lines, {}, chosen, v.cursor.size() == 1, 44, top, main_w, step);
     const std::vector<MenuLine> *lines = &v.lines;
     std::vector<int> path;
-    const MenuLine *last = nullptr, *first = chosen >= 0 && chosen < int(v.lines.size()) ? &v.lines[size_t(chosen)] : nullptr;
+    const MenuLine *last = nullptr;
     bool over = false, listed = false; // a third list; a second one
     float y = top;
     for (size_t level = 0; level < v.cursor.size(); level++) {
@@ -89,14 +110,16 @@ int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const Page
         y = std::min(y + high * float(next), top + 176); // the next one beside its line
         lines = &last->lines;
     }
-    // Beside them: the team of the wireless games while its line is chosen, else the chosen line, large.
+    // Beside them: the team of the wireless games while its line is chosen, else the chosen line, large, where no list opens, and the four.
     if (v.team.shown) {
         sheet_wireless(b, renderer, v.team, third, top, third_w, tall);
         b.zone(third, top, third_w, tall, -1); // shows, opens nothing
-    } else if (first && !over) {
-        const float from = listed ? third : second;
-        sheet_menu_sign(b, last ? *last : *first, from, top, 1244 - from, tall);
-        b.zone(from, top, 1244 - from, tall, last && last->available ? menu_area(v.cursor) : -1); // taken for a button: it is one
+    } else if (!over) {
+        if (last && !listed) {
+            sheet_menu_sign(b, *last, second, top, second_w, tall);
+            b.zone(second, top, second_w, tall, last->available ? menu_area(v.cursor) : -1); // taken for a button: it is one
+        }
+        sheet_menu_walkers(b, renderer, v, third + 8, top, third_w - 8);
     }
 
     // Below: the objective, the two points.

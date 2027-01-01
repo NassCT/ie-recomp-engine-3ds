@@ -2245,6 +2245,8 @@ inline constexpr UiText kUiJapanese[] = {
      "歩く"},
     {"Walking around",
      "移動"},
+    {"Walks with you",
+     "いっしょに歩く仲間"},
     {"Warm",
      "ウォーム"},
     {"Watch again",

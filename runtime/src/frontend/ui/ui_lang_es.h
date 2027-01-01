@@ -2245,6 +2245,8 @@ inline constexpr UiText kUiSpanish[] = {
      "Caminar"},
     {"Walking around",
      "Moverse"},
+    {"Walks with you",
+     "Contigo"},
     {"Warm",
      "Cálido"},
     {"Watch again",
