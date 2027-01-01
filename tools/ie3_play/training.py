@@ -218,6 +218,10 @@ def main():
                 note(("back", now[0], BACK[d]))
         else:
             print("SHUT", d, position(), flush=True)
+            if ("open", at) in done and ("shut", at, d) not in done:  # once a door: the room is not done after all: its chest or player once more
+                done.remove(("open", at))
+                done.append(("shut", at, d))
+                memory.write_text("".join(repr(t) + "\n" for t in done), encoding="utf-8")
     m.log_state("TRAINING")
 
 

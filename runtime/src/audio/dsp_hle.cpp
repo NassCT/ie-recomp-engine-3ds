@@ -56,6 +56,16 @@ using Sample = std::array<int16_t, 2>;
 using Quad = std::array<int32_t, 4>;
 
 inline int16_t clamp16(int32_t v) { return int16_t(std::clamp(v, -32768, 32767)); }
+// The console's "soft" clipping: a peak too loud is rounded, not cut flat, which crackles. Its exact curve is not known
+// (Azahar's source says so too). Ours leaves everything under three quarters of the range as it is, then bends without a corner.
+inline int16_t soft_clip16(int32_t v) {
+    constexpr int32_t KNEE = 24576;
+    if (v >= -KNEE && v <= KNEE) return int16_t(v);
+    constexpr double ROOM = 32767.0 - KNEE;
+    const double over = (std::abs(double(v)) - KNEE) / ROOM;
+    const int32_t bent = KNEE + int32_t(ROOM * std::tanh(over));
+    return int16_t(v < 0 ? -bent : bent);
+}
 inline int16_t round_clamp16(double v) {
     double r = v >= 0.0 ? v + 0.5 : v - 0.5;
     if (r >= 32767.0) return 32767;
@@ -632,6 +642,7 @@ struct Mixer {
     float volume[3] = {0, 0, 0}; // master, aux return 0, aux return 1
     bool aux_enabled[2] = {false, false};
     uint16_t output_format = 1;
+    bool soft_clip = false; // the game's clipping mode (1: soft, what Nintendo's library asks for)
 
     void parse(const Region &r) {
         uint32_t dirty = r.u32le(DSP_CONFIG);
@@ -645,6 +656,7 @@ struct Mixer {
         if (dirty & (1u << 24)) volume[1] = finite_vol(r.f32(DSP_CONFIG + 8));
         if (dirty & (1u << 25)) volume[2] = finite_vol(r.f32(DSP_CONFIG + 12));
         if (dirty & (1u << 26)) output_format = r.u16(DSP_CONFIG + 22);
+        if (dirty & (1u << 27)) soft_clip = r.u16(DSP_CONFIG + 24) == 1;
         r.put32le(DSP_CONFIG, 0);
     }
 };
@@ -725,6 +737,7 @@ void state(state::Io &io) {
     io.value(mixer.volume);
     io.value(mixer.aux_enabled);
     io.value(mixer.output_format);
+    io.flag(mixer.soft_clip);
     io.value(frame_aux_enabled);
     io.flag(frame_region_one);
     io.value(consumed_counter);
@@ -779,7 +792,7 @@ void mix_frame(int16_t *out_stereo) {
         for (int m = 0; m < 3; m++) v.mix_into(mixes[m], m);
     }
 
-    // Sum main + aux buses in int32_t and clamp once at the end (no premature clipping).
+    // Sum main + aux buses in int32_t and clip once at the end (no premature clipping).
     // With an aux bus enabled, the game processes that mix on the CPU and returns it one frame later.
     std::array<int32_t, SAMPLES_PER_FRAME * 2> sum{};
     constexpr int64_t kMin32 = -2147483648ll;
@@ -806,7 +819,7 @@ void mix_frame(int16_t *out_stereo) {
             }
         }
     }
-    for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) out_stereo[s] = clamp16(sum[s]);
+    for (int s = 0; s < SAMPLES_PER_FRAME * 2; s++) out_stereo[s] = mixer.soft_clip ? soft_clip16(sum[s]) : clamp16(sum[s]);
 }
 
 void end_frame(const int16_t *out_stereo) {
