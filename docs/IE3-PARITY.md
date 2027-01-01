@@ -315,6 +315,10 @@ The code stays; `NTR_PHOTO_REPLAY=1` switches it on for tests.
   `f34c3c5`, photo/preview captures skip the per-command full VRAM readback and update
   `Pages::learn()` in place (including after `kind == 1`), stopping early if one screen repeats
   three times.
+- The free camera turns around a depth measured once, when the photo opens, at 25 points of the picture
+  (`photo::Depths`): what is in the middle, or the front of the picture when the middle is empty or more than
+  1.5 times as far. In
+  a match the middle is often a building behind the players, and turning around it threw them out of the picture.
 
 ## Speedrun timer and match statistics (DS: 2026-12-22)
 

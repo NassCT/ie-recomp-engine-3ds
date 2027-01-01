@@ -609,28 +609,17 @@ public:
         if (moved_) camera.draws_3d[screen_]++;
         for (size_t i = 0; i < vertices.size() && moved_; i += 16)
             if (vertices[i].a[POS + 3] > 0) camera.depths[screen_].push_back(vertices[i].a[POS + 3]);
-        measuring = moved_ ? &camera.middle[screen_] : nullptr;
+        measuring = moved_ && camera.measures ? &camera.seen[screen_] : nullptr;
         return false;
     }
 
-    // A triangle over the middle of the screen: how far it is there.
     static void measure(const Vertex &a, const Vertex &b, const Vertex &c) {
-        const float *p[3] = {a.a, b.a, c.a};
-        float x[3], y[3], area[3];
-        for (int i = 0; i < 3; i++) {
-            const float w = p[i][POS + 3];
-            if (!(w > 0)) return;
-            x[i] = p[i][POS] / w, y[i] = p[i][POS + 1] / w;
-        }
-        for (int i = 0; i < 3; i++) area[i] = x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3];
-        const float all = area[0] + area[1] + area[2];
-        if (all == 0 || area[0] * all < 0 || area[1] * all < 0 || area[2] * all < 0) return;
-        float inverse = 0; // 1 / w goes straight across the screen
-        for (int i = 0; i < 3; i++) inverse += area[i] / all / p[i][POS + 3];
-        const float w = 1 / inverse;
-        if (*measuring == 0 || w < *measuring) *measuring = w;
+        float p[3][3];
+        const Vertex *const from[3] = {&a, &b, &c};
+        for (int i = 0; i < 3; i++) p[i][0] = from[i]->a[POS], p[i][1] = from[i]->a[POS + 1], p[i][2] = from[i]->a[POS + 3];
+        measuring->triangle(p);
     }
-    static inline float *measuring = nullptr;
+    static inline photo::Depths *measuring = nullptr;
 
 private:
     int screen_ = -1;
