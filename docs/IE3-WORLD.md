@@ -146,6 +146,7 @@ story opens one with `0x4054` (place, place, chapter's script), in a small funct
 places a byte, one byte every eight from 0x4948 (place 31: bit 5 of 0x4960). Checked for places 22 to 31 in two saves,
 and by opening place 31 in a copy: the hill showed on the map and could be reached. The story opens it at step 20800;
 the 100 % save used for the tests had it closed, those of chapters 5 and 6 had it open.
+The screen itself, its 25 maps and their pictures: [NATIVE-PAGES.md](NATIVE-PAGES.md).
 
 ## Characters who ask for a password
 

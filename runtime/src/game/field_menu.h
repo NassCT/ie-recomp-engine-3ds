@@ -8,6 +8,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <string>
+
 #include "field_menu_view.h"
 
 namespace game::field_menu {
@@ -21,6 +23,8 @@ bool shown(FieldMenuView &out);
 void press(int area); // field_menu_view.h
 bool dark(); // the game's two screens are faded to black
 bool settings_asked(); // once: the line of the settings was chosen, which the pause menu has (game_settings.h)
+
+std::string objective(); // of the story; from the game's thread
 
 // The game shows its bag, which the window draws a button for; its light, 0 when there is none.
 float bag();

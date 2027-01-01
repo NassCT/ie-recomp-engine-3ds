@@ -122,8 +122,8 @@ SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
-std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words
-void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2)), std::memory_order_relaxed); }
+std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them
+void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3)), std::memory_order_relaxed); }
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -196,16 +196,19 @@ void (*game_start)(const char *dump);
 std::string gpu_description; // the GPU in use, for the log and the launcher
 std::string game_path;
 
-// YW2_DUMP_FRAMES=<dir>[:every]: saves screens as PNG (for headless testing)
+// YW2_DUMP_FRAMES=<dir>[:every[:from-to]]: saves screens as PNG (for headless testing); only those frames, if given
 struct FrameDump {
     std::string dir;
-    int every = 60;
+    int every = 60, from = 0, to = 0x7FFFFFFF;
     int count[2] = {0, 0};
 
     FrameDump() {
         const char *env = std::getenv("YW2_DUMP_FRAMES");
         if (!env || !*env) return;
         dir = env;
+        if (const auto colon = dir.rfind(':'); colon != std::string::npos && colon > 1 && std::sscanf(dir.c_str() + colon + 1, "%d-%d", &from, &to) == 2)
+            dir.resize(colon);
+        else from = 0, to = 0x7FFFFFFF;
         if (auto colon = dir.rfind(':'); colon != std::string::npos && colon > 1) {
             every = std::max(1, std::atoi(dir.c_str() + colon + 1));
             dir.resize(colon);
@@ -215,7 +218,7 @@ struct FrameDump {
     void frame(int screen, const uint8_t *rgba, int width, int height) {
         if (dir.empty()) return;
         int n = count[screen]++;
-        if (n % every) return;
+        if (n % every || n < from || n > to) return;
         SDL_Surface *s = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
                                                const_cast<uint8_t *>(rgba), width * 4);
         if (!s) return;
@@ -1521,6 +1524,22 @@ SDL_ScaleMode scale_mode() {
     }
 }
 
+// A picture of its window's shape, or nearly, fills it (fills_window); bars around the others.
+SDL_RendererLogicalPresentation whole_or_bars(SDL_Renderer *r, float w, float h) {
+    int out_w = 0, out_h = 0;
+    return r && SDL_GetRenderOutputSize(r, &out_w, &out_h) && fills_window(float(out_w), float(out_h), w, h)
+               ? SDL_LOGICAL_PRESENTATION_STRETCH
+               : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+}
+
+// The window may have another shape since the picture was given its place.
+void keep_presentation(SDL_Renderer *r, SDL_RendererLogicalPresentation wanted) {
+    int w = 0, h = 0;
+    SDL_RendererLogicalPresentation now = SDL_LOGICAL_PRESENTATION_DISABLED;
+    if (SDL_GetRenderLogicalPresentation(r, &w, &h, &now) && now != SDL_LOGICAL_PRESENTATION_DISABLED && now != wanted)
+        SDL_SetRenderLogicalPresentation(r, w, h, wanted);
+}
+
 // Window pixels per logical unit of a renderer drawing with a letterboxed logical presentation
 // (1 when there is none): screen rects are in logical units, the minification test needs pixels.
 float output_pixels_per_unit(SDL_Renderer *r) {
@@ -2320,6 +2339,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+        pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
         pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
         pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
@@ -2451,13 +2471,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return !phone_mode && !s.second_window && (layout == "stacked" || layout == "side-by-side");
     };
     int applied_window_scale = 0; // the window_scale the window was last sized to (0: none)
-    auto main_presentation = [&] {
-        return s.integer_scale && scaled_layout() ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-                                                  : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    };
-    auto sub_presentation = [&] {
-        return s.integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    };
     // start at about 85% of the desktop (the image scales with the window)
     float scale = 2.0f;
     SDL_Rect usable;
@@ -2500,6 +2513,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
     SDL_Renderer *renderer = nullptr;
+    auto main_presentation = [&] {
+        return s.integer_scale && scaled_layout() ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                                                  : whole_or_bars(renderer, layout.w, layout.h);
+    };
     SDL_GPUDevice *device = nullptr;
     std::string created_api;
     bool created_gpu = false;
@@ -2672,6 +2689,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+    pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
+    pause_menu::set_ie3_rows(!(known && std::strcmp(known->game, "iego") == 0));
     pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
     pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -2842,6 +2861,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         bool gpu_shared = false;
         float logical_w = float(BOTTOM_WIDTH);
     } sub;
+    auto sub_presentation = [&] {
+        return s.integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                               : whole_or_bars(sub.renderer, sub.logical_w, float(SCREEN_HEIGHT));
+    };
 
     bool paused = false;
     // The pause shortcut (as on DS): the game stops without the menu, the picture dimmed with
@@ -3091,6 +3114,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                              sub_presentation());
         }
+        keep_presentation(sub.renderer, sub_presentation());
         SDL_Texture *draw_tex = nullptr;
         if (shown_gpu_raw[sec] && sub.gpu_shared && second_win::valid_frame_dims(shown_gpu_w[sec], shown_gpu_h[sec])) {
             sub.shown_gpu_raw = shown_gpu_raw[sec];
@@ -3201,6 +3225,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
+    // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
@@ -4742,6 +4768,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!ev.key.repeat) pages::press(page.view, kTeamSearch);
                 return true;
             }
+            if (page.view.kind == pages::Kind::Name) {
+                const SDL_Keycode key = ev.key.key;
+                if ((key >= SDLK_F1 && key <= SDLK_F12) || (key >= SDLK_F13 && key <= SDLK_F24)) return false; // they write nothing: the shortcuts stay
+                if (key == SDLK_BACKSPACE) pages::press(page.view, kNameErase);
+                else if (ev.key.repeat) return true;
+                else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) pages::press(page.view, kNameOk);
+                else if (key == SDLK_ESCAPE) pages::press(page.view, kNameBack);
+                return true;
+            }
             switch (ev.key.key) {
             case SDLK_BACKSPACE: pages::press(page.view, kTeamErase); break;
             case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_ESCAPE: case SDLK_DOWN: pages::press(page.view, kTeamSearchEnd); break;
@@ -4785,7 +4820,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!page.shown || page.view.behind) page.mouse = {};
             if (was && !page.shown) pause_menu::forget_page();
         }
-        const bool typing = live && page.shown && page.view.typing();
+        // The entry of a name has its own keys: no keyboard of a phone over them.
+        const bool own_keys = page.view.kind == game::pages::Kind::Name && pause_menu::touch_alone();
+        const bool typing = live && page.shown && page.view.typing() && !own_keys;
         if (typing != page.typing) {
             if (typing) SDL_StartTextInput(window);
             else SDL_StopTextInput(window);
@@ -5289,7 +5326,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (rewind_held()) speedrun::assist("rewind");
             if (ff_active) speedrun::assist("fast_forward");
         }
-        speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
+        speedrun::frame(s.speedrun_timer && pause_menu::ie3_rows(), s.match_stats && pause_menu::ie3_rows(), last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
                         paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
 
@@ -5871,7 +5908,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 last_focus_bot_serial = si.bottom_serial;
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
-                const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
+                const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws,
+                                                                                   (go_bottom.load(std::memory_order_relaxed) & 1) && !screen_solid_black[1]); // a page that fades is still one
+                const bool top_3d = si.top_3d_draws > 0 && !go_page && bot_frames_without_top < kStaleScreenFrames;
                 // GO: a match being prepared behind its lessons draws its pitch under the background
                 // (for a moment already: a match that fades to black stays where it is)
                 constexpr int kBehindFrames = 10;
@@ -5898,6 +5937,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
+        if (layout.action_first) {
+            const pica::SceneInfo si = pica::scene_info();
+            const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
+            const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
+                                (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+            if (!narrow) go_narrow_since = 0;
+            else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
+        }
         if (need_layout) apply_layout();
         if (!paused) {
             const bool single_pip_eligible = !s.second_window && layout.framed && s.picture_in_picture;
@@ -5911,10 +5958,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
             }
             const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
+            // (GO's first film plays before its bottom screen has had any picture)
             const bool secondary_black =
-                screen_has_frame[small_idx] &&
-                (screen_solid_black[small_idx] ||
-                 (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2)));
+                screen_has_frame[small_idx]
+                    ? screen_solid_black[small_idx] ||
+                          (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & (layout.film_words && s.pip_spot == "bottom-right" ? 2 | 8 : 2)))
+                    : layout.action_first;
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
             const int cur_gf = game_frames.load(std::memory_order_relaxed);
@@ -5931,7 +5980,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool frame_tick =
                 !between_scenes && (primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv)));
             if (!single_pip_eligible || pip_interacting || !secondary_black ||
-                small_idx != blank_pip_tracker.tracked_screen || frame_tick) {
+                small_idx != blank_pip_tracker.tracked_screen || frame_tick || layout.film_words) {
+                // a film without words: their black strip goes at once, it is over the picture
+                blank_pip_tracker.hide_frames = layout.film_words ? 1 : 2;
                 if (blank_pip_tracker.update(secondary_black, single_pip_eligible, pip_interacting, small_idx) ||
                     layout.hide_blank_pip != blank_pip_tracker.hidden) {
                     layout.hide_blank_pip = blank_pip_tracker.hidden;
@@ -5969,6 +6020,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             movie_until = SDL_GetTicks() + 300;
         }
         if (!paused) movie_shown = SDL_GetTicks() < movie_until;
+        keep_presentation(renderer, main_presentation());
         const float px_per_unit = output_pixels_per_unit(renderer);
         // Only the space behind the two unchanged game screens; no image filter.
         if (phone_mode && layout.phone_visible && !paused && !photo_st.active) SDL_SetRenderDrawColor(renderer, 5, 12, 27, 255);
@@ -6021,6 +6073,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            if (go_narrow_since && SDL_GetTicks() - go_narrow_since < 120) continue;
+            // GO: between two scenes, no frame around nothing
+            if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             if (pause_menu::is_open() && layout.framed && i != layout.first) continue; // it would stick out behind the pause menu
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];

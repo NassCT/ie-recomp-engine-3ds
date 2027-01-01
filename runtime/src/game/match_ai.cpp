@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 #include "match_ai.h"
 
-#include "match_legend.h"
-
 #include <algorithm>
 #include <cmath>
 
@@ -79,7 +77,7 @@ bool open_play(uint32_t c) { return c == kClassOpenPlay || c == kClassOpenPlayMi
 
 bool ordinary_run(uint8_t code) { return code == 0x0B || code == 0x0E || code == 0x2D || code == 0x2F || code == 0x02; }
 
-std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &given) {
+std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &given, match_legend::Field *field) {
     std::vector<Write> out;
     if (!heap(m, manager, 0x38) || !m.readable(kRoster, 4) || !m.readable(kBall, 0x50)) return out;
     const Tuning &t = tuning(level);
@@ -197,6 +195,7 @@ std::vector<Write> frame(const Memory &m, uint32_t manager, int level, Given &gi
             out.push_back({order, uint32_t(int32_t(std::clamp(s.x, f.left + 10, f.right - 10) * 4096.0)), 4});
             out.push_back({order + 4, uint32_t(int32_t(std::clamp(s.z, f.near + 18, f.far - 18) * 4096.0)), 4});
         }
+        if (field) *field = std::move(now);
         return out;
     }
 

@@ -89,6 +89,9 @@ add_library(runtime OBJECT
     runtime/src/game/capsule_page.cpp
     runtime/src/game/transfer_page.cpp
     runtime/src/game/lineup_page.cpp
+    runtime/src/game/friendly_page.cpp
+    runtime/src/game/map_page.cpp
+    runtime/src/game/name_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
     runtime/src/game/roster.cpp
@@ -182,6 +185,7 @@ add_library(runtime OBJECT
     runtime/src/video/soft_shadows.cpp
     runtime/src/video/picture_words.cpp
     runtime/src/video/gx_capture.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
@@ -492,6 +496,7 @@ add_executable(test_video_cro
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
 )
 target_include_directories(test_video_cro PRIVATE runtime/src runtime/include)
@@ -824,6 +829,7 @@ add_executable(test_pica_padded_targets
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -854,6 +860,7 @@ add_executable(test_soft_shadows
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -938,6 +945,15 @@ else()
 endif()
 add_test(NAME test_photo_camera COMMAND test_photo_camera)
 
+add_executable(test_round_models runtime/tests/test_round_models.cpp)
+target_include_directories(test_round_models PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_round_models PRIVATE /W4)
+else()
+    target_compile_options(test_round_models PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_round_models COMMAND test_round_models)
+
 # the software renderer against its plain references; the second time with simd4.h's loops, as on a processor without SSE2
 foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
     add_executable(${equiv}
@@ -953,6 +969,7 @@ foreach(equiv test_pica_perf_equiv test_pica_perf_equiv_plain)
         runtime/src/video/shader.cpp
         runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+        runtime/src/video/clean_pictures.cpp
         runtime/src/video/raster.cpp
         runtime/src/video/widescreen.cpp
     )
@@ -990,6 +1007,7 @@ add_executable(bench_gx EXCLUDE_FROM_ALL
     runtime/src/video/shader.cpp
     runtime/src/video/texture.cpp
     runtime/src/game/control_words.cpp
+    runtime/src/video/clean_pictures.cpp
     runtime/src/video/raster.cpp
     runtime/src/video/widescreen.cpp
 )
@@ -1150,6 +1168,7 @@ add_test(NAME test_button_play COMMAND test_button_play)
 add_executable(test_match_duel
     runtime/tests/test_match_duel.cpp
     runtime/src/game/match_duel.cpp
+    runtime/src/game/match_legend.cpp
 )
 target_include_directories(test_match_duel PRIVATE runtime/src)
 if(WIN32)
@@ -1177,6 +1196,36 @@ else()
     target_compile_options(test_team_rules PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_team_rules COMMAND test_team_rules)
+
+# the boards of friendly matches: their rules
+add_executable(test_friendly_rules
+    runtime/tests/test_friendly_rules.cpp
+)
+target_include_directories(test_friendly_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_friendly_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_friendly_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_friendly_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_friendly_rules COMMAND test_friendly_rules)
+
+# the entry of a name: its keys
+add_executable(test_name_rules
+    runtime/tests/test_name_rules.cpp
+)
+target_include_directories(test_name_rules PRIVATE runtime/src)
+if(WIN32)
+    target_compile_definitions(test_name_rules PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+if(MSVC)
+    target_compile_options(test_name_rules PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(test_name_rules PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_name_rules COMMAND test_name_rules)
 
 # the Items page: its rules
 add_executable(test_items_rules

@@ -13,14 +13,14 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers and the line-ups have a page with a theme only.
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name**, the **map** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches, the entry of a name and the map have a page with a theme only.
 The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_map.h`, `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
@@ -51,6 +51,33 @@ and 80 in Multi, and the cursor as a list, a line of 8, a scroll and a page (`Fi
 3 (Multi, by Y) "keep the Solo team?", which copies it. Solo exchanges two of the team, or one of them with one from outside; Multi the second alone. A column of the page is two pages of the game's list:
 to go anywhere in a button or two, the page writes the list's page, or its line, one short of the target and gives R or an arrow. Seen on 2026-12-31: the four looks, a swap in Solo and in Multi, the copy,
 by buttons and by mouse, German in 4:3 and 21:9, the openings and closings frame by frame. Not seen: the times the story asks for a player there, an empty place of the team.
+
+**The friendly matches** are two screens on one page: the board, then who plays. The ten boards are `logic/PracticeGameN<language>.dat`, 94 bytes a square: its kind (start, match, chest, played in town), the half of
+the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps.
+The save keeps 88 bytes a board from `0x08B41718`: a word a square (wins from bit 5, best rank in bits 2 to 4; for a chest, taken in bits 11 and 12, to take from bit 13), then the squares known (`+0x48`) and open (`+0x50`).
+A chest reached is not one to open: only its word says so. Board: state `+0x2A` (5 ready, 4 between two questions: `Where::passing` keeps the page lit), `+0x2B` 0 choose, 1 leave?, 2 play?, 3 a prize; square `+0x3D3`.
+Who plays: state `+0x0C`, `+0x0D` 0 choose, 1 start?, 2 refused (`+0x248` why), 3 "it will save", 4 which team for two consoles (`+0x23C`), 5 the words on the link, answered by the page; `+0x234` who (0 ours, 1 to 3 Multi, 4 two consoles).
+The page answers "leave?", "play?" and "start?" itself. Seen on 2026-12-31: board 0 by buttons and mouse up to the kick-off, with our team and with a Multi one, then a match played to its end by the test bot (one goal put in memory) and counted on the board; two consoles up to the save page; a savestate taken on each screen;
+the four looks, German in 4:3 and 21:9, the openings and closings frame by frame. The nine other boards, the two prizes and the condition refused with the board's number or its squares put in memory, the three other
+refusals with their number put there. Not seen: a match asked for in town, two consoles linked.
+
+**The entry of a name** (class `0xF3EF44`) serves the player, a new team, the search of a player and the passwords: `0x08B41D18` says which (+4), the length
+in bytes (+8) and the letters (+12). Its three keyboards (small, capitals, accents) are squares of two bytes, 24 across and 6 down, a letter of
+one byte written twice; `0xA082` to `0xA882` are the keys that write nothing. The page puts them on five lines, in the French order in French (`name::keys`), and gives each letter to the game's own
+function for a key (`+0x1A2EEC`), which counts, erases, plays the sounds and refuses. The player's keyboard writes in it at once: Enter confirms, Esc leaves, Backspace erases, F1 to F24 keep their shortcuts (`page_event`, `sdl.cpp`); a letter the
+game does not have loses its accent, or is refused. The cursor shows for a gamepad only. Its two refusals and the word after a right password are said over the page.
+Seen on 2026-12-31: a new game's name by keyboard, buttons and mouse, leaving and confirming, a wrong password, a savestate, the openings and closings frame by frame, the four looks,
+German in 4:3 and 21:9; the team's name, the refused name and the right password with a byte put in memory.
+
+**The map** (class `0xF3F0C4`, at a town's edge or from the caravan) is a screen whose buttons and stylus methods are kept too. `+0x0C` its state (0 to 7 it loads, 8 it waits, 9 and 10 it leaves), `+0x1C` the places, 36 bytes each
+from place 1 (left, top, width, height on 256 x 192, then the eight neighbours by the arrows), `+0x102` the map, `+0x104` the place chosen, `+0x105` where the team is (19: elsewhere, 20: the caravan), `+0x10C` a bit a place open.
+0x08B37AC0 keeps the map to open, x 21 + the place; 0x08B2E068 the map the team is on: the game shows it on Japan even from Liocott, the page does not.
+Maps: 0 Japan, 1 and 9 Tokyo's north and south, 2 to 8 seven towns this game never opens, 10 Liocott, 11 to 17 its districts, 18 to 22 its five islands, 23 its centre, 24 Mount Fuji. Place 19 is the larger map, 20 the caravan.
+The pictures are `a_field/gmap_b_NN.arc`, the largest texture of each (Japan in ETC1A4). The names are drawn in them, in the cartridge's three languages: ours are the same in English, French and German, our own in Italian, Spanish and Japanese.
+The names on the page move apart when they touch. The game's picture is on the other screen there, so the page's light is the small screen's. Between two maps it stays lit. A click puts the place in the screen, then presses A.
+Seen on 2027-01-01: every map that opens, its places opened in memory, by buttons, Inazuma in French; the four looks; by mouse, German and Japanese, from 480 x 800 to 1280 x 720; going for real to the caravan, out of it, then to a place by a click. Not seen: a real gamepad or touch screen.
+
+A sheet shrinks as a whole: under 1280 x 720, its small letters do too (`g_small_text`), or a name would need more room than its card has.
 
 ## How it works
 
@@ -91,6 +118,9 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
 | `game/transfer_page.cpp`, `transfer_view.h` | the transfers: the teams, then the players of one of them |
 | `game/lineup_page.cpp`, `lineup_view.h` | the line-ups, Solo and Multi 1 to 3 |
+| `game/name_page.cpp`, `name_view.h`, `name_rules.h` | the entry of a name or a password |
+| `game/friendly_page.cpp`, `friendly_view.h`, `friendly_rules.h` | the boards of friendly matches, then who plays |
+| `game/map_page.cpp`, `map_view.h` | the map of a town, of Japan or of Liocott: where to go |
 | `game/emblem.h`, `cartridge_texture.h` | the teams' emblems, a texture of the cartridge |
 | `game/game_settings.cpp` | the game's own settings, shown by the pause menu |
 | `game/help_page.cpp`, `help_rules.h` | the help; its rules: `test_help_rules` |

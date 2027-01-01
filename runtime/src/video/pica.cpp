@@ -1,10 +1,12 @@
 // PICA200 command processor: register writes from command lists, shader uploads, vertex
 // loading, vertex shading and primitive assembly. Triangles go to raster.cpp.
+#include "clean_pictures.h"
 #include "gx_capture.h"
 #include "internal.h"
 #include "page_columns.h"
 #include "pica.h"
 #include "pitch_marks.h"
+#include "round_models.h"
 #include "soft_shadows.h"
 #include "state_io.h"
 #include "weather_volume.h"
@@ -35,6 +37,11 @@ std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
+namespace {
+std::atomic<bool> flat_pitch_game{true};
+}
+void set_flat_pitch_supported(bool supported) { flat_pitch_game.store(supported, std::memory_order_relaxed); }
+bool flat_pitch_supported() { return flat_pitch_game.load(std::memory_order_relaxed); }
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
@@ -532,6 +539,8 @@ public:
             std::memcpy(place, place_, sizeof place);
             photo::move_scene(rows_, place, view, pivot);
             std::memcpy(vs.f[photo::kModelView].v, place, sizeof place);
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 3; c++) shift_[r] += rows_[r][c] * (place[c][3] - place_[c][3]);
         } else {
             photo::move_projection(rows_, view, pivot);
         }
@@ -544,6 +553,11 @@ public:
     }
     PhotoDraw(const PhotoDraw &) = delete;
     PhotoDraw &operator=(const PhotoDraw &) = delete;
+
+    // From a place the game's camera sees to the picture: the projection, with what was moved in the model's place.
+    void whole(round_models::Rows &rows) const {
+        for (int r = 0; r < 4; r++) rows[size_t(r)][3] += shift_[r];
+    }
 
     // After its vertices: true when it is left out of the picture.
     bool hidden(const std::vector<Vertex> &vertices) {
@@ -581,7 +595,7 @@ public:
 private:
     int screen_ = -1;
     bool moved_ = false;
-    float kept_[4][4], rows_[4][4], place_[3][4];
+    float kept_[4][4], rows_[4][4], place_[3][4], shift_[4] = {};
 };
 
 // The pitch of a match, on the touch screen: a scene seen straight from above, whose vertices all have w = 1 as 2D has.
@@ -590,7 +604,7 @@ private:
 class FlatWorld {
 public:
     void start() {
-        maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
+        maybe_ = flat_pitch_game.load(std::memory_order_relaxed) && current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
         draw_flat_world = false;
         lo_ = 1e9f, hi_ = -1e9f;
     }
@@ -672,7 +686,7 @@ void next_atmosphere() {
 
 void look_at_atmosphere() {
     Atmosphere &a = atmosphere;
-    a.looked = true;
+    a.looked = true, a.deep = false;
     const auto hour = daylight_mode.load(std::memory_order_relaxed);
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
     if (!daylight_supported()) return;
@@ -899,17 +913,105 @@ public:
         }
     }
     void finish() {
-        if (flat_ && xlo_ <= xhi_) page_columns.add(xlo_, xhi_, ylo_, yhi_);
+        if (flat_ && xlo_ <= xhi_) {
+            page_columns.add(xlo_, xhi_, ylo_, yhi_);
+            // (the first stage of the combiner reads the first texture: not a veil of one colour)
+            covered.add(xlo_, xhi_, ylo_, yhi_, (regs[0xC0] & 0xF) == 3 || ((regs[0xC0] >> 4) & 0xF) == 3);
+        }
         flat_ = false;
     }
     PageColumns page_columns; // of the bottom frame being drawn
+    CoveredScene covered;
 
 private:
     bool flat_ = false;
     float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0;
 } page_draw;
 
+// Rounder models (round_models.h): the command list is read once to know all its triangles, then again to draw them.
+namespace rounding {
+bool enabled = [] {
+    const char *v = std::getenv("NTR_SMOOTH_MODELS");
+    return v && *v == '1';
+}();
+round_models::Models models;
+bool looking = false, known = false; // reading the list for its triangles; they are known, it is being drawn
+uint32_t draws = 0;                  // of the list, so far
+
+// the draw under way
+bool wanted = false, cut = false;
+uint32_t triangle = 0, triangles = 0;
+round_models::Rows rows;
+const Vertex *first = nullptr; // looking: its vertices
+size_t count = 0;
+uint32_t extra = 0;
+std::vector<Vertex> seen;      // the vertices of the list's draws, one after the other: shaded once for both readings
+std::vector<size_t> seen_from; // where those of each draw start, and an end
+std::vector<Vertex> pieces;    // cut: the corners of its triangles' pieces, where they stay until it is drawn
+
+void begin_draw() {
+    if (!looking && !known) return;
+    draws++, triangle = 0, extra = 0, cut = false;
+    std::memcpy(rows.data(), vs.f[photo::kProjection].v, sizeof rows);
+    wanted = (regs[DEPTH_COLOR_MASK] & 1) && photo::is_perspective(reinterpret_cast<const float(*)[4]>(rows.data()));
+    if (!wanted) return;
+    if (looking) {
+        const uint64_t what = uint64_t(regs[TEX0_ADDR]) << 32 ^ uint64_t(regs[VERTEX_COUNT]) << 24 ^ regs[INDEX_BUFFER] ^
+                              uint64_t(regs[ATTR_LOADER]) * 0x9E3779B97F4A7C15ull ^ uint64_t(regs[VERTEX_OFFSET]) << 16;
+        wanted = models.draw(draws, rows, regs[COLOR_ADDR], what);
+    } else {
+        cut = models.cuts(draws, triangles);
+        if (cut) pieces.clear(), pieces.reserve(size_t(triangles) * std::size(round_models::Models::Pieces{}.corner));
+    }
+}
+
+void found(const std::vector<Vertex> &vertices) {
+    first = vertices.data(), count = vertices.size();
+    for (const Vertex &v : vertices) models.corner(&v.a[POS]);
+}
+
+// A vertex of the draw, or one kept from the draw before.
+uint32_t corner_of(const Vertex &v) {
+    if (&v >= first && &v < first + count) return uint32_t(&v - first);
+    models.corner(&v.a[POS]);
+    return uint32_t(count + extra++);
+}
+
+void show(const Vertex &v0, const Vertex &v1, const Vertex &v2);
+} // namespace rounding
+
+void put_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    if (!deferring) return draw_with_atmosphere(v0, v1, v2);
+    deferred.push_back(&v0), deferred.push_back(&v1), deferred.push_back(&v2);
+}
+
+// The pieces of the next triangle of a draw that is cut.
+void rounding::show(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    static round_models::Models::Pieces p;
+    const Vertex *v[3] = {&v0, &v1, &v2}, *corner[std::size(p.corner)];
+    models.cut(triangle++, rows, p);
+    for (size_t i = 0; i < std::size(p.corner); i++) {
+        const auto &c = p.corner[i];
+        if (c.same >= 0) {
+            corner[i] = v[c.same];
+            continue;
+        }
+        Vertex &to = pieces.emplace_back();
+        for (int k = 0; k < SEMANTIC_COUNT; k++) to.a[k] = v0.a[k] * c.part[0] + v1.a[k] * c.part[1] + v2.a[k] * c.part[2];
+        for (int k = 0; k < 4; k++) to.a[POS + k] = float(c.clip[k]);
+        corner[i] = &to;
+    }
+    for (const auto &of : p.of) put_triangle(*corner[of[0]], *corner[of[1]], *corner[of[2]]);
+}
+
 void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    if (rounding::looking) {
+        if (rounding::wanted) {
+            const uint32_t a = rounding::corner_of(v0), b = rounding::corner_of(v1), c = rounding::corner_of(v2);
+            rounding::models.triangle(a, b, c);
+        }
+        return;
+    }
     flat_world.add(v0, v1, v2);
     page_draw.add(v0, v1, v2);
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
@@ -917,8 +1019,8 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         log_triangle(v);
     }
     if (PhotoDraw::measuring) PhotoDraw::measure(v0, v1, v2);
-    if (!deferring) return draw_with_atmosphere(v0, v1, v2);
-    deferred.push_back(&v0), deferred.push_back(&v1), deferred.push_back(&v2);
+    if (rounding::cut && rounding::triangle < rounding::triangles) return rounding::show(v0, v1, v2);
+    put_triangle(v0, v1, v2);
 }
 
 void start_deferring() {
@@ -992,12 +1094,60 @@ struct Assembler {
 
 std::atomic<bool> draws_off{false};
 
+// The triangles of a draw, and nothing drawn (rounding).
+void look(bool indexed) {
+    const uint32_t n = regs[VERTEX_COUNT];
+    const bool wide = regs[INDEX_BUFFER] >> 31;
+    const uint8_t *indices = nullptr;
+    if (indexed) {
+        const uint64_t bytes = uint64_t(n) * (wide ? 2u : 1u);
+        const uint32_t base = (regs[ATTR_BASE] & 0x1FFFFFFE) << 3;
+        indices = bytes <= 0x10000000ull ? phys(base + (regs[INDEX_BUFFER] & 0x0FFFFFFF), uint32_t(bytes)) : nullptr;
+        if (!indices) {
+            rounding::seen_from.push_back(rounding::seen.size());
+            return;
+        }
+    }
+    // Its strip may go on with the last vertices of the draw before, a flat one's too: all are shaded.
+    VertexLoader loader;
+    OutputMap map;
+    prepare_shader(vs);
+    static std::vector<Vertex> shaded;
+    static std::vector<uint32_t> unique, at;
+    static std::vector<int32_t> slot;
+    if (indexed) {
+        unique.clear(), at.clear();
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t index = wide ? load16(indices + 2 * i) : indices[i];
+            if (index >= slot.size()) slot.resize(index + 1, -1);
+            if (slot[index] < 0) slot[index] = int32_t(unique.size()), unique.push_back(index);
+            at.push_back(uint32_t(slot[index]));
+        }
+        for (uint32_t index : unique) slot[index] = -1;
+        shaded.resize(unique.size());
+        shade_all(loader, map, unique.size(), [&](size_t k) { return unique[k]; }, shaded.data());
+    } else {
+        shaded.resize(n);
+        shade_all(loader, map, n, [&](size_t k) { return regs[VERTEX_OFFSET] + uint32_t(k); }, shaded.data());
+    }
+    rounding::seen.insert(rounding::seen.end(), shaded.begin(), shaded.end()), rounding::seen_from.push_back(rounding::seen.size());
+    if (rounding::wanted) rounding::found(shaded);
+    for (uint32_t i = 0; i < n; i++) assembler.push(shaded[indexed ? at[i] : i]);
+    assembler.keep();
+}
+
 void draw(bool indexed) {
     if (draws_off.load(std::memory_order_relaxed)) return;
+    if (rounding::looking) {
+        rounding::begin_draw();
+        return look(indexed);
+    }
     atmosphere.misty = false; // the marks are drawn with alpha: the mist of the draw before would show their whole square
     pitch_marks::before_draw();
     auto t_setup = std::chrono::steady_clock::now();
     start_atmosphere();
+    rounding::begin_draw();
+    if (atmosphere.deep) rounding::cut = false; // the weather measures the scenery as the game made it
     draw_from = indexed ? DrawFrom::Indices : DrawFrom::Arrays;
     begin_draw();
     draw_from = DrawFrom::Elsewhere;
@@ -1020,6 +1170,7 @@ void draw(bool indexed) {
     VertexLoader loader;
     OutputMap map;
     PhotoDraw photographed;
+    if (rounding::cut) std::memcpy(rounding::rows.data(), vs.f[photo::kProjection].v, sizeof rounding::rows), photographed.whole(rounding::rows); // photo mode's
     prepare_shader(vs);
     uint32_t n = regs[VERTEX_COUNT];
     const uint8_t *indices = nullptr;
@@ -1041,6 +1192,10 @@ void draw(bool indexed) {
     constexpr size_t SHARED = 4096;
     static std::vector<Vertex> shaded;
     const auto shade_range = [&](size_t count, auto &&index_of) {
+        if (rounding::known && !photo::camera && rounding::draws < rounding::seen_from.size()) {
+            const size_t from = rounding::seen_from[rounding::draws - 1], to = rounding::seen_from[rounding::draws];
+            if (to - from == count) return shaded.assign(rounding::seen.begin() + std::ptrdiff_t(from), rounding::seen.begin() + std::ptrdiff_t(to));
+        }
         shaded.resize(count);
         const auto slice = [&](size_t begin, size_t end) {
             shade_all(loader, map, end - begin, [&](size_t k) { return index_of(begin + k); }, shaded.data() + begin);
@@ -1115,6 +1270,7 @@ void count_draw(bool is_3d) {
     } else if (scr == ScreenKind::Bottom) {
         scene_building.bottom_draws++;
         if (is_3d) {
+            page_draw.covered.world();
             scene_building.bottom_3d_draws++;
             building_bottom_3d_draws.store(scene_building.bottom_3d_draws, std::memory_order_relaxed);
         }
@@ -1145,13 +1301,16 @@ void write_fixed_attr(uint32_t value) {
     if (immediate_count < 16) immediate[immediate_count++] = v;
     if (immediate_count > int(regs[VS_INPUT_LAST] & 0xF) || immediate_count >= 16) {
         immediate_count = 0;
-        start_atmosphere();
-        begin_draw();
+        rounding::wanted = rounding::cut = false; // of the draw before
+        if (!rounding::looking) {
+            start_atmosphere();
+            begin_draw();
+        }
         prepare_shader(vs);
         const Vertex v = shade(immediate, OutputMap());
         assembler.push(v);
         assembler.keep();
-        end_draw();
+        if (!rounding::looking) end_draw();
     }
 }
 
@@ -1273,7 +1432,53 @@ void process_command_list(uint32_t addr, uint32_t size) {
     }
 }
 
+// What a command list changes, but for the pictures it draws.
+struct Before {
+    decltype(assembler) assembly;
+    int float_words_, fixed_words_, immediate_count_;
+    uint32_t code_version, lut_version;
+    std::vector<uint8_t> bytes;
+
+    template <class F>
+    static void each(F &&f) {
+        f(regs), f(vs.code), f(vs.swizzle), f(vs.f), f(vs.i), f(vs.b), f(lighting_lut), f(fog_lut), f(float_buffer), f(fixed_buffer);
+        f(fixed_attr), f(immediate);
+    }
+    void keep() {
+        bytes.clear();
+        each([&](const auto &x) { bytes.insert(bytes.end(), reinterpret_cast<const uint8_t *>(&x), reinterpret_cast<const uint8_t *>(&x) + sizeof x); });
+        assembly = assembler, float_words_ = float_words, fixed_words_ = fixed_words, immediate_count_ = immediate_count;
+        code_version = vs.code_version, lut_version = lighting_lut_version;
+    }
+    void put_back() {
+        size_t at = 0;
+        each([&](auto &x) { std::memcpy(&x, &bytes[at], sizeof x), at += sizeof x; });
+        assembler = assembly, float_words = float_words_, fixed_words = fixed_words_, immediate_count = immediate_count_;
+        for (int i = 0; i < 2; i++) // the vertices it kept are in itself
+            if (assembler.buffer[i]) assembler.buffer[i] = &assembler.kept[i];
+        // a version is never used again for something else
+        if (vs.code_version != code_version && ++vs.code_version == 0) vs.code_version = 1;
+        if (lighting_lut_version != lut_version) lighting_lut_version++;
+    }
+};
+
+void look_at_command_list(uint32_t addr, uint32_t size) {
+    static Before before;
+    before.keep();
+    rounding::models.begin();
+    rounding::seen.clear(), rounding::seen_from.assign(1, 0);
+    rounding::looking = true, rounding::draws = 0;
+    process_command_list(addr, size);
+    rounding::looking = false;
+    before.put_back();
+    const double scale = resolution_scale();
+    rounding::models.finish(120 * scale, 200 * scale);
+    rounding::known = true, rounding::draws = 0;
+}
+
 } // namespace
+
+void set_round_models(bool on) { rounding::enabled = on; }
 
 std::atomic<int64_t> time_commands{0}, time_raster{0}, time_transfer{0}, time_setup{0}, time_vertices{0}, vertex_count{0};
 
@@ -1468,6 +1673,8 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
+        // (not in Inazuma Eleven 3, whose pitch is flat)
+        if (page_draw.covered.finish() && !flat_pitch_supported()) scene_published.bottom_3d_draws = 0;
         page_draw.page_columns.finish(scene_published.bottom_left, scene_published.bottom_right);
         scene_published.bottom_pitch = scene_flat_world;
         flat_world.columns.finish(scene_published.bottom_left, scene_published.bottom_right);
@@ -1566,9 +1773,12 @@ FrameTiming take_frame_timing() {
 
 void run_command_list(uint32_t addr, uint32_t size) {
     auto t0 = std::chrono::steady_clock::now();
+    clean_pictures::next_list();
     if (gpu::active()) gpu::begin_list();
     else tex_cache_begin_list();
+    if (rounding::enabled && !draws_off.load(std::memory_order_relaxed)) look_at_command_list(addr, size);
     process_command_list(addr, size);
+    rounding::known = rounding::cut = false;
     auto t1 = std::chrono::steady_clock::now();
     flush_draws(); // the GPU is done with this list once everything in it is drawn
     if (!gpu::active()) tex_cache_end_list();

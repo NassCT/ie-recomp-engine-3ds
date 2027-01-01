@@ -25,7 +25,7 @@ A recording holds pictures and models of the game: keep it out of the repository
 - `video/simd4.h`: the four floats or sixteen bytes at a time those use: SSE2, NEON on arm64 (phones, Macs), or plain loops elsewhere. `test_simd4` compares them operation by operation. No fused multiply-add and no approximate reciprocal, so the result is the same bits on every machine.
 - `shade_pixel` is the plain version, one pixel after the other. Only the tests draw with it (`set_reference_raster`).
 
-`test_pica_perf_equiv` compares the two on 3000 random draws (formats, blends, combiners, depth, stencil, fog, lighting, textures) and the vertex program on 2000 random programs; `test_pica_perf_equiv_plain` does it again without SSE2.
+`test_pica_perf_equiv` compares the two on 3600 random draws, 600 of them clear as a fade at rest (formats, blends, combiners, depth, stencil, fog, lighting, textures) and the vertex program on 2000 random programs; `test_pica_perf_equiv_plain` does it again without SSE2.
 
 ## Numbers (2026-12-23)
 
@@ -53,6 +53,23 @@ Same conditions; before is the version of 2026-12-24, and the milliseconds are f
 A match played by the bot, no window, two cores, pictures drawn by the processor at ×1, six runs of 75 s each: 21.9 pictures a second on average before (18.5 to 24.3), 24.2 after (20.8 to 26.6). The runs are not the same match. A million indices took 445 ms of vertices before and 232 ms after. The longest techniques still go down to 10 pictures a second: they fill the screen many times over with see-through layers.
 
 With smooth textures (`--smooth 1`), mixing the four texels with vectors (`mix_four`) takes another 8 to 13 % off the pixels: town 39.1 → 34.1 ms, a long technique 176 → 163 ms. What is left is spread over the whole span loop, no line above 7 %.
+
+## Numbers (2027-01-01)
+
+IE3 keeps a fade over each screen when nothing fades: a 16x16 picture stretched over all of it, with an alpha of 0. Every pixel went through the texture and the combiner for the alpha test to throw it away: half the pixels of a match, a third of a town's. `draws_nothing` leaves such a triangle out (one color, alpha 0, times the texture, an alpha test that stops 0).
+
+The triangles also take less to set up: no attributes worked out nor zeros written for those turned away (`project`, then `carry`), and one list for all the draws waiting instead of one each. It is the many small ones of the rounder models that gain.
+
+Whole recordings (24 commands, 12 for the duel), ×1, one thread, best of 21, alternating; the bytes are the same on 25 recordings, at ×1, at ×2 wide and smoothed, with the rounder models, and at ×3 with four threads:
+
+| Recording | Before | After | With the rounder models |
+|---|---|---|---|
+| Match, on the pitch | 10.4 ms | 7.3 ms | 11.1 → 7.9 ms |
+| Match, close view | 22.9 ms | 18.9 ms | 64.9 → 53.9 ms |
+| Match, duel | 28.6 ms | 24.7 ms | 88.6 → 82.4 ms |
+| Town | 16.8 ms | 14.2 ms | 31.1 → 28.8 ms |
+
+The whole game, a match played by the bot from the same savestate, three runs of 40 s each, with its window: 30.3 ms of processor for a picture of the game before, 27.2 after (the fade only).
 
 ## One eye instead of two (2026-12-25)
 

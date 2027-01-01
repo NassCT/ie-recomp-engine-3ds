@@ -29,6 +29,7 @@
 #include "log.h"
 #include "memory.h"
 #include "mods.h"
+#include "video/clean_pictures.h"
 #include "video/upscale.h"
 #include "platform.h"
 #include "video/pica.h"
@@ -327,6 +328,14 @@ struct TexKeyHash {
     }
 };
 std::unordered_map<TexKey, CachedTexture, TexKeyHash> textures;
+// The clean pictures drawn with (clean_pictures.h). Each keeps its picture, so that its address stays its own.
+struct CleanTexture {
+    std::shared_ptr<const clean_pictures::Picture> of;
+    SDL_GPUTexture *tex;
+    uint64_t last_used;
+    bool opaque, lost; // lost: its upload failed
+};
+std::unordered_map<const clean_pictures::Picture *, CleanTexture> clean_textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
 // a dozen draws a frame, and hashing its half a megabyte for each was most of a draw's setup. The
 // game doesn't change a texture in the middle of a list; anything that writes guest memory here
@@ -509,6 +518,7 @@ struct DrawRec {
     bool shadows = false; // no draw: the soft shadows, on what is drawn before it
     soft_shadows::View view;
     bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
+    float fade = 0;    // GO: only the colour of its vertices, whose alpha is multiplied by this (black_fade)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
 
@@ -1021,6 +1031,29 @@ std::shared_ptr<const std::vector<uint8_t>> draw_again(const Texture &t, uint64_
     return r.rgba;
 }
 
+bool is_opaque(const std::vector<uint8_t> &rgba) {
+    size_t i = 3;
+    while (i < rgba.size() && rgba[i] == 255) i += 4;
+    return i >= rgba.size();
+}
+
+// The clean picture of a texture of a 3D scene (clean_pictures.h), or null: the game's is drawn.
+const CleanTexture *clean_texture_for(const Texture &t, uint64_t hash) {
+    auto of = clean_pictures::find(t, hash, [&](uint8_t *rgba) { decode_texture(t, rgba); });
+    if (!of) return nullptr;
+    auto it = clean_textures.find(of.get());
+    if (it == clean_textures.end()) {
+        const uint32_t w = t.width * clean_pictures::kZoom, h = t.height * clean_pictures::kZoom;
+        SDL_GPUTexture *made = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        if (!made) return nullptr;
+        texture_uploads.push_back({made, of->rgba, w, h});
+        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, is_opaque(of->rgba), false}).first;
+    }
+    if (std::exchange(it->second.lost, false)) texture_uploads.push_back({it->second.tex, of->rgba, t.width * clean_pictures::kZoom, t.height * clean_pictures::kZoom});
+    it->second.last_used = use_clock;
+    return &it->second;
+}
+
 SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
                             uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr, // controls_out: ours, or redrawn
                             bool *opaque_out = nullptr) {
@@ -1043,9 +1076,16 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (fresh) known->second = hash_bytes(t.data, t.bytes);
     uint64_t h = known->second;
     if (t.addr >> 3 == cur_tex0) cur_picture = h;
+    namespace words = game::control_words;
+    if (clean_pictures::wanted(t) && !hd_texture(h)) {
+        if (const CleanTexture *clean = clean_texture_for(t, h)) {
+            if (controls_out) *controls_out = true;
+            if (opaque_out) *opaque_out = clean->opaque;
+            return clean->tex;
+        }
+    }
     const TexKey key{t.addr, t.width, t.height, t.format};
     auto it = textures.find(key);
-    namespace words = game::control_words;
     const uint32_t words_version = words::version();
     const bool again = redrawn_textures() && !redrawn_too_big; // read once: it can change at any time
     const bool letters = text_look() != TextLook::Console;
@@ -1116,10 +1156,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
         if (larger > 1) u.kept = draw_again(t, h, larger, again, letters, u.rgba);
     }
-    const std::vector<uint8_t> &pixels = u.pixels();
-    size_t i = 3;
-    while (i < pixels.size() && pixels[i] == 255) i += 4;
-    it->second.opaque = i >= pixels.size();
+    it->second.opaque = is_opaque(u.pixels());
     if (opaque_out) *opaque_out = it->second.opaque;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
@@ -1367,6 +1404,11 @@ void trim_caches(uint64_t idle) {
             ++it;
         }
     }
+    std::erase_if(clean_textures, [&](const auto &c) {
+        if (use_clock - c.second.last_used <= (c.second.of.use_count() == 1 ? 0 : idle)) return false; // 1: put out of the store
+        SDL_ReleaseGPUTexture(dev, c.second.tex);
+        return true;
+    });
     std::erase_if(surfaces, [&](const std::unique_ptr<Surface> &s) {
         if (use_clock - s->last_used <= idle || s->drawn) return false;
         SDL_ReleaseGPUTexture(dev, s->tex);
@@ -1403,6 +1445,8 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
+        for (auto &u : texture_uploads)
+            for (auto &[of, c] : clean_textures) c.lost |= c.tex == u.tex;
         atlas.clear();
         for (auto &l : surface_loads) l.surface->reload = true;
         texture_uploads.clear(), surface_loads.clear();
@@ -2593,8 +2637,10 @@ void shutdown() {
     for (auto &[key, c] : textures)
         if (c.tex) SDL_ReleaseGPUTexture(dev, c.tex);
     for (SDL_GPUTexture *t : replaced_textures) SDL_ReleaseGPUTexture(dev, t);
+    for (auto &[of, c] : clean_textures) SDL_ReleaseGPUTexture(dev, c.tex);
     replaced_textures.clear();
     textures.clear();
+    clean_textures.clear();
 
     for (auto &s : surfaces) {
         if (s->tex) SDL_ReleaseGPUTexture(dev, s->tex);
@@ -2912,6 +2958,8 @@ void begin_draw() {
         return u.tev_op[0][part] == 1 && u.tev_op[0][part + 2] == 0 && (from == 0x30 || from == 0x03) && with == 0;
     };
     d.veil = tex0_opaque && over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_by_tex0(0) && vertex_by_tex0(1);
+    const auto vertex_alone = [&](int part) { return u.tev_op[0][part] == 0 && (u.tev_src[0][part] & 0xF) == 0; };
+    d.fade = !flat_pitch_supported() && over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_alone(0) && vertex_alone(1) ? float(1 << (u.tev_op[0][3] & 3)) : 0.0f;
     k.frag_variant = static_cast<uint8_t>(frag_variant);
     const bool can_write = regs[DEPTH_STENCIL_WRITE_ALLOW] != 0;
     if (k.has_depth) {
@@ -3487,6 +3535,19 @@ bool black_veil(const DrawRec &d) {
     return corners == 15;
 }
 
+// Inazuma Eleven GO fades each screen with one black triangle larger than it, drawn last. Once opaque, that screen is black.
+bool black_fade(const DrawRec &d) {
+    if (d.fade <= 0 || d.count != 3 || (d.color->screen != ScreenKind::Top && d.color->screen != ScreenKind::Bottom)) return false;
+    const float shown_w = float(240 * d.color->scale), shown_h = float((d.color->screen == ScreenKind::Top ? 400 : 320) * d.color->scale);
+    const auto covers = [&](float x, float y, float w, float h) { return x <= 0 && y <= 0 && x + w >= shown_w && y + h >= shown_h; };
+    if (!covers(d.viewport.x, d.viewport.y, d.viewport.w, d.viewport.h) ||
+        !covers(float(d.scissor.x), float(d.scissor.y), float(d.scissor.w), float(d.scissor.h))) return false;
+    const GpuVertex *v = &vertices[d.first];
+    for (int i = 0; i < 3; i++)
+        if (v[i].color[0] > 0 || v[i].color[1] > 0 || v[i].color[2] > 0 || v[i].color[3] * d.fade < 0.999f || std::fabs(v[i].pos[3] - 1) > 1e-4f) return false;
+    return covers_screen({v[0].pos[0], v[0].pos[1], v[1].pos[0], v[1].pos[1], v[2].pos[0], v[2].pos[1]});
+}
+
 // Two triangles that show one letter of a sheet, as that letter: where a point of its cell goes on the target.
 bool read_letter(const DrawRec &d, const GpuVertex *v, letters::Letter &out) {
     const letters::Font &font = *d.sheet.font;
@@ -3647,6 +3708,8 @@ void flush() {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
                 if (c.tex == u.tex) c.hash = 0;
+        for (auto &u : texture_uploads)
+            for (auto &[of, c] : clean_textures) c.lost |= c.tex == u.tex;
         for (auto &l : surface_loads) l.surface->reload = true;
         atlas.clear();
         texture_uploads.clear(), surface_loads.clear(), depth_clears.clear();
@@ -3673,7 +3736,7 @@ void flush() {
         if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
-        d.color->solid_black = black_veil(d);
+        d.color->solid_black = black_veil(d) || black_fade(d);
         const SDL_GPUTextureSamplerBinding tex[4] = {
             {d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]}, {lut_tex, nearest_clamp}};
         bind_draw_state(cmd, pass, pass_state, vbuf, d, tex);

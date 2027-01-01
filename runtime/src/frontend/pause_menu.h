@@ -107,6 +107,8 @@ void refresh_state_slots();
 
 // The Photo page: why the goal replay cannot start now ("" when it can), and the page shown next
 void set_replay_unavailable(const std::string &why);
+bool ie3_rows();
+void set_ie3_rows(bool shown); // what only Inazuma Eleven 3 has; true at first
 void open_photo_page();
 void ask_quit(); // the question of Quit: at once in the open menu, else as soon as it opens
 void open_game_page();
@@ -161,6 +163,7 @@ struct PageMouse {
 // shows its 3D. Returns the area the mouse did something on, -1: none.
 // The look the game's own menus have: 0: none, 1: the arcade one, 2: one with cards.
 int theme_look();
+bool touch_alone(); // a phone without a keyboard
 int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::View &view, const PageMouse &mouse, SDL_Texture *scene);
 void forget_page(); // it has closed: its pictures leave the graphics card
 

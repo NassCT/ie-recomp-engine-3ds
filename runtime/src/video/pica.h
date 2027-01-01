@@ -80,6 +80,8 @@ int resolution_scale();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
+// Rounder 3D models (round_models.h; experiment, off: NTR_SMOOTH_MODELS=1). Not while a list is drawn.
+void set_round_models(bool on);
 // The game's own pictures drawn again, up to four times larger (video/redraw.h; GPU renderer): the "Original HD" interface.
 // Can change at any time. NTR_REDRAWN=1 or 0 wins.
 enum class TextLook { Console, Game, Sharp }; // [video] text_font: ds, game_hd, sharp
@@ -94,6 +96,10 @@ void set_hud_scale(float scale);
 void set_camera_zoom(float zoom);
 // Hidden IE3 trial: light the actual outdoor world, before the screen UI.
 void set_daylight_supported(bool supported);
+// Whether a match's pitch is flat, as in Inazuma Eleven 3 (FlatWorld in pica.cpp). Inazuma Eleven GO's is real 3D, and its
+// pages have pieces past the edges that were taken for one.
+void set_flat_pitch_supported(bool supported);
+bool flat_pitch_supported();
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
 void set_weather_mode(const std::string &name);

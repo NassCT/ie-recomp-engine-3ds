@@ -144,6 +144,7 @@ std::string decode_ie3_text(const uint8_t *bytes, size_t max_len) {
                 case 0x5C: out += "\xE2\x80\x94"; break; // em dash —
                 case 0x5D: case 0x7C: out.push_back('-'); break;
                 case 0x5E: out.push_back('/'); break;
+                case 0x5F: out.push_back('\\'); break;
                 case 0x60: out.push_back('~'); break;
                 case 0x63: out += "\xE2\x80\xA6"; break; // ellipsis …
                 case 0x65: case 0x66: out.push_back('\''); break;

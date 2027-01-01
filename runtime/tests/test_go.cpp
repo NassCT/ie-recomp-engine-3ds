@@ -5,6 +5,7 @@
 #include "frontend/go_screens.h"
 #include "frontend/screen_layout.h"
 #include "game/go_walk.h"
+#include "video/page_columns.h"
 
 #include <cmath>
 #include <cstdio>
@@ -35,10 +36,13 @@ struct Picture {
 static void test_pictures() {
     Picture film(0, 0, 0); // black, with two lines of words
     CHECK(film.look().behind && film.look().words && film.look().empty); // between two sentences
+    film.box(210, 226, 40, 8, 60, 240, 230);   // « START >> Skip » alone is not a sentence
+    film.box(284, 226, 28, 8, 255, 255, 255);
+    CHECK(film.look().behind && film.look().words && film.look().silent && !film.look().empty);
     film.box(60, 110, 200, 3, 255, 255, 255);
     film.box(60, 130, 160, 3, 255, 255, 255);
     CHECK(film.look().words);
-    CHECK(film.look().behind && !film.look().empty);
+    CHECK(film.look().behind && !film.look().empty && !film.look().silent);
     film.box(32, 60, 256, 120, 16, 60, 130); // the question "Skip this movie?"
     CHECK(!film.look().behind && !film.look().words);
 
@@ -101,7 +105,8 @@ static void test_small_screen_stays_up() {
         in.top_3d_focus = top;
         const Rect small = compute_screen_layout(in).rect[top ? 1 : 0];
         CHECK(small.y == 4.0f && small.y + small.h <= kReadingTop);
-        CHECK(small.x + small.w <= 428.0f);
+        CHECK(small.x >= 0.0f && small.x + small.w <= 428.0f);
+        CHECK(top ? small.x > 214.0f : small.x + small.w < 54.0f + 282.0f); // a match's buttons: x 282 to 320 of the touch screen
     }
     in.top_3d_focus = in.film_words = true; // subtitles: whole, low, in the middle
     const ScreenLayoutResult film = compute_screen_layout(in);
@@ -113,6 +118,42 @@ static void test_small_screen_stays_up() {
     const Rect chosen = compute_screen_layout(in).rect[0];
     in.action_first = false;
     CHECK(chosen.x == compute_screen_layout(in).rect[0].x);
+}
+
+// The game's menu: the page to touch is large, whole, and the figures of the other screen are beside it, not over it.
+static void test_pages() {
+    CHECK(go_screens::page(2, 0, false));
+    CHECK(!go_screens::page(29, 0, false) && !go_screens::page(0, 0, false)); // a place; a film
+    CHECK(!go_screens::page(2, 9, false) && !go_screens::page(2, 0, true));   // a match; nothing to touch
+    ScreenLayoutInput in;
+    in.layout = "single";
+    in.action_first = true;
+    for (const char *shape : {"16:10", "16:9", "21:9"}) {
+        in.widescreen_shape = shape;
+        in.top_width = shape_width(shape);
+        in.bottom_width = 320.0f;
+        const ScreenLayoutResult page = compute_screen_layout(in);
+        CHECK(page.first == 1 && page.shown[0] && page.rect[1].w >= 0.84f * 320.0f);
+        CHECK(!rects_overlap(page.rect[0], page.rect[1]));
+        CHECK(page.rect[0].x + page.rect[0].w <= page.w && page.rect[0].y + page.rect[0].h <= page.h);
+        in.action_first = false;
+        CHECK(page.rect[0].w > compute_screen_layout(in).rect[0].w || std::strcmp(shape, "16:10") == 0);
+        in.action_first = true;
+    }
+}
+
+// The same page over a match, whose pitch is still drawn: seen by its background and its bar, after the last 3D draw.
+static void test_page_over_match() {
+    pica::CoveredScene s;
+    auto page = [&] { s.add(-1, -0.583f, -1, 1, true), s.add(-1, 1, -1, 1, true), s.add(0.5f, 0.76f, -0.7f, -0.5f, true); };
+    s.world(), page();
+    CHECK(s.finish() && !s.finish());
+    page(), s.world();
+    CHECK(!s.finish()); // the pitch came after
+    s.world(), s.add(-3, 1, -1, 3, false), s.add(-1, 1, -1, 1, false);
+    CHECK(!s.finish()); // a fade
+    s.world(), s.add(-0.983f, -0.742f, 0.144f, 0.525f, true), s.add(-1, -0.6f, -1, 1, true);
+    CHECK(!s.finish()); // a duel and its buttons
 }
 
 static void test_speed() {
@@ -129,6 +170,8 @@ int main() {
     test_one_place_for_the_action();
     test_two_windows_keep_their_size();
     test_small_screen_stays_up();
+    test_pages();
+    test_page_over_match();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

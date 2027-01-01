@@ -428,6 +428,9 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         Rect &inset = out.rect[small];
         inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
         if (page && in.pip && !in.hide_blank_pip) {
+            // GO's pages have the figures on the top screen: as large as the page leaves room for
+            if (automatic && in.action_first)
+                inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, std::max(in.pip_size, 45), out.w, out.h, W[small], H);
             if (const float most = out.w - W[big] * kSmallest - 8.0f; automatic && inset.w > most) {
                 const float h = inset.h * most / inset.w;
                 inset = {inset.x + inset.w - most, inset.y + inset.h - h, most, h};
@@ -435,13 +438,15 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
             out.rect[big] = beside_pip(out.rect[big], inset, out.w);
         } else if (automatic && in.film_words && small == 1) {
             // their lines are all between these rows of the bottom screen; what is left out is black
-            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f;
+            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f; // as go_screens::kWordsFrom, kWordsTo
             const float wide = W[1] * kTall / kRows;
             out.src[1].y = kFrom, out.src[1].h = kRows;
             inset = {(out.w - wide) / 2, H - kTall - 4.0f, wide, kTall};
             out.alpha[1] = 0.85f;
         } else if (automatic && in.action_first) {
             inset = raised_pip(inset, 1.0f);
+            // a match has its two buttons to touch in the upper right corner
+            if (big == 1) inset.x = out.w - inset.x - inset.w;
         } else if (big == 1 && automatic && in.pip_up > 0.0f) {
             inset = raised_pip(inset, in.pip_up);
         }
@@ -505,19 +510,29 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     return out;
 }
 
+// Whether a canvas is the window's shape within half a percent: 428 x 240 is a hair wider than 16:9, and a full screen
+// kept a black line above and below it. Such a picture fills the window.
+inline bool fills_window(float win_w, float win_h, float canvas_w, float canvas_h) {
+    if (win_w <= 0.0f || win_h <= 0.0f || canvas_w <= 0.0f || canvas_h <= 0.0f) return false;
+    return std::fabs(win_w * canvas_h - win_h * canvas_w) <= 0.005f * win_h * canvas_w;
+}
+
+// Where a canvas is in its window: centered at its own shape, or all of the window when it is that shape.
+inline Rect canvas_in_window(float win_w, float win_h, float canvas_w, float canvas_h) {
+    if (fills_window(win_w, win_h, canvas_w, canvas_h)) return {0.0f, 0.0f, win_w, win_h};
+    const float scale = std::min(win_w / canvas_w, win_h / canvas_h);
+    return {(win_w - canvas_w * scale) * 0.5f, (win_h - canvas_h * scale) * 0.5f, canvas_w * scale, canvas_h * scale};
+}
+
 // Converts window pixel coordinates to logical canvas coordinates under letterbox presentation.
 // Returns false if the point lies in the black letterbox/pillarbox bars.
 inline bool window_to_logical(float win_w, float win_h, float canvas_w, float canvas_h, float wx, float wy, float &lx,
                               float &ly) {
     if (win_w <= 0.0f || win_h <= 0.0f || canvas_w <= 0.0f || canvas_h <= 0.0f) return false;
-    const float scale = std::min(win_w / canvas_w, win_h / canvas_h);
-    const float vp_w = canvas_w * scale;
-    const float vp_h = canvas_h * scale;
-    const float vp_x = (win_w - vp_w) * 0.5f;
-    const float vp_y = (win_h - vp_h) * 0.5f;
-    if (wx < vp_x || wy < vp_y || wx >= vp_x + vp_w || wy >= vp_y + vp_h) return false;
-    lx = (wx - vp_x) / scale;
-    ly = (wy - vp_y) / scale;
+    const Rect at = canvas_in_window(win_w, win_h, canvas_w, canvas_h);
+    if (!point_in_rect(at, wx, wy)) return false;
+    lx = (wx - at.x) * canvas_w / at.w;
+    ly = (wy - at.y) * canvas_h / at.h;
     return true;
 }
 

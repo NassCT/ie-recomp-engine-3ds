@@ -1,4 +1,4 @@
-// The rivals' commands (match_duel.h): the choice alone, then a whole choice over a made-up match.
+// The rivals' commands (match_duel.h): the choice alone, then a whole choice over a made-up match.  Then the rival with the ball.
 // Copyright (c) 2026 NassCT
 // SPDX-License-Identifier: MIT
 #include "game/match_duel.h"
@@ -62,6 +62,7 @@ struct Fake final : game::button_play::Memory, Calls {
     mutable std::map<uint32_t, uint8_t> bytes;
     std::map<uint32_t, float> strength; // by command: the power without the dice
     std::vector<uint32_t> special[2];   // the techniques player 5, player 20 can take
+    uint32_t aims = 1, who = 0, action = 0, kick_x = 0, kick_z = 0, pause = 0; // what holder() asks for
     bool asked_dice = false, wrong_dice = false, lucky = false;
 
     bool readable(uint32_t a, uint32_t) const override { return a >= 0x08000000u && a < 0x09000000u; }
@@ -92,6 +93,17 @@ struct Fake final : game::button_play::Memory, Calls {
             asked_dice = true;
             lucky |= (u32(a[1] + 0x90) & 0x34000u) != 0; // three skills roll their own
             return uint32_t(int32_t(strength[(a[2] - kCommands) / 36]));
+        } else if (address == 0x00E0072Cu) {
+            return 120 * 4096;
+        } else if (address == 0x00D7AADCu) {
+            CHECK(a[2] == 0x200); // no roll, but the game's own range and angle
+            put(a[3], 300 * 4096, 4), put(a[3] + 4, 740 * 4096, 4);
+            return aims;
+        } else if (address == 0x00DFF0F8u) {
+            CHECK(a.size() == 7 && a[0] == kMatch && a[3] == ~0u && a[4] == 0 && a[6] == 0);
+            who = a[1], action = a[2], kick_x = u32(a[5]) / 4096, kick_z = u32(a[5] + 4) / 4096;
+        } else if (address == 0x00D77868u) {
+            pause = a[1];
         } else {
             CHECK(!"another function of the game");
         }
@@ -213,7 +225,65 @@ static void test_shot() {
     CHECK(!theirs.run(1).made);
 }
 
+// The rival 20 with the ball, at the level legend.
+static void test_holder() {
+    using namespace game::match_legend;
+    Field f;
+    f.left = 76, f.near = 30, f.right = 538, f.far = 738, f.goal_x = 307, f.our_goal = 738, f.their_goal = 30;
+    const auto man = [&](int id, double x, double z) {
+        Man m;
+        m.id = id, m.rival = id >= 16, m.keeper = id % 16 == 0, m.x = m.to_x = x, m.z = m.to_z = z;
+        m.stat.fill(50);
+        f.men.push_back(m);
+    };
+    man(0, 307, 719), man(16, 307, 48), man(20, 300, 400), man(21, 400, 460), man(5, 300, 425);
+    f.holder = 20;
+    Fake g;
+    float chance = 0;
+    const uint32_t code = Fake::player(20) + 0x300 + 0x1C;
+    CHECK(holder(g, g, f, chance).kind == Move::Leave && !g.action); // not dribbling: the game's
+    g.put(code, 0x18, 1);
+    Move m = holder(g, g, f, chance); // one of ours is on him, a team mate is free further on
+    CHECK(m.kind == Move::Pass && m.to == 21 && g.action == 0x1A && g.who == Fake::player(20) && g.pause == 3);
+    CHECK(g.kick_x == 400 && g.kick_z == 460 && chance == 0);
+    CHECK(g.u32(kDice) == 0xAABBCCDDu); // the game's next rolls are untouched
+
+    f.men[4].x = 100; // nobody near: the pass does not gain enough, the game's run goes on
+    g.action = 0;
+    CHECK(holder(g, g, f, chance).kind == Move::Leave && !g.action);
+    f.men[4].x = 300, f.men[3].z = 200; // one of ours before him, his team mate is behind him: he goes round
+    m = holder(g, g, f, chance);
+    CHECK(m.kind == Move::Keep && !g.action && g.u32(Fake::player(20) + 0x304) == uint32_t(int32_t(m.z * 4096)));
+    f.men[4].x = 100;
+
+    f.men[2].z = 640; // in range: 110 and 20 % against a save of 100 or 120
+    m = holder(g, g, f, chance);
+    CHECK(m.kind == Move::Shoot && g.action == 0x1B && g.kick_z == 740 && chance > 0.4f);
+    CHECK(g.u32(kDice) == 0xAABBCCDDu);
+    g.action = g.aims = 0; // no angle
+    CHECK(holder(g, g, f, chance).kind != Move::Shoot && g.action != 0x1B);
+    g.aims = 1, g.strength[30] = 500;
+    CHECK(holder(g, g, f, chance).kind != Move::Shoot && chance == 0); // no chance against him
+
+    g.strength[30] = 100;
+    g.put(Fake::player(20) + 0x332, 200, 2); // the story wants something of him
+    CHECK(holder(g, g, f, chance).kind == Move::Leave);
+    g.put(Fake::player(20) + 0x332, 0, 2), g.put(kMatch + 0x381, 1, 1);
+    CHECK(holder(g, g, f, chance).kind == Move::Leave);
+    f.holder = 5;
+    CHECK(holder(g, g, f, chance).kind == Move::Leave); // ours
+
+    // The score, and the team: a small chance is taken when goals are needed, or when nobody has a better one.
+    f.holder = 20, f.push = 0;
+    CHECK(decide(f, 0.2, 1).kind != Move::Shoot && decide(f, 0.2, 0.2).kind == Move::Shoot);
+    f.push = 1;
+    CHECK(decide(f, 0.3, 1).kind == Move::Shoot);
+    f.push = -1;
+    CHECK(decide(f, 0.3, 0.3).kind != Move::Shoot);
+}
+
 int main() {
+    test_holder();
     test_beats();
     test_choose();
     test_duel();
