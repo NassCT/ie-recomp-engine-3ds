@@ -50,6 +50,8 @@
 #include "memory.h"
 #include "saves.h"
 #include "page_surround.h"
+#include "map_sides.h"
+#include "game/map_page.h"
 #include "picture_fade.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
@@ -1771,6 +1773,96 @@ void draw_page_surround(SDL_Renderer *renderer, SDL_Texture *tex, const SDL_FRec
     SDL_SetTextureBlendMode(tex, was);
 }
 
+// The map to travel by: what is beside it is not its edges carried on but a picture of its own (map_sides.h).
+class MapBeside {
+public:
+    // `tex`: the touch screen, `serial` its picture; `at`: the map in a window of `width` by `height`. False: no map there.
+    bool draw(SDL_Renderer *renderer, SDL_Texture *tex, uint64_t serial, const SDL_FRect &at, float width, float height) {
+        const game::map_page::OwnMap now = game::map_page::own();
+        if (!now.picture || now.picture->size() != size_t(MapCanvas::kW * MapCanvas::kH)) {
+            map_ = {}, shown_ = {}, seen_region_ = -1;
+            return false;
+        }
+        const float k = at.h / MapCanvas::kH;
+        // By steps: the map moves and shrinks when the small screen comes in, and the canvas takes long to make.
+        const auto steps = [k](float gap) { return int(std::ceil(gap / k / 32)) * 32; };
+        const int side = steps(std::max({at.x, width - at.x - at.w, 0.0f})), above = steps(std::max({at.y, height - at.y - at.h, 0.0f}));
+        if (!side && !above) return true;
+        if (serial != seen_ || now.region != seen_region_) {
+            seen_ = serial, seen_region_ = now.region;
+            const std::vector<uint32_t> screen = see(renderer, tex);
+            shown_ = how(screen, *now.picture);
+            // The game is already at the next map while it fades the last one out.
+            if (const MapShown last = !shown_.there && map_.picture ? how(screen, *map_.picture) : MapShown{}; last.there) shown_ = last;
+            else map_ = now;
+        }
+        if (!shown_.there) return true; // black beside it
+        const bool made = map_.region == region_ && canvas_.side >= side && canvas_.above >= above;
+        if (!made) canvas_ = map_canvas(*map_.picture, game::map_in_sea(map_.region), side, above), region_ = map_.region;
+        if (!made || !sides_ || drawn_ != shown_) {
+            drawn_ = shown_;
+            const int w = canvas_.width(), h = canvas_.height();
+            if (sides_ && (sides_->w != w || sides_->h != h)) SDL_DestroyTexture(std::exchange(sides_, nullptr));
+            if (!sides_) sides_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
+            if (!sides_) return true;
+            SDL_SetTextureBlendMode(sides_, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(sides_, SDL_SCALEMODE_LINEAR);
+            SDL_UpdateTexture(sides_, nullptr, map_lit(canvas_, shown_).data(), w * 4);
+        }
+        const SDL_FRect from = {float(canvas_.side) - at.x / k, float(canvas_.above) - at.y / k, width / k, height / k}, all = {0, 0, width, height};
+        SDL_RenderTexture(renderer, sides_, &from, &all);
+        return true;
+    }
+
+private:
+    // The screen's first and last columns, at the game's own size, read back: how lit the map is, and what is over it.
+    std::vector<uint32_t> see(SDL_Renderer *renderer, SDL_Texture *tex) {
+        constexpr int kOver = MapCanvas::kOver, kW = MapCanvas::kW, kH = MapCanvas::kH;
+        if (!edges_) edges_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, kMapEdges, kH);
+        if (!edges_) return {};
+        SDL_Texture *const was = SDL_GetRenderTarget(renderer);
+        SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+        SDL_ScaleMode scale = SDL_SCALEMODE_LINEAR;
+        float alpha = 1;
+        SDL_GetTextureBlendMode(tex, &blend), SDL_GetTextureScaleMode(tex, &scale), SDL_GetTextureAlphaModFloat(tex, &alpha);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE), SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR), SDL_SetTextureAlphaModFloat(tex, 1);
+        SDL_SetRenderTarget(renderer, edges_);
+        const float k = float(tex->h) / kH, first = (float(tex->w) / k - kW) / 2; // of a wide picture, its middle
+        for (const int right : {0, 1}) {
+            const SDL_FRect from = {(first + float(right * (kW - kOver))) * k, 0, kOver * k, float(tex->h)}, to = {float(right * kOver), 0, kOver, kH};
+            SDL_RenderTexture(renderer, tex, &from, &to);
+        }
+        SDL_Surface *const got = read_window(renderer, nullptr);
+        SDL_SetRenderTarget(renderer, was);
+        SDL_SetTextureBlendMode(tex, blend), SDL_SetTextureScaleMode(tex, scale), SDL_SetTextureAlphaModFloat(tex, alpha);
+        SDL_Surface *const rgba = got ? SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32) : nullptr;
+        SDL_DestroySurface(got);
+        if (!rgba || rgba->w != kMapEdges || rgba->h != kH) {
+            SDL_DestroySurface(rgba);
+            return {};
+        }
+        std::vector<uint32_t> screen(size_t(kMapEdges * kH));
+        for (int y = 0; y < kH; y++)
+            std::memcpy(&screen[size_t(y * kMapEdges)], static_cast<const uint8_t *>(rgba->pixels) + y * rgba->pitch, size_t(kMapEdges) * 4);
+        SDL_DestroySurface(rgba);
+        return screen;
+    }
+    static MapShown how(const std::vector<uint32_t> &screen, const std::vector<uint32_t> &picture) {
+        constexpr int kOver = MapCanvas::kOver, kW = MapCanvas::kW;
+        std::vector<uint32_t> map;
+        for (int y = 0; y < MapCanvas::kH; y++)
+            for (int i = 0; i < kMapEdges; i++) map.push_back(picture[size_t(y * kW + (i < kOver ? i : kW - kMapEdges + i))]);
+        return map_shown(map, screen, 206); // from there on, the caravan to go in
+    }
+
+    SDL_Texture *sides_ = nullptr, *edges_ = nullptr;
+    game::map_page::OwnMap map_; // on the screen
+    int region_ = -1, seen_region_ = -1; // the map `canvas_` is made of; the game's
+    MapCanvas canvas_;
+    MapShown shown_, drawn_; // now; what `sides_` is made of
+    uint64_t seen_ = 0;
+};
+
 // Subtle 4x4 LCD pixel grid multiplied over each screen when [video] filter = lcd (matches DS engine).
 void overlay_lcd_mask(SDL_Renderer *renderer, SDL_Texture *&mask, const SDL_FRect &dst) {
     constexpr int kCell = 4;
@@ -3445,6 +3537,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     apply_layout();
 
     SDL_Texture *lcd_mask = nullptr;
+    MapBeside map_beside;
     uint64_t next_present_ns = 0;
     uint64_t last_present_ns = 0;
     // The in-between frames ([video] interpolate_3d): 60 pictures a second or, without a
@@ -6713,7 +6806,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const float margin = (layout.src[1].w - float(BOTTOM_WIDTH)) / 2, unit = layout.rect[1].w / layout.src[1].w;
                 const float left = std::max(0.0f, scene.bottom_left + margin), right = std::min(layout.src[1].w, scene.bottom_right + margin);
                 // a widened town has no edge: only a page (no margin) and a pitch have
-                if (right > left && (margin <= 0.0f || scene.bottom_pitch))
+                const float whole = float(BOTTOM_WIDTH);
+                const SDL_FRect map_at = {layout.rect[1].x + margin * unit, layout.rect[1].y, whole * unit, layout.rect[1].h};
+                const bool map = layout.src[1].h >= SCREEN_HEIGHT && map_beside.draw(renderer, t, screen_serial[1], map_at, layout.w, layout.h);
+                if (!map && right > left && (margin <= 0.0f || scene.bottom_pitch))
                     draw_page_surround(renderer, t, {src.x + left * k, src.y, (right - left) * k, src.h},
                                        {layout.rect[1].x + left * unit, layout.rect[1].y, (right - left) * unit, layout.rect[1].h}, layout.w, layout.h);
             }

@@ -88,6 +88,10 @@ last columns of the page's background (`PageColumns`, `video/page_columns.h`) go
 quarter darker at the far end, as on IE1 and IE2. In a match wider than the pitch, the pitch's own last columns do
 (`SceneColumns`). Only the window draws it: the game's picture is unchanged. Movies (`movie_pictures`, counted by the
 Y2R) keep their black bands.
+Beside a **map to travel by** (`frontend/map_sides.h`, `MapBeside` in `sdl.cpp`), streaks would show: it is the map's own edge
+out of focus, from the cartridge's picture (`map_page::own`), which starts over the last 15 columns so that no line shows. The
+window reads those columns of the screen back, once a picture and on a map only: how lit the map is in a fade, and where a name
+or a button is, which stays clear. Islands and Japan carry their sea on, the other maps are seen back from their edge.
 
 **Camera zoom works in the towns only, with Widescreen on**: range is **60–120 %** (default `100`).
 Below `100` shows more of the place; above `100` moves closer. The field of a match is flat, so
