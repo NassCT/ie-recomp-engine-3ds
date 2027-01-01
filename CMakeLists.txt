@@ -434,6 +434,18 @@ else()
 endif()
 add_test(NAME test_audio_pacer COMMAND test_audio_pacer)
 
+add_executable(test_sound_stretch
+    runtime/tests/test_sound_stretch.cpp
+)
+target_include_directories(test_sound_stretch PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_sound_stretch PRIVATE /W4)
+else()
+    target_compile_options(test_sound_stretch PRIVATE -Wall -Wextra)
+    target_link_libraries(test_sound_stretch PRIVATE m)
+endif()
+add_test(NAME test_sound_stretch COMMAND test_sound_stretch)
+
 add_executable(test_linear_alloc
     runtime/tests/test_linear_alloc.cpp
 )

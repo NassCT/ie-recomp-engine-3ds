@@ -8,6 +8,7 @@
 #include "match_marker_geometry.h"
 #include "achievements.h"
 #include "audio/audio_pacer.h"
+#include "audio/sound_stretch.h"
 #include "audio/audio_telemetry.h"
 #include "auto_res_feeder.h"
 #include "benchmark.h"
@@ -1012,11 +1013,12 @@ constexpr int AUDIO_RATE = 32728;
 audio::AudioPacer audio_pacer{audio::AudioPacer::target_for_latency(1, AUDIO_RATE), 1.0, AUDIO_RATE};
 audio::telemetry::Window audio_diagnostic{AUDIO_RATE}; // protected by audio_lock, opt-in
 audio::AudioHistory audio_history; // protected by SDL_LockAudioStream(audio_stream)
+sound_stretch::Stretch audio_stretch;  // under the stream's lock
 std::atomic<int> audio_underrun_samples{0};
 bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio_stream)
 bool audio_silenced = true;            // protected by SDL_LockAudioStream(audio_stream)
 bool audio_gap = true;                 // protected by audio_lock
-bool audio_mono = false;               // protected by audio_lock
+std::atomic<bool> audio_mono{false}; // read by the device's thread too
 bool audio_paused = false;             // protected by audio_lock
 bool audio_fast_forward = false;       // protected by audio_lock
 bool audio_rewinding = false;          // protected by audio_lock: silent while rewind is held (as on DS)
@@ -1024,6 +1026,7 @@ bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_device_events = 0;      // the output device changed format (audio_lock)
 std::atomic<uint32_t> audio_starves{0}; // times the sound ran out, for the slowdown warning
+std::atomic<uint32_t> audio_longer{0};  // times it was made longer not to run out (sound_stretch.h), for the same
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
 std::vector<int16_t> audio_work_buf;   // protected by audio_lock (persistent chunk scratch)
@@ -1089,8 +1092,23 @@ struct WavDump {
     }
 } wav_dump;
 
-// Called with SDL_LockAudioStream held (either in SDL's get callback on underrun or in
-// play_audio() on queue-overflow frame drop): appends a short mirrored fade-to-zero tail so the
+// The game's sound is late and the device has nothing left to play: what it played goes on and fades out.
+// Called with the stream's lock held, from SDL's get callback.
+void play_on(SDL_AudioStream *stream, int count) {
+    if (audio_tail_played) return;
+    int made = 0;
+    const int16_t *more = audio_stretch.conceal(std::min(count, 4096), made);
+    if (made <= 0) {
+        audio_tail_played = true;
+        return;
+    }
+    audio::for_each_audio_chunk(more, made, audio_mono, false, false, audio_work_buf, [&](const int16_t *chunk, int n) {
+        SDL_PutAudioStreamData(stream, chunk, n * 4);
+        audio_history.push(chunk, n);
+    });
+}
+
+// Called with SDL_LockAudioStream held (in play_audio(), on a queue-overflow frame drop): appends a short mirrored fade-to-zero tail so the
 // stream never hard-cuts to zero.
 void play_audio_tail(SDL_AudioStream *stream) {
     if (audio_tail_played) return;
@@ -1199,7 +1217,7 @@ void open_audio_output_locked() {
             if (additional < 256) return;
             if (audio_underrun_samples.load(std::memory_order_relaxed) < (1 << 28))
                 audio_underrun_samples.fetch_add(additional / 4, std::memory_order_relaxed);
-            play_audio_tail(stream);
+            play_on(stream, additional / 4);
         },
         nullptr);
     fit_audio_device_locked();
@@ -2121,9 +2139,11 @@ void play_audio(const int16_t *samples, int frames) {
     if (audio_pacer.stats().underruns > prev_underruns) {
         audio_starves.fetch_add(1, std::memory_order_relaxed);
     }
+    if (d.stretch) audio_longer.fetch_add(1, std::memory_order_relaxed);
     SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
     if (d.push) {
         if (d.silence > 0) {
+            play_audio_tail(audio_stream); // what play_on() was playing does not stop short
             static constexpr int kZeroChunk = 512;
             static constexpr int16_t kZeros[kZeroChunk * 2] = {};
             int rem = d.silence;
@@ -2134,12 +2154,15 @@ void play_audio(const int16_t *samples, int frames) {
                 rem -= chunk;
             }
         }
-        audio::for_each_audio_chunk(samples, frames, audio_mono, d.fade_in, d.fade_out, audio_work_buf,
+        if (d.fade_in) audio_stretch.reset();
+        int made = 0;
+        const int16_t *sound = audio_stretch.push(samples, frames, d.stretch, made);
+        audio::for_each_audio_chunk(sound, made, audio_mono, d.fade_in, d.fade_out, audio_work_buf,
                                     [&](const int16_t *chunk, int n) {
                                         SDL_PutAudioStreamData(audio_stream, chunk, n * 4);
                                         audio_history.push(chunk, n);
                                     });
-        audio_tail_played = false;
+        audio_tail_played = d.fade_out; // nothing for play_on() to go on from
         audio_silenced = false;
     } else if (d.fade_tail) {
         play_audio_tail(audio_stream);
@@ -2189,9 +2212,9 @@ void end_session(const char *reason) {
         std::lock_guard lk(audio_lock);
         if (audio_stream) {
             const audio::AudioPacer::Stats &st = audio_pacer.stats();
-            LOG("[audio] %u underruns (%.0f ms of silence), %u frames dropped, %u device events; queue target %.0f ms",
+            LOG("[audio] %u underruns (%.0f ms of silence), %u frames dropped, %u device events; queue target %.0f ms, %u frames made longer",
                 st.underruns, double(st.silence_samples) * 1e3 / double(AUDIO_RATE), st.dropped,
-                audio_device_events, double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+                audio_device_events, double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE), st.longer);
         }
     }
     session::end(reason);
@@ -3514,7 +3537,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t slow_next_second = 0;
     uint64_t slow_last_serial = 0;
     int slow_late = 0;               // frames over a frame's time in this second
-    uint32_t slow_prev_starves = 0;
+    uint32_t slow_prev_starves = 0, slow_prev_longer = 0;
     uint64_t slow_test_frame = 0;    // NTR_SLOW_NOTICE=<frame>: the notice at that game frame (tests)
     if (const char *e = std::getenv("NTR_SLOW_NOTICE"); e && *e) slow_test_frame = std::strtoull(e, nullptr, 10);
     auto end_slow_offer = [&] {
@@ -7069,12 +7092,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 slow_started = true;
                 slow_next_second = now + SlowWarning::kSecond;
                 slow_prev_starves = audio_starves.load(std::memory_order_relaxed);
+                slow_prev_longer = audio_longer.load(std::memory_order_relaxed);
             }
             if (now >= slow_next_second) {
                 slow_next_second = now + SlowWarning::kSecond;
                 const uint32_t starves_now = audio_starves.load(std::memory_order_relaxed);
                 const int starves = int(starves_now - slow_prev_starves);
                 slow_prev_starves = starves_now;
+                const uint32_t longer_now = audio_longer.load(std::memory_order_relaxed);
+                const int longer = int(longer_now - std::exchange(slow_prev_longer, longer_now));
                 const int late = slow_late;
                 slow_late = 0;
                 if (perf_late) {
@@ -7118,7 +7144,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         if (n >= SlowWarning::kLowestOffer && n < from) to = n;
                     slow.stop();
                     if (to) LOG("[perf] NTR_SLOW_NOTICE: the notice is shown for the tests");
-                } else if (slow.second(now, judged ? configured : 0, late, starves,
+                } else if (slow.second(now, judged ? configured : 0, late, starves + longer / 10,
                                        (s.fps_cap == 30) ? 33'333'333ull : 16'666'667ull)) {
                     from = slow.from();
                     to = slow.to();
