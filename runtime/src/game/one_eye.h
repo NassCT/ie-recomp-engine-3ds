@@ -7,6 +7,8 @@
 
 namespace game::one_eye {
 
-void install(); // once the game is loaded, before it starts
+// once the game is loaded, before it starts
+void install(); // IE3
+void install_go(); // IE GO
 
 } // namespace game::one_eye

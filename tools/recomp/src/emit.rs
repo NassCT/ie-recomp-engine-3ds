@@ -33,10 +33,22 @@ const CALLED_THROUGH_RUNTIME: &[(&str, u32)] = &[
     ("cro_ina_main3ogre_", 0x0017_d304), // is a box in the 4:3 picture? (game/wide_field.cpp)
 ];
 
-fn called_through_runtime(addr: u32) -> bool {
+/// The same in a game's executable, where several games have code at the same address: with its first words.
+const EXECUTABLE_CALLED_THROUGH_RUNTIME: &[(u32, [u32; 4])] = &[
+    // IE GO: starts one of a frame's pictures, if the console has it (game/one_eye.cpp)
+    // push {r4, r5}; mov r4, r1; ldr r1, [r0, #188]; ldrh r0, [r0, #196]
+    (0x004f_2b2c, [0xe92d_0030, 0xe1a0_4001, 0xe590_10bc, 0xe1d0_0cb4]),
+];
+
+fn called_through_runtime(analysis: &Analysis, addr: u32) -> bool {
     MODULE.with(|m| match &*m.borrow() {
         Some((prefix, _)) => CALLED_THROUGH_RUNTIME.contains(&(prefix.as_str(), addr)),
-        None => false,
+        None => EXECUTABLE_CALLED_THROUGH_RUNTIME.iter().any(|(at, words)| {
+            *at == addr
+                && analysis.functions.get(&addr).is_some_and(|f| {
+                    (addr..).step_by(4).zip(words).all(|(a, w)| f.insns.get(&a).is_some_and(|i| i.raw == *w))
+                })
+        }),
     })
 }
 
@@ -222,7 +234,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn is_function(&self, addr: u32) -> bool {
-        if called_through_runtime(addr) {
+        if called_through_runtime(self.analysis, addr) {
             return false;
         }
         self.analysis.functions.contains_key(&addr)

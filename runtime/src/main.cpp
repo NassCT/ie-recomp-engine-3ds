@@ -122,6 +122,7 @@ void game_main(const char *dump_path) {
         game::wide_field::install();
     }
     if (known && std::string(known->game) == "iego") {
+        game::one_eye::install_go();
         game::go_walk::install();
         hle::fs::wait_for_frames(frontend::game_frame_count);
     }
