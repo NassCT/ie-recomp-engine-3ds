@@ -118,17 +118,19 @@ opcode `0x40D2` (0: Lightning Bolt, 1: Bomb Blast): the last chapter's match, fo
 Devil Army Z; board 9 has no `B` file in this tree.
 
 **The archives are the same** (en/fr/de cartridges of Team Ogre Attacks!, Bomb Blast and Lightning Bolt, read 2027-01-01): each holds the
-`inazuma3` and the `inazuma3_ogre` trees, 19,489 files in common, and differs only by its videos (5 a language for Ogre, 4 for the
-two others). What a version lacks is not offered, rather than missing.
+`inazuma3` and the `inazuma3_ogre` trees, 19,489 files in common, the same to the byte but one menu picture a language
+(`a_menu/extra_team_b.arc`), and has videos of its own (5 a language for Ogre, 4 for the two others). What a version lacks is not offered,
+rather than missing.
 
 **Team Ogre Attacks! plays both matches of the last chapter but never offers those 22 players** (3401 to 3411, 3421 to 3431): their way to
 join in `usearch.dat` is 0xFC where the `inazuma3` tree has 10, team 29 (the Ogres) has the line of `HeadhuntList.dat` that was theirs, and the
 scripts of the two matches lost their `0x4068`. `runtime/src/game/other_versions.h` puts the three back, on trial (`NTR_TRIALS=1`,
-`[game] other_versions = true`): the two tables from the player's cartridge, under the mods, and the teams met added to the screen's list,
+`[game] other_versions = true`): the two tables from the player's cartridge, under the mods, and the teams met added to the screen's two lists,
 not to the save. Seen on 2027-01-01 (French, Linux, a save of chapter 11): both teams listed, an Apostle paid (points and score put in
 memory), met at the port, his match, joined, saved; the save then opened and saved again with the option off, the player still there.
 Known: what the terminal says once he is paid (where he waits) is in Japanese, as this tree's texts of these 22 scripts end
-untranslated; the `inazuma3` tree has them translated. Not seen: a Devil recruited, the other languages, Windows.
+untranslated; the `inazuma3` tree has them translated. As with any mod, a
+savestate made with the option on isn't for a start with it off. Not seen: a Devil recruited, the other languages, Windows.
 
 Also theirs alone: 31 opponents of the friendly boards of `inazuma3` are not on those of Ogre, which has 38 of its own.
 
