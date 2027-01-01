@@ -56,6 +56,10 @@ constexpr uint32_t kEvents = 0x08B2BC0Cu, kEventsClass = 0x00F3CE30u, kWindow = 
 // after the box). Unknown: something in it could not be read. Read: `out` is what it says.
 enum class Box { Closed, Away, Unknown, Read };
 
+// Whether it is open, and asks for an answer: also when the game draws it.
+enum class Talk { None, Talking, Choosing };
+Talk talk(const button_play::Memory &memory);
+
 // `letters`: where the video memory's letters are (hook), 0 when it is not known yet.
 Box look(const button_play::Memory &memory, uint32_t letters, int language, View &out);
 inline bool read(const button_play::Memory &memory, uint32_t letters, int language, View &out) {

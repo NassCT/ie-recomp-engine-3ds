@@ -18,8 +18,10 @@
 
 namespace resume_file {
 
-// IE3_RESUME=1
+// IE3_RESUME=1, or want() was called
 bool wanted();
+// The graphics card was lost: this program keeps the game for its next start, or is that start
+void want();
 
 using Print = std::array<uint8_t, 32>; // a SHA-256
 

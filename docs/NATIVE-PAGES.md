@@ -522,3 +522,9 @@ sound player. Not seen: the walk itself, the levels by ear, a match.
 Tournament, same save: the table of the day beside the game's, then eleven others by their number put in memory; buttons, mouse, a savestate loaded on the
 page. The results against friends: the game's four figures, then a record put in memory for another title. French. Not
 seen: a gamepad, Windows, the three editions, a table given by the story.
+
+All the pages in a row, in German and Japanese, at 1280x720, 960x720 and 640x480: words cut, and one step back to the menu. Each page of the
+field's menu was also opened, left and asked again 4, 12, 22 and 32 pictures after the button, during its fades: it always came back to the menu.
+The speedrun timer is small at the top of a page, beside the pictures per second. Training was seen up to its question only: opened by
+a changed program, the game stops in its own animation, with the themed menus off too (`guest 00dd5518`). Not seen: the capsule machines and
+the names in Japanese, a gamepad, Windows. Still the game's own screens: the four-a-side formations.

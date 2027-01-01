@@ -136,6 +136,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
+    runtime/src/frontend/on_screen.cpp
     runtime/src/frontend/goal_replay.cpp
     runtime/src/frontend/speedrun.cpp
     runtime/src/frontend/speedrun_run.cpp
@@ -212,6 +213,9 @@ target_link_libraries(runtime PUBLIC imgui)
 find_package(Threads REQUIRED)
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3)
 target_link_libraries(runtime PUBLIC Threads::Threads SDL3::SDL3)
+if(WIN32)
+    target_link_libraries(runtime PUBLIC gdi32 user32) # frontend/on_screen.cpp
+endif()
 # the version the session log's start line shows when no version.txt is near the executable (the
 # launcher runs a copy of clockwork from its game folder)
 file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CLOCKWORK_VERSION LIMIT_COUNT 1)
@@ -584,6 +588,14 @@ add_executable(test_match_marker_geometry runtime/tests/test_match_marker_geomet
 target_include_directories(test_match_marker_geometry PRIVATE runtime/src)
 add_test(NAME test_match_marker_geometry COMMAND test_match_marker_geometry)
 
+add_executable(test_picture_fade runtime/tests/test_picture_fade.cpp)
+target_include_directories(test_picture_fade PRIVATE runtime/src)
+add_test(NAME test_picture_fade COMMAND test_picture_fade)
+
+add_executable(test_phone_words runtime/tests/test_phone_words.cpp)
+target_include_directories(test_phone_words PRIVATE runtime/src)
+add_test(NAME test_phone_words COMMAND test_phone_words)
+
 add_executable(test_phone_controls runtime/tests/test_phone_controls.cpp)
 target_include_directories(test_phone_controls PRIVATE runtime/src)
 if(MSVC)
@@ -787,6 +799,15 @@ else()
     target_compile_options(test_gpu_in_flight PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
+
+add_executable(test_gpu_card_loss runtime/tests/test_gpu_card_loss.cpp)
+target_include_directories(test_gpu_card_loss PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_gpu_card_loss PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_card_loss PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_card_loss COMMAND test_gpu_card_loss)
 
 add_executable(test_gpu_pipelines_ahead runtime/tests/test_gpu_pipelines_ahead.cpp)
 target_include_directories(test_gpu_pipelines_ahead PRIVATE runtime/src)

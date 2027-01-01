@@ -353,6 +353,11 @@ void press(int area) {
 
 bool dark() { return memory.readable(kFading, 16) && light() <= 0 && light(kFading) <= 0; }
 
+Place place() {
+    if (!memory.readable(kFading, 16) || fading()) return Place::Elsewhere;
+    return known() ? Place::Lists : bag_sprite() ? Place::Town : Place::Elsewhere;
+}
+
 std::string objective() {
     std::vector<uint8_t> letters(kObjectiveSize);
     for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);

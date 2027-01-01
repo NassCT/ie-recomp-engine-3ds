@@ -17,6 +17,8 @@
 #include "frontend.h"
 #include "game/button_play_hook.h"
 #include "game/dialogue_view_hook.h"
+#include "game/field_menu.h"
+#include "game/game_settings.h"
 #include "game/ground_marks_hook.h"
 #include "game/match_ai.h"
 #include "game/match_hide.h"
@@ -26,6 +28,8 @@
 #include "go_screens.h"
 #include "goal_replay.h"
 #include "photo_look.h"
+#include "resume_file.h"
+#include "on_screen.h"
 #include "savestate.h"
 #include "games.h"
 #include "handoff.h"
@@ -45,8 +49,10 @@
 #include "memory.h"
 #include "saves.h"
 #include "page_surround.h"
+#include "picture_fade.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_words.h"
 #include "phone_lifecycle.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
@@ -54,6 +60,8 @@
 #include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
+#include "video/gpu/card_loss.h"
+#include "video/gpu/empty_picture.h"
 #include "video/gpu/gpu.h"
 #include "video/post/post.h"
 #include "video/gx_capture.h"
@@ -87,6 +95,11 @@
 #include <vector>
 
 namespace frontend {
+
+// SDL_RenderReadPixels, but not once the graphics card is lost: SDL (3.4.18) then waits for a fence it never got, and crashes
+static SDL_Surface *read_window(SDL_Renderer *r, const SDL_Rect *rect) {
+    return pica::gpu::lost() ? nullptr : SDL_RenderReadPixels(r, rect);
+}
 namespace {
 
 // The window's icon is the cartridge's own (its SMDH), like the DS engine does with the cartridge
@@ -122,8 +135,19 @@ SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
-std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them
-void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3)), std::memory_order_relaxed); }
+// 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them, 16: to touch anywhere, 32: the
+// two screens are one picture, 64: « Next » to touch
+std::atomic<uint8_t> go_bottom{0};
+uint8_t go_top[go_screens::kAcross * go_screens::kDown * 4]; // the top screen's places, on the game's thread
+void go_top_seen(const uint8_t *places) { std::memcpy(go_top, places, sizeof go_top); }
+void go_bottom_seen(const uint8_t *places) {
+    const go_screens::Look look = go_screens::look(places);
+    const bool was = go_bottom.load(std::memory_order_relaxed) & 32;
+    const bool one = !look.behind && (go_screens::one_picture(go_top, places) || (was && go_screens::still_one_picture(places)));
+    go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3) | (look.anywhere << 4) |
+                            (one << 5) | (look.next << 6)),
+                    std::memory_order_relaxed);
+}
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -514,9 +538,11 @@ void start_session(uint64_t program_id, bool is_headless) {
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
 // "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
 // a few game frames before a "shot".
+// "console": the picture of the 3DS, or ours again, as F10 does (NTR_TRIALS=1, with a window).
 // "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
 // game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
+std::atomic<bool> console_look_asked{false}; // the console's picture, or the settings' again: for the next picture of the window
 std::atomic<bool> headless{false};
 struct Control {
     std::filesystem::path dir;
@@ -741,6 +767,8 @@ struct Control {
             } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
                 // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
                 if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+            } else if (w == "console") {
+                console_look_asked.store(true, std::memory_order_relaxed);
             } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 pica::request_draw_log((dir / (std::string(arg) + "_draws.txt")).string());
             }
@@ -1269,6 +1297,7 @@ struct Layout {
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
     bool film_words = false;           // ... one of its films, its words on the bottom screen
+    bool one_picture = false;          // ... one of its pages, over the two screens
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
@@ -1397,6 +1426,7 @@ struct Layout {
         in.top_3d_focus = top_3d_focus;
         in.action_first = action_first;
         in.film_words = film_words;
+        in.one_picture = one_picture;
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
@@ -1512,17 +1542,62 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
     return b;
 }
 
+// The filter and the smoothed edges on the finished screens; neither with the console's picture (pica::console_look).
+int shown_filter(const Settings &s) { return pica::console_look() ? int(FILTER_SHARP) : s.filter; }
+std::string shown_edges(const Settings &s) { return pica::console_look() ? "off" : s.post_aa; }
+
 SDL_ScaleMode scale_mode() {
     if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
     // squares stay square, and an outline keeps its smooth edge
-    if (pica::text_look() != pica::TextLook::Console && settings().filter == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
-    switch (settings().filter) {
+    if (pica::text_look() != pica::TextLook::Console && shown_filter(settings()) == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
+    switch (shown_filter(settings())) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
     case FILTER_LCD:
     default: return SDL_SCALEMODE_PIXELART;
     }
 }
+
+// The window's last picture, kept to fade over the ones that follow.
+class PictureFade {
+public:
+    // Keeps what is drawn so far of the window's picture.
+    void keep(SDL_Renderer *r, uint64_t serial) {
+        forget();
+        whole_window(r, [&] {
+            if (SDL_Surface *shown = read_window(r, nullptr)) {
+                before_ = SDL_CreateTextureFromSurface(r, shown);
+                SDL_DestroySurface(shown);
+            }
+        });
+        if (!before_) return;
+        SDL_SetTextureBlendMode(before_, SDL_BLENDMODE_BLEND);
+        clock_.start(SDL_GetTicksNS(), serial);
+    }
+    void draw(SDL_Renderer *r, uint64_t serial) {
+        if (!before_) return;
+        const float left = clock_.left(SDL_GetTicksNS(), serial);
+        if (left <= 0.0f) return forget();
+        SDL_SetTextureAlphaModFloat(before_, left);
+        whole_window(r, [&] { SDL_RenderTexture(r, before_, nullptr, nullptr); });
+    }
+    void forget() {
+        if (before_) SDL_DestroyTexture(std::exchange(before_, nullptr));
+    }
+
+private:
+    template <typename F> static void whole_window(SDL_Renderer *r, F &&f) {
+        int w = 0, h = 0;
+        SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+        SDL_GetRenderLogicalPresentation(r, &w, &h, &mode);
+        SDL_SetRenderLogicalPresentation(r, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        f();
+        SDL_SetRenderLogicalPresentation(r, w, h, mode);
+    }
+
+    SDL_Texture *before_ = nullptr;
+    FadeClock clock_;
+};
 
 // A picture of its window's shape, or nearly, fills it (fills_window); bars around the others.
 SDL_RendererLogicalPresentation whole_or_bars(SDL_Renderer *r, float w, float h) {
@@ -1700,7 +1775,8 @@ struct PhonePadArt {
     }
 };
 
-void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true, bool contrast = false) {
+void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true, bool contrast = false,
+                    const phone::ShownWords *words = nullptr) {
     using phone_skin::Tone; using phone_skin::Shape;
     SDL_BlendMode blend;
     SDL_GetRenderDrawBlendMode(renderer, &blend);
@@ -1749,24 +1825,30 @@ void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geome
             body(Shape::Round,Tone::Sky,true,b.x+dx*b.rx*.58f,b.y+dy*b.ry*.58f,b.rx*.13f,b.ry*.13f);
         }
         if (*b.label) {
+            // With a word (phone_words.h), the letter is smaller and leaves it the room; the word takes the place of SELECT.
+            const float word=words?(*words)[b.control].alpha:0;
+            const float size=shape==Shape::Round?1-.2f*word:b.control==phone::Control::Select?1.0f:1-.2f*word;
+            const float shown=b.control==phone::Control::Select?opacity*(1-word):opacity;
+            const float at_x=b.control==phone::Control::L||b.control==phone::Control::R?b.x-b.rx*.66f*word:b.x;
+            const float at_y=shape==Shape::Round?b.y-b.ry*.3f*word:b.y;
             const float n=float(std::strlen(b.label));
             if (SDL_Texture *tex=art.label(renderer,b.label)) {
                 const auto rgb=phone_skin::colour(tone);
                 const bool face=b.control==phone::Control::A||b.control==phone::Control::B||b.control==phone::Control::X||b.control==phone::Control::Y;
                 if (contrast) SDL_SetTextureColorMod(tex,255,255,255);
                 else SDL_SetTextureColorMod(tex,held||!face?236:uint8_t(rgb[0]),held||!face?245:uint8_t(rgb[1]),held||!face?255:uint8_t(rgb[2]));
-                SDL_SetTextureAlphaModFloat(tex,opacity);
-                const float scale=std::min(b.rx*1.36f/tex->w,b.ry*.90f/tex->h);
+                SDL_SetTextureAlphaModFloat(tex,shown);
+                const float scale=size*std::min(b.rx*1.36f/tex->w,b.ry*.90f/tex->h);
                 const float w=tex->w*scale,h=tex->h*scale;
-                const SDL_FRect dst{b.x-w*.5f,b.y-h*.5f,w,h};
+                const SDL_FRect dst{at_x-w*.5f,at_y-h*.5f,w,h};
                 SDL_RenderTexture(renderer,tex,nullptr,&dst);
             } else {
                 // Older/failed font path remains readable.
-                const float scale=std::max(.5f,std::min(b.ry*1.08f/8,b.rx*1.62f/(8*n)));
+                const float scale=size*std::max(.5f,std::min(b.ry*1.08f/8,b.rx*1.62f/(8*n)));
                 float sx=1,sy=1; SDL_GetRenderScale(renderer,&sx,&sy);
                 SDL_SetRenderScale(renderer,sx*scale,sy*scale);
-                SDL_SetRenderDrawColorFloat(renderer,contrast?1.0f:.92f,contrast?1.0f:.97f,1,opacity);
-                SDL_RenderDebugText(renderer,b.x/scale-n*4,b.y/scale-4,b.label);
+                SDL_SetRenderDrawColorFloat(renderer,contrast?1.0f:.92f,contrast?1.0f:.97f,1,shown);
+                SDL_RenderDebugText(renderer,at_x/scale-n*4,at_y/scale-4,b.label);
                 SDL_SetRenderScale(renderer,sx,sy);
             }
         }
@@ -2148,7 +2230,8 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     const bool black = is_rgba_solid_black(rgba, width, height);
-    if (screen == 1 && go_watched.load(std::memory_order_relaxed)) go_bottom_seen(go_screens::look(rgba, width, height));
+    if (go_watched.load(std::memory_order_relaxed))
+        if (uint8_t places[sizeof go_top]; go_screens::read(rgba, width, height, places)) (screen ? go_bottom_seen : go_top_seen)(places);
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
     frame_width[screen] = width, frame_height[screen] = height;
@@ -2253,6 +2336,32 @@ bool hand_off_or_explain(const std::string &dump_path, std::string *problem) {
     }
     *problem = route_problem(r);
     return false;
+}
+
+// What the game leaves for its next start when it loses the graphics card (video/gpu/card_loss.h)
+std::filesystem::path card_loss_file() { return platform::data_dir() / "savestates" / "card-lost"; }
+
+// The card whose picture never came (video/gpu/empty_picture.h)
+std::filesystem::path empty_picture_file() { return platform::data_dir() / "savestates" / "card-empty"; }
+std::string empty_picture_now(const std::string &card, const std::string &api) {
+#ifdef CLOCKWORK_COMMIT
+    return pica::gpu::empty_picture_text(card, api, CLOCKWORK_COMMIT);
+#else
+    return pica::gpu::empty_picture_text(card, api, "");
+#endif
+}
+
+// Reads it and uses it up
+pica::gpu::CardLoss take_card_loss() {
+    std::error_code ec;
+    std::string text;
+    {
+        std::ifstream in(card_loss_file());
+        if (!in) return {};
+        std::getline(in, text);
+    }
+    std::filesystem::remove(card_loss_file(), ec);
+    return pica::gpu::read_card_loss(text, std::time(nullptr));
 }
 
 void run(void (*start)(const char *dump), const char *cli_dump, bool force_launcher, bool play) {
@@ -2420,6 +2529,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     layout.phone_enabled = phone_mode;
     phone::Pad phone_pad;
     PhonePadArt phone_art;
+    phone::ShownWords phone_words;
     bool phone_manual_hidden = false, phone_gamepad = false;
     uint64_t phone_last_touch = SDL_GetTicks();
     auto phone_fade = [&] {
@@ -2521,7 +2631,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     std::string created_api;
     bool created_gpu = false;
     bool created_prefer_igpu = false;
+    // The program started again because the graphics card stopped answering (video/gpu/card_loss.h)
+    const pica::gpu::CardLoss card_loss = take_card_loss();
+    bool no_card = pica::gpu::without_the_card(card_loss.times);
+    if (card_loss.times) {
+        resume_file::want();
+        if (card_loss.empty) LOG("gpu: started again because no picture came");
+        else LOG("gpu: started again after the graphics card was lost (%d in a row)%s", card_loss.times,
+                 no_card ? "; drawing on the CPU this time" : "");
+    }
     auto create_2d_renderer = [&] {
+        if (no_card) // not through the Vulkan or Direct3D 12 it was lost with
+            for (const char *name : {"direct3d11", "opengl", "software"})
+                if ((renderer = SDL_CreateRenderer(window, name))) return;
         const char *driver = sdl_renderer_driver_for_api(s.video_api);
         if (driver) {
             renderer = SDL_CreateRenderer(window, driver);
@@ -2535,7 +2657,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         created_gpu = s.gpu_renderer;
         created_prefer_igpu = s.prefer_integrated_gpu;
         gpu_description.clear();
-        if (s.gpu_renderer) {
+        if (!s.gpu_renderer) { // turned off by the player: once on again, the card is tried again
+            std::error_code ec;
+            std::filesystem::remove(empty_picture_file(), ec);
+        }
+        if (s.gpu_renderer && !no_card) {
             SDL_PropertiesID props = SDL_CreateProperties();
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
@@ -2561,6 +2687,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const char *version = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
                 gpu_description = std::string(name) + " (" + driver + (*version ? " " : "") + version + ")";
                 LOG("gpu: %s", gpu_description.c_str());
+                std::string empty;
+                std::getline(std::ifstream(empty_picture_file()) >> std::ws, empty);
+                if (!empty.empty() && empty == empty_picture_now(gpu_description, created_api)) {
+                    LOG("gpu: no picture came with this card and driver; drawing on the CPU");
+                    SDL_DestroyGPUDevice(device);
+                    device = nullptr;
+                    no_card = true;
+                    create_2d_renderer();
+                    return;
+                }
             }
             if (device && !(renderer = SDL_CreateGPURenderer(device, window))) {
                 SDL_DestroyGPUDevice(device);
@@ -2684,7 +2820,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     apply_vsync();
     SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen)); // phones always use the available window
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
+    pica::set_resolution_scale(no_card ? 1 : s.resolution_auto ? auto_start_scale(s) : s.resolution); // (the setting stays)
     pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
@@ -2747,8 +2883,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (known && std::strcmp(known->game, "iego") == 0) {
         layout.action_first = true;
         go_watched = true;
-        pica::gpu::watch_bottom_screen(go_screens::kAcross, go_screens::kDown,
-                                       [](const uint8_t *rgba) { go_bottom_seen(go_screens::look(rgba)); });
+        pica::gpu::watch_screen(0, go_screens::kAcross, go_screens::kDown, go_top_seen);
+        pica::gpu::watch_screen(1, go_screens::kAcross, go_screens::kDown, go_bottom_seen);
     }
     refresh_phone_window();
     layout.update();
@@ -3164,7 +3300,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_SetTextureScaleMode(draw_tex, mode);
                 SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             }
-            if (s.filter == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
+            if (shown_filter(s) == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
             if (sec == 1 && !mouse_touching) draw_button_play(sub.renderer, button_view, dst, 0.0f, sub.logical_w);
             if (sec == 1) draw_stylus_cursor(sub.renderer, stylus, mouse_touching, dst, 0.0f, sub.logical_w);
         }
@@ -3174,7 +3310,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_RenderFillRect(sub.renderer, nullptr);
         }
         if (capture_out) {
-            *capture_out = SDL_RenderReadPixels(sub.renderer, nullptr);
+            *capture_out = read_window(sub.renderer, nullptr);
         }
         static const char *sub_shot = std::getenv("YW2_SECOND_WINDOW_SHOT");
         static bool sub_shot_saved = false;
@@ -3187,13 +3323,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (top_frames >= at) {
                 sub_shot_saved = true;
-                if (SDL_Surface *surf = SDL_RenderReadPixels(sub.renderer, nullptr)) {
+                if (SDL_Surface *surf = read_window(sub.renderer, nullptr)) {
                     if (SDL_SavePNG(surf, path.c_str())) LOG("second window shot saved to %s", path.c_str());
                     SDL_DestroySurface(surf);
                 }
             }
         }
+        SDL_ClearError();
         SDL_RenderPresent(sub.renderer);
+        if (device) pica::gpu::note_failure();
     };
     apply_layout();
 
@@ -3226,6 +3364,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
     // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    int go_to_touch = 0;        // the page that waits for the stylus (1: anywhere, 2: « Next »), 0 none
+    uint64_t go_touch_from = 0; // 0: A was down when it came, 1: up since, else when it was pressed, plus one
+    uint64_t go_one_picture_since = 0; // the two screens became one picture, or two again, but not yet in the window
     uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
@@ -3234,6 +3375,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // player who sees only black sends a log where all looks right: this tells a picture never drawn from one the
     // driver doesn't show.
     int pictures_noted = 0;
+    pica::gpu::EmptyPicture empty_picture;
+    uint64_t picture_looked_at = 0;
+    int picture_looked_frame = 0;
     const uint64_t pictures_from = SDL_GetTicks();
     const auto note_picture = [&] {
         static constexpr int kAt[3] = {10, 30, 90}; // seconds
@@ -3247,10 +3391,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // A phone has a coloured reserved area, a gap and two separate
         // screens. Sample only the real game rectangles; the chrome never
         // counts as a working picture. Desktop retains its existing check.
+        // and on the way to the eyes: the window as the screen has it (Windows), and how it is shown
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+        LOG("picture: after %d s, on the screen %s, the game's own %s (%d looks without one); window%s%s%s%s", at, middle_on_screen(window),
+            !device ? "drawn by the CPU" : empty_picture.seen() ? "seen" : "never seen", empty_picture.empty(),
+            flags & SDL_WINDOW_FULLSCREEN ? " full screen" : "", flags & SDL_WINDOW_MINIMIZED ? " minimized" : "",
+            flags & SDL_WINDOW_OCCLUDED ? " covered" : "", flags & SDL_WINDOW_INPUT_FOCUS ? " in front" : "");
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         auto read_band=[&](SDL_Rect band) -> const char * {
             if(band.w<1 || band.h<1) return "unreadable";
-            SDL_Surface *got=SDL_RenderReadPixels(renderer,&band);
+            SDL_Surface *got=read_window(renderer,&band);
             SDL_Surface *rgba=got?SDL_ConvertSurface(got,SDL_PIXELFORMAT_RGBA32):nullptr;
             const char *result="unreadable";
             if(rgba) {
@@ -3287,7 +3437,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     };
 
-    auto clean_shutdown = [&](int exit_code, const char *reason) {
+    auto put_away = [&](const char *reason) {
         end_session(reason);
         main_loop_active.store(false, std::memory_order_release);
         kernel::set_speed(1);
@@ -3302,8 +3452,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         savestate::finish_writes();
         flush_audio();
         std::fflush(nullptr);
+    };
+    auto clean_shutdown = [&](int exit_code, const char *reason) {
+        put_away(reason);
         std::_Exit(exit_code);
     };
+    // after put_away
+    auto start_again = [&] {
+        if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) // the launcher does it
+            if (const int code = std::atoi(rc); code > 0) std::_Exit(code);
+#if !defined(__ANDROID__)
+        play_in(clockwork_binary, game_path);
+#endif
+    };
+    bool card_loss_told = !card_loss.times;
 
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
@@ -3374,7 +3536,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         } else {
             auto_res_configured = false;
-            pica::set_resolution_scale(s.resolution);
+            pica::set_resolution_scale(no_card && is_startup ? 1 : s.resolution);
             pause_menu::set_auto_resolution_scale(0);
         }
     };
@@ -3760,9 +3922,76 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
+    // The graphics card stopped answering: nothing can be shown any more by this process. The game, drawn on the CPU
+    // meanwhile, is kept at its next safe point, and the program starts again and goes on from there.
+    const uint64_t started_ms = SDL_GetTicks();
+    auto start_again_without_loss = [&](bool empty = false) {
+#if defined(__ANDROID__)
+        fatal("The graphics card stopped answering."); // an app cannot start itself again
+#else
+        const bool menu = paused;
+        resume_file::want();
+        rewind_key_held.store(false, std::memory_order_release);
+        set_game_paused(false); // a paused game reaches no safe point; and the menu's preview holds the game's pictures
+        {
+            std::lock_guard lk(audio_lock);
+            audio_paused = true;
+            fade_out_audio_locked();
+        }
+        {
+            std::lock_guard lk(input_lock);
+            current_input = {};
+        }
+        bool kept = false;
+        for (const uint64_t until = SDL_GetTicks() + (game_frame_count() || card_loss.times ? 12000 : 1000); !kept && SDL_GetTicks() < until;) {
+            kept = savestate::resume_keep(1000); // refused while the game writes its save: again then
+            SDL_PumpEvents();
+            if (!kept && hle::fs::save_refused()) hle::fs::retry_refused_saves(); // a disk that was full: once more
+            if (!kept) SDL_Delay(20);
+        }
+        kernel::set_paused(true);
+        const int times = pica::gpu::losses_in_a_row(card_loss.times, SDL_GetTicks() - started_ms);
+        LOG("gpu: starting again after %s (%d in a row), %s", empty ? "a picture that never came" : "the loss of the graphics card", times,
+            kept ? "the game goes on" : "the game could not be kept");
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(card_loss_file().parent_path(), ec);
+            std::ofstream(card_loss_file()) << pica::gpu::card_loss_text({times, menu, empty}, std::time(nullptr));
+        }
+        put_away(empty ? "no picture came" : "the graphics card was lost"); // last: it touches what is left of the card
+        start_again();
+        fatal("The graphics card stopped answering, and the game could not start again.");
+#endif
+    };
+
     // The pause menu, over the next frame of the game; at once when none comes soon, or during a goal replay.
+    // The game as on the 3DS and back, while it goes on (a trial: NTR_TRIALS=1, F10). Only the picture changes, no setting:
+    // pica::console_look. The last picture fades over the new ones; in a second window, the change is at once.
+    PictureFade look_fade;
+    auto set_console_look = [&](bool on) {
+        if (pica::console_look() == on) return;
+        pica::set_console_look(on);
+        post_passes.configure(post::aa_from_name(shown_edges(s)), false);
+        sub_post.configure(post::aa_from_name(shown_edges(s)), false);
+        restart_auto_res();
+        LOG("video: the picture %s", on ? "as on the 3DS" : "as in the settings");
+    };
+    auto console_look_tick = [&](bool live) { // the window's picture is drawn, without the notices
+        const uint64_t serial = screen_serial[layout.first];
+        const bool asked = console_look_asked.exchange(false, std::memory_order_relaxed);
+        if (!live || preview_st.asked) {
+            look_fade.forget();
+            if (pause_menu::is_open()) set_console_look(false); // the menu shows what its settings do
+            return;
+        }
+        look_fade.draw(renderer, serial);
+        if (!asked || !trials_shown() || phone_mode || goal_replay::active() || bench.running()) return;
+        look_fade.keep(renderer, serial);
+        set_console_look(!pica::console_look());
+    };
     auto open_menu = [&] {
         if (paused || preview_st.asked) return;
+        set_console_look(false);
         if (goal_replay::active()) {
             set_game_paused(true);
             return;
@@ -3854,8 +4083,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
-        post_passes.configure(post::aa_from_name(s.post_aa), false);
-        sub_post.configure(post::aa_from_name(s.post_aa), false);
+        post_passes.configure(post::aa_from_name(shown_edges(s)), false);
+        sub_post.configure(post::aa_from_name(shown_edges(s)), false);
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
@@ -4004,9 +4233,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         float alpha = 1.0f;
         SDL_GetTextureAlphaModFloat(t, &alpha);
         SDL_SetRenderTarget(renderer, rt);
+        float r = 0, g = 0, b = 0, a = 0;
+        SDL_GetRenderDrawColorFloat(renderer, &r, &g, &b, &a);
+        SDL_SetRenderDrawColorFloat(renderer, 0, 0, 0, 1);
+        SDL_RenderClear(renderer); // a new texture holds what its memory held: an older picture, if nothing is drawn over it
+        SDL_SetRenderDrawColorFloat(renderer, r, g, b, a);
         SDL_SetTextureAlphaModFloat(t, 1.0f);
         SDL_RenderTexture(renderer, t, nullptr, nullptr);
-        if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+        if (SDL_Surface *got = read_window(renderer, nullptr)) {
             if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
                 p.w = rgba->w, p.h = rgba->h;
                 p.rgba.resize(size_t(p.w) * size_t(p.h) * 4);
@@ -4024,6 +4258,34 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     auto read_screen = [&](int i) -> photo::Picture { // as shown now
         return screen_has_frame[i] ? read_texture(shown_gpu[i] ? shown_gpu[i] : textures[i]) : photo::Picture{};
+    };
+    // Once a second, until something was seen: does the game's own picture come out of the card (video/gpu/empty_picture.h)?
+    auto look_for_picture = [&] {
+        const uint64_t now = SDL_GetTicks();
+        if (!device || !empty_picture.watching() || now - picture_looked_at < 1000 || SDL_GetRenderTarget(renderer)) return;
+        picture_looked_at = now;
+        const int frame = int(game_frame_count());
+        bool drawn = false, lit = false;
+        for (int i = 0; i < 2 && !lit; i++) {
+            if (!screen_has_frame[i] || screen_solid_black[i]) continue;
+            if (!shown_gpu[i]) return; // a film, drawn by the processor: nothing is known of the card meanwhile
+            const photo::Picture p = read_texture(shown_gpu[i]);
+            if (p.rgba.empty()) continue;
+            drawn = true;
+            lit = !is_rgba_solid_black(p.rgba.data(), p.w, p.h);
+        }
+        const bool went_on = frame != picture_looked_frame;
+        picture_looked_frame = frame;
+        if (!empty_picture.look(drawn && went_on, lit)) return;
+        LOG("picture: none came from the graphics card in %d looks; the game is drawn without it from the next start on", empty_picture.empty());
+        std::error_code ec;
+        std::filesystem::create_directories(empty_picture_file().parent_path(), ec);
+        std::ofstream out(empty_picture_file());
+        out << empty_picture_now(gpu_description, created_api) << std::endl;
+        if (!out) return; // the next start would not know it, and start again forever
+#if !defined(__ANDROID__) // an app cannot start itself again
+        start_again_without_loss(true);
+#endif
     };
     // the screen the photo is of: the 3D one (in the towns it is the bottom one), else the top one
     auto photo_main = [&] { return photo_st.scene.has_3d(1) && !photo_st.scene.has_3d(0) ? 1 : 0; };
@@ -4501,10 +4763,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto step_state_slot = [&](int delta) {
         state_slot = (state_slot - 1 + delta + savestate::SLOTS) % savestate::SLOTS + 1;
         pause_menu::set_state_slot(state_slot);
-        std::string text = "Slot " + std::to_string(state_slot);
         const std::string what = savestate::describe(state_slot).text;
-        if (what.empty()) text += ui::L(" (empty)");
-        else if (std::isdigit(uint8_t(what[0]))) text += ": " + what;
+        char text[240];
+        if (what.empty()) std::snprintf(text, sizeof text, ui::L("Slot %d is empty"), state_slot);
+        else std::snprintf(text, sizeof text, ui::L("Slot %d"), state_slot);
+        if (!what.empty() && std::isdigit(uint8_t(what[0]))) std::snprintf(text + std::strlen(text), sizeof text - std::strlen(text), ": %s", what.c_str());
         show_message(text);
     };
     // F8 "Report a problem", as on the DS games (their debug_dump): the game's state as [dump] lines
@@ -4727,6 +4990,41 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (live) menu_button = drawn;
         });
     };
+    // What each touch button does on the screen shown now: a trial (NTR_TRIALS=1). The pad makes them room, then they are
+    // drawn with the interface's letters, over it.
+    const bool phone_words_on = phone_mode && trials_shown();
+    bool phone_words_drawn = false; // on this picture: the window then needs no hints
+    auto update_phone_words = [&](bool pad_shown, float alpha) {
+        std::vector<pause_menu::TouchWord> out;
+        if (pad_shown) {
+            phone::WordScene scene;
+            const auto talk = game::dialogue_view::talk();
+            const auto place = game::field_menu::place();
+            scene.talking = talk != game::dialogue_view::Talk::None, scene.choosing = talk == game::dialogue_view::Talk::Choosing;
+            scene.menu = place == game::field_menu::Place::Lists, scene.field = place == game::field_menu::Place::Town;
+            scene.b_walks = scene.field && game::game_settings::now().b_walks;
+            phone::Words match{};
+            for (const auto &h : button_view.hints)
+                if (const auto c = phone::control_named(h.button); c != phone::Control::Count) match[size_t(c)] = h.text;
+            phone_words.update(double(SDL_GetTicksNS()) / 1e9, phone::words_of(scene, match), phone_pad);
+            for (const phone::Button &b : layout.phone_geometry.buttons) {
+                const auto &word = phone_words[b.control];
+                if (!word.text || word.alpha <= 0) continue;
+                const bool round = b.shape == phone::Shape::Round, alone = b.control == phone::Control::Select;
+                float x = 0, y = 0, edge_x = 0, edge_y = 0;
+                SDL_RenderCoordinatesToWindow(renderer, b.x, b.y, &x, &y);
+                SDL_RenderCoordinatesToWindow(renderer, b.x + b.rx, b.y + b.ry, &edge_x, &edge_y);
+                const float rx = edge_x - x, ry = edge_y - y;
+                // The round buttons are small: the word is on a plate over the foot of its own, wider than it, where nothing
+                // else is. So is the one in the place of SELECT.
+                out.push_back({word.text, round || alone ? x : x + rx * .2f, round ? y + ry * .66f : y,
+                               rx * (round ? 2.8f : alone ? 2.4f : 1.3f), ry * (round ? .84f : 1.5f), word.alpha * alpha, s.high_contrast, round || alone,
+                               alone ? 2 * rx : 0, alone ? 2 * ry : 0});
+            }
+        }
+        phone_words_drawn = !out.empty();
+        pause_menu::set_touch_words(std::move(out));
+    };
     // A page of the port in the place of one of the game's screens (game/pages.h), over the whole window: it has the
     // mouse, and the keyboard while a name is typed in its search. A picture of it stands while the game is stopped, as
     // for the dialogue box.
@@ -4853,6 +5151,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
+        if (device && pica::gpu::lost()) start_again_without_loss();
         if (termination_requested) clean_shutdown(0, "terminated by signal");
         if (paused) session::idle(); // no frame is expected while the game is paused
         const uint64_t frame_start_ns = SDL_GetTicksNS();
@@ -5256,6 +5555,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     report_problem();
                 if (!clockwork_debug_keys && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                     if (matches_shortcut_key(s, SC_PHOTO_MODE, int(e.key.scancode))) open_photo();
+                    if (e.key.scancode == SDL_SCANCODE_F10 && !goal_replay::switched_on()) console_look_asked.store(true, std::memory_order_relaxed);
                     // the goal replay's shortcut, while the notice offers it (or the menu's Photo page)
                     if (matches_shortcut_key(s, SC_GOAL_REPLAY, int(e.key.scancode)) && SDL_GetTicks() < replay_offer_until)
                         start_replay();
@@ -5689,6 +5989,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else if (!dialogue_answers.empty()) {
                 in.touching = false;
             }
+            // GO: before a match, pages that only the stylus leaves. A does it as well, and a click anywhere. Each page
+            // wants its own press, not one that goes on from the page before or from a dialogue.
+            if (layout.action_first) {
+                const int seen = go_bottom.load(std::memory_order_relaxed);
+                const int to_touch = top_frames_without_bot >= 3 ? 0 : seen & 16 ? 1 : layout.one_picture && (seen & 64) ? 2 : 0;
+                const bool down = (in.buttons & BTN_A) || (to_touch == 1 && mouse_down);
+                if (to_touch != go_to_touch) go_to_touch = to_touch, go_touch_from = 0;
+                if (!down) go_touch_from = 1; // up, on this page: the next press counts
+                else if (to_touch && go_touch_from == 1) go_touch_from = SDL_GetTicks() + 1;
+                if (down && go_touch_from > 1 && SDL_GetTicks() + 1 - go_touch_from < 150 && !in.touching) {
+                    in.touching = true, in.touch_beside = 0;
+                    in.touch_x = to_touch == 1 ? 160 : go_screens::kNextX, in.touch_y = to_touch == 1 ? 120 : go_screens::kNextY;
+                }
+            }
             {
                 std::lock_guard lk(input_lock);
                 current_input = in;
@@ -5699,8 +6013,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        game::ground::on.store(s.ground_marks, std::memory_order_relaxed);
-        pica::soft_shadows::on.store(s.soft_shadows, std::memory_order_relaxed);
+        game::ground::on.store(s.ground_marks && !pica::console_look(), std::memory_order_relaxed);
+        pica::soft_shadows::on.store(s.soft_shadows && !pica::console_look(), std::memory_order_relaxed);
         game::button_play::wanted.store(s.button_play, std::memory_order_relaxed);
         game::button_play::second_way.store(s.button_style != "first", std::memory_order_relaxed);
         set_screens(s.screens);
@@ -5744,6 +6058,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             rewind_key_held.store(held, std::memory_order_release);
         }
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
+        if (!card_loss_told && (savestate::loads() || game_frame_count() > 60)) {
+            card_loss_told = true;
+            const bool goes_on = savestate::loads() != 0;
+            show_message(ui::L(!goes_on ? "The graphics card stopped answering: the game had to start again."
+                               : card_loss.empty ? "The graphics card showed no picture. The game is now drawn without it, more slowly."
+                               : no_card ? "The graphics card stopped answering. The game is now drawn without it, more slowly."
+                                         : "The graphics card stopped answering. The game goes on."), 6000);
+            if (card_loss.menu && goes_on) set_game_paused(true);
+        }
         if (savestate::take_loaded()) {
             game::pages::state_loaded();
             game::dialogue_view::state_loaded();
@@ -5942,6 +6265,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
             const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
                                 (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+            if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && top_frames_without_bot < 3 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
+                go_one_picture_since = 0;
+            } else if (!go_one_picture_since) {
+                go_one_picture_since = SDL_GetTicks();
+            } else if (SDL_GetTicks() - go_one_picture_since >= 50) { // (the two screens' pictures may be a frame apart)
+                layout.one_picture = one, go_one_picture_since = 0, need_layout = true;
+            }
             if (!narrow) go_narrow_since = 0;
             else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
         }
@@ -6104,7 +6434,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     draw_page_surround(renderer, t, {src.x + left * k, src.y, (right - left) * k, src.h},
                                        {layout.rect[1].x + left * unit, layout.rect[1].y, (right - left) * unit, layout.rect[1].h}, layout.w, layout.h);
             }
-            if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            if (shown_filter(s) == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
             const bool nothing = game_frames.load(std::memory_order_relaxed) < page.covered_until && game::pages::dark(); // black between two pages
@@ -6142,7 +6472,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_SetRenderTarget(renderer, rt);
                     SDL_SetTextureAlphaModFloat(t, 1.0f);
                     SDL_RenderTexture(renderer, t, nullptr, nullptr);
-                    if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (SDL_Surface *got = read_window(renderer, nullptr)) {
                         if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
                             std::vector<uint8_t> px(size_t(rgba->w) * rgba->h * 4);
                             for (int y = 0; y < rgba->h; y++)
@@ -6165,10 +6495,17 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool want_sub_capture = capture_requested && !clockwork_debug_keys;
             draw_second_window(paused, want_sub_capture ? &captured_sub_surf : nullptr);
         }
+        if (live) look_for_picture();
         if (live) note_picture();
+        console_look_tick(live);
+        pause_menu::set_touch_words({});
+        phone_words_drawn = false;
         if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
-            if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f)
-                draw_phone_pad(renderer, phone_art, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind, s.high_contrast);
+            if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f) {
+                if (phone_words_on) update_phone_words(layout.phone_visible, phone_fade());
+                draw_phone_pad(renderer, phone_art, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind, s.high_contrast,
+                               phone_words_on ? &phone_words : nullptr);
+            }
         if (phone_mode && goal_replay::active() && !photo_st.active) {
             phone::Geometry playback;
             for (const auto &b : phone::replay_buttons(layout.phone_geometry)) playback.buttons.push_back(b.button);
@@ -6187,7 +6524,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (top_frames >= at + shots_taken * every) {
                 std::string file = prefix + std::to_string(shots_taken) + ".png";
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, file.c_str())) {
                     if (log_cfg::diagnostic) LOG("window screenshot %s (%s)", file.c_str(), SDL_GetError());
                     else LOG("window screenshot skipped for %s", file.c_str());
@@ -6201,7 +6538,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (control)
             control.tick(top_frames, [&](const std::string &file) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, file.c_str())) {
                     if (log_cfg::diagnostic) LOG("control shot %s (%s)", file.c_str(), SDL_GetError());
                     else LOG("control shot skipped for %s", file.c_str());
@@ -6212,7 +6549,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 return frame_hash(screen);
             });
         if (burst_left > 0) {
-            if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+            if (SDL_Surface *surface = read_window(renderer, nullptr)) {
                 char file[16];
                 std::snprintf(file, sizeof file, "%03d.png", 90 - burst_left);
                 SDL_SavePNG(surface, (burst_dir / file).string().c_str());
@@ -6246,7 +6583,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     ScreenshotWriter::Job job;
                     job.dir = dir;
                     job.base_name = base;
-                    if (SDL_Surface *main_surf = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (SDL_Surface *main_surf = read_window(renderer, nullptr)) {
                         job.items.push_back({dir / (base + ".png"), main_surf});
                     }
                     if (captured_sub_surf) {
@@ -6265,7 +6602,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::error_code ec;
                 std::filesystem::create_directories(dir, ec);
                 std::string name = std::to_string(SDL_GetTicks());
-                if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+                if (SDL_Surface *surface = read_window(renderer, nullptr)) {
                     SDL_SavePNG(surface, (dir / (name + ".png")).string().c_str());
                     SDL_DestroySurface(surface);
                 }
@@ -6371,7 +6708,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
             Rect hints_area{};
-            if (!button_view.hints.empty()) {
+            if (!button_view.hints.empty() && !phone_words_drawn) { // else the touch buttons say it
                 const auto to_window = [&](float lx, float ly, float &wx, float &wy) {
                     SDL_RenderCoordinatesToWindow(renderer, lx, ly, &wx, &wy);
                 };
@@ -6394,7 +6731,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool hints_shown = !button_hints.empty();
             pause_menu::set_button_hints(std::move(button_hints), hints_area.x, hints_area.y, hints_area.w, hints_area.h);
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn || fps_shown) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn || fps_shown || phone_words_drawn) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -6407,7 +6744,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!replay_shot_taken && goal_replay::phase() == goal_replay::Phase::Running &&
                 goal_replay::replay_frame() >= goal_replay::replay_end_frame() - 200) {
                 replay_shot_taken = true;
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
                 if (surface) SDL_DestroySurface(surface);
             }
@@ -6430,7 +6767,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!path.empty()) {
                 // the overlays went straight to the window, over the screens: read without the logical size
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
                 if (!surface || !SDL_SavePNG(surface, path.c_str())) LOG("control: window shot skipped for %s", path.c_str());
                 if (surface) SDL_DestroySurface(surface);
@@ -6495,7 +6832,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             static int photo_shot_frames = 0;
             if (photo_shot && photo_st.active && !photo_st.saving && ++photo_shot_frames == 40) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, photo_shot)) LOG("photo shot skipped for %s", photo_shot);
                 if (surface) SDL_DestroySurface(surface);
                 if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
@@ -6513,7 +6850,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::Action act = pause_menu::render(window, renderer);
             if (!preview_st.wanted || act != pause_menu::Action::None) close_preview(false);
             if (!control_menu_shot.empty() && ++control_menu_frames >= 8) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, control_menu_shot.c_str()))
                     LOG("control: menu shot skipped for %s", control_menu_shot.c_str());
                 if (surface) SDL_DestroySurface(surface);
@@ -6521,7 +6858,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 act = pause_menu::Action::Resume;
             }
             if (menu_shot_opened && ++menu_shot_frames >= menu_shot_after) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, menu_shot_path.c_str())) {
                     if (log_cfg::diagnostic) LOG("menu shot %s (%s)", menu_shot_path.c_str(), SDL_GetError());
                     else LOG("menu shot skipped for %s", menu_shot_path.c_str());
@@ -6553,29 +6890,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!savestate::delete_slot(slot)) show_message(ui::L("Could not erase slot ") + std::to_string(slot));
                 pause_menu::refresh_state_slots();
             } else if (act == pause_menu::Action::Restart) {
-                end_session("restarted from the menu");
-                main_loop_active.store(false, std::memory_order_release);
-                kernel::set_speed(1);
-                close_second_window();
-                screenshot_writer.flush_and_stop();
-                if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
-                phone_art.clear();
-                pause_menu::shutdown();
-                discord::shutdown();
-                shutdown_achievements_runtime();
-                hle::fs::flush_all();
-                savestate::finish_writes();
-                flush_audio();
-                if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
-                    int code = std::atoi(rc);
-                    if (code > 0) {
-                        std::fflush(nullptr);
-                        std::_Exit(code);
-                    }
-                }
-#if !defined(__ANDROID__)
-                play_in(clockwork_binary, game_path);
-#endif
+                put_away("restarted from the menu");
+                start_again();
                 // On Android the launcher owns the game Activity and its verified
                 // document. Exit the isolated process instead of execing a PC
                 // binary with a transient descriptor source marker.
@@ -6586,7 +6902,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         const uint64_t pre_present_ns = SDL_GetTicksNS() - render_start_ns;
-        SDL_RenderPresent(renderer);
+        SDL_ClearError();
+        SDL_RenderPresent(renderer); // (true even when the card is gone)
+        if (device) pica::gpu::note_failure();
         last_present_ns = SDL_GetTicksNS();
         if (ff_active) ff_last_present_ns = last_present_ns;
         const uint64_t sdl_total_present_ns = last_present_ns - render_start_ns;
@@ -6715,7 +7033,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         end_slow_offer();
                     }
                 }
-                const bool judged = !slow_skip && !s.resolution_auto && !env_scale_override && !bench.running() &&
+                const bool judged = !slow_skip && !pica::console_look() && !s.resolution_auto && !env_scale_override && !bench.running() &&
                                     !kernel::fixed_clock() && !paused && focus.any();
                 slow_skip = false;
                 int from = 0, to = 0;
@@ -6752,7 +7070,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
-        if (!bench.running() && s.resolution_auto && auto_res_configured && !env_scale_override &&
+        if (!bench.running() && !pica::console_look() && s.resolution_auto && auto_res_configured && !env_scale_override &&
             !kernel::fixed_clock() && !paused && !ff_active && focus.any()) {
             const pica::FrameTiming ft = pica::take_frame_timing();
             const int cur_top = top_frames.load(std::memory_order_relaxed);

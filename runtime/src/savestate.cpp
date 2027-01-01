@@ -132,6 +132,13 @@ void say(const std::string &text) {
     g_message = text;
 }
 
+// A sentence with the slot's number where the language wants it ("Emplacement 2 sauvegardé").
+std::string slot_message(const char *words, int slot) {
+    char text[200];
+    std::snprintf(text, sizeof text, words, slot);
+    return text;
+}
+
 // ---- little helpers ----
 
 std::FILE *open_file(const stdfs::path &path, const char *mode) {
@@ -459,7 +466,7 @@ void save_slot(int slot) {
         std::fwrite(place.data(), 1, place.size(), f);
         std::fclose(f);
     }
-    say("Slot " + std::to_string(slot) + L(" saved"));
+    say(slot_message(L("Slot %d saved"), slot));
 }
 
 // rewind and goal replays (defined below)
@@ -472,19 +479,18 @@ bool replay_end();
 bool replay_under_way();
 
 bool load_slot(int slot) {
-    const std::string label = "Slot " + std::to_string(slot);
     uint64_t saved_at = 0;
     std::vector<uint8_t> payload;
     g_writes.wait(slot); // saved a moment ago: that state, not the one before
     switch (read_file(slot, saved_at, &payload)) {
-    case SlotStatus::Empty: say(label + L(" empty")); return false;
+    case SlotStatus::Empty: say(slot_message(L("Slot %d is empty"), slot)); return false;
     case SlotStatus::Damaged:
         LOG("state: slot %d: damaged file", slot);
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     case SlotStatus::OtherBuild:
         LOG("state: slot %d was saved by another build of the game", slot);
-        say(label + L(": from another build of the game"));
+        say(slot_message(L("Slot %d: from another build of the game"), slot));
         return false;
     case SlotStatus::Ok: break;
     }
@@ -493,17 +499,17 @@ bool load_slot(int slot) {
     const std::vector<uint8_t> before = capture(payload.size() + (size_t(4) << 20), error);
     if (before.empty()) {
         LOG("state: slot %d not loaded now (%s)", slot, error.c_str());
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     }
     if (!apply(payload, &before, error)) {
         LOG("state: slot %d cannot be loaded (%s)", slot, error.c_str());
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return true; // the game was brought back as it was: its threads are new all the same
     }
     LOG("state: slot %d loaded", slot);
     notify(Event::Loaded, slot);
-    say(label + L(" loaded"));
+    say(slot_message(L("Slot %d loaded"), slot));
     frontend::achievements::manager().notify_rl_casual("save_state");
     frontend::speedrun::assist("save_state"); // a speedrun is assisted from then on, as on DS
     rewind_clear();
@@ -569,7 +575,8 @@ void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
 // ---- going on after the phone ended the program ----
 //
 // One state apart from the player's slots (resume_file.h), asked for when the phone puts the game away
-// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet.
+// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet. Also how the game goes on after the
+// graphics card was lost (resume_file::want).
 
 
 bool resume_on() { return resume_file::wanted(); }

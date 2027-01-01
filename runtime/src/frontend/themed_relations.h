@@ -87,7 +87,7 @@ void sheet_joining(const Sheet &b, SDL_Renderer *renderer, const RelationsView &
 
 int themed_relations_page(SDL_Renderer *renderer, const RelationsView &v, const PageMouse &mouse) {
     Sheet b(mouse);
-    b.ground(ui::L("Relations"), "heart");
+    b.ground(ui::L("Connections"), "heart");
     if (!v.ready) return b.end(v.dark);
 
     // On the title's bar: who can join, one after the other with L and R, and what there is to spend.

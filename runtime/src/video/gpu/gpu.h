@@ -17,6 +17,12 @@ bool init(SDL_GPUDevice *device);
 // releases all persistent GPU buffers, staging textures, cached pipelines/textures/surfaces
 void shutdown();
 bool active();
+// The graphics card stopped answering (a driver reset: VK_ERROR_DEVICE_LOST). Nothing is asked of it any more; the
+// command lists that follow are drawn on the CPU, so the game reaches a safe point, and the window's thread starts the
+// program again (frontend/sdl.cpp): no driver gives the card back to a process that lost it.
+bool lost();
+// An SDL call of this thread just failed: was it that? Then lost() is true from now on.
+bool note_failure();
 int take_readback_count(int64_t *ns = nullptr); // readbacks since the last call (and the time they took)
 void take_pass_counts(int *passes, int *flushes); // render passes and batches since the last call
 
@@ -56,10 +62,10 @@ SDL_GPUTexture *lcd_frame(uint32_t addr, int *width, int *height, bool *solid_bl
 void take_retired_lcd_textures(std::vector<SDL_GPUTexture *> &out);
 void release_lcd_texture(SDL_GPUTexture *texture);
 
-// Reads the bottom screen's pictures at `width` x `height` places and hands them over (RGBA, on the game's thread), a
+// Reads a screen's pictures (0: the top one, and only while it shows no 3D) at `width` x `height` places and hands them over (RGBA, on the game's thread), a
 // few frames after they were drawn and never waiting for the graphics card. Asked for before the game starts.
 using ScreenPlaces = void (*)(const uint8_t *rgba);
-void watch_bottom_screen(int width, int height, ScreenPlaces seen);
+void watch_screen(int screen, int width, int height, ScreenPlaces seen);
 
 // where a command list's time went, for YW2_FPS's slow-list report (counts and nanoseconds)
 struct Costs {
