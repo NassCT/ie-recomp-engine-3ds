@@ -84,7 +84,7 @@ def plan(rom):
     goals, areas, arrive = {}, {}, {}
     with f:
         tree = data.default_tree(arc.rom.product)
-        index, blob = (arc.read(f"{tree}/data_iz/script/mr_sb.{x}") for x in ("pkh", "pkb"))
+        index, blob = (arc.read(f"{data.TREES[1]}/data_iz/script/mr_sb.{x}") for x in ("pkh", "pkb"))  # all editions
         files = {n: (off, size) for n, off, size, _ in struct.iter_unpack("<4I", index[:len(index) // 16 * 16])}
         for name in (f"mr{a:02d}{kind}{b:02d}" for a in range(100) for kind in "bi" for b in range(100)):
             if (key := zlib.crc32(f"{name}.mbld".encode())) not in files:

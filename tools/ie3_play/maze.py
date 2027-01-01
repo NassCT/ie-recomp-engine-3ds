@@ -119,6 +119,7 @@ def go(cartridge, goal_xz, seconds):
     cost = costs(picture(cartridge, here) - disc(goal, 3))  # a door is not a wall, dark or not
     others = [to_pixel(x, z) for _, x, z in doors() if (x or z) and math.dist((x, z), goal_xz) > 4]
     shut = set().union(*(disc(p, (2.6 if cartridge == "-" else 1.5) * SCALE) for p in others))
+    shut -= disc(to_pixel(*position()), 2.6 * SCALE)  # Mark may have just come through one of them
     met, seen = set(), {}  # blocked although the plan shows no wall; pixels where a walk stopped
     while time.monotonic() - t0 < seconds:
         at = to_pixel(*position())
