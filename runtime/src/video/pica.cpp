@@ -35,6 +35,10 @@ std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
+namespace {
+std::atomic<bool> flat_pitch_game{true};
+}
+void set_flat_pitch_supported(bool supported) { flat_pitch_game.store(supported, std::memory_order_relaxed); }
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
@@ -590,7 +594,7 @@ private:
 class FlatWorld {
 public:
     void start() {
-        maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
+        maybe_ = flat_pitch_game.load(std::memory_order_relaxed) && current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
         draw_flat_world = false;
         lo_ = 1e9f, hi_ = -1e9f;
     }

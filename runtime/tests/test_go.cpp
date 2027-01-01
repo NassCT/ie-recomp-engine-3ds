@@ -115,6 +115,28 @@ static void test_small_screen_stays_up() {
     CHECK(chosen.x == compute_screen_layout(in).rect[0].x);
 }
 
+// The game's menu: the page to touch is large, whole, and the figures of the other screen are beside it, not over it.
+static void test_pages() {
+    CHECK(go_screens::page(2, 0, false));
+    CHECK(!go_screens::page(29, 0, false) && !go_screens::page(0, 0, false)); // a place; a film
+    CHECK(!go_screens::page(2, 9, false) && !go_screens::page(2, 0, true));   // a match; nothing to touch
+    ScreenLayoutInput in;
+    in.layout = "single";
+    in.action_first = true;
+    for (const char *shape : {"16:10", "16:9", "21:9"}) {
+        in.widescreen_shape = shape;
+        in.top_width = shape_width(shape);
+        in.bottom_width = 320.0f;
+        const ScreenLayoutResult page = compute_screen_layout(in);
+        CHECK(page.first == 1 && page.shown[0] && page.rect[1].w >= 0.84f * 320.0f);
+        CHECK(!rects_overlap(page.rect[0], page.rect[1]));
+        CHECK(page.rect[0].x + page.rect[0].w <= page.w && page.rect[0].y + page.rect[0].h <= page.h);
+        in.action_first = false;
+        CHECK(page.rect[0].w >= compute_screen_layout(in).rect[0].w);
+        in.action_first = true;
+    }
+}
+
 static void test_speed() {
     using namespace game::go_walk;
     float run, walk;
@@ -129,6 +151,7 @@ int main() {
     test_one_place_for_the_action();
     test_two_windows_keep_their_size();
     test_small_screen_stays_up();
+    test_pages();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

@@ -428,6 +428,9 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         Rect &inset = out.rect[small];
         inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
         if (page && in.pip && !in.hide_blank_pip) {
+            // GO's pages have the figures on the top screen: as large as the page leaves room for
+            if (automatic && in.action_first)
+                inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, std::max(in.pip_size, 45), out.w, out.h, W[small], H);
             if (const float most = out.w - W[big] * kSmallest - 8.0f; automatic && inset.w > most) {
                 const float h = inset.h * most / inset.w;
                 inset = {inset.x + inset.w - most, inset.y + inset.h - h, most, h};

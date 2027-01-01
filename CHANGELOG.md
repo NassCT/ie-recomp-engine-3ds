@@ -47,6 +47,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Inazuma Eleven GO en 16:9** : l'avertissement du début et la fiche de sauvegarde ne sont plus coupés ni étirés ; les menus du jeu s'affichent en grand, avec la fiche du joueur à côté, au lieu d'un petit cadre dans un coin ; plus de rectangle noir sur le logo au démarrage. IE3 ne change pas.
 - **Les éléments portent les noms des cartouches d'IE3** dans nos menus : « Air » en anglais, « Aire » en espagnol, « Albero » et « Montagna » en italien, « Holz » en allemand (au lieu de « Wind », « Viento », « Legno », « Terra » et « Wald »).
 - **Android et Mac récents : le jeu se construit de nouveau** (feuille de route 2.7.e). Il manquait, pour leurs processeurs, une opération du calcul rapide du brouillard.
 - **Écran large : le voile sombre d'une défaite va jusqu'aux bords** (feuille de route 1.7.c-15). Quand l'équipe parle après une défaite, le terrain restait visible des deux côtés. Le jeu dessine ce voile en quatre coins ; ils s'étirent maintenant comme une image entière. Test `test_pica_padded_targets`.

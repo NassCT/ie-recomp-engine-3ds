@@ -54,4 +54,10 @@ inline Look look(const uint8_t *rgba, int width, int height) {
     return look(places);
 }
 
+// A page of the game's menu (Status, Inventory, Save...): what the player touches is on the bottom screen, and the top one
+// has its figures over a background, which alone is 3D (two draws; a place has thirty or so).
+inline bool page(int top_3d_draws, int bottom_3d_draws, bool behind) {
+    return top_3d_draws > 0 && top_3d_draws <= 4 && bottom_3d_draws == 0 && !behind;
+}
+
 } // namespace frontend::go_screens

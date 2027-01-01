@@ -2320,6 +2320,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+        pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
         pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
         pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
@@ -2672,6 +2673,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+    pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
     pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
     pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -5882,7 +5884,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 last_focus_bot_serial = si.bottom_serial;
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
-                const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
+                const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws, go_bottom.load(std::memory_order_relaxed) & 1);
+                const bool top_3d = si.top_3d_draws > 0 && !go_page && bot_frames_without_top < kStaleScreenFrames;
                 // GO: a match being prepared behind its lessons draws its pitch under the background
                 // (for a moment already: a match that fades to black stays where it is)
                 constexpr int kBehindFrames = 10;
@@ -5922,10 +5925,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
             }
             const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
+            // (GO's first film plays before its bottom screen has had any picture)
             const bool secondary_black =
-                screen_has_frame[small_idx] &&
-                (screen_solid_black[small_idx] ||
-                 (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2)));
+                screen_has_frame[small_idx]
+                    ? screen_solid_black[small_idx] ||
+                          (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2))
+                    : layout.action_first;
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
             const int cur_gf = game_frames.load(std::memory_order_relaxed);
@@ -5942,7 +5947,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool frame_tick =
                 !between_scenes && (primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv)));
             if (!single_pip_eligible || pip_interacting || !secondary_black ||
-                small_idx != blank_pip_tracker.tracked_screen || frame_tick) {
+                small_idx != blank_pip_tracker.tracked_screen || frame_tick || layout.film_words) {
+                // a film without words: their black strip goes at once, it is over the picture
+                blank_pip_tracker.hide_frames = layout.film_words ? 1 : 2;
                 if (blank_pip_tracker.update(secondary_black, single_pip_eligible, pip_interacting, small_idx) ||
                     layout.hide_blank_pip != blank_pip_tracker.hidden) {
                     layout.hide_blank_pip = blank_pip_tracker.hidden;
