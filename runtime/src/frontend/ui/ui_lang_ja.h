@@ -1975,6 +1975,8 @@ inline constexpr UiText kUiJapanese[] = {
      "ゲームの音量"},
     {"The game's volume, from 0 (silent) to 100.",
      "ゲームの音量。0（無音）〜100。"},
+    {"The graphics card showed no picture. The game is now drawn without it, more slowly.",
+     "グラフィックカードから画像が出ませんでした。今はカードを使わずに描画しています（遅くなります）。"},
     {"The graphics card stopped answering. The game goes on.",
      "グラフィックカードが動かなくなりました。ゲームはそのまま続きます。"},
     {"The graphics card stopped answering. The game is now drawn without it, more slowly.",

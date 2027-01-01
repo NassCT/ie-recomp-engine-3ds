@@ -853,6 +853,8 @@ inline constexpr UiText kUiPtBr[] = {
      "O volume do jogo"},
     {"The game's volume, from 0 (silent) to 100.",
      "O volume do jogo, de 0 (silencioso) a 100."},
+    {"The graphics card showed no picture. The game is now drawn without it, more slowly.",
+     "A placa de vídeo não mostrava nenhuma imagem. Agora o jogo é desenhado sem ela, mais devagar."},
     {"The graphics card stopped answering. The game goes on.",
      "A placa de vídeo parou de responder. O jogo continua."},
     {"The graphics card stopped answering. The game is now drawn without it, more slowly.",

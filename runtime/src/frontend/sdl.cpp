@@ -29,6 +29,7 @@
 #include "goal_replay.h"
 #include "photo_look.h"
 #include "resume_file.h"
+#include "on_screen.h"
 #include "savestate.h"
 #include "games.h"
 #include "handoff.h"
@@ -60,6 +61,7 @@
 #include "settings.h"
 #include "stylus_cursor.h"
 #include "video/gpu/card_loss.h"
+#include "video/gpu/empty_picture.h"
 #include "video/gpu/gpu.h"
 #include "video/post/post.h"
 #include "video/gx_capture.h"
@@ -2339,6 +2341,16 @@ bool hand_off_or_explain(const std::string &dump_path, std::string *problem) {
 // What the game leaves for its next start when it loses the graphics card (video/gpu/card_loss.h)
 std::filesystem::path card_loss_file() { return platform::data_dir() / "savestates" / "card-lost"; }
 
+// The card whose picture never came (video/gpu/empty_picture.h)
+std::filesystem::path empty_picture_file() { return platform::data_dir() / "savestates" / "card-empty"; }
+std::string empty_picture_now(const std::string &card, const std::string &api) {
+#ifdef CLOCKWORK_COMMIT
+    return pica::gpu::empty_picture_text(card, api, CLOCKWORK_COMMIT);
+#else
+    return pica::gpu::empty_picture_text(card, api, "");
+#endif
+}
+
 // Reads it and uses it up
 pica::gpu::CardLoss take_card_loss() {
     std::error_code ec;
@@ -2621,11 +2633,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool created_prefer_igpu = false;
     // The program started again because the graphics card stopped answering (video/gpu/card_loss.h)
     const pica::gpu::CardLoss card_loss = take_card_loss();
-    const bool no_card = pica::gpu::without_the_card(card_loss.times);
+    bool no_card = pica::gpu::without_the_card(card_loss.times);
     if (card_loss.times) {
         resume_file::want();
-        LOG("gpu: started again after the graphics card was lost (%d in a row)%s", card_loss.times,
-            no_card ? "; drawing on the CPU this time" : "");
+        if (card_loss.empty) LOG("gpu: started again because no picture came");
+        else LOG("gpu: started again after the graphics card was lost (%d in a row)%s", card_loss.times,
+                 no_card ? "; drawing on the CPU this time" : "");
     }
     auto create_2d_renderer = [&] {
         if (no_card) // not through the Vulkan or Direct3D 12 it was lost with
@@ -2670,6 +2683,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const char *version = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
                 gpu_description = std::string(name) + " (" + driver + (*version ? " " : "") + version + ")";
                 LOG("gpu: %s", gpu_description.c_str());
+                std::string empty;
+                std::getline(std::ifstream(empty_picture_file()) >> std::ws, empty);
+                if (!empty.empty() && empty == empty_picture_now(gpu_description, created_api)) {
+                    LOG("gpu: no picture came with this card and driver; drawing on the CPU");
+                    SDL_DestroyGPUDevice(device);
+                    device = nullptr;
+                    no_card = true;
+                    create_2d_renderer();
+                    return;
+                }
             }
             if (device && !(renderer = SDL_CreateGPURenderer(device, window))) {
                 SDL_DestroyGPUDevice(device);
@@ -3348,6 +3371,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // player who sees only black sends a log where all looks right: this tells a picture never drawn from one the
     // driver doesn't show.
     int pictures_noted = 0;
+    pica::gpu::EmptyPicture empty_picture;
+    uint64_t picture_looked_at = 0;
+    int picture_looked_frame = 0;
     const uint64_t pictures_from = SDL_GetTicks();
     const auto note_picture = [&] {
         static constexpr int kAt[3] = {10, 30, 90}; // seconds
@@ -3361,6 +3387,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // A phone has a coloured reserved area, a gap and two separate
         // screens. Sample only the real game rectangles; the chrome never
         // counts as a working picture. Desktop retains its existing check.
+        // and on the way to the eyes: the window as the screen has it (Windows), and how it is shown
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+        LOG("picture: after %d s, on the screen %s, the game's own %s (%d looks without one); window%s%s%s%s", at, middle_on_screen(window),
+            !device ? "drawn by the CPU" : empty_picture.watching() ? "not seen yet" : "seen", empty_picture.empty(),
+            flags & SDL_WINDOW_FULLSCREEN ? " full screen" : "", flags & SDL_WINDOW_MINIMIZED ? " minimized" : "",
+            flags & SDL_WINDOW_OCCLUDED ? " covered" : "", flags & SDL_WINDOW_INPUT_FOCUS ? " in front" : "");
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         auto read_band=[&](SDL_Rect band) -> const char * {
             if(band.w<1 || band.h<1) return "unreadable";
@@ -3889,7 +3921,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // The graphics card stopped answering: nothing can be shown any more by this process. The game, drawn on the CPU
     // meanwhile, is kept at its next safe point, and the program starts again and goes on from there.
     const uint64_t started_ms = SDL_GetTicks();
-    auto start_again_without_loss = [&] {
+    auto start_again_without_loss = [&](bool empty = false) {
 #if defined(__ANDROID__)
         fatal("The graphics card stopped answering."); // an app cannot start itself again
 #else
@@ -3915,14 +3947,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         kernel::set_paused(true);
         const int times = pica::gpu::losses_in_a_row(card_loss.times, SDL_GetTicks() - started_ms);
-        LOG("gpu: starting again after the loss of the graphics card (%d in a row), %s", times,
+        LOG("gpu: starting again after %s (%d in a row), %s", empty ? "a picture that never came" : "the loss of the graphics card", times,
             kept ? "the game goes on" : "the game could not be kept");
         {
             std::error_code ec;
             std::filesystem::create_directories(card_loss_file().parent_path(), ec);
-            std::ofstream(card_loss_file()) << pica::gpu::card_loss_text({times, menu}, std::time(nullptr));
+            std::ofstream(card_loss_file()) << pica::gpu::card_loss_text({times, menu, empty}, std::time(nullptr));
         }
-        put_away("the graphics card was lost"); // last: it touches what is left of the card
+        put_away(empty ? "no picture came" : "the graphics card was lost"); // last: it touches what is left of the card
         start_again();
         fatal("The graphics card stopped answering, and the game could not start again.");
 #endif
@@ -4217,6 +4249,32 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
     auto read_screen = [&](int i) -> photo::Picture { // as shown now
         return screen_has_frame[i] ? read_texture(shown_gpu[i] ? shown_gpu[i] : textures[i]) : photo::Picture{};
+    };
+    // Once a second, until something was seen: does the game's own picture come out of the card (video/gpu/empty_picture.h)?
+    auto look_for_picture = [&] {
+        const uint64_t now = SDL_GetTicks();
+        if (!device || !empty_picture.watching() || now - picture_looked_at < 1000 || SDL_GetRenderTarget(renderer)) return;
+        picture_looked_at = now;
+        const int frame = int(game_frame_count());
+        bool drawn = false, lit = false;
+        for (int i = 0; i < 2 && !lit; i++) {
+            if (!screen_has_frame[i] || screen_solid_black[i]) continue;
+            if (!shown_gpu[i]) return; // a film, drawn by the processor: nothing is known of the card meanwhile
+            const photo::Picture p = read_texture(shown_gpu[i]);
+            if (p.rgba.empty()) continue;
+            drawn = true;
+            lit = !is_rgba_solid_black(p.rgba.data(), p.w, p.h);
+        }
+        const bool went_on = frame != picture_looked_frame;
+        picture_looked_frame = frame;
+        if (!empty_picture.look(drawn && went_on, lit)) return;
+        LOG("picture: none came from the graphics card in %d looks; the game is drawn without it from the next start on", empty_picture.empty());
+        std::error_code ec;
+        std::filesystem::create_directories(empty_picture_file().parent_path(), ec);
+        std::ofstream(empty_picture_file()) << empty_picture_now(gpu_description, created_api) << "\n";
+#if !defined(__ANDROID__) // an app cannot start itself again
+        start_again_without_loss(true);
+#endif
     };
     // the screen the photo is of: the 3D one (in the towns it is the bottom one), else the top one
     auto photo_main = [&] { return photo_st.scene.has_3d(1) && !photo_st.scene.has_3d(0) ? 1 : 0; };
@@ -5993,6 +6051,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             card_loss_told = true;
             const bool goes_on = savestate::loads() != 0;
             show_message(ui::L(!goes_on ? "The graphics card stopped answering: the game had to start again."
+                               : card_loss.empty ? "The graphics card showed no picture. The game is now drawn without it, more slowly."
                                : no_card ? "The graphics card stopped answering. The game is now drawn without it, more slowly."
                                          : "The graphics card stopped answering. The game goes on."), 6000);
             if (card_loss.menu && goes_on) set_game_paused(true);
@@ -6425,6 +6484,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool want_sub_capture = capture_requested && !clockwork_debug_keys;
             draw_second_window(paused, want_sub_capture ? &captured_sub_surf : nullptr);
         }
+        if (live) look_for_picture();
         if (live) note_picture();
         console_look_tick(live);
         pause_menu::set_touch_words({});

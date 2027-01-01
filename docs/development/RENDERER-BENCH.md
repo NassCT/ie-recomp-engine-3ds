@@ -123,4 +123,6 @@ After a driver reset every Vulkan call answers `VK_ERROR_DEVICE_LOST`, and no dr
 
 A picture the game drew once on the card and keeps (never drawn again, never read back) is lost: its place in the game's memory holds what was there before. None was seen in town.
 
+A card can also show nothing without any error. Once a second, until something is seen, the window's thread reads the game's own picture back (`look_for_picture`, `sdl.cpp`; `empty_picture.h`); after twenty looks at a game that draws and stays black, the program starts again the same way, and draws on the CPU as long as the card, its driver, `api` and the engine are the same (`<data>/savestates/card-empty`). The `picture:` lines of the log, 10, 30 and 90 seconds after the start, say whether the game's picture, the window's and, on Windows, what the screen has of it are black.
+
 `tools/ie3_play/card_loss.py` loses the card in the whole game, with `lost_card.c` between SDL and Vulkan. Why the card was lost once on a Windows PC, 7 frames after the start, is not known.
