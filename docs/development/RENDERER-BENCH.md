@@ -120,6 +120,8 @@ The runs are not the same match, so the shares are rough. In the town and in 13 
 
 IE GO does the same (2027-01-01): its loop goes through the pictures of a frame by number, 2 for the left eye and 3 for the right, and one function starts them all. It now says that there is no picture 3, as it does on a console without one. A match with a technique, no window, fixed clock, two cores, the same 4544 pictures: 40.6 ms of processor for each before, 33.0 after; 27 and 35 pictures a second. Of 18268 screens compared, two differ (one picture, shown twice): 7 dots, by 1 out of 255, the same ones at every run. From the title to the first match the pictures are the same, but some come two refreshes earlier or later.
 
+The shadows drawn before the right eye's picture are skipped with it: left alone, they changed the settings that the bottom screen's commands count on, and it came out black for one picture as a scene opened. That walk again (the scenes before a match, 26668 screens, `YW2_FRAME_HASHES`): every bottom screen is the same as with both pictures; on the top one, one scene differs by 1 out of 255, on 18 dots at most in the 25 screens looked at.
+
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.
