@@ -50,6 +50,9 @@ std::atomic<uint64_t> write_faults{0};
 constexpr unsigned HOT_RESET = 32;
 std::unique_ptr<uint64_t[]> hot, faulted_last;
 unsigned takes_since_reset = 0;
+// A fault opens the pages around it too, when they are all in use: what a game writes lies together, and comparing
+// three pages for nothing costs less than another fault (measured in an IE3 match: 2,600 faults a second, 800 by four).
+constexpr size_t FAULT_PAGES = 4;
 
 // The system protects memory by its own pages, 16 KiB on Apple silicon: a "block" is the guest
 // pages one of them holds (1 where the sizes match). A block is accessible while any of its pages
@@ -395,8 +398,14 @@ bool on_write_fault(const void *host) {
     // guest memory is always readable and writable when committed: a fault on a committed page is
     // a write to a page tracking made read-only
     if (!is_committed(addr)) return false;
-    mark_written(addr / PAGE);
     write_faults.fetch_add(1, std::memory_order_relaxed);
+    const size_t page = addr / PAGE, first = page & ~(FAULT_PAGES - 1);
+    const uint64_t around = ((uint64_t(1) << FAULT_PAGES) - 1) << (first % 64);
+    if (FAULT_PAGES > block_pages && (committed[page / 64].load(std::memory_order_acquire) & around) == around) {
+        written[page / 64].fetch_or(around, std::memory_order_acq_rel);
+        if (protect(uint32_t(first * PAGE), uint32_t(FAULT_PAGES * PAGE), true)) return true;
+    }
+    mark_written(page);
     return protect(page_down(addr), PAGE, true); // its whole block (mark_written too)
 }
 
