@@ -105,6 +105,8 @@ inline constexpr UiText kUiSpanish[] = {
      "%d veces"},
     {"%d × %d pixels",
      "%d × %d píxeles"},
+    {"%s and %s pressed together open this menu too.",
+     "%s y %s pulsados a la vez también abren este menú."},
     {"%s cannot be moved for now.",
      "De momento no puedes mover a %s."},
     {"%s has the stronger element",

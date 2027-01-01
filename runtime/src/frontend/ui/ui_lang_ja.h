@@ -105,6 +105,8 @@ inline constexpr UiText kUiJapanese[] = {
      "%dかい"},
     {"%d × %d pixels",
      "%d × %d ピクセル"},
+    {"%s and %s pressed together open this menu too.",
+     "%sと%sを同時に押しても、このメニューが開きます。"},
     {"%s cannot be moved for now.",
      "%sは今は動かせません。"},
     {"%s has the stronger element",

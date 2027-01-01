@@ -641,6 +641,18 @@ else()
 endif()
 add_test(NAME test_stylus_cursor COMMAND test_stylus_cursor)
 
+add_executable(test_pad_holds
+    runtime/tests/test_pad_holds.cpp
+)
+target_include_directories(test_pad_holds PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_pad_holds PRIVATE /W4)
+else()
+    target_compile_options(test_pad_holds PRIVATE -Wall -Wextra)
+    target_link_libraries(test_pad_holds PRIVATE m)
+endif()
+add_test(NAME test_pad_holds COMMAND test_pad_holds)
+
 add_executable(test_perf_warning
     runtime/tests/test_perf_warning.cpp
 )

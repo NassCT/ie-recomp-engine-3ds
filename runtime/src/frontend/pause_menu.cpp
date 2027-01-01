@@ -3046,8 +3046,14 @@ void draw_controls_page() {
         section_header(title);
         for (int i : list) {
             std::string bid = std::string("bind_s_") + std::to_string(i);
-            draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad,
-                             kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr);
+            const char *hint = kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr;
+            char together[200];
+            if (is_pad && i == SC_MENU) { // Steam keeps the Xbox / PS / Home button (pad_holds.h)
+                std::snprintf(together, sizeof together, ui::L("%s and %s pressed together open this menu too."),
+                              kit_pad_label(SDL_GAMEPAD_BUTTON_BACK).c_str(), kit_pad_label(SDL_GAMEPAD_BUTTON_START).c_str());
+                hint = together;
+            }
+            draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad, hint);
         }
     };
     // the DS engine's groups, in its order
@@ -4795,7 +4801,7 @@ bool handle_event(const SDL_Event &e) {
                 return true;
             }
         }
-        if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             Settings &s = settings();
             int code = int(e.gbutton.button);
             if (g_st.capture_shortcut) {
