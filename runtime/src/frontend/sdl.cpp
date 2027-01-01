@@ -2425,6 +2425,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     phone::MenuPointer<phone::FingerId> phone_ui_pointer;
     bool phone_ui_mouse_to_imgui = false;
     phone::MenuGesture phone_menu_gesture;
+    uint64_t phone_back_until = 0; // the phone's Back over a page is the game's B until then
+    uint64_t phone_tap_until = 0;  // a tap over what the game says on a page is the stylus until then
+    SDL_FPoint phone_tap{};
     bool resume_phone_on_foreground = false, phone_background = false;
     layout.update();
     // the controller's stylus cursor ([gamepad] cursor_stick, cursor_speed, cursor_acceleration)
@@ -2489,6 +2492,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         if (!SDL_GetWindowSize(window, &ww, &wh) || ww <= 0 || wh <= 0) return;
         SDL_Rect safe{0, 0, ww, wh};
         SDL_GetWindowSafeArea(window, &safe);
+        if (const char *cut = native_phone ? nullptr : std::getenv("NTR_PHONE_CUT")) { // left,top,right,bottom: a notch, for the tests
+            int l = 0, t = 0, r = 0, b = 0;
+            if (std::sscanf(cut, "%d,%d,%d,%d", &l, &t, &r, &b) == 4 && l >= 0 && t >= 0 && r >= 0 && b >= 0 && l + r < ww / 2 && t + b < wh / 2) safe = {l, t, ww - l - r, wh - t - b};
+        }
         const Rect next{float(safe.x), float(safe.y), float(safe.w), float(safe.h)};
         if (layout.phone_w != ww || layout.phone_h != wh || layout.phone_safe.x != next.x || layout.phone_safe.y != next.y ||
             layout.phone_safe.w != next.w || layout.phone_safe.h != next.h) {
@@ -4716,6 +4723,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_Texture *kept = nullptr;
         int covered_until = 0; // in the game's frames: a page in the menus' themes stands over both screens, or did a moment ago
         uint64_t said_at = 0; // the last picture where the page was not alone behind something the game does
+        phone::PageFinger finger;
     } page;
     auto letters_held = [&] { return page.typing || page.keys_out; }; // the keys held are what is typed in a page: no shortcut either
     auto lose_page_mouse = [&] { // let go where the window does not see it: a player held is not put down
@@ -4727,6 +4735,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         release_phone_ui();
         phone_pad.reset();
         if (page_finger) lose_page_mouse();
+        page.finger = {};
         photo_st.turning = photo_st.panning = false;
     };
     auto page_event = [&](const SDL_Event &ev) { // true: the page's alone
@@ -4784,6 +4793,35 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         default: return false;
         }
     };
+    // A finger on a page: a tap is a click when it is lifted; one that moves takes the player under it, else the list goes with it.
+    auto page_touch = [&](float x, float y, bool down, bool motion, bool cancelled) {
+        using Does = phone::PageFinger::Does;
+        pause_menu::PageMouse &mouse = page.mouse;
+        phone::PageFinger &finger = page.finger;
+        if (down) {
+            finger.down(x, y);
+            mouse.x = x, mouse.y = y, mouse.inside = true;
+        } else if (motion) {
+            const float unit = std::min(layout.phone_safe.w / 1280, layout.phone_safe.h / 720);
+            const Does before = finger.does;
+            const int lines = finger.move(x, y, std::max(8.0f, 16 * unit), 52 * unit);
+            if (finger.does == Does::Ask && before == Does::Tap) {
+                phone_ui_pointer.press();
+                mouse.x = finger.start_x, mouse.y = finger.start_y, mouse.inside = mouse.held = mouse.grab = true;
+                mouse.along = finger.along;
+            } else if (finger.does == Does::Drag || finger.does == Does::Tap) {
+                mouse.x = x, mouse.y = y;
+            }
+            for (int i = 0; i < std::abs(lines); i++) game::pages::press(page.view, lines > 0 ? game::kTeamPrevious : game::kTeamNext);
+        } else {
+            phone_ui_pointer.finish();
+            if (finger.does == Does::Tap && !cancelled && (page.view.behind || page.view.talks())) phone_tap = {x, y}, phone_tap_until = SDL_GetTicks() + 120;
+            else if (finger.does == Does::Tap && !cancelled) mouse.x = x, mouse.y = y, mouse.clicked = true;
+            else if (finger.does == Does::Drag && !cancelled) mouse.x = x, mouse.y = y, mouse.held = false;
+            else if (finger.does == Does::Drag || finger.does == Does::Ask) lose_page_mouse();
+            finger.up();
+        }
+    };
     // Drawn over everything the game shows; the picture is taken as the game stops, before the menu needs the interface.
     auto draw_page = [&](bool live) {
         const bool stopped = page.live && !live;
@@ -4794,8 +4832,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // What the game says over it is the port's dialogue box; what the page would hide is left to the game's screen.
             if (!page.shown || !page.view.behind || game::dialogue_view::shown(dialogue_shown)) page.said_at = SDL_GetTicks();
             if (page.shown && ((page.view.behind && !layout.shown[1]) || SDL_GetTicks() - page.said_at > 1500)) page.shown = false;
-            if (!page.shown || page.view.behind) page.mouse = {};
+            if (!page.shown || page.view.behind) page.mouse = {}, page.finger = {};
             if (was && !page.shown) pause_menu::forget_page();
+            if (!was && page.shown && phone_mode) phone_pad.reset(); // what the fingers held on the pad, which goes
         }
         // The entry of a name has its own keys: no keyboard of a phone over them.
         const bool own_keys = page.view.kind == game::pages::Kind::Name && pause_menu::touch_alone();
@@ -4813,7 +4852,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         if (live) {
             const int area = pause_menu::render_page(window, renderer, page.view, page.mouse, small_screen);
-            page.mouse.clicked = page.mouse.menu = page.mouse.lost = false;
+            page.mouse.clicked = page.mouse.menu = page.mouse.lost = page.mouse.grab = false;
+            if (phone_mode && page.finger.drawn(pause_menu::page_dragging())) page.mouse.inside = page.mouse.held = false; // nothing stays lit under a finger that left
             if (area >= 0) game::pages::press(page.view, area);
         } else if (stopped && SDL_GetCurrentRenderOutputSize(renderer, &w, &h) &&
                    (page.kept = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h))) {
@@ -4971,6 +5011,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 int ww = 0, wh = 0;
                 SDL_GetWindowSize(window, &ww, &wh);
                 const float wx = finger.x * ww, wy = finger.y * wh;
+                const bool over_game = !(paused || photo_st.active || goal_replay::active() || (page.shown && !page.view.behind));
+                if (!down && !motion) { // lifted where it is not any more: a button that opened a page, a page that closed under it
+                    if (!over_game) phone_pad.up(id, cancelled);
+                    else if (phone_ui_pointer.owner == id) release_phone_ui();
+                }
                 if (down && !paused && !photo_st.active && !goal_replay::active() &&
                     SDL_GetTicks() < replay_offer_until && pause_menu::replay_notice_hit(wx,wy)) {
                     // A touch on the visible goal card is the replay shortcut.
@@ -4994,7 +5039,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                     continue;
                 }
-                if (paused || photo_st.active || goal_replay::active() || (page.shown && !page.view.behind)) {
+                if (!over_game) {
                     // The native pause menu and native game pages still receive
                     // normal pointer events. Only one finger owns their pointer.
                     if (!phone_ui_pointer.accept(id, down)) continue;
@@ -5057,6 +5102,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         }
                         continue;
                     }
+                    if (!paused && !photo_st.active) {
+                        page_touch(wx, wy, down, motion, cancelled);
+                        continue;
+                    }
                     if (cancelled) {
                         // A cancelled drag does not put down a held player or
                         // click a photo action at the last known coordinates.
@@ -5078,7 +5127,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                             // ImGui uses the most recent motion for a click.
                             if (paused && !freeze_view) pause_menu::handle_event(move);
                             else if (photo_st.active) pause_menu::handle_photo_event(move);
-                            else page_event(move);
                         }
                         e = {};
                         e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
@@ -5177,6 +5225,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         on_pause_shortcut();
                         continue;
                     }
+                }
+                if (phone_mode && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_AC_BACK &&
+                    !paused && !photo_st.active && page.shown && !page.view.behind) {
+                    phone_back_until = SDL_GetTicks() + 120; // one step back in the page; the menu from the field
+                    continue;
                 }
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                     (matches_shortcut_key(s, SC_MENU, int(e.key.scancode)) || (phone_mode && e.key.scancode == SDL_SCANCODE_AC_BACK))) {
@@ -5618,6 +5671,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     }
                 }
                 in.buttons |= touch.buttons;
+                if (SDL_GetTicks() < phone_back_until) in.buttons |= BTN_B;
                 if (touch.circle_x || touch.circle_y) in.circle_x = touch.circle_x, in.circle_y = touch.circle_y;
                 if (touch.touching && !our_commands) {
                     in.touching = true; in.touch_x = touch.touch_x; in.touch_y = touch.touch_y; in.touch_beside = touch.touch_beside;
@@ -5627,10 +5681,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // The answers of a dialogue are ours to click: the game gets the stylus on its own place for the one under it,
             // nothing elsewhere, as its places are not seen. A stylus down since before the answers picks none. The mouse
             // may be beside the touch screen: in widescreen the plates go further.
-            const bool mouse_down = ldown && ptr_wid == main_win_id;
+            const bool tapped = phone_mode && SDL_GetTicks() < phone_tap_until;
+            const bool mouse_down = (ldown && ptr_wid == main_win_id) || tapped;
             const bool pen_down = mouse_down || in.touching;
             if (pen_down && !dialogue_touching) {
-                SDL_FPoint at = {mx, my};
+                SDL_FPoint at = tapped ? phone_tap : SDL_FPoint{mx, my};
                 if (!mouse_down) {
                     const SDL_FRect &to = layout.rect[1];
                     stylus_draw_point(float(in.touch_x + in.touch_beside), float(in.touch_y), to.x, to.y, to.w, to.h, layout.src[1].x, layout.src[1].w, at.x, at.y);
@@ -6074,7 +6129,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (live) {
             const bool ours = !photo_st.active && !goal_replay::active();
-            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && !s.second_window ? pause_menu::theme_look() : 0, layout.shown[1]); // the second window shows the game's own menus
+            // Android counts a window in the screen's own dots, several to a point. NTR_PHONE_SCALE says how many, for the tests.
+            static const char *const asked_scale = std::getenv("NTR_PHONE_SCALE");
+            const float dots = std::max(1.0f, asked_scale && !native_phone ? float(std::atof(asked_scale)) : SDL_GetWindowDisplayScale(window) / std::max(0.1f, SDL_GetWindowPixelDensity(window)));
+            const bool fits = !phone_mode || pause_menu::page_fits(layout.phone_safe.w / dots, layout.phone_safe.h / dots);
+            if (phone_mode) pause_menu::set_page_touch({!phone_gamepad, layout.phone_safe.x, layout.phone_safe.y, layout.phone_safe.w, layout.phone_safe.h});
+            game::pages::set_on(ours && game::button_play::native_match.load(std::memory_order_relaxed), ours && !s.second_window && fits ? pause_menu::theme_look() : 0, layout.shown[1]); // the second window shows the game's own menus
         }
         draw_page(live);
         if (layout.shown[1] && !photo_st.active && (!page.shown || page.view.behind)) {

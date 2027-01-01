@@ -77,6 +77,14 @@ The pictures are `a_field/gmap_b_NN.arc`, the largest texture of each (Japan in 
 The names on the page move apart when they touch. The game's picture is on the other screen there, so the page's light is the small screen's. Between two maps it stays lit. A click puts the place in the screen, then presses A.
 Seen on 2027-01-01: every map that opens, its places opened in memory, by buttons, Inazuma in French; the four looks; by mouse, German and Japanese, from 480 x 800 to 1280 x 720; going for real to the caravan, out of it, then to a place by a click. Not seen: a real gamepad or touch screen.
 
+**On a phone** a lying one shows these pages, an upright one the game's two screens (`page_fits`). `PageFinger` (`phone_controls.h`) makes a
+tap a click when it is lifted, and one that moves a player dragged or a list that goes with it; Android's Back is B over a page and the pause
+menu on the field. The sheet keeps to what the notch leaves, its keys become buttons. `NTR_PHONE_CUT=left,top,right,bottom` makes a notch and
+`NTR_PHONE_SCALE` a display's scale, for a test. Seen on 2027-01-01 on a PC at 900 x 405 (most pages, the four looks for the menu), a finger
+simulated. Not seen: a shop, a real phone, a tablet.
+
+A formation chosen for a battle of four on its page was seen on the pitch at the kick-off, and the battle played to its end.
+
 A sheet shrinks as a whole: under 1280 x 720, its small letters do too (`g_small_text`), or a name would need more room than its card has.
 
 ## How it works

@@ -3881,9 +3881,17 @@ void draw_states_page() {
     const ImU32 empty[2] = {!g_look ? rgba(27, 47, 94) : orange_look() ? kEmberDeep : g_look->empty[0],
                             !g_look ? rgba(13, 24, 56) : orange_look() ? kEmberList : g_look->empty[1]};
     const float width = ImGui::GetContentRegionAvail().x;
-    const int columns = width < U(520) ? 2 : 3;
+    // On a small screen the letters stop shrinking before the cards do: wider cards, taller words.
+    const bool tight = text_px(g_st.fonts.text, 12) > U(12) * 1.15f * 1.25f * line_per_em(g_st.fonts.text);
+    SkMetrics press = metrics(SkSize::Sm);
+    if (tight) press.height = 44; // a finger
+    const float buttons = sk_width(ui::L("Save"), "save", SkSize::Sm) + sk_width(ui::L("Load"), "refresh", SkSize::Sm) + U(32);
+    int columns = width < U(520) ? 2 : 3;
+    while (tight && columns > 1 && (width - U(14) * float(columns - 1)) / float(columns) < buttons) columns--;
+    const float sub_y = std::max(U(28), U(8) + text_size(g_st.fonts.label, 14, "Ag").y);
+    const float words_h = std::max(U(52), sub_y + text_size(g_st.fonts.text, 12, "Ag").y + U(4));
     const float gap = U(14), card_w = (width - gap * float(columns - 1)) / float(columns);
-    const float thumb_h = std::floor(card_w * 0.5f), card_h = thumb_h + U(52) + U(44);
+    const float thumb_h = std::floor(card_w * (columns > 1 ? 0.5f : 0.3f)), card_h = thumb_h + words_h + U(14) + U(press.height);
     static int asked = 0; // the slot whose replacement, loading or erasing is being confirmed
     enum Ask { kNone, kReplace, kLoad, kDelete };
     Ask ask_now = kNone;
@@ -3949,15 +3957,15 @@ void draw_states_page() {
         // a long translation is drawn smaller rather than cut
         const float sub_px = text_px(g_st.fonts.text, 12), sub_w = text_size(g_st.fonts.text, 12, sub.c_str()).x;
         dl->AddText(g_st.fonts.text, sub_px * std::clamp((card_w - U(24)) / std::max(sub_w, 1.0f), 0.75f, 1.0f),
-                    ImVec2(lo.x + U(12), lo.y + thumb_h + U(28)), kMute, sub.c_str());
+                    ImVec2(lo.x + U(12), lo.y + thumb_h + sub_y), kMute, sub.c_str());
         dl->PopClipRect();
         // the buttons, sharing the width by the length of their labels (between 40 and 60 %)
         ImGui::PushID(number);
-        const float pair = card_w - U(24) - U(8), by = hi.y - U(12) - U(30);
+        const float pair = card_w - U(24) - U(8), by = hi.y - U(12) - U(press.height);
         const float ws = sk_width(ui::L("Save"), "save", SkSize::Sm), wl = sk_width(ui::L("Load"), "refresh", SkSize::Sm);
         const float bw = pair * std::clamp(ws / (ws + wl), 0.4f, 0.6f), lw = pair - bw;
         ImGui::SetCursorScreenPos(ImVec2(lo.x + U(14), by));
-        if (sk(ui::L("Save"), "save", chosen ? Tone::On : Tone::Glass, SkSize::Sm, bw, false, "##save")) {
+        if (sk_custom(ui::L("Save"), "save", chosen ? Tone::On : Tone::Glass, press, bw, false, "##save")) {
             if (st.text.empty()) {
                 choose(Action::SaveState, number);
             } else {
@@ -3967,7 +3975,7 @@ void draw_states_page() {
         }
         ImGui::SetCursorScreenPos(ImVec2(lo.x + U(14) + bw + U(8), by));
         ImGui::BeginDisabled(!st.loadable);
-        if (sk(ui::L("Load"), "refresh", Tone::Glass, SkSize::Sm, lw, false, "##load")) {
+        if (sk_custom(ui::L("Load"), "refresh", Tone::Glass, press, lw, false, "##load")) {
             asked = number;
             ask_now = kLoad;
         }
@@ -3997,7 +4005,7 @@ void draw_states_page() {
     ImGui::Dummy(ImVec2(width, 0));
     std::string remark = ui::L("A quick save keeps the game exactly as it is. It does not replace the game's own save.");
     const std::string save_keys = bound_keys(SC_SAVE_STATE), load_keys = bound_keys(SC_LOAD_STATE);
-    if (!save_keys.empty() && !load_keys.empty()) {
+    if (!g_phone_mode && !save_keys.empty() && !load_keys.empty()) {
         remark += std::string(" ") + ui::L("During the game: ") + save_keys + " " + ui::L("saves") + ", " + load_keys + " " +
                   ui::L("loads (the yellow slot).");
     }
@@ -4499,11 +4507,15 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
 namespace {
 void forget_dialogue_faces(); // dialogue_box.h
 void forget_page_pictures();  // page_kit.h
+void forget_page_drag();
 void trim_page_pictures();
 SDL_Texture *page_picture(SDL_Renderer *renderer, uint32_t id, const game::TeamPicture &picture, int w = game::kTeamPictureSize, int h = game::kTeamPictureSize);
 }
 
-void forget_page() { forget_page_pictures(); }
+void forget_page() {
+    forget_page_pictures();
+    forget_page_drag();
+}
 
 void shutdown() {
     if (!g_st.initialized) return;
@@ -4829,9 +4841,9 @@ struct Dressed {
     }
 };
 
-// [video] theme. Inazuma is this menu's own look; high contrast keeps its own colours, and the phone its own menu.
+// [video] theme. Inazuma is this menu's own look; high contrast keeps its own colours.
 const ThemeLook *pause_look() {
-    if (!themes_offered() || g_high_contrast || g_phone_mode) return nullptr;
+    if (!themes_offered() || g_high_contrast) return nullptr;
     for (const ThemeLook &look : kLooks)
         if (settings().theme == look.name) return &look;
     return nullptr;
@@ -6185,6 +6197,11 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 
 namespace frontend::pause_menu {
 
+void set_page_touch(const PageTouch &touch) { g_kit.touch = touch; }
+namespace {
+void forget_page_drag() { g_form_drag = {}, g_team_drag = {}; }
+}
+bool page_dragging() { return g_form_drag.place >= 0 || g_team_drag.place >= 0 || g_team_drag.bar; }
 bool touch_alone() { return SDL_HasScreenKeyboardSupport() && !SDL_HasKeyboard(); }
 int theme_look() { return !themed_menus() ? 0 : sheet_theme() == MenuTheme::Arcade ? 1 : 2; }
 

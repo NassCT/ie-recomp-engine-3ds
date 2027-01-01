@@ -156,7 +156,17 @@ struct PageMouse {
     bool clicked = false, menu = false; // the left button, the right one, just pressed
     bool held = false;                  // the left one is down
     bool lost = false;                  // it was let go where the window could not see it
+    bool grab = false, along = false;   // a finger starts to move: it takes what can be dragged and clicks nothing; `along`: up or down, as a list goes
 };
+// How the pages show on a phone: for a finger (no keys drawn, larger places to touch), in the part of the window nothing of the phone covers.
+struct PageTouch {
+    bool finger = false;
+    float x = 0, y = 0, w = 0, h = 0; // w 0: the whole window
+};
+void set_page_touch(const PageTouch &touch);
+bool page_dragging(); // the last picture of a page has something that follows the finger
+// Whether a page can be read there: on an upright phone its words would be a few pixels high, the game's own two screens are larger.
+inline bool page_fits(float w, float h) { return w >= 1280 * 0.42f && h >= 720 * 0.42f; }
 // One of the port's own pages (game/pages.h) over the whole window. `scene`: the game's small screen, for a page that
 // shows its 3D. Returns the area the mouse did something on, -1: none.
 // The look the game's own menus have: 0: none, 1: the arcade one, 2: one with cards.
