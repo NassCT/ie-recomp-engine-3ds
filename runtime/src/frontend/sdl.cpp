@@ -5046,10 +5046,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
     int dialogue_pressed = -1;
     SDL_Point dialogue_press{};
+    // The box in the look of the pages: not in a match, whose display is the game's, nor on a phone.
+    auto themed_talk = [&] { return themed_menus() && !phone_mode && !s.second_window && !game::button_play::in_match(); };
     auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
         draw_over(dialogue_over, at, live, [&] { return game::dialogue_view::shown(dialogue_shown); }, [&](const SDL_FRect &area) {
             std::vector<SDL_FRect> none;
-            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none);
+            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none, themed_talk());
         });
     };
     // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
@@ -6567,9 +6569,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface or in a theme; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on((game::button_play::native_match.load(std::memory_order_relaxed) || themed_talk()) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
