@@ -31,6 +31,10 @@ int main() {
     m.text(d::kMapLabel, "mr10b05_mn");
     assert(d::where(m).place == d::Place::Day && d::cold(d::where(m).name()));
     assert(!d::where(m).match);
+    m.text(d::kMap, "mr88i04"); // the stands, while the minimap stays on the pitch of a stadium, and only then
+    assert(d::where(m).place == d::Place::None);
+    m.text(d::kMapLabel, "mr20i04_mn");
+    assert(d::where(m).place == d::Place::Day && d::where(m).name() == "mr88i04");
     m.bytes[d::kScene] = 2; // a match: the pitch says where, whatever the town around
     assert(d::where(m).place == d::Place::None);
     m.text(d::kPitch, "mf03g11");
@@ -45,7 +49,9 @@ int main() {
     assert(d::where(m).place == d::Place::None);
 
     // interiors, the Sea Turtle's own mist, Mount Magnitude, unknown and cut names stay as they are
-    for (const char *map : {"mr02i05", "mr33b11", "mr33b20", "mr34b12", "mr32b14", "mr31b16", "mr99b99", "mr02b0", " mr02b0", "02b05 m", ""})
+    for (const char *map : {"mr20i04", "mr21i03", "mr29i01", "mr32i01"}) assert(d::stadium(map) && d::place_of(map) == d::Place::Day);
+    assert(!d::stadium("mr33i01") && !d::stadium("mr20i05") && !d::stadium("mr02b07"));
+    for (const char *map : {"mr33i01", "mr34i01", "mr35i02", "mr02i05", "mr33b11", "mr33b20", "mr34b12", "mr32b14", "mr31b16", "mr99b99", "mr02b0", " mr02b0", "02b05 m", ""})
         assert(d::place_of(map) == d::Place::None);
     assert(d::place_of("mr01b07") == d::Place::Day && d::place_of("mr88b51") == d::Place::Day);
     assert(d::place_of("mr02b91") == d::Place::Evening && d::place_of("mr88b03") == d::Place::Evening);
