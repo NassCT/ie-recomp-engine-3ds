@@ -277,8 +277,11 @@ together and start writing it, `0x15F13C` until it answers 0. The game writes fr
 the file of the computer could not be written; the page asks `save_on_disk()` (`game/save_store.h`; not with
 `NTR_SAVE_FORMAT=console`) and says so. What the game knows of its save is in its memory, so a savestate brings back that of
 its time: the page puts there the one of the disk whenever it opens, a state is loaded or a save ends. It is at `0x08B41C74`, as in the file from 0x40 ([`IE3-SAVE.md`](IE3-SAVE.md)), all
-zeros when there is none. The screen is also the title's, the story's and the exchanges'
-(`0x08B41D18` + 276 is not 0): there it stays the game's own.
+zeros when there is none.
+
+`0x08B41D18` + 276 says what the screen is for: 0 the field's menu, 1 the story, which offers to save (`0x307E` 1 of its scripts), others
+the title and the exchanges, where it stays the game's own. For the story the game opens it on its question (+13 is 12, and "No" is
+chosen) in place of its card; the page is the same and, leaving it with or without saving, the story goes on. In the themes only.
 
 ## Shops
 

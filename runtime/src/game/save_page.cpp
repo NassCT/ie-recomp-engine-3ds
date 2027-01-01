@@ -36,14 +36,15 @@ constexpr Screen::Where kSave = {
     .ready = 4,
     .state = 12,
     .state_size = 1,
-    .plain = 1, // the card alone, no question
+    .plain = ~0u, // in_plain
     .themed = true,
 };
 constexpr uint32_t kImage = 648; // of the screen: the address of the room where the game puts its save together
 
-// How the screen is asked for: 0 from the field's menu. The title's load, the story's own question and the exchanges are
-// others, with the game's screen.
-constexpr uint32_t kUse = kAsked + 276;
+// How the screen is asked for: 0 from the field's menu, 1 by the story, which offers to save: the same, but that it opens on
+// the question and not on its card alone. The title's load and the exchanges are others, with the game's screen.
+constexpr uint32_t kUse = kAsked + 276, kByStory = 1;
+constexpr uint32_t kDoes = 13, kCard = 1, kQuestion = 12; // of the screen, a byte: what it does
 
 constexpr uint32_t kManager = 0x08B22958u, kBeingWritten = kManager + 0x2048; // the save's; a byte
 
@@ -84,7 +85,13 @@ public:
     SaveScreen() : PageScreen(kSave) {}
 
 private:
-    bool wanted(uint32_t) const override { return !memory.u8(kUse); }
+    bool wanted(uint32_t) const override { return !memory.u8(kUse) || (by_story() && look()); } // the story's in the themes alone
+    bool stays(uint32_t) const override { return !by_story() || look(); }
+    bool in_plain(uint32_t screen) const override {
+        const uint32_t does = memory.u8(screen + kDoes);
+        return does == kCard || (by_story() && does == kQuestion);
+    }
+    static bool by_story() { return memory.u8(kUse) == kByStory; }
 
     // What the game knows of its save, from the disk: a savestate has brought the one of then, or the last one was not
     // written after all.
