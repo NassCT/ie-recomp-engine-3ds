@@ -1524,6 +1524,22 @@ SDL_ScaleMode scale_mode() {
     }
 }
 
+// A picture of its window's shape, or nearly, fills it (fills_window); bars around the others.
+SDL_RendererLogicalPresentation whole_or_bars(SDL_Renderer *r, float w, float h) {
+    int out_w = 0, out_h = 0;
+    return r && SDL_GetRenderOutputSize(r, &out_w, &out_h) && fills_window(float(out_w), float(out_h), w, h)
+               ? SDL_LOGICAL_PRESENTATION_STRETCH
+               : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+}
+
+// The window may have another shape since the picture was given its place.
+void keep_presentation(SDL_Renderer *r, SDL_RendererLogicalPresentation wanted) {
+    int w = 0, h = 0;
+    SDL_RendererLogicalPresentation now = SDL_LOGICAL_PRESENTATION_DISABLED;
+    if (SDL_GetRenderLogicalPresentation(r, &w, &h, &now) && now != SDL_LOGICAL_PRESENTATION_DISABLED && now != wanted)
+        SDL_SetRenderLogicalPresentation(r, w, h, wanted);
+}
+
 // Window pixels per logical unit of a renderer drawing with a letterboxed logical presentation
 // (1 when there is none): screen rects are in logical units, the minification test needs pixels.
 float output_pixels_per_unit(SDL_Renderer *r) {
@@ -2455,13 +2471,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return !phone_mode && !s.second_window && (layout == "stacked" || layout == "side-by-side");
     };
     int applied_window_scale = 0; // the window_scale the window was last sized to (0: none)
-    auto main_presentation = [&] {
-        return s.integer_scale && scaled_layout() ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-                                                  : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    };
-    auto sub_presentation = [&] {
-        return s.integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-    };
     // start at about 85% of the desktop (the image scales with the window)
     float scale = 2.0f;
     SDL_Rect usable;
@@ -2504,6 +2513,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // with the GPU renderer, the window's renderer shares its device, so GPU-rendered frames are
     // shown without copies
     SDL_Renderer *renderer = nullptr;
+    auto main_presentation = [&] {
+        return s.integer_scale && scaled_layout() ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                                                  : whole_or_bars(renderer, layout.w, layout.h);
+    };
     SDL_GPUDevice *device = nullptr;
     std::string created_api;
     bool created_gpu = false;
@@ -2848,6 +2861,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         bool gpu_shared = false;
         float logical_w = float(BOTTOM_WIDTH);
     } sub;
+    auto sub_presentation = [&] {
+        return s.integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                               : whole_or_bars(sub.renderer, sub.logical_w, float(SCREEN_HEIGHT));
+    };
 
     bool paused = false;
     // The pause shortcut (as on DS): the game stops without the menu, the picture dimmed with
@@ -3097,6 +3114,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_SetRenderLogicalPresentation(sub.renderer, int(std::lround(sub.logical_w)), SCREEN_HEIGHT,
                                              sub_presentation());
         }
+        keep_presentation(sub.renderer, sub_presentation());
         SDL_Texture *draw_tex = nullptr;
         if (shown_gpu_raw[sec] && sub.gpu_shared && second_win::valid_frame_dims(shown_gpu_w[sec], shown_gpu_h[sec])) {
             sub.shown_gpu_raw = shown_gpu_raw[sec];
@@ -6002,6 +6020,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             movie_until = SDL_GetTicks() + 300;
         }
         if (!paused) movie_shown = SDL_GetTicks() < movie_until;
+        keep_presentation(renderer, main_presentation());
         const float px_per_unit = output_pixels_per_unit(renderer);
         // Only the space behind the two unchanged game screens; no image filter.
         if (phone_mode && layout.phone_visible && !paused && !photo_st.active) SDL_SetRenderDrawColor(renderer, 5, 12, 27, 255);

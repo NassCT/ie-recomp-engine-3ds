@@ -31,28 +31,14 @@ inline bool is_second_window_layout_alias(const std::string &layout_lc) {
     return layout_lc == "second_window" || layout_lc == "second-window" || layout_lc == "separate";
 }
 
-// Largest rectangle of `aspect` (width / height) centered inside `box`.
-inline Rect fit_aspect(const Rect &box, float aspect) {
-    if (box.w <= 0.0f || box.h <= 0.0f || !(aspect > 0.0f) || !std::isfinite(aspect)) {
-        return {box.x, box.y, 0.0f, 0.0f};
-    }
-    float w = box.w;
-    float h = w / aspect;
-    if (h > box.h) {
-        h = box.h;
-        w = h * aspect;
-    }
-    return {box.x + (box.w - w) * 0.5f, box.y + (box.h - h) * 0.5f, w, h};
-}
-
 // Centers a single 3DS screen (width `screen_w`, height `screen_h`) inside a window of
-// `win_w` x `win_h` pixels with exact aspect-ratio preservation.
+// `win_w` x `win_h` pixels, at its own shape (canvas_in_window).
 inline Rect fit_single_screen(float win_w, float win_h, float screen_w, float screen_h = float(SCREEN_HEIGHT)) {
     win_w = std::max(win_w, 1.0f);
     win_h = std::max(win_h, 1.0f);
     screen_w = (screen_w >= 1.0f && std::isfinite(screen_w)) ? screen_w : float(BOTTOM_WIDTH);
     screen_h = (screen_h >= 1.0f && std::isfinite(screen_h)) ? screen_h : float(SCREEN_HEIGHT);
-    return fit_aspect({0.0f, 0.0f, win_w, win_h}, screen_w / screen_h);
+    return canvas_in_window(win_w, win_h, screen_w, screen_h);
 }
 
 // Computes an initial resizable window size for the secondary screen (default ~2x-3x native,
@@ -142,11 +128,9 @@ struct TouchRouter {
         } else if (window_id == main_window_id) {
             if (clamp && main_layout.shown[1] && main_layout.rect[1].w > 0.0f && main_layout.rect[1].h > 0.0f &&
                 main_win_w > 0.0f && main_win_h > 0.0f && main_layout.w > 0.0f && main_layout.h > 0.0f) {
-                const float scale = std::min(main_win_w / main_layout.w, main_win_h / main_layout.h);
-                const float vp_x = (main_win_w - main_layout.w * scale) * 0.5f;
-                const float vp_y = (main_win_h - main_layout.h * scale) * 0.5f;
-                const float lx = (wx - vp_x) / scale;
-                const float ly = (wy - vp_y) / scale;
+                const Rect at = canvas_in_window(main_win_w, main_win_h, main_layout.w, main_layout.h);
+                const float lx = (wx - at.x) * main_layout.w / at.w;
+                const float ly = (wy - at.y) * main_layout.h / at.h;
                 const Rect &r = main_layout.rect[1];
                 const Rect &c = main_layout.src[1];
                 const float nx = std::clamp((lx - r.x) / r.w, 0.0f, 1.0f);
