@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace pica {
 
@@ -38,25 +39,46 @@ private:
     float ylo_ = 0.0f, yhi_ = 0.0f;
 };
 
-// A page of Inazuma Eleven GO opened during a match (Items, in a time-out): the game still draws the pitch in 3D, whole
-// under the page. Its background and the bar of its buttons tell it: pictures, each from one side to the other.
+// A page of Inazuma Eleven GO over a match: Items, in a time-out, and before the kick-off the two teams' names, then their
+// players. The game still draws the pitch in 3D, whole under the page. A picture from edge to edge tells it, that either
+// nothing shows through (`solid`) or that has the bar of a page's buttons, one more picture from one side to the other.
 class CoveredScene {
 public:
-    void world() { background_ = bar_ = false; } // a 3D draw: what came before is under it
-    void add(float xlo, float xhi, float ylo, float yhi, bool picture) {
-        if (!picture || ylo > -0.999f || yhi < 0.999f || ylo < -1.05f || yhi > 1.05f || xlo > -0.999f) return;
+    void world() { background_ = bar_ = solid_ = false; } // a 3D draw: what came before is under it
+    void add(float xlo, float xhi, float ylo, float yhi, bool picture, bool solid = false) {
+        if (!picture || !across(xlo, ylo, yhi)) return;
         background_ |= xhi >= 0.999f;
+        solid_ |= xhi >= 0.999f && solid;
         bar_ |= xhi < 0.0f;
     }
+    // Whether a draw may be the background: only then is its picture worth looking at.
+    static bool whole(float xlo, float xhi, float ylo, float yhi) { return across(xlo, ylo, yhi) && xhi >= 0.999f; }
     bool finish() {
-        const bool covered = background_ && bar_;
+        const bool covered = background_ && (bar_ || solid_);
         world();
         return covered;
     }
 
 private:
-    bool background_ = false, bar_ = false;
+    static bool across(float xlo, float ylo, float yhi) {
+        return ylo <= -0.999f && yhi >= 0.999f && ylo >= -1.05f && yhi <= 1.05f && xlo <= -0.999f;
+    }
+    bool background_ = false, bar_ = false, solid_ = false;
 };
+
+// Whether nothing shows through a picture of the touch screen's 320 x 240, in a texture of 512 x 256 or 256 x 512: read at
+// some thirty places, all in the picture whichever corner it starts from. `format`: the 3DS's, of which RGB8, RGB565 and
+// ETC1 have no alpha; any other than RGBA8 is not looked into.
+inline bool solid_picture(const uint8_t *texels, uint32_t width, uint32_t height, uint32_t format) {
+    if (format == 1 || format == 3 || format == 12) return true;
+    if (!texels || format != 0 || std::max(width, height) != 512 || std::min(width, height) != 256) return false;
+    for (uint32_t along = 24; along < 40; along += 3) // tiles of 8 x 8
+        for (uint32_t across = 2; across < 30; across += 5) {
+            const uint32_t tile = width == 512 ? across * 64 + along : along * 32 + across;
+            if (texels[tile * 64 * 4] != 255) return false; // alpha comes first
+        }
+    return true;
+}
 
 // The same for the pitch of a match, wider than the 4:3 picture: beside a touchline it can end before the edge of a wide
 // window. Left as they are without one.
