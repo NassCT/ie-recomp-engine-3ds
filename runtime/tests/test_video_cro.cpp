@@ -325,6 +325,43 @@ static void test_pool_lifecycle_and_early_shutdown() {
         CHECK(ran == 1);
     }
 
+    // Each lane is run once, whoever takes it, and a job ends only when all its lanes have.
+    {
+        Pool p(8);
+        bool once = true;
+        for (int iter = 0; iter < 5000; iter++) {
+            std::atomic<int> ran[8] = {};
+            p.run_lanes([&](int lane, int total) {
+                if (total == p.lane_count() && lane >= 0 && lane < 8) ran[lane].fetch_add(1, std::memory_order_relaxed);
+            });
+            for (int lane = 0; lane < p.lane_count(); lane++) once &= ran[lane].load(std::memory_order_relaxed) == 1;
+        }
+        CHECK(once);
+    }
+
+    // An exception on the calling thread goes up once the lanes begun are over, and the pool still works.
+    {
+        Pool p(4);
+        const auto caller = std::this_thread::get_id();
+        for (int iter = 0; iter < 200; iter++) {
+            std::atomic<bool> caller_has_one{false};
+            try {
+                p.run_lanes([&](int, int) {
+                    if (std::this_thread::get_id() == caller) {
+                        caller_has_one.store(true, std::memory_order_release);
+                        throw 1;
+                    }
+                });
+                CHECK(!caller_has_one.load(std::memory_order_acquire));
+            } catch (int) {
+                CHECK(caller_has_one.load(std::memory_order_acquire));
+            }
+            std::atomic<int> ran{0};
+            p.run_lanes([&](int, int) { ran.fetch_add(1, std::memory_order_relaxed); });
+            CHECK(ran.load() == p.lane_count());
+        }
+    }
+
     // Concurrent shutdown while a batch is actively running must finish the batch without deadlock.
     for (int iter = 0; iter < 10; iter++) {
         Pool p(4);
