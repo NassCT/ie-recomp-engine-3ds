@@ -300,6 +300,7 @@ struct ScreenLayoutInput {
     bool top_3d_focus = false; // dynamic Top promotion during Top-3D Hissatsu/cutscenes (Hybrid & Single only)
     // Inazuma Eleven GO moves its action from one screen to the other: the screen that has it (top_3d_focus) takes
     // the first place in every layout, and the small screen stays at the top, off the dialogues and the task's line.
+    bool fixed_places = false;   // Inazuma Eleven GO: a picture that widens or not moves nothing (stacked, side by side)
     bool action_first = false;
     bool film_words = false; // ... and the bottom screen has a film's words only: over the film's lower edge, as subtitles
     bool one_picture = false; // ... and the two screens are one tall page: whole, in the middle of the window
@@ -373,6 +374,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         (in.bottom_width >= 1.0f && std::isfinite(in.bottom_width)) ? in.bottom_width : float(BOTTOM_WIDTH);
     const float W[2] = {top_w, bot_w};
     const float H = float(SCREEN_HEIGHT);
+    const float wide = in.fixed_places ? shape_width(in.widescreen_shape) : 0.0f;
+    const float S[2] = {std::max(W[0], wide), std::max(W[1], wide)}; // the place each one has, its picture in the middle
     out.src[0] = {0.0f, 0.0f, W[0], H};
     out.src[1] = {0.0f, 0.0f, W[1], H};
     out.alpha[0] = out.alpha[1] = 1.0f;
@@ -384,7 +387,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         const int primary = in.swap_screens != (in.action_first && in.top_3d_focus) ? 0 : 1;
         const int secondary = 1 - primary;
         // the window keeps its shape when the action changes screens
-        out.w = in.action_first ? std::max(W[0], W[1]) : W[primary];
+        out.w = in.action_first ? std::max(W[0], W[1]) : S[primary];
         out.h = H;
         out.rect[primary] = {(out.w - W[primary]) / 2, 0.0f, W[primary], H};
         out.rect[secondary] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -408,7 +411,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
     if (in.layout == "stacked") {
         const int top = in.swap_screens != (in.action_first && !in.top_3d_focus) ? 1 : 0;
         const int bot = 1 - top;
-        out.w = std::max(W[0], W[1]);
+        out.w = std::max(S[0], S[1]);
         out.h = 2.0f * H;
         out.rect[top] = {(out.w - W[top]) * 0.5f, 0.0f, W[top], H};
         out.rect[bot] = {(out.w - W[bot]) * 0.5f, H, W[bot], H};
@@ -421,10 +424,10 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         constexpr float kGap = 4.0f;
         const int left = in.swap_screens != (in.action_first && !in.top_3d_focus) ? 1 : 0;
         const int right = 1 - left;
-        out.w = W[left] + kGap + W[right];
+        out.w = S[left] + kGap + S[right];
         out.h = H;
-        out.rect[left] = {0.0f, 0.0f, W[left], H};
-        out.rect[right] = {W[left] + kGap, 0.0f, W[right], H};
+        out.rect[left] = {(S[left] - W[left]) * 0.5f, 0.0f, W[left], H};
+        out.rect[right] = {S[left] + kGap + (S[right] - W[right]) * 0.5f, 0.0f, W[right], H};
         out.shown[0] = out.shown[1] = true;
         out.first = left;
         return out;

@@ -58,6 +58,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.gpu_renderer == true);
     CHECK(v.camera_zoom == 100);
     CHECK(v.volume == 35);
+    CHECK(v.music_volume == 100 && v.effects_volume == 100 && !v.game_levels_read);
     CHECK(v.mute == false);
     CHECK(v.mute_unfocused == false);
     CHECK(v.ui_language == "en");
@@ -237,6 +238,18 @@ static void test_fps_cap_filter_icons_and_pip() {
         IniFile ic;
         ic.parse(std::string("[ui]\nbutton_icons = ") + choice + "\n");
         CHECK(load_ie_values(ic, 16.0f / 9.0f, 60.0f).button_icons == choice);
+    }
+
+    // « 3D drawn by »: the processor, whatever the api; the choice stays with an api that cannot use the card.
+    {
+        IniFile doc;
+        doc.parse("[video]\napi = vulkan\nrenderer = software\n");
+        IeConfigValues by = load_ie_values(doc, 16.0f / 9.0f, 60.0f);
+        CHECK(by.processor_3d && !by.gpu_renderer);
+        by.api = "opengl", by.processor_3d = false;
+        store_ie_values(doc, by);
+        CHECK(doc.get("video", "renderer", "") == "gpu");
+        CHECK(!load_ie_values(doc, 16.0f / 9.0f, 60.0f).gpu_renderer);
     }
 
     // Metal GPU backend API choice accepted and enables gpu_renderer
@@ -426,6 +439,9 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.ctr_language == 2);
 
     v.volume = 60;
+    v.music_volume = 45;
+    v.effects_volume = 0;
+    v.game_levels_read = true;
     v.widescreen_mode = "21:9";
     v.fps_cap = 30;
     CHECK(v.show_fps); // on at first
@@ -450,6 +466,7 @@ static void test_preserves_comments_and_unknown_keys() {
     reloaded.parse(out);
     IeConfigValues v2 = load_ie_values(reloaded, 16.0f / 9.0f, 60.0f);
     CHECK(v2.volume == 60);
+    CHECK(v2.music_volume == 45 && v2.effects_volume == 0 && v2.game_levels_read);
     CHECK(v2.resolution_3d_auto == true);
     CHECK(v2.resolution_3d == 2);
     CHECK(v2.widescreen_mode == "21:9");
@@ -752,6 +769,7 @@ static void test_display_extras_and_stylus() {
     CHECK(v.cursor_stick == "right");
     CHECK(v.cursor_speed == 4);
     CHECK(v.cursor_acceleration == true);
+    CHECK(v.rumble == "off");
     CHECK((v.gamepad["touch"] == std::vector<std::string>{"leftstick"}));
     CHECK((v.gamepad["touch_tap"] == std::vector<std::string>{"rightstick"}));
     CHECK(v.gamepad["swap_screens"].empty());
@@ -851,16 +869,22 @@ static void test_defaults_move_once() {
 
 static void test_daylight_config() {
     IniFile ini;
-    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n");
+    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n[gamepad]\nrumble = Strong\n");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off"); // hidden without the trials
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "1");
 #else
     setenv("NTR_TRIALS", "1", 1);
 #endif
     auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
-    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog");
+    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog" && v.rumble == "strong");
+    v.rumble = "light";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "light");
+    ini.set("gamepad", "rumble", "earthquake");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off");
     v.sky_time = v.sky_weather = "dynamic";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
@@ -982,6 +1006,15 @@ static void test_theme() {
         {"white", "victory_light"}, {"snow", "victory_light"}, {"night", "inazuma"}, {"other", "inazuma"},
         {" Victory_Dark ", "victory_dark"}, {"", "inazuma"}};
     for (const auto &[written, read] : older) CHECK(normalize_theme(written) == read);
+    // The console's menus unless asked for, and no line for who never chose.
+    CHECK(!load_ie_values(untouched, 16.f / 9.f, 60.f).modern_menus && !untouched.has("video", "game_menus"));
+    for (const char *menus : {"modern", "original"}) {
+        ini.set("video", "game_menus", menus);
+        const auto v = load_ie_values(ini, 16.f / 9.f, 60.f);
+        CHECK(v.modern_menus == (std::string(menus) == "modern"));
+        store_ie_values(ini, v);
+        CHECK(ini.get("video", "game_menus", "") == menus);
+    }
 }
 
 static void test_damaged_file() {

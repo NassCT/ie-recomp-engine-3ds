@@ -50,6 +50,8 @@ constexpr Line kInventory[] = {{Item::Items}, {Item::Equipment}, {Item::Techniqu
 constexpr Line kFormation[] = {{Item::Match, 0, 0, 794}, {Item::Battle, 0, 0, 105}, {Item::Connect, 0, 0, 385}, {Item::Connect, 0, 0, 386}, {Item::Connect, 0, 0, 387}};
 constexpr Line kInfo[] = {{Item::Blog, 6},    {Item::Organise, 18, 21}, {Item::Binder, 7},       {Item::TechniqueBinder, 17},
                           {Item::Status, 1},  {Item::Kits, 10},         {Item::ConnectInfo, 11}, {Item::Standings, 12}};
+// Bomb Blast and Lightning Bolt: what came with Ogre is not there.
+constexpr Line kShortInfo[] = {{Item::Blog, 6}, {Item::Binder, 7}, {Item::Status, 1}, {Item::Kits, 10}, {Item::ConnectInfo, 11}, {Item::Standings, 12}};
 constexpr Line kOrganise[] = {{Item::Match, 20}, {Item::Connect, 21}, {Item::Connect, 22}, {Item::Connect, 23}};
 constexpr Line kSystem[] = {{Item::Records, 19}, {Item::Help, 2}, {Item::Settings, 3}};
 constexpr List kLists[] = {{kMainList, 435, 436, kMain, int(std::size(kMain))},
@@ -58,9 +60,18 @@ constexpr List kLists[] = {{kMainList, 435, 436, kMain, int(std::size(kMain))},
                            {17, 444, 445, kInfo, int(std::size(kInfo))},
                            {21, 447, 448, kOrganise, int(std::size(kOrganise))},
                            {19, 449, 450, kSystem, int(std::size(kSystem))}};
+constexpr List kShortInfoList = {17, 444, 446, kShortInfo, int(std::size(kShortInfo))};
 constexpr uint16_t kPointWords[2] = {58, 59};
 
+constexpr uint32_t kIsOgre = kModule + 0x182C18u; // (): the cartridge is Team Ogre Attacks!
+std::atomic<bool> g_ogre{true};
+void ask_cartridge(const native::Game &game) {
+    static const bool ogre = game(kIsOgre, {}) != 0; // it never changes
+    g_ogre.store(ogre, std::memory_order_relaxed);
+}
+
 const List *list_of(uint32_t kind) {
+    if (kind == kShortInfoList.kind && !g_ogre.load(std::memory_order_relaxed)) return &kShortInfoList;
     for (const List &list : kLists)
         if (list.kind == kind) return &list;
     return nullptr;
@@ -192,6 +203,7 @@ constexpr uint32_t kA = 1, kB = 2, kRight = 0x10, kLeft = 0x20, kUpDown = 0xC0;
 // the list of a line and Left leaves it: in the game they do nothing here.
 bool menu_frame(Ctx *ctx, uint32_t, RecompFn) {
     if (!drawn()) return false;
+    ask_cartridge({ctx});
     int area;
     {
         std::lock_guard lk(g_lock); // never held while the game runs
@@ -258,14 +270,13 @@ void read_team(const native::Game &game, MenuTeam &out) {
     if (out.emblem.id != kEmblemId + uint32_t(emblem)) out.emblem = team_emblem(emblem), out.emblem.id = kEmblemId + uint32_t(emblem);
 }
 
-constexpr uint32_t kWalkers = roster::kMatch + 0x4CC; // the uids of the four who walk with the hero, two bytes each
-
+// The four who walk with the hero.
 void read_walkers(MenuWalker (&out)[4]) {
     const roster::Shirt shirt = roster::shirt(memory);
     const auto ours = roster::entries(memory);
     int n = 0;
     for (uint32_t i = 0; i < 4; i++) {
-        const uint16_t uid = memory.u16(kWalkers + 2 * i) & 0xFFF;
+        const uint16_t uid = memory.u16(roster::kMatch + 0x4CC + 16 * roster::our_side(memory) + 2 * i) & 0xFFF;
         const auto at = std::find_if(ours.begin(), ours.end(), [&](const auto &one) { return one.first == uid; });
         const std::optional<roster::Person> who = uid && at != ours.end() ? roster::person(memory, at->second) : std::nullopt;
         if (!who) continue;
@@ -284,6 +295,7 @@ void read(Ctx *ctx) {
     static FieldMenuView now;
     static bool was_open = false; // the words are read again each time it opens
     const native::Game game{ctx};
+    ask_cartridge(game);
     const bool on = drawn(), open = on && known();
     if (open) {
         if (g_loaded.exchange(false) || !was_open) {
@@ -298,7 +310,7 @@ void read(Ctx *ctx) {
         now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
         now.light = light();
         read_team(game, now.team);
-        read_walkers(now.walkers);
+        if (native::look()) read_walkers(now.walkers); // only a theme shows them: their faces take time
     }
     std::lock_guard lk(g_lock);
     if (open) g_view = now;

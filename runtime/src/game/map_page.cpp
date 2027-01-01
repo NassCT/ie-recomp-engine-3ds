@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "cartridge_texture.h"
 #include "emblem.h"
 #include "field_menu.h"
+#include "frontend/frontend.h"
 #include "native_page.h"
 #include "team_rules.h"
 
@@ -142,9 +144,32 @@ private:
     bool fresh_ = true, lit_ = false;
 } screen;
 
+// The game's own map, whatever its page is: its picture, for what goes on beside it.
+std::mutex own_lock;
+OwnMap own_now;
+Ground own_ground;
+int own_at = -1;
+constexpr int kOwnFrames = 3; // its last picture is still on the screen once it is closed
+
+bool on_own(Ctx *ctx, uint32_t, RecompFn) {
+    const uint32_t at = ctx->r[0];
+    if (!memory.readable(at, kMap.size) || memory.u32(at) != kMap.cls || memory.u8(at + kRegion) >= kMaps) return false;
+    if (own_ground.region != memory.u8(at + kRegion)) read_ground(memory.u8(at + kRegion), own_ground);
+    std::lock_guard lk(own_lock);
+    own_at = frontend::game_frame_count(), own_now = {own_ground.region, own_ground.picture};
+    return false;
+}
+
 } // namespace
 
-void install() { screen.install(); }
+void install() {
+    kernel::add_call_hook({kMap.frame}, on_own); // before the page's, which may keep the call
+    screen.install();
+}
+OwnMap own() {
+    std::lock_guard lk(own_lock);
+    return own_at >= 0 && frontend::game_frame_count() - own_at <= kOwnFrames ? own_now : OwnMap{};
+}
 bool shown(MapView &out) { return screen.shown(out); }
 void press(int area) { screen.press(area); }
 

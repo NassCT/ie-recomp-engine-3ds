@@ -75,6 +75,53 @@ inline void scene_transform(const View &v, double pivot, double m[4][4]) {
     m[3][3] = 1;
 }
 
+// How far the picture is at some of its points, and from it the depth the camera turns around: what is in the middle,
+// unless what is there is far behind what the picture shows. In a match the players are beside the middle, in front of a
+// building: turning around the building threw them out of the picture. The ground in front of it is where they stand.
+struct Depths {
+    static constexpr int kSide = 5;             // points along each side, the middle one among them
+    static constexpr float kStep = 0.3f;        // between them, half a picture being 1
+    float at[kSide * kSide] = {};               // the nearest seen there (0: nothing)
+
+    // A triangle, by the clip x, y and w of its corners; those behind the camera are no matter.
+    void triangle(const float (&p)[3][3]) {
+        double inverse[3][3]; // of the corners' matrix, times its determinant: how much of each corner a point has, over w
+        for (int i = 0; i < 3; i++) {
+            const float *b = p[(i + 1) % 3], *c = p[(i + 2) % 3];
+            inverse[i][0] = double(b[1]) * c[2] - double(b[2]) * c[1];
+            inverse[i][1] = double(b[2]) * c[0] - double(b[0]) * c[2];
+            inverse[i][2] = double(b[0]) * c[1] - double(b[1]) * c[0];
+        }
+        const double all = p[0][0] * inverse[0][0] + p[0][1] * inverse[0][1] + p[0][2] * inverse[0][2];
+        if (!std::isfinite(all) || all == 0) return;
+        for (int k = 0; k < kSide * kSide; k++) {
+            const double x = (k % kSide - kSide / 2) * kStep, y = (k / kSide - kSide / 2) * kStep;
+            double sum = 0;
+            bool inside = true;
+            for (int i = 0; i < 3 && inside; i++) {
+                const double share = (inverse[i][0] * x + inverse[i][1] * y + inverse[i][2]) / all;
+                inside = share >= 0;
+                sum += share;
+            }
+            if (!inside || !(sum > 0)) continue;
+            const float w = float(1 / sum);
+            if (at[k] == 0 || w < at[k]) at[k] = w;
+        }
+    }
+
+    // 0 when nothing is seen at any of the points.
+    float pivot() const {
+        float seen[kSide * kSide];
+        int count = 0;
+        for (const float w : at)
+            if (w > 0) seen[count++] = w;
+        if (count == 0) return 0;
+        std::sort(seen, seen + count);
+        const float front = seen[count / 8], middle = at[kSide * kSide / 2];
+        return middle > 0 && middle <= 1.5f * front ? middle : front;
+    }
+};
+
 // The projection seen through the free camera, in place.
 inline void move_projection(float rows[4][4], const View &v, double pivot) {
     if (!v.moved()) return;

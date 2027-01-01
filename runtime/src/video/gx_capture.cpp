@@ -305,6 +305,7 @@ void Scene::draw(const photo::View &view) {
     if (!is_open()) return;
     photo::Camera camera;
     camera.view = view;
+    camera.measures = !drawn_;
     for (int i = 0; i < 2; i++) camera.pivot[i] = pivot_[i], camera.flat_hidden[i] = view.hide_flat && draws_3d_[i] > 0;
     // the first command holds every page of then that was not empty; the others were empty
     for (uint32_t at : pages_)
@@ -324,8 +325,9 @@ void Scene::draw(const photo::View &view) {
     for (int i = 0; i < 2; i++) {
         draws_3d_[i] = camera.draws_3d[i];
         std::vector<float> &d = camera.depths[i];
-        if (camera.middle[i] > 0) pivot_[i] = camera.middle[i];
-        if (d.empty() || camera.middle[i] > 0) continue;
+        const float seen = camera.seen[i].pivot();
+        if (seen > 0) pivot_[i] = seen;
+        if (d.empty() || seen > 0) continue;
         std::nth_element(d.begin(), d.begin() + ptrdiff_t(d.size() / 2), d.end());
         pivot_[i] = d[d.size() / 2];
     }

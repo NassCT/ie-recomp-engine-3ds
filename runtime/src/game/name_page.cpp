@@ -54,7 +54,8 @@ enum Keyboard : uint8_t { kSmall, kCapital, kOther };
 constexpr uint32_t kUse = kAsked + 4, kLength = kAsked + 8, kName = kAsked + 12, kMayBeEmpty = kAsked + 270;
 constexpr int kMostBytes = 32;
 bool two_bytes(uint8_t c) { return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC); }
-enum Use : uint8_t { kForPlayer = 0, kForNewTeam = 2, kForTeam = 3, kForPrize = 5, kForSection = 6 }; // a new team cannot be left without a name
+// A new team cannot be left without a name; from 4 on, the game's own page is the one of a password.
+enum Use : uint8_t { kForPlayer = 0, kForNewTeam = 2, kForTeam = 3, kPasswords = 4 };
 
 namespace code {
 constexpr uint32_t kPutCursor = kModule + 0x1A338Cu; // (screen, column, line, screen + kCursor)
@@ -196,7 +197,7 @@ private:
         v.ready = true;
         v.dark = darkness(frames_, leaving_);
         const uint8_t use = memory.u8(kUse), mode = memory.u8(from_ + kMode);
-        v.use = use == kForPlayer ? NameUse::Player : use == kForNewTeam || use == kForTeam ? NameUse::Team : use == kForPrize || use == kForSection ? NameUse::Password : NameUse::Other;
+        v.use = use == kForPlayer ? NameUse::Player : use == kForNewTeam || use == kForTeam ? NameUse::Team : use >= kPasswords ? NameUse::Password : NameUse::Other;
         v.can_leave = can_leave(), v.can_confirm = can_confirm();
         v.most = std::clamp(int(memory.u32(from_ + kMost)), 1, 16);
         for (uint32_t i = 0; i < kMostBytes && memory.u8(kName + i);) {

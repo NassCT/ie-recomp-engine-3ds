@@ -18,6 +18,8 @@ constexpr int kMapJapan = 0, kMapIsland = 10, kMapFuji = 24, kMaps = 25;
 // Of the places of a map: the last two are the larger map (of a large one: the other) and the caravan.
 constexpr int kMapAbove = 19, kMapCaravan = 20, kMapPlaces = 21;
 constexpr bool large_map(int region) { return region == kMapJapan || region == kMapIsland; }
+// Water all around: what is beside it is the sea.
+constexpr bool map_in_sea(int region) { return large_map(region) || (region >= 18 && region <= 22); }
 constexpr int map_above(int region) { return region == kMapIsland || region == kMapFuji || (region > 0 && region < kMapIsland) ? kMapJapan : kMapIsland; }
 
 enum MapArea : int { kMapBack = 1, kMapGo = 2, kMapPlace = 0x10 }; // + the number of the place

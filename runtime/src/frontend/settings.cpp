@@ -208,7 +208,7 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
     else if (filter_mode == "lcd") filter = FILTER_LCD;
     else filter = FILTER_SHARP;
 
-    gpu_renderer = (video_api != "opengl" && video_api != "d3d11");
+    gpu_renderer = video_api != "opengl" && video_api != "d3d11" && !processor_3d;
 
     language = ie_language_to_ctr(game_language, ui_language);
 }
@@ -410,6 +410,7 @@ void Settings::load() {
         else if (k == "smooth_textures") smooth_textures = b;
         else if (k == "interface") screens = v == "native" || v == "new" ? "native" : "original";
         else if (k == "theme") theme = normalize_theme(v);
+        else if (k == "game_menus") modern_menus = v == "modern";
         else if (k == "text_font") text_font = v == "ds" || v == "sharp" ? v : "game_hd";
         else if (k == "hd_textures") hd_textures = b;
         else if (k == "resolution_auto") resolution_auto = b;
@@ -425,6 +426,9 @@ void Settings::load() {
         else if (k == "prefer_integrated_gpu") prefer_integrated_gpu = b;
         else if (k == "volume") volume = std::atoi(v.c_str());
         else if (k == "audio_device") audio_device = v;
+        else if (k == "music_volume") music_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "effects_volume") effects_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "game_levels_read") game_levels_read = b;
         else if (k == "mute_in_background") mute_in_background = b;
         else if (k == "mono") mono = b;
         else if (k == "player_name") player_name = v;
@@ -478,6 +482,7 @@ void Settings::load() {
     if (!trials_shown()) {
         button_play = ground_marks = soft_shadows = sunlight = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
         sky_time = sky_weather = "default";
+        rumble = "off";
     }
 }
 
@@ -543,10 +548,14 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     screens = v.screens;
     text_font = v.text_font;
     const char *const asked = std::getenv("NTR_THEME"); // tests: in place of the file's, then the menu changes it as usual
-    theme = asked && *asked ? normalize_theme(asked) : v.theme;
+    const bool original = asked && to_lower_ascii(asked) == "original";
+    theme = asked && *asked && !original ? normalize_theme(asked) : v.theme;
+    modern_menus = asked && *asked ? !original : v.modern_menus;
+    use_themed_menus(modern_menus);
     hd_textures = v.hd_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
+    processor_3d = v.processor_3d;
     gpu_renderer = v.gpu_renderer;
     hud_size = 100;
     camera_zoom = v.camera_zoom;
@@ -558,8 +567,12 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     cursor_stick = v.cursor_stick;
     cursor_speed = v.cursor_speed;
     cursor_acceleration = v.cursor_acceleration;
+    rumble = v.rumble;
 
     volume = v.volume;
+    music_volume = v.music_volume;
+    effects_volume = v.effects_volume;
+    game_levels_read = v.game_levels_read;
     mute = v.mute;
     mute_in_background = v.mute_unfocused;
     mono = v.mono;
@@ -661,9 +674,11 @@ void Settings::save() const {
         v.screens = screens;
         v.text_font = text_font;
         v.theme = theme;
+        v.modern_menus = modern_menus;
         v.hd_textures = hd_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
+        v.processor_3d = processor_3d;
         v.gpu_renderer = gpu_renderer;
         v.camera_zoom = camera_zoom;
         v.sky_time = sky_time;
@@ -674,8 +689,12 @@ void Settings::save() const {
         v.cursor_stick = cursor_stick;
         v.cursor_speed = cursor_speed;
         v.cursor_acceleration = cursor_acceleration;
+        v.rumble = rumble;
 
         v.volume = volume;
+        v.music_volume = music_volume;
+        v.effects_volume = effects_volume;
+        v.game_levels_read = game_levels_read;
         v.mute = mute;
         v.mute_unfocused = mute_in_background;
         v.mono = mono;
@@ -801,6 +820,7 @@ void Settings::save() const {
           << "interface=" << screens << "\n"
           << "text_font=" << text_font << "\n"
           << "theme=" << theme << "\n"
+          << "game_menus=" << (modern_menus ? "modern" : "original") << "\n"
           << "hd_textures=" << hd_textures << "\n"
           << "resolution_auto=" << resolution_auto << "\n"
           << "resolution=" << resolution << "\n"
@@ -815,6 +835,9 @@ void Settings::save() const {
           << "prefer_integrated_gpu=" << prefer_integrated_gpu << "\n"
           << "volume=" << volume << "\n"
           << "audio_device=" << audio_device << "\n"
+          << "music_volume=" << music_volume << "\n"
+          << "effects_volume=" << effects_volume << "\n"
+          << "game_levels_read=" << game_levels_read << "\n"
           << "mute_in_background=" << mute_in_background << "\n"
           << "mono=" << mono << "\n"
           << "audio_latency=" << audio_latency << "\n"

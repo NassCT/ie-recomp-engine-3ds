@@ -157,7 +157,7 @@ void sheet_friendly_chosen(const Sheet &b, SDL_Renderer *renderer, const Friendl
 int themed_friendly_page(SDL_Renderer *renderer, const FriendlyView &v, const PageMouse &mouse) {
     using friendly::Kind;
     Sheet b(mouse);
-    b.ground(ui::L("Friendly matches"), "trophy");
+    b.ground(v.title.empty() ? ui::L("Friendly matches") : v.title.c_str(), "trophy");
     if (!v.ready || size_t(v.square) >= v.squares.size()) return b.end(v.dark);
     const Kind kind = v.places[size_t(v.square)].kind;
     sheet_aside(b, kind == Kind::Away && !v.alone ? ui::L("These matches are played in town: here are their results") : ui::L("Win a match to open the next one"), 560);

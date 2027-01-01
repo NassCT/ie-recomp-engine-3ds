@@ -72,6 +72,46 @@ int main() {
     CHECK(near(see(through(v), 0.3, 0.2, -10).x, 2 * see(game, 0.3, 0.2, -10).x));
     CHECK(near(see(through(v), 0.3, 0.2, -10).y, 2 * see(game, 0.3, 0.2, -10).y) && near(see(through(v), 0, 0, -10).w, 10));
 
+    // what the camera turns around: the ground the players stand on, not the building behind them
+    const auto ground = [](Depths &d, float depth) { // 1 under the camera, from behind it to `depth`, in a picture 2 high
+        const float corners[4][3] = {{-90, -1, -5}, {90, -1, -5}, {90, -1, depth}, {-90, -1, depth}}; // clip x, y, w
+        const int of[2][3] = {{0, 1, 2}, {0, 2, 3}};
+        for (const auto &t : of) {
+            float p[3][3];
+            for (int i = 0; i < 3; i++) std::memcpy(p[i], corners[t[i]], sizeof p[i]);
+            d.triangle(p);
+        }
+    };
+    const auto wall = [](Depths &d, float w, float half = 1) {
+        const float a[3][3] = {{-3 * half * w, -half * w, w}, {3 * half * w, -half * w, w}, {0, 5 * half * w, w}};
+        d.triangle(a);
+    };
+    Depths match;
+    CHECK(match.pivot() == 0); // nothing there
+    ground(match, 50);
+    CHECK(near(match.at[2], 1 / .6f) && near(match.at[7], 1 / .3f) && match.at[12] == 0); // 1 down, seen .6 and .3 under the middle
+    wall(match, 40);
+    CHECK(near(match.at[12], 40) && near(match.at[2], 1 / .6f));
+    CHECK(match.pivot() < 5);
+    Depths town; // all of it about as far: its middle, as before
+    wall(town, 12), wall(town, 10, .1f);
+    CHECK(near(town.pivot(), 10));
+    Depths slope; // the middle a little farther than the front: still the middle
+    wall(slope, 13);
+    for (int k = 0; k < 10; k++) slope.at[k] = 10;
+    CHECK(near(slope.pivot(), 13));
+    Depths sky; // a player in the air, beside the middle
+    wall(sky, 700);
+    for (const int k : {3, 8, 13, 18}) sky.at[k] = 5;
+    CHECK(near(sky.pivot(), 5));
+    Depths turned; // the corners the other way round
+    const float back[3][3] = {{0, 50, 10}, {30, -10, 10}, {-30, -10, 10}};
+    turned.triangle(back);
+    CHECK(near(turned.at[12], 10));
+    Depths nothing_in_the_middle;
+    ground(nothing_in_the_middle, 3.4f);
+    CHECK(nothing_in_the_middle.at[12] == 0 && nothing_in_the_middle.pivot() > 0);
+
     // through the projection and the model's place: the same picture, and a w row that still says « perspective »
     v = {};
     v.yaw = 0.6f, v.pitch = -0.3f, v.roll = 0.2f, v.pan_x = 0.1f, v.pan_y = -0.2f, v.dolly = 0.3f, v.zoom = 1.5f;

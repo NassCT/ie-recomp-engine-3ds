@@ -13,6 +13,12 @@ void install(); // before the game starts
 
 // From the window's thread. False: the page is not open.
 bool shown(MapView &out);
+// The map the game shows on the touch screen, without its names; none: another scene. From any thread.
+struct OwnMap {
+    int region = -1;
+    TeamPicture picture; // 320 x 240, RGBA; none: not in this cartridge
+};
+OwnMap own();
 void press(int area);
 
 } // namespace game::map_page

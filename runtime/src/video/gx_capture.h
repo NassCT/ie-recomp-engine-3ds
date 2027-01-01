@@ -93,7 +93,8 @@ struct Camera {
     float pivot[2] = {1, 1};   // by screen: the depth it turns around
     bool flat_hidden[2] = {false, false};
     int draws_3d[2] = {0, 0};  // counted while drawing
-    float middle[2] = {0, 0};     // the nearest of them in the middle of the screen (0: none there)
+    bool measures = false;        // whether `seen` is wanted
+    Depths seen[2];               // how far the picture is
     std::vector<float> depths[2]; // some of their vertices'
 };
 extern Camera *camera;

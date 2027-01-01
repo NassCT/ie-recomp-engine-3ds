@@ -243,6 +243,22 @@ static void test_bands() {
     CHECK(b.count == pica::Bands::kMost && !b.whole());
 }
 
+// A card of help of Inazuma Eleven 3: a picture over the whole screen, after the town, then only veils.
+static void test_help_card() {
+    pica::HelpCard c;
+    auto picture = [&] { c.add(-1, 1, -1, 1, true, 512, 256); };
+    c.world(), picture(), c.add(-1, 1, -1, 1, true, 16, 16), c.add(-1, 1, -1, 1, false, 0, 0);
+    CHECK(c.finish() && !c.finish());
+    picture();
+    CHECK(!c.finish()); // a page of the menus: no town under it
+    c.world(), picture(), c.world();
+    CHECK(!c.finish()); // the town came after
+    c.world(), picture(), c.add(-0.9f, -0.5f, -0.9f, 0.9f, true, 256, 32);
+    CHECK(!c.finish()); // words over it
+    c.world(), c.add(-1, 1, -1, 1, true, 16, 16);
+    CHECK(!c.finish()); // a fade
+}
+
 static void test_speed() {
     using namespace game::go_walk;
     float run, walk;
@@ -261,6 +277,7 @@ int main() {
     test_page_over_match();
     test_one_picture();
     test_bands();
+    test_help_card();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

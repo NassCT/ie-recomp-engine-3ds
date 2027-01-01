@@ -69,7 +69,8 @@ void init(SDL_Window *window, SDL_Renderer *renderer, const std::string &game_ti
 void shutdown();
 
 // Updates the active graphics backend description shown in Display › Renderer.
-void set_active_renderer(const std::string &name);
+// `card_refused`: the graphics card was to draw the 3D and could not.
+void set_active_renderer(const std::string &name, bool card_refused = false);
 // Where the player is (the Discord place, in the menu's language): shown after the game's title
 // under "Pause", as on the DS games ("Team Ogre Attacks! · Chapter 2"). Any thread.
 void set_place(const std::string &place);
@@ -125,6 +126,8 @@ void open_game_page();
 bool is_open();
 // A gamepad is unplugged: true when the player was holding it (used last, no key nor click since), which the menu then says.
 bool gamepad_gone(SDL_JoystickID pad);
+// The gamepad in the player's hands, 0 when he last used something else.
+SDL_JoystickID held_gamepad();
 void set_open(bool open);
 bool is_capturing_binding();
 

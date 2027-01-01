@@ -68,10 +68,10 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | **SMOOTHNESS** Frame rate limit | Original, 60 FPS, Unlimited | Original 3DS (30 FPS) [default], 60 FPS, Unlimited | same | `Smooth` option removed; `fps_cap` stores `60` (default), `30`, or `0` (`unlimited`); `interpolate_3d` defaults to `false`; 60 FPS and Unlimited require `gpu_renderer` |
 | VSync | Auto, On, Off | Auto, On, Off | same | |
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
-| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row`; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
+| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` is greyed out; with `NTR_THEME=<name>` it is `[video] game_menus` (`original`, `modern`: what `NTR_THEME` starts with, `NTR_THEME=original` starting with the console's), changed at any time, a dialogue or a menu open included. In `modern`, the dialogues, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
-| 3D drawn by | Processor / GPU | Processor (greyed out) | 3DS | shown as `missing_row`; IE3's 3D is drawn on the GPU renderer or selected API |
-| Performance benchmark | removed from menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it |
+| 3D drawn by | Processor [default] / Graphics card | Processor / Graphics card [default] | same | `[video] renderer = software` or `gpu`, used when the game starts; greyed with OpenGL or Direct3D 11, where the processor draws |
+| Performance benchmark | ADVANCED, back since 2027-01-01 | last row of ADVANCED | same | the « benchmarker » achievement is IE3's |
 | HUD size | none | removed | fixed | erased from older INI files on save (`ie_config.cpp`); see below |
 | Upscaling (FSR 1) | removed | removed | fixed | `upscaler` erased from older INI files on save |
 | Game interface choice (`[video] interface`) | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | erased from older INI files on save; console's own screens are the only interface offered |
@@ -88,6 +88,10 @@ last columns of the page's background (`PageColumns`, `video/page_columns.h`) go
 quarter darker at the far end, as on IE1 and IE2. In a match wider than the pitch, the pitch's own last columns do
 (`SceneColumns`). Only the window draws it: the game's picture is unchanged. Movies (`movie_pictures`, counted by the
 Y2R) keep their black bands.
+Beside a **map to travel by** (`frontend/map_sides.h`, `MapBeside` in `sdl.cpp`), streaks would show: it is the map's own edge
+out of focus, from the cartridge's picture (`map_page::own`), which starts over the last 15 columns so that no line shows. The
+window reads those columns of the screen back, once a picture and on a map only: how lit the map is in a fade, and where a name
+or a button is, which stays clear. Islands and Japan carry their sea on, the other maps are seen back from their edge.
 
 **Camera zoom works in the towns only, with Widescreen on**: range is **60–120 %** (default `100`).
 Below `100` shows more of the place; above `100` moves closer. The field of a match is flat, so
@@ -98,7 +102,8 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | Main volume, Mute, Mute in the background | yes | yes | same | volume `35` by default; mute button sits next to the volume slider |
-| Game's own Music, Sound effects, Audio output | — | shown when save settings are known (`game_sound_rows()`) | IE3 | reads/updates the game's own settings (`0..4` for Music/Effects, `Speakers` / `Headphones`) unless a goal replay is active |
+| Music volume, Sound effects | yes | yes | same | `[audio] music_volume`, `effects_volume`, 0 to 100, one setting for the three games; IE3 passes them to the game's own two levels (`game/game_settings.cpp`) |
+| Audio output | yes | yes | same | the game's own setting, in its save: shown once a save is loaded |
 | Sound quality / smoothing | Off (DS), Linear, Cubic | Original 3DS (greyed out) | 3DS | shown as `missing_row`; the 3DS DSP chooses interpolation per voice |
 | Native sound (test), Music reverb | yes | no | 3DS | belong to the DS sound engine |
 | Mono audio, Audio buffering | no | hidden | fixed | `[audio] mono` has no row (INI key still works); `Audio buffering` (`[audio] latency`) is only shown when `NTR_TRIALS=1` |
@@ -310,6 +315,10 @@ The code stays; `NTR_PHOTO_REPLAY=1` switches it on for tests.
   `f34c3c5`, photo/preview captures skip the per-command full VRAM readback and update
   `Pages::learn()` in place (including after `kind == 1`), stopping early if one screen repeats
   three times.
+- The free camera turns around a depth measured once, when the photo opens, at 25 points of the picture
+  (`photo::Depths`): what is in the middle, or the front of the picture when the middle is empty or more than
+  1.5 times as far. In
+  a match the middle is often a building behind the players, and turning around it threw them out of the picture.
 
 ## Speedrun timer and match statistics (DS: 2026-12-22)
 
@@ -349,14 +358,14 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: twenty-three pages wear the themes, hidden);
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; themes of `Game menus` (twenty-three pages wear them, hidden);
   still the console's in the themes: everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
   `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
   pages/dialogue box (`NTR_INTERFACE=native`).
-- **Not applicable to 3DS**: sound smoothing (`Sound quality` greyed out), `3D drawn by`
-  (greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
+- **Not applicable to 3DS**: sound smoothing (`Sound quality`
+  greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
 
 ## DS side: departures from the glossary
 

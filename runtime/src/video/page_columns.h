@@ -118,6 +118,28 @@ inline bool solid_picture(const uint8_t *texels, uint32_t width, uint32_t height
     return true;
 }
 
+// A card of help in Inazuma Eleven 3 (« Transfer 1/4 »): one picture as large as the touch screen, drawn over the town
+// with nothing after it but veils. What the top screen shows then is the town's map, which would hide its words.
+class HelpCard {
+public:
+    void world() { world_ = true, card_ = false; } // a 3D draw
+    // `picture`: textured; `w`, `h`: its texture's size
+    void add(float xlo, float xhi, float ylo, float yhi, bool picture, int w, int h) {
+        const bool all = xlo <= -0.999f && xhi >= 0.999f && ylo <= -0.999f && yhi >= 0.999f;
+        const bool exact = xlo >= -1.001f && xhi <= 1.001f && ylo >= -1.001f && yhi <= 1.001f;
+        if (all && exact && picture && std::max(w, h) >= 320 && std::min(w, h) >= 240) card_ = world_;
+        else if (!all || (picture && std::max(w, h) > 16)) card_ = false; // words, a button: not a card alone
+    }
+    bool finish() {
+        const bool card = card_;
+        world_ = card_ = false;
+        return card;
+    }
+
+private:
+    bool world_ = false, card_ = false;
+};
+
 // The same for the pitch of a match, wider than the 4:3 picture: beside a touchline it can end before the edge of a wide
 // window. Left as they are without one.
 class SceneColumns {

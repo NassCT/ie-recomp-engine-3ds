@@ -158,7 +158,7 @@ class I18nGlossaryTest(unittest.TestCase):
         canonical = [
             ("Fullscreen", "Plein écran", "Schermo intero", "フルスクリーン", "Pantalla completa", "Vollbild"),
             ("Widescreen", "Écran large", "Schermo panoramico", "ワイドスクリーン", "Pantalla panorámica", "Breitbild"),
-            ("VSync", "Synchro verticale", "VSync", "垂直同期", "Sincronización vertical", "VSync"),
+            ("Vsync", "Synchro verticale", "VSync", "垂直同期", "Sincronización vertical", "VSync"),
             ("Auto", "Auto", "Auto", "自動", "Auto", "Auto"),
             ("On", "Activé", "Attivo", "オン", "Activado", "Ein"),
             ("Off", "Désactivé", "Disattivo", "オフ", "Desactivado", "Aus"),

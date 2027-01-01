@@ -2,6 +2,7 @@
 #include "pause_menu_kit.h"
 #include "phone_controls.h"
 #include "android_haptic.h"
+#include "rumble.h"
 
 #include "achievements.h"
 #include "controls_diagram.h"
@@ -134,6 +135,7 @@ struct State {
     int diagram_selected = C_A;
     std::string game_title;
     std::string active_renderer;
+    bool card_refused = false; // it was to draw the 3D and could not
     int auto_res_scale = 0;
     bool last_was_gamepad = false;
     SDL_JoystickID last_pad = 0;
@@ -1407,6 +1409,9 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
 // left out to make the page shorter (owner, 2026-12-25). Whose screens the game shows has no row: NTR_INTERFACE=native.
 
 // How well the picture is drawn.
+// Whether the renderer chosen lets the graphics card draw the 3D.
+bool card_api(const Settings &s) { return s.video_api != "opengl" && s.video_api != "d3d11"; }
+
 bool quality_rows() {
     Settings &s = settings();
     bool changed = false;
@@ -1428,10 +1433,12 @@ bool quality_rows() {
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
+    const char *needs_card = s.processor_3d && card_api(s) ? ui::L("Needs the graphics card: choose it in 3D drawn by, then start the game again.")
+                                            : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.");
     int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
     if (choice_row("disp_aa", ui::L("Edge smoothing"), smoothing, {ui::L("Off"), "SMAA"},
                    on_gpu ? ui::L("Softens the jagged edges of the 3D.")
-                          : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
+                          : needs_card, !on_gpu)) {
         s.post_aa = smoothing == 1 ? "smaa" : "off";
         changed = true;
     }
@@ -1441,7 +1448,7 @@ bool quality_rows() {
 
     changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
                           on_gpu ? ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels.")
-                                 : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu);
+                                 : needs_card, !on_gpu);
     return changed;
 }
 
@@ -1483,7 +1490,7 @@ bool smoothness_rows() {
         changed = true;
     }
     int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
-    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+    if (choice_row("disp_vsync", ui::L("Vsync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
                    ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
@@ -1515,7 +1522,7 @@ bool screens_rows() {
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
     const bool wide = s.widescreen_shape != "off";
-    std::string ws_hint = g_phone_mode ? ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.")
+    std::string ws_hint = g_phone_mode || s.both_screens ? ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.")
                                       : ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
     if (s.widescreen_mode == "auto") ws_hint += std::string(" ") + ui::L("In use: ") + (wide ? s.widescreen_shape : std::string(ui::L("Off")));
     if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
@@ -1563,13 +1570,19 @@ bool screens_rows() {
     } else {
         // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
         // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
-        if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
+        if (wide && !s.second_window && !s.both_screens) tip_box(ui::L(kSmallScreenHint));
 
         changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
                               ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
         // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
-        if (!s.second_window && !wide) {
+        if (!s.second_window && s.both_screens) {
+            int lay_idx = s.screen_layout == "side-by-side";
+            if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx, {ui::L("Stacked (3DS)"), ui::L("Side by side")})) {
+                s.screen_layout = lay_idx ? "side-by-side" : "stacked";
+                changed = true;
+            }
+        } else if (!s.second_window && !wide) {
             int lay_idx = (s.screen_layout == "side-by-side") ? 1
                           : (s.screen_layout == "single") ? 2
                           : (s.screen_layout == "hybrid") ? 3
@@ -1604,8 +1617,7 @@ bool screens_rows() {
     return changed;
 }
 
-// The benchmark of the 3D resolutions: the DS games' menu no longer has it (Auto does it while playing); here an
-// achievement asks for it.
+// The benchmark of the 3D resolutions, as on the DS games; an achievement asks for it.
 bool benchmark_row() {
     Settings &s = settings();
     bool changed = false;
@@ -1709,26 +1721,51 @@ bool advanced_rows() {
     if (!g_st.active_renderer.empty()) api_hint += std::string(" ") + ui::L("In use: ") + g_st.active_renderer;
     if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
         s.video_api = apis[size_t(api_idx)].value;
-        s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
         changed = true;
     }
-    missing_row(ui::L("3D drawn by"), ui::L("Processor"));
+    // What draws the 3D. The other backends leave it to the processor.
+    const bool can = card_api(s);
+    int drawn = can && !s.processor_3d ? 1 : 0;
+    const bool refused = drawn && g_st.card_refused;
+    if (choice_row("disp_3d_by", ui::L("3D drawn by"), drawn, {ui::L("Processor"), ui::L("Graphics card")},
+                   !can      ? ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.")
+                   : refused ? ui::L("Your graphics card or its driver could not do it: the processor draws the 3D. The game's log says why.")
+                             : ui::L("The graphics card keeps the large sizes smooth; the processor works on every PC. Used when the game starts."),
+                   !can)) {
+        s.processor_3d = drawn == 0;
+        changed = true;
+    }
+    s.gpu_renderer = can && !s.processor_3d;
     changed |= benchmark_row();
     return changed;
 }
 
 // [video] theme: the look of the launcher and of this menu. The others than Inazuma are hidden for now (themes_offered).
 bool theme_row() {
-    if (!themes_offered()) return missing_row(ui::L("Theme"), "Inazuma"), false;
+    int only = 0;
+    if (!themes_offered()) return choice_row("disp_theme", ui::L("Theme"), only, {"Inazuma"}, ui::L("The look of the launcher and of this menu.")), false;
     static const char *const kThemes[] = {"inazuma", "arcade", "victory_dark", "victory_light"}; // the launcher's names, in its order
     Settings &s = settings();
     int theme = 0;
     for (int i = 0; i < 4; i++)
         if (s.theme == kThemes[i]) theme = i;
     if (!choice_row("disp_theme", ui::L("Theme"), theme, {"Inazuma", "Arcade", "Victory Dark", "Victory Light"},
-                    ui::L("The look of the launcher and of this menu.")))
+                    std::getenv("NTR_THEME") ? ui::L("The look of the launcher, of this menu and of the modern menus.") : ui::L("The look of the launcher and of this menu.")))
         return false;
     s.theme = kThemes[theme];
+    return true;
+}
+
+// [video] game_menus: the console's screens, or the menus and the dialogues in the theme.
+bool game_menus_row() {
+    if (!std::getenv("NTR_THEME")) return missing_row(ui::L("Game menus"), ui::L("Original 3DS")), false;
+    Settings &s = settings();
+    int modern = s.modern_menus;
+    if (!choice_row("disp_game_menus", ui::L("Game menus"), modern, {ui::L("Original 3DS"), ui::L("Modern menus")},
+                    ui::L("Original 3DS: the console's own screens. Modern: the menus, their pages and the dialogues, in your theme.")))
+        return false;
+    s.modern_menus = modern;
+    use_themed_menus(s.modern_menus);
     return true;
 }
 
@@ -1739,7 +1776,7 @@ void draw_display_page() {
     changed |= smoothness_rows();
     section_header(ui::L("APPEARANCE"));
     changed |= theme_row();
-    missing_row(ui::L("Game menus"), ui::L("Original 3DS"));
+    changed |= game_menus_row();
     changed |= advanced_rows();
     if (!changed) return;
     if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -1781,15 +1818,12 @@ bool game_setting_row(const char *id, const char *name, const char *hint, bool g
     return true;
 }
 
-void game_sound_rows() {
-    game::GameSettings now = game::game_settings::now();
-    if (!now.known || goal_replay::active()) return;
-    const char *const loud = ui::L("The game's own level, from 0 to 4, under the volume above. The same as in its menu.");
-    bool changed = slider_row("game_music", ui::L("Music"), now.music, 0, game::GameSettings::kMostVolume, 1, "", loud);
-    changed |= slider_row("game_effects", ui::L("Sound effects"), now.effects, 0, game::GameSettings::kMostVolume, 1, "", loud);
-    if (changed) game::game_settings::change(now);
-    game_setting_row("game_listen", ui::L("Audio output"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
-                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
+// A level of its own under the main volume (the DS engine's level_row, same texts). The game's own screen changes it too,
+// and writes what it holds as it closes: not both at once.
+bool level_row(const char *id, const char *name, const char *desc, int &level) {
+    if (!slider_row(id, name, level, 0, 100, 5, "%", desc, settings().mute || game::game_settings::own_screen())) return false;
+    settings().game_levels_read = true; // chosen: no save's own takes its place
+    return true;
 }
 
 void hold_b_row() {
@@ -1804,7 +1838,10 @@ void draw_sound_page() {
     section_header(ui::L("SOUND"), true);
 
     changed |= volume_row();
-    game_sound_rows();
+    changed |= level_row("snd_music", ui::L("Music volume"), ui::L("The music alone, under the main volume. 100 is as the game plays it."), s.music_volume);
+    changed |= level_row("snd_effects", ui::L("Sound effects"), ui::L("The effects and the voices, under the main volume. 100 is as the game plays them."), s.effects_volume);
+    game_setting_row("game_listen", ui::L("Audio output"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
+                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
     missing_row(ui::L("Sound quality"), ui::L("Original 3DS"));
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
@@ -2964,6 +3001,20 @@ void draw_controls_page() {
     }
 
     const bool is_pad = g_st.controls_tab == 1;
+    if (trials_shown() && is_pad && !g_ie3_rows) missing_row(ui::L("Vibrations (trial)"), ui::L("Off"));
+    else if (trials_shown() && is_pad) {
+        static const char *const kStrengths[] = {"off", "light", "medium", "strong"};
+        int strength = int(std::find(std::begin(kStrengths), std::end(kStrengths), s.rumble) - std::begin(kStrengths)) % 4;
+        if (choice_row("ctrl_rumble", ui::L("Vibrations (trial)"), strength, {ui::L("Off"), ui::L("Light"), ui::L("Medium"), ui::L("Strong")},
+                       ui::L("Short vibrations of the controller in the matches: shots, techniques, saves, duels and goals."))) {
+            s.rumble = kStrengths[strength];
+            s.save();
+            // felt at once, at the strength chosen
+            RumbleMotors::Order order;
+            if (RumbleMotors().play(MatchRumble::kShot, rumble_strength(s.rumble), 0, order))
+                if (SDL_Gamepad *pad = SDL_GetGamepadFromID(held_gamepad())) SDL_RumbleGamepad(pad, order.low, order.high, order.ms);
+        }
+    }
     section_header(ui::L("3DS BUTTONS"));
     draw_3ds_diagram(is_pad);
 
@@ -3583,7 +3634,7 @@ void draw_game_page() {
             ff_idx = i;
         }
     }
-    if (choice_row("gen_ff_speed", ui::L("Fast-forward speed"), ff_idx,
+    if (!s.both_screens && choice_row("gen_ff_speed", ui::L("Fast-forward speed"), ff_idx,
                    {"×2", "×3", "×4", "×6", "×8", "×10"},
                    ui::L("How many times faster the game runs while fast-forward is held or switched on."))) {
         s.fast_forward_speed = kFfSpeeds[ff_idx];
@@ -3632,6 +3683,7 @@ void draw_game_page() {
     } else {
         missing_row(ui::L("Time of day"), ui::L("Default"));
         missing_row(ui::L("Weather"), ui::L("Default"));
+        missing_row(ui::L("Follow the season"), ui::L("Off"));
     }
     if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
@@ -4245,10 +4297,11 @@ void restore_page() {
         s.smooth_textures = d.smooth_textures;
         s.screens = d.screens;
         s.text_font = d.text_font;
-        if (themes_offered()) s.theme = d.theme;
+        if (themes_offered()) s.theme = d.theme, s.modern_menus = d.modern_menus, use_themed_menus(s.modern_menus);
         s.hd_textures = d.hd_textures;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
+        s.processor_3d = d.processor_3d;
         s.gpu_renderer = d.gpu_renderer;
         s.camera_zoom = d.camera_zoom;
         s.post_aa = d.post_aa;
@@ -4259,6 +4312,11 @@ void restore_page() {
         break;
     case kPageSound:
         s.volume = d.volume;
+        if (!game::game_settings::own_screen()) {
+            s.music_volume = d.music_volume;
+            s.effects_volume = d.effects_volume;
+            s.game_levels_read = true;
+        }
         s.mute = d.mute;
         s.mute_in_background = d.mute_unfocused;
         s.mono = d.mono;
@@ -4273,6 +4331,7 @@ void restore_page() {
         s.cursor_stick = d.cursor_stick;
         s.cursor_speed = d.cursor_speed;
         s.cursor_acceleration = d.cursor_acceleration;
+        s.rumble = d.rumble;
         s.button_play = d.button_play;
         s.pad_by_label = d.pad_by_label;
         s.button_style = d.button_style;
@@ -4554,7 +4613,10 @@ void shutdown() {
     g_st = State{};
 }
 
-void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
+void set_active_renderer(const std::string &name, bool card_refused) {
+    g_st.active_renderer = name;
+    g_st.card_refused = card_refused;
+}
 
 namespace {
 std::mutex g_place_lock;
@@ -4708,6 +4770,8 @@ int chosen_state_slot() { return g_st.chosen_slot; }
 void refresh_state_slots() { g_st.slots_stale = true; }
 
 bool is_open() { return g_st.open; }
+
+SDL_JoystickID held_gamepad() { return g_st.last_was_gamepad ? g_st.last_pad : 0; }
 
 bool gamepad_gone(SDL_JoystickID pad) {
     if (!g_st.last_was_gamepad || g_st.last_pad != pad) return false;
@@ -6273,6 +6337,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_tournament.h"
 #include "themed_train.h"
 #include "themed_capsule.h"
+#include "themed_cup.h"
 #include "themed_transfer.h"
 #include "themed_lineup.h"
 #include "themed_join.h"
@@ -6322,6 +6387,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Tournament: area = themed_menus() ? themed_tournament_page(renderer, view.tournament, mouse) : draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
         case Kind::Train: area = themed_menus() ? themed_train_page(renderer, view.train, mouse) : draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
+        case Kind::Cup: area = themed_cup_page(renderer, view.cup, mouse); break; // in the themes only
         case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
         case Kind::Join: area = themed_join_page(renderer, view.join, mouse); break; // in the themes only

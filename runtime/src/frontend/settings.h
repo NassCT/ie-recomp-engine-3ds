@@ -89,6 +89,7 @@ struct Settings {
     int filter = FILTER_SHARP;
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    bool modern_menus = false; // the game's own menus and dialogues in that look too; false: the console's (themed_menus)
     std::string theme = "inazuma"; // the pause menu's look: inazuma, arcade, victory_dark, victory_light (themes_offered)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
@@ -98,6 +99,7 @@ struct Settings {
     int camera_zoom = 100; // percent, in widescreen: the 3D scene's size (less shows more of it)
     std::string sky_time = "default"; // hidden IE3 trial: a name of pica::daylight::kModes
     std::string sky_weather = "default"; // hidden IE3 trial: a name of pica::weather::kModes
+    bool processor_3d = false; // the player has the processor draw the 3D ([video] renderer = software)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)
     bool ai_upscale = false;          // GPU renderer: textures upscaled by Real-ESRGAN (video/upscale.h)
@@ -122,6 +124,7 @@ struct Settings {
     std::string cursor_stick = "right";   // the stick moving the stylus cursor: right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
+    std::string rumble = "off";           // [gamepad] vibrations in the matches: off, light, medium, strong (a trial)
     bool mute = false;
     std::string first_language = "en";    // ui_language when there is no settings file yet (the PC's; not saved)
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)
@@ -161,6 +164,8 @@ struct Settings {
 
     // audio
     int volume = 35;             // percent
+    int music_volume = 100, effects_volume = 100; // percent, under it: the game's own levels (game/game_settings.h)
+    bool game_levels_read = false; // what the save had was taken, once; these two rule since
     std::string audio_device;    // a playback device by name; empty: the system's default
     bool mute_in_background = false; // silent while the window isn't focused
     bool mono = false;           // left and right mixed together
@@ -194,10 +199,16 @@ struct Settings {
     // A gamepad is plugged in, whose A is on the right (Nintendo) or not: true when A, B, X and Y were moved to its letters
     bool follow_pad_letters(bool nintendo);
     void sync_effective_display(float display_aspect, float display_refresh_hz);
+    // Inazuma Eleven GO, set by the frontend and not saved: its action goes from one screen to the other, so both are
+    // whole and keep their places, as on the console (stacked, or side by side if the player wants).
+    bool both_screens = false;
     // the layout in use: Single screen with its small screen while Widescreen is on (as on DS)
     std::string layout_in_use() const {
+        if (both_screens) return screen_layout == "side-by-side" ? "side-by-side" : "stacked";
         return effective_screen_layout(screen_layout, widescreen_shape, second_window);
     }
+    // GO asks much more of the PC than IE3: twice as fast, no more, or its main thread starves
+    int fast_forward_in_use() const { return both_screens ? 2 : clamp_fast_forward_speed(fast_forward_speed); }
     void load();
     void load_ie_config(const std::filesystem::path &path, const std::string &game_title,
                         float display_aspect, float display_refresh_hz);

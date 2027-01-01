@@ -122,6 +122,8 @@ When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" start
 
 Where the time goes while a technique is shown, in a match played by the bot (×1, no card): the game's own thread does about 40 % of the work, half of it the vertices and the setting up of the triangles; the pixels (a quarter) are already spread over the other threads; the rest is scattered. Thirty-two vertices at a time instead of sixteen: the vertices of six recordings, median of 14 alternating runs, take 8 to 12 % less time (9.95 to 8.80 ms on the heaviest), which is some 3 to 5 % of the drawing. Same bytes on every recording.
 
+A share of a draw goes to the first thread that is free (`pool.h`), not to one chosen beforehand: a thread whose core is taken by another program does not hold the picture. The tower, ×1, four busy programs beside it on four cores, median of three runs each: 131, 137, 145 ms before, 120, 115, 133 after; alone, no clear difference.
+
 Tried and left out, no faster here: sharing the vertices of draws of 256, 512 or 1024 and more between the threads; the vertices put together four semantics at a time; a path of its own for the triangles with nothing to cut; the same values not written again for each block. A vertex program costs about 2 µs a draw before its first vertex (the instructions looked up one by one), and two draws in three have sixteen vertices or fewer: the next thing to gain is there, by following a program once and keeping its path.
 
 ## Hitches with a graphics card (2026-12-31)

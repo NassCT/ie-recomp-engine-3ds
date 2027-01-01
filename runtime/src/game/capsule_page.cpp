@@ -94,7 +94,8 @@ private:
     uint32_t gives(uint32_t screen, const Input &in) override {
         free_ = !memory.u32(screen + kBusy) && !memory.u8(kFading) && !memory.u8(kFading + 8);
         if (!free_) return 0;
-        const uint32_t buttons = in.area >= 0 ? click(in.area) : pending() ? 0 : in.pressed;
+        uint32_t buttons = in.area >= 0 ? click(in.area) : pending() ? 0 : in.pressed;
+        if (state() == kChoosing && buttons & (team::kUp | team::kDown)) buttons |= buttons & team::kDown ? team::kRight : team::kLeft; // the page has them one below the other
         for (const uint32_t one : {uint32_t(team::kA), uint32_t(team::kB), uint32_t(team::kRight), uint32_t(team::kLeft)})
             if (buttons & one) return one;
         return pending() ? follow() : 0;

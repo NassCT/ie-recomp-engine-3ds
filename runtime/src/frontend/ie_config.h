@@ -73,8 +73,10 @@ int normalize_replay_seconds(int seconds);
 bool trials_shown();
 // The looks of [video] theme other than Inazuma are hidden with them. NTR_THEME=<name> asks for one, as in the DS games' engine.
 bool themes_offered();
-// The game's own menus in the theme too, those that are done: a trial, with NTR_THEME alone.
+// The game's own menus and dialogues in the theme too, or the console's: [video] game_menus, a trial with NTR_THEME alone,
+// which asks for them to start with.
 bool themed_menus();
+void use_themed_menus(bool on);
 // [video] theme, the same names as in the launcher and the DS games: "arcade", "victory_dark", "victory_light" (any case, and
 // their older names), else "inazuma"
 std::string normalize_theme(const std::string &value);
@@ -132,9 +134,11 @@ struct IeConfigValues {
     bool interpolate_3d = false;
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
+    bool modern_menus = false; // [video] game_menus = modern
     std::string theme = "inazuma";    // the look of the pause menu: inazuma, arcade, victory_dark, victory_light (themes_offered)
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
+    bool processor_3d = false; // [video] renderer = software: the processor draws the 3D, whatever the api
     bool gpu_renderer = true;
     int camera_zoom = 100;                     // 60..120
     std::string sky_time = "default";           // hidden IE3 trial: a name of pica::daylight::kModes
@@ -146,6 +150,8 @@ struct IeConfigValues {
     // [audio]
     int volume = 35;                      // 0..100
     bool mute = false;
+    int music_volume = 100, effects_volume = 100;
+    bool game_levels_read = false;
     bool mute_unfocused = false;
     bool mono = false;
     int audio_latency = 1;                // 0..2
@@ -194,6 +200,7 @@ struct IeConfigValues {
     std::string cursor_stick = "right";   // right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
+    std::string rumble = "off";           // off, light, medium, strong: vibrations in the matches (a trial)
     std::map<std::string, std::vector<std::string>> keyboard;
     std::map<std::string, std::vector<std::string>> gamepad;
 };

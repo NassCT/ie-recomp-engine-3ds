@@ -609,28 +609,17 @@ public:
         if (moved_) camera.draws_3d[screen_]++;
         for (size_t i = 0; i < vertices.size() && moved_; i += 16)
             if (vertices[i].a[POS + 3] > 0) camera.depths[screen_].push_back(vertices[i].a[POS + 3]);
-        measuring = moved_ ? &camera.middle[screen_] : nullptr;
+        measuring = moved_ && camera.measures ? &camera.seen[screen_] : nullptr;
         return false;
     }
 
-    // A triangle over the middle of the screen: how far it is there.
     static void measure(const Vertex &a, const Vertex &b, const Vertex &c) {
-        const float *p[3] = {a.a, b.a, c.a};
-        float x[3], y[3], area[3];
-        for (int i = 0; i < 3; i++) {
-            const float w = p[i][POS + 3];
-            if (!(w > 0)) return;
-            x[i] = p[i][POS] / w, y[i] = p[i][POS + 1] / w;
-        }
-        for (int i = 0; i < 3; i++) area[i] = x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3];
-        const float all = area[0] + area[1] + area[2];
-        if (all == 0 || area[0] * all < 0 || area[1] * all < 0 || area[2] * all < 0) return;
-        float inverse = 0; // 1 / w goes straight across the screen
-        for (int i = 0; i < 3; i++) inverse += area[i] / all / p[i][POS + 3];
-        const float w = 1 / inverse;
-        if (*measuring == 0 || w < *measuring) *measuring = w;
+        float p[3][3];
+        const Vertex *const from[3] = {&a, &b, &c};
+        for (int i = 0; i < 3; i++) p[i][0] = from[i]->a[POS], p[i][1] = from[i]->a[POS + 1], p[i][2] = from[i]->a[POS + 3];
+        measuring->triangle(p);
     }
-    static inline float *measuring = nullptr;
+    static inline photo::Depths *measuring = nullptr;
 
 private:
     int screen_ = -1;
@@ -1055,6 +1044,40 @@ private:
     Bands bands_;
 } page_draw;
 
+// The same box for a card of help (page_columns.h), in any shape of window.
+class CardDraw {
+public:
+    void start() {
+        flat_ = flat_pitch_supported() && current_target_geometry().screen == ScreenKind::Bottom;
+        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f, triangles_ = 0;
+    }
+    void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+        if (!flat_) return;
+        triangles_++;
+        for (const Vertex *v : {&v0, &v1, &v2}) {
+            if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) {
+                flat_ = false;
+                return;
+            }
+            xlo_ = std::min(xlo_, v->a[POS]), xhi_ = std::max(xhi_, v->a[POS]);
+            ylo_ = std::min(ylo_, v->a[POS + 1]), yhi_ = std::max(yhi_, v->a[POS + 1]);
+        }
+    }
+    void finish() {
+        if (flat_ && xlo_ <= xhi_) { // one picture, not a sheet of small ones: the combiner reads the first texture
+            const bool picture = triangles_ == 2 && ((regs[0xC0] & 0xF) == 3 || ((regs[0xC0] >> 4) & 0xF) == 3);
+            card.add(xlo_, xhi_, ylo_, yhi_, picture, int((regs[0x82] >> 16) & 0x7FF), int(regs[0x82] & 0x7FF));
+        }
+        flat_ = false;
+    }
+    HelpCard card; // of the bottom frame being drawn
+
+private:
+    bool flat_ = false;
+    int triangles_ = 0;
+    float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0;
+} card_draw;
+
 // Rounder models (round_models.h): the command list is read once to know all its triangles, then again to draw them.
 namespace rounding {
 bool enabled = [] {
@@ -1140,7 +1163,7 @@ void emit_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         return;
     }
     flat_world.add(v0, v1, v2);
-    page_draw.add(v0, v1, v2);
+    page_draw.add(v0, v1, v2), card_draw.add(v0, v1, v2);
     if (draw_log_state.load(std::memory_order_relaxed) == 2) {
         const Vertex *v[3] = {&v0, &v1, &v2};
         log_triangle(v);
@@ -1155,12 +1178,12 @@ void start_deferring() {
     deferring = active_widescreen_margin(tg.screen) > 0;
     draw_fills_screen = false;
     flat_world.start();
-    page_draw.start();
+    page_draw.start(), card_draw.start();
 }
 
 void finish_deferring() {
     draw_geom.valid = false;
-    page_draw.finish();
+    page_draw.finish(), card_draw.finish();
     if (!deferring) return;
     // Stretch full-screen 2D layers (fades, sky, speed lines) when 3D is active on the widened screen;
     // keep Bottom 2D touch controls centered (anchor = 0), while Top-3D HUD elements may anchor cleanly.
@@ -1398,7 +1421,7 @@ void count_draw(bool is_3d) {
     } else if (scr == ScreenKind::Bottom) {
         scene_building.bottom_draws++;
         if (is_3d) {
-            page_draw.covered.world();
+            page_draw.covered.world(), card_draw.card.world();
             scene_building.bottom_3d_draws++;
             building_bottom_3d_draws.store(scene_building.bottom_3d_draws, std::memory_order_relaxed);
         }
@@ -1803,6 +1826,7 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
         // (not in Inazuma Eleven 3, whose pitch is flat)
         if (page_draw.covered.finish() && !flat_pitch_supported()) scene_published.bottom_3d_draws = 0;
+        scene_published.bottom_card = card_draw.card.finish();
         page_draw.page_columns.finish(scene_published.bottom_left, scene_published.bottom_right);
         scene_published.bottom_pitch = scene_flat_world;
         flat_world.columns.finish(scene_published.bottom_left, scene_published.bottom_right);

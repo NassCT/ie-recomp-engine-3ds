@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "button_play.h"
+#include "frontend/rumble.h"
 #include "match_view.h"
 
 #include <atomic>
@@ -46,6 +47,10 @@ inline bool score_to_tell(int &home, int &away) {
     if (told) home = (told - 1) / 256, away = (told - 1) % 256;
     return told != 0;
 }
+// The vibration asked by the match since the last time (rumble.h), from the window's thread; nothing outside a match nor in
+// a goal's replay.
+inline std::atomic<bool> rumble_wanted{false};
+frontend::RumblePulse take_rumble();
 // The match read last, `line` the command chosen; not `on` outside a match or while the game does not run.
 match_view::Match match_shown(int &line);
 
