@@ -4233,6 +4233,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         float alpha = 1.0f;
         SDL_GetTextureAlphaModFloat(t, &alpha);
         SDL_SetRenderTarget(renderer, rt);
+        float r = 0, g = 0, b = 0, a = 0;
+        SDL_GetRenderDrawColorFloat(renderer, &r, &g, &b, &a);
+        SDL_SetRenderDrawColorFloat(renderer, 0, 0, 0, 1);
+        SDL_RenderClear(renderer); // a new texture holds what its memory held: an older picture, if nothing is drawn over it
+        SDL_SetRenderDrawColorFloat(renderer, r, g, b, a);
         SDL_SetTextureAlphaModFloat(t, 1.0f);
         SDL_RenderTexture(renderer, t, nullptr, nullptr);
         if (SDL_Surface *got = read_window(renderer, nullptr)) {
