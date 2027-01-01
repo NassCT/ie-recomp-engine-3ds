@@ -17,6 +17,12 @@ bool init(SDL_GPUDevice *device);
 // releases all persistent GPU buffers, staging textures, cached pipelines/textures/surfaces
 void shutdown();
 bool active();
+// The graphics card stopped answering (a driver reset: VK_ERROR_DEVICE_LOST). Nothing is asked of it any more; the
+// command lists that follow are drawn on the CPU, so the game reaches a safe point, and the window's thread starts the
+// program again (frontend/sdl.cpp): no driver gives the card back to a process that lost it.
+bool lost();
+// An SDL call of this thread just failed: was it that? Then lost() is true from now on.
+bool note_failure();
 int take_readback_count(int64_t *ns = nullptr); // readbacks since the last call (and the time they took)
 void take_pass_counts(int *passes, int *flushes); // render passes and batches since the last call
 

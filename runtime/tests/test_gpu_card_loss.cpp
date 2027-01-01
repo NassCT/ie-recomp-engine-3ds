@@ -1,0 +1,44 @@
+// What the program does when the graphics card stops answering (video/gpu/card_loss.h). The loss itself, in the whole
+// game: tools/ie3_play/card_loss.py.
+//
+// Copyright (c) 2026 NassCT
+// SPDX-License-Identifier: MIT
+#include "video/gpu/card_loss.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
+
+int main() {
+    using namespace pica::gpu;
+    CHECK(device_lost_error("vkQueueSubmit VK_ERROR_DEVICE_LOST"));
+    CHECK(!device_lost_error("vkAllocateMemory VK_ERROR_OUT_OF_DEVICE_MEMORY")); // has its own way out
+    CHECK(!device_lost_error(""));
+    CHECK(!device_lost_error(nullptr));
+
+    for (const char *odd : {"", "1", "1 0", "0 0 1000", "-3 0 1000", "100 0 1000", "x 0 1000"}) CHECK(read_card_loss(odd, 1000).times == 0);
+    for (const bool menu : {false, true}) {
+        const std::string left = card_loss_text({2, menu}, 1000);
+        CHECK(read_card_loss(left, 1003).times == 2 && read_card_loss(left, 1003).menu == menu);
+        CHECK(read_card_loss(left, 1000 + kCardLossFresh + 1).times == 0); // of another day
+        CHECK(read_card_loss(left, 900).times == 0);
+    }
+
+    // once: the card is tried again; at once after: it is left alone; a long time after: as the first time
+    CHECK(!without_the_card(CardLoss{}.times));
+    const int first = losses_in_a_row(0, 400);
+    CHECK(first == 1 && !without_the_card(first));
+    CHECK(without_the_card(losses_in_a_row(first, 3000)));
+    CHECK(losses_in_a_row(first, kCardSteadyMs) == 1);
+    CHECK(losses_in_a_row(99, 0) == 99);
+    std::puts("ok");
+    return 0;
+}

@@ -575,7 +575,8 @@ void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
 // ---- going on after the phone ended the program ----
 //
 // One state apart from the player's slots (resume_file.h), asked for when the phone puts the game away
-// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet.
+// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet. Also how the game goes on after the
+// graphics card was lost (resume_file::want).
 
 
 bool resume_on() { return resume_file::wanted(); }

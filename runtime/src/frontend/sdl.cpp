@@ -28,6 +28,7 @@
 #include "go_screens.h"
 #include "goal_replay.h"
 #include "photo_look.h"
+#include "resume_file.h"
 #include "savestate.h"
 #include "games.h"
 #include "handoff.h"
@@ -58,6 +59,7 @@
 #include "session.h"
 #include "settings.h"
 #include "stylus_cursor.h"
+#include "video/gpu/card_loss.h"
 #include "video/gpu/gpu.h"
 #include "video/post/post.h"
 #include "video/gx_capture.h"
@@ -91,6 +93,11 @@
 #include <vector>
 
 namespace frontend {
+
+// SDL_RenderReadPixels, but not once the graphics card is lost: SDL (3.4.18) then waits for a fence it never got, and crashes
+static SDL_Surface *read_window(SDL_Renderer *r, const SDL_Rect *rect) {
+    return pica::gpu::lost() ? nullptr : SDL_RenderReadPixels(r, rect);
+}
 namespace {
 
 // The window's icon is the cartridge's own (its SMDH), like the DS engine does with the cartridge
@@ -1556,7 +1563,7 @@ public:
     void keep(SDL_Renderer *r, uint64_t serial) {
         forget();
         whole_window(r, [&] {
-            if (SDL_Surface *shown = SDL_RenderReadPixels(r, nullptr)) {
+            if (SDL_Surface *shown = read_window(r, nullptr)) {
                 before_ = SDL_CreateTextureFromSurface(r, shown);
                 SDL_DestroySurface(shown);
             }
@@ -2329,6 +2336,22 @@ bool hand_off_or_explain(const std::string &dump_path, std::string *problem) {
     return false;
 }
 
+// What the game leaves for its next start when it loses the graphics card (video/gpu/card_loss.h)
+std::filesystem::path card_loss_file() { return platform::data_dir() / "savestates" / "card-lost"; }
+
+// Reads it and uses it up
+pica::gpu::CardLoss take_card_loss() {
+    std::error_code ec;
+    std::string text;
+    {
+        std::ifstream in(card_loss_file());
+        if (!in) return {};
+        std::getline(in, text);
+    }
+    std::filesystem::remove(card_loss_file(), ec);
+    return pica::gpu::read_card_loss(text, std::time(nullptr));
+}
+
 void run(void (*start)(const char *dump), const char *cli_dump, bool force_launcher, bool play) {
     game_start = start;
     // SDL's internal checks (on in some distributions' builds of SDL) must never stop the game
@@ -2596,7 +2619,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     std::string created_api;
     bool created_gpu = false;
     bool created_prefer_igpu = false;
+    // The program started again because the graphics card stopped answering (video/gpu/card_loss.h)
+    const pica::gpu::CardLoss card_loss = take_card_loss();
+    const bool no_card = pica::gpu::without_the_card(card_loss.times);
+    if (card_loss.times) {
+        resume_file::want();
+        LOG("gpu: started again after the graphics card was lost (%d in a row)%s", card_loss.times,
+            no_card ? "; drawing on the CPU this time" : "");
+    }
     auto create_2d_renderer = [&] {
+        if (no_card) // not through the Vulkan or Direct3D 12 it was lost with
+            for (const char *name : {"direct3d11", "opengl", "software"})
+                if ((renderer = SDL_CreateRenderer(window, name))) return;
         const char *driver = sdl_renderer_driver_for_api(s.video_api);
         if (driver) {
             renderer = SDL_CreateRenderer(window, driver);
@@ -2610,7 +2644,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         created_gpu = s.gpu_renderer;
         created_prefer_igpu = s.prefer_integrated_gpu;
         gpu_description.clear();
-        if (s.gpu_renderer) {
+        if (s.gpu_renderer && !no_card) {
             SDL_PropertiesID props = SDL_CreateProperties();
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
@@ -2759,7 +2793,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     apply_vsync();
     SDL_SetWindowFullscreen(window, native_phone || (!phone_mode && s.fullscreen)); // phones always use the available window
     pica::set_widescreen_margin(s.widescreen_margin);
-    pica::set_resolution_scale(s.resolution_auto ? auto_start_scale(s) : s.resolution);
+    pica::set_resolution_scale(no_card ? 1 : s.resolution_auto ? auto_start_scale(s) : s.resolution); // (the setting stays)
     pica::set_smooth_textures(s.smooth_textures);
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
@@ -3249,7 +3283,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             SDL_RenderFillRect(sub.renderer, nullptr);
         }
         if (capture_out) {
-            *capture_out = SDL_RenderReadPixels(sub.renderer, nullptr);
+            *capture_out = read_window(sub.renderer, nullptr);
         }
         static const char *sub_shot = std::getenv("YW2_SECOND_WINDOW_SHOT");
         static bool sub_shot_saved = false;
@@ -3262,13 +3296,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (top_frames >= at) {
                 sub_shot_saved = true;
-                if (SDL_Surface *surf = SDL_RenderReadPixels(sub.renderer, nullptr)) {
+                if (SDL_Surface *surf = read_window(sub.renderer, nullptr)) {
                     if (SDL_SavePNG(surf, path.c_str())) LOG("second window shot saved to %s", path.c_str());
                     SDL_DestroySurface(surf);
                 }
             }
         }
+        SDL_ClearError();
         SDL_RenderPresent(sub.renderer);
+        if (device) pica::gpu::note_failure();
     };
     apply_layout();
 
@@ -3328,7 +3364,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         auto read_band=[&](SDL_Rect band) -> const char * {
             if(band.w<1 || band.h<1) return "unreadable";
-            SDL_Surface *got=SDL_RenderReadPixels(renderer,&band);
+            SDL_Surface *got=read_window(renderer,&band);
             SDL_Surface *rgba=got?SDL_ConvertSurface(got,SDL_PIXELFORMAT_RGBA32):nullptr;
             const char *result="unreadable";
             if(rgba) {
@@ -3365,7 +3401,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     };
 
-    auto clean_shutdown = [&](int exit_code, const char *reason) {
+    auto put_away = [&](const char *reason) {
         end_session(reason);
         main_loop_active.store(false, std::memory_order_release);
         kernel::set_speed(1);
@@ -3380,8 +3416,20 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         savestate::finish_writes();
         flush_audio();
         std::fflush(nullptr);
+    };
+    auto clean_shutdown = [&](int exit_code, const char *reason) {
+        put_away(reason);
         std::_Exit(exit_code);
     };
+    // after put_away
+    auto start_again = [&] {
+        if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) // the launcher does it
+            if (const int code = std::atoi(rc); code > 0) std::_Exit(code);
+#if !defined(__ANDROID__)
+        play_in(clockwork_binary, game_path);
+#endif
+    };
+    bool card_loss_told = !card_loss.times;
 
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
@@ -3452,7 +3500,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         } else {
             auto_res_configured = false;
-            pica::set_resolution_scale(s.resolution);
+            pica::set_resolution_scale(no_card && is_startup ? 1 : s.resolution);
             pause_menu::set_auto_resolution_scale(0);
         }
     };
@@ -3838,6 +3886,48 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
     };
 
+    // The graphics card stopped answering: nothing can be shown any more by this process. The game, drawn on the CPU
+    // meanwhile, is kept at its next safe point, and the program starts again and goes on from there.
+    const uint64_t started_ms = SDL_GetTicks();
+    auto start_again_without_loss = [&] {
+#if defined(__ANDROID__)
+        fatal("The graphics card stopped answering."); // an app cannot start itself again
+#else
+        const bool menu = paused;
+        resume_file::want();
+        rewind_key_held.store(false, std::memory_order_release);
+        set_game_paused(false); // a paused game reaches no safe point; and the menu's preview holds the game's pictures
+        {
+            std::lock_guard lk(audio_lock);
+            audio_paused = true;
+            fade_out_audio_locked();
+        }
+        {
+            std::lock_guard lk(input_lock);
+            current_input = {};
+        }
+        bool kept = false;
+        for (const uint64_t until = SDL_GetTicks() + (game_frame_count() || card_loss.times ? 12000 : 1000); !kept && SDL_GetTicks() < until;) {
+            kept = savestate::resume_keep(1000); // refused while the game writes its save: again then
+            SDL_PumpEvents();
+            if (!kept && hle::fs::save_refused()) hle::fs::retry_refused_saves(); // a disk that was full: once more
+            if (!kept) SDL_Delay(20);
+        }
+        kernel::set_paused(true);
+        const int times = pica::gpu::losses_in_a_row(card_loss.times, SDL_GetTicks() - started_ms);
+        LOG("gpu: starting again after the loss of the graphics card (%d in a row), %s", times,
+            kept ? "the game goes on" : "the game could not be kept");
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(card_loss_file().parent_path(), ec);
+            std::ofstream(card_loss_file()) << pica::gpu::card_loss_text({times, menu}, std::time(nullptr));
+        }
+        put_away("the graphics card was lost"); // last: it touches what is left of the card
+        start_again();
+        fatal("The graphics card stopped answering, and the game could not start again.");
+#endif
+    };
+
     // The pause menu, over the next frame of the game; at once when none comes soon, or during a goal replay.
     // The game as on the 3DS and back, while it goes on (a trial: NTR_TRIALS=1, F10). Only the picture changes, no setting:
     // pica::console_look. The last picture fades over the new ones; in a second window, the change is at once.
@@ -4109,7 +4199,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderTarget(renderer, rt);
         SDL_SetTextureAlphaModFloat(t, 1.0f);
         SDL_RenderTexture(renderer, t, nullptr, nullptr);
-        if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+        if (SDL_Surface *got = read_window(renderer, nullptr)) {
             if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
                 p.w = rgba->w, p.h = rgba->h;
                 p.rgba.resize(size_t(p.w) * size_t(p.h) * 4);
@@ -4992,6 +5082,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     main_loop_active.store(true, std::memory_order_release);
     for (;;) {
         handle_pending_fatal();
+        if (device && pica::gpu::lost()) start_again_without_loss();
         if (termination_requested) clean_shutdown(0, "terminated by signal");
         if (paused) session::idle(); // no frame is expected while the game is paused
         const uint64_t frame_start_ns = SDL_GetTicksNS();
@@ -5898,6 +5989,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             rewind_key_held.store(held, std::memory_order_release);
         }
         if (std::string m = savestate::take_message(); !m.empty()) show_message(std::move(m));
+        if (!card_loss_told && (savestate::loads() || game_frame_count() > 60)) {
+            card_loss_told = true;
+            const bool goes_on = savestate::loads() != 0;
+            show_message(ui::L(!goes_on ? "The graphics card stopped answering: the game had to start again."
+                               : no_card ? "The graphics card stopped answering. The game is now drawn without it, more slowly."
+                                         : "The graphics card stopped answering. The game goes on."), 6000);
+            if (card_loss.menu && goes_on) set_game_paused(true);
+        }
         if (savestate::take_loaded()) {
             game::pages::state_loaded();
             game::dialogue_view::state_loaded();
@@ -6303,7 +6402,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     SDL_SetRenderTarget(renderer, rt);
                     SDL_SetTextureAlphaModFloat(t, 1.0f);
                     SDL_RenderTexture(renderer, t, nullptr, nullptr);
-                    if (SDL_Surface *got = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (SDL_Surface *got = read_window(renderer, nullptr)) {
                         if (SDL_Surface *rgba = SDL_ConvertSurface(got, SDL_PIXELFORMAT_RGBA32)) {
                             std::vector<uint8_t> px(size_t(rgba->w) * rgba->h * 4);
                             for (int y = 0; y < rgba->h; y++)
@@ -6354,7 +6453,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (top_frames >= at + shots_taken * every) {
                 std::string file = prefix + std::to_string(shots_taken) + ".png";
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, file.c_str())) {
                     if (log_cfg::diagnostic) LOG("window screenshot %s (%s)", file.c_str(), SDL_GetError());
                     else LOG("window screenshot skipped for %s", file.c_str());
@@ -6368,7 +6467,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (control)
             control.tick(top_frames, [&](const std::string &file) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, file.c_str())) {
                     if (log_cfg::diagnostic) LOG("control shot %s (%s)", file.c_str(), SDL_GetError());
                     else LOG("control shot skipped for %s", file.c_str());
@@ -6379,7 +6478,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 return frame_hash(screen);
             });
         if (burst_left > 0) {
-            if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+            if (SDL_Surface *surface = read_window(renderer, nullptr)) {
                 char file[16];
                 std::snprintf(file, sizeof file, "%03d.png", 90 - burst_left);
                 SDL_SavePNG(surface, (burst_dir / file).string().c_str());
@@ -6413,7 +6512,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     ScreenshotWriter::Job job;
                     job.dir = dir;
                     job.base_name = base;
-                    if (SDL_Surface *main_surf = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (SDL_Surface *main_surf = read_window(renderer, nullptr)) {
                         job.items.push_back({dir / (base + ".png"), main_surf});
                     }
                     if (captured_sub_surf) {
@@ -6432,7 +6531,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::error_code ec;
                 std::filesystem::create_directories(dir, ec);
                 std::string name = std::to_string(SDL_GetTicks());
-                if (SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr)) {
+                if (SDL_Surface *surface = read_window(renderer, nullptr)) {
                     SDL_SavePNG(surface, (dir / (name + ".png")).string().c_str());
                     SDL_DestroySurface(surface);
                 }
@@ -6574,7 +6673,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!replay_shot_taken && goal_replay::phase() == goal_replay::Phase::Running &&
                 goal_replay::replay_frame() >= goal_replay::replay_end_frame() - 200) {
                 replay_shot_taken = true;
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, replay_shot)) LOG("replay shot skipped for %s", replay_shot);
                 if (surface) SDL_DestroySurface(surface);
             }
@@ -6597,7 +6696,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (!path.empty()) {
                 // the overlays went straight to the window, over the screens: read without the logical size
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
                 if (!surface || !SDL_SavePNG(surface, path.c_str())) LOG("control: window shot skipped for %s", path.c_str());
                 if (surface) SDL_DestroySurface(surface);
@@ -6662,7 +6761,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             static int photo_shot_frames = 0;
             if (photo_shot && photo_st.active && !photo_st.saving && ++photo_shot_frames == 40) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, photo_shot)) LOG("photo shot skipped for %s", photo_shot);
                 if (surface) SDL_DestroySurface(surface);
                 if (captured_sub_surf) SDL_DestroySurface(captured_sub_surf);
@@ -6680,7 +6779,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             pause_menu::Action act = pause_menu::render(window, renderer);
             if (!preview_st.wanted || act != pause_menu::Action::None) close_preview(false);
             if (!control_menu_shot.empty() && ++control_menu_frames >= 8) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, control_menu_shot.c_str()))
                     LOG("control: menu shot skipped for %s", control_menu_shot.c_str());
                 if (surface) SDL_DestroySurface(surface);
@@ -6688,7 +6787,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 act = pause_menu::Action::Resume;
             }
             if (menu_shot_opened && ++menu_shot_frames >= menu_shot_after) {
-                SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+                SDL_Surface *surface = read_window(renderer, nullptr);
                 if (!surface || !SDL_SavePNG(surface, menu_shot_path.c_str())) {
                     if (log_cfg::diagnostic) LOG("menu shot %s (%s)", menu_shot_path.c_str(), SDL_GetError());
                     else LOG("menu shot skipped for %s", menu_shot_path.c_str());
@@ -6720,29 +6819,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!savestate::delete_slot(slot)) show_message(ui::L("Could not erase slot ") + std::to_string(slot));
                 pause_menu::refresh_state_slots();
             } else if (act == pause_menu::Action::Restart) {
-                end_session("restarted from the menu");
-                main_loop_active.store(false, std::memory_order_release);
-                kernel::set_speed(1);
-                close_second_window();
-                screenshot_writer.flush_and_stop();
-                if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
-                phone_art.clear();
-                pause_menu::shutdown();
-                discord::shutdown();
-                shutdown_achievements_runtime();
-                hle::fs::flush_all();
-                savestate::finish_writes();
-                flush_audio();
-                if (const char *rc = std::getenv("NTR_RESTART_EXIT_CODE")) {
-                    int code = std::atoi(rc);
-                    if (code > 0) {
-                        std::fflush(nullptr);
-                        std::_Exit(code);
-                    }
-                }
-#if !defined(__ANDROID__)
-                play_in(clockwork_binary, game_path);
-#endif
+                put_away("restarted from the menu");
+                start_again();
                 // On Android the launcher owns the game Activity and its verified
                 // document. Exit the isolated process instead of execing a PC
                 // binary with a transient descriptor source marker.
@@ -6753,7 +6831,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         const uint64_t pre_present_ns = SDL_GetTicksNS() - render_start_ns;
-        SDL_RenderPresent(renderer);
+        SDL_ClearError();
+        SDL_RenderPresent(renderer); // (true even when the card is gone)
+        if (device) pica::gpu::note_failure();
         last_present_ns = SDL_GetTicksNS();
         if (ff_active) ff_last_present_ns = last_present_ns;
         const uint64_t sdl_total_present_ns = last_present_ns - render_start_ns;
