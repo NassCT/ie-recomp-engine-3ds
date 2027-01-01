@@ -30,6 +30,7 @@ struct FriendlySquare {
 struct FriendlyView {
     bool ready = false;
     float dark = 0;
+    std::string title; // of the board: empty, none
     std::vector<friendly::Square> places;
     std::vector<FriendlySquare> squares; // as many
     int square = 0; // the chosen one

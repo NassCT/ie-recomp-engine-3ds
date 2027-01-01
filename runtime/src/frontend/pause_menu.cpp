@@ -6328,6 +6328,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_tournament.h"
 #include "themed_train.h"
 #include "themed_capsule.h"
+#include "themed_cup.h"
 #include "themed_transfer.h"
 #include "themed_lineup.h"
 #include "themed_join.h"
@@ -6377,6 +6378,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Tournament: area = themed_menus() ? themed_tournament_page(renderer, view.tournament, mouse) : draw_tournament_page(renderer, view.tournament, mouse, float(w), float(h)); break;
         case Kind::Train: area = themed_menus() ? themed_train_page(renderer, view.train, mouse) : draw_train_page(renderer, view.train, mouse, float(w), float(h)); break;
         case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
+        case Kind::Cup: area = themed_cup_page(renderer, view.cup, mouse); break; // in the themes only
         case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
         case Kind::Join: area = themed_join_page(renderer, view.join, mouse); break; // in the themes only

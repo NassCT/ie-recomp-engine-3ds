@@ -5,6 +5,7 @@
 #include "binder_page.h"
 #include "blog_page.h"
 #include "capsule_page.h"
+#include "cup_page.h"
 #include "pages.h"
 
 #include "equipment_page.h"
@@ -51,6 +52,7 @@ void install() {
     tournament_page::install();
     train_page::install();
     capsule_page::install();
+    cup_page::install();
     transfer_page::install();
     lineup_page::install();
     join_page::install();
@@ -88,6 +90,7 @@ bool shown(View &out) {
                : tournament_page::shown(out.tournament) ? Kind::Tournament
                : train_page::shown(out.train)          ? Kind::Train
                : capsule_page::shown(out.capsule)      ? Kind::Capsule
+               : cup_page::shown(out.cup)              ? Kind::Cup
                : transfer_page::shown(out.transfer)    ? Kind::Transfer
                : lineup_page::shown(out.lineup)        ? Kind::Lineup
                : join_page::shown(out.join)            ? Kind::Join
@@ -119,6 +122,7 @@ void press(const View &view, int area) {
         case Kind::Tournament: return tournament_page::press(area);
         case Kind::Train: return train_page::press(area);
         case Kind::Capsule: return capsule_page::press(area);
+        case Kind::Cup: return cup_page::press(area);
         case Kind::Transfer: return transfer_page::press(area);
         case Kind::Lineup: return lineup_page::press(area);
         case Kind::Join: return join_page::press(area);

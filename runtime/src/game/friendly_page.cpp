@@ -68,6 +68,7 @@ constexpr uint32_t kScreens = 0x08; // -> the game's list of what each screen sh
 enum WhoMode : uint8_t { kWhoPlain, kStart, kCannot, kSave, kWithWhich, kNotice };
 
 constexpr uint32_t kBoardNumber = 0x08B1E060u;
+constexpr size_t kTitleLine = 64;
 constexpr uint32_t kMatch = 0x08B41C42u; // the number of the match chosen on the board
 constexpr uint32_t kInTown = 0x08B1E260u, kInTownSquare = 0x1918u; // -> what a match asked for in town is
 constexpr uint32_t kProgress = 0x08B41718u, kProgressSize = 88, kKnown = 0x48, kOpen = 0x50; // two sets of 64 bits
@@ -155,6 +156,10 @@ public:
 
     // `alone`: the match was asked for in town; `won`: the prize of this chest is being given.
     void describe(FriendlyView &v, int square, bool alone, bool won) {
+        const std::vector<uint8_t> &titles = translated_file("logic/BattleRouteTitle.dat"); // the board's number, then its words
+        v.title.clear();
+        for (size_t i = 0; i + kTitleLine <= titles.size(); i += kTitleLine)
+            if (titles[i] == memory.u8(kBoardNumber)) v.title = file_text(titles, i + 1, kTitleLine - 1);
         v.places = places_;
         v.squares.assign(kSquares, {});
         v.square = square;

@@ -21,7 +21,7 @@ The other screens stay the console's, and all of them with the second window. A 
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
 | `themed_dialogue.h` | the story's dialogue box (`DIALOGUE-BOX.md`) |
-| `themed_join.h`, `themed_map.h`, `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_cup.h`, `themed_join.h`, `themed_map.h`, `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
@@ -62,7 +62,7 @@ to go anywhere in a button or two, the page writes the list's page, or its line,
 by buttons and by mouse, German in 4:3 and 21:9, the openings and closings frame by frame. Not seen: the times the story asks for a player there, an empty place of the team.
 
 **The friendly matches** are two screens on one page: the board, then who plays. The ten boards are `logic/PracticeGameN<language>.dat`, 94 bytes a square: its kind (start, match, chest, played in town), the half of
-the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps.
+the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps. The titles are `logic/BattleRouteTitle<language>.dat`, 64 bytes a line: the board's number, then the words.
 The save keeps 88 bytes a board from `0x08B41718`: a word a square (wins from bit 5, best rank in bits 2 to 4; for a chest, taken in bits 11 and 12, to take from bit 13), then the squares known (`+0x48`) and open (`+0x50`).
 A chest reached is not one to open: only its word says so. Board: state `+0x2A` (5 ready, 4 between two questions: `Where::passing` keeps the page lit), `+0x2B` 0 choose, 1 leave?, 2 play?, 3 a prize; square `+0x3D3`.
 Who plays: state `+0x0C`, `+0x0D` 0 choose, 1 start?, 2 refused (`+0x248` why), 3 "it will save", 4 which team for two consoles (`+0x23C`), 5 the words on the link, answered by the page; `+0x234` who (0 ours, 1 to 3 Multi, 4 two consoles).
@@ -423,6 +423,30 @@ Its screen (class 0x00F3F748) has the number of the table at +0x1C, taken from t
 The names are those of `logic/team.pkb`, in the game's language, and the emblems those of `emblem_l`. The four teams Japan never
 meets have neither: their names are ours, their emblems cut out of the first picture.
 
+## Knock-out tournament
+
+`game/cup_page.cpp` reads the game's screen, `frontend/themed_cup.h` draws it. In the themes only. The page writes nothing of the
+tournament: it moves the game's own lines and answers, and the game draws the teams, counts, gives the prizes and saves.
+
+The screen's class is `0xF41188` (opened at module +0x252D3C, each picture +0x25338C, closed +0x253680, buttons +0x252C84, pen +0x253B20).
+
+| At | What |
+|---|---|
+| +0x160 | 5 waits for the player, 4 puts up what comes next, 6 and 7 leave |
+| +0x161 | 0 menu, 1 draws a new one, 2 opens the saved ones, 3 reads the names, 4 the table, 5 and 7 a win drawn, 6 and 8 before match 2 and the final, 10 to 12 won then the prizes, 13 the saved ones, 14 stored, 15 a question, 16 to 19 StreetPass |
+| +0x2F4 | the question: 1, 3, 5 before a match; 2, 4 match over; 6 lost; 7 give up; 8 save; 9 leave unsaved; 10 overwrite; 11, 12 send. Its text is 773 + n |
+| +0x2D0, +0x2E0 | the menu's line, the saved one's line |
+| +0x2D4, 2D8, 2DC, 2E4, 2F0 | the answer to 7, 8, 9, 10, 12: 1 is yes |
+| +0x30C, 31C, 33C | the eight teams: number (ours: its emblem), level, name of 32 bytes |
+| +0x43C, 45C, 4D0 | winners of the first round and of the semi-finals, the round |
+| +0x494 | the cup's name, 25 bytes |
+| +0x4EC, 510 | prizes of 12 bytes (number, icon, amount, kind: item, experience, motivation, friendship), and which were given |
+| +0x534 | the saved ones, 396 bytes each, the name at +0x170; as stored, 28 bytes each at the pointer +0x10 |
+
+The result of a match comes back by `0x08B1E066` (1 won), with the round at `0x08B1E06D` and the winners' bits at `06B` and `06C`. The page is not
+put up for the StreetPass uses (+0x08, byte 8 is 27 or 29). "Play" answers the game's "Match n°1!" by itself. On the prizes the game takes A only after a new tournament (`0x08B1E06A`) or with experience won
+(+0x52C), and B only when neither: the page sends the one that works.
+
 ## Training spots
 
 Two screens of the story, one page here: who trains the spot's stat, with its price and how far each can still go, then what
@@ -473,7 +497,8 @@ story has not given yet, the screen a line opens and the list it comes back to. 
 - **Left out of the picture**: the bag, the windows and the box of points, sprites of the game's list (`game/hidden_sprites.cpp`).
 - **Read**, as the game draws its sprites: the lists open and the line chosen in each. The words come from the game's own
   function, in its language; what each line opens and the bit of progress that gives it are in its code, and in the
-  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. A list that is not in the tables leaves
+  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. Infos has six lines instead of eight where `0x182C18` (+ module)
+  says the cartridge is not *Team Ogre Attacks!*: seen with that answer changed, not on the two others. A list that is not in the tables leaves
   the menu to the game (its first page of a player, 2 and 3).
 - **A click** on a line, even of a list that is not open, is played on the game's menu: the lists on the way are opened or
   closed, the line is chosen, then A is pressed. A click beside the lines is B. The stylus is not given to the game meanwhile: its own lines are elsewhere.
@@ -557,6 +582,10 @@ sound player. Not seen: the walk itself, the levels by ear, a match.
 Tournament, same save: the table of the day beside the game's, then eleven others by their number put in memory; buttons, mouse, a savestate loaded on the
 page. The results against friends: the game's four figures, then a record put in memory for another title. French. Not
 seen: a gamepad, Windows, the three editions, a table given by the story.
+
+Knock-out tournament, a save of chapter 2 beside its assistant, *Ogre*: the menu, a new one, match 1 started from the page, a win and a defeat, the prizes,
+giving up, saved in an empty place, opened again, overwritten, a savestate loaded on the page; the four themes, buttons and mouse, French and German. The
+results were put in memory: no match was played to its end. Not seen: a prize other than an item, a gamepad, Windows, *Bomb* and *Lightning*.
 
 All the pages in a row, in German and Japanese, at 1280x720, 960x720 and 640x480: words cut, and one step back to the menu. Each page of the
 field's menu was also opened, left and asked again 4, 12, 22 and 32 pictures after the button, during its fades: it always came back to the menu.
