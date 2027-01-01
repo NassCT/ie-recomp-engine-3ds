@@ -214,6 +214,11 @@ bool read_answers(const Memory &m, const Sprites &s, int sprite, int language, V
 
 } // namespace
 
+Talk talk(const Memory &m) {
+    if (!open(m)) return Talk::None;
+    return m.u32(kFlags) & kChoosing ? Talk::Choosing : Talk::Talking;
+}
+
 Box look(const Memory &m, uint32_t letters, int language, View &out) {
     out = {};
     if (!open(m)) return Box::Closed;

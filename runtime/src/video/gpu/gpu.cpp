@@ -311,6 +311,7 @@ struct CachedTexture {
     int redrawn = 1; // so many times larger than the game's (redraw.h)
     int how = 0; // what was drawn again then: nothing, the pictures of a text, all of them, all but their words
     bool opaque = false; // no transparent pixel
+    bool original = false; // without what the runtime upscaled (pica::console_look)
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -1096,9 +1097,10 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         const uint32_t texels = t.width * t.height, scale = texels <= 32768 || (how && is_text(t, h)) ? 4 : texels <= 131072 ? 3 : 2;
         return words::drawn(h, t.width, t.height, scale, words::Style(how), [&](uint8_t *rgba) { decode_texture(t, rgba); });
     };
+    const bool original = console_look() && hd_upscaled.contains(h); // F10: without what the runtime upscaled
     if (it != textures.end() && it->second.hash == h) {
         CachedTexture &c = it->second;
-        const bool same = (c.is_hd || c.how == how) && (!c.controls || c.words == words_version || with_controls() == c.ours);
+        const bool same = c.original == original && (c.is_hd || c.how == how) && (!c.controls || c.words == words_version || with_controls() == c.ours);
         if (same) {
             c.words = words_version;
             c.last_used = use_clock;
@@ -1109,7 +1111,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         }
     }
     int64_t t0 = now_ns();
-    const HdImage *hd = hd_texture(h);
+    const HdImage *hd = original ? nullptr : hd_texture(h);
     // a pack's picture stays as it is: its maker chose it; one the runtime upscaled still shows the old controls
     const bool controls = !words::spots(h).empty() && (!hd || hd_upscaled.contains(h));
     const auto ours = controls ? with_controls() : nullptr;
@@ -1136,6 +1138,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     it->second.hash = h;
     it->second.changes = std::max(it->second.changes, changes);
     it->second.is_hd = (hd != nullptr);
+    it->second.original = original;
     it->second.controls = controls;
     it->second.words = words_version;
     it->second.ours = ours;

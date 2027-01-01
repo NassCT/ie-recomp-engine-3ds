@@ -24,6 +24,11 @@ void press(int area); // field_menu_view.h
 bool dark(); // the game's two screens are faded to black
 bool settings_asked(); // once: the line of the settings was chosen, which the pause menu has (game_settings.h)
 
+// Where the player is, whoever draws it: in the town and free to open the menu, or in its lists. From the window's thread,
+// as button_play::reading().
+enum class Place { Elsewhere, Town, Lists };
+Place place();
+
 std::string objective(); // of the story; from the game's thread
 
 // The game shows its bag, which the window draws a button for; its light, 0 when there is none.

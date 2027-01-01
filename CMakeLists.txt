@@ -584,6 +584,14 @@ add_executable(test_match_marker_geometry runtime/tests/test_match_marker_geomet
 target_include_directories(test_match_marker_geometry PRIVATE runtime/src)
 add_test(NAME test_match_marker_geometry COMMAND test_match_marker_geometry)
 
+add_executable(test_picture_fade runtime/tests/test_picture_fade.cpp)
+target_include_directories(test_picture_fade PRIVATE runtime/src)
+add_test(NAME test_picture_fade COMMAND test_picture_fade)
+
+add_executable(test_phone_words runtime/tests/test_phone_words.cpp)
+target_include_directories(test_phone_words PRIVATE runtime/src)
+add_test(NAME test_phone_words COMMAND test_phone_words)
+
 add_executable(test_phone_controls runtime/tests/test_phone_controls.cpp)
 target_include_directories(test_phone_controls PRIVATE runtime/src)
 if(MSVC)

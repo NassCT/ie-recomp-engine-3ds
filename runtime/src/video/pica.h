@@ -77,6 +77,10 @@ void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
 inline constexpr int kMaxResolutionScale = 8; // as on the DS games
 int resolution_scale();
+// The picture of the console, whatever is set here: size 1, its letters and its filtering, nothing of ours on the scenes
+// (weather, redrawn or cleaned pictures, rounder models). The settings stay, and are back when it is off. The widescreen too.
+void set_console_look(bool on);
+bool console_look();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();

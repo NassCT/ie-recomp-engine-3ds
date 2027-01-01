@@ -5,6 +5,7 @@
 #include "clean_texture.h"
 #include "game/control_words.h"
 #include "photo_camera.h"
+#include "pica.h"
 
 #include <condition_variable>
 #include <cstdlib>
@@ -116,7 +117,7 @@ constexpr uint64_t kStill = 16;
 
 } // namespace
 
-bool on() { return enabled.load(std::memory_order_relaxed); }
+bool on() { return !console_look() && enabled.load(std::memory_order_relaxed); }
 
 void set(bool on, bool wait) {
     enabled.store(on, std::memory_order_relaxed);

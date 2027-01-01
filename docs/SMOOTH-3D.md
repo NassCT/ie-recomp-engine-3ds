@@ -49,3 +49,7 @@ Processor renderer, ×1, four shared cores, best of 30, whole recordings of 24 c
 At ×4 « Tornade noire » goes from 157 to 210 ms, and to 243 ms with cleaner textures too. It is not measured on a player's PC, nor on a real graphics card.
 
 At ×2, 24 commands, best of 15, both on and the clean textures already made: a technique 86 to 160 ms, the 3D film of a duel 63 to 107 ms, a town street 53 to 57 ms. The first time a scene is seen, its textures are made apart, by two threads.
+
+## The console's picture and back, while playing
+
+With `NTR_TRIALS=1`, F10 shows the game as on the console, and F10 again as in the settings (`pica::set_console_look`, `PictureFade` in `sdl.cpp`). The 3D goes to the console's size, with the console's letters, and without rounder models, cleaner textures, added atmosphere, marks, soft shadows, filter or anti-aliasing. The widescreen stays, so that the two pictures have the same things at the same place: the one before fades over the new one. No setting changes and the game does not stop. Opening the pause menu goes back to the settings' picture. Meanwhile the automatic 3D resolution and the slowdown notice learn nothing. F10 stays the photo mode's key where the goal replays are on. The control word `console` does the same, for tests.
