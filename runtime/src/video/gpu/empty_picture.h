@@ -21,15 +21,16 @@ public:
     // True once, when the card is to be left alone.
     bool look(bool drawn, bool lit) {
         if (over_) return false;
-        if (lit) over_ = true;
+        if (lit) over_ = seen_ = true;
         else if (drawn && ++empty_ >= kLooks) return over_ = true;
         return false;
     }
     int empty() const { return empty_; }
+    bool seen() const { return seen_; }
 
 private:
     int empty_ = 0;
-    bool over_ = false;
+    bool over_ = false, seen_ = false;
 };
 
 // Kept for the next starts, in a small file: which card, driver, interface and engine showed nothing. With any of them

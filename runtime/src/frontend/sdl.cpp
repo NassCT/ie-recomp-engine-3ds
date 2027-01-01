@@ -2657,6 +2657,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         created_gpu = s.gpu_renderer;
         created_prefer_igpu = s.prefer_integrated_gpu;
         gpu_description.clear();
+        if (!s.gpu_renderer) { // turned off by the player: once on again, the card is tried again
+            std::error_code ec;
+            std::filesystem::remove(empty_picture_file(), ec);
+        }
         if (s.gpu_renderer && !no_card) {
             SDL_PropertiesID props = SDL_CreateProperties();
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
@@ -3390,7 +3394,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // and on the way to the eyes: the window as the screen has it (Windows), and how it is shown
         const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
         LOG("picture: after %d s, on the screen %s, the game's own %s (%d looks without one); window%s%s%s%s", at, middle_on_screen(window),
-            !device ? "drawn by the CPU" : empty_picture.watching() ? "not seen yet" : "seen", empty_picture.empty(),
+            !device ? "drawn by the CPU" : empty_picture.seen() ? "seen" : "never seen", empty_picture.empty(),
             flags & SDL_WINDOW_FULLSCREEN ? " full screen" : "", flags & SDL_WINDOW_MINIMIZED ? " minimized" : "",
             flags & SDL_WINDOW_OCCLUDED ? " covered" : "", flags & SDL_WINDOW_INPUT_FOCUS ? " in front" : "");
         SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
@@ -4271,7 +4275,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         LOG("picture: none came from the graphics card in %d looks; the game is drawn without it from the next start on", empty_picture.empty());
         std::error_code ec;
         std::filesystem::create_directories(empty_picture_file().parent_path(), ec);
-        std::ofstream(empty_picture_file()) << empty_picture_now(gpu_description, created_api) << "\n";
+        std::ofstream out(empty_picture_file());
+        out << empty_picture_now(gpu_description, created_api) << std::endl;
+        if (!out) return; // the next start would not know it, and start again forever
 #if !defined(__ANDROID__) // an app cannot start itself again
         start_again_without_loss(true);
 #endif

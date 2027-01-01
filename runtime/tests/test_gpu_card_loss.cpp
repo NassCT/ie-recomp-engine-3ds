@@ -46,11 +46,11 @@ int main() {
     { // a picture that never comes (video/gpu/empty_picture.h)
         EmptyPicture never, loading, late;
         for (int i = 1; i < EmptyPicture::kLooks; i++) CHECK(!never.look(true, false));
-        CHECK(never.look(true, false) && !never.watching() && !never.look(true, false)); // said once
+        CHECK(never.look(true, false) && !never.watching() && !never.seen() && !never.look(true, false)); // said once
         for (int i = 0; i < 1000; i++) CHECK(!loading.look(false, false));               // the game itself shows black
         CHECK(loading.watching() && loading.empty() == 0);
         for (int i = 1; i < EmptyPicture::kLooks; i++) CHECK(!late.look(true, false));
-        CHECK(!late.look(true, true) && !late.watching());
+        CHECK(!late.look(true, true) && !late.watching() && late.seen());
         for (int i = 0; i < 1000; i++) CHECK(!late.look(true, false)); // seen once: the card works
         CHECK(empty_picture_text("AMD (vulkan 1)", "auto", "abc") == "AMD (vulkan 1) | auto | abc");
         CHECK(empty_picture_text("a\nb", "auto", "") != empty_picture_text("a\nb", "vulkan", ""));
