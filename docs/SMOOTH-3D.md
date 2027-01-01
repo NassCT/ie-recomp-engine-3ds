@@ -47,3 +47,5 @@ Processor renderer, ×1, four shared cores, best of 30, whole recordings of 24 c
 | Town | 50 ms | 85 ms |
 
 At ×4 « Tornade noire » goes from 157 to 210 ms, and to 243 ms with cleaner textures too. It is not measured on a player's PC, nor on a real graphics card.
+
+At ×2, 24 commands, best of 15, both on and the clean textures already made: a technique 86 to 160 ms, the 3D film of a duel 63 to 107 ms, a town street 53 to 57 ms. The first time a scene is seen, its textures are made apart, by two threads.

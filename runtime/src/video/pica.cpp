@@ -534,6 +534,8 @@ public:
             std::memcpy(place, place_, sizeof place);
             photo::move_scene(rows_, place, view, pivot);
             std::memcpy(vs.f[photo::kModelView].v, place, sizeof place);
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 3; c++) shift_[r] += rows_[r][c] * (place[c][3] - place_[c][3]);
         } else {
             photo::move_projection(rows_, view, pivot);
         }
@@ -546,6 +548,11 @@ public:
     }
     PhotoDraw(const PhotoDraw &) = delete;
     PhotoDraw &operator=(const PhotoDraw &) = delete;
+
+    // From a place the game's camera sees to the picture: the projection, with what was moved in the model's place.
+    void whole(round_models::Rows &rows) const {
+        for (int r = 0; r < 4; r++) rows[size_t(r)][3] += shift_[r];
+    }
 
     // After its vertices: true when it is left out of the picture.
     bool hidden(const std::vector<Vertex> &vertices) {
@@ -583,7 +590,7 @@ public:
 private:
     int screen_ = -1;
     bool moved_ = false;
-    float kept_[4][4], rows_[4][4], place_[3][4];
+    float kept_[4][4], rows_[4][4], place_[3][4], shift_[4] = {};
 };
 
 // The pitch of a match, on the touch screen: a scene seen straight from above, whose vertices all have w = 1 as 2D has.
@@ -674,7 +681,7 @@ void next_atmosphere() {
 
 void look_at_atmosphere() {
     Atmosphere &a = atmosphere;
-    a.looked = true;
+    a.looked = true, a.deep = false;
     const auto hour = daylight_mode.load(std::memory_order_relaxed);
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
     if (!daylight_supported()) return;
@@ -1153,7 +1160,7 @@ void draw(bool indexed) {
     VertexLoader loader;
     OutputMap map;
     PhotoDraw photographed;
-    if (rounding::cut) std::memcpy(rounding::rows.data(), vs.f[photo::kProjection].v, sizeof rounding::rows); // photo mode's
+    if (rounding::cut) std::memcpy(rounding::rows.data(), vs.f[photo::kProjection].v, sizeof rounding::rows), photographed.whole(rounding::rows); // photo mode's
     prepare_shader(vs);
     uint32_t n = regs[VERTEX_COUNT];
     const uint8_t *indices = nullptr;
