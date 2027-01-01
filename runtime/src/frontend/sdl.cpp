@@ -6040,6 +6040,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            // GO: between two scenes, no frame around nothing
+            if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             if (pause_menu::is_open() && layout.framed && i != layout.first) continue; // it would stick out behind the pause menu
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];

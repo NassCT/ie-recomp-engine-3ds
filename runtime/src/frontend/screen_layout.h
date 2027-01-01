@@ -445,6 +445,8 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
             out.alpha[1] = 0.85f;
         } else if (automatic && in.action_first) {
             inset = raised_pip(inset, 1.0f);
+            // a match has its two buttons to touch in the upper right corner
+            if (big == 1) inset.x = out.w - inset.x - inset.w;
         } else if (big == 1 && automatic && in.pip_up > 0.0f) {
             inset = raised_pip(inset, in.pip_up);
         }

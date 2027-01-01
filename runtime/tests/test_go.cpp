@@ -104,7 +104,8 @@ static void test_small_screen_stays_up() {
         in.top_3d_focus = top;
         const Rect small = compute_screen_layout(in).rect[top ? 1 : 0];
         CHECK(small.y == 4.0f && small.y + small.h <= kReadingTop);
-        CHECK(small.x + small.w <= 428.0f);
+        CHECK(small.x >= 0.0f && small.x + small.w <= 428.0f);
+        CHECK(top ? small.x > 214.0f : small.x + small.w < 54.0f + 282.0f); // a match's buttons: x 282 to 320 of the touch screen
     }
     in.top_3d_focus = in.film_words = true; // subtitles: whole, low, in the middle
     const ScreenLayoutResult film = compute_screen_layout(in);
