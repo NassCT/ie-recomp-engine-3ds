@@ -19,6 +19,7 @@
 #include "gpu.h"
 #include "headroom.h"
 #include "blend_const.h"
+#include "card_loss.h"
 #include "in_flight.h"
 #include "pipelines_ahead.h"
 #include "self_test.h"
@@ -98,6 +99,8 @@ SDL_GPUDevice *dev = nullptr;
 std::atomic<int> readbacks{0}; // GPU -> guest memory copies, for YW2_FPS
 std::atomic<int64_t> readback_ns{0}; // ...and the time they took
 std::atomic<bool> ok{false};
+std::atomic<bool> card_lost{false}; // lost()
+struct CardLost {}; // leaves the draw under way (begin_draw)
 // fs_pica_opaque: no discard + early_fragment_tests; fs_pica_wdepth: writes w-buffer depth
 SDL_GPUShader *vs_pica = nullptr, *fs_pica = nullptr, *fs_pica_opaque = nullptr, *fs_pica_wdepth = nullptr,
               *vs_full = nullptr, *fs_blit = nullptr;
@@ -218,7 +221,9 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
     info.width = w, info.height = h;
     info.layer_count_or_depth = 1, info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    return SDL_CreateGPUTexture(dev, &info);
+    SDL_GPUTexture *t = SDL_CreateGPUTexture(dev, &info);
+    if (!t) note_failure();
+    return t;
 }
 
 void out_of_gpu_memory();
@@ -232,6 +237,7 @@ SDL_GPUTextureUsageFlags surface_usage(const Surface &s) {
 SDL_GPUTexture *make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTexture *t = try_make_texture(w, h, format, usage);
     if (!t) out_of_gpu_memory(), t = try_make_texture(w, h, format, usage);
+    if (!t && card_lost) throw CardLost{};
     if (!t) fatal("GPU texture %ux%u: %s", w, h, SDL_GetError());
     return t;
 }
@@ -257,6 +263,7 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
     const SDL_GPUTextureUsageFlags use = surface_usage(*s);
     s->tex = try_make_texture(s->tw, s->th, kind, use);
     if (!s->tex) out_of_gpu_memory(), s->tex = try_make_texture(s->tw, s->th, kind, use);
+    if (!s->tex && card_lost) throw CardLost{};
     if (!s->tex) {
         // the card has no room for this size of the 3D: a smaller one, rather than a game that closes
         if (scale == 1) fatal("GPU texture %ux%u: %s", s->tw, s->th, SDL_GetError());
@@ -485,6 +492,7 @@ SDL_GPUGraphicsPipeline *try_pipeline(const PipelineKey &k) {
 
 SDL_GPUGraphicsPipeline *pipeline(const PipelineKey &k) {
     SDL_GPUGraphicsPipeline *p = try_pipeline(k);
+    if (!p && note_failure()) throw CardLost{};
     if (!p) fatal("GPU pipeline: %s", SDL_GetError());
     return p;
 }
@@ -668,7 +676,9 @@ void wait_fence(SDL_GPUFence *f) { SDL_WaitForGPUFences(dev, true, &f, 1); }
 void release_fence(SDL_GPUFence *f) { SDL_ReleaseGPUFence(dev, f); }
 
 void submit(SDL_GPUCommandBuffer *cmd) {
-    in_flight.add(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) note_failure();
+    in_flight.add(fence, [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
                   wait_fence, release_fence);
 }
 
@@ -777,6 +787,7 @@ void prepare_surface(Surface *s) {
 // transfers and copies out of it see what the GPU drew: e.g. 3D models the game renders
 // off-screen and then copies into a texture.
 void download_surface(Surface *s) {
+    if (card_lost) return;
     invalidate_list_hashes();
     readbacks++;
     int64_t t0 = now_ns();
@@ -811,11 +822,15 @@ void download_surface(Surface *s) {
     SDL_DownloadFromGPUTexture(copy, &src, &dst);
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    bool there = false;
     if (fence) {
-        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        there = SDL_WaitForGPUFences(dev, true, &fence, 1);
+        if (!there) note_failure();
         SDL_ReleaseGPUFence(dev, fence);
+    } else {
+        note_failure();
     }
-    const auto *rgba = fence ? static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false)) : nullptr;
+    const auto *rgba = there ? static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(dev, tb, false)) : nullptr;
     if (rgba) {
         if (uint8_t *guest = phys(s->addr, s->bytes())) {
             uint32_t bpp = s->bpp();
@@ -1427,6 +1442,7 @@ void trim_caches(uint64_t idle) {
 
 // GPU memory ran out: frees everything not used this frame, and says so once
 void out_of_gpu_memory() {
+    if (card_lost) return; // not memory
     static bool warned = false;
     if (!warned) LOG("gpu: out of GPU memory; freeing cached textures");
     warned = true;
@@ -2710,6 +2726,13 @@ void shutdown() {
 }
 
 bool active() { return ok.load(std::memory_order_acquire); }
+bool lost() { return card_lost.load(std::memory_order_acquire); }
+bool note_failure() {
+    const char *why = SDL_GetError();
+    if (!card_lost && device_lost_error(why) && !card_lost.exchange(true, std::memory_order_acq_rel))
+        LOG("gpu: the graphics card stopped answering (%s)", why);
+    return card_lost;
+}
 int take_readback_count(int64_t *ns) {
     if (ns) *ns = readback_ns.exchange(0);
     return readbacks.exchange(0);
@@ -2719,6 +2742,10 @@ void take_pass_counts(int *passes, int *flushes) { *passes = pass_count.exchange
 bool fit_viewport(DrawRec &d);
 
 void begin_list() {
+    if (card_lost) { // between two lists only: a list is drawn by one renderer from its start to its end
+        ok.store(false, std::memory_order_release);
+        return;
+    }
     apply_pending_invalidations();
     invalidate_list_hashes();
     // Upscaled textures that are ready: drawn in place of the originals from their next use
@@ -2756,8 +2783,18 @@ uint64_t source_of_draw() {
     return h | 1; // 0: not known
 }
 
+void begin_draw_on_card();
 void begin_draw() {
     cur_skip = true;
+    if (card_lost) return;
+    try {
+        begin_draw_on_card();
+    } catch (const CardLost &) {
+        cur_skip = true;
+    }
+}
+
+void begin_draw_on_card() {
     uint32_t dim = regs[FB_DIM];
     uint32_t w = dim & 0x7FF, h = ((dim >> 12) & 0x3FF) + 1;
     if (!w || h < 2) return;
@@ -3706,7 +3743,7 @@ void flush() {
     write_letters();
     std::vector<Surface *> reloaded;
     for (auto &l : surface_loads) reloaded.push_back(l.surface);
-    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCommandBuffer *cmd = card_lost ? nullptr : SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) {
         for (auto &u : texture_uploads)
             for (auto &[key, c] : textures)
@@ -3797,7 +3834,7 @@ void flush() {
 }
 
 bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
-    if (!ok.load(std::memory_order_acquire) || !start || end <= start) return false;
+    if (!ok.load(std::memory_order_acquire) || card_lost || !start || end <= start) return false;
     apply_pending_invalidations();
     invalidate_list_hashes();
     uint32_t p = to_physical(start);
@@ -3849,7 +3886,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 
 bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h,
                       uint32_t flags) {
-    if (!ok.load(std::memory_order_acquire)) return false;
+    if (!ok.load(std::memory_order_acquire) || card_lost) return false;
     const int64_t t0 = now_ns();
     apply_pending_invalidations();
     invalidate_list_hashes();
@@ -3955,8 +3992,13 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     if (f.w != w || f.h != h) {
         for (auto *&t : f.tex) {
             retire_lcd_texture_locked(t);
-            t = make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-                             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            t = nullptr;
+            for (int tries = 0; !t && !card_lost && tries < 2; tries++) { // (no CardLost thrown here: lcd_lock is held)
+                if (tries) out_of_gpu_memory();
+                t = try_make_texture(uint32_t(w), uint32_t(h), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            }
+            if (!t && !card_lost) fatal("GPU texture %dx%d: %s", w, h, SDL_GetError());
         }
         f.w = w, f.h = h, f.latest = -1;
     }
@@ -4095,7 +4137,7 @@ void watch_bottom_screen(int width, int height, ScreenPlaces seen) {
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {
-    if (!ok.load(std::memory_order_acquire) || !size) return;
+    if (!ok.load(std::memory_order_acquire) || card_lost || !size) return;
     apply_pending_invalidations();
     uint32_t p = to_physical(addr);
     const uint64_t p_end = uint64_t(p) + size;

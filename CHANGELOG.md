@@ -53,6 +53,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **La carte graphique ne répond plus (`VK_ERROR_DEVICE_LOST`) : la partie continue** au lieu de s’arrêter sur une erreur. Le programme redémarre seul et reprend au même instant, en deux ou trois secondes ; le menu Pause revient s’il était ouvert. Si la carte lâche encore dans les dix minutes, le jeu est dessiné sans elle jusqu’à la prochaine fois. Un message le dit. Essayé avec une carte simulée sous Linux, pas encore sous Windows ; sur Android le jeu s’arrête encore.
 - **Inazuma Eleven GO : les deux boutons du match étaient cachés** sous le petit écran (pause et techniques, en haut à droite). Pendant un match, le petit écran passe à gauche. Son cadre ne reste plus vide entre deux scènes.
 - **Inazuma Eleven GO : les pages ouvertes pendant un match** (Objets, dans le temps mort) ne sont plus étirées ni couvertes par le petit écran.
 - **Inazuma Eleven GO : pendant un film sans paroles**, plus de bande noire sur l'image.

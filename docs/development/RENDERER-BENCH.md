@@ -116,3 +116,11 @@ From the title to the pitch of the match against FFI Trials Team B, then 25 s of
 What is left at the top is the reading of the game's font, once for each. No real graphics card was measured.
 
 The Vulkan validation layers (synchronization included) say nothing on the start with six screenshots, a town, a match, and a window resized, hidden and put back: the lost device of 2026-12-26 is still unexplained.
+
+## When the graphics card stops answering (2027-01-01)
+
+After a driver reset every Vulkan call answers `VK_ERROR_DEVICE_LOST`, and no driver gives the card back to the process that lost it. `gpu.cpp` notices it at the first call that fails (`note_failure`); nothing is asked of the card any more, and from the next command list on the game is drawn on the CPU. The window's thread then keeps the game at a safe point, in the one-time resume file (`resume_file.h`), and starts the program again (`start_again_without_loss`, `sdl.cpp`), or lets the launcher do it. The next start goes on from the file. A second loss within ten minutes: that start draws on the CPU (`card_loss.h`).
+
+A picture the game drew once on the card and keeps (never drawn again, never read back) is lost: its place in the game's memory holds what was there before. None was seen in town.
+
+`tools/ie3_play/card_loss.py` loses the card in the whole game, with `lost_card.c` between SDL and Vulkan. Why the card was lost once on a Windows PC, 7 frames after the start, is not known.

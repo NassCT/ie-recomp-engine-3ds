@@ -4,6 +4,7 @@
 #include "resume_file.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <cstdio>
@@ -219,12 +220,15 @@ Print Sha256::done() {
     return out;
 }
 
+static std::atomic<bool> needed{false};
+void want() { needed.store(true, std::memory_order_release); }
+
 bool wanted() {
     static const bool on = [] {
         const char *asked = std::getenv("IE3_RESUME");
         return asked && std::strcmp(asked, "1") == 0;
     }();
-    return on;
+    return on || needed.load(std::memory_order_acquire);
 }
 
 bool print_folders(const std::vector<fs::path> &folders, Print &print, std::string &why) {
