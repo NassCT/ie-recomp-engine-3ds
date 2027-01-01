@@ -212,7 +212,9 @@ class Player:
     def page(self, still, seconds=25):
         key, end, k = self.v.key(), time.monotonic() + seconds, 0
         while time.monotonic() < end:
-            self.m.send(["hold a 2g", "wait 12g"] if k % 6 or not still else ["hold b 2g", "wait 14g"])
+            # A also talks again to the person in front of Mark: every other try pages with B, which only closes
+            by_b = k % 6 == 0 if still % 2 == 0 else k % 6 != 0
+            self.m.send(["hold b 2g", "wait 14g"] if still and by_b else ["hold a 2g", "wait 12g"])
             k += 1
             if self.v.key() != key:
                 return "CHANGED"
