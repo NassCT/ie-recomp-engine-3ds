@@ -201,7 +201,7 @@ fn measured_compile_units_bytes_and_verified_cache() {
     let bytes = source_files(&pack_path,&work).unwrap().iter().map(|p| p.metadata().unwrap().len()).sum();
     let cc=FakeCompiler{calls:AtomicUsize::new(0)};
     let mut measurements=Vec::new();
-    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),2,&mut |_,_|true,&mut |m| { measurements.push(m); true }).unwrap();
+    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),2,1,&mut |_,_|true,&mut |m| { measurements.push(m); true }).unwrap();
     assert_eq!(measurements[0], CompileMeasurement::new(expected,bytes));
     assert_eq!(measurements.last().unwrap().completed,expected);
     assert_eq!(measurements.last().unwrap().source_bytes_done,bytes);
@@ -209,7 +209,7 @@ fn measured_compile_units_bytes_and_verified_cache() {
     assert!(measurements.windows(2).all(|p| p[0].completed<=p[1].completed && p[0].source_bytes_done<=p[1].source_bytes_done));
     assert_eq!(cc.calls.load(Ordering::Relaxed),expected as usize);
     let mut reuse=Vec::new();
-    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { reuse.push(m); true }).unwrap();
+    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,1,&mut |_,_|true,&mut |m| { reuse.push(m); true }).unwrap();
     assert_eq!(reuse.last().unwrap().completed,expected);
     assert_eq!(reuse.last().unwrap().reused,expected);
     assert_eq!(reuse.last().unwrap().source_bytes_done,bytes);
@@ -226,7 +226,7 @@ fn measured_cancellation_before_workers_and_failure_never_count_done() {
     fs::write(work.join("gen/start.c"), b"void start(void) {}").unwrap();
     let cc=FakeCompiler{calls:AtomicUsize::new(0)};
     let mut observed=Vec::new();
-    let result=compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { observed.push(m); false });
+    let result=compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,1,&mut |_,_|true,&mut |m| { observed.push(m); false });
     assert!(matches!(result,Err(Error::Stopped)));
     assert_eq!(observed.len(),1);
     assert_eq!(observed[0].completed,0);
@@ -238,7 +238,7 @@ fn measured_cancellation_before_workers_and_failure_never_count_done() {
         fn link(&self,_:&[String])->Result<()> { panic!("failed compile must not link") }
     }
     let mut failed=Vec::new();
-    let result=compile_files(&FailingCompiler,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { failed.push(m); true });
+    let result=compile_files(&FailingCompiler,&pack_path,&work,&work.join("obj/ie3ogre"),1,1,&mut |_,_|true,&mut |m| { failed.push(m); true });
     assert!(matches!(result,Err(Error::Failed(_))));
     assert!(failed.iter().all(|m| m.completed==0 && m.source_bytes_done==0));
     fs::remove_dir_all(root).unwrap();
@@ -277,5 +277,39 @@ fn a_new_kit_takes_the_objects_of_the_one_before() {
     assert_eq!(compiled("cc 2","c"),whole);
     fs::write(pack_path.join("compile.txt"),"-I{gen}\n-O1\n").unwrap();
     assert_eq!(compiled("cc 2","c"),whole);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// An object of the kit before that does not fit, though it is whole: once, everything is compiled again.
+#[test]
+fn a_link_that_fails_with_kept_objects_compiles_them_again() {
+    struct Fussy { cc: FakeCompiler, refuse: AtomicUsize }
+    impl Compiler for Fussy {
+        fn id(&self)->Result<String> { self.cc.id() }
+        fn compile(&self,args:&[String])->Result<()> { self.cc.compile(args) }
+        fn link(&self,args:&[String])->Result<()> {
+            if self.refuse.load(Ordering::Relaxed)>0 {
+                self.refuse.fetch_sub(1,Ordering::Relaxed); return Err(Error::Failed("link".into())); }
+            self.cc.link(args)
+        }
+    }
+    let root=temp("relink"); let pack_path=root.join("pack"); pack(&pack_path);
+    let cart=root.join("synthetic.cxi"); fs::write(&cart,synthetic_cart()).unwrap();
+    let file=File::open(&cart).unwrap(); let work=root.join("work");
+    let cc=Fussy{cc:FakeCompiler{calls:AtomicUsize::new(0)},refuse:AtomicUsize::new(1)};
+    let run=|kit:&str| {
+        let mut seen=Vec::new();
+        let before=cc.cc.calls.load(Ordering::Relaxed);
+        let result=prepare_measured(&cc,&pack_path,file.as_raw_fd(),&work,&kit.repeat(64),1,&mut |_,_|true,&mut |m| { seen.push(m); true });
+        let _=fs::remove_dir_all(work.join("module-ie3ogre"));
+        (result,cc.cc.calls.load(Ordering::Relaxed)-before,seen.last().unwrap().attempt)
+    };
+    // Nothing was kept: the kit is what does not link.
+    let (result,whole,attempt)=run("a"); assert!(result.is_err() && whole>0 && attempt==1);
+    let (result,again,_)=run("a"); assert!(result.is_ok()); assert_eq!(again,whole);
+    cc.refuse.store(1,Ordering::Relaxed);
+    let (result,again,attempt)=run("b"); assert!(result.is_ok()); assert_eq!((again,attempt),(whole,2));
+    cc.refuse.store(2,Ordering::Relaxed);
+    assert!(run("c").0.is_err());
     fs::remove_dir_all(root).unwrap();
 }

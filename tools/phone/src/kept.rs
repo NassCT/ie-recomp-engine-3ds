@@ -24,6 +24,20 @@ fn declared(line: &[u8]) -> Option<&[u8]> {
     (!name.is_empty() && arguments.iter().all(|b| is_word(*b) || b" &*:,".contains(b))).then_some(name)
 }
 
+/// The lines that only declare a function, each with its name. Not one after a line that goes on
+/// in the next (`static`, an attribute): what was before it would then apply to another.
+fn declarations<'a>(lines: &[&'a [u8]]) -> Vec<Option<&'a [u8]>> {
+    let mut whole = true;
+    lines.iter().map(|line| {
+        let found = if whole { declared(line) } else { None };
+        let text = line.trim_ascii();
+        if !text.is_empty() {
+            whole = matches!(text.last(), Some(b';' | b'{' | b'}')) || (text[0] == b'#' || text.starts_with(b"//")) && text.last() != Some(&b'\\');
+        }
+        found
+    }).collect()
+}
+
 fn frame(hash: &mut Sha256, part: &[u8]) {
     hash.update((part.len() as u64).to_le_bytes());
     hash.update(part);
@@ -54,15 +68,16 @@ impl Inputs {
             text.push(b'\n');
         }
         let lines: Vec<&[u8]> = text.split_inclusive(|b| *b == b'\n').collect();
-        let mut named: HashMap<&[u8], u32> = lines.iter().filter_map(|l| declared(l)).map(|n| (n, 0)).collect();
+        let declares = declarations(&lines);
+        let mut named: HashMap<&[u8], u32> = declares.iter().flatten().map(|n| (*n, 0)).collect();
         for word in words(&text) { if let Some(n) = named.get_mut(word) { *n += 1; } }
         let mut hash = Sha256::new();
         frame(&mut hash, FORMAT.as_bytes());
         frame(&mut hash, compiler.as_bytes());
         frame(&mut hash, &fs::read(pack.join("compile.txt"))?);
         let (mut declarations, mut others) = (Vec::new(), 0u64);
-        for line in lines {
-            match declared(line) {
+        for (line, name) in lines.into_iter().zip(declares) {
+            match name {
                 Some(name) if named[name] == 1 => declarations.push((name.to_vec(), others, line.to_vec())),
                 _ => { others += 1; frame(&mut hash, line); }
             }
@@ -126,11 +141,15 @@ pub(super) fn remember(object: &Path, inputs: &str) -> Result<()> {
     fs::rename(&part, record(object)).map_err(Into::into)
 }
 
-/// The game is made: what it is not made of goes.
+/// The game is made: what it is not made of goes, and the objects of older versions, which were
+/// one folder above.
 pub(super) fn keep_only(folder: &Path, objects: &[PathBuf]) {
     let used: HashSet<PathBuf> = objects.iter().flat_map(|o| [o.clone(), record(o)]).collect();
     for e in fs::read_dir(folder).into_iter().flatten().flatten() {
         if !used.contains(&e.path()) { let _ = clear_file(&e.path()); }
+    }
+    for e in folder.parent().and_then(|p| fs::read_dir(p).ok()).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| !t.is_dir()) { let _ = clear_file(&e.path()); }
     }
 }
 
@@ -177,6 +196,7 @@ mod tests {
         assert!(changed(funcs, "void f1(Ctx *c);\n#include \"recomp.h\"\nvoid f2(Ctx *c);\nvoid f3(Ctx *c);\n"));
         assert!(changed(funcs, "#include \"recomp.h\"\nvoid f1(Ctx *c);\nvoid f2(Ctx *c);\nvoid f3(Ctx *c);\n#define f3 f2\n"));
         assert!(changed(funcs, "#include \"recomp.h\"\nvoid f1(Ctx *c);\nvoid f2(Ctx *c);\nvoid f3(Ctx *c);\nint f4(Ctx *c);\n"));
+        assert!(changed(funcs, "#include \"recomp.h\"\nvoid f1(Ctx *c);\nvoid f2(Ctx *c);\nstatic\nvoid f3(Ctx *c);\n"));
         assert!(changed("pack/include/recomp.h", "typedef struct Ctx Ctx; \n"));
         assert!(changed("pack/compile.txt", "-O1\n"));
         assert!(changed("work/gen/a.c", "#include \"funcs.h\"\nvoid f1(Ctx *c) { f2(c);  }\n"));
@@ -205,8 +225,12 @@ mod tests {
         assert!(p.join("other").exists() && !p.join("a.id").exists());
         fs::write(&object, b"object").unwrap();
         remember(&object, &inputs).unwrap();
-        keep_only(&p, std::slice::from_ref(&object));
-        assert!(valid(&object, &inputs) && !p.join("other").exists() && p.join("pack").is_dir());
+        fs::create_dir_all(p.join("obj/game")).unwrap();
+        for name in ["obj/old.o", "obj/game/other.o", "obj/game/a.o"] { fs::write(p.join(name), b"object").unwrap(); }
+        let object = p.join("obj/game/a.o");
+        remember(&object, &inputs).unwrap();
+        keep_only(&p.join("obj/game"), std::slice::from_ref(&object));
+        assert!(valid(&object, &inputs) && !p.join("obj/game/other.o").exists() && !p.join("obj/old.o").exists() && p.join("pack").is_dir());
         fs::remove_dir_all(p).unwrap();
     }
 }

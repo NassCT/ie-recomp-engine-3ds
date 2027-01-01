@@ -55,10 +55,12 @@ struct CompileMeasurement {
     reused: u64,
     source_bytes_done: u64,
     source_bytes_total: u64,
+    /// 2 when everything is compiled again, the objects kept from before not fitting together.
+    attempt: u8,
 }
 impl CompileMeasurement {
     fn new(total: u64, source_bytes_total: u64) -> Self {
-        Self { completed: 0, total, reused: 0, source_bytes_done: 0, source_bytes_total }
+        Self { attempt: 1, completed: 0, total, reused: 0, source_bytes_done: 0, source_bytes_total }
     }
     fn complete(&mut self, source_bytes: u64, reused: bool) -> Result<()> {
         if self.completed >= self.total || self.source_bytes_done > self.source_bytes_total
@@ -330,8 +332,9 @@ fn elf_object(path: &Path) -> bool {
         u16::from_le_bytes([header[18],header[19]]) == 183
 }
 
-fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path, jobs: usize,
-                 progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<Vec<PathBuf>> {
+#[allow(clippy::too_many_arguments)]
+fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path, jobs: usize, attempt: u8,
+                 progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<(Vec<PathBuf>, u64)> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -343,7 +346,7 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Pat
     let sizes = sources.iter().map(|p| p.metadata().map(|m| m.len())).collect::<io::Result<Vec<_>>>()?;
     let all = sizes.iter().try_fold(0u64, |sum, &size| sum.checked_add(size))
         .ok_or_else(|| Error::Failed("generated source inventory too large".into()))?;
-    let mut measurement = CompileMeasurement::new(sources.len() as u64, all);
+    let mut measurement = CompileMeasurement { attempt, ..CompileMeasurement::new(sources.len() as u64, all) };
     // Exact denominator before the first worker, including the two wrappers.
     tell_compile(progress, measured, measurement)?;
     fs::create_dir_all(folder)?;
@@ -423,7 +426,7 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Pat
         return Err(Error::Failed("incomplete compile inventory".into()));
     }
     tell_compile(progress, measured, measurement)?;
-    Ok(objects)
+    Ok((objects, measurement.reused))
 }
 
 fn link_objects(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path, mut objects: Vec<PathBuf>, progress: &mut Progress<'_>) -> Result<()> {
@@ -441,12 +444,13 @@ fn link_objects(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path
     clear_file(&work.join("objects.rsp"))?;
     sync_write(&work.join("objects.rsp"), list.as_bytes())?;
     clear_file(&work.join("linked.so"))?;
-    if let Err(e) = compiler.link(&args_from(pack,work,"link.txt")?) {
+    let linked = args_from(pack,work,"link.txt").and_then(|args| compiler.link(&args))
+        .and_then(|()| validate_module(&work.join("linked.so")));
+    if let Err(e) = linked {
         // Discard the compiler's own objects after a failed link, not any user files.
         clear_dir(folder)?;
         return Err(e);
     }
-    validate_module(&work.join("linked.so"))?;
     tell(progress, STEP_LINK, 1000)
 }
 
@@ -620,7 +624,7 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
         sync_write(&work.join("stamp"), marker.as_bytes())?;
     }
     clear_dir(&work.join("module.part"))?;
-    let used = used(&work.join("gen")).saturating_add(used(&work.join("obj")));
+    let used = used(&work.join("gen")).saturating_add(used(&objects_of(work, &edition)));
     room(work, WORK_ROOM.saturating_sub(used.min(WORK_ROOM)))?;
     let generated = fs::read_to_string(work.join("translation.done")).ok();
     let cache_ok = generated.is_some_and(|saved| generated_manifest(work, &marker, false).is_ok_and(|actual| actual == saved));
@@ -647,8 +651,16 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
         clear_dir(&work.join("extracted"))?;
     } else { tell(progress, STEP_TRANSLATE,1000)?; }
     let folder = objects_of(work, &edition);
-    let objects = compile_files(compiler,pack,work,&folder,jobs,progress,measured)?;
-    link_objects(compiler,pack,work,&folder,objects.clone(),progress)?;
+    let (objects, reused) = compile_files(compiler,pack,work,&folder,jobs,1,progress,measured)?;
+    match link_objects(compiler,pack,work,&folder,objects.clone(),progress) {
+        // The doubt is on the objects kept from before: once, everything is compiled again.
+        Err(Error::Failed(_)) if reused > 0 => {
+            clear_dir(&folder)?;
+            compile_files(compiler,pack,work,&folder,jobs,2,progress,measured)?;
+            link_objects(compiler,pack,work,&folder,objects.clone(),progress)?;
+        }
+        linked => linked?,
+    }
     kept::keep_only(&folder, &objects);
     ready_module(pack,work,&edition,&cart_hash,progress)
 }
@@ -699,7 +711,7 @@ pub unsafe extern "C" fn ie3_prepare_local(req: *const PrepareRequest, message: 
 }
 
 /// Optional exact compile measurements. Same caller/thread safety and request
-/// layout as ie3_prepare_local. The callback reports attempt=1, unit counts and
+/// layout as ie3_prepare_local. The callback reports attempt (1, or 2), unit counts and
 /// completed/total source lengths; a reused object is fully verified, so cache_verified=1.
 pub type MeasuredCallback = unsafe extern "C" fn(*mut c_void, c_int, u64, u64, u64, u64, u64, c_int) -> c_int;
 
@@ -718,7 +730,7 @@ pub unsafe extern "C" fn ie3_prepare_local_measured(req: *const PrepareRequest, 
         let compiler = PhoneCompiler::open(Path::new(string(req.compiler)?))?;
         let mut progress = |step, done| req.progress.is_none_or(|f| unsafe { f(req.user,step,done as c_int) == 0 });
         let mut compile = |m: CompileMeasurement| measured.is_none_or(|f| unsafe {
-            f(req.user,1,m.completed,m.total,m.reused,m.source_bytes_done,m.source_bytes_total,1) == 0
+            f(req.user,m.attempt.into(),m.completed,m.total,m.reused,m.source_bytes_done,m.source_bytes_total,1) == 0
         });
         Ok::<_, Error>(finish_result(prepare_measured(&compiler,Path::new(string(req.pack)?),req.fd,work,string(req.kit_sha)?,req.jobs.clamp(1,2) as usize,&mut progress,&mut compile), work))
     }));

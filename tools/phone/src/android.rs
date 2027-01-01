@@ -58,7 +58,7 @@ pub extern "system" fn Java_io_github_nassct_ierecomp_PhonePreparer_prepare3ds(
         let mut measured = |m: CompileMeasurement| {
             if !has_detail || m.total > i32::MAX as u64 || m.source_bytes_total > i64::MAX as u64 { return true; }
             shared.borrow_mut().call_method(&listener, "onCompileProgress", "(IIIIJJZ)Z",
-                &[JValue::Int(1), JValue::Int(m.completed as i32), JValue::Int(m.total as i32), JValue::Int(m.reused as i32),
+                &[JValue::Int(m.attempt.into()), JValue::Int(m.completed as i32), JValue::Int(m.total as i32), JValue::Int(m.reused as i32),
                   JValue::Long(m.source_bytes_done as i64), JValue::Long(m.source_bytes_total as i64), JValue::Bool(1)])
                 .and_then(|v| v.z()).unwrap_or(false)
         };
