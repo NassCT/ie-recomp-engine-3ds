@@ -78,10 +78,12 @@ struct Sheet {
         g_kit.clicked = -1;
         if (g_kit.pictures.size() > 160) forget_page_pictures(); // before drawing, never between that and the frame
         g_u = s;
+        g_small_text = std::min(1.0f, s);
     }
     int end(float dark) const { // the area clicked
         if (dark > 0) dl->AddRectFilled(ImVec2(0, 0), size, rgba(0, 0, 0, dark));
         g_u = saved_u;
+        g_small_text = 1;
         return g_kit.clicked;
     }
 

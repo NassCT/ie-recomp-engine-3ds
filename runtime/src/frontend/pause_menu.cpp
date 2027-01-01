@@ -213,10 +213,12 @@ float line_per_em(const ImFont *font) {
     return (font == g_st.fonts.heavy || font == g_st.fonts.label) ? 1.495f : 1.2f;
 }
 
+float g_small_text = 1; // how much smaller than its least size a small text may be: a sheet of themes.h shrinks as a whole
+
 float text_px(const ImFont *font, float css) {
     const bool body = font == g_st.fonts.text || font == g_st.fonts.bold;
     const float boost = css < 15.0f ? (body ? 1.15f : 1.08f) : 1.0f;
-    const float floor_px = css < 20.0f ? css * (body ? 1.08f : 0.95f) : 0.0f;
+    const float floor_px = css < 20.0f ? css * (body ? 1.08f : 0.95f) * g_small_text : 0.0f;
     return std::max(U(css) * boost, floor_px) * line_per_em(font);
 }
 
@@ -6165,6 +6167,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_lineup.h"
 #include "themed_friendly.h"
 #include "themed_name.h"
+#include "themed_map.h"
 
 namespace frontend::pause_menu {
 
@@ -6206,6 +6209,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
         case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
         case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
+        case Kind::Map: area = themed_map_page(renderer, view.map, mouse); break; // in the themes only
         case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

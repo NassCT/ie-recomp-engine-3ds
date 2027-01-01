@@ -17,6 +17,7 @@
 #include "name_view.h"
 #include "items_view.h"
 #include "lineup_view.h"
+#include "map_view.h"
 #include "records_view.h"
 #include "relations_view.h"
 #include "save_view.h"
@@ -30,7 +31,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Train, Capsule, Transfer, Lineup, Friendly, Name, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Train, Capsule, Transfer, Lineup, Friendly, Name, Map, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -55,9 +56,10 @@ struct View {
     LineupView lineup;
     FriendlyView friendly;
     NameView name;
+    MapView map;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
-    bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Menu; } // which still looks at the stylus
+    bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Map || kind == Kind::Menu; } // which still looks at the stylus
     bool talks() const { return kind == Kind::Transfer && transfer.step == TransferStep::Said; } // a click anywhere goes on, for the game
     bool typing() const { return (kind == Kind::Name && name.ready) || (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }
 };
