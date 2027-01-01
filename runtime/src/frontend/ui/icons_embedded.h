@@ -239,6 +239,17 @@ inline const float kBus5[] = {20.40f, 18.60f, 20.22f, 19.63f, 19.70f, 20.53f, 18
 inline const float kBus6[] = {7.80f, 18.60f, 7.71f, 19.06f, 7.45f, 19.45f, 7.06f, 19.71f, 6.60f, 19.80f, 6.14f, 19.71f, 5.75f, 19.45f, 5.49f, 19.06f, 5.40f, 18.60f, 5.49f, 18.14f, 5.75f, 17.75f, 6.14f, 17.49f, 6.60f, 17.40f, 7.06f, 17.49f, 7.45f, 17.75f, 7.71f, 18.14f};
 inline const float kBus7[] = {18.60f, 18.60f, 18.51f, 19.06f, 18.25f, 19.45f, 17.86f, 19.71f, 17.40f, 19.80f, 16.94f, 19.71f, 16.55f, 19.45f, 16.29f, 19.06f, 16.20f, 18.60f, 16.29f, 18.14f, 16.55f, 17.75f, 16.94f, 17.49f, 17.40f, 17.40f, 17.86f, 17.49f, 18.25f, 17.75f, 18.51f, 18.14f};
 inline const Poly kBus[] = {{0, 16, kBus0}, {1, 4, kBus1}, {1, 4, kBus2}, {1, 4, kBus3}, {0, 18, kBus4}, {0, 18, kBus5}, {1, 16, kBus6}, {1, 16, kBus7}};
+inline const float kFilm0[] = {2.00f, 3.50f, 22.00f, 3.50f, 22.00f, 20.50f, 2.00f, 20.50f};
+inline const float kFilm1[] = {3.60f, 5.20f, 5.80f, 5.20f, 5.80f, 7.60f, 3.60f, 7.60f};
+inline const float kFilm2[] = {3.60f, 10.80f, 5.80f, 10.80f, 5.80f, 13.20f, 3.60f, 13.20f};
+inline const float kFilm3[] = {3.60f, 16.40f, 5.80f, 16.40f, 5.80f, 18.80f, 3.60f, 18.80f};
+inline const float kFilm4[] = {18.20f, 5.20f, 20.40f, 5.20f, 20.40f, 7.60f, 18.20f, 7.60f};
+inline const float kFilm5[] = {18.20f, 10.80f, 20.40f, 10.80f, 20.40f, 13.20f, 18.20f, 13.20f};
+inline const float kFilm6[] = {18.20f, 16.40f, 20.40f, 16.40f, 20.40f, 18.80f, 18.20f, 18.80f};
+inline const float kFilm7[] = {9.40f, 7.40f, 16.00f, 12.00f, 9.40f, 16.60f};
+inline const Poly kFilm[] = {{0, 4, kFilm0}, {1, 4, kFilm1}, {1, 4, kFilm2}, {1, 4, kFilm3}, {1, 4, kFilm4}, {1, 4, kFilm5}, {1, 4, kFilm6}, {1, 3, kFilm7}};
+inline const float kNote0[] = {8.40f, 3.60f, 20.60f, 1.40f, 20.60f, 16.80f, 20.46f, 17.72f, 20.05f, 18.58f, 19.41f, 19.30f, 18.57f, 19.83f, 17.61f, 20.13f, 16.60f, 20.19f, 15.60f, 19.98f, 14.71f, 19.54f, 13.98f, 18.89f, 13.47f, 18.08f, 13.22f, 17.18f, 13.25f, 16.24f, 13.55f, 15.35f, 14.11f, 14.57f, 14.87f, 13.95f, 15.79f, 13.55f, 16.79f, 13.40f, 17.80f, 13.50f, 17.80f, 6.60f, 11.20f, 7.80f, 11.20f, 19.00f, 11.06f, 19.92f, 10.65f, 20.78f, 10.01f, 21.50f, 9.17f, 22.03f, 8.21f, 22.33f, 7.20f, 22.39f, 6.20f, 22.18f, 5.31f, 21.74f, 4.58f, 21.09f, 4.07f, 20.28f, 3.82f, 19.38f, 3.85f, 18.44f, 4.15f, 17.55f, 4.71f, 16.77f, 5.47f, 16.15f, 6.39f, 15.75f, 7.39f, 15.60f, 8.40f, 15.70f};
+inline const Poly kNote[] = {{0, 42, kNote0}};
 inline const Icon kAll[] = {
     {"eye", kEye, 3},
     {"monitor", kMonitor, 3},
@@ -289,6 +300,8 @@ inline const Icon kAll[] = {
     {"place", kPlace, 2},
     {"map", kMap, 3},
     {"bus", kBus, 8},
+    {"film", kFilm, 8},
+    {"note", kNote, 1},
 };
 
 }  // namespace ntr::ui::icons
