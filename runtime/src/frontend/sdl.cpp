@@ -3243,12 +3243,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     int go_to_touch = 0;        // the page that waits for the stylus (1: anywhere, 2: « Next »), 0 none
     uint64_t go_touch_from = 0; // 0: A was down when it came, 1: up since, else when it was pressed, plus one
     bool go_score_stays = false; // the top screen has shown a picture ever since the last pitch
-    const auto go_screen_3d = [](int i) { // (a scene that fades is black too, and has its width)
-        const pica::SceneInfo si = pica::scene_info();
-        return (i ? si.bottom_3d_draws : si.top_3d_draws) > 0;
-    };
     uint64_t go_one_picture_since = 0; // the two screens became one picture, or two again, but not yet in the window
+    float go_width[2] = {}; // of the last picture of each screen that counts, which the layout may not have yet
+    const auto take_width = [&](int i, float logical, bool &need_layout) {
+        float &width = i ? layout.bottom_width : layout.top_width;
+        if (layout.action_first) {
+            if (screen_solid_black[i] && logical < width) return; // black between two places: nothing moves for it
+            go_width[i] = logical;
+            if (logical < width) return; // decided below: the first picture of a scene is narrow for a moment
+        }
+        if (logical != width) width = logical, need_layout = true;
+    };
     uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
+    bool go_waits_wide = false;   // that moment, asked once a frame
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
@@ -5890,10 +5897,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
                     if (second_win::valid_frame_dims(fw, fh)) {
                         float logical = float(fw) * SCREEN_HEIGHT / float(fh);
-                        // (GO: between two places a screen is black, without 3D, and nothing moves for it)
-                        const bool stays = layout.action_first && screen_solid_black[i] && !go_screen_3d(i);
-                        if (i == 0 && logical != layout.top_width && !stays) layout.top_width = logical, need_layout = true;
-                        if (i == 1 && logical != layout.bottom_width && !stays) layout.bottom_width = logical, need_layout = true;
+                        take_width(i, logical, need_layout);
                         shown_gpu_raw[i] = gpu_frame[i];
                         shown_gpu_w[i] = fw;
                         shown_gpu_h[i] = fh;
@@ -5924,10 +5928,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // another width may have changed it since this texture was made, and the picture
                 // would then be drawn stretched over that width
                 float logical = float(fw) * SCREEN_HEIGHT / float(fh);
-                // (GO: between two places a screen is black, without 3D, and nothing moves for it)
-                const bool stays = layout.action_first && screen_solid_black[i] && !go_screen_3d(i);
-                if (i == 0 && logical != layout.top_width && !stays) layout.top_width = logical, need_layout = true;
-                if (i == 1 && logical != layout.bottom_width && !stays) layout.bottom_width = logical, need_layout = true;
+                take_width(i, logical, need_layout);
                 const void *px = frames[i].data();
                 if (post_passes.accessibility_active() && !post_passes.gpu_ready())
                     px = cpu_a11y.process(i, reinterpret_cast<const uint32_t *>(frames[i].data()), fw, fh);
@@ -5986,7 +5987,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const pica::SceneInfo si = pica::scene_info();
             const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
             const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
-                                (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+                                (layout.first ? si.bottom_3d_draws > 0 && go_width[1] > 0 && go_width[1] < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && go_width[0] > 0 && go_width[0] < TOP_WIDTH + 1);
             if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && top_frames_without_bot < 3 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
                 go_one_picture_since = 0;
             } else if (!go_one_picture_since) {
@@ -5996,6 +5997,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (!narrow) go_narrow_since = 0;
             else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
+            go_waits_wide = go_narrow_since && SDL_GetTicks() - go_narrow_since < 120;
+            for (int i = 0; i < 2; i++) {
+                float &width = i ? layout.bottom_width : layout.top_width;
+                if (go_width[i] > 0 && go_width[i] < width && !(i == layout.first && go_waits_wide)) width = go_width[i], need_layout = true;
+            }
         }
         if (need_layout) apply_layout();
         if (!paused) {
@@ -6125,7 +6131,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
-            if (go_narrow_since && SDL_GetTicks() - go_narrow_since < 120) continue;
+            // (the small screen stays where it is, if the layout is wide already: a score over a pitch that fades in would blink)
+            if (go_waits_wide && (i == layout.first || !layout.framed || (layout.first ? layout.bottom_width : layout.top_width) < float(WIDTHS[layout.first]) + 1)) continue;
             // GO: between two scenes, no frame around nothing
             if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
