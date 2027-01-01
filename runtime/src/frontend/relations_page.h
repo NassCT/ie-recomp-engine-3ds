@@ -184,7 +184,7 @@ int draw_relations_page(SDL_Renderer *renderer, const RelationsView &v, const Pa
     KitFrame f(width, height, mouse);
     ImDrawList *dl = f.dl;
     const float fit = f.fit, x0 = f.x0, x1 = f.x1, head = 46 * fit;
-    const float title = page_title(f, ui::L("Relations"));
+    const float title = page_title(f, ui::L("Connections"));
     if (!v.ready) return f.end(v.dark);
     const float top = 84 * fit, bottom = f.H - 62 * fit, split = x1 - std::clamp(f.cw * 0.26f, 300 * fit, 340 * fit); // the map is what matters
 

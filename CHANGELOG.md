@@ -48,6 +48,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Pages à thème d'IE3, relues à la suite** (même essai caché) : le chrono de speedrun ne couvre plus le titre ; sur ces pages il est petit, en haut au milieu, à côté des images par seconde. « Relations » est traduit, et les étiquettes de la Composition gardent une seule taille dans toutes les langues.
 - **Menus à thème dans une petite fenêtre** (même essai caché) : les petites lettres rapetissent avec le reste de la page ; des noms débordaient de leur case ou se coupaient au milieu d'un mot.
 - **Les éléments portent les noms des cartouches d'IE3** dans nos menus : « Air » en anglais, « Aire » en espagnol, « Albero » et « Montagna » en italien, « Holz » en allemand (au lieu de « Wind », « Viento », « Legno », « Terra » et « Wald »).
 - **Android et Mac récents : le jeu se construit de nouveau** (feuille de route 2.7.e). Il manquait, pour leurs processeurs, une opération du calcul rapide du brouillard.
