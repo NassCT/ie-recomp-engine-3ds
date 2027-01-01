@@ -137,6 +137,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
+    runtime/src/frontend/on_screen.cpp
     runtime/src/frontend/goal_replay.cpp
     runtime/src/frontend/speedrun.cpp
     runtime/src/frontend/speedrun_run.cpp
@@ -213,6 +214,9 @@ target_link_libraries(runtime PUBLIC imgui)
 find_package(Threads REQUIRED)
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3)
 target_link_libraries(runtime PUBLIC Threads::Threads SDL3::SDL3)
+if(WIN32)
+    target_link_libraries(runtime PUBLIC gdi32 user32) # frontend/on_screen.cpp
+endif()
 # the version the session log's start line shows when no version.txt is near the executable (the
 # launcher runs a copy of clockwork from its game folder)
 file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CLOCKWORK_VERSION LIMIT_COUNT 1)

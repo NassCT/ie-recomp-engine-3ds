@@ -2,12 +2,14 @@
 """The graphics card stops answering while IE3 runs (runtime/src/video/gpu/card_loss.h). Linux, in an X11 window, with any
 Vulkan driver, a software one too (VK_ICD_FILENAMES).
 
-usage: card_loss.py <ie3_eur> <game.3ds>
+usage: card_loss.py <ie3_eur> <game.3ds> [case ...]
 
-lost_card.c stands between SDL and Vulkan and answers VK_ERROR_DEVICE_LOST from a given moment on. Four games:
+lost_card.c stands between SDL and Vulkan and answers VK_ERROR_DEVICE_LOST from a given moment on. Five games:
   once    lost in the game: the program starts again and goes on from the same moment, with the card;
   menu    lost while the pause menu is open: the same, and the menu is open again;
   launcher  the same when the launcher starts the game again (NTR_RESTART_EXIT_CODE);
+  empty   no error, but nothing is drawn any more from the start: the program starts again and draws on the CPU, and so
+          does the start after that;
   always  lost after each start: the second time, the game goes on drawn on the CPU.
 """
 import ctypes
@@ -46,9 +48,9 @@ def press_escape():
 def game(how, engine, cartridge, shim):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        lose = folder / "lose"
+        lose, empty = folder / "lose", folder / "empty"
         env = dict(os.environ, SDL_VULKAN_LIBRARY=str(shim), YW2_SCALE="1",
-                   SDL_AUDIO_DRIVER="dummy", IE3_LOSE_CARD=str(lose))
+                   SDL_AUDIO_DRIVER="dummy", IE3_LOSE_CARD=str(lose), IE3_EMPTY_CARD=str(empty))
         if how == "always":
             env["IE3_LOSE_CARD_ALWAYS"] = "1"
         log = folder / "log"
@@ -63,6 +65,20 @@ def game(how, engine, cartridge, shim):
         run = start()
         text = lambda: log.read_text(errors="replace")
         try:
+            if how == "empty":
+                until(lambda: "gpu: drawing test: good" in text())
+                empty.touch()
+                until(lambda: "the game goes on where it was" in text())
+                time.sleep(3)
+                assert run.poll() is None and "fatal:" not in text(), "it stopped"
+                assert text().count("no picture came with this card and driver; drawing on the CPU") == 1, "the card is left alone"
+                run.terminate()
+                run.wait()
+                run = start()
+                until(lambda: text().count("[session] screen: Title screen") > 2)
+                assert text().count("no picture came with this card and driver; drawing on the CPU") == 2, "and the time after"
+                print(how, "ok")
+                return
             until(lambda: "renderer active" in text() and "screen: Title screen" in text())
             if how == "menu":
                 press_escape()
@@ -90,12 +106,12 @@ def game(how, engine, cartridge, shim):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory() as folder:
         shim = Path(folder) / "lost_card.so"
         subprocess.run([os.environ.get("CC", "cc"), "-Wall", "-shared", "-fPIC", "-o", shim, HERE / "lost_card.c", "-ldl"], check=True)
-        for how in ("once", "menu", "launcher", "always"):
+        for how in sys.argv[3:] or ("once", "menu", "launcher", "empty", "always"):
             game(how, sys.argv[1], sys.argv[2], shim)
 
 

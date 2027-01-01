@@ -20,21 +20,22 @@ inline bool device_lost_error(const char *sdl_error) {
 }
 
 // Left in a small file for the next start: "<losses close to one another, this one included> <1: the pause menu was
-// open> <when, in seconds since 1970>". A file and not a variable: the launcher may be the one that starts the game again.
+// open> <when, in seconds since 1970> <1: no card was lost, its picture never came: empty_picture.h>". A file and not a variable: the launcher may be the one that starts the game again.
 struct CardLoss {
     int times = 0; // 0: the program starts as any other
     bool menu = false;
+    bool empty = false;
 };
 inline constexpr int64_t kCardLossFresh = 120; // seconds: an older one is of a start that never came
 inline std::string card_loss_text(const CardLoss &loss, int64_t now) {
-    return std::to_string(loss.times) + " " + (loss.menu ? "1 " : "0 ") + std::to_string(now) + "\n";
+    return std::to_string(loss.times) + " " + (loss.menu ? "1 " : "0 ") + std::to_string(now) + (loss.empty ? " 1\n" : " 0\n");
 }
 inline CardLoss read_card_loss(const std::string &text, int64_t now) {
-    int times = 0, menu = 0;
+    int times = 0, menu = 0, empty = 0;
     long long when = 0;
-    if (std::sscanf(text.c_str(), "%d %d %lld", &times, &menu, &when) != 3 || times < 1 || times > 99) return {};
+    if (std::sscanf(text.c_str(), "%d %d %lld %d", &times, &menu, &when, &empty) < 3 || times < 1 || times > 99) return {};
     if (now < when || now - when > kCardLossFresh) return {};
-    return {times, menu == 1};
+    return {times, menu == 1, empty == 1};
 }
 
 // Lost again sooner than this, the card is not to be counted on: the game is drawn without it.
