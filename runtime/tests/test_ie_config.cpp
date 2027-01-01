@@ -58,6 +58,7 @@ static void test_defaults_and_mapping() {
     CHECK(v.gpu_renderer == true);
     CHECK(v.camera_zoom == 100);
     CHECK(v.volume == 35);
+    CHECK(v.music_volume == 100 && v.effects_volume == 100 && !v.game_levels_read);
     CHECK(v.mute == false);
     CHECK(v.mute_unfocused == false);
     CHECK(v.ui_language == "en");
@@ -419,6 +420,9 @@ static void test_preserves_comments_and_unknown_keys() {
     CHECK(v.ctr_language == 2);
 
     v.volume = 60;
+    v.music_volume = 45;
+    v.effects_volume = 0;
+    v.game_levels_read = true;
     v.widescreen_mode = "21:9";
     v.fps_cap = 30;
     CHECK(v.show_fps); // on at first
@@ -443,6 +447,7 @@ static void test_preserves_comments_and_unknown_keys() {
     reloaded.parse(out);
     IeConfigValues v2 = load_ie_values(reloaded, 16.0f / 9.0f, 60.0f);
     CHECK(v2.volume == 60);
+    CHECK(v2.music_volume == 45 && v2.effects_volume == 0 && v2.game_levels_read);
     CHECK(v2.resolution_3d_auto == true);
     CHECK(v2.resolution_3d == 2);
     CHECK(v2.widescreen_mode == "21:9");

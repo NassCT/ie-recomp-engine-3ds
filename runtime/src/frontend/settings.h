@@ -160,6 +160,8 @@ struct Settings {
 
     // audio
     int volume = 35;             // percent
+    int music_volume = 100, effects_volume = 100; // percent, under it: the game's own levels (game/game_settings.h)
+    bool game_levels_read = false; // what the save had was taken, once; these two rule since
     std::string audio_device;    // a playback device by name; empty: the system's default
     bool mute_in_background = false; // silent while the window isn't focused
     bool mono = false;           // left and right mixed together

@@ -98,7 +98,8 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | Main volume, Mute, Mute in the background | yes | yes | same | volume `35` by default; mute button sits next to the volume slider |
-| Game's own Music, Sound effects, Audio output | — | shown when save settings are known (`game_sound_rows()`) | IE3 | reads/updates the game's own settings (`0..4` for Music/Effects, `Speakers` / `Headphones`) unless a goal replay is active |
+| Music volume, Sound effects | yes | yes | same | `[audio] music_volume`, `effects_volume`, 0 to 100, one setting for the three games; IE3 passes them to the game's own two levels (`game/game_settings.cpp`) |
+| Audio output | yes | yes | same | the game's own setting, in its save: shown once a save is loaded |
 | Sound quality / smoothing | Off (DS), Linear, Cubic | Original 3DS (greyed out) | 3DS | shown as `missing_row`; the 3DS DSP chooses interpolation per voice |
 | Native sound (test), Music reverb | yes | no | 3DS | belong to the DS sound engine |
 | Mono audio, Audio buffering | no | hidden | fixed | `[audio] mono` has no row (INI key still works); `Audio buffering` (`[audio] latency`) is only shown when `NTR_TRIALS=1` |

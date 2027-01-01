@@ -146,6 +146,8 @@ struct IeConfigValues {
     // [audio]
     int volume = 35;                      // 0..100
     bool mute = false;
+    int music_volume = 100, effects_volume = 100;
+    bool game_levels_read = false;
     bool mute_unfocused = false;
     bool mono = false;
     int audio_latency = 1;                // 0..2

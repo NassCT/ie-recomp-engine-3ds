@@ -1483,7 +1483,7 @@ bool smoothness_rows() {
         changed = true;
     }
     int vs_idx = (s.vsync_mode == "on") ? 1 : (s.vsync_mode == "off" ? 2 : 0);
-    if (choice_row("disp_vsync", ui::L("VSync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
+    if (choice_row("disp_vsync", ui::L("Vsync"), vs_idx, {ui::L("Auto"), ui::L("On"), ui::L("Off")},
                    ui::L("Shows each frame in step with the screen, so the picture neither judders nor tears while it scrolls. Auto turns it on for 60 Hz screens, where the game then follows the screen's pace."))) {
         s.vsync_mode = vs_idx == 1 ? "on" : (vs_idx == 2 ? "off" : "auto");
         changed = true;
@@ -1781,15 +1781,9 @@ bool game_setting_row(const char *id, const char *name, const char *hint, bool g
     return true;
 }
 
-void game_sound_rows() {
-    game::GameSettings now = game::game_settings::now();
-    if (!now.known || goal_replay::active()) return;
-    const char *const loud = ui::L("The game's own level, from 0 to 4, under the volume above. The same as in its menu.");
-    bool changed = slider_row("game_music", ui::L("Music"), now.music, 0, game::GameSettings::kMostVolume, 1, "", loud);
-    changed |= slider_row("game_effects", ui::L("Sound effects"), now.effects, 0, game::GameSettings::kMostVolume, 1, "", loud);
-    if (changed) game::game_settings::change(now);
-    game_setting_row("game_listen", ui::L("Audio output"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
-                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
+// A level of its own under the main volume (the DS engine's level_row, same texts). Changed in the game's own screen too.
+bool level_row(const char *id, const char *name, const char *desc, int &level) {
+    return slider_row(id, name, level, 0, 100, 5, "%", desc, settings().mute);
 }
 
 void hold_b_row() {
@@ -1804,7 +1798,10 @@ void draw_sound_page() {
     section_header(ui::L("SOUND"), true);
 
     changed |= volume_row();
-    game_sound_rows();
+    changed |= level_row("snd_music", ui::L("Music volume"), ui::L("The music alone, under the main volume. 100 is as the game plays it."), s.music_volume);
+    changed |= level_row("snd_effects", ui::L("Sound effects"), ui::L("The effects and the voices, under the main volume. 100 is as the game plays them."), s.effects_volume);
+    game_setting_row("game_listen", ui::L("Audio output"), ui::L("The game's own setting, the same as in its menu. Kept when you save in the game."),
+                     &game::GameSettings::headphones, ui::L("Speakers"), ui::L("Headphones"));
     missing_row(ui::L("Sound quality"), ui::L("Original 3DS"));
     changed |= toggle_row("snd_bg", ui::L("Mute in the background"), s.mute_in_background,
                           ui::L("No sound while another window is active."), s.mute);
@@ -3632,6 +3629,7 @@ void draw_game_page() {
     } else {
         missing_row(ui::L("Time of day"), ui::L("Default"));
         missing_row(ui::L("Weather"), ui::L("Default"));
+        missing_row(ui::L("Follow the season"), ui::L("Off"));
     }
     if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
@@ -4250,6 +4248,8 @@ void restore_page() {
         break;
     case kPageSound:
         s.volume = d.volume;
+        s.music_volume = d.music_volume;
+        s.effects_volume = d.effects_volume;
         s.mute = d.mute;
         s.mute_in_background = d.mute_unfocused;
         s.mono = d.mono;

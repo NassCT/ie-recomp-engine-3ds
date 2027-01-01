@@ -425,6 +425,9 @@ void Settings::load() {
         else if (k == "prefer_integrated_gpu") prefer_integrated_gpu = b;
         else if (k == "volume") volume = std::atoi(v.c_str());
         else if (k == "audio_device") audio_device = v;
+        else if (k == "music_volume") music_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "effects_volume") effects_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "game_levels_read") game_levels_read = b;
         else if (k == "mute_in_background") mute_in_background = b;
         else if (k == "mono") mono = b;
         else if (k == "player_name") player_name = v;
@@ -560,6 +563,9 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     cursor_acceleration = v.cursor_acceleration;
 
     volume = v.volume;
+    music_volume = v.music_volume;
+    effects_volume = v.effects_volume;
+    game_levels_read = v.game_levels_read;
     mute = v.mute;
     mute_in_background = v.mute_unfocused;
     mono = v.mono;
@@ -676,6 +682,9 @@ void Settings::save() const {
         v.cursor_acceleration = cursor_acceleration;
 
         v.volume = volume;
+        v.music_volume = music_volume;
+        v.effects_volume = effects_volume;
+        v.game_levels_read = game_levels_read;
         v.mute = mute;
         v.mute_unfocused = mute_in_background;
         v.mono = mono;
@@ -815,6 +824,9 @@ void Settings::save() const {
           << "prefer_integrated_gpu=" << prefer_integrated_gpu << "\n"
           << "volume=" << volume << "\n"
           << "audio_device=" << audio_device << "\n"
+          << "music_volume=" << music_volume << "\n"
+          << "effects_volume=" << effects_volume << "\n"
+          << "game_levels_read=" << game_levels_read << "\n"
           << "mute_in_background=" << mute_in_background << "\n"
           << "mono=" << mono << "\n"
           << "audio_latency=" << audio_latency << "\n"

@@ -449,8 +449,15 @@ sound is set for, and the game's own levels of the music and the effects. With t
 same pages have them too.
 
 They are in the save data, so a save of the game keeps them: `0x08B415EE` (1: headphones), `0x08B415EF` (1: B walks), then two words, the
-music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes them while the pause menu stops the game, and on the next frame calls what its screen calls:
+music and the effects: 0, 0x1F, 0x3F, 0x5F or 0x7F. `game/game_settings.cpp` writes the first two while the pause menu stops the game, and on the next frame calls what its screen calls:
 `0x00152408` for the stereo (2 speakers, 7 headphones), 0x17F464 and 0x177EDC of the module for the levels.
+
+The two levels are the port's setting, in percent and the same for every save and the three games (`[audio] music_volume`, `effects_volume`): the game's sound
+player gets the exact value, its save the nearest of its five steps. The game calls the two routines in four places only (read in the code): its title, at their most; a save
+loaded; its screen of the settings, while it is open and as it closes. So each frame outside that screen they are put back to ours, and what it wrote
+as it closed becomes ours. The first save ever loaded gives its own levels, if ours are still at 100 (`game_levels_read`).
+Its screen only knows its five steps, and shows an empty gauge for any other value: as it opens (0x1E46B8 of the module) the player is given the nearest step,
+and leaving with B gives our exact value back.
 
 ## The field's menu
 

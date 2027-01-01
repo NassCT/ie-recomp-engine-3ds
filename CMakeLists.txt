@@ -622,6 +622,10 @@ add_executable(test_match_marker_geometry runtime/tests/test_match_marker_geomet
 target_include_directories(test_match_marker_geometry PRIVATE runtime/src)
 add_test(NAME test_match_marker_geometry COMMAND test_match_marker_geometry)
 
+add_executable(test_sound_levels runtime/tests/test_sound_levels.cpp)
+target_include_directories(test_sound_levels PRIVATE runtime/src)
+add_test(NAME test_sound_levels COMMAND test_sound_levels)
+
 add_executable(test_picture_fade runtime/tests/test_picture_fade.cpp)
 target_include_directories(test_picture_fade PRIVATE runtime/src)
 add_test(NAME test_picture_fade COMMAND test_picture_fade)

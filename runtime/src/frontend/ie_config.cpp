@@ -453,6 +453,9 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "left_handed = false\n\n"
       << "[audio]\n"
       << "volume = 35\n"
+      << "; The music and the sound effects beside each other, from 0 to 100, under the volume above (100: as the game plays them).\n"
+      << "music_volume = 100\n"
+      << "effects_volume = 100\n"
       << "mute = false\n"
       << "mute_unfocused = false\n"
       << "mono = false\n"
@@ -681,6 +684,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
     v.volume = ini.get_int("audio", "volume", 0, 100, 35);
+    v.music_volume = ini.get_int("audio", "music_volume", 0, 100, 100);
+    v.effects_volume = ini.get_int("audio", "effects_volume", 0, 100, 100);
+    v.game_levels_read = ini.get_bool("audio", "game_levels_read", false);
     v.mute = ini.get_bool("audio", "mute", false);
     v.mute_unfocused = ini.get_bool("audio", "mute_unfocused", false);
     v.mono = ini.get_bool("audio", "mono", false);
@@ -855,6 +861,9 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
 
     ini.set("audio", "volume", std::to_string(std::clamp(v.volume, 0, 100)));
+    ini.set("audio", "music_volume", std::to_string(std::clamp(v.music_volume, 0, 100)));
+    ini.set("audio", "effects_volume", std::to_string(std::clamp(v.effects_volume, 0, 100)));
+    if (v.game_levels_read) ini.set("audio", "game_levels_read", "true");
     ini.set("audio", "mute", v.mute ? "true" : "false");
     ini.set("audio", "mute_unfocused", v.mute_unfocused ? "true" : "false");
     ini.set("audio", "mono", v.mono ? "true" : "false");
