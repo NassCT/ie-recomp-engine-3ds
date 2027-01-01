@@ -223,6 +223,26 @@ static void test_page_over_match() {
     CHECK(!pica::solid_picture(texels.data(), 256, 512, 0) && !pica::solid_picture(texels.data(), 512, 256, 0));
 }
 
+// Items at half-time: its background is two bands of a small sheet, drawn in one go.
+static void test_bands() {
+    pica::Bands b;
+    const auto band = [&](float from, float to) { b.add(from, to, -1, 1, {0, 1, 0}, {0, 0, 1}), b.add(from, to, -1, 1, {1, 1, 0}, {0, 1, 1}); };
+    band(-1, -0.067f), b.add(-0.5f, 0.5f, -0.8f, 0.8f, {0, 0, 0}, {0, 0, 0}), band(-0.067f, 1);
+    CHECK(b.whole() && b.count == 4);
+    b.clear(), band(-0.067f, 1), band(-1, -0.067f); // whichever comes first
+    CHECK(b.whole());
+    b.clear(), band(-1, 0.567f), band(-1, 0.3f); // the Fighting Spirits' menu: the pitch is above it
+    CHECK(!b.whole());
+    b.clear(), band(-1, -0.2f), band(0.2f, 1);
+    CHECK(!b.whole());
+    b.clear(), band(-1, 1); // Formation: only one
+    CHECK(b.whole() && b.all([](float, float) { return true; }));
+    CHECK(!b.all([](float u, float v) { return u + v > 0.5f; })); // a hole in a corner
+    b.clear();
+    for (int i = 0; i < 100; i++) band(-1, 0);
+    CHECK(b.count == pica::Bands::kMost && !b.whole());
+}
+
 static void test_speed() {
     using namespace game::go_walk;
     float run, walk;
@@ -240,6 +260,7 @@ int main() {
     test_pages();
     test_page_over_match();
     test_one_picture();
+    test_bands();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

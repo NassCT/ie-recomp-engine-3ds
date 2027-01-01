@@ -1559,7 +1559,7 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         const bool allow_2d_stretch =
             (cur.screen == ScreenKind::Top) ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
                                             : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
-        const bool stretch_2d = !draw_flat_world && (
+        const bool stretch_2d = !draw_flat_world && !panel_of_draw(lo, hi) && (
             draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
             (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f));
         if (stretch_2d) {

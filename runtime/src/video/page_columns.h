@@ -66,6 +66,44 @@ private:
     bool background_ = false, bar_ = false, solid_ = false;
 };
 
+// The background of a page drawn in one go from a sheet of small pictures, band under band, each from one side to the other
+// (Items and Formation, at half-time): whether the bands leave no gap from top to bottom. Nothing shows through if each of them is opaque.
+class Bands {
+public:
+    struct Band {
+        float from, to; // along the screen's height, in clip space
+        float u[3], v[3]; // the corners of a triangle of it, in the sheet
+    };
+    void clear() { count = 0; }
+    void add(float xlo, float xhi, float ylo, float yhi, const float (&u)[3], const float (&v)[3]) {
+        if (ylo <= -0.999f && yhi >= 0.999f && xhi > xlo && count < kMost) bands[count++] = {xlo, xhi, {u[0], u[1], u[2]}, {v[0], v[1], v[2]}};
+    }
+    bool whole() const {
+        float reached = -0.999f;
+        for (bool on = true; on && reached < 0.999f;) {
+            float next = reached;
+            for (int i = 0; i < count; i++)
+                if (bands[i].from <= reached + 0.002f) next = std::max(next, bands[i].to);
+            on = next > reached, reached = next;
+        }
+        return reached >= 0.999f;
+    }
+    // Whether `opaque(u, v)` holds in the middle of every band's triangles, and half-way from there to their corners.
+    template <class F> bool all(F &&opaque) const {
+        for (int i = 0; i < count; i++) {
+            const Band &b = bands[i];
+            const float u = (b.u[0] + b.u[1] + b.u[2]) / 3, v = (b.v[0] + b.v[1] + b.v[2]) / 3;
+            if (!opaque(u, v)) return false;
+            for (int k = 0; k < 3; k++)
+                if (!opaque((u + b.u[k]) / 2, (v + b.v[k]) / 2)) return false;
+        }
+        return true;
+    }
+    static constexpr int kMost = 32;
+    Band bands[kMost];
+    int count = 0;
+};
+
 // Whether nothing shows through a picture of the touch screen's 320 x 240, in a texture of 512 x 256 or 256 x 512: read at
 // some thirty places, all in the picture whichever corner it starts from. `format`: the 3DS's, of which RGB8, RGB565 and
 // ETC1 have no alpha; any other than RGBA8 is not looked into.

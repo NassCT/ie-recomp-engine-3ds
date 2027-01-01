@@ -3339,6 +3339,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
     int go_to_touch = 0;        // the page that waits for the stylus (1: anywhere, 2: « Next »), 0 none
     uint64_t go_touch_from = 0; // 0: A was down when it came, 1: up since, else when it was pressed, plus one
+    bool go_score_stays = false; // the top screen has shown a picture ever since the last pitch
+    const auto go_screen_3d = [](int i) { // (a scene that fades is black too, and has its width)
+        const pica::SceneInfo si = pica::scene_info();
+        return (i ? si.bottom_3d_draws : si.top_3d_draws) > 0;
+    };
     uint64_t go_one_picture_since = 0; // the two screens became one picture, or two again, but not yet in the window
     uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
@@ -6107,8 +6112,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (gpu_frame[i]) { // shown directly; just track its size for the layout
                     if (second_win::valid_frame_dims(fw, fh)) {
                         float logical = float(fw) * SCREEN_HEIGHT / float(fh);
-                        if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
-                        if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
+                        // (GO: between two places a screen is black, without 3D, and nothing moves for it)
+                        const bool stays = layout.action_first && screen_solid_black[i] && !go_screen_3d(i);
+                        if (i == 0 && logical != layout.top_width && !stays) layout.top_width = logical, need_layout = true;
+                        if (i == 1 && logical != layout.bottom_width && !stays) layout.bottom_width = logical, need_layout = true;
                         shown_gpu_raw[i] = gpu_frame[i];
                         shown_gpu_w[i] = fw;
                         shown_gpu_h[i] = fh;
@@ -6139,8 +6146,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // another width may have changed it since this texture was made, and the picture
                 // would then be drawn stretched over that width
                 float logical = float(fw) * SCREEN_HEIGHT / float(fh);
-                if (i == 0 && logical != layout.top_width) layout.top_width = logical, need_layout = true;
-                if (i == 1 && logical != layout.bottom_width) layout.bottom_width = logical, need_layout = true;
+                // (GO: between two places a screen is black, without 3D, and nothing moves for it)
+                const bool stays = layout.action_first && screen_solid_black[i] && !go_screen_3d(i);
+                if (i == 0 && logical != layout.top_width && !stays) layout.top_width = logical, need_layout = true;
+                if (i == 1 && logical != layout.bottom_width && !stays) layout.bottom_width = logical, need_layout = true;
                 const void *px = frames[i].data();
                 if (post_passes.accessibility_active() && !post_passes.gpu_ready())
                     px = cpu_a11y.process(i, reinterpret_cast<const uint32_t *>(frames[i].data()), fw, fh);
@@ -6176,6 +6185,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (top_adv || !top_3d) {
                     const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
                     const bool bot_black = !screen_has_frame[1] || screen_solid_black[1] || go_behind;
+                    // GO: a match fades to black as it starts, under a score that stays
+                    // (a film or a logo comes after a black picture there, and goes big at once)
+                    if (bot_3d) go_score_stays = true;
+                    else if (top_black) go_score_stays = false;
+                    active_screen_tracker.picture_frames = layout.action_first && go_score_stays ? 20 : 2;
                     if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;

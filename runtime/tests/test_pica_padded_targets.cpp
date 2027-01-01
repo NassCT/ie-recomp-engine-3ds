@@ -631,6 +631,16 @@ void test_transfer_row_offset() {
     CHECK(transfer_row_offset(A, 256, 512, 4, A + 104u * ROW, 256, 4, 240, 400) == 104);
 }
 
+// A menu of Inazuma Eleven GO over its match, in widescreen: its bands go to the new edges, its panels keep their place.
+void test_panels_of_draw() {
+    using pica::panel_of_draw;
+    CHECK(!panel_of_draw(-1, 0.2f)); // any other draw: as before
+    pica::draw_holds_panels = true;
+    CHECK(!panel_of_draw(-1, 1) && !panel_of_draw(-1.01f, 1.01f));
+    CHECK(panel_of_draw(-1, 0.3f) && panel_of_draw(0.3f, 1) && panel_of_draw(-0.5f, 0.5f));
+    pica::draw_holds_panels = false;
+}
+
 void test_screen_quarter() {
     using pica::screen_quarter;
     // the four corners of IE3's dark veil
@@ -650,6 +660,7 @@ void test_covers_screen() {
 int main() {
     test_covers_screen();
     test_screen_quarter();
+    test_panels_of_draw();
     test_pure_classification();
     test_transfer_row_offset();
     test_padded_software_widescreen_and_scale();

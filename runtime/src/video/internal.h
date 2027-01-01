@@ -325,6 +325,11 @@ extern int wide_margin; // extra rows on each side of top-screen targets; 0 = of
 // widescreen: the current draw covers the whole (original) screen, like a fade, a tint or a
 // light overlay, so it is stretched into the margins as one layer, whatever its triangles
 extern bool draw_fills_screen;
+// widescreen: the current draw holds panels side by side, from one side of the screen to the other (a menu of Inazuma Eleven GO
+// over its match): only its bands that go from one side to the other are stretched, each panel stays under what is written on it
+extern bool draw_holds_panels;
+// Whether a triangle from `lo` to `hi` (clip space, along the width) of a stretched draw is one of its panels, and keeps its place.
+inline bool panel_of_draw(float lo, float hi) { return draw_holds_panels && (lo > -0.99f || hi < 0.99f); }
 // widescreen: the side a 2D draw is anchored to (-1, 0 or 1 along clip y, the top screen's width; see side_of). HUD on
 // the sides moves out to the new edges (an area name in the top-left corner stays in the corner);
 // what's in the middle stays centered
