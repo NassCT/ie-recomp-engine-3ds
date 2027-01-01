@@ -2955,6 +2955,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // Quick saves: the slot the shortcuts use (1 to savestate::SLOTS), and rewind's settings
     int state_slot = 1;
     savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
+    // the phones of 2 and 3 GB keep a shorter rewind, rather than have the system end the game
+    if (const int ram = SDL_GetSystemRAM(); ram > 0 && ram < 3500) savestate::rewind_set_budget(size_t(ram < 2500 ? 128 : 192) << 20);
     pause_menu::set_state_slot(state_slot);
     bool ff_active = false;
     uint64_t ff_present_counter = 0;
@@ -5024,6 +5026,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 apply_layout();
                 continue;
             }
+            if (e.type == SDL_EVENT_LOW_MEMORY) { // for the rest of the session
+                LOG("memory: the system is short of it; a shorter rewind");
+                savestate::rewind_set_budget(size_t(32) << 20);
+                continue;
+            }
             if (phone_mode && e.type == SDL_EVENT_TERMINATING) clean_shutdown(0, "Android activity terminated");
             if (e.type == SDL_EVENT_QUIT) {
                 if (hold_close()) continue;
@@ -5957,13 +5964,18 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
         }
-        if (!paused && !ff_active && !bench.running() && s.fps_cap == 30 && !capture_requested && burst_left == 0) {
+        // A phone's screen of 120 pictures a second: one in two, as the game has nothing new for the others and each costs
+        // battery (but with more in-between pictures than 60 a second).
+        const bool half_rate = phone_mode && hw_vsync && disp_hz > 110.0f && !(pica::pictures_move() && pica::picture_rate() > 60.5);
+        const bool cap_30 = !paused && s.fps_cap == 30;
+        if (!ff_active && !bench.running() && (cap_30 || half_rate) && !capture_requested && burst_left == 0) {
+            const uint64_t cap_ns = cap_30 ? kCap30Ns : kCap60Ns;
             const uint64_t now_ns = SDL_GetTicksNS();
             bool present_due = true;
             uint64_t rem_ns = 0;
             if (hw_vsync) {
                 const uint64_t vblank_ns = 1'000'000'000ull / uint64_t(std::clamp(disp_hz, 30.0f, 240.0f));
-                const uint64_t wait_ns = (kCap30Ns > vblank_ns / 2) ? (kCap30Ns - vblank_ns / 2) : (kCap30Ns / 2);
+                const uint64_t wait_ns = (cap_ns > vblank_ns / 2) ? (cap_ns - vblank_ns / 2) : (cap_ns / 2);
                 if (last_present_ns != 0 && now_ns - last_present_ns < wait_ns) {
                     present_due = false;
                     rem_ns = wait_ns - (now_ns - last_present_ns);
