@@ -123,7 +123,8 @@ void sheet_friendly_ways(const Sheet &b, const FriendlyView &v, float x, float y
         std::snprintf(team, sizeof team, ui::L("Multiplayer team %d"), i);
         const char *const words = i == 0 ? ui::L("Play with my team") : i == kTogether ? ui::L("Together") : team;
         const float up = i == kTogether ? 11 : 0;
-        b.say(bx + 14, cy - up, upper ? 21.0f : 19.0f, ink, words, each - 28, 0.5f, Say::Bold);
+        if (!upper && b.wide(19, words, Say::Bold) * 0.75f > each - 28) b.lines(bx + 14, cy, 17, 19, ink, words, each - 28, 2, 0.5f, Say::Bold); // Polish
+        else b.say(bx + 14, cy - up, upper ? 21.0f : 19.0f, ink, words, each - 28, 0.5f, Say::Bold);
         if (up > 0) b.say(bx + 14, cy + 13, 18, ink, ui::L("Two consoles"), each - 28, 0.5f);
     }
 }

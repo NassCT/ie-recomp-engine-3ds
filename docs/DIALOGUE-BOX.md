@@ -33,6 +33,10 @@ With `NTR_THEME`, `frontend/themed_dialogue.h` draws the same box in the colours
 the DS games' engine, also when our own interface is off. During a match (`button_play::in_match`), on a phone and in the second window
 the theme changes nothing. On the light theme the game's coloured words are darkened to be read (`themed_talk_ink`).
 
+Looks (Nass, 2027-01-01): the character is cut by the lower edge of the box (the empty rows under some faces are measured and left
+out, `themed_talk_bust`) and stands out at the top; the answers have no frame around them, close to each other and to the box; the
+answers, the name and the box have slightly round corners, except in Arcade, which is all squares.
+
 Seen on 2027-01-01, in French: the four themes (face, name, text, two answers), the badge lit, a click on an answer, the pause during a
 dialogue; without a theme, the game's own box. Not seen: a match's box with a theme, other shapes than 16:9, a real gamepad or touch screen.
 
