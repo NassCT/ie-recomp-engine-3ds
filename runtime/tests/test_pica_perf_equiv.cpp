@@ -575,6 +575,13 @@ void render_random_draw(uint32_t seed, uint32_t color_paddr, uint32_t depth_padd
     regs[COLOR_OP] = pick(3) ? 1u << 8 : 0u;
     static const uint32_t blends[7] = {0x01010000u, 0x01760000u, 0x76760000u, 0x10760000u, 0x71760000u, 0x10160000u, 0u};
     regs[BLEND_FUNC] = blends[pick(7)];
+    if (pick(2)) { // a sum with any factors, most of them those blend_in_spans takes
+        const auto factors = [&] {
+            const uint32_t f = pick(16);
+            return pick(3) ? f | (f ^ 1u) << 4 : pick(4) ? f | pick(2) << 4 : pick(2) ? pick(2) | f << 4 : f | pick(16) << 4;
+        };
+        regs[BLEND_FUNC] = factors() << 16 | factors() << 24;
+    }
     if (!regs[BLEND_FUNC]) regs[BLEND_FUNC] = (next_rng(s) & 0xFFFF0000u) | pick(5) | pick(5) << 8;
     regs[BLEND_COLOR] = next_rng(s);
     if (!pick(3)) regs[ALPHA_TEST] = 1u | pick(8) << 4 | pick(256) << 8;

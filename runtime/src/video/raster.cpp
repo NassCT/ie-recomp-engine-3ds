@@ -117,6 +117,9 @@ struct State {
     bool blend = false;
     bool fast_opaque = false;
     BlendFast blend_fast = BlendFast::General;
+    // The other blends, when they are a sum that bytes can work out: two factors that make up 255, or one that is 0 or 255
+    // (blend_term); false: pixel by pixel.
+    bool blend_spans = false;
     uint32_t blend_cfg = 0, logic = 0;
     Rgba blend_const{};
     uint32_t write_mask = 0xF;
@@ -883,11 +886,55 @@ void tev_span(const State &st, int n, const Pixels &primary, const Pixels *light
     }
 }
 
+inline B16 blend_factor(uint32_t f, B16 s, B16 d, B16 constant) {
+    using namespace simd;
+    switch (f) {
+    case 0: return splat_word(0);
+    case 2: return s;
+    case 3: return invert(s);
+    case 4: return d;
+    case 5: return invert(d);
+    case 6: return spread<3>(s);
+    case 7: return invert(spread<3>(s));
+    case 8: return spread<3>(d);
+    case 9: return invert(spread<3>(d));
+    case 10: return constant;
+    case 11: return invert(constant);
+    case 12: return spread<3>(constant);
+    case 13: return invert(spread<3>(constant));
+    default: return splat_word(~0u);
+    }
+}
+
+// Two factors, one after the other and the first even: x and 255 - x.
+constexpr bool opposite(uint32_t factors) { return (factors >> 4) == (factors & 0xF) + 1 && !(factors & 1) && (factors & 0xF) != 14; }
+constexpr bool blend_in_spans(uint32_t factors) { // the source's in the low four bits, the target's above
+    const uint32_t sf = factors & 0xF, df = factors >> 4;
+    return sf != 14 && df != 14 && (sf < 2 || df < 2 || opposite(factors));
+}
+// (s * its factor + d * its own) / 255: with a factor of 0 or 255, the same as the sum of the two, each divided
+inline B16 blend_term(uint32_t factors, B16 s, B16 d, B16 constant) {
+    using namespace simd;
+    const uint32_t sf = factors & 0xF, df = factors >> 4;
+    const B16 f = blend_factor(sf, s, d, constant);
+    if (df >= 2 && opposite(factors)) return mix255(s, d, f);
+    const B16 from = sf == 0 ? f : sf == 1 ? s : mul255(s, f);
+    if (df == 0) return from;
+    return add_sat(from, df == 1 ? d : mul255(d, blend_factor(df, s, d, constant)));
+}
+
 // what write_color_pixel puts in the target, from the colors (`c`, changed) and what is there (`dst`)
 void merge_span(const State &st, int n, Pixels &c, const Pixels &dst) {
     using namespace simd;
     const B16 alpha = splat_word(ALPHA_BYTES);
-    if (st.blend && st.blend_fast == BlendFast::General) {
+    if (st.blend && st.blend_fast == BlendFast::General && st.blend_spans) {
+        const uint32_t cfg = st.blend_cfg, rgb = (cfg >> 16) & 0xFF, a = cfg >> 24;
+        const B16 constant = splat_word(word_of(st.blend_const));
+        for (int i = 0; i < n; i += 4) {
+            const B16 s = load_bytes(&c[i]), d = load_bytes(&dst[i]), r = blend_term(rgb, s, d, constant);
+            store_bytes(&c[i], rgb == a ? r : choose(alpha, blend_term(a, s, d, constant), r));
+        }
+    } else if (st.blend && st.blend_fast == BlendFast::General) {
         for (int i = 0; i < n; i++) c[i] = blend(st, c[i], dst[i]);
     } else if (st.blend) {
         for (int i = 0; i < n; i += 4) {
@@ -1205,6 +1252,7 @@ void latch_output_merger() {
         const uint32_t eq_rgb = cfg & 7, eq_a = (cfg >> 8) & 7;
         const uint32_t sf_rgb = (cfg >> 16) & 0xF, df_rgb = (cfg >> 20) & 0xF;
         const uint32_t sf_a = (cfg >> 24) & 0xF, df_a = cfg >> 28;
+        cur.blend_spans = eq_rgb == 0 && eq_a == 0 && blend_in_spans((cfg >> 16) & 0xFF) && blend_in_spans(cfg >> 24);
         if (eq_rgb == 0 && eq_a == 0) {
             if (sf_rgb == 6 && df_rgb == 7) {
                 if (sf_a == 1 && df_a == 0) cur.blend_fast = BlendFast::AlphaOverSrcA;
