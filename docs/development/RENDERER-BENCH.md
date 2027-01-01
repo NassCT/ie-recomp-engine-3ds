@@ -87,6 +87,8 @@ Measured with the real clock (`YW2_FIXED_CLOCK` hides the first point: with it e
 
 A picture of a match costs 24 to 28 ms of processor with the window's (34 before), over several threads: with the fixed clock and nothing to wait for, a match ran at 65 to 68 pictures a second, 15 ms each, already before this. Paused, the game takes 0.1 % of a core.
 
+**Same rhythm.** Turning against sleeping, in real time: start and opening video; a match played by the bot; the same special move played 24 times from a savestate, at normal speed and ×3. Alone, beside eight busy programs, held to 60 to 90 % of a core; a simulated screen of 30, 120 and 144 pictures a second, and no vertical sync. The console's screen came 59.8 times a second each time, the game's pictures as often and as late both ways within the difference of two runs, and the sound had no more gaps (at most one of 3 ms, turning). Held to 70 % of a core, a special move falls to under 10 pictures a second both ways: drawing by the processor is what costs there.
+
 **Memory.** The rewind compared each state with the one before as a single block, and the sounds being played, which change size, shifted it: 1.3 MB kept for each state where 0.01 to 0.3 is enough. Each part is now compared with itself (`parts_delta`). It was also on with the setting off, until the pause menu was opened. In MB:
 
 | | Before | After |
