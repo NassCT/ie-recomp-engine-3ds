@@ -38,6 +38,9 @@ const EXECUTABLE_CALLED_THROUGH_RUNTIME: &[(u32, [u32; 4])] = &[
     // IE GO: starts one of a frame's pictures, if the console has it (game/one_eye.cpp)
     // push {r4, r5}; mov r4, r1; ldr r1, [r0, #188]; ldrh r0, [r0, #196]
     (0x004f_2b2c, [0xe92d_0030, 0xe1a0_4001, 0xe590_10bc, 0xe1d0_0cb4]),
+    // and the one that starts the shadows drawn before each picture
+    // str lr, [sp, #-4]!; sub sp, sp, #12; mov r0, r2; mov r12, r3
+    (0x004f_42a4, [0xe52d_e004, 0xe24d_d00c, 0xe1a0_0002, 0xe1a0_c003]),
 ];
 
 fn called_through_runtime(analysis: &Analysis, addr: u32) -> bool {
