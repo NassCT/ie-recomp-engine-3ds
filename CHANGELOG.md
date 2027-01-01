@@ -50,6 +50,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Bandeau « Entrée en frénésie ! » d'IE3 en écran large** : il va de nouveau d'un bord à l'autre, comme « Remplacement » et « Blocage ». Le jeu le dessine en deux moitiés, et elles restaient à la largeur de la console. Vu dans une finale en 16:9.
 - **Vidéos d'IE3 : plus de cadre noir vide à côté** (feuille de route 7.2). Quand une vidéo passe sur l'écran tactile avec ses sous-titres, l'autre écran, caché par le jeu, ne prend plus de place : l'image est au centre et plus grande. Vu sur la première vidéo d'une nouvelle partie de *Feu explosif*.
 - **Page « VS » d'IE3 au milieu en 16:9** (feuille de route 7.2). Avant un match, un cadre noir vide la poussait à gauche. Vu en entier au centre, dans *Feu explosif*.
 - **Souvenirs d'IE3 : plus de cadre blanc vide sur l'image** (feuille de route 7.2). Quand un personnage raconte un souvenir, l'écran vide du jeu ne cache plus un coin du dessin. Vu sur le souvenir de Camellia, au chapitre 7.

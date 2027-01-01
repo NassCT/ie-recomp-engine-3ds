@@ -444,6 +444,18 @@ std::vector<AnchoredBox> anchored; // this frame's, cleared when the top screen'
 // them is part of a centered whole (a talk sprite's body after its face) and stays with it
 std::vector<AnchoredBox> centered;
 
+// One half of a band across the touch screen, drawn in two pieces that meet in the middle (Inazuma
+// Eleven 3's red "Entrée en frénésie !"): from one edge to the exact middle, with a strip of a
+// picture drawn out at least four times. A panel over half the screen has a picture of its size.
+bool half_band(float ylo, float yhi) {
+    const TargetGeometry tg = current_target_geometry();
+    if (tg.screen != ScreenKind::Bottom) return false;
+    const bool left = std::fabs(ylo + 1.0f) < 0.01f && std::fabs(yhi) < 0.005f;
+    const bool right = std::fabs(yhi - 1.0f) < 0.01f && std::fabs(ylo) < 0.005f;
+    const uint32_t narrow = std::min((regs[TEX0_DIM] >> 16) & 0x7FF, regs[TEX0_DIM] & 0x7FF);
+    return (left || right) && narrow && float(narrow) * 4.0f <= (yhi - ylo) / 2.0f * float(tg.visible_h);
+}
+
 int side_of(const std::vector<const Vertex *> &tris) {
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
     for (const Vertex *t : tris) {
@@ -456,7 +468,7 @@ int side_of(const std::vector<const Vertex *> &tris) {
     bool at_side = ylo <= -0.97f || yhi >= 0.97f, at_top_or_bottom = xlo <= -0.97f || xhi >= 0.97f;
     // across the whole width (a banner along the bottom, a menu's title bar): it stretches to the
     // new edges, so it takes no side, and what's on it keeps to its own (an icon at the banner's end)
-    if (ylo <= -0.95f && yhi >= 0.95f) {
+    if ((ylo <= -0.95f && yhi >= 0.95f) || half_band(ylo, yhi)) {
         stats.anchor = 0;
         draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, true, true};
         return 0;
