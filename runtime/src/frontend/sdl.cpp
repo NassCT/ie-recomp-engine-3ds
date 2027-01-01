@@ -60,6 +60,7 @@
 #include "android_haptic.h"
 #include "session.h"
 #include "settings.h"
+#include "pad_holds.h"
 #include "stylus_cursor.h"
 #include "video/gpu/card_loss.h"
 #include "video/gpu/empty_picture.h"
@@ -1515,6 +1516,30 @@ uint32_t keyboard_buttons(const bool *k, int16_t &cx, int16_t &cy) {
     return b;
 }
 
+// What the gamepads hold (pad_holds.h), kept from SDL's events as they come in. The press that makes View + Menu becomes
+// kMenuTogether, one more button of the pause menu's: the lists of events (the game, the menu, photo mode) all read it.
+constexpr Uint8 kMenuTogether = 0xF0;  // no button of SDL's
+std::mutex g_pad_holds_lock;  // SDL may read the gamepads on a thread of its own
+PadHolds g_pad_holds;
+bool SDLCALL pad_holds_filter(void *, SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        const std::lock_guard lock(g_pad_holds_lock);
+        if (g_pad_holds.button(ev->gbutton.which, ev->gbutton.button, ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GetTicks()))
+            ev->gbutton.button = kMenuTogether;
+    } else if (ev->type == SDL_EVENT_GAMEPAD_REMOVED) {
+        const std::lock_guard lock(g_pad_holds_lock);
+        g_pad_holds.unplugged(ev->gdevice.which);
+    }
+    return true;
+}
+bool pad_button_shown(SDL_Gamepad *pad, int button) {
+    // SDL first: it takes its own lock on the gamepads, and may call the filter above with it.
+    const bool down = SDL_GetGamepadButton(pad, SDL_GamepadButton(button));
+    const SDL_JoystickID id = SDL_GetGamepadID(pad);
+    const std::lock_guard lock(g_pad_holds_lock);
+    return g_pad_holds.shown(id, button, down, SDL_GetTicks());
+}
+
 bool pad_pressed(SDL_Gamepad *g, int code) {
     if (code == PAD_LEFT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_THRESHOLD;
     if (code == PAD_RIGHT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_THRESHOLD;
@@ -1526,7 +1551,7 @@ bool pad_pressed(SDL_Gamepad *g, int code) {
     if (code == PAD_RIGHTX_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) > TRIGGER_THRESHOLD;
     if (code == PAD_RIGHTY_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) < -TRIGGER_THRESHOLD;
     if (code == PAD_RIGHTY_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) > TRIGGER_THRESHOLD;
-    return code >= 0 && SDL_GetGamepadButton(g, SDL_GamepadButton(code));
+    return code >= 0 && pad_button_shown(g, code);
 }
 
 bool matches_shortcut_key(const Settings &s, Shortcut sc, int scancode) {
@@ -1534,6 +1559,7 @@ bool matches_shortcut_key(const Settings &s, Shortcut sc, int scancode) {
 }
 
 bool matches_shortcut_pad(const Settings &s, Shortcut sc, int code) {
+    if (code == kMenuTogether) return sc == SC_MENU;
     return std::find(s.shortcut_pad[sc].begin(), s.shortcut_pad[sc].end(), code) != s.shortcut_pad[sc].end();
 }
 
@@ -2555,6 +2581,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 #ifdef __ANDROID__
     phone_lifecycle::install();
 #endif
+    SDL_SetEventFilter(pad_holds_filter, nullptr);
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
     if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
@@ -3945,6 +3972,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (paused == p) return;
         paused = p;
+        if (!p) {
+            const std::lock_guard lock(g_pad_holds_lock);
+            g_pad_holds.hide_held();
+        }
         if (!p && s.ie_ini_active && !s.ie_ini_path.empty()) safe_file::keep_copy(s.ie_ini_path, safe_file::whole_ini);
         session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
         pip_dragging = false;
@@ -4685,6 +4716,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             case SDL_GAMEPAD_BUTTON_NORTH: photo_reset(); break;
             case SDL_GAMEPAD_BUTTON_WEST: photo_st.panel.visible = !photo_st.panel.visible; break;
             case SDL_GAMEPAD_BUTTON_BACK: photo_st.panel.show_bottom = !photo_st.panel.show_bottom; break;
+            case kMenuTogether:
             case SDL_GAMEPAD_BUTTON_GUIDE: close_photo(); break;
             default: break;
             }
@@ -5046,10 +5078,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
     int dialogue_pressed = -1;
     SDL_Point dialogue_press{};
+    // The box in the look of the pages: not in a match, whose display is the game's, nor on a phone.
+    auto themed_talk = [&] { return themed_menus() && !phone_mode && !s.second_window && !game::button_play::in_match(); };
     auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
         draw_over(dialogue_over, at, live, [&] { return game::dialogue_view::shown(dialogue_shown); }, [&](const SDL_FRect &area) {
             std::vector<SDL_FRect> none;
-            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none);
+            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none, themed_talk());
         });
     };
     // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
@@ -5963,6 +5997,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 page.keys_out = page.typing || std::find(keys, keys + count, true) != keys + count;
                 in = {};
             }
+            {
+                const auto &menu = s.shortcut_pad[SC_MENU];
+                const bool alone = std::any_of(menu.begin(), menu.end(), [](int b) { return b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_START; });
+                const std::lock_guard lock(g_pad_holds_lock);
+                g_pad_holds.together = !alone;
+            }
             for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
             // Auto-A (as on DS): A down for 3 of the game's frames, up for 3, while the shortcut is
             // held or switched on
@@ -6567,9 +6607,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface or in a theme; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on((game::button_play::native_match.load(std::memory_order_relaxed) || themed_talk()) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {

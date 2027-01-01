@@ -114,18 +114,22 @@ inline FormSpot on_page(const Facts& f, int place) {
     return {f.now[place].x * 2, f.now[place].y};
 }
 
-// The place an arrow goes to: the nearest that way; the same one when there is none.
+// The place an arrow goes to: the nearest that way, one well ahead before one of the same line, which bends; the same one
+// when there is none.
 inline int beside(const Facts& f, int place, int across, int down) {
     const FormSpot from = on_page(f, place);
     int best = place;
+    bool ahead = false;
     float least = 1e9f;
     for (int i = 0; i < f.places; i++) {
         const FormSpot to = on_page(f, i);
         const float dx = to.x - from.x, dy = to.y - from.y;
         const float along = across ? dx * float(across) : dy * float(down), aside = std::abs(across ? dy : dx);
         if (i == place || along < 0.02f || aside > along * 3 + 0.35f) continue;
+        const bool straight = aside <= along * 1.5f;
+        if (ahead && !straight) continue;
         const float cost = along + aside * 1.6f;
-        if (cost < least) least = cost, best = i;
+        if (straight != ahead || cost < least) least = cost, best = i, ahead = straight;
     }
     return best;
 }

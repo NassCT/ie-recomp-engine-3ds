@@ -5,6 +5,7 @@
 #include "units.h"
 
 #include <algorithm>
+#include <array>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -19,6 +20,10 @@ namespace {
 // A line of either file. The start of an entry of the roster is a line of the first; the second has other places, and
 // neither position nor element.
 constexpr size_t kLine = 104, kOtherLine = 80;
+
+// What the same line of logic/unitstat.dat holds (docs/IE3-DATA.md): a value at level 1, at level 99, and how it goes
+// from one to the other, a row of logic/status_up.dat.
+constexpr size_t kStatLine = 72, kCurve = 104, kLevels = 99;
 
 } // namespace
 
@@ -64,6 +69,34 @@ bool find_unit(uint16_t uid, Unit &out) {
         return true;
     }
     return false;
+}
+
+UnitLevel unit_at_level(uint16_t line, int level) {
+    const std::vector<uint8_t> &f = translated_file("logic/unitstat.dat"), &curves = cartridge_file("logic/status_up.dat");
+    const size_t at = line * kStatLine;
+    if (!line || at + kStatLine > f.size()) return {};
+    uint8_t u[kStatLine];
+    std::copy_n(&f[at], kStatLine, u);
+    unhide(u, kStatLine);
+    const size_t step = size_t(std::clamp(level, 1, int(kLevels))) - 1;
+    const auto grown = [&](int first, int last, uint8_t curve) {
+        const size_t where = curve * kCurve + step;
+        return first + (last - first) * (where < curves.size() ? curves[where] : 0) / 100;
+    };
+    UnitLevel out;
+    out.fp = uint16_t(grown(le16(u), le16(u + 2), u[4])), out.tp = uint16_t(grown(le16(u + 8), le16(u + 10), u[12]));
+    constexpr size_t kStats = 0x10, kPlaces[7] = {0, 1, 3, 2, 4, 6, 5}; // the file has Guard before Control, Guts before Stamina
+    for (size_t i = 0; i < 7; i++) {
+        const uint8_t *const s = u + kStats + 4 * kPlaces[i];
+        out.stats[i] = uint8_t(grown(s[0], s[1], s[2]));
+    }
+    constexpr size_t kTechniques = 0x2C;
+    std::array<const uint8_t *, 4> known;
+    for (size_t i = 0; i < 4; i++) known[i] = u + kTechniques + 4 * i;
+    std::stable_sort(known.begin(), known.end(), [](const uint8_t *a, const uint8_t *b) { return a[2] < b[2]; }); // as they are learnt
+    for (size_t i = 0; i < 4; i++)
+        if (le16(known[i]) && known[i][2] <= step + 1) out.techniques[i] = {le16(known[i]), known[i][3]};
+    return out;
 }
 
 bool show_unit(const roster::Memory &m, const Unit &unit, const roster::Shirt &worn, bool unpack, TeamPlayer &out) {

@@ -129,6 +129,9 @@ std::vector<StagingTex> staging_pool;
 
 // ---- surfaces ----
 
+enum class Cover : uint8_t { No, Opaque, White }; // a texture with transparent pixels, without, with white ones alone
+enum class Blank : uint8_t { No, Black, White }; // a screen of one colour: it says nothing
+
 struct Surface {
     uint32_t addr, width, height, format; // guest buffer: address, size, color or depth format
     ScreenKind screen = ScreenKind::Unknown;
@@ -141,7 +144,7 @@ struct Surface {
     bool fresh;  // just created: cleared before first use (GPU memory starts with leftovers)
     bool drawn;  // the GPU drew into it since guest memory last had its contents
     bool sampled = false; // depth: a shader reads it (soft shadows)
-    bool solid_black = false; // cleared to RGB(0,0,0) via memory_fill, or under a black veil, and nothing drawn since
+    Blank blank = Blank::No; // cleared to RGB(0,0,0) via memory_fill, or under a veil of one colour, and nothing drawn since
     // guest memory when it and the texture last agreed (loaded, downloaded or filled): if it
     // changes, the CPU put something else there (memory is reused, e.g. for streamed map data)
     uint64_t guest_hash;
@@ -203,7 +206,7 @@ bool overwritten(Surface *s, bool force_check = false) {
         s->verified_gen = list_gen;
         return false;
     }
-    s->reload = true, s->drawn = false, s->solid_black = false, s->verified_gen = 0;
+    s->reload = true, s->drawn = false, s->blank = Blank::No, s->verified_gen = 0;
     return true;
 }
 
@@ -271,7 +274,7 @@ Surface *get_surface(uint32_t addr, uint32_t w, uint32_t h, uint32_t format, boo
         LOG("gpu: no memory for the 3D at x%d; x%d until another size is chosen", scale, scale - 1);
         return get_surface(addr, w, h, format, depth, tg);
     }
-    s->reload = true, s->fresh = true, s->drawn = false, s->solid_black = false, s->guest_hash = 0, s->last_used = use_clock;
+    s->reload = true, s->fresh = true, s->drawn = false, s->blank = Blank::No, s->guest_hash = 0, s->last_used = use_clock;
     surfaces.push_back(std::move(s));
     return surfaces.back().get();
 }
@@ -317,8 +320,8 @@ struct CachedTexture {
     std::shared_ptr<const game::control_words::Image> ours;
     int redrawn = 1; // so many times larger than the game's (redraw.h)
     int how = 0; // what was drawn again then: nothing, the pictures of a text, all of them, all but their words
-    bool opaque = false; // no transparent pixel
     bool original = false; // without what the runtime upscaled (pica::console_look)
+    Cover cover = Cover::No;
 };
 struct TexKey {
     uint32_t addr, width, height, format;
@@ -341,7 +344,8 @@ struct CleanTexture {
     std::shared_ptr<const clean_pictures::Picture> of;
     SDL_GPUTexture *tex;
     uint64_t last_used;
-    bool opaque, lost; // lost: its upload failed
+    Cover cover;
+    bool lost; // its upload failed
 };
 std::unordered_map<const clean_pictures::Picture *, CleanTexture> clean_textures;
 // texture hashes already taken in this command list, by address and size: a map atlas is sampled by
@@ -526,7 +530,7 @@ struct DrawRec {
     bool drifts = false; // many small things, each followed alone (drifting)
     bool shadows = false; // no draw: the soft shadows, on what is drawn before it
     soft_shadows::View view;
-    bool veil = false; // hides all that is under it where its vertices are opaque (black_veil)
+    Cover veil = Cover::No; // hides all that is under it where its vertices are opaque (veil_over)
     float fade = 0;    // GO: only the colour of its vertices, whose alpha is multiplied by this (black_fade)
     letters::Sheet sheet; // of a font of the game: its letters are written again in ours (write_letters)
 };
@@ -1047,10 +1051,11 @@ std::shared_ptr<const std::vector<uint8_t>> draw_again(const Texture &t, uint64_
     return r.rgba;
 }
 
-bool is_opaque(const std::vector<uint8_t> &rgba) {
+Cover cover_of(const std::vector<uint8_t> &rgba) {
     size_t i = 3;
     while (i < rgba.size() && rgba[i] == 255) i += 4;
-    return i >= rgba.size();
+    if (i < rgba.size()) return Cover::No;
+    return std::all_of(rgba.begin(), rgba.end(), [](uint8_t v) { return v == 255; }) ? Cover::White : Cover::Opaque;
 }
 
 // The clean picture of a texture of a 3D scene (clean_pictures.h), or null: the game's is drawn.
@@ -1063,7 +1068,7 @@ const CleanTexture *clean_texture_for(const Texture &t, uint64_t hash) {
         SDL_GPUTexture *made = try_make_texture(w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
         if (!made) return nullptr;
         texture_uploads.push_back({made, of->rgba, w, h});
-        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, is_opaque(of->rgba), false}).first;
+        it = clean_textures.emplace(of.get(), CleanTexture{of, made, 0, cover_of(of->rgba), false}).first;
     }
     if (std::exchange(it->second.lost, false)) texture_uploads.push_back({it->second.tex, of->rgba, t.width * clean_pictures::kZoom, t.height * clean_pictures::kZoom});
     it->second.last_used = use_clock;
@@ -1072,8 +1077,8 @@ const CleanTexture *clean_texture_for(const Texture &t, uint64_t hash) {
 
 SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rtt_margin_out = nullptr,
                             uint32_t *rtt_height_out = nullptr, bool *controls_out = nullptr, // controls_out: ours, or redrawn
-                            bool *opaque_out = nullptr) {
-    if (opaque_out) *opaque_out = false;
+                            Cover *cover_out = nullptr) {
+    if (cover_out) *cover_out = Cover::No;
     if (is_hd_out) *is_hd_out = false;
     if (controls_out) *controls_out = false;
     if (rtt_margin_out) *rtt_margin_out = 0;
@@ -1096,7 +1101,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
     if (clean_pictures::wanted(t) && !hd_texture(h)) {
         if (const CleanTexture *clean = clean_texture_for(t, h)) {
             if (controls_out) *controls_out = true;
-            if (opaque_out) *opaque_out = clean->opaque;
+            if (cover_out) *cover_out = clean->cover;
             return clean->tex;
         }
     }
@@ -1121,7 +1126,7 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
             c.last_used = use_clock;
             if (is_hd_out) *is_hd_out = c.is_hd;
             if (controls_out) *controls_out = c.ours != nullptr || c.redrawn > 1;
-            if (opaque_out) *opaque_out = c.opaque;
+            if (cover_out) *cover_out = c.cover;
             return c.tex;
         }
     }
@@ -1174,8 +1179,8 @@ SDL_GPUTexture *texture_for(const Texture &t, bool *is_hd_out = nullptr, int *rt
         if (it->second.changes < 3) upscale::request(h, t.width, t.height, u.rgba.data());
         if (larger > 1) u.kept = draw_again(t, h, larger, again, letters, u.rgba);
     }
-    it->second.opaque = is_opaque(u.pixels());
-    if (opaque_out) *opaque_out = it->second.opaque;
+    it->second.cover = cover_of(u.pixels());
+    if (cover_out) *cover_out = it->second.cover;
     texture_uploads.push_back(std::move(u));
     costs.textures++, costs.texture_ns += now_ns() - t0;
     return it->second.tex;
@@ -1563,7 +1568,7 @@ void upload_pending(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **vbuf) {
     for (size_t i = 0; i < surface_loads.size(); i++) {
         if (!loaded[i]) continue;
         Surface *s = surface_loads[i].surface;
-        s->solid_black = false;
+        s->blank = Blank::No;
         SDL_GPUBlitInfo blit{};
         blit.source.texture = loaded[i];
         blit.source.w = s->width, blit.source.h = s->height;
@@ -1766,7 +1771,7 @@ void apply_pending_invalidations() {
         for (auto &s : surfaces) {
             const uint64_t s_end = uint64_t(s->addr) + s->bytes();
             if (uint64_t(p) < s_end && uint64_t(s->addr) < p_end)
-                s->reload = true, s->drawn = false, s->solid_black = false, s->verified_gen = 0;
+                s->reload = true, s->drawn = false, s->blank = Blank::No, s->verified_gen = 0;
         }
     }
 }
@@ -2935,16 +2940,17 @@ void begin_draw_on_card() {
     uint32_t c0 = regs[LIGHTING_CONFIG0];
     bool lighting_reads_tex = lighting && ((c0 & 1) || ((c0 >> 28) & 3));
     int sampled = 0;
-    bool tex0_opaque = false;
+    Cover tex0_cover = Cover::No;
     for (int unit = 0; unit < 3; unit++) {
         d.tex[unit] = dummy_tex, d.samp[unit] = nearest_clamp, cur_sharp[unit] = nullptr;
         Texture t = load_texture(unit);
         if (!t.data || !(used[3 + unit] || lighting_reads_tex)) continue;
-        bool is_hd = false, controls = false, opaque = false;
+        bool is_hd = false, controls = false;
+        Cover cover = Cover::No;
         int rtt_margin = 0;
         uint32_t rtt_height = 0;
-        d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height, &controls, &opaque);
-        if (unit == 0) tex0_opaque = opaque;
+        d.tex[unit] = texture_for(t, &is_hd, &rtt_margin, &rtt_height, &controls, &cover);
+        if (unit == 0) tex0_cover = cover;
         if (unit == 0 && !is_hd && text_look() != TextLook::Console) d.sheet = font_sheet(t);
         // Smoothing only for the 3D world (depth-tested draws): menus, HUD and 2D sprites stay crisp. At the console's
         // own size, all is as it draws it.
@@ -2997,7 +3003,9 @@ void begin_draw_on_card() {
         const int from = u.tev_src[0][part] & 0xFF, with = u.tev_src[0][part + 2] & 0xFF;
         return u.tev_op[0][part] == 1 && u.tev_op[0][part + 2] == 0 && (from == 0x30 || from == 0x03) && with == 0;
     };
-    d.veil = tex0_opaque && over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_by_tex0(0) && vertex_by_tex0(1);
+    d.veil = over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_by_tex0(0) && vertex_by_tex0(1) ? tex0_cover : Cover::No;
+    const uint32_t source = (k.blend_cfg >> 16) & 15;
+    if (d.veil == Cover::White && k.blend && source != 1 && source != 6) d.veil = Cover::Opaque; // white times what is there is not white
     const auto vertex_alone = [&](int part) { return u.tev_op[0][part] == 0 && (u.tev_src[0][part] & 0xF) == 0; };
     d.fade = !flat_pitch_supported() && over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_alone(0) && vertex_alone(1) ? float(1 << (u.tev_op[0][3] & 3)) : 0.0f;
     k.frag_variant = static_cast<uint8_t>(frag_variant);
@@ -3555,24 +3563,35 @@ void end_draw() {
     }
 }
 
-// A black opaque rectangle over the whole small screen: IE3 hides the small screen with one during the 3D scenes of a match.
-bool black_veil(const DrawRec &d) {
-    if (!d.veil || d.count != 6 || d.color->screen != ScreenKind::Bottom) return false;
-    if (!top_has_3d()) return false; // a fade between two menus: the large screen must not change place for it
+// An opaque rectangle of one colour over a whole screen. IE3 hides the small screen with a black one during the 3D scenes
+// of a match, and the map's screen with a black one before a film (the film and its words are on the touch screen), with
+// a white one while a memory is told (its picture is on the touch screen).
+Blank veil_over(const DrawRec &d) {
+    const bool top = d.color->screen == ScreenKind::Top;
+    if (d.veil == Cover::No || d.count != 6 || (!top && d.color->screen != ScreenKind::Bottom)) return Blank::No;
+    if (top == top_has_3d()) return Blank::No; // a fade between two menus: the large screen must not change place for it
     // the part of the target the console shows: its memory can be larger
-    const float shown_w = float(240 * d.color->scale), shown_h = float(320 * d.color->scale);
+    const float shown_w = float(240 * d.color->scale), shown_h = float((top ? 400 : 320) * d.color->scale);
     const auto covers = [&](float x, float y, float w, float h) { return x <= 0 && y <= 0 && x + w >= shown_w && y + h >= shown_h; };
-    if (!covers(d.viewport.x, d.viewport.y, d.viewport.w, d.viewport.h)) return false;
-    if (!covers(float(d.scissor.x), float(d.scissor.y), float(d.scissor.w), float(d.scissor.h))) return false;
+    if (!covers(d.viewport.x, d.viewport.y, d.viewport.w, d.viewport.h)) return Blank::No;
+    if (!covers(float(d.scissor.x), float(d.scissor.y), float(d.scissor.w), float(d.scissor.h))) return Blank::No;
+    bool black = true, white = d.veil == Cover::White;
     int corners = 0;
     for (uint32_t i = d.first; i < d.first + d.count; i++) {
         const GpuVertex &v = vertices[i];
         const float x = v.pos[0], y = v.pos[1], w = v.pos[3];
-        if (v.color[0] > 0 || v.color[1] > 0 || v.color[2] > 0 || v.color[3] < 1) return false;
-        if (w <= 0 || std::fabs(x) < w * 0.999f || std::fabs(y) < w * 0.999f) return false;
+        for (int c = 0; c < 3; c++) black &= v.color[c] <= 0, white &= v.color[c] >= 1;
+        if ((!black && !white) || v.color[3] < 1) return Blank::No;
+        if (w <= 0 || std::fabs(x) < w * 0.999f || std::fabs(y) < w * 0.999f) return Blank::No;
         corners |= 1 << ((x > 0 ? 1 : 0) + (y > 0 ? 2 : 0));
     }
-    return corners == 15;
+    return corners != 15 ? Blank::No : black ? Blank::Black : Blank::White;
+}
+
+// Black over a screen that is black already, however thin: IE3 lays its veil over the empty top screen before a match.
+bool black_on_black(const DrawRec &d) {
+    if (d.color->blank != Blank::Black || d.veil == Cover::No) return false;
+    return std::all_of(&vertices[d.first], &vertices[d.first] + d.count, [](const GpuVertex &v) { return v.color[0] <= 0 && v.color[1] <= 0 && v.color[2] <= 0; });
 }
 
 // Inazuma Eleven GO fades each screen with one black triangle larger than it, drawn last. Once opaque, that screen is black.
@@ -3776,7 +3795,7 @@ void flush() {
         if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
-        d.color->solid_black = black_veil(d) || black_fade(d);
+        d.color->blank = black_on_black(d) || black_fade(d) ? Blank::Black : veil_over(d);
         const SDL_GPUTextureSamplerBinding tex[4] = {
             {d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]}, {lut_tex, nearest_clamp}};
         bind_draw_state(cmd, pass, pass_state, vbuf, d, tex);
@@ -3867,7 +3886,7 @@ bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             uint32_t width = (control >> 8) & 3;
             Rgba c = width == 2 && s->format == FB_RGBA8 ? fb_decode(FB_RGBA8, bytes) : fb_decode(s->format, bytes);
             s->drawn = false;
-            s->solid_black = (c.r == 0 && c.g == 0 && c.b == 0);
+            s->blank = c.r == 0 && c.g == 0 && c.b == 0 ? Blank::Black : Blank::No;
             s->guest_hash = guest_hash(*s), s->verified_gen = list_gen; // the fill already wrote guest memory
             SDL_GPUColorTargetInfo ct{};
             ct.texture = s->tex;
@@ -3955,13 +3974,13 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         return false;
     }
     flush();
-    const bool is_black = (!src->reload && src->solid_black);
+    const bool is_blank = !src->reload && src->blank != Blank::No;
     // Batch is now empty: mark superseded surfaces at other scales/margins for clean cache trimming.
     for (auto &s : surfaces) {
         if (s.get() != src && !s->depth && s->addr == src->addr && s->width == src->width && s->height == src->height &&
             (s->scale != src->scale || s->margin != src->margin)) {
             s->drawn = false;
-            s->solid_black = false;
+            s->blank = Blank::No;
             s->reload = true;
             s->verified_gen = 0;
         }
@@ -4092,7 +4111,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     SDL_LockMutex(lcd_lock);
     --lcd_blits_in_flight;
     if (auto it = lcd.find(out); it != lcd.end() && it->second.tex[slot] == lcd_target) {
-        it->second.solid_black[slot] = is_black;
+        it->second.solid_black[slot] = is_blank;
         it->second.latest = slot;
     }
     // (another thread may have dropped them meanwhile: invalidate)
@@ -4103,8 +4122,8 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         else if (!mo->moving) interp_stats.not_planned++;
         else if (!twin_live(src)) interp_stats.no_twin++;
         else interp_stats.cut++;
-        q.solid_black[size_t(qslot)] = is_black;
-        for (int m : qmids) q.solid_black[size_t(m)] = is_black;
+        q.solid_black[size_t(qslot)] = is_blank;
+        for (int m : qmids) q.solid_black[size_t(m)] = is_blank;
         if (mo->clock.rate()) {
             const double now = mo->clock.now(SDL_GetTicksNS());
             if (!mo->moving) { // a frame every VBlank: shown at once

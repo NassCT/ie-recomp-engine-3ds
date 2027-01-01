@@ -3046,8 +3046,14 @@ void draw_controls_page() {
         section_header(title);
         for (int i : list) {
             std::string bid = std::string("bind_s_") + std::to_string(i);
-            draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad,
-                             kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr);
+            const char *hint = kShortcutHints[i] ? ui::L(kShortcutHints[i]) : nullptr;
+            char together[200];
+            if (is_pad && i == SC_MENU) { // Steam keeps the Xbox / PS / Home button (pad_holds.h)
+                std::snprintf(together, sizeof together, ui::L("%s and %s pressed together open this menu too."),
+                              kit_pad_label(SDL_GAMEPAD_BUTTON_BACK).c_str(), kit_pad_label(SDL_GAMEPAD_BUTTON_START).c_str());
+                hint = together;
+            }
+            draw_binding_row(bid.c_str(), ui::L(kShortcutLabels[i]), true, i, is_pad, hint);
         }
     };
     // the DS engine's groups, in its order
@@ -4795,7 +4801,7 @@ bool handle_event(const SDL_Event &e) {
                 return true;
             }
         }
-        if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        if (g_st.capture_gamepad && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             Settings &s = settings();
             int code = int(e.gbutton.button);
             if (g_st.capture_shortcut) {
@@ -6260,9 +6266,11 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_capsule.h"
 #include "themed_transfer.h"
 #include "themed_lineup.h"
+#include "themed_join.h"
 #include "themed_friendly.h"
 #include "themed_name.h"
 #include "themed_map.h"
+#include "themed_dialogue.h"
 
 namespace frontend::pause_menu {
 
@@ -6307,6 +6315,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
         case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
+        case Kind::Join: area = themed_join_page(renderer, view.join, mouse); break; // in the themes only
         case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
         case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
         case Kind::Map: area = themed_map_page(renderer, view.map, mouse); break; // in the themes only

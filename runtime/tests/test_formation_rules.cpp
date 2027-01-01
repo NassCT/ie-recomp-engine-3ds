@@ -68,6 +68,12 @@ int main() {
         for (size_t i = 0; i < kFormEleven; i++) shape.role[i] = uint8_t(at[i][0]), shape.x[i] = uint8_t(at[i][1]), shape.y[i] = uint8_t(at[i][2]);
         lay(g, shape);
         CHECK(all_reached(g) && g.role[0] == 1 && g.role[10] == 4 && beside(g, 9, 1, 0) >= kFormEleven);
+        // 4-4-2: from a defender at the side of the line, which bends, to the midfielder ahead, not to the next defender
+        const int back[kFormEleven][3] = {{1, 80, 160}, {2, 32, 120}, {2, 64, 136}, {2, 96, 136}, {2, 128, 120}, {3, 32, 88}, {3, 64, 100}, {3, 96, 100}, {3, 128, 88}, {4, 64, 64}, {4, 96, 64}};
+        for (size_t i = 0; i < kFormEleven; i++) shape.role[i] = uint8_t(back[i][0]), shape.x[i] = uint8_t(back[i][1]), shape.y[i] = uint8_t(back[i][2]);
+        lay(g, shape);
+        CHECK(all_reached(g));
+        for (int i = 1; i <= 4; i++) CHECK(g.role[size_t(beside(g, i, 1, 0))] == 3);
     }
     {  // the four of a battle, in each of the cartridge's drawings: no bench, no empty place to go to
         const int drawn[][4][2] = {{{80, 160}, {80, 112}, {32, 72}, {128, 72}}, {{80, 160}, {80, 112}, {32, 112}, {128, 112}}, {{80, 160}, {80, 72}, {32, 96}, {128, 96}},

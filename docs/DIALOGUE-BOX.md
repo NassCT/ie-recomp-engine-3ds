@@ -1,7 +1,7 @@
 # The dialogue box
 
 The story's dialogues in a box of ours, drawn over the window at its real resolution, the same as in IE1 and IE2: who
-speaks, their face, the text and the answers. There is no setting: it is how the dialogues look.
+speaks, their face, the text and the answers. There is no setting: it comes with our own interface, or with a theme (below).
 
 ## What it is
 
@@ -26,6 +26,15 @@ cartridge's. Only the drawing changes.
   the game as the stylus on its own; the places of the game's answers, which are not seen, are not clickable.
 
 `NTR_DIALOGUE_BOX=0` keeps the game's box, to compare.
+
+## In a theme
+
+With `NTR_THEME`, `frontend/themed_dialogue.h` draws the same box in the colours and letters of the theme's pages (`NATIVE-PAGES.md`), as in
+the DS games' engine, also when our own interface is off. During a match (`button_play::in_match`), on a phone and in the second window
+the theme changes nothing. On the light theme the game's coloured words are darkened to be read (`themed_talk_ink`).
+
+Seen on 2027-01-01, in French: the four themes (face, name, text, two answers), the badge lit, a click on an answer, the pause during a
+dialogue; without a theme, the game's own box. Not seen: a match's box with a theme, other shapes than 16:9, a real gamepad or touch screen.
 
 ## Where the game's box stays
 
