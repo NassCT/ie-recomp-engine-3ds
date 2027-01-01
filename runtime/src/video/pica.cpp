@@ -725,7 +725,8 @@ void look_at_atmosphere() {
     if (known && !daylight::cold(w.name())) { // the snow country is white as the game made it
         const bool settled = a.seconds >= a.sky.since + weather::kChange;
         a.volume.puddles.pass(w.name(), a.sky.air.rain, settled, a.seconds);
-        a.volume.snow.pass(w.name(), a.sky.air.snow > 0 ? .7f + .3f * a.sky.air.snow : 0, settled, a.seconds, 90, a.sky.air.rain > 0 ? 40 : 150);
+        // none lies on a pitch, as in the match that follows
+        a.volume.snow.pass(w.name(), a.sky.air.snow > 0 && !daylight::stadium(w.name()) ? .7f + .3f * a.sky.air.snow : 0, settled, a.seconds, 90, a.sky.air.rain > 0 ? 40 : 150);
         if (a.volume.snow.much() <= 0) a.volume.prints.clear();
     } else {
         a.volume.puddles.clear(), a.volume.snow.clear(), a.volume.prints.clear();
