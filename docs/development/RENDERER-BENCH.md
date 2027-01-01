@@ -20,7 +20,7 @@ A recording holds pictures and models of the game: keep it out of the repository
 
 ## How it draws
 
-- `video/shader.cpp`: the vertex program, sixteen vertices at a time (`run_shader_block`). When they do not all take the same branch it says so; `shade_all` (`pica.cpp`) then tries them four by four, and `run_shader` does the last ones one by one. The worker threads only take a share of draws of 4096 vertices or more: waking them costs more than a smaller draw.
+- `video/shader.cpp`: the vertex program, thirty-two vertices at a time (`run_shader_block`). When they do not all take the same branch it says so; `shade_all` (`pica.cpp`) then tries them four by four, and `run_shader` does the last ones one by one. The worker threads only take a share of draws of 4096 vertices or more: waking them costs more than a smaller draw.
 - `video/raster.cpp`: each row of a triangle is drawn by spans of 32 pixels at most (`shade_span`): weights and depth, depth test, attributes, textures, lighting, combiner, fog, then the target. Each step runs over the whole span before the next. With a stencil test, hidden pixels are dropped before the textures too, when the test and the depth test change nothing where they fail (`early_stencil`). A triangle whose corners share a color has it worked out once (`flat_color`).
 - `video/simd4.h`: the four floats or sixteen bytes at a time those use: SSE2, NEON on arm64 (phones, Macs), or plain loops elsewhere. `test_simd4` compares them operation by operation. No fused multiply-add and no approximate reciprocal, so the result is the same bits on every machine.
 - `shade_pixel` is the plain version, one pixel after the other. Only the tests draw with it (`set_reference_raster`).
@@ -117,6 +117,12 @@ The runs are not the same match, so the shares are rough. In the town and in 13 
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.
+
+### Techniques (2027-01-01)
+
+Where the time goes while a technique is shown, in a match played by the bot (×1, no card): the game's own thread does about 40 % of the work, half of it the vertices and the setting up of the triangles; the pixels (a quarter) are already spread over the other threads; the rest is scattered. Thirty-two vertices at a time instead of sixteen: the vertices of six recordings, median of 14 alternating runs, take 8 to 12 % less time (9.95 to 8.80 ms on the heaviest), which is some 3 to 5 % of the drawing. Same bytes on every recording.
+
+Tried and left out, no faster here: sharing the vertices of draws of 256, 512 or 1024 and more between the threads; the vertices put together four semantics at a time; a path of its own for the triangles with nothing to cut; the same values not written again for each block. A vertex program costs about 2 µs a draw before its first vertex (the instructions looked up one by one), and two draws in three have sixteen vertices or fewer: the next thing to gain is there, by following a program once and keeping its path.
 
 ## Hitches with a graphics card (2026-12-31)
 

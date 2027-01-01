@@ -165,7 +165,7 @@ void prepare_shader(const ShaderSetup &s);
 // runs the vertex shader from `entry` on input registers v0-v15, writing o0-o15
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]);
 // The same for a block of vertices at once: a component of a register is a row of floats, one a vertex.
-constexpr int SHADER_BLOCK = 16; // a multiple of 4
+constexpr int SHADER_BLOCK = 32; // a multiple of 4, at most 32 (run_shader_block keeps a bit a vertex)
 struct alignas(16) ShaderRegisters {
     float v[16][4][SHADER_BLOCK];
 };
