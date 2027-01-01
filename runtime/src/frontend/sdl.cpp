@@ -1539,12 +1539,14 @@ void pad_opened(SDL_Gamepad *pad) {
         g_pad_holds.opened(id, SDL_GetTicks());
     }
     SDL_UpdateGamepads(); // what it holds already
-    // SDL sends no press for a button it already knew to be down.
+    // SDL sends no press for a button it already knew to be down. Its lock: no release comes in between.
+    SDL_LockJoysticks();
     for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
         if (SDL_GetGamepadButton(pad, SDL_GamepadButton(b))) {
             const std::lock_guard lock(g_pad_holds_lock);
             g_pad_holds.button(id, b, true, SDL_GetTicks());
         }
+    SDL_UnlockJoysticks();
 }
 bool pad_button_shown(SDL_Gamepad *pad, int button) {
     // SDL first: it takes its own lock on the gamepads, and may call the filter above with it.
