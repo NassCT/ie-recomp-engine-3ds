@@ -1035,12 +1035,10 @@ void shade_span(const State &st, const Triangle &t, uint32_t row_base, int x, in
     if (st.lighting) {
         Lane<float> q[7];
         for (int k = 0; k < 7; k++) px.attribute(11 + k, q[k]);
-        for (int i = 0; i < n; i++) {
-            const float quat[4] = {q[0][i], q[1][i], q[2][i], q[3][i]}, view[3] = {q[4][i], q[5][i], q[6][i]};
-            const Rgba all[4] = {st.sample_tex[0] ? tex[0][i] : Rgba{}, st.sample_tex[1] ? tex[1][i] : Rgba{},
-                                 st.sample_tex[2] ? tex[2][i] : Rgba{}, {}};
-            fragment_lighting(*st.light, quat, view, all, light[0][i], light[1][i]);
-        }
+        const float *const quat[4] = {q[0].v, q[1].v, q[2].v, q[3].v}, *const view[3] = {q[4].v, q[5].v, q[6].v};
+        const Rgba *const all[4] = {st.sample_tex[0] ? tex[0].v : nullptr, st.sample_tex[1] ? tex[1].v : nullptr,
+                                    st.sample_tex[2] ? tex[2].v : nullptr, nullptr};
+        fragment_lighting_span(*st.light, quat, view, all, n, light[0].v, light[1].v);
     }
     const Pixels *result = &color;
     if (st.tev_fast == TevFast::Tex0 && st.sample_tex[0]) result = &tex[0];
