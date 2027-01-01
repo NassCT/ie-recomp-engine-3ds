@@ -136,6 +136,22 @@ static void test_second_window_touch_mapping() {
     CHECK(tx >= 319.9f && tx < 320.0f);
 }
 
+// 428 x 240 is 0.3 percent wider than 16:9: it fills such a window, its edges under the window's own.
+static void test_full_hd_has_no_black_line() {
+    for (const auto &[w, h] : {std::pair{1920.0f, 1080.0f}, {2560.0f, 1440.0f}, {3840.0f, 2160.0f}, {1366.0f, 768.0f}}) {
+        CHECK(fills_window(w, h, 428.0f, 240.0f));
+        float x = -1.0f, y = -1.0f;
+        CHECK(window_to_logical(w, h, 428.0f, 240.0f, 0.0f, 0.0f, x, y) && approx(x, 0.0f, 0.01f) && approx(y, 0.0f, 0.01f));
+        CHECK(window_to_logical(w, h, 428.0f, 240.0f, w - 0.5f, h - 0.5f, x, y) && x > 427.5f && y > 239.5f);
+    }
+    CHECK(fills_window(1920.0f, 1200.0f, 384.0f, 240.0f));
+    CHECK(!fills_window(1920.0f, 1200.0f, 428.0f, 240.0f));
+    CHECK(!fills_window(1920.0f, 1080.0f, 384.0f, 240.0f));
+    CHECK(!fills_window(3440.0f, 1440.0f, 560.0f, 240.0f));
+    const Rect bars = canvas_in_window(1920.0f, 1080.0f, 320.0f, 240.0f);
+    CHECK(approx(bars.x, 240.0f, 0.01f) && approx(bars.w, 1440.0f, 0.01f) && approx(bars.h, 1080.0f, 0.01f));
+}
+
 static void test_touch_router_focus_and_dismiss() {
     ScreenLayoutInput in;
     in.second_window = true;
@@ -256,6 +272,7 @@ int main() {
     test_screen_assignment_and_main_layout();
     test_initial_size_and_aspect_fit();
     test_second_window_touch_mapping();
+    test_full_hd_has_no_black_line();
     test_touch_router_focus_and_dismiss();
     test_ini_second_window_round_trip();
     test_resize_and_frame_dim_guards();
