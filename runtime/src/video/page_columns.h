@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace pica {
 
@@ -37,6 +38,85 @@ private:
     bool any_ = false, whole_ = false;
     float ylo_ = 0.0f, yhi_ = 0.0f;
 };
+
+// A page of Inazuma Eleven GO over a match: Items, in a time-out, and before the kick-off the two teams' names, then their
+// players. The game still draws the pitch in 3D, whole under the page. A picture from edge to edge tells it, that either
+// nothing shows through (`solid`) or that has the bar of a page's buttons, one more picture from one side to the other.
+class CoveredScene {
+public:
+    void world() { background_ = bar_ = solid_ = false; } // a 3D draw: what came before is under it
+    void add(float xlo, float xhi, float ylo, float yhi, bool picture, bool solid = false) {
+        if (!picture || !across(xlo, ylo, yhi)) return;
+        background_ |= xhi >= 0.999f;
+        solid_ |= xhi >= 0.999f && solid;
+        bar_ |= xhi < 0.0f;
+    }
+    // Whether a draw may be the background: only then is its picture worth looking at.
+    static bool whole(float xlo, float xhi, float ylo, float yhi) { return across(xlo, ylo, yhi) && xhi >= 0.999f; }
+    bool finish() {
+        const bool covered = background_ && (bar_ || solid_);
+        world();
+        return covered;
+    }
+
+private:
+    static bool across(float xlo, float ylo, float yhi) {
+        return ylo <= -0.999f && yhi >= 0.999f && ylo >= -1.05f && yhi <= 1.05f && xlo <= -0.999f;
+    }
+    bool background_ = false, bar_ = false, solid_ = false;
+};
+
+// The background of a page drawn in one go from a sheet of small pictures, band under band, each from one side to the other
+// (Items and Formation, at half-time): whether the bands leave no gap from top to bottom. Nothing shows through if each of them is opaque.
+class Bands {
+public:
+    struct Band {
+        float from, to; // along the screen's height, in clip space
+        float u[3], v[3]; // the corners of a triangle of it, in the sheet
+    };
+    void clear() { count = 0; }
+    void add(float xlo, float xhi, float ylo, float yhi, const float (&u)[3], const float (&v)[3]) {
+        if (ylo <= -0.999f && yhi >= 0.999f && xhi > xlo && count < kMost) bands[count++] = {xlo, xhi, {u[0], u[1], u[2]}, {v[0], v[1], v[2]}};
+    }
+    bool whole() const {
+        float reached = -0.999f;
+        for (bool on = true; on && reached < 0.999f;) {
+            float next = reached;
+            for (int i = 0; i < count; i++)
+                if (bands[i].from <= reached + 0.002f) next = std::max(next, bands[i].to);
+            on = next > reached, reached = next;
+        }
+        return reached >= 0.999f;
+    }
+    // Whether `opaque(u, v)` holds in the middle of every band's triangles, and half-way from there to their corners.
+    template <class F> bool all(F &&opaque) const {
+        for (int i = 0; i < count; i++) {
+            const Band &b = bands[i];
+            const float u = (b.u[0] + b.u[1] + b.u[2]) / 3, v = (b.v[0] + b.v[1] + b.v[2]) / 3;
+            if (!opaque(u, v)) return false;
+            for (int k = 0; k < 3; k++)
+                if (!opaque((u + b.u[k]) / 2, (v + b.v[k]) / 2)) return false;
+        }
+        return true;
+    }
+    static constexpr int kMost = 32;
+    Band bands[kMost];
+    int count = 0;
+};
+
+// Whether nothing shows through a picture of the touch screen's 320 x 240, in a texture of 512 x 256 or 256 x 512: read at
+// some thirty places, all in the picture whichever corner it starts from. `format`: the 3DS's, of which RGB8, RGB565 and
+// ETC1 have no alpha; any other than RGBA8 is not looked into.
+inline bool solid_picture(const uint8_t *texels, uint32_t width, uint32_t height, uint32_t format) {
+    if (format == 1 || format == 3 || format == 12) return true;
+    if (!texels || format != 0 || std::max(width, height) != 512 || std::min(width, height) != 256) return false;
+    for (uint32_t along = 24; along < 40; along += 3) // tiles of 8 x 8
+        for (uint32_t across = 2; across < 30; across += 5) {
+            const uint32_t tile = width == 512 ? across * 64 + along : along * 32 + across;
+            if (texels[tile * 64 * 4] != 255) return false; // alpha comes first
+        }
+    return true;
+}
 
 // The same for the pitch of a match, wider than the 4:3 picture: beside a touchline it can end before the edge of a wide
 // window. Left as they are without one.

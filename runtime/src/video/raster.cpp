@@ -398,18 +398,20 @@ struct ScreenVertex {
 };
 constexpr int ATTR_COUNT = 18;
 
-ScreenVertex project(const Vertex &v) {
-    float inv_w = 1.0f / v.a[POS + 3];
-    ScreenVertex s;
+// where the vertex is; `carry` gives it the rest, which a triangle turned away does not need
+void project(const Vertex &v, ScreenVertex &s) {
+    const float inv_w = 1.0f / v.a[POS + 3];
     s.x = (v.a[POS] * inv_w + 1.0f) * cur.half_w + cur.vx;
     s.y = (v.a[POS + 1] * inv_w + 1.0f) * cur.half_h + cur.vy;
     s.z = cur.depth_offset + v.a[POS + 2] * inv_w * cur.depth_scale;
     s.inv_w = inv_w;
+}
+
+void carry(const Vertex &v, ScreenVertex &s) {
     static constexpr int SRC[ATTR_COUNT] = {COLOR, COLOR + 1, COLOR + 2, COLOR + 3, TEX0, TEX0 + 1, TEX1,
                                             TEX1 + 1, TEX2, TEX2 + 1, TEX0_W, QUAT, QUAT + 1, QUAT + 2,
                                             QUAT + 3, VIEW, VIEW + 1, VIEW + 2};
-    for (int i = 0; i < ATTR_COUNT; i++) s.attr[i] = v.a[SRC[i]] * inv_w;
-    return s;
+    for (int i = 0; i < ATTR_COUNT; i++) s.attr[i] = v.a[SRC[i]] * s.inv_w;
 }
 
 inline void write_depth_val(const State &st, uint8_t *dp, uint32_t z) {
@@ -551,14 +553,18 @@ struct Triangle {
     bool flat;  // of one color, `color` at each pixel
     Rgba color;
     int minx, maxx, miny, maxy;
+    Triangle() {} // filled by setup: the vector writes no zeros first
 };
 
-std::vector<Triangle> triangles; // of the draw being set up
+std::vector<Triangle> triangles; // of the draws waiting (batch), then of the one being set up
+size_t triangles_drawn = 0;      // where that one's start
 
 // draws waiting to be rasterized together (one command list's worth): each keeps its state
 struct Draw {
     State st;
-    std::vector<Triangle> tris;
+    size_t first, last; // its triangles
+    const Triangle *begin() const { return triangles.data() + first; }
+    const Triangle *end() const { return triangles.data() + last; }
 };
 std::vector<Draw> batch;
 int64_t batch_pixels = 0;
@@ -577,31 +583,40 @@ bool flat_color(const Vertex &a, const Vertex &b, const Vertex &c, Rgba &color) 
     return true;
 }
 
-bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, Triangle &t) {
+// The fades of IE3 stay over both screens when nothing fades, with an alpha of 0: every pixel goes through the texture and
+// the combiner for the alpha test to throw it away, before the depth, the stencil and the color. Half the pixels of a match.
+bool draws_nothing(const Triangle &t) {
+    return t.flat && t.color.a == 0 && cur.tev_fast == TevFast::ModPrimTex0Rgba && cur.alpha_test &&
+           !test(cur.alpha_func, 0, cur.alpha_ref) && !reference_raster;
+}
+
+// The corners without their attributes (draw_triangle puts them in); nothing for a triangle turned away, empty or off the picture.
+Triangle *setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, bool &swapped) {
     if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y) ||
         !std::isfinite(c.x) || !std::isfinite(c.y))
-        return false;
+        return nullptr;
     auto fx = [](float v) { return int64_t(std::lround(std::clamp(v, -32768.0f, 32768.0f) * 16.0f)); };
-    t.v[0] = a, t.v[1] = b, t.v[2] = c;
     int64_t x[3] = {fx(a.x), fx(b.x), fx(c.x)};
     int64_t y[3] = {fx(a.y), fx(b.y), fx(c.y)};
     int64_t area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
     // mode 1 keeps clockwise triangles, mode 2 counter-clockwise (y up)
-    if ((cur.cull == 1 && area >= 0) || (cur.cull == 2 && area <= 0) || area == 0) return false;
-    if (area < 0) { // make the winding counter-clockwise
-        std::swap(t.v[1], t.v[2]);
+    if ((cur.cull == 1 && area >= 0) || (cur.cull == 2 && area <= 0) || area == 0) return nullptr;
+    swapped = area < 0;
+    if (swapped) { // make the winding counter-clockwise
         std::swap(x[1], x[2]), std::swap(y[1], y[2]);
         area = -area;
     }
-    t.minx = std::max(int(std::min({x[0], x[1], x[2]}) >> 4), 0);
-    t.miny = std::max(int(std::min({y[0], y[1], y[2]}) >> 4), 0);
-    t.maxx = std::min(int((std::max({x[0], x[1], x[2]}) + 15) >> 4), int(cur.width) - 1);
-    t.maxy = std::min(int((std::max({y[0], y[1], y[2]}) + 15) >> 4), int(cur.height) - 1);
+    int minx = std::max(int(std::min({x[0], x[1], x[2]}) >> 4), 0);
+    int miny = std::max(int(std::min({y[0], y[1], y[2]}) >> 4), 0);
+    int maxx = std::min(int((std::max({x[0], x[1], x[2]}) + 15) >> 4), int(cur.width) - 1);
+    int maxy = std::min(int((std::max({y[0], y[1], y[2]}) + 15) >> 4), int(cur.height) - 1);
     if (cur.scissor == 3) {
-        t.minx = std::max(t.minx, cur.sx0), t.miny = std::max(t.miny, cur.sy0);
-        t.maxx = std::min(t.maxx, cur.sx1), t.maxy = std::min(t.maxy, cur.sy1);
+        minx = std::max(minx, cur.sx0), miny = std::max(miny, cur.sy0);
+        maxx = std::min(maxx, cur.sx1), maxy = std::min(maxy, cur.sy1);
     }
-    if (t.minx > t.maxx || t.miny > t.maxy) return false;
+    if (minx > maxx || miny > maxy) return nullptr;
+    Triangle &t = triangles.emplace_back();
+    t.minx = minx, t.maxx = maxx, t.miny = miny, t.maxy = maxy;
 
     // edge i is opposite vertex i; the tie rule draws shared edges once. A pixel centre exactly on an edge goes to the
     // side the console gives it: compared with captures of the console
@@ -617,7 +632,7 @@ bool setup(const ScreenVertex &a, const ScreenVertex &b, const ScreenVertex &c, 
     }
     t.inv_area = 1.0f / float(area);
     t.small = area <= INT32_MAX;
-    return true;
+    return &t;
 }
 
 // Computes exact covered [dx_lo, dx_hi] relative to t.minx on a scanline from the 3 edge equations.
@@ -1455,21 +1470,21 @@ void begin_draw() {
                                  view, [](void (*work)(int, int)) { raster_pool().run_lanes(work); });
         }
     }
-    triangles.clear();
+    triangles.resize(triangles_drawn);
     cur.skip = false;
 }
 
 void end_draw() {
     if (gpu::active()) return gpu::end_draw();
-    if (cur.skip || triangles.empty()) return;
+    if (cur.skip || triangles.size() == triangles_drawn) return;
     if (!cur.fog && cur.depth && added_mist_allowed()) { // the PICA's own fog stage, with our table
         cur.fog = true, cur.fog_flip = false;
         cur.fog_color = {added_mist()->color[0], added_mist()->color[1], added_mist()->color[2], 255};
         cur.fog_lut = added_mist()->table;
     }
-    for (const Triangle &t : triangles) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
-    batch.push_back({cur, std::move(triangles)});
-    triangles.clear();
+    batch.push_back({cur, triangles_drawn, triangles.size()});
+    for (const Triangle &t : batch.back()) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
+    triangles_drawn = triangles.size();
 }
 
 void flush_draws() {
@@ -1488,11 +1503,11 @@ void flush_draws() {
     Pool &pool = raster_pool();
     if (batch_pixels < 8192 || pool.lane_count() <= 1) { // small batches or single-thread mode
         for (const Draw &d : batch)
-            for (const Triangle &t : d.tris) rasterize(d.st, t, t.miny, t.maxy);
+            for (const Triangle &t : d) rasterize(d.st, t, t.miny, t.maxy);
     } else {
         pool.run_lanes([](int lane, int lanes) {
             for (const Draw &d : batch)
-                for (const Triangle &t : d.tris) {
+                for (const Triangle &t : d) {
                     const int s0 = t.miny / STRIP;
                     int rem = lane - (s0 % lanes);
                     if (rem < 0) rem += lanes;
@@ -1515,6 +1530,8 @@ void flush_draws() {
     }
     batch.clear();
     batch_pixels = 0;
+    triangles.erase(triangles.begin(), triangles.begin() + ptrdiff_t(triangles_drawn));
+    triangles_drawn = 0;
 }
 
 void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
@@ -1542,7 +1559,7 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         const bool allow_2d_stretch =
             (cur.screen == ScreenKind::Top) ? (top_has_3d() || screen_widescreen_3d(ScreenKind::Top))
                                             : (bottom_has_3d() || screen_widescreen_3d(ScreenKind::Bottom));
-        const bool stretch_2d = !draw_flat_world && (
+        const bool stretch_2d = !draw_flat_world && !panel_of_draw(lo, hi) && (
             draw_fills_screen || (!perspective && draw_geom.valid && draw_geom.full_width) ||
             (!perspective && allow_2d_stretch && lo <= -0.99f && hi >= 0.99f && xlo <= -0.99f && xhi >= 0.99f));
         if (stretch_2d) {
@@ -1580,12 +1597,20 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     }
     if (n < 3) return;
     ScreenVertex s[16];
-    for (int i = 0; i < n; i++) s[i] = project(in[i]);
+    bool carried[16] = {};
+    for (int i = 0; i < n; i++) project(in[i], s[i]);
     for (int i = 1; i + 1 < n; i++) {
-        triangles.emplace_back();
-        Triangle &t = triangles.back();
-        if (!setup(s[0], s[i], s[i + 1], t)) triangles.pop_back();
-        else t.flat = cur.use_primary && flat_color(in[0], in[i], in[i + 1], t.color);
+        bool swapped;
+        Triangle *t = setup(s[0], s[i], s[i + 1], swapped);
+        if (!t) continue;
+        t->flat = cur.use_primary && flat_color(in[0], in[i], in[i + 1], t->color);
+        if (draws_nothing(*t)) {
+            triangles.pop_back();
+            continue;
+        }
+        for (const int k : {0, i, i + 1})
+            if (!carried[k]) carry(in[k], s[k]), carried[k] = true;
+        t->v[0] = s[0], t->v[1] = s[swapped ? i + 1 : i], t->v[2] = s[swapped ? i : i + 1];
     }
 }
 

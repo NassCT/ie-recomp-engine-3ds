@@ -75,6 +75,31 @@ void test_xor_deltas() {
     }
 }
 
+void test_part_deltas() {
+    std::mt19937 rng(11);
+    for (int round = 0; round < 60; round++) {
+        // parts of any size, empty ones too; some change, one of them in size
+        std::vector<std::vector<uint8_t>> a(1 + rng() % 30);
+        for (auto &part : a) part = rng() % 4 ? sample(rng() % 20000, rng(), 2) : std::vector<uint8_t>();
+        std::vector<std::vector<uint8_t>> b = a;
+        b[rng() % b.size()] = sample(rng() % 9000, rng(), 2);
+        if (round % 5 == 4) b.push_back(sample(300, rng(), 2)); // not the same number of parts
+        const auto join = [](const std::vector<std::vector<uint8_t>> &all, std::vector<size_t> &starts) {
+            std::vector<uint8_t> out;
+            for (const auto &part : all) starts.push_back(out.size()), out.insert(out.end(), part.begin(), part.end());
+            return out;
+        };
+        std::vector<size_t> prev_parts, next_parts, back_parts;
+        const std::vector<uint8_t> prev = join(a, prev_parts), next = join(b, next_parts);
+        const std::vector<uint8_t> delta = parts_delta(prev, prev_parts, next, next_parts);
+        CHECK(undo_parts(delta, next, &back_parts) == prev);
+        CHECK(back_parts == (round % 5 == 4 ? std::vector<size_t>{0} : prev_parts));
+        size_t largest = 0;
+        for (const auto &part : a) largest = std::max(largest, part.size());
+        if (round % 5 != 4) CHECK(delta.size() < largest * 2 + 4 + a.size() * 64); // the others cost next to nothing
+    }
+}
+
 void test_page_deltas() {
     std::mt19937 rng(9);
     for (int round = 0; round < 200; round++) {
@@ -186,6 +211,7 @@ void test_slot_writes() {
 int main() {
     test_lz_round_trips();
     test_xor_deltas();
+    test_part_deltas();
     test_page_deltas();
     test_state_io();
     test_slot_writes();

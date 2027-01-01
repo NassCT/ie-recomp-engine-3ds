@@ -1,6 +1,7 @@
 """training.py [seconds] [match.py options]: plays a course of a training centre (rooms with a chest or a match,
 doors that open once the room is done), from any of its rooms, until the course is over. Prints each room.
 Usage (with IE3_PLAY_SESSION set, inside the course): training.py 90"""
+import os
 import random
 import subprocess
 import sys
@@ -77,7 +78,11 @@ def page(n=30):
         if m.get_state()["mgr"] == "Play":
             print("match", flush=True)
             m.send(["draw 0"])  # many times faster without a graphics card
-            subprocess.run([sys.executable, str(HERE / "match.py"), "900"] + again, check=False)
+            m.send(["wait 60g"])  # the kind of match is not known on its first frames
+            small = m.is_4v4(m.get_state())
+            striker = small and os.environ.get("IE3_PLAY_STRIKER")  # as walkxy.py: mini.py at the buttons
+            how = ["mini.py", striker, "400"] if striker else ["match.py", "900", *again]
+            subprocess.run([sys.executable, str(HERE / how[0]), *how[1:]], check=False)
             m.send(["draw 1", "wait 60g"])
         im = picture()
         if im.getpixel((20, 60))[0] > 90 or im.getpixel((20, 60))[1] < 40:  # a flash, a black screen: not the plan
@@ -213,6 +218,10 @@ def main():
                 note(("back", now[0], BACK[d]))
         else:
             print("SHUT", d, position(), flush=True)
+            if ("open", at) in done and ("shut", at, d) not in done:  # once a door: the room is not done after all: its chest or player once more
+                done.remove(("open", at))
+                done.append(("shut", at, d))
+                memory.write_text("".join(repr(t) + "\n" for t in done), encoding="utf-8")
     m.log_state("TRAINING")
 
 

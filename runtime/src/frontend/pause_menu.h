@@ -84,6 +84,15 @@ void set_slow_notice(int from, int to, float shown);
 // What the buttons do on the screen of the match shown now (game/button_play.h): each a control
 // (settings.h) and its English text, in a free place of the window (pixels). None: nothing drawn.
 void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h);
+// What the touch controls do now (phone_words.h): each an English word around (x, y), as large as w x h can have it (pixels).
+struct TouchWord {
+    const char *text;
+    float x, y, w, h, alpha;
+    bool contrast; // high contrast: no shadow, a white edge
+    bool tag;      // on a plate of its own, which may be wider than the button
+    float cover_w, cover_h; // the least size of the plate: what it takes the place of
+};
+void set_touch_words(std::vector<TouchWord> words);
 // Our own display of the match (match_hud.h), under the notices. Not shown(): nothing drawn.
 void set_match(match_hud::Scene scene);
 float interface_scale(); // [accessibility] ui_scale, 1 by default
@@ -107,11 +116,15 @@ void refresh_state_slots();
 
 // The Photo page: why the goal replay cannot start now ("" when it can), and the page shown next
 void set_replay_unavailable(const std::string &why);
+bool ie3_rows();
+void set_ie3_rows(bool shown); // what only Inazuma Eleven 3 has; true at first
 void open_photo_page();
 void ask_quit(); // the question of Quit: at once in the open menu, else as soon as it opens
 void open_game_page();
 
 bool is_open();
+// A gamepad is unplugged: true when the player was holding it (used last, no key nor click since), which the menu then says.
+bool gamepad_gone(SDL_JoystickID pad);
 void set_open(bool open);
 bool is_capturing_binding();
 

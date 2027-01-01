@@ -149,6 +149,25 @@ void note_idle() {
     since = idle ? now : 0;
 }
 
+static bool idle_sleeping = false; // the running thread sleeps in its idle loop (expect_idle_loop). Under k().lock.
+
+// A thread of higher priority than the running one is ready. Under k().lock.
+static void ask_preempt() {
+    store_preempt(1u);
+    if (idle_sleeping && k().current) k().current->cv.notify_one();
+}
+
+// The running thread turns in the loop: sleeps until something may end it. Under k().lock. Whoever asks for a pause or a
+// savestate does not wake it: it looks by itself every few milliseconds.
+static void sleep_in_idle_loop(Thread *t, std::unique_lock<std::mutex> &lk) {
+    constexpr auto kLook = std::chrono::milliseconds(2);
+    idle_sleeping = true;
+    while (!load_preempt() && !savestate_pending.load(std::memory_order_acquire) && !t->retired)
+        if (t->cv.wait_for(lk, kLook) == std::cv_status::timeout) break;
+    idle_sleeping = false;
+    if (t->retired) throw Retired{};
+}
+
 void switch_to(Thread *next) {
     if (k().current && k().current != next) k().current->ctx.excl_valid = 0;
     if (next) next->ctx.excl_valid = 0;
@@ -302,10 +321,18 @@ void host_main(std::shared_ptr<Thread> t) {
             t->phase = Phase::Busy;
             const GuestCpu::Request request = cpu->request;
             cpu->request = GuestCpu::None;
-            if (request == GuestCpu::Preempt) {
+            if (request == GuestCpu::Preempt || request == GuestCpu::Idle) {
                 if (fixed_clock()) run_due_timers();
                 t->phase = Phase::Gate;
-                if (maybe_preempt(lk)) cpu->ctx.excl_valid = 0;
+                bool switched = maybe_preempt(lk);
+                if (request == GuestCpu::Idle) {
+                    if (!switched) {
+                        sleep_in_idle_loop(t.get(), lk);
+                        switched = maybe_preempt(lk);
+                    }
+                    store_preempt(1u); // the loop's next turn comes here too
+                }
+                if (switched) cpu->ctx.excl_valid = 0;
                 continue;
             }
             if (request == GuestCpu::Return) {
@@ -373,6 +400,14 @@ RecompFn lookup(uint32_t addr) {
         slot.gen = gen;
     }
     return fn;
+}
+
+void expect_idle_loop(Ctx *ctx, uint32_t lr) {
+    GuestCpu *cpu = cpu_of(ctx);
+    if (fixed_clock() || !cpu) return;
+    std::lock_guard lk(k().lock);
+    cpu->idle_loop = lr;
+    store_preempt(1u); // the branches back call recomp_preempt
 }
 
 void set_paused(bool paused) {
@@ -576,7 +611,7 @@ void make_ready(Thread *t) {
     t->arbiter = nullptr;
     t->arbiter_addr = 0;
     if (!k().current) switch_to(pick_next());
-    else if (t->priority < k().current->priority) store_preempt(1u);
+    else if (t->priority < k().current->priority) ask_preempt();
 }
 
 void block_current(std::unique_lock<std::mutex> &lk, WaitKind kind) {
@@ -618,7 +653,7 @@ void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t) {
     note_idle();
     t->state = ThreadState::Ready;
     if (!k().current) switch_to(pick_next());
-    else if (t->priority < k().current->priority) store_preempt(1u);
+    else if (t->priority < k().current->priority) ask_preempt();
     // otherwise the running thread hands over at its next SVC if `t` has priority
     wait_until_current(t, lk);
 }
@@ -1397,7 +1432,9 @@ void recomp_preempt(Ctx *ctx) {
     }
     if (kernel::GuestCpu *cpu = kernel::cpu_of(ctx); cpu && cpu->on_fiber) {
         // through the gate: the host thread hands the CPU over (and fires the timers that are due)
-        cpu->request = kernel::GuestCpu::Preempt;
+        const bool idle = cpu->idle_loop && ctx->r[14] == cpu->idle_loop && ctx->r[0] == ctx->r[1];
+        if (!idle) cpu->idle_loop = 0; // past it
+        cpu->request = idle ? kernel::GuestCpu::Idle : kernel::GuestCpu::Preempt;
         fiber::switch_to(cpu->running, &cpu->host);
         return;
     }

@@ -28,6 +28,9 @@ namespace {
 // set from the window thread; the game thread adopts them at the start of a draw, so a draw
 // never sees them change halfway
 std::atomic<int> requested_margin{0}, requested_scale{1};
+std::atomic<int> scale_limit{kMaxResolutionScale};
+std::atomic<bool> console_look_now{false};
+int asked_scale() { return console_look_now.load(std::memory_order_relaxed) ? 1 : requested_scale.load(std::memory_order_relaxed); }
 int scale = 1;
 
 struct Shadow {
@@ -127,19 +130,19 @@ Shadow &acquire_shadow(uint32_t color_addr, uint32_t width, uint32_t height) {
 
 } // namespace
 
+void set_console_look(bool on) { console_look_now.store(on, std::memory_order_relaxed); }
+bool console_look() { return console_look_now.load(std::memory_order_relaxed); }
+
 void set_widescreen(bool on) { requested_margin = on ? 54 : 0; } // 428 columns: 16:9 from 320x240 bottom screen
 // Extra columns per side on the 320x240 bottom screen: 0 = off (320x240), 32 = 16:10 (384x240),
 // 54 = 16:9 (428x240), 120 = 21:9 (560x240).
 void set_widescreen_margin(int margin) { requested_margin = std::clamp(margin, 0, 120); }
-namespace {
-std::atomic<int> scale_limit{kMaxResolutionScale};
-}
 void set_resolution_scale(int s) {
     s = std::clamp(s, 1, kMaxResolutionScale);
     if (requested_scale.exchange(s) != s) scale_limit = kMaxResolutionScale;
 }
 void limit_resolution_scale(int s) { scale_limit = std::clamp(s, 1, kMaxResolutionScale); }
-int resolution_scale() { return std::min(requested_scale.load(std::memory_order_relaxed), scale_limit.load(std::memory_order_relaxed)); }
+int resolution_scale() { return std::min(asked_scale(), scale_limit.load(std::memory_order_relaxed)); }
 void requested_enhancement(int *margin, int *s) { *margin = requested_margin, *s = resolution_scale(); }
 
 namespace {
@@ -161,7 +164,7 @@ float camera_zoom() { return float(zoom_percent.load(std::memory_order_relaxed))
 bool wide_target(uint32_t color_addr, uint32_t depth_addr, uint32_t width, uint32_t height, uint32_t color_format,
                  uint32_t depth_format, ShadowTarget *out) {
     const int req_margin = requested_margin.load(std::memory_order_relaxed);
-    const int req_scale = requested_scale.load(std::memory_order_relaxed);
+    const int req_scale = asked_scale();
     wide_margin = req_margin, scale = req_scale;
     if (!color_addr) return false;
 
@@ -282,7 +285,7 @@ void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in
     }
     const ScreenKind scr = classify_display_transfer(out_w, out_h, flags);
     const int target_margin = active_widescreen_margin(scr);
-    const int cur_scale = requested_scale.load(std::memory_order_relaxed);
+    const int cur_scale = asked_scale();
     if (!sh || !is_lcd_transfer_flags(flags) || (!target_margin && cur_scale == 1) || sh->margin != target_margin ||
         sh->scale != cur_scale || (!sh->margin && sh->scale == 1)) {
         wide_frames.erase(out); // this framebuffer now holds an ordinary frame
@@ -317,7 +320,7 @@ void wide_display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in
 
 const uint8_t *wide_lcd(uint32_t addr, uint32_t *columns, uint32_t *column_height, uint32_t *stride,
                         uint32_t *format) {
-    if (!requested_margin.load(std::memory_order_relaxed) && requested_scale.load(std::memory_order_relaxed) == 1)
+    if (!requested_margin.load(std::memory_order_relaxed) && asked_scale() == 1)
         return nullptr;
     auto it = wide_frames.find(addr);
     if (it == wide_frames.end()) return nullptr;

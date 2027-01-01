@@ -1,3 +1,4 @@
+#include "game/screen_wait.h"
 #include "dump.h"
 #include "game_code.h"
 #include "hle/cro.h"
@@ -178,6 +179,9 @@ constexpr uint32_t GUEST_WORKER_HOLD_MUTEX = 0x00101020u;
 constexpr uint32_t GUEST_WORKER_WAIT_EVENT_EXIT = 0x00101030u;
 constexpr uint32_t GUEST_WORKER_HOOKED = 0x00101040u;
 constexpr uint32_t GUEST_HOOKED = 0x00101050u;
+constexpr uint32_t GUEST_WORKER_IDLE_LOOP = 0x00101060u;
+constexpr uint32_t GUEST_WORKER_TICKER = 0x00101070u;
+constexpr uint32_t IDLE_COUNTER = GUEST_SCRATCH_BASE + 0x100u;
 
 std::atomic<uint32_t> g_worker_runs{0};
 std::atomic<uint32_t> g_last_worker_tls{0};
@@ -260,6 +264,38 @@ bool test_call_hook(Ctx *ctx, uint32_t target, RecompFn fn) {
     return true;
 }
 
+// A thread that turns until another one has changed a counter, three times, and the one that changes it.
+std::atomic<int> g_idle_turns{0};
+
+void guest_worker_idle_loop(Ctx *ctx) {
+    constexpr uint32_t AFTER_COUNTER = GUEST_WORKER_IDLE_LOOP + 8;
+    for (uint32_t seen = 0; seen < 3;) {
+        kernel::expect_idle_loop(ctx, AFTER_COUNTER);
+        for (;;) {
+            ctx->r[14] = AFTER_COUNTER;
+            ctx->r[0] = mem::read32(IDLE_COUNTER);
+            ctx->r[1] = seen;
+            g_idle_turns.fetch_add(1, std::memory_order_relaxed);
+            if (ctx->r[0] != ctx->r[1]) break;
+            RECOMP_PREEMPT(ctx);
+        }
+        seen = ctx->r[0];
+    }
+    recomp_svc(ctx, 0x09, GUEST_WORKER_IDLE_LOOP + 12);
+    std::abort();
+}
+
+void guest_worker_ticker(Ctx *ctx) {
+    const uint32_t event = ctx->r[0]; // signalled by the host, as the screen's interrupt is
+    for (int i = 0; i < 3; i++) {
+        ctx->r[0] = event, ctx->r[2] = 0xFFFFFFFFu, ctx->r[3] = 0xFFFFFFFFu;
+        recomp_svc(ctx, 0x24, GUEST_WORKER_TICKER + 4);
+        mem::write32(IDLE_COUNTER, mem::read32(IDLE_COUNTER) + 1);
+    }
+    recomp_svc(ctx, 0x09, GUEST_WORKER_TICKER + 8);
+    std::abort();
+}
+
 const RecompEntry g_test_functions[] = {
     {GUEST_WORKER_SVC_EXIT, guest_worker_svc_exit},
     {GUEST_WORKER_RETURN_EXIT, guest_worker_return_exit},
@@ -267,6 +303,8 @@ const RecompEntry g_test_functions[] = {
     {GUEST_WORKER_WAIT_EVENT_EXIT, guest_worker_wait_event_then_exit},
     {GUEST_WORKER_HOOKED, guest_worker_hooked},
     {GUEST_HOOKED, guest_hooked},
+    {GUEST_WORKER_IDLE_LOOP, guest_worker_idle_loop},
+    {GUEST_WORKER_TICKER, guest_worker_ticker},
 };
 
 } // namespace
@@ -1194,6 +1232,59 @@ static void test_no_state_inside_a_call_hook() {
     }
 }
 
+// A loop that only waits for a thread of higher priority sleeps instead of turning, and ends as soon.
+static void test_idle_loop_sleeps() {
+    kernel::Thread *cur = kernel::current_thread();
+    CHECK(cur != nullptr);
+    Ctx &ctx = cur->ctx;
+    mem::write32(IDLE_COUNTER, 0);
+    ctx.r[1] = 0; // one shot
+    recomp_svc(&ctx, 0x17, 0x100000); // CreateEvent
+    const kernel::Handle event = ctx.r[1];
+    kernel::Handle threads[2];
+    const struct { uint32_t priority, entry, stack; } made[2] = {{0x20u, GUEST_WORKER_TICKER, 0x3000u}, {0x28u, GUEST_WORKER_IDLE_LOOP, 0x6000u}};
+    const auto started = std::chrono::steady_clock::now();
+    std::thread screen([&] {
+        for (int i = 0; i < 3; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            std::lock_guard lk(kernel::k().lock);
+            std::dynamic_pointer_cast<kernel::Event>(kernel::get_handle(event))->signal();
+        }
+    });
+    for (int i = 0; i < 2; i++) {
+        ctx.r[0] = made[i].priority, ctx.r[1] = made[i].entry, ctx.r[2] = event, ctx.r[3] = GUEST_SCRATCH_BASE + made[i].stack, ctx.r[4] = 0u;
+        recomp_svc(&ctx, 0x08, 0x100000); // CreateThread
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        threads[i] = ctx.r[1];
+    }
+    for (kernel::Handle h : threads) {
+        ctx.r[0] = h, ctx.r[2] = 0xFFFFFFFFu, ctx.r[3] = 0xFFFFFFFFu;
+        recomp_svc(&ctx, 0x24, 0x100000);
+        CHECK(ctx.r[0] == kernel::RESULT_OK);
+        ctx.r[0] = h;
+        recomp_svc(&ctx, 0x23, 0x100000);
+    }
+    screen.join();
+    ctx.r[0] = event;
+    recomp_svc(&ctx, 0x23, 0x100000);
+    CHECK(mem::read32(IDLE_COUNTER) == 3u);
+    CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(85));
+    CHECK(g_idle_turns.load() >= 4 && g_idle_turns.load() < 1000); // turning: millions
+}
+
+// The game's wait, found by its code, whatever its addresses; not when a second place looks the same.
+static void test_screen_wait_found() {
+    const uint32_t wait[] = {0xE92D4070u, 0xEBFFD802u, 0xE59F5054u, 0xE59F4054u, 0xE1A00005u, 0xEB01955Fu,
+                             0xE59411D4u, 0xE1510000u, 0x0AFFFFFAu, 0xEBFFCF02u};
+    std::vector<uint32_t> code(40, 0xE1A00000u);
+    CHECK(game::screen_wait::find(code.data(), uint32_t(code.size()), 0x100000u) == 0u);
+    std::copy(std::begin(wait), std::end(wait), code.begin() + 7);
+    CHECK(game::screen_wait::find(code.data(), uint32_t(code.size()), 0x100000u) == 0x100000u + 7 * 4);
+    CHECK(game::screen_wait::find(code.data(), 12u, 0x100000u) == 0u); // cut short
+    std::copy(std::begin(wait), std::end(wait), code.begin() + 25);
+    CHECK(game::screen_wait::find(code.data(), uint32_t(code.size()), 0x100000u) == 0u);
+}
+
 static void test_shared_memory_reclaim_new_svcs_and_bounds() {
     kernel::Thread *cur = kernel::current_thread();
     CHECK(cur != nullptr);
@@ -1877,6 +1968,8 @@ int main() {
     test_recomp_fpscr_and_exclusive_monitor();
     test_cro_lookup_cache_and_invalidation();
     test_no_state_inside_a_call_hook();
+    test_idle_loop_sleeps();
+    test_screen_wait_found();
     test_shared_memory_reclaim_new_svcs_and_bounds();
     test_save_archive_nonzero_write_callback();
     test_save_store();

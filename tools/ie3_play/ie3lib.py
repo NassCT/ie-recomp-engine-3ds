@@ -201,6 +201,9 @@ def feed_command(match, name):
     return "+".join(ways)
 
 
+RIVAL_GOAL = (307.5, 44.0)  # the field's x, z between its posts
+
+
 def set_score(home, away):
     """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
     pid, base = proc()
@@ -286,7 +289,7 @@ def placement_strokes():
                 out += go
                 break
     # who stands too near is under the buttons or off the screen: bring the ball to its middle first
-    return out or [f"hold {'down' if touch(bx, bz)[1] > 110 else 'up'} 30g", "wait 10g"]
+    return out or [f"hold {'down' if touch(bx, bz)[1] > 110 else 'up'} 8g", "wait 10g"]
 
 
 def force_home_plus1():
@@ -358,6 +361,8 @@ def mini_start_touch(png):
     middle, 160,220); a story battle only Start (90,220) and Menu. Looks for the blue button in the middle."""
     from PIL import Image
     im = Image.open(png).convert("RGB")
+    if im.width != 400 and im.width * 480 == im.height * 400:  # a shot has the size of the window
+        im = im.resize((400, 480))
     # bottom screen in a shot: x + 40, y + 240; the button row is about touch y 210-230
     return (160, 220) if _blue_share(im, 40 + 135, 40 + 185, 240 + 210, 240 + 232) > 0.4 else (90, 220)
 

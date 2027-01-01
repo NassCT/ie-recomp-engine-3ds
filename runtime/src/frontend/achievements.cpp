@@ -6,6 +6,8 @@
 
 #include "achievements.h"
 #include "json_value.h"
+#include "log.h"
+#include "safe_file.h"
 
 #include <algorithm>
 #include <cctype>
@@ -827,7 +829,14 @@ bool AchievementsManager::load_state(const std::filesystem::path &state_path) {
     state_.clear();
     if (state_path.empty()) return false;
     std::string text;
-    if (!read_file_text(state_path, text)) return false;
+    const auto whole = [](const std::string &json) {
+        JVal doc;
+        return parse_json(json, doc) && doc.is_object();
+    };
+    const safe_file::State found = safe_file::load(state_path, text, whole, false);
+    if (found == safe_file::State::Missing) return false;
+    if (found == safe_file::State::Repaired || found == safe_file::State::Lost)
+        LOG("achievements: the file was damaged: %s", found == safe_file::State::Lost ? "starting again" : "the last good copy is used");
     JVal doc;
     if (!parse_json(text, doc) || !doc.is_object()) return false;
     const JVal *list = doc.find("achievements");
@@ -882,38 +891,7 @@ bool AchievementsManager::save_state_locked() const {
     out << "  ]\n}\n";
     const std::string payload = out.str();
 
-    std::error_code ec;
-    if (state_path_.has_parent_path()) std::filesystem::create_directories(state_path_.parent_path(), ec);
-    std::filesystem::path tmp = state_path_;
-    tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-        f.flush();
-        if (!f.good()) {
-            f.close();
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-    }
-
-    ec.clear();
-    std::filesystem::rename(tmp, state_path_, ec);
-#ifdef _WIN32
-    if (ec) {
-        std::error_code rm_ec;
-        std::filesystem::remove(state_path_, rm_ec);
-        ec.clear();
-        std::filesystem::rename(tmp, state_path_, ec);
-    }
-#endif
-    if (ec) {
-        std::error_code rm_ec;
-        std::filesystem::remove(tmp, rm_ec);
-        return false;
-    }
-    return true;
+    return safe_file::write_both(state_path_, payload); // beside the saves, which a kept game must find unchanged
 }
 
 bool AchievementsManager::save_state() const {

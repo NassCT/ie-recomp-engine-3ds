@@ -330,6 +330,16 @@ static void test_active_screen_tracker_follows_the_picture() {
     CHECK(!tr.update(false, false, true, false) && tr.top_3d_focus);
     CHECK(!tr.update(false, false, true, false) && tr.top_3d_focus);
     CHECK(tr.update(false, false, true, false) && !tr.top_3d_focus);
+    // GO: a match fades to black as it starts, under its score, and comes back: the score does not go big
+    tr.reset(), tr.picture_frames = 20;
+    for (int i = 0; i < 15; i++) CHECK(!tr.update(false, false, false, true) && !tr.top_3d_focus);
+    CHECK(!tr.update(false, true) && !tr.top_3d_focus);
+    for (int i = 0; i < 20; i++) CHECK(tr.update(false, false, false, true) == (i == 19)); // it lasts: a logo
+    // (pictures that waited do not count for a scene in 3D on top)
+    tr.reset();
+    for (int i = 0; i < 10; i++) CHECK(!tr.update(false, false, false, true));
+    CHECK(!tr.update(true, false) && tr.update(true, false) && tr.top_3d_focus);
+    tr.reset(), tr.picture_frames = 2;
     // title screen, a picture on both: bottom stays
     for (int i = 0; i < 6; i++) CHECK(!tr.update(false, false, false, false) && !tr.top_3d_focus);
     // 3D still decides when there is some: bottom 3D with a black top keeps the bottom

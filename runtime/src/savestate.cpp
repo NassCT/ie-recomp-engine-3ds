@@ -74,6 +74,10 @@
 #include <malloc.h>
 #endif
 
+namespace hle {
+void gsp_hold_picture(); // the window keeps its picture until the game has drawn a whole one (picture_hold.h)
+}
+
 namespace savestate {
 namespace {
 std::atomic<void (*)(Event, int)> g_event_hook{nullptr};
@@ -130,6 +134,13 @@ void post(Request r, int slot = 0) {
 void say(const std::string &text) {
     std::lock_guard lk(g_request_lock);
     g_message = text;
+}
+
+// A sentence with the slot's number where the language wants it ("Emplacement 2 sauvegardé").
+std::string slot_message(const char *words, int slot) {
+    char text[200];
+    std::snprintf(text, sizeof text, words, slot);
+    return text;
 }
 
 // ---- little helpers ----
@@ -277,14 +288,17 @@ void serialize_all(state::Io &io, bool with_memory = true) {
     ranges_state(io, saved_ranges);
     if (with_memory) memory_state(io);
     note("memory");
+    io.part();
     fiber::state(io, saved_ranges, pointer_ranges());
     note("fibers");
+    io.part();
     hle::task::state(io);
     note("tasks");
     kernel::objects_begin(io);
     hle::services_begin(io);
     hle::services_state(io);
     note("services");
+    io.part();
     cro::state(io);
     note("cro");
     pica::state(io);
@@ -294,6 +308,7 @@ void serialize_all(state::Io &io, bool with_memory = true) {
     note("kernel");
     audio::state_buffers(io); // last: they change size, which would shift everything after them
     note("audio buffers");
+    io.part();
     hle::services_end(io);
     kernel::objects_end(io);
     io.section("END ");
@@ -459,7 +474,7 @@ void save_slot(int slot) {
         std::fwrite(place.data(), 1, place.size(), f);
         std::fclose(f);
     }
-    say("Slot " + std::to_string(slot) + L(" saved"));
+    say(slot_message(L("Slot %d saved"), slot));
 }
 
 // rewind and goal replays (defined below)
@@ -472,19 +487,18 @@ bool replay_end();
 bool replay_under_way();
 
 bool load_slot(int slot) {
-    const std::string label = "Slot " + std::to_string(slot);
     uint64_t saved_at = 0;
     std::vector<uint8_t> payload;
     g_writes.wait(slot); // saved a moment ago: that state, not the one before
     switch (read_file(slot, saved_at, &payload)) {
-    case SlotStatus::Empty: say(label + L(" empty")); return false;
+    case SlotStatus::Empty: say(slot_message(L("Slot %d is empty"), slot)); return false;
     case SlotStatus::Damaged:
         LOG("state: slot %d: damaged file", slot);
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     case SlotStatus::OtherBuild:
         LOG("state: slot %d was saved by another build of the game", slot);
-        say(label + L(": from another build of the game"));
+        say(slot_message(L("Slot %d: from another build of the game"), slot));
         return false;
     case SlotStatus::Ok: break;
     }
@@ -493,17 +507,19 @@ bool load_slot(int slot) {
     const std::vector<uint8_t> before = capture(payload.size() + (size_t(4) << 20), error);
     if (before.empty()) {
         LOG("state: slot %d not loaded now (%s)", slot, error.c_str());
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     }
-    if (!apply(payload, &before, error)) {
+    const bool applied = apply(payload, &before, error);
+    hle::gsp_hold_picture(); // (the state taken just before comes back in the middle of a picture too)
+    if (!applied) {
         LOG("state: slot %d cannot be loaded (%s)", slot, error.c_str());
-        say(label + L(": damaged file"));
+        say(slot_message(L("Slot %d: damaged file"), slot));
         return true; // the game was brought back as it was: its threads are new all the same
     }
     LOG("state: slot %d loaded", slot);
     notify(Event::Loaded, slot);
-    say(label + L(" loaded"));
+    say(slot_message(L("Slot %d loaded"), slot));
     frontend::achievements::manager().notify_rl_casual("save_state");
     frontend::speedrun::assist("save_state"); // a speedrun is assisted from then on, as on DS
     rewind_clear();
@@ -569,7 +585,8 @@ void restart_application(std::unique_lock<std::mutex> &, kernel::Thread *) {
 // ---- going on after the phone ended the program ----
 //
 // One state apart from the player's slots (resume_file.h), asked for when the phone puts the game away
-// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet.
+// and used up by the next start. Off unless IE3_RESUME=1: no screen offers it yet. Also how the game goes on after the
+// graphics card was lost (resume_file::want).
 
 
 bool resume_on() { return resume_file::wanted(); }
@@ -713,7 +730,6 @@ void safe_point(std::unique_lock<std::mutex> &, kernel::Thread *) {
 // changed. The rest of a state (fibers, services, kernel: a few hundred KiB) is
 // kept whole for the newest and as XOR deltas for the older ones.
 
-constexpr size_t REWIND_BUDGET = size_t(256) << 20; // bytes, all deltas together (as the DS engine)
 
 // the guest memory of the newest rewind state
 struct PageStore {
@@ -724,21 +740,25 @@ struct PageStore {
 struct RewindState {
     int tag = -1; // the game frame it was taken at (savestate::rewind_tag_now)
     PageDelta memory;
-    std::vector<uint8_t> rest; // XOR delta of the rest
+    std::vector<uint8_t> rest; // XOR deltas of the rest, part by part
     size_t bytes() const { return memory.bytes() + rest.size(); }
 };
 
 struct RewindBuffer {
     bool enabled = false;
+    bool configured = false;      // the settings have been read
+    size_t budget = size_t(256) << 20; // bytes, all deltas together (as the DS engine)
     int every = REWIND_EVERY;
     size_t capacity = 0;          // most older states kept
     PageStore store;              // the newest state's memory
     std::vector<uint8_t> newest;  // the rest of the newest state, whole
+    std::vector<size_t> newest_parts; // where its parts start
     int newest_tag = -1;          // the game frame the newest was taken at
     bool newest_applied = false;  // a step already went back to `newest`
     std::deque<RewindState> older; // oldest at the front
     size_t older_bytes = 0;
-    std::vector<uint8_t> spare;   // reused capture buffer
+    std::vector<uint8_t> spare;   // reused capture buffers
+    std::vector<size_t> spare_parts;
     uint64_t capture_count = 0, capture_ns = 0;
     uint64_t frame = 0;           // VBlanks counted by rewind_frame
     int since_capture = 0;        // VBlanks since the last capture was asked for
@@ -788,7 +808,7 @@ struct CaptureStats {
 CaptureStats g_capture_stats;
 size_t g_verify_at = 0;          // where the check sweep goes on
 uint64_t g_missed_total = 0;
-constexpr size_t VERIFY_SHARE = 64; // the sweep compares 1/64 of the pages a capture
+constexpr size_t VERIFY_SHARE = 256; // the sweep compares 1/256 of the pages a capture (all in 17 s)
 
 // The store is guest memory now: the written pages are tracked from here (tracking is started
 // when it isn't on; after it failed a few times, every capture compares all the pages).
@@ -962,7 +982,7 @@ void store_load() { store_load_from(g_rw.store); }
 void replay_store_load() { store_load_from(g_replay.store); }
 
 void rewind_shrink() {
-    while (!g_rw.older.empty() && (g_rw.older.size() > g_rw.capacity || g_rw.older_bytes > REWIND_BUDGET)) {
+    while (!g_rw.older.empty() && (g_rw.older.size() > g_rw.capacity || g_rw.older_bytes > g_rw.budget)) {
         g_rw.older_bytes -= g_rw.older.front().bytes();
         g_rw.older.pop_front();
     }
@@ -1007,6 +1027,8 @@ void rewind_take() {
     // rest of the capture. A rewind step keeps them instead, and the game draws its next frame
     // over them; only quick saves hold the images in guest memory.
     state::Io io(current, false);
+    g_rw.spare_parts.assign(1, 0);
+    io.parts = &g_rw.spare_parts;
     serialize_all(io, false);
     if (!io.ok()) {
         LOG("rewind: state not taken (%s)", io.error().c_str());
@@ -1020,7 +1042,7 @@ void rewind_take() {
         back.tag = g_rw.newest_tag;
         store_capture(g_rw.store, &back.memory);
         const double t_mem = ms();
-        back.rest = xor_delta(g_rw.newest, current);
+        back.rest = parts_delta(g_rw.newest, g_rw.newest_parts, current, g_rw.spare_parts);
         static uint64_t faults_before = 0;
         if (timing && g_rw.capture_count % 30 == 0) {
             const uint64_t faults = mem::write_fault_count();
@@ -1038,6 +1060,7 @@ void rewind_take() {
         store_capture(g_rw.store, nullptr);
     }
     g_rw.newest.swap(current); // the previous newest becomes the spare buffer
+    g_rw.newest_parts.swap(g_rw.spare_parts);
     g_rw.newest_tag = g_tag_now.load(std::memory_order_acquire);
     g_rw.newest_applied = false;
     g_rw.capture_count++;
@@ -1053,7 +1076,7 @@ bool rewind_back() {
     if (g_rw.newest_applied && !g_rw.older.empty()) {
         RewindState &back = g_rw.older.back();
         store_undo(g_rw.store, back.memory);
-        g_rw.newest = undo_delta(back.rest, g_rw.newest);
+        g_rw.newest = undo_parts(back.rest, g_rw.newest, &g_rw.newest_parts);
         g_rw.newest_tag = back.tag;
         g_rw.older_bytes -= back.bytes();
         g_rw.older.pop_back();
@@ -1150,7 +1173,7 @@ bool replay_begin(int from_tag) {
         }
         backwards.push_back(std::move(step));
         store_undo(store, d.memory);
-        rest = undo_delta(d.rest, rest);
+        rest = undo_parts(d.rest, rest);
         tag = d.tag;
     }
     lk.unlock();
@@ -1213,6 +1236,16 @@ bool replay_under_way() { return g_replay_on.load(std::memory_order_acquire); }
 
 // ---- the frontend's side ----
 
+// g_rw_lock held
+static void configure_locked(bool enabled, int seconds, int every) {
+    g_rw.enabled = enabled;
+    g_rw.configured = true;
+    g_rw.every = std::max(1, every);
+    g_rw.capacity = size_t(std::max(1, seconds * 60 / g_rw.every));
+    if (!enabled) rewind_drop();
+    rewind_shrink();
+}
+
 void init(const std::string &stem) {
     if (!stem.empty()) g_stem = stem;
     kernel::savestate_safe_point = safe_point;
@@ -1220,7 +1253,8 @@ void init(const std::string &stem) {
     g_boot_wanted = true; // before the game's first instruction
     g_resume_look = true;
     kernel::savestate_pending.store(true, std::memory_order_release);
-    rewind_configure(true, 30, REWIND_EVERY); // until the settings are read
+    std::lock_guard lk(g_rw_lock);
+    if (!g_rw.configured) configure_locked(true, 30, REWIND_EVERY); // until the settings are read
 }
 
 void request_save(int slot) {
@@ -1233,6 +1267,12 @@ bool resume_keep(int wait_ms) {
     if (g_resume != Resume::Idle) return false;
     g_resume = Resume::Asked;
     kernel::savestate_pending.store(true, std::memory_order_release);
+    // Behind the pause menu the game stands still: it goes on to its next safe point, a few milliseconds away.
+    struct Going {
+        const bool was = kernel::is_paused();
+        Going() { if (was) kernel::set_paused(false); }
+        ~Going() { if (was) kernel::set_paused(true); }
+    } going;
     const auto done = [] { return g_resume == Resume::Done; };
     if (!g_resume_cv.wait_for(lk, std::chrono::milliseconds(wait_ms), done)) {
         if (g_resume == Resume::Asked) { // no safe point came: nothing is kept
@@ -1325,10 +1365,12 @@ SlotInfo describe(int slot) {
 
 void rewind_configure(bool enabled, int seconds, int every) {
     std::lock_guard lk(g_rw_lock);
-    g_rw.enabled = enabled;
-    g_rw.every = std::max(1, every);
-    g_rw.capacity = size_t(std::max(1, seconds * 60 / g_rw.every));
-    if (!enabled) rewind_drop();
+    configure_locked(enabled, seconds, every);
+}
+
+void rewind_set_budget(size_t bytes) {
+    std::lock_guard lk(g_rw_lock);
+    g_rw.budget = bytes;
     rewind_shrink();
 }
 

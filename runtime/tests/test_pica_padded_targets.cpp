@@ -631,6 +631,16 @@ void test_transfer_row_offset() {
     CHECK(transfer_row_offset(A, 256, 512, 4, A + 104u * ROW, 256, 4, 240, 400) == 104);
 }
 
+// A menu of Inazuma Eleven GO over its match, in widescreen: its bands go to the new edges, its panels keep their place.
+void test_panels_of_draw() {
+    using pica::panel_of_draw;
+    CHECK(!panel_of_draw(-1, 0.2f)); // any other draw: as before
+    pica::draw_holds_panels = true;
+    CHECK(!panel_of_draw(-1, 1) && !panel_of_draw(-1.01f, 1.01f));
+    CHECK(panel_of_draw(-1, 0.3f) && panel_of_draw(0.3f, 1) && panel_of_draw(-0.5f, 0.5f));
+    pica::draw_holds_panels = false;
+}
+
 void test_screen_quarter() {
     using pica::screen_quarter;
     // the four corners of IE3's dark veil
@@ -640,8 +650,17 @@ void test_screen_quarter() {
     CHECK(!screen_quarter(0.02f, 1, 0, 1) && !screen_quarter(0, 0.98f, 0, 1) && !screen_quarter(0, 1, -0.5f, 0.5f));
 }
 
+void test_covers_screen() {
+    using pica::covers_screen;
+    CHECK(covers_screen({1, -1, -3, -1, 1, 3}) && covers_screen({1, 3, -3, -1, 1, -1})); // Inazuma Eleven GO's fade, both ways round
+    CHECK(!covers_screen({1, -1, -1, -1, 1, 1}) && !covers_screen({1, -1, -2.9f, -1, 1, 3})); // half of it; a corner missing
+    CHECK(!covers_screen({-3, -1, 1, 3, 5, 7}) && !covers_screen({0, 0, 0, 0, 0, 0}));
+}
+
 int main() {
+    test_covers_screen();
     test_screen_quarter();
+    test_panels_of_draw();
     test_pure_classification();
     test_transfer_row_offset();
     test_padded_software_widescreen_and_scale();

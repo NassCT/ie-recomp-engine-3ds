@@ -136,6 +136,8 @@ struct State {
     std::string active_renderer;
     int auto_res_scale = 0;
     bool last_was_gamepad = false;
+    SDL_JoystickID last_pad = 0;
+    bool pad_gone = false; // said by the menu until something is pressed
     bool last_was_stylus = false; // the mouse or a finger, on the game
     SDL_GamepadType detected_pad_type = SDL_GAMEPAD_TYPE_STANDARD;
     Callbacks cb;
@@ -171,6 +173,7 @@ struct State {
     // what the buttons do in a match (render_hud_overlay)
     std::vector<std::pair<int, const char *>> button_hints;
     ImVec2 hints_at{}, hints_size{};
+    std::vector<TouchWord> touch_words;
     match_hud::Scene match; // our own display of a match (render_hud_overlay)
     Action pending_action = Action::None;
 
@@ -1329,6 +1332,9 @@ void missing_row(const char *name, const char *value) {
     int only = 0;
     choice_row(name, name, only, {value}, ui::L("Not in this game yet."), true);
 }
+
+// Inazuma Eleven GO has none of what sits on IE3's own code: the matches' levels, the text's speed, the buttons' matches.
+bool g_ie3_rows = true;
 
 // A slider row; `unit` follows the value after a space ("35 %").
 bool slider_row(const char *id, const char *label, int &value, int min_v, int max_v, int step, const char *unit,
@@ -2944,10 +2950,11 @@ void draw_controls_page() {
         g_st.capturing = false;
     }
 
-    if (trials_shown() && toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
+    if (trials_shown() && !g_ie3_rows) missing_row(ui::L("Play with the buttons"), ui::L("Off"));
+    else if (trials_shown() && toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
                    ui::L("On: the buttons do what the stylus does, matches included (move, pass, shoot). Off: as on the 3DS, a match is played with the stylus or the mouse.")))
         s.save();
-    if (trials_shown() && s.button_play) {
+    if (trials_shown() && g_ie3_rows && s.button_play) {
         int way = s.button_style == "first" ? 1 : 0;
         if (choice_row("ctrl_button_style", ui::L("Match with the buttons"), way, {ui::L("New (trial)"), ui::L("Before")},
                        ui::L("New: our player is picked and stops by himself, a white arrow shows who gets the pass, and L stops the match to draw the runs. Before: the older way."))) {
@@ -3221,7 +3228,7 @@ void draw_accessibility_page() {
     }
     changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
                           ui::L("This menu on a plain black frame, with brighter text and a thicker outline. On phones, touch controls use white symbols and stronger outlines."));
-    if (trials_shown())
+    if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("a11y_match_markers",ui::L("Distinct match markers"),s.match_markers,
                               ui::L("A white chevron marks the controlled player; a hollow diamond marks the pass target. Only for the existing button-play indicators."));
     section_header(ui::L("COLOURS AND FLASHES"));
@@ -3539,20 +3546,22 @@ void draw_game_page() {
     section_header(ui::L("MATCH"), true);
     static const char *const kDifficulties[] = {"normal", "hard", "expert"};
     int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" || s.match_difficulty == "legend" ? 2 : 0;
-    if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
+    if (!g_ie3_rows) missing_row(ui::L("Match difficulty"), ui::L("Normal"));
+    else if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
                    {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
                    ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
         s.match_difficulty = kDifficulties[difficulty];
         changed = true;
     }
 
-    if (trials_shown()) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
+    if (trials_shown() && g_ie3_rows) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
                           ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
 
     section_header(ui::L("COMFORT"));
     static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
     int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
-    if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
+    if (!g_ie3_rows) missing_row(ui::L("Text speed"), ui::L("As in the game"));
+    else if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
                    {ui::L("As in the game"), ui::L("Fast"), ui::L("Instant")},
                    ui::L("How fast the letters of a dialogue appear. Instant shows each page at once."))) {
         s.text_speed = kTextSpeeds[text_speed];
@@ -3618,14 +3627,14 @@ void draw_game_page() {
         missing_row(ui::L("Time of day"), ui::L("Default"));
         missing_row(ui::L("Weather"), ui::L("Default"));
     }
-    if (trials_shown())
+    if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
                               ui::L("The special techniques burn, freeze or tear the pitch for half a minute. The match does not change."));
     if (trials_shown())
         changed |= toggle_row("gen_soft_shadows", ui::L("Soft shadows"), s.soft_shadows,
                               ui::L("Less light under an arm, behind the ball, at the foot of a wall. In the 3D scenes and the towns."));
 
-    if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
+    if (trials_shown() && g_ie3_rows) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
     // Discord Rich Presence is always on with no option to disable it.
     section_header(ui::L("LANGUAGE"));
@@ -4129,17 +4138,18 @@ constexpr NavEntry kNavEntries[kPageCount] = {
 };
 // The title over a page, the first of its group; null inside one. The first page of each group is always shown.
 const char *group_title(int page) {
-    return page == kPageStates ? ui::L("GAME") : page == kPageGame ? ui::L("SETTINGS") : page == kPageAchievements ? ui::L("EXTRAS") : nullptr;
+    return page == kPageStates ? ui::L("GAME") : page == kPageGame ? ui::L("SETTINGS") : page == (g_ie3_rows ? kPageAchievements : kPageMods) ? ui::L("EXTRAS") : nullptr;
 }
 
 // Match: once a match was played since the game started; Speedrun: with the timer on (Solo only).
 bool page_shown(int page) {
     if (page == kPageMatch) {
         speedrun::MatchView v;
-        return settings().match_stats && speedrun::match_view(v);
+        return g_ie3_rows && settings().match_stats && speedrun::match_view(v);
     }
-    if (page == kPageSpeedrun) return settings().speedrun_timer;
+    if (page == kPageSpeedrun) return g_ie3_rows && settings().speedrun_timer;
     if (page == kPagePhoto) return goal_replay::switched_on();
+    if (page == kPageAchievements) return g_ie3_rows; // GO has no list of them yet
     return true;
 }
 int pages_shown() {
@@ -4389,11 +4399,13 @@ void footer(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float side) {
     }
     // as on the DS games: a failed write of the settings file is said in red instead
     const bool write_failed = settings().write_failed;
-    const char *status = write_failed ? ui::L("Could not write the settings file") : ui::L("Saved automatically");
+    const char *status = write_failed    ? ui::L("Could not write the settings file")
+                         : g_st.pad_gone ? ui::L("Gamepad unplugged")
+                                         : ui::L("Saved automatically");
     const ImVec2 ss = text_size(g_st.fonts.text, 12, status);
     if (x + ss.x < hi.x - side)
         text_at(dl, g_st.fonts.text, 12, ImVec2(hi.x - side - ss.x, cy - ss.y / 2),
-                write_failed ? g_look && !orange_look() ? g_look->red : rgba(255, 120, 120) : ink, status);
+                write_failed || g_st.pad_gone ? g_look && !orange_look() ? g_look->red : rgba(255, 120, 120) : ink, status);
 }
 
 // A confirmation (Restart, Quit, Restore this page): the launcher's panel, its title, the
@@ -4557,6 +4569,8 @@ void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, 
     g_st.hints_size = ImVec2(w, h);
 }
 
+void set_touch_words(std::vector<TouchWord> words) { g_st.touch_words = std::move(words); }
+
 float interface_scale() { return std::clamp(float(settings().ui_scale) / 100.0f, 0.75f, 2.0f); }
 
 void set_match(match_hud::Scene scene) { g_st.match = std::move(scene); }
@@ -4620,6 +4634,8 @@ static void track_nav_ring(const SDL_Event &e) {
 
 void track_input_device(const SDL_Event &e) {
     track_nav_ring(e);
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN ||
+        e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) g_st.pad_gone = false;
     // The stylus of the game: a click or a finger on it. The right button only moves the small screen.
     if (!g_st.open && ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) || e.type == SDL_EVENT_FINGER_DOWN))
         g_st.last_was_stylus = true;
@@ -4628,12 +4644,16 @@ void track_input_device(const SDL_Event &e) {
         g_st.last_was_stylus = false;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         g_st.last_was_gamepad = false;
+    } else if (e.type == SDL_EVENT_FINGER_DOWN) {
+        g_st.last_pad = 0; // put down: it may go
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         g_st.last_was_gamepad = true;
+        g_st.last_pad = e.gbutton.which;
         SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gbutton.which);
         if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
     } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000) {
         g_st.last_was_gamepad = true;
+        g_st.last_pad = e.gaxis.which;
         SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gaxis.which);
         if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
     }
@@ -4658,6 +4678,9 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
 bool replay_notice_hit(float x,float y) {
     return g_st.replay_rect.hit(x,y);
 }
+void set_ie3_rows(bool shown) { g_ie3_rows = shown; }
+bool ie3_rows() { return g_ie3_rows; }
+
 void open_photo_page() { g_st.page = kPagePhoto; }
 void ask_quit() {
     g_st.confirm_modal = ConfirmModal::Quit;
@@ -4670,6 +4693,12 @@ int chosen_state_slot() { return g_st.chosen_slot; }
 void refresh_state_slots() { g_st.slots_stale = true; }
 
 bool is_open() { return g_st.open; }
+
+bool gamepad_gone(SDL_JoystickID pad) {
+    if (!g_st.last_was_gamepad || g_st.last_pad != pad) return false;
+    g_st.last_was_gamepad = false;
+    return g_st.pad_gone = true;
+}
 
 void set_open(bool open) {
     const bool opening = open && !g_st.open;
@@ -5647,6 +5676,45 @@ bool hud_speedrun_wanted() {
 }
 
 namespace {
+// On three lines at most, and no word cut, except in a language that has no spaces.
+void draw_touch_word(ImDrawList *dl, const TouchWord &t) {
+    constexpr float kLine = 0.78f; // of the font's line, which has room above and below the letters
+    ImFont *const font = g_st.fonts.label;
+    const char *const word = ui::L(t.text);
+    const bool spaces = uint8_t(*word) < 0xE0;
+    for (float px = std::floor(t.h / kLine);; px -= 1) {
+        const auto width = [&](const char *a, const char *b) { return font->CalcTextSizeA(px, FLT_MAX, 0.0f, a, b).x; };
+        std::vector<std::string> lines(1);
+        for (const char c : text_lines::wrapped(word, t.w, width)) {
+            if (c == '\n') lines.emplace_back();
+            else lines.back() += c;
+        }
+        float widest = 0;
+        const auto measure = [&](const std::string &s) { widest = std::max(widest, width(s.data(), s.data() + s.size())); };
+        std::ranges::for_each(lines, measure);
+        for (const char *a = word; spaces && *a;) {
+            const size_t n = std::strcspn(a, " ");
+            measure(std::string(a, n));
+            a += n + (a[n] != 0);
+        }
+        const float h = float(lines.size()) * kLine * px;
+        if (px > 7 && (widest > t.w || lines.size() > 3 || h > t.h)) continue;
+        if (t.tag) {
+            const ImVec2 half(std::max(widest / 2 + 0.3f * px, t.cover_w / 2), std::max(h / 2 + 0.02f * px, t.cover_h / 2)), lo(t.x - half.x, t.y - half.y), hi(t.x + half.x, t.y + half.y);
+            dl->AddRectFilled(lo, hi, faded(rgba(6, 14, 34, 0.86f), t.alpha), half.y);
+            dl->AddRect(lo, hi, faded(t.contrast ? IM_COL32_WHITE : rgba(120, 190, 255, 0.4f), t.alpha), half.y);
+        }
+        float y = t.y - h / 2 - (1 - kLine) * px / 2;
+        for (const std::string &s : lines) {
+            const ImVec2 at(std::floor(t.x - width(s.data(), s.data() + s.size()) / 2 + 0.5f), std::floor(y + 0.5f));
+            if (!t.contrast) dl->AddText(font, px, ImVec2(at.x, at.y + std::max(1.0f, px * 0.06f)), faded(rgba(0, 0, 0, 0.6f), t.alpha), s.c_str());
+            dl->AddText(font, px, at, faded(IM_COL32_WHITE, t.alpha), s.c_str());
+            y += kLine * px;
+        }
+        return;
+    }
+}
+
 // What the buttons do in a match, as on the DS games: each with the key or the gamepad button bound to it, as
 // the device used last shows it; in a row when it fits, else one under the other, smaller if need be.
 void draw_button_hints(ImDrawList *dl) {
@@ -5753,7 +5821,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
         (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 && g_fps_counter < 0 &&
-         g_st.button_hints.empty() && !g_st.match.shown()))
+         g_st.button_hints.empty() && g_st.touch_words.empty() && !g_st.match.shown()))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -5777,6 +5845,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     ImDrawList *dl = ImGui::GetWindowDrawList();
     if (g_st.match.shown()) draw_match(dl, renderer, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
+    for (const TouchWord &t : g_st.touch_words) draw_touch_word(dl, t);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     const int corner = corner_index(settings().speedrun_corner);
     const bool on_page = show_timer && g_fps_page && themed_menus();

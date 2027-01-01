@@ -189,6 +189,17 @@ int main() {
     assert(std::fabs(middle[0]) < .01f && std::fabs(middle[1]) < .01f);
     assert(std::fabs(aside[0] + 9.6f) < .05f && std::fabs(aside[1]) < .01f);
     assert(std::fabs(below[0]) < .01f && std::fabs(below[1] - 9.6f) < .2f);
+    // a technique that leaves the stadium: it is drawn 2000 units up, after the players; then back in its place
+    w::Stadium stadium;
+    assert(!stadium.pass(1.2f, 7) && !stadium.away());
+    assert(stadium.pass(2000, 9) && stadium.away() && !stadium.pass(2000, 10));
+    assert(!stadium.pass(1.2f, 7) && stadium.away()); // the next picture's players come before it
+    assert(stadium.pass(0, 9) && !stadium.away());
+    assert(stadium.pass(2000, 9));
+    stadium.leave();
+    assert(!stadium.away());
+    const w::Tint day = w::mist_of_match({1, 1, 1}), dark = w::mist_of_match({.52f, .60f, .86f});
+    assert(day.r == w::kMist.r && dark.r < .7f * day.r && dark.r > .29f * day.r);
     // a scene of a match: the camera is known from the rows of a model at 25 times its size, even leaning to a side, when
     // they put the eye where it is
     w::Camera scene = street();

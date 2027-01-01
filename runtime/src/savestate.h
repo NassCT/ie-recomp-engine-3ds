@@ -26,8 +26,8 @@ bool delete_slot(int slot);
 void finish_writes();
 
 // The phone puts the game away and may end the program (IE3_RESUME=1 only; nothing offers it yet). The
-// game as it is now goes to a file of its own, never a slot, which the next start uses up. Called before
-// the game is paused; waits `wait_ms` for a safe point. True when the file is on the disk.
+// game as it is now goes to a file of its own, never a slot, which the next start uses up. The pause menu
+// may be open; waits `wait_ms` for a safe point. True when the file is on the disk.
 bool resume_keep(int wait_ms);
 // The game is back, or the player starts anew: before it runs again. False when the file stays there.
 bool resume_forget();
@@ -45,6 +45,8 @@ std::string thumbnail_path(int slot);
 
 // Rewind: keeps up to `seconds` of states in memory, one every `every` game frames.
 void rewind_configure(bool enabled, int seconds, int every);
+// How much memory the states kept take at most, past the newest: a phone with little of it keeps less.
+void rewind_set_budget(size_t bytes);
 bool rewind_enabled();
 // Once per game frame (the frontend's frame clock): captures a state every `every` frames, or
 // while `held` goes one state back each frame. Returns false while held when nothing is left.

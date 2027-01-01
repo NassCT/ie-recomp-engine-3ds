@@ -4,6 +4,7 @@
 // splashes there, and fills puddles; the mist is a fluid that the wind pushes along the ground, around the walls and the
 // people walking. The street lamps light them all as the day goes.
 // Only shapes and numbers here, without the game (test_weather_volume).
+#include "footprints.h"
 #include "lamps.h"
 #include "puddles.h"
 #include "weather.h"
@@ -173,6 +174,8 @@ struct Volume {
     Ground ground;
     MistField mist;
     Puddles puddles;
+    Left snow; // on the ground (snow_cover.h)
+    Footprints prints;
     Lamplight lamps;
     std::array<Lamp, kMostLamps> near{}; // of a place with more than that
     std::string place;
@@ -184,7 +187,8 @@ struct Volume {
         bool ahead;     // of the eye, all of it
     };
     std::vector<Shape> seen;
-    static constexpr size_t kMost = 60000;
+    std::vector<Shape> marks; // what hides nothing behind it: the shadows of people are of those
+    static constexpr size_t kMost = 60000, kMostMarks = 4000;
 
     // Everything the picture's world has been seen to be: its heights, and the next step of the mist and of the water.
     // `paint(cloth, u, v)`: a colour of what a draw is painted with.
@@ -196,7 +200,7 @@ struct Volume {
         const Plot around = Plot::around(look.at[0], look.at[2]);
         const bool again = map != place || !(relief.plot == around) || std::fabs(relief.floor - look.at[1]) > .05f || seconds < measured_ || ++pictures_ % 4 == 0;
         if (again) relief.begin(around, look.at[1]), measured_ = seconds;
-        else if (!lamps.lit()) return follow(look, air, seconds), true;
+        else if (!lamps.lit() && snow.much() <= 0) return follow(look, air, seconds), true;
         for (size_t n = 0; n < seen.size(); n++) {
             Shape &s = seen[n];
             s.ahead = s.clip[0][3] > 0 && s.clip[1][3] > 0 && s.clip[2][3] > 0;
@@ -204,7 +208,7 @@ struct Volume {
             for (size_t i = 0; i < 3; i++) s.at[i] = back.world(s.clip[i]);
             if (again) relief.triangle(s.at[0], s.at[1], s.at[2], uint32_t(n));
         }
-        if (map != place) ground.forget(), place = map;
+        if (map != place) ground.forget(), prints.clear(), place = map;
         if (again) ground.survey(relief, [&](int i, int k) { return lawn(i, k, paint); });
         follow(look, air, seconds);
         return true;
@@ -243,8 +247,10 @@ inline constexpr int kSheets = 7, kSheetSide = Plot::kSide / 2;
 inline constexpr uint32_t kSplashes = 700, kSplashSides = 9, kSplashTriangles = kSplashSides * 2 + 3;
 inline constexpr uint32_t kSplashFirst = uint32_t(kSheets * kSheetSide * kSheetSide * 2), kPuddleFirst = kSplashFirst + kSplashes * kSplashTriangles;
 inline constexpr int kPuddleSide = 176; // the cells of the puddles drawn are fewer than that on a side
-inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * 4), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
+inline constexpr int kPuddleTriangles = 10; // of a cell, at most: its two halves, each up to two of water and three of wet ground
+inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * kPuddleTriangles), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
 inline constexpr uint32_t kVolumeTriangles = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles;
+inline constexpr uint32_t kPrintSides = 10, kPrintTriangles = kPrintSides * 3; // drawn apart, before the light of the lamps
 // The light on the ground, drawn apart: it multiplies what is there.
 inline constexpr int kPoolSide = 24;
 // What stands around the lamps is drawn again in their light, in pieces no longer than this.
@@ -343,13 +349,14 @@ private:
         });
     }
 
-    // The water over the flat ground, cut along its edge, in a wet margin.
+    // The water over the flat ground, cut sharp along its edge, and the wet ground around it, that dries outwards.
     void puddles() {
         const Puddles &water = v_.puddles;
         const Mirror mirror(v_.relief, v_.lamps, c_, air_.rain, seconds_);
+        constexpr float kNear = .35f; // no deeper step between two cells side by side
         constexpr int first = (Puddles::kSide - kPuddleSide) / 2 + 1, side = kPuddleSide - 1;
         struct Point {
-            Corner k{};
+            Corner wet{}, water{};
             float depth = -1;
         };
         static thread_local std::array<Point, size_t(side + 1)> before, now;
@@ -358,15 +365,14 @@ private:
             p.depth = water.depth(v_.ground, i, k);
             if (p.depth <= -.5f) return p;
             const float x = float(water.plot().x * 2 + i) * Puddles::kCell, z = float(water.plot().z * 2 + k) * Puddles::kCell, y = v_.ground.under(x, z, v_.relief.floor) + .03f;
-            p.k = corner(x, y, z, {.10f, .11f, .14f}, .34f * smooth((p.depth + Puddles::kMargin) / Puddles::kMargin));
-            if (!shown(p.k)) return Point{};
-            if (p.depth <= 0) return p;
+            p.wet = corner(x, y, z, {.10f, .09f, .10f}, .36f * smooth((p.depth + Puddles::kMargin) / Puddles::kMargin));
+            if (!shown(p.wet)) return Point{};
+            if (p.depth <= -kNear) return p; // no water in the cells around
             float lamp = 0;
             Tint colour = mirror.colour(x, y, z, light_, lamp);
             colour = daylight::mix(colour, {1, .86f, .58f}, .85f * lamp);
-            const float deep = smooth(p.depth / .06f), seen[3] = {colour.r, colour.g, colour.b};
-            for (int c = 0; c < 3; c++) p.k.rgba[c] = between(p.k.rgba[c], seen[c], deep);
-            p.k.rgba[3] = .34f + deep * (.30f + .30f * lamp);
+            const float deep = smooth(p.depth / .12f);
+            p.water = corner(x, y, z, colour, .60f + .12f * deep + .20f * lamp);
             return p;
         };
         constexpr int block = 8;
@@ -382,31 +388,48 @@ private:
                 if (std::max({a.depth, b.depth, c.depth, d.depth}) <= -Puddles::kMargin) continue;
                 const uint32_t wx = uint32_t(water.plot().x * 2 + i + 1024 * kPuddleSide) % uint32_t(kPuddleSide);
                 const uint32_t wz = uint32_t(water.plot().z * 2 + k + 1024 * kPuddleSide) % uint32_t(kPuddleSide);
-                const uint32_t id = kPuddleFirst + (wz * uint32_t(kPuddleSide) + wx) * 4;
-                cut(id, a, b, c), cut(id + 2, b, d, c);
+                const uint32_t id = kPuddleFirst + (wz * uint32_t(kPuddleSide) + wx) * uint32_t(kPuddleTriangles);
+                cut(id, a, b, c), cut(id + 5, b, d, c);
             }
             before = now;
         }
     }
-    // The part of a triangle that is wet: up to two triangles. A corner off the ground known, or off the picture, has none.
+    // The part of a triangle under water, and the part with the wet ground beside it. A corner off the ground known, or off
+    // the picture, has none.
     template <class Point>
     void cut(uint32_t id, const Point &a, const Point &b, const Point &c) {
-        const Point *p[3] = {&a, &b, &c};
-        std::array<Corner, 4> kept{};
+        if (std::min({a.depth, b.depth, c.depth}) <= -.5f) return;
+        if (std::max({a.depth, b.depth, c.depth}) > 0) fan(id, clip(corners<Point>({&a, &b, &c}, &Point::water), 0, 1));
+        fan(id + 2, clip(clip(corners<Point>({&a, &b, &c}, &Point::wet), -Puddles::kMargin, 1), 0, -1));
+    }
+    struct Side { // some corners of a piece of ground, around it, with how far under water each is
+        std::array<Corner, 5> k{};
+        std::array<float, 5> depth{};
         int n = 0;
-        for (int i = 0; i < 3; i++) {
-            const Point &from = *p[i], &to = *p[(i + 1) % 3];
-            if (from.depth <= -.5f) return;
-            const float x = from.depth + Puddles::kMargin, y = to.depth + Puddles::kMargin;
-            if (x > 0) kept[size_t(n++)] = from.k;
+    };
+    template <class Point>
+    static Side corners(std::array<const Point *, 3> p, Corner Point::*what) {
+        Side all;
+        for (const Point *one : p) all.k[size_t(all.n)] = one->*what, all.depth[size_t(all.n++)] = one->depth;
+        return all;
+    }
+    // What is over `level` (way 1) or under it (way -1).
+    static Side clip(const Side &all, float level, float way) {
+        Side kept;
+        for (int i = 0; i < all.n; i++) {
+            const size_t from = size_t(i), to = size_t((i + 1) % all.n);
+            const float x = (all.depth[from] - level) * way, y = (all.depth[to] - level) * way;
+            if (x > 0) kept.k[size_t(kept.n)] = all.k[from], kept.depth[size_t(kept.n++)] = all.depth[from];
             if ((x > 0) == (y > 0)) continue;
-            if (to.depth <= -.5f) return;
             const float t = x / (x - y);
-            Corner &k = kept[size_t(n++)];
-            for (int j = 0; j < 4; j++) k.clip[j] = between(from.k.clip[j], to.k.clip[j], t), k.rgba[j] = between(from.k.rgba[j], to.k.rgba[j], t);
+            Corner &k = kept.k[size_t(kept.n)];
+            for (int j = 0; j < 4; j++) k.clip[j] = between(all.k[from].clip[j], all.k[to].clip[j], t), k.rgba[j] = between(all.k[from].rgba[j], all.k[to].rgba[j], t);
+            kept.depth[size_t(kept.n++)] = level;
         }
-        if (n >= 3) out_(id, kept[0], kept[1], kept[2]);
-        if (n == 4) out_(id + 1, kept[0], kept[2], kept[3]);
+        return kept;
+    }
+    void fan(uint32_t id, const Side &piece) {
+        for (int i = 2; i < piece.n; i++) out_(id + uint32_t(i - 2), piece.k[0], piece.k[size_t(i - 1)], piece.k[size_t(i)]);
     }
 
     void sheet(int s) {

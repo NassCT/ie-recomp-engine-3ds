@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -976,7 +977,42 @@ static void test_theme() {
     for (const auto &[written, read] : older) CHECK(normalize_theme(written) == read);
 }
 
+static void test_damaged_file() {
+    using safe_file::State;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("ie_config_damaged_" + std::to_string(std::rand()));
+    fs::remove_all(dir); // a failed run's
+    fs::create_directories(dir);
+    const fs::path file = dir / "ie3ogre.ini", copy = dir / "ie3ogre.ini.bak", aside = dir / "ie3ogre.ini.damaged";
+    const auto put = [](const fs::path &to, const std::string &text) { std::ofstream(to, std::ios::binary) << text; };
+    IniFile ini;
+    CHECK(ini.load_kept(file) == State::Missing && !fs::exists(copy));
+    put(file, ""); // never written: nothing to give back
+    CHECK(ini.load_kept(file) == State::Good && !fs::exists(aside));
+    put(file, "[ui]\nlanguage = fr\n");
+    CHECK(ini.load_kept(file) == State::Good && fs::exists(copy) && !fs::exists(aside));
+    // what a power cut leaves: the right size and not one byte of it, or nothing at all
+    for (const std::string &damaged : {std::string(64, '\0'), std::string()}) {
+        put(file, damaged);
+        CHECK(ini.load_kept(file) == State::Repaired && ini.get("ui", "language") == "fr" && fs::exists(aside));
+        std::string kept;
+        CHECK(safe_file::read(aside, kept) && kept == damaged);
+        CHECK(ini.load_kept(file) == State::Good && ini.get("ui", "language") == "fr");
+    }
+    put(file, "[ui]\nlanguage = it\n"), safe_file::keep_copy(file, safe_file::whole_ini);
+    put(file, ""), safe_file::keep_copy(file, safe_file::whole_ini); // never the copy of a damaged one
+    CHECK(ini.load_kept(file) == State::Repaired && ini.get("ui", "language") == "it");
+    fs::remove(file), fs::create_directory(file); // there, but it cannot be read
+    CHECK(ini.load_kept(file) == State::Good && ini.get("ui", "language") == "it");
+    fs::remove(file); // by the player, to start afresh
+    CHECK(ini.load_kept(file) == State::Missing);
+    put(file, std::string(64, '\0')), put(copy, std::string(64, '\0'));
+    CHECK(ini.load_kept(file) == State::Lost && ini.lines.empty());
+    fs::remove_all(dir);
+}
+
 int main() {
+    test_damaged_file();
     test_theme();
     test_phone_settings();
     test_second_keys();

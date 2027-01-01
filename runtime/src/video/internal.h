@@ -165,7 +165,7 @@ void prepare_shader(const ShaderSetup &s);
 // runs the vertex shader from `entry` on input registers v0-v15, writing o0-o15
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]);
 // The same for a block of vertices at once: a component of a register is a row of floats, one a vertex.
-constexpr int SHADER_BLOCK = 16; // a multiple of 4
+constexpr int SHADER_BLOCK = 32; // a multiple of 4, at most 32 (run_shader_block keeps a bit a vertex)
 struct alignas(16) ShaderRegisters {
     float v[16][4][SHADER_BLOCK];
 };
@@ -325,6 +325,11 @@ extern int wide_margin; // extra rows on each side of top-screen targets; 0 = of
 // widescreen: the current draw covers the whole (original) screen, like a fade, a tint or a
 // light overlay, so it is stretched into the margins as one layer, whatever its triangles
 extern bool draw_fills_screen;
+// widescreen: the current draw holds panels side by side, from one side of the screen to the other (a menu of Inazuma Eleven GO
+// over its match): only its bands that go from one side to the other are stretched, each panel stays under what is written on it
+extern bool draw_holds_panels;
+// Whether a triangle from `lo` to `hi` (clip space, along the width) of a stretched draw is one of its panels, and keeps its place.
+inline bool panel_of_draw(float lo, float hi) { return draw_holds_panels && (lo > -0.99f || hi < 0.99f); }
 // widescreen: the side a 2D draw is anchored to (-1, 0 or 1 along clip y, the top screen's width; see side_of). HUD on
 // the sides moves out to the new edges (an area name in the top-left corner stays in the corner);
 // what's in the middle stays centered

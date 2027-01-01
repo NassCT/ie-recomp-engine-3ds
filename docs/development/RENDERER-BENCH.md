@@ -20,12 +20,12 @@ A recording holds pictures and models of the game: keep it out of the repository
 
 ## How it draws
 
-- `video/shader.cpp`: the vertex program, sixteen vertices at a time (`run_shader_block`). When they do not all take the same branch it says so; `shade_all` (`pica.cpp`) then tries them four by four, and `run_shader` does the last ones one by one. The worker threads only take a share of draws of 4096 vertices or more: waking them costs more than a smaller draw.
+- `video/shader.cpp`: the vertex program, thirty-two vertices at a time (`run_shader_block`). When they do not all take the same branch it says so; `shade_all` (`pica.cpp`) then tries them four by four, and `run_shader` does the last ones one by one. The worker threads only take a share of draws of 4096 vertices or more: waking them costs more than a smaller draw.
 - `video/raster.cpp`: each row of a triangle is drawn by spans of 32 pixels at most (`shade_span`): weights and depth, depth test, attributes, textures, lighting, combiner, fog, then the target. Each step runs over the whole span before the next. With a stencil test, hidden pixels are dropped before the textures too, when the test and the depth test change nothing where they fail (`early_stencil`). A triangle whose corners share a color has it worked out once (`flat_color`).
 - `video/simd4.h`: the four floats or sixteen bytes at a time those use: SSE2, NEON on arm64 (phones, Macs), or plain loops elsewhere. `test_simd4` compares them operation by operation. No fused multiply-add and no approximate reciprocal, so the result is the same bits on every machine.
 - `shade_pixel` is the plain version, one pixel after the other. Only the tests draw with it (`set_reference_raster`).
 
-`test_pica_perf_equiv` compares the two on 3000 random draws (formats, blends, combiners, depth, stencil, fog, lighting, textures) and the vertex program on 2000 random programs; `test_pica_perf_equiv_plain` does it again without SSE2.
+`test_pica_perf_equiv` compares the two on 3600 random draws, 600 of them clear as a fade at rest (formats, blends, combiners, depth, stencil, fog, lighting, textures) and the vertex program on 2000 random programs; `test_pica_perf_equiv_plain` does it again without SSE2.
 
 ## Numbers (2026-12-23)
 
@@ -54,6 +54,53 @@ A match played by the bot, no window, two cores, pictures drawn by the processor
 
 With smooth textures (`--smooth 1`), mixing the four texels with vectors (`mix_four`) takes another 8 to 13 % off the pixels: town 39.1 → 34.1 ms, a long technique 176 → 163 ms. What is left is spread over the whole span loop, no line above 7 %.
 
+## Numbers (2027-01-01)
+
+IE3 keeps a fade over each screen when nothing fades: a 16x16 picture stretched over all of it, with an alpha of 0. Every pixel went through the texture and the combiner for the alpha test to throw it away: half the pixels of a match, a third of a town's. `draws_nothing` leaves such a triangle out (one color, alpha 0, times the texture, an alpha test that stops 0).
+
+The triangles also take less to set up: no attributes worked out nor zeros written for those turned away (`project`, then `carry`), and one list for all the draws waiting instead of one each. It is the many small ones of the rounder models that gain.
+
+Whole recordings (24 commands, 12 for the duel), ×1, one thread, best of 21, alternating; the bytes are the same on 25 recordings, at ×1, at ×2 wide and smoothed, with the rounder models, and at ×3 with four threads:
+
+| Recording | Before | After | With the rounder models |
+|---|---|---|---|
+| Match, on the pitch | 10.4 ms | 7.3 ms | 11.1 → 7.9 ms |
+| Match, close view | 22.9 ms | 18.9 ms | 64.9 → 53.9 ms |
+| Match, duel | 28.6 ms | 24.7 ms | 88.6 → 82.4 ms |
+| Town | 16.8 ms | 14.2 ms | 31.1 → 28.8 ms |
+
+The whole game, a match played by the bot from the same savestate, three runs of 40 s each, with its window: 30.3 ms of processor for a picture of the game before, 27.2 after (the fade only).
+
+## The whole game, for the phones (2027-01-01)
+
+Measured with the real clock (`YW2_FIXED_CLOCK` hides the first point: with it each turn of a loop costs time), drawn by the processor at x1, in an offscreen window, four cores.
+
+- **The wait for the screen.** Once a picture, IE3 reads a counter until the screen's interrupt has changed it: a core busy for the rest of the picture. `game/screen_wait.cpp` finds that function by its code and tells the kernel, which sleeps in the loop (`kernel::expect_idle_loop`) with the same threads allowed to run. `YW2_BUSY_WAIT=1` turns again, to compare. With the fixed clock nothing changes.
+- **The vertex programs.** The game goes round the same few programs, and each change was decoded again: eight are kept (`prepare_shader`). Same bytes on 25 recordings, two ways each.
+
+| Processor time, all threads but the window's | Turning | Sleeping, programs kept |
+|---|---|---|
+| Title | 51.5 % of a core | 27 % |
+| Town | 73.5 % | 48 % |
+| Menu over the town | 80 % | 64 % |
+| The game's main thread in a match, 40 s | 20.2 s | 11.4 s |
+
+A picture of a match costs 24 to 28 ms of processor with the window's (34 before), over several threads: with the fixed clock and nothing to wait for, a match ran at 65 to 68 pictures a second, 15 ms each, already before this. Paused, the game takes 0.1 % of a core.
+
+**Same rhythm.** Turning against sleeping, in real time: start and opening video; a match played by the bot; the same special move played 24 times from a savestate, at normal speed and ×3. Alone, beside eight busy programs, held to 60 to 90 % of a core; a simulated screen of 30, 120 and 144 pictures a second, and no vertical sync. The console's screen came 59.8 times a second each time, the game's pictures as often and as late both ways within the difference of two runs, and the sound had no more gaps (at most one of 3 ms, turning). Held to 70 % of a core, a special move falls to under 10 pictures a second both ways: drawing by the processor is what costs there.
+
+**Memory.** The rewind compared each state with the one before as a single block, and the sounds being played, which change size, shifted it: 1.3 MB kept for each state where 0.01 to 0.3 is enough. Each part is now compared with itself (`parts_delta`). It was also on with the setting off, until the pause menu was opened. In MB:
+
+| | Before | After |
+|---|---|---|
+| Town, one minute | 571 | 413 |
+| Town, rewind off | 547 | 155 |
+| Whole match | 734 | 668 |
+
+What is left in a match is its 256 MB of memory pages. Phones under 2.5 and 3.5 GB keep at most 128 and 192 MB, about what a match's rewind reached before; the system's low memory warning brings it to 32.
+
+No phone was measured.
+
 ## One eye instead of two (2026-12-25)
 
 The top screen of the console has a picture for each eye. The main loop of IE3's main module draws both, always, with the 3D slider at 0 too: in a duel, some 900 draws for the left eye and the same 900 for the right one, which nothing shows. Before each picture the loop asks one of the game's functions whether to leave it out; `game/one_eye.cpp` answers yes for the right eye's. The game's own work on that picture goes too. `YW2_BOTH_EYES=1` draws both again, to compare.
@@ -70,6 +117,12 @@ The runs are not the same match, so the shares are rough. In the town and in 13 
 ## Automatic resolution without a graphics card
 
 When the processor draws (`api = opengl` or `d3d11`, or no Vulkan), "Auto" starts at ×1, and a picture that takes more than 80 % of 1/30 s counts as too slow, whatever the average over the screen's refreshes says (`AutoResolutionFeeder::judge_pictures`). Before, it started at ×4 and stayed at ×2: town on two cores, in a window, went from 7 to 18 pictures a second.
+
+### Techniques (2027-01-01)
+
+Where the time goes while a technique is shown, in a match played by the bot (×1, no card): the game's own thread does about 40 % of the work, half of it the vertices and the setting up of the triangles; the pixels (a quarter) are already spread over the other threads; the rest is scattered. Thirty-two vertices at a time instead of sixteen: the vertices of six recordings, median of 14 alternating runs, take 8 to 12 % less time (9.95 to 8.80 ms on the heaviest), which is some 3 to 5 % of the drawing. Same bytes on every recording.
+
+Tried and left out, no faster here: sharing the vertices of draws of 256, 512 or 1024 and more between the threads; the vertices put together four semantics at a time; a path of its own for the triangles with nothing to cut; the same values not written again for each block. A vertex program costs about 2 µs a draw before its first vertex (the instructions looked up one by one), and two draws in three have sixteen vertices or fewer: the next thing to gain is there, by following a program once and keeping its path.
 
 ## Hitches with a graphics card (2026-12-31)
 
@@ -99,3 +152,13 @@ From the title to the pitch of the match against FFI Trials Team B, then 25 s of
 What is left at the top is the reading of the game's font, once for each. No real graphics card was measured.
 
 The Vulkan validation layers (synchronization included) say nothing on the start with six screenshots, a town, a match, and a window resized, hidden and put back: the lost device of 2026-12-26 is still unexplained.
+
+## When the graphics card stops answering (2027-01-01)
+
+After a driver reset every Vulkan call answers `VK_ERROR_DEVICE_LOST`, and no driver gives the card back to the process that lost it. `gpu.cpp` notices it at the first call that fails (`note_failure`); nothing is asked of the card any more, and from the next command list on the game is drawn on the CPU. The window's thread then keeps the game at a safe point, in the one-time resume file (`resume_file.h`), and starts the program again (`start_again_without_loss`, `sdl.cpp`), or lets the launcher do it. The next start goes on from the file. A second loss within ten minutes: that start draws on the CPU (`card_loss.h`).
+
+A picture the game drew once on the card and keeps (never drawn again, never read back) is lost: its place in the game's memory holds what was there before. None was seen in town.
+
+A card can also show nothing without any error. Once a second, until something is seen, the window's thread reads the game's own picture back (`look_for_picture`, `sdl.cpp`; `empty_picture.h`); after twenty looks at a game that draws and stays black, the program starts again the same way, and draws on the CPU as long as the card, its driver, `api` and the engine are the same (`<data>/savestates/card-empty`). The `picture:` lines of the log, 10, 30 and 90 seconds after the start, say whether the game's picture, the window's and, on Windows, what the screen has of it are black.
+
+`tools/ie3_play/card_loss.py` loses the card in the whole game, with `lost_card.c` between SDL and Vulkan. Why the card was lost once on a Windows PC, 7 frames after the start, is not known.

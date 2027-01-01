@@ -176,6 +176,7 @@ bool rewind_held() { return false; }
 
 namespace pica {
 int resolution_scale() { return 1; }
+bool console_look() { return false; }
 void requested_enhancement(int *margin, int *scale) {
     *margin = 0;
     *scale = 1;
@@ -208,6 +209,7 @@ bool display_transfer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t
 void before_cpu_read(uint32_t, uint32_t) {}
 void invalidate(uint32_t, uint32_t) { g_gpu_invalidations.fetch_add(1, std::memory_order_relaxed); }
 void vblank(uint64_t) {}
+void drop_waiting_pictures(int) {}
 SDL_GPUTexture *screen_frame(int, int *, int *, bool *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *, bool *) { return nullptr; }
 } // namespace gpu

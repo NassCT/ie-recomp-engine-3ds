@@ -77,6 +77,7 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | Game interface choice (`[video] interface`) | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | erased from older INI files on save; console's own screens are the only interface offered |
 | Live preview of the picture | yes | yes | fixed | replays the captured frame (`video/gx_capture.cpp`, `frontend/display_preview.h`). Since `0f06240` / `f34c3c5`: skips full VRAM readback for photo/preview captures (kept for file captures on `kind == 1`), refreshes `Pages::learn()` in place after commands including `kind == 1` (skipping `kind == 5`), uses 1 MiB slabs and single-resize copies, tightens linear-heap checks, and stops early when one screen repeats 3 times. Seen in game on Linux; not yet verified on Windows |
 | Phone layout, touch controls | Android | none | 3DS | no IE3 Android build yet |
+| Words on the touch controls (trial, `NTR_TRIALS=1`) | Android | none | same | `phone_words.h`: town, menu, dialogue, match; on a PC, `NTR_PHONE_CONTROLS=1` and `NTR_PHONE_SIZE=430x930` |
 
 **HUD size did nothing** (checked in game, 2026-12-23, at 60, 100 and 120 %). IE3 has no 2D edge
 panels matching the other game it came from. The option is gone from the pause menu and `hud_size`
@@ -116,7 +117,7 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | « Report a problem » (F8) | yes | yes | fixed | `[dump]` lines in the session log and a screenshot |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | same | fixed | extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
-| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 and G do nothing while photo mode and replays are off |
+| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 and G do nothing while photo mode and replays are off; with `NTR_TRIALS=1`, F10 then shows the console's picture and back |
 | ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR (`ir:rst` is unused; `code.bin` opens only `hid:USER` and `hid:SPVR`) |
 
 ## Game
@@ -203,16 +204,27 @@ give for each half unit around the camera the highest thing there and whether so
   `mr20b05`, `mr21b02`, `mr24b01`, `mr25b02`, `mr27b01`. Elsewhere no lamp comes on; `mr21b05` has some, to be written.
   The eight nearest are lit at once.
 - Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
-  arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
+  arriving in the rain finds them full. Their edge is sharp, in a wet margin that dries outwards. The look bounces off the water and is followed over the heights: the grey clouds, or the dark
   of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
 - People, walls, cars and posts near a lamp are drawn again over themselves in its light, with their own texture for the
   holes to stay holes: a wall only on the side that faces the lamp, a person from any side.
 - Lawns are told by the colour of the ground's texture, and stay without water. So does the snow country.
+- Snow lies (`snow_cover.h`): whatever faces up is drawn again in white through the holes of its own texture, by patches
+  that join in a minute and a half; it goes in two and a half, in forty seconds in the rain. Ground, roofs, cars, half of
+  it on leaves; none on walls, on people or under a roof. People's shadows are drawn again over it. Not in the snow
+  country, white already. Places painted in the evening give it little of their orange, or it would look like sand.
 - Cost on the test machine, at night in the rain: about 5 ms of processor for a picture (12 before the heights were taken
   every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
   there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
   checked to give the same bytes on 8 million runs of pixels.
-- Not there yet: the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
+  Snow that lies: 22 ms of processor for a step of the game against 19 without, at the Liocott hospital, everything included.
+- Some techniques leave the stadium for a place of their own: the hour stays there, nothing falls, no mist. The game keeps
+  sending the stadium then, 2000 units higher (`Stadium` in `weather.h`). A quick save loaded from there starts outside of it.
+- Footprints (`footprints.h`): whoever walks leaves them in the snow that lies, one foot after the other, the followers
+  and the people of the place too. They are found by the shadow the game draws under them, on flat ground only. New snow
+  fills them in fifty seconds at its hardest; once it has stopped they stay until the snow is gone, the last 480 of them.
+  They are not in the quick saves: after one is loaded, those made before stay until they are filled.
+- Not there yet: the snow on the pitch of a match; the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
   colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
@@ -235,7 +247,7 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place
-of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music.
+of the table with every weather, the sound on a phone or by ear against every music.
 
 Seen on the way: in photo mode, turning the camera in a scene of a match puts large brown shapes around the players
 (their outlines). Mended on the branch of the marks and shadows (c6cccbf), to come with its merge.

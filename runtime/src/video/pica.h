@@ -77,6 +77,10 @@ void set_widescreen_margin(int margin);
 void set_resolution_scale(int scale);
 inline constexpr int kMaxResolutionScale = 8; // as on the DS games
 int resolution_scale();
+// The picture of the console, whatever is set here: size 1, its letters and its filtering, nothing of ours on the scenes
+// (weather, redrawn or cleaned pictures, rounder models). The settings stay, and are back when it is off. The widescreen too.
+void set_console_look(bool on);
+bool console_look();
 // Bilinear texture filtering (false forces crisp nearest sampling on non-HD guest textures).
 void set_smooth_textures(bool on);
 bool smooth_textures();
@@ -96,6 +100,10 @@ void set_hud_scale(float scale);
 void set_camera_zoom(float zoom);
 // Hidden IE3 trial: light the actual outdoor world, before the screen UI.
 void set_daylight_supported(bool supported);
+// Whether a match's pitch is flat, as in Inazuma Eleven 3 (FlatWorld in pica.cpp). Inazuma Eleven GO's is real 3D, and its
+// pages have pieces past the edges that were taken for one.
+void set_flat_pitch_supported(bool supported);
+bool flat_pitch_supported();
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
 void set_weather_mode(const std::string &name);

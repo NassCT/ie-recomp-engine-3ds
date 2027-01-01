@@ -9,37 +9,54 @@
 
 namespace pica::weather {
 
+// What a weather leaves on the ground of a place: it comes little by little, and goes slower.
+class Left {
+public:
+    // The time that goes by, wherever nothing else is drawn too; `full`: what this weather leaves in the end. `settled`: it
+    // was there before one came, and so was what it leaves; else it has just begun. True in a new place.
+    bool pass(std::string_view map, float full, bool settled, double seconds, float comes, float goes) {
+        const bool fresh = !known_ || map != std::string_view(map_.data(), map_.size()) || seconds < last_;
+        if (fresh) {
+            much_ = settled ? full : 0, known_ = true;
+            for (size_t i = 0; i < map_.size(); i++) map_[i] = i < map.size() ? map[i] : '\0';
+        } else {
+            const float passed = float(seconds - last_);
+            much_ = much_ < full ? std::min(full, much_ + passed / comes) : std::max(full, much_ - passed / goes);
+        }
+        last_ = seconds;
+        return fresh;
+    }
+    void clear() { known_ = false, much_ = 0; }
+    float much() const { return much_; }
+
+private:
+    std::array<char, 7> map_{};
+    double last_ = 0;
+    float much_ = 0;
+    bool known_ = false;
+};
+
 class Puddles {
 public:
     static constexpr int kSide = Plot::kSide * 2; // cells of a quarter of a unit
     static constexpr float kCell = Plot::kCell / 2;
     static constexpr float kMargin = .06f; // the wet ground around the water
 
-    // The time that goes by, wherever nothing else is drawn too. `settled`: this weather was there before one came, and
-    // so was its water; else it has just begun.
     void pass(std::string_view map, float rain, bool settled, double seconds) {
-        const float full = rain > 0 ? .5f + .5f * rain : 0;
-        if (!known_ || map != std::string_view(map_.data(), map_.size()) || seconds < last_) {
-            wet_ = settled ? full : 0, known_ = true, hollow_.clear();
-            for (size_t i = 0; i < map_.size(); i++) map_[i] = i < map.size() ? map[i] : '\0';
-        } else {
-            const float passed = float(seconds - last_);
-            wet_ = wet_ < full ? std::min(full, wet_ + passed / 75) : std::max(full, wet_ - passed / 150);
-        }
-        last_ = seconds;
+        if (left_.pass(map, rain > 0 ? .5f + .5f * rain : 0, settled, seconds, 75, 150)) hollow_.clear();
     }
     // Where the hollows are, around the camera.
     void lay(const Ground &ground, std::span<const Lamp> lamps) {
-        if (wet_ > 0 && (hollow_.empty() || !(plot_ == ground.plot()))) move(ground.plot(), lamps, hollow_.empty());
+        if (wet() > 0 && (hollow_.empty() || !(plot_ == ground.plot()))) move(ground.plot(), lamps, hollow_.empty());
     }
-    void clear() { known_ = false, wet_ = 0; }
-    float wet() const { return wet_; }
+    void clear() { left_.clear(); }
+    float wet() const { return left_.much(); }
 
     // How far a corner of the grid is under water; below 0 out of it, by at most kMargin where the ground is wet. -1: far
     // from any, or not on the ground known.
     float depth(const Ground &ground, int i, int k) const {
-        if (wet_ <= 0 || hollow_.empty() || i < 0 || k < 0 || i >= kSide - 2 || k >= kSide - 2) return -1;
-        const float h = hollow_[size_t(k) * size_t(kSide) + size_t(i)] - between(.86f, .635f, wet_);
+        if (wet() <= 0 || hollow_.empty() || i < 0 || k < 0 || i >= kSide - 2 || k >= kSide - 2) return -1;
+        const float h = hollow_[size_t(k) * size_t(kSide) + size_t(i)] - between(.86f, .635f, wet());
         if (h <= -.25f) return -1;
         const int a = i / 2, b = k / 2, c = (i + 1) / 2, d = (k + 1) / 2;
         const float open = .25f * (ground.open(a, b) + ground.open(c, b) + ground.open(a, d) + ground.open(c, d));
@@ -72,10 +89,7 @@ private:
 
     Plot plot_;
     std::vector<float> hollow_;
-    std::array<char, 7> map_{};
-    double last_ = 0;
-    float wet_ = 0;
-    bool known_ = false;
+    Left left_;
 };
 
 // What the water shows at a point: the way the look bounces off it, followed over the heights of the scenery.
@@ -106,7 +120,13 @@ public:
             });
         }
         lamp = (1 - std::exp(-1.2f * lamp)) * lamps_.on;
-        return daylight::mix({.19f, .21f, .27f}, {.70f, .77f, .86f}, open) * light;
+        // The clouds of the rain, lighter and darker, far above: they go by with the look, not with the ground. Their grey
+        // keeps only some of the colour of the hour, or the water would look like the earth under it.
+        const float cloud = smooth((soft_noise(double(dx / dy) * 2.6 + seconds_ * .02, double(dz / dy) * 2.6, 97) - .28f) * 2.3f);
+        const Tint above = daylight::mix({.27f, .33f, .42f}, {.62f, .71f, .82f}, cloud);
+        // And the clouds of the night are darker than what the night leaves of the ground.
+        const float grey = (light.r + light.g + light.b) / 3, dark = .35f + .65f * std::min(1.0f, grey);
+        return daylight::mix({.13f, .16f, .21f}, above, open) * daylight::mix(light, {grey, grey, grey}, .6f) * Tint{dark, dark, dark};
     }
 
 private:

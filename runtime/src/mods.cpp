@@ -345,8 +345,27 @@ int fit_technique_stages(std::vector<uint8_t> &stats, const std::vector<uint8_t>
 
 namespace {
 std::string applied;
+std::vector<fs::path> applied_layers;
 }
-const std::string &applied_print() { return applied; }
+const std::string &applied_print() {
+    if (!applied.empty()) return applied;
+    std::error_code ec;
+    for (const fs::path &layer : applied_layers) {
+        std::vector<std::string> files;
+        for (auto it = fs::recursive_directory_iterator(layer, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code one;
+            if (!it->is_regular_file(one)) continue;
+            const std::u8string name = it->path().generic_u8string();
+            const uint64_t size = it->file_size(one);
+            const auto date = it->last_write_time(one).time_since_epoch().count();
+            files.push_back(std::string(name.begin(), name.end()) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(date)) + "\n");
+        }
+        std::sort(files.begin(), files.end());
+        applied += "[" + std::to_string(files.size()) + "]\n";
+        for (const std::string &f : files) applied += f;
+    }
+    return applied;
+}
 
 void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     std::error_code ec;
@@ -377,24 +396,10 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     char id[17];
     std::snprintf(id, sizeof id, "%016llx", (unsigned long long)program_id);
     fs::path own = platform::data_dir() / "mods" / id; // this version's own folder
+    applied_layers = enabled;
+    applied_layers.push_back(own);
     applied.clear();
-    std::vector<fs::path> all = enabled;
-    all.push_back(own);
-    if (!resume_file::wanted()) all.clear(); // a large mod takes time to list
-    for (const fs::path &layer : all) {
-        std::vector<std::string> files;
-        for (auto it = fs::recursive_directory_iterator(layer, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            std::error_code one;
-            if (!it->is_regular_file(one)) continue;
-            const std::u8string name = it->path().generic_u8string();
-            const uint64_t size = it->file_size(one);
-            const auto date = it->last_write_time(one).time_since_epoch().count();
-            files.push_back(std::string(name.begin(), name.end()) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(date)) + "\n");
-        }
-        std::sort(files.begin(), files.end());
-        applied += "[" + std::to_string(files.size()) + "]\n";
-        for (const std::string &f : files) applied += f;
-    }
+    if (resume_file::wanted()) applied_print(); // as they are now; a large mod takes time to list: else once asked for
     // in a romfs/ folder, a file that isn't in the game's RomFS names one inside an archive (how mods
     // for the 3DS loading plugin are laid out)
     auto inside_archives = [&](const fs::path &mod) {

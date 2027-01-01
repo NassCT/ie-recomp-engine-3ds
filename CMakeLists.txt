@@ -121,6 +121,7 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/screen_wait.cpp
     runtime/src/game/wide_field.cpp
     runtime/src/game/go_walk.cpp
     runtime/src/game/ground_marks_hook.cpp
@@ -137,6 +138,7 @@ add_library(runtime OBJECT
     runtime/src/frontend/proc_exec.cpp
     runtime/src/frontend/saves.cpp
     runtime/src/frontend/sdl.cpp
+    runtime/src/frontend/on_screen.cpp
     runtime/src/frontend/goal_replay.cpp
     runtime/src/frontend/speedrun.cpp
     runtime/src/frontend/speedrun_run.cpp
@@ -213,6 +215,9 @@ target_link_libraries(runtime PUBLIC imgui)
 find_package(Threads REQUIRED)
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3)
 target_link_libraries(runtime PUBLIC Threads::Threads SDL3::SDL3)
+if(WIN32)
+    target_link_libraries(runtime PUBLIC gdi32 user32) # frontend/on_screen.cpp
+endif()
 # the version the session log's start line shows when no version.txt is near the executable (the
 # launcher runs a copy of clockwork from its game folder)
 file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" CLOCKWORK_VERSION LIMIT_COUNT 1)
@@ -354,6 +359,14 @@ else()
     target_compile_options(test_weather PRIVATE -Wall -Wextra -UNDEBUG)
 endif()
 add_test(NAME test_weather COMMAND test_weather)
+add_executable(test_picture_hold runtime/tests/test_picture_hold.cpp)
+target_include_directories(test_picture_hold PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_picture_hold PRIVATE /W4 /UNDEBUG)
+else()
+    target_compile_options(test_picture_hold PRIVATE -Wall -Wextra -UNDEBUG)
+endif()
+add_test(NAME test_picture_hold COMMAND test_picture_hold)
 add_executable(test_weather_volume runtime/tests/test_weather_volume.cpp)
 target_include_directories(test_weather_volume PRIVATE runtime/src)
 if(MSVC)
@@ -430,6 +443,18 @@ else()
 endif()
 add_test(NAME test_audio_pacer COMMAND test_audio_pacer)
 
+add_executable(test_sound_stretch
+    runtime/tests/test_sound_stretch.cpp
+)
+target_include_directories(test_sound_stretch PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_sound_stretch PRIVATE /W4)
+else()
+    target_compile_options(test_sound_stretch PRIVATE -Wall -Wextra)
+    target_link_libraries(test_sound_stretch PRIVATE m)
+endif()
+add_test(NAME test_sound_stretch COMMAND test_sound_stretch)
+
 add_executable(test_linear_alloc
     runtime/tests/test_linear_alloc.cpp
 )
@@ -453,6 +478,7 @@ add_executable(test_kernel_fs
     runtime/src/hle/task.cpp
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/save_file.cpp
+    runtime/src/game/screen_wait.cpp
     runtime/src/game/save_store.cpp
     runtime/src/game/save_vault.cpp
 )
@@ -584,6 +610,14 @@ add_test(NAME test_screen_layout COMMAND test_screen_layout)
 add_executable(test_match_marker_geometry runtime/tests/test_match_marker_geometry.cpp)
 target_include_directories(test_match_marker_geometry PRIVATE runtime/src)
 add_test(NAME test_match_marker_geometry COMMAND test_match_marker_geometry)
+
+add_executable(test_picture_fade runtime/tests/test_picture_fade.cpp)
+target_include_directories(test_picture_fade PRIVATE runtime/src)
+add_test(NAME test_picture_fade COMMAND test_picture_fade)
+
+add_executable(test_phone_words runtime/tests/test_phone_words.cpp)
+target_include_directories(test_phone_words PRIVATE runtime/src)
+add_test(NAME test_phone_words COMMAND test_phone_words)
 
 add_executable(test_phone_controls runtime/tests/test_phone_controls.cpp)
 target_include_directories(test_phone_controls PRIVATE runtime/src)
@@ -788,6 +822,15 @@ else()
     target_compile_options(test_gpu_in_flight PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_gpu_in_flight COMMAND test_gpu_in_flight)
+
+add_executable(test_gpu_card_loss runtime/tests/test_gpu_card_loss.cpp)
+target_include_directories(test_gpu_card_loss PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_gpu_card_loss PRIVATE /W4)
+else()
+    target_compile_options(test_gpu_card_loss PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_gpu_card_loss COMMAND test_gpu_card_loss)
 
 add_executable(test_gpu_pipelines_ahead runtime/tests/test_gpu_pipelines_ahead.cpp)
 target_include_directories(test_gpu_pipelines_ahead PRIVATE runtime/src)
@@ -1020,10 +1063,11 @@ endif()
 
 add_executable(test_achievements
     runtime/tests/test_achievements.cpp
+    runtime/src/log.cpp
     runtime/src/frontend/achievements.cpp
     runtime/src/frontend/ie3_save.cpp
 )
-target_include_directories(test_achievements PRIVATE runtime/src)
+target_include_directories(test_achievements PRIVATE runtime/src runtime/include)
 target_compile_definitions(test_achievements PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(test_achievements PRIVATE Threads::Threads)
 if(WIN32)

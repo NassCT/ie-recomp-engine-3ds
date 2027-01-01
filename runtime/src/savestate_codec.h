@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace savestate::codec {
@@ -140,7 +141,10 @@ inline bool lz_decompress(const std::vector<uint8_t> &in, std::vector<uint8_t> &
 
 // ---- rewind deltas ----
 
-inline uint64_t load_word(const std::vector<uint8_t> &buf, size_t offset) {
+// Bytes of a state, in the vector they live in: the delta of a part needs no copy of it.
+using Bytes = std::span<const uint8_t>;
+
+inline uint64_t load_word(Bytes buf, size_t offset) {
     uint64_t w = 0;
     if (offset < buf.size()) std::memcpy(&w, buf.data() + offset, std::min<size_t>(8, buf.size() - offset));
     return w;
@@ -148,7 +152,7 @@ inline uint64_t load_word(const std::vector<uint8_t> &buf, size_t offset) {
 
 // Delta turning `next` back into `prev`: u64 size of prev, then records (u32 equal words, u32
 // changed words, the changed words as prev XOR next), covering ceil(prev size / 8) words.
-inline std::vector<uint8_t> xor_delta(const std::vector<uint8_t> &prev, const std::vector<uint8_t> &next) {
+inline std::vector<uint8_t> xor_delta(Bytes prev, Bytes next) {
     std::vector<uint8_t> out(8);
     put64(out.data(), prev.size());
     const size_t total = (prev.size() + 7) / 8;
@@ -206,6 +210,52 @@ inline std::vector<uint8_t> undo_delta(const std::vector<uint8_t> &delta, const 
     return prev;
 }
 
+// The deltas of a state made of parts, each against the same part of the other state: parts that change size (the sounds
+// being played) don't shift those that follow. `prev_parts`, `next_parts`: where the parts start, the first at 0. As one
+// delta of the whole when their numbers differ. Layout: u32 parts, then for each u64 size of next's, u64 size of its
+// delta, the delta.
+inline std::vector<uint8_t> parts_delta(const std::vector<uint8_t> &prev, const std::vector<size_t> &prev_parts,
+                                        const std::vector<uint8_t> &next, const std::vector<size_t> &next_parts) {
+    const bool split = !prev_parts.empty() && prev_parts.size() == next_parts.size();
+    const size_t count = split ? prev_parts.size() : 1;
+    const auto part = [&](const std::vector<uint8_t> &all, const std::vector<size_t> &starts, size_t i) {
+        if (!split) return Bytes(all);
+        const size_t end = i + 1 < count ? starts[i + 1] : all.size();
+        return Bytes(all).subspan(starts[i], end - starts[i]);
+    };
+    std::vector<uint8_t> out(4);
+    put32(out.data(), uint32_t(count));
+    for (size_t i = 0; i < count; i++) {
+        const Bytes a = part(prev, prev_parts, i), b = part(next, next_parts, i);
+        const std::vector<uint8_t> d = xor_delta(a, b);
+        const size_t at = out.size();
+        out.resize(at + 16);
+        put64(out.data() + at, b.size());
+        put64(out.data() + at + 8, d.size());
+        out.insert(out.end(), d.begin(), d.end());
+    }
+    out.shrink_to_fit();
+    return out;
+}
+
+// `next` back into the state before it; `parts` gets where its parts start.
+inline std::vector<uint8_t> undo_parts(const std::vector<uint8_t> &delta, const std::vector<uint8_t> &next, std::vector<size_t> *parts = nullptr) {
+    std::vector<uint8_t> prev;
+    prev.reserve(next.size());
+    if (parts) parts->clear();
+    size_t at = 4, from = 0;
+    for (uint32_t i = 0, count = get32(delta.data()); i < count; i++) {
+        const size_t size = size_t(get64(delta.data() + at)), length = size_t(get64(delta.data() + at + 8));
+        at += 16;
+        const auto begin = delta.begin() + std::ptrdiff_t(at), now = next.begin() + std::ptrdiff_t(from);
+        const std::vector<uint8_t> old = undo_delta({begin, begin + std::ptrdiff_t(length)}, {now, now + std::ptrdiff_t(size)});
+        if (parts) parts->push_back(prev.size());
+        prev.insert(prev.end(), old.begin(), old.end());
+        at += length, from += size;
+    }
+    return prev;
+}
+
 // What turns a state's memory back into the one before. For each page (ascending): its number,
 // with ADDED (bit 31) for a page that was not committed before (it goes away), REMOVED (bit 30)
 // for one that was (its old bytes follow in `data`), otherwise the old page as runs of the words
@@ -228,6 +278,7 @@ struct PageDelta {
         data.resize(length_at + 4);
         for (size_t w = 0; w < WORDS;) {
             const size_t equal_from = w;
+            while (w + 8 <= WORDS && std::memcmp(old + w * 8, now + w * 8, 64) == 0) w += 8;
             while (w < WORDS && std::memcmp(old + w * 8, now + w * 8, 8) == 0) w++;
             const size_t changed_from = w;
             while (w < WORDS && std::memcmp(old + w * 8, now + w * 8, 8) != 0) w++;

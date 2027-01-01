@@ -137,9 +137,9 @@ void test_adaptive_growth_and_recovery() {
     const int base_target = AudioPacer::target_for_latency(1, kRate); // 67 ms
     AudioPacer pacer(base_target, 1.0, kRate);
 
-    // Genuine underrun: grows target gently, logs underrun + silence_samples, fades in.
+    // Genuine underrun: grows target gently, logs underrun + silence_samples, makes the sound longer.
     const AudioPacer::Decision d1 = pacer.next(0, kDspFrame, 320);
-    CHECK(d1.push && d1.fade_in);
+    CHECK(d1.push && !d1.fade_in && d1.silence == 0 && d1.stretch > 0); // goes on from what was concealed
     CHECK(pacer.target() > base_target);
     CHECK(pacer.target() < pacer.max_target());
     CHECK(pacer.stats().underruns == 1);
@@ -202,7 +202,7 @@ void test_clock_drift_and_overfull() {
                 missing = 0.0;
                 ratio = d.ratio;
                 max_adjust = std::max(max_adjust, std::fabs(d.ratio - 1.0));
-                CHECK(d.push);
+                CHECK(d.push && d.stretch == 0); // in time: the game's sound untouched
                 queue += d.silence + kDspFrame;
                 if (t > kDuration - 10.0) {
                     sum_q += queue;
@@ -483,9 +483,9 @@ void test_boot_silence_underrun_immunity() {
     CHECK(pacer.stats().silence_samples == 0);
 
     // 3) Once real audio has started, genuine mid-gameplay underruns MUST still grow target_,
-    // count underruns + silence_samples, and apply fade_in cleanly.
+    // count underruns + silence_samples.
     const AudioPacer::Decision real_u1 = pacer.next(0, kDspFrame, 512, false, 0, false);
-    CHECK(real_u1.push && real_u1.fade_in);
+    CHECK(real_u1.push && !real_u1.fade_in && real_u1.stretch > 0);
     CHECK(pacer.target() > base_target);
     CHECK(pacer.stats().underruns == 1);
     CHECK(pacer.stats().silence_samples == 512);
@@ -494,7 +494,7 @@ void test_boot_silence_underrun_immunity() {
     // underruns are still detected until the next intentional restart().
     const int target_after_u1 = pacer.target();
     const AudioPacer::Decision real_u2 = pacer.next(0, kDspFrame, 512, false, 0, true);
-    CHECK(real_u2.push && real_u2.fade_in);
+    CHECK(real_u2.push && !real_u2.fade_in);
     CHECK(pacer.target() > target_after_u1);
     CHECK(pacer.stats().underruns == 2);
     CHECK(pacer.stats().silence_samples == 1024);

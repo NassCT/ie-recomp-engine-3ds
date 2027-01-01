@@ -636,6 +636,13 @@ void render_random_draw(uint32_t seed, uint32_t color_paddr, uint32_t depth_padd
         regs[(i < 4 ? 0x0C0u + 8u * i : 0x0F0u) + 4u] = scale | scale_a << 16;
     }
 
+    const bool fade = seed > 3000; // a fade at rest: color times texture, clear, with or without a test that stops it
+    if (fade) {
+        reset_tev_passthrough_from(0);
+        set_tev_stage(0, 0x00300030u, 0u, 1u | 1u << 16, 0u);
+        regs[ALPHA_TEST] = pick(8) ? 1u | pick(8) << 4 | (pick(3) ? 0u : pick(3)) << 8 : 0u;
+    }
+
     tex_cache_begin_list();
     begin_draw();
     for (uint32_t k = 1 + pick(3); k; k--) {
@@ -649,6 +656,8 @@ void render_random_draw(uint32_t seed, uint32_t color_paddr, uint32_t depth_padd
             for (int c = 0; c < 4; c++) p.a[QUAT + c] = real(-1, 1);
             for (int c = 0; c < 3; c++) p.a[VIEW + c] = real(-1, 1);
         }
+        if (const float clear = pick(3) ? 0.0f : pick(2) ? 0.0015f : 1.0f; fade)
+            for (Vertex &p : v) p.a[COLOR] = p.a[COLOR + 1] = p.a[COLOR + 2] = 0.2f, p.a[COLOR + 3] = clear;
         for (uint32_t twice = 1 + pick(2); twice; twice--) draw_triangle(v[0], v[1], v[2]); // again: equal depths
     }
     end_draw();
@@ -665,7 +674,7 @@ void test_spans_equal_reference() {
     for (uint32_t i = 0; i < 3; i++) fill_random_bytes(phys(kTex[i], kTexBytes), kTexBytes, 77u + i);
     std::vector<uint8_t> before(kBytes);
     int drawn = 0;
-    for (uint32_t seed = 1; seed <= 3000; seed++) {
+    for (uint32_t seed = 1; seed <= 3600; seed++) {
         set_smooth_textures(seed % 3 != 0);
         render_random_draw(seed, kColor[0], kDepth[0], kTex, true);
         render_random_draw(seed, kColor[1], kDepth[1], kTex, false);
