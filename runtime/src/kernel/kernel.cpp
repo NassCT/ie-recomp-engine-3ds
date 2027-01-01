@@ -161,6 +161,7 @@ static void ask_preempt() {
 // savestate does not wake it: it looks by itself every few milliseconds.
 static void sleep_in_idle_loop(Thread *t, std::unique_lock<std::mutex> &lk) {
     constexpr auto kLook = std::chrono::milliseconds(2);
+    store_preempt(k().paused.load(std::memory_order_acquire) ? 1u : 0u); // nobody is ready: up again when one is
     idle_sleeping = true;
     while (!load_preempt() && !savestate_pending.load(std::memory_order_acquire) && !t->retired)
         if (t->cv.wait_for(lk, kLook) == std::cv_status::timeout) break;
@@ -168,12 +169,19 @@ static void sleep_in_idle_loop(Thread *t, std::unique_lock<std::mutex> &lk) {
     if (t->retired) throw Retired{};
 }
 
+// What the flag is once `t` runs with nobody of higher priority ready: still up before the end of a loop expect_idle_loop
+// told of, so that the loop comes to recomp_preempt whatever the thread did since (an SVC, a wait). Under k().lock.
+static void rest_preempt(const Thread *t) {
+    const bool waits = t && t->cpu && t->cpu->idle_loop;
+    store_preempt(waits || k().paused.load(std::memory_order_acquire) ? 1u : 0u);
+}
+
 void switch_to(Thread *next) {
     if (k().current && k().current != next) k().current->ctx.excl_valid = 0;
     if (next) next->ctx.excl_valid = 0;
     k().current = next;
     note_idle();
-    store_preempt(k().paused.load(std::memory_order_acquire) ? 1u : 0u); // the best ready thread runs now
+    rest_preempt(next); // the best ready thread runs now
     if (next) {
         next->state = ThreadState::Running;
         next->cv.notify_one();
@@ -330,7 +338,6 @@ void host_main(std::shared_ptr<Thread> t) {
                         sleep_in_idle_loop(t.get(), lk);
                         switched = maybe_preempt(lk);
                     }
-                    store_preempt(1u); // the loop's next turn comes here too
                 }
                 if (switched) cpu->ctx.excl_valid = 0;
                 continue;
@@ -407,6 +414,8 @@ void expect_idle_loop(Ctx *ctx, uint32_t lr) {
     if (fixed_clock() || !cpu) return;
     std::lock_guard lk(k().lock);
     cpu->idle_loop = lr;
+    cpu->idle_sp = ctx->r[13];
+    cpu->idle_reached = false;
     store_preempt(1u); // the branches back call recomp_preempt
 }
 
@@ -663,7 +672,7 @@ bool maybe_preempt(std::unique_lock<std::mutex> &lk) {
     Thread *cur = k().current;
     Thread *best = pick_next();
     if (!cur || !best || best->priority >= cur->priority) {
-        if (!k().paused.load(std::memory_order_acquire)) store_preempt(0u);
+        rest_preempt(cur);
         return false;
     }
     cur->state = ThreadState::Ready;
@@ -1433,7 +1442,8 @@ void recomp_preempt(Ctx *ctx) {
     if (kernel::GuestCpu *cpu = kernel::cpu_of(ctx); cpu && cpu->on_fiber) {
         // through the gate: the host thread hands the CPU over (and fires the timers that are due)
         const bool idle = cpu->idle_loop && ctx->r[14] == cpu->idle_loop && ctx->r[0] == ctx->r[1];
-        if (!idle) cpu->idle_loop = 0; // past it
+        if (idle) cpu->idle_reached = true;
+        else if (cpu->idle_reached || ctx->r[13] >= cpu->idle_sp) cpu->idle_loop = 0; // past it, or it did not turn
         cpu->request = idle ? kernel::GuestCpu::Idle : kernel::GuestCpu::Preempt;
         fiber::switch_to(cpu->running, &cpu->host);
         return;

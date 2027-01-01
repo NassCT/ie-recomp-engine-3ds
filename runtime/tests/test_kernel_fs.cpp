@@ -271,6 +271,11 @@ void guest_worker_idle_loop(Ctx *ctx) {
     constexpr uint32_t AFTER_COUNTER = GUEST_WORKER_IDLE_LOOP + 8;
     for (uint32_t seen = 0; seen < 3;) {
         kernel::expect_idle_loop(ctx, AFTER_COUNTER);
+        ctx->r[13] -= 16; // the function's push
+        // as IE3 does before its loop: a call to the system, and a loop of its own. Neither is the wait
+        recomp_svc(ctx, 0x28, GUEST_WORKER_IDLE_LOOP + 4); // GetSystemTick
+        ctx->r[14] = 0;
+        RECOMP_PREEMPT(ctx);
         for (;;) {
             ctx->r[14] = AFTER_COUNTER;
             ctx->r[0] = mem::read32(IDLE_COUNTER);
@@ -280,7 +285,13 @@ void guest_worker_idle_loop(Ctx *ctx) {
             RECOMP_PREEMPT(ctx);
         }
         seen = ctx->r[0];
+        ctx->r[13] += 16;
     }
+    // a wait that is over at once: the caller's first branch back ends what was told
+    kernel::expect_idle_loop(ctx, AFTER_COUNTER);
+    ctx->r[0] = 1, ctx->r[1] = 0, ctx->r[14] = 0;
+    RECOMP_PREEMPT(ctx);
+    CHECK(!recomp_load_preempt(recomp_preempt_flag));
     recomp_svc(ctx, 0x09, GUEST_WORKER_IDLE_LOOP + 12);
     std::abort();
 }

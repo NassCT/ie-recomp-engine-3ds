@@ -293,7 +293,9 @@ struct GuestCpu {
     // back: pointers to host memory, the compiler's stack guard. No state is saved or loaded, and none
     // is kept for the rewind, until they return (busy_threads).
     int host_frames = 0;
-    uint32_t idle_loop = 0; // the loop expect_idle_loop told of, 0 once the thread is past it
+    uint32_t idle_loop = 0;    // the loop expect_idle_loop told of, 0 once the thread is past it
+    uint32_t idle_sp = 0;      // r13 when it was told, at the entry of the function that holds the loop
+    bool idle_reached = false; // the thread has turned in it
 };
 GuestCpu *cpu_of(const Ctx *ctx);
 int cpu_index(const GuestCpu *cpu);
