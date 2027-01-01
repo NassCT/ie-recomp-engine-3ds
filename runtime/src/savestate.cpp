@@ -802,7 +802,7 @@ struct CaptureStats {
 CaptureStats g_capture_stats;
 size_t g_verify_at = 0;          // where the check sweep goes on
 uint64_t g_missed_total = 0;
-constexpr size_t VERIFY_SHARE = 64; // the sweep compares 1/64 of the pages a capture
+constexpr size_t VERIFY_SHARE = 256; // the sweep compares 1/256 of the pages a capture (all in 17 s)
 
 // The store is guest memory now: the written pages are tracked from here (tracking is started
 // when it isn't on; after it failed a few times, every capture compares all the pages).
