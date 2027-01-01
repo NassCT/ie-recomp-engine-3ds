@@ -158,16 +158,19 @@ struct Sheet {
         std::string flat = text;
         std::replace(flat.begin(), flat.end(), '\n', ' ');
         float widest = 1; // of a word, which is not cut either; Japanese has no spaces
+        std::string longest;
         for (size_t i = 0; i < flat.size() && std::none_of(flat.begin(), flat.end(), [](char c) { return uint8_t(c) >= 0xE3; });) {
             const size_t next = std::min(flat.find(' ', i), flat.size());
-            widest = std::max(widest, wide(css, flat.substr(i, next - i).c_str(), face));
+            const std::string word = flat.substr(i, next - i);
+            if (const float w = wide(css, word.c_str(), face); w > widest) widest = w, longest = word;
             i = next + 1;
         }
         for (float small = std::clamp((room - 1) / widest, 0.7f, 1.0f);; small -= 0.06f) {
             ImFont *const font = hand(letters(face, css), css, flat.c_str());
             std::string cut = in_lines(font, text_px(font, css * small * fit(face)), text.c_str(), room * s);
             const int n = 1 + int(std::count(cut.begin(), cut.end(), '\n'));
-            if (n <= most || small < 0.6f) return {std::move(cut), n, css * small, step * small};
+            const bool whole = longest.empty() || wide(css * small, longest.c_str(), face) < room; // small letters are not exactly in proportion
+            if ((n <= most && whole) || small < 0.6f) return {std::move(cut), n, css * small, step * small};
         }
     }
     void broken_at(float x, float cy, ImU32 col, const Broken &words, float room, float align, Say face) const { // cy: of the first line

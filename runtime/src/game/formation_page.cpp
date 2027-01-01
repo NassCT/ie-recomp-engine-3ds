@@ -50,13 +50,14 @@ constexpr uint32_t kTactics = 4064, kTacticCount = 4192; // its special tactics:
 constexpr uint32_t kMostTactics = 32;
 static_assert(kTacticCount + 2 <= kFormation.size);
 
-// The other uses of the screen, which stay the game's: a team that is not the club's, four a side, the teams kept for the
-// battles, a link with another console.
+// The four of the battles are on the same screen, shown in the themes. Its other uses stay the game's: a team that is not the
+// club's, a link with another console.
 constexpr uint32_t kFourASide = kAsked + 286, kOtherTeam = kAsked + 287, kLink = kAsked + 288;
 constexpr uint32_t kAskedPlayer = kAsked + 282; // who the player's screens open on
 constexpr uint32_t kInMatch = kMatch + 0x88C;
 constexpr uint32_t kBattle = 0x08B40A7Au; // a byte: a match against another player
 
+constexpr uint16_t kBattleWord = 105; // of the field's menu
 constexpr uint32_t kTeamTp = 67, kTeamTpMost = kMatch + 1990; // of a team; of each of them
 constexpr uint32_t kStats = 0x74, kRecord = 0x68, kRecordFlags = 0x5A; // of a player's entry, of their record
 
@@ -76,6 +77,9 @@ int g_frames = 0, g_leaving = 0;
 form::Leave g_leave = form::Leave::No;
 
 uint32_t our_team() { return kTeams + kTeamSize * our_side(memory); }
+bool four() { return memory.u8(kFourASide) != 0; }
+uint32_t uid_at(int place) { return !four() ? team_uid(memory, place) : place < team::kFour ? four_uid(memory, place) : 0; }
+uint32_t current_shape() { return memory.u16(our_team() + (four() ? kTeamFour : kTeamFormation)); }
 uint32_t shape_number(uint32_t item_id) {
     const std::optional<Item> it = item(memory, item_id);
     return it ? it->number : 0;
@@ -91,12 +95,13 @@ struct Look {
     uint16_t items[form::kMostShapes] = {};
 };
 
-Look look(uint32_t screen) {
+Look seen(uint32_t screen) {
     Look out;
     form::Facts &f = out.f;
+    if (four()) f.eleven = f.places = team::kFour;
     const auto all = entries(memory);
     for (int i = 0; i < kFormPlaces; i++) {
-        const uint32_t uid = team_uid(memory, i);
+        const uint32_t uid = uid_at(i);
         const auto at = std::find_if(all.begin(), all.end(), [&](const auto &e) { return uid && e.first == uid; });
         if (at == all.end()) continue;
         const uint32_t record = memory.u32(at->second + kRecord);
@@ -104,13 +109,14 @@ Look look(uint32_t screen) {
         out.entries[i] = at->second;
         f.players[i] = {uint16_t(uid), memory.u16(record + kRecordFlags)};
     }
-    f.free = memory.u8(kBattle) || memory.u8(0x08B1E061u) || memory.u8(0x08B41A60u + 689);
+    f.free = four() || memory.u8(kBattle) || memory.u8(0x08B1E061u) || memory.u8(0x08B41A60u + 689);
     f.can[2] = !memory.u32(screen + kNoKey);
     f.can[3] = memory.u32(screen + kCanEquipment) && equipment_opens();
     f.can[4] = memory.u32(screen + kCanTechniques) != 0;
     f.can[5] = memory.u32(screen + kCanItems) != 0;
-    f.tactics = int(std::min<uint32_t>(memory.u16(screen + kTacticCount), kMostTactics));
-    const uint32_t current = memory.u16(our_team() + kTeamFormation), count = memory.u32(screen + kShapeCount);
+    f.can[1] = !four();
+    f.tactics = four() ? 0 : int(std::min<uint32_t>(memory.u16(screen + kTacticCount), kMostTactics));
+    const uint32_t current = current_shape(), count = memory.u32(screen + kShapeCount);
     for (uint32_t i = 0; i < std::min<uint32_t>(count, form::kMostShapes); i++) {
         const uint16_t id = memory.u16(screen + kShapes + 2 * i);
         const uint32_t number = shape_number(id);
@@ -151,7 +157,7 @@ void apply(const Game &game, uint32_t screen, const form::Result &r, const Look 
         game(code::kSwap, {kMatch, side, g_page.swapped[0] + 1u, g_page.swapped[1] + 1u});
         game(code::kCountTp, {kMatch, side});
     }
-    if (r.shape) game(code::kSetFormation, {kMatch, side, r.shape, 0, 0, 1});
+    if (r.shape) game(code::kSetFormation, {kMatch, side, r.shape, four(), 0, 1});
     if (!r.key) return;
     for (uint32_t i = 0; i < uint32_t(kFormPlaces); i++) {
         const uint32_t entry = memory.u32(screen + kPlayers + 4 * i);
@@ -184,13 +190,16 @@ public:
 
 private:
     bool wanted(uint32_t) const override {
-        for (const uint32_t other : {kNoScreens, kFourASide, kOtherTeam, kLink, kInMatch, kBattle})
+        if (four() && !look()) return false;
+        for (const uint32_t other : {kNoScreens, kOtherTeam, kLink, kInMatch, kBattle})
             if (memory.u8(other)) return false;
         return our_side(memory) < 2;
     }
 
+    bool stays(uint32_t) const override { return !four() || look(); }
+
     void read(uint32_t screen) {
-        now_ = look(screen);
+        now_ = seen(screen);
         form::keep_in_range(g_page, now_.f);
         rate(now_);
     }
@@ -200,10 +209,11 @@ private:
         if (news != News::None) {
             g_page = {};
             g_leaving = 0;
+            battle_ = text(game, kBattleWord);
             if (news == News::Opened) g_frames = 0;
             if (news == News::Opened && memory.u8(screen + kReturned)) // on the same player
                 for (int i = 0; i < kFormPlaces; i++)
-                    if (team_uid(memory, i) == memory.u16(kAskedPlayer)) g_page.place = uint8_t(i);
+                    if (uid_at(i) == memory.u16(kAskedPlayer)) g_page.place = uint8_t(i);
         }
         read(screen);
         g_frames = std::min(g_frames + 1, 100);
@@ -232,6 +242,7 @@ private:
     void closed() override { forget_portraits(); }
 
     Look now_;
+    std::string battle_;
     uint32_t screen_at_ = 0, key_ = 0; // the key player's entry
 } screen;
 
@@ -240,6 +251,8 @@ void FormationScreen::describe(FormationView &v) {
     const form::Facts &f = now_.f;
     v = {};
     v.ready = true;
+    v.four = four();
+    if (v.four) v.title = battle_;
     v.dark = darkness(g_frames, g_leaving);
     v.mode = form::mode_of(p);
     v.place = p.place;
@@ -252,7 +265,7 @@ void FormationScreen::describe(FormationView &v) {
     if (p.moved) std::copy(std::begin(p.swapped), std::end(p.swapped), v.swapped);
     v.count = f.count, v.scroll = p.scroll, v.current = f.current;
     v.line = v.mode == FormMode::Shapes ? p.line : f.current;
-    v.now = v.next = shape_of(memory.u16(our_team() + kTeamFormation));
+    v.now = v.next = shape_of(current_shape());
     if (v.line >= 0 && v.line < f.count) {
         v.next = shape_of(f.shapes[v.line]);
         v.changes = v.line != f.current;
@@ -264,7 +277,8 @@ void FormationScreen::describe(FormationView &v) {
         out.item = now_.items[p.scroll + i];
         out.name = item_name(uint32_t(out.item));
         const team::Formation shape = shape_of(f.shapes[p.scroll + i]);
-        for (size_t k = 0; k < size_t(kFormEleven); k++) out.at[k] = form::spot_of(shape.x[k], shape.y[k]);
+        out.players = f.eleven;
+        for (size_t k = 0; k < size_t(f.eleven); k++) out.at[k] = form::spot_of(shape.x[k], shape.y[k]);
     }
     v.team_tp = memory.u8(our_team() + kTeamTp), v.team_tp_max = memory.u8(kTeamTpMost + our_side(memory));
     v.tactic = p.tactic;

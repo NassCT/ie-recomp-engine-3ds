@@ -41,6 +41,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>

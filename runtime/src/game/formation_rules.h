@@ -34,6 +34,7 @@ struct Player {
 
 // What the game has now: who is in each place, and the formations of the bag in the cartridge's order.
 struct Facts {
+    int eleven = kFormEleven, places = kFormPlaces; // on the pitch, with the bench: four and four in a battle
     Player players[kFormPlaces];
     bool free = false;              // nothing is forbidden (the game's own switch)
     uint16_t shapes[kMostShapes] = {}; // the formations' numbers
@@ -85,8 +86,8 @@ inline bool can_stand(const Player& who, int place, bool free) {
 // Two players, each allowed in the other's place. A free place is filled on the pitch only: with one left empty there, the
 // game refuses to leave the screen.
 inline bool can_swap(const Facts& f, int a, int b) {
-    if (a == b || !can_stand(f.players[a], b, f.free)) return false;
-    if (!f.players[b].uid) return b < kFormEleven;
+    if (a == b || b >= f.places || !can_stand(f.players[a], b, f.free)) return false;
+    if (!f.players[b].uid) return b < f.eleven;
     return can_stand(f.players[b], a, f.free);
 }
 
@@ -95,7 +96,7 @@ inline bool can_carry(const Facts& f, int place) { return can_stand(f.players[pl
 // The padlock: they have nobody to change places with.
 inline bool locked(const Facts& f, int place) {
     if (!f.players[place].uid) return false;
-    for (int i = 0; i < kFormPlaces; i++)
+    for (int i = 0; i < f.places; i++)
         if (can_swap(f, place, i)) return false;
     return true;
 }
@@ -118,7 +119,7 @@ inline int beside(const Facts& f, int place, int across, int down) {
     const FormSpot from = on_page(f, place);
     int best = place;
     float least = 1e9f;
-    for (int i = 0; i < kFormPlaces; i++) {
+    for (int i = 0; i < f.places; i++) {
         const FormSpot to = on_page(f, i);
         const float dx = to.x - from.x, dy = to.y - from.y;
         const float along = across ? dx * float(across) : dy * float(down), aside = std::abs(across ? dy : dx);
@@ -170,12 +171,12 @@ inline std::optional<int> gain(const Page& p, const Facts& f, int from, int to) 
 inline void keep_in_range(Page& p, const Facts& f) {
     auto most = [](auto& n, int max) { n = std::remove_reference_t<decltype(n)>(std::clamp<int>(n, 0, std::max(max, 0))); };
     most(p.mode, int(FormMode::Tactics));
-    most(p.place, kFormPlaces - 1);
-    most(p.carried, kFormPlaces - 1);
+    most(p.place, f.places - 1);
+    most(p.carried, f.places - 1);
     most(p.option, kFormOptions - 1);
     most(p.tactic, f.tactics - 1);
     most(p.line, f.count - 1);
-    for (uint8_t& place : p.swapped) most(place, kFormPlaces - 1);
+    for (uint8_t& place : p.swapped) most(place, f.places - 1);
     const int row = p.line / kFormColumns, rows = (f.count + kFormColumns - 1) / kFormColumns;
     int first = p.scroll / kFormColumns;
     first = std::clamp(std::clamp(first, row - kFormRows + 1, row), 0, std::max(0, rows - kFormRows));
@@ -327,7 +328,7 @@ inline Result click(Page& p, const Facts& f, int area) {
     const bool free = mode == FormMode::Team || mode == FormMode::Shapes;
     if (area >= kFormPick && area < kFormMenu + kFormPlaces) {
         const int what = kFormPick + (area - kFormPick) / 0x20 * 0x20, place = area - what;
-        if (place >= kFormPlaces) return {};
+        if (place >= f.places) return {};
         switch (what) {
             case kFormPick:
                 if (mode == FormMode::Carry) {

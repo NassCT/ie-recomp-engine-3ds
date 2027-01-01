@@ -15,9 +15,12 @@ namespace game::team {
 
 constexpr size_t kFormationRecord = 1568, kFormationDrawing = 96;
 
-// Out of the bytes of its record, and of its line of the drawings; nothing for one that does not put eleven players on
+// The battles' are numbered from here, after the matches' in the cartridge.
+constexpr uint32_t kFirstOfFour = 101, kOfEleven = 49;
+
+// Out of the bytes of its record, and of its line of the drawings; nothing for one that does not put that many players on
 // the pitch.
-inline std::optional<Formation> read_formation(const uint8_t *record, size_t record_size, const uint8_t *drawing, size_t drawing_size) {
+inline std::optional<Formation> read_formation(const uint8_t *record, size_t record_size, const uint8_t *drawing, size_t drawing_size, int players = kEleven) {
     if (record_size < kFormationRecord || drawing_size < 2 * kEleven) return std::nullopt;
     constexpr size_t kBlocks = 0x40, kBlock = 136, kName = 5;
     Formation f;
@@ -29,9 +32,9 @@ inline std::optional<Formation> read_formation(const uint8_t *record, size_t rec
         else break;
     }
     int defenders = 0;
-    for (size_t i = 0; i < size_t(kEleven); i++) {
+    for (size_t i = 0; i < size_t(players); i++) {
         const uint8_t role = record[kBlocks + i * kBlock];
-        if (role < 1 || role > 8) return std::nullopt; // the four-a-side ones
+        if (role < 1 || role > 8) return std::nullopt; // one of the battles'
         // 5 to 8 are a few formations' own: a defender in front, then midfielders of three kinds.
         f.role[i] = role == 5 ? 2 : role > 5 ? 3 : role;
         defenders += f.role[i] == 2;
@@ -39,7 +42,7 @@ inline std::optional<Formation> read_formation(const uint8_t *record, size_t rec
     }
     // The 6 is one of the defenders where the name counts one more ("5-4-1").
     const int named = !f.name.empty() ? f.name[0] - '0' : 0;
-    for (size_t i = 0; i < size_t(kEleven) && defenders < named; i++)
+    for (size_t i = 0; i < size_t(players) && defenders < named; i++)
         if (record[kBlocks + i * kBlock] == 6) f.role[i] = 2, defenders++;
     return f;
 }
