@@ -47,6 +47,7 @@ void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
+bool draw_holds_panels = false;
 DrawFrom draw_from = DrawFrom::Elsewhere;
 int draw_anchor = 0;
 DrawGeom draw_geom;
@@ -380,6 +381,16 @@ bool fills_screen(const std::vector<const Vertex *> &tris) {
     // however little of the middle it covers
     if (xlo <= -0.98f && xhi >= 0.98f) return true;
     return height >= 1.0f && area >= 0.75f * height * (yhi - ylo);
+}
+
+// A flat draw that leaves some of the height free: panels, not a background, a fade or a frame around the screen.
+bool panels(const std::vector<const Vertex *> &tris) {
+    float xlo = 1e9f, xhi = -1e9f;
+    for (const Vertex *v : tris) {
+        if (std::fabs(v->a[POS + 3] - 1.0f) > 1e-4f) return false;
+        xlo = std::min(xlo, v->a[POS]), xhi = std::max(xhi, v->a[POS]);
+    }
+    return xlo > -0.98f || xhi < 0.98f;
 }
 
 // ---- draw log: every draw of one frame, written with an F12 capture ----
@@ -1065,9 +1076,10 @@ void finish_deferring() {
         const int side = side_of(deferred);
         if (is_top) draw_anchor = side;
     }
+    draw_holds_panels = !is_top && !flat_pitch_supported() && (draw_fills_screen || (draw_geom.valid && draw_geom.full_width)) && panels(deferred);
     for (size_t i = 0; i + 2 < deferred.size(); i += 3) draw_with_atmosphere(*deferred[i], *deferred[i + 1], *deferred[i + 2]);
     deferred.clear();
-    deferring = draw_fills_screen = false;
+    deferring = draw_fills_screen = draw_holds_panels = false;
     draw_anchor = 0;
 }
 

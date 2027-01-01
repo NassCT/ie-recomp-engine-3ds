@@ -51,6 +51,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 
 ### Corrigé
 - **Inazuma Eleven GO : les pages d'avant match.** Les noms des deux équipes étaient tout petits sur un fond vide : ils sont en grand. Les joueurs sur leur terrain, une seule image sur les deux écrans, étaient coupés en deux et cachés par le petit écran : la page est entière. Ces pages n'avançaient qu'au stylet, sans le dire : A les passe aussi, et un clic n'importe où suffit pour « À vos stylets ! » et pour les noms. Vu en 16:9, en 21:9 et écran large coupé (Linux).
+- **Inazuma Eleven GO : le menu des Esprits guerriers en écran large.** Ses cadres étaient étirés sans leurs textes, et rien n'était plus en face : seuls ses bandeaux vont maintenant jusqu'aux bords, le reste garde sa place et sa taille. La barre des duels ne change pas.
 - **Inazuma Eleven GO : les deux boutons du match étaient cachés** sous le petit écran (pause et techniques, en haut à droite). Pendant un match, le petit écran passe à gauche. Son cadre ne reste plus vide entre deux scènes.
 - **Inazuma Eleven GO : les pages ouvertes pendant un match** (Objets, dans le temps mort) ne sont plus étirées ni couvertes par le petit écran.
 - **Inazuma Eleven GO : pendant un film sans paroles**, plus de bande noire sur l'image.
