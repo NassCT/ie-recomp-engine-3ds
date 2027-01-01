@@ -5,6 +5,7 @@
 #include "frontend/go_screens.h"
 #include "frontend/screen_layout.h"
 #include "game/go_walk.h"
+#include "video/page_columns.h"
 
 #include <cmath>
 #include <cstdio>
@@ -123,6 +124,7 @@ static void test_small_screen_stays_up() {
 static void test_pages() {
     CHECK(go_screens::page(2, 0, false));
     CHECK(!go_screens::page(29, 0, false) && !go_screens::page(0, 0, false)); // a place; a film
+    CHECK(go_screens::alone_for(0, 2) == 2 && go_screens::alone_for(12, 40) == 2 && go_screens::alone_for(0, 6) > 15);
     CHECK(!go_screens::page(2, 9, false) && !go_screens::page(2, 0, true));   // a match; nothing to touch
     ScreenLayoutInput in;
     in.layout = "single";
@@ -141,6 +143,20 @@ static void test_pages() {
     }
 }
 
+// The same page over a match, whose pitch is still drawn: seen by its background and its bar, after the last 3D draw.
+static void test_page_over_match() {
+    pica::CoveredScene s;
+    auto page = [&] { s.add(-1, -0.583f, -1, 1, true), s.add(-1, 1, -1, 1, true), s.add(0.5f, 0.76f, -0.7f, -0.5f, true); };
+    s.world(), page();
+    CHECK(s.finish() && !s.finish());
+    page(), s.world();
+    CHECK(!s.finish()); // the pitch came after
+    s.world(), s.add(-3, 1, -1, 3, false), s.add(-1, 1, -1, 1, false);
+    CHECK(!s.finish()); // a fade
+    s.world(), s.add(-0.983f, -0.742f, 0.144f, 0.525f, true), s.add(-1, -0.6f, -1, 1, true);
+    CHECK(!s.finish()); // a duel and its buttons
+}
+
 static void test_speed() {
     using namespace game::go_walk;
     float run, walk;
@@ -156,6 +172,7 @@ int main() {
     test_two_windows_keep_their_size();
     test_small_screen_stays_up();
     test_pages();
+    test_page_over_match();
     test_speed();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

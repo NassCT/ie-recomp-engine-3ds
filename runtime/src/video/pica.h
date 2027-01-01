@@ -97,6 +97,7 @@ void set_daylight_supported(bool supported);
 // Whether a match's pitch is flat, as in Inazuma Eleven 3 (FlatWorld in pica.cpp). Inazuma Eleven GO's is real 3D, and its
 // pages have pieces past the edges that were taken for one.
 void set_flat_pitch_supported(bool supported);
+bool flat_pitch_supported();
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
 void set_weather_mode(const std::string &name);

@@ -38,6 +38,26 @@ private:
     float ylo_ = 0.0f, yhi_ = 0.0f;
 };
 
+// A page of Inazuma Eleven GO opened during a match (Items, in a time-out): the game still draws the pitch in 3D, whole
+// under the page. Its background and the bar of its buttons tell it: pictures, each from one side to the other.
+class CoveredScene {
+public:
+    void world() { background_ = bar_ = false; } // a 3D draw: what came before is under it
+    void add(float xlo, float xhi, float ylo, float yhi, bool picture) {
+        if (!picture || ylo > -0.999f || yhi < 0.999f || ylo < -1.05f || yhi > 1.05f || xlo > -0.999f) return;
+        background_ |= xhi >= 0.999f;
+        bar_ |= xhi < 0.0f;
+    }
+    bool finish() {
+        const bool covered = background_ && bar_;
+        world();
+        return covered;
+    }
+
+private:
+    bool background_ = false, bar_ = false;
+};
+
 // The same for the pitch of a match, wider than the 4:3 picture: beside a touchline it can end before the edge of a wide
 // window. Left as they are without one.
 class SceneColumns {

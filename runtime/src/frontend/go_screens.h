@@ -64,4 +64,8 @@ inline bool page(int top_3d_draws, int bottom_3d_draws, bool behind) {
     return top_3d_draws > 0 && top_3d_draws <= 4 && bottom_3d_draws == 0 && !behind;
 }
 
+// How many frames the top screen has to show something alone to become the large one. A film and a scene are so at once. A
+// score or a player's sheet (several flat draws) also stays alone for the time of a fade, when a page opens over a match.
+inline int alone_for(int top_3d_draws, int top_draws) { return top_3d_draws == 0 && top_draws > 3 ? 20 : 2; }
+
 } // namespace frontend::go_screens

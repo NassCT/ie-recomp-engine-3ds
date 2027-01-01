@@ -5899,6 +5899,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (top_adv || !top_3d) {
                     const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
                     const bool bot_black = !screen_has_frame[1] || screen_solid_black[1] || go_behind;
+                    if (layout.action_first) active_screen_tracker.promote_frames = go_screens::alone_for(top_3d ? 1 : 0, si.top_draws);
                     if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;
