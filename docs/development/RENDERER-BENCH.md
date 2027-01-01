@@ -71,6 +71,34 @@ Whole recordings (24 commands, 12 for the duel), ×1, one thread, best of 21, al
 
 The whole game, a match played by the bot from the same savestate, three runs of 40 s each, with its window: 30.3 ms of processor for a picture of the game before, 27.2 after (the fade only).
 
+## The whole game, for the phones (2027-01-01)
+
+Measured with the real clock (`YW2_FIXED_CLOCK` hides the first point: with it each turn of a loop costs time), drawn by the processor at x1, in an offscreen window, four cores.
+
+- **The wait for the screen.** Once a picture, IE3 reads a counter until the screen's interrupt has changed it: a core busy for the rest of the picture. `game/screen_wait.cpp` finds that function by its code and tells the kernel, which sleeps in the loop (`kernel::expect_idle_loop`) with the same threads allowed to run. `YW2_BUSY_WAIT=1` turns again, to compare. With the fixed clock nothing changes.
+- **The vertex programs.** The game goes round the same few programs, and each change was decoded again: eight are kept (`prepare_shader`). Same bytes on 25 recordings, two ways each.
+
+| Processor time, all threads but the window's | Turning | Sleeping, programs kept |
+|---|---|---|
+| Title | 51.5 % of a core | 27 % |
+| Town | 73.5 % | 48 % |
+| Menu over the town | 80 % | 64 % |
+| The game's main thread in a match, 40 s | 20.2 s | 11.4 s |
+
+A picture of a match costs 24 to 28 ms of processor with the window's (34 before), over several threads: with the fixed clock and nothing to wait for, a match ran at 65 to 68 pictures a second, 15 ms each, already before this. Paused, the game takes 0.1 % of a core.
+
+**Memory.** The rewind compared each state with the one before as a single block, and the sounds being played, which change size, shifted it: 1.3 MB kept for each state where 0.01 to 0.3 is enough. Each part is now compared with itself (`parts_delta`). It was also on with the setting off, until the pause menu was opened. In MB:
+
+| | Before | After |
+|---|---|---|
+| Town, one minute | 571 | 413 |
+| Town, rewind off | 547 | 155 |
+| Whole match | 734 | 668 |
+
+What is left in a match is its 256 MB of memory pages. Phones under 2.5 and 3.5 GB keep at most 128 and 192 MB, about what a match's rewind reached before; the system's low memory warning brings it to 32.
+
+No phone was measured.
+
 ## One eye instead of two (2026-12-25)
 
 The top screen of the console has a picture for each eye. The main loop of IE3's main module draws both, always, with the 3D slider at 0 too: in a duel, some 900 draws for the left eye and the same 900 for the right one, which nothing shows. Before each picture the loop asks one of the game's functions whether to leave it out; `game/one_eye.cpp` answers yes for the right eye's. The game's own work on that picture goes too. `YW2_BOTH_EYES=1` draws both again, to compare.

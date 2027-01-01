@@ -120,6 +120,7 @@ add_library(runtime OBJECT
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
     runtime/src/game/one_eye.cpp
+    runtime/src/game/screen_wait.cpp
     runtime/src/game/wide_field.cpp
     runtime/src/game/go_walk.cpp
     runtime/src/game/ground_marks_hook.cpp
@@ -452,6 +453,7 @@ add_executable(test_kernel_fs
     runtime/src/hle/task.cpp
     runtime/src/frontend/ie3_save.cpp
     runtime/src/game/save_file.cpp
+    runtime/src/game/screen_wait.cpp
     runtime/src/game/save_store.cpp
     runtime/src/game/save_vault.cpp
 )
