@@ -26,6 +26,12 @@ static const char *const kAxes[] = {"leftx", "lefty", "rightx", "righty", "lt", 
 static SDL_JoystickID id;
 static SDL_Joystick *joy;
 
+static bool SDLCALL rumble(void *data, Uint16 low, Uint16 high) {
+    (void)data;
+    fprintf(stderr, "virtual pad: motors %d %d at %llu ms\n", low, high, (unsigned long long)SDL_GetTicks());
+    return true;
+}
+
 static void plug(void) {
     const char *type = getenv("VPAD_TYPE");
     SDL_VirtualJoystickDesc d;
@@ -36,6 +42,7 @@ static void plug(void) {
     d.button_mask = 0x7FFF;
     d.axis_mask = 0x3F;
     d.vendor_id = 0x045E, d.product_id = 0x028E, d.name = "Virtual Xbox pad";
+    d.Rumble = rumble;
     if (type && !strcmp(type, "ps5")) d.vendor_id = 0x054C, d.product_id = 0x0CE6, d.name = "Virtual PS5 pad";
     if (type && !strcmp(type, "switch")) d.vendor_id = 0x057E, d.product_id = 0x2009, d.name = "Virtual Switch pad";
     SDL_LockJoysticks();

@@ -122,6 +122,7 @@ struct Settings {
     std::string cursor_stick = "right";   // the stick moving the stylus cursor: right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
+    std::string rumble = "off";           // [gamepad] vibrations in the matches: off, light, medium, strong (a trial)
     bool mute = false;
     std::string first_language = "en";    // ui_language when there is no settings file yet (the PC's; not saved)
     std::string ui_language = "en";       // en, fr, it, ja, es, de, or a community language's (pl, pt-BR)

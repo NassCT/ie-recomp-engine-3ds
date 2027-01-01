@@ -61,6 +61,7 @@
 #include "session.h"
 #include "settings.h"
 #include "pad_holds.h"
+#include "rumble.h"
 #include "stylus_cursor.h"
 #include "video/gpu/card_loss.h"
 #include "video/gpu/empty_picture.h"
@@ -3552,7 +3553,16 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
     };
 
+    // The gamepad's vibrations (rumble.h): one short pulse at a time, on the gamepad in the player's hands.
+    RumbleMotors rumble_motors;
+    SDL_JoystickID rumble_pad = 0;
+    const auto rumble_stop = [&] {
+        if (!rumble_motors.stop(SDL_GetTicks())) return;
+        if (SDL_Gamepad *pad = SDL_GetGamepadFromID(rumble_pad)) SDL_RumbleGamepad(pad, 0, 0, 0);
+    };
+
     auto put_away = [&](const char *reason) {
+        rumble_stop(); // the process ends before SDL would
         end_session(reason);
         main_loop_active.store(false, std::memory_order_release);
         kernel::set_speed(1);
@@ -3944,9 +3954,26 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         return out;
     };
 
+    const auto rumble_frame = [&] {
+        const float strength = trials_shown() ? rumble_strength(s.rumble) : 0;
+        game::button_play::rumble_wanted.store(strength > 0, std::memory_order_relaxed);
+        const RumblePulse pulse = game::button_play::take_rumble();
+        static const bool logged = std::getenv("NTR_RUMBLE_LOG") != nullptr;
+        if (logged && pulse) LOG("[rumble] a pulse of %.1f %.1f for %d ms", double(pulse.low), double(pulse.high), pulse.ms);
+        if (paused || ff_active || rewind_held() || !focus.any()) return rumble_stop();
+        if (!pulse) return;
+        const SDL_JoystickID id = pause_menu::held_gamepad();
+        SDL_Gamepad *pad = id ? SDL_GetGamepadFromID(id) : nullptr;
+        RumbleMotors::Order order;
+        if (!pad || !rumble_motors.play(pulse, strength, SDL_GetTicks(), order)) return;
+        rumble_pad = id;
+        const bool done = SDL_RumbleGamepad(pad, order.low, order.high, order.ms);
+        if (logged) LOG("[rumble] the gamepad: %d %d%s", order.low, order.high, done ? "" : ", it cannot");
+    };
     // The game is about to stop on its next frame, which takes a moment to keep (up to 250 ms): the sound stops
     // now, or the last scrap of it would be heard again and again meanwhile.
     auto hush = [&] {
+        rumble_stop();
         std::lock_guard lk(audio_lock);
         audio_paused = true;
         fade_out_audio_locked();
@@ -4024,6 +4051,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
         }
         kernel::set_paused(p);
+        if (p) rumble_stop();
         pause_menu::set_open(p && menu);
         discord::set_paused(p);
         {
@@ -5836,6 +5864,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         speedrun::frame(s.speedrun_timer && pause_menu::ie3_rows(), s.match_stats && pause_menu::ie3_rows(), last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
                         paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
+        rumble_frame();
 
         // Photo mode and goal replays: the test hooks, the replay's pace, pause and notice
         {

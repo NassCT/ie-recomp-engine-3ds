@@ -125,6 +125,8 @@ void open_game_page();
 bool is_open();
 // A gamepad is unplugged: true when the player was holding it (used last, no key nor click since), which the menu then says.
 bool gamepad_gone(SDL_JoystickID pad);
+// The gamepad in the player's hands, 0 when he last used something else.
+SDL_JoystickID held_gamepad();
 void set_open(bool open);
 bool is_capturing_binding();
 

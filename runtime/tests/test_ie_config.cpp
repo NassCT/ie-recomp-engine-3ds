@@ -745,6 +745,7 @@ static void test_display_extras_and_stylus() {
     CHECK(v.cursor_stick == "right");
     CHECK(v.cursor_speed == 4);
     CHECK(v.cursor_acceleration == true);
+    CHECK(v.rumble == "off");
     CHECK((v.gamepad["touch"] == std::vector<std::string>{"leftstick"}));
     CHECK((v.gamepad["touch_tap"] == std::vector<std::string>{"rightstick"}));
     CHECK(v.gamepad["swap_screens"].empty());
@@ -844,16 +845,22 @@ static void test_defaults_move_once() {
 
 static void test_daylight_config() {
     IniFile ini;
-    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n");
+    ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n[gamepad]\nrumble = Strong\n");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off"); // hidden without the trials
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "1");
 #else
     setenv("NTR_TRIALS", "1", 1);
 #endif
     auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
-    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog");
+    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog" && v.rumble == "strong");
+    v.rumble = "light";
+    store_ie_values(ini, v);
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "light");
+    ini.set("gamepad", "rumble", "earthquake");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off");
     v.sky_time = v.sky_weather = "dynamic";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");

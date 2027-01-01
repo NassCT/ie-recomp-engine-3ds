@@ -478,6 +478,7 @@ void Settings::load() {
     if (!trials_shown()) {
         button_play = ground_marks = soft_shadows = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
         sky_time = sky_weather = "default";
+        rumble = "off";
     }
 }
 
@@ -558,6 +559,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     cursor_stick = v.cursor_stick;
     cursor_speed = v.cursor_speed;
     cursor_acceleration = v.cursor_acceleration;
+    rumble = v.rumble;
 
     volume = v.volume;
     mute = v.mute;
@@ -674,6 +676,7 @@ void Settings::save() const {
         v.cursor_stick = cursor_stick;
         v.cursor_speed = cursor_speed;
         v.cursor_acceleration = cursor_acceleration;
+        v.rumble = rumble;
 
         v.volume = volume;
         v.mute = mute;
