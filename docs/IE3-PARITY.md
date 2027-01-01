@@ -350,14 +350,14 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: twenty-three pages wear the themes, hidden);
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; themes of `Game menus` (twenty-three pages wear them, hidden);
   still the console's in the themes: everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
   `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
   pages/dialogue box (`NTR_INTERFACE=native`).
-- **Not applicable to 3DS**: sound smoothing (`Sound quality` greyed out)
-  (greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
+- **Not applicable to 3DS**: sound smoothing (`Sound quality`
+  greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
 
 ## DS side: departures from the glossary
 

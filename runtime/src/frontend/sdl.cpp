@@ -2809,6 +2809,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::getline(std::ifstream(empty_picture_file()) >> std::ws, empty);
                 if (!empty.empty() && empty == empty_picture_now(gpu_description, created_api)) {
                     LOG("gpu: no picture came with this card and driver; drawing on the CPU");
+                    gpu_description.clear(); // the menu names the card only when it draws
                     SDL_DestroyGPUDevice(device);
                     device = nullptr;
                     no_card = true;
@@ -2817,6 +2818,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             if (device && !(renderer = SDL_CreateGPURenderer(device, window))) {
+                gpu_description.clear();
                 SDL_DestroyGPUDevice(device);
                 device = nullptr;
             }
@@ -2915,6 +2917,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     if (device && !pica::gpu::init(device)) {
         LOG("gpu: renderer unavailable; drawing on the CPU");
+        gpu_description.clear();
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         SDL_DestroyGPUDevice(device);

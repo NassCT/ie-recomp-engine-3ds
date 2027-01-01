@@ -1408,6 +1408,9 @@ std::vector<std::string> resolution_names(int auto_scale, const std::vector<int>
 // left out to make the page shorter (owner, 2026-12-25). Whose screens the game shows has no row: NTR_INTERFACE=native.
 
 // How well the picture is drawn.
+// Whether the renderer chosen lets the graphics card draw the 3D.
+bool card_api(const Settings &s) { return s.video_api != "opengl" && s.video_api != "d3d11"; }
+
 bool quality_rows() {
     Settings &s = settings();
     bool changed = false;
@@ -1429,7 +1432,7 @@ bool quality_rows() {
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
-    const char *needs_card = s.processor_3d ? ui::L("Needs the graphics card: choose it in 3D drawn by, then start the game again.")
+    const char *needs_card = s.processor_3d && card_api(s) ? ui::L("Needs the graphics card: choose it in 3D drawn by, then start the game again.")
                                             : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.");
     int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
     if (choice_row("disp_aa", ui::L("Edge smoothing"), smoothing, {ui::L("Off"), "SMAA"},
@@ -1714,7 +1717,7 @@ bool advanced_rows() {
         changed = true;
     }
     // What draws the 3D. The other backends leave it to the processor.
-    const bool can = s.video_api != "opengl" && s.video_api != "d3d11";
+    const bool can = card_api(s);
     int drawn = can && !s.processor_3d ? 1 : 0;
     const bool refused = drawn && g_st.card_refused;
     if (choice_row("disp_3d_by", ui::L("3D drawn by"), drawn, {ui::L("Processor"), ui::L("Graphics card")},
