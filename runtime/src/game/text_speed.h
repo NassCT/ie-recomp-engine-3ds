@@ -21,18 +21,23 @@ inline void set(std::string_view s) {
     speed.store(s == "fast" ? kFast : s == "instant" ? kInstant : kGame, std::memory_order_relaxed);
 }
 
-// The talk window, in the manager of the events: its flags, the step of its printer, the count.
+// The talk window, in the manager of the events: its flags, the letters of the page, the step of its printer,
+// the count.
 constexpr uint32_t kWindow = 0x26B4u;
-constexpr uint32_t kFlags = kWindow + 0x08u, kStep = kWindow + 0x370Du, kCount = kWindow + 0x371Au;
+constexpr uint32_t kFlags = kWindow + 0x08u, kStep = kWindow + 0x370Du, kLetters = kWindow + 0x3712u,
+                   kCount = kWindow + 0x371Au;
 
 // Writing letters now: a page is shown, neither closed nor paused.
 constexpr bool writing(uint32_t flags, uint8_t step) { return (flags & 0x02u) && !(flags & 0x50u) && step == 3; }
 
 // The count to leave to the game, which first adds its own step (about 100): far below zero to stay
 // negative after it. Fast is three letters a frame.
-constexpr int16_t count(int s, int16_t now) {
+// The game turns a negative count into 100 for each letter of the page, and writes a letter only above 100: a
+// page of one letter (a picture shown alone until A, as Team Ogre's in the prologue, has one blank) would start
+// again on each frame, never be written and never take A. The game's own count writes that one.
+constexpr int16_t count(int s, int16_t now, int letters) {
     if (now < 0 || s == kGame) return now;
-    if (s == kInstant) return -0x4000;
+    if (s == kInstant) return letters > 1 ? int16_t(-0x4000) : now;
     return now < 200 ? int16_t(now + 200) : now;
 }
 
