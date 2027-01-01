@@ -1532,6 +1532,20 @@ bool SDLCALL pad_holds_filter(void *, SDL_Event *ev) {
     }
     return true;
 }
+void pad_opened(SDL_Gamepad *pad) {
+    const SDL_JoystickID id = SDL_GetGamepadID(pad);
+    {
+        const std::lock_guard lock(g_pad_holds_lock);
+        g_pad_holds.opened(id, SDL_GetTicks());
+    }
+    SDL_UpdateGamepads(); // what it holds already
+    // SDL sends no press for a button it already knew to be down.
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+        if (SDL_GetGamepadButton(pad, SDL_GamepadButton(b))) {
+            const std::lock_guard lock(g_pad_holds_lock);
+            g_pad_holds.button(id, b, true, SDL_GetTicks());
+        }
+}
 bool pad_button_shown(SDL_Gamepad *pad, int button) {
     // SDL first: it takes its own lock on the gamepads, and may call the filter above with it.
     const bool down = SDL_GetGamepadButton(pad, SDL_GamepadButton(button));
@@ -4813,6 +4827,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int j = 0; j < count; j++)
             if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) {
+                pad_opened(g);
                 pads.push_back(g);
                 pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                 follow_letters(g);
@@ -4913,6 +4928,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
              (s.shortcut_pad[SC_GOAL_REPLAY].empty() && code == SDL_GAMEPAD_BUTTON_BACK)))
             start_replay();
     };
+
+    // View or Menu alone: a shortcut of its own (View: the last goal again) waits to know that the other does not follow.
+    int pad_shortcut_waits = PAD_NONE;
+    uint64_t pad_shortcut_at = 0;
 
     std::vector<SDL_FRect> dialogue_answers; // a dialogue's answers as drawn, in the window
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
@@ -5369,6 +5388,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (std::none_of(pads.begin(), pads.end(),
                                  [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
+                        pad_opened(g);
                         pads.push_back(g);
                         LOG("gamepad: %s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?");
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
@@ -5775,7 +5795,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-                handle_unpaused_pad_shortcut(int(e.gbutton.button));
+                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
+                    pad_shortcut_waits = int(e.gbutton.button);
+                    pad_shortcut_at = SDL_GetTicks() + PadHolds::kWaitMs;
+                } else {
+                    handle_unpaused_pad_shortcut(int(e.gbutton.button));
+                }
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (axis_shortcut != PAD_NONE) handle_unpaused_pad_shortcut(axis_shortcut);
@@ -5783,6 +5808,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             default: break;
             }
         }
+
+        if (paused || preview_st.asked) pad_shortcut_waits = PAD_NONE; // View + Menu: the pause menu opens
+        if (pad_shortcut_waits != PAD_NONE && SDL_GetTicks() >= pad_shortcut_at) handle_unpaused_pad_shortcut(std::exchange(pad_shortcut_waits, int(PAD_NONE)));
 
         if (phone_background) {
             if (audio_stream) SDL_PauseAudioStreamDevice(audio_stream); // not even silence: the battery
