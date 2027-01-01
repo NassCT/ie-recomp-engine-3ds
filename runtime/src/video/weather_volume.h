@@ -350,7 +350,7 @@ private:
     void puddles() {
         const Puddles &water = v_.puddles;
         const Mirror mirror(v_.relief, v_.lamps, c_, air_.rain, seconds_);
-        constexpr float kNear = .2f;
+        constexpr float kNear = .35f; // no deeper step between two cells side by side
         constexpr int first = (Puddles::kSide - kPuddleSide) / 2 + 1, side = kPuddleSide - 1;
         struct Point {
             Corner wet{}, water{};

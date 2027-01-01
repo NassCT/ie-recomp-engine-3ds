@@ -216,6 +216,7 @@ give for each half unit around the camera the highest thing there and whether so
   every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
   there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
   checked to give the same bytes on 8 million runs of pixels.
+  Snow that lies: 22 ms of processor for a step of the game against 19 without, at the Liocott hospital, everything included.
 - Not there yet: footprints in the snow (IE1 and IE2 have them); the snow on the pitch of a match; the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
   colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
