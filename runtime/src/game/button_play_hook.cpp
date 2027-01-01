@@ -436,7 +436,8 @@ void play_harder(Ctx *ctx) {
     const int level = match_ai::level.load(std::memory_order_relaxed);
     if (!memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) return;
     static match_ai::Given given;
-    for (const match_ai::Write &w : match_ai::frame(memory, manager, level, given)) {
+    match_legend::Field field;
+    for (const match_ai::Write &w : match_ai::frame(memory, manager, level, given, &field)) {
         if (w.size == 1) *mem::ptr(w.address) = uint8_t(w.value);
         else mem::write32(w.address, w.value);
     }
@@ -445,10 +446,17 @@ void play_harder(Ctx *ctx) {
         const char *v = std::getenv("NTR_MATCH_DUELS");
         return !(v && v[0] == '0');
     }();
-    if (!duels) return;
     DuelCalls game(ctx);
-    const match_duel::Change c = match_duel::frame(memory, game, manager, level);
+    const match_duel::Change c = duels ? match_duel::frame(memory, game, manager, level) : match_duel::Change{};
     static const bool logged = std::getenv("NTR_MATCH_LOG") != nullptr;
+    float chance = 0;
+    static const bool holder = [] { // 1: the rival with the ball too; measured no better than the game's own choice
+        const char *v = std::getenv("NTR_MATCH_HOLDER");
+        return v && v[0] == '1';
+    }();
+    const match_legend::Move move = holder ? match_duel::holder(memory, game, field, chance) : match_legend::Move{};
+    if (logged && move.kind >= match_legend::Move::Pass)
+        LOG("match: %d %s to %d, chance of a goal %.2f", field.holder, move.kind == match_legend::Move::Pass ? "passes" : "shoots", move.to, double(chance));
     static constexpr const char *kRoles[] = {"attack", "defence", "shot", "save"};
     if (logged && c.made) LOG("match: %s, player %d against %d, command %u -> %u", kRoles[int(c.role)], c.player, c.opponent, c.from, c.to);
 }

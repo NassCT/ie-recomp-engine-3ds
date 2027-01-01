@@ -216,7 +216,28 @@ team worked out again at each frame. Nothing is kept from a frame to the next.
 - Nobody has it: up to three run to where a moving ball can be caught.
 - They have it: four or five get free within a pass of the holder, one to three stay behind (one in a match of four).
 
-It does not choose between a pass, a run and a shot, as it does on IE1 and IE2: the game's AI still does.
+With `NTR_MATCH_HOLDER=1` only (it is no better, below), the rival who dribbles (order codes `0x18`, `0x19`) is asked at each frame what to do (`match_legend::decide`), done with the
+game's own functions (`match_duel::holder`):
+
+- He shoots when he is in range, has the angle, and the game's power formula gives him a chance: 12 %, or 60 % of the best
+  of his team. Less is enough when they are behind late in the match, more is asked when they lead. The chance was right
+  for the shots it was compared with (1.00: nearly all goals; 0.30: goals and saves).
+- He passes when a team mate would do much more with the ball and nobody of ours reaches its way in time. When one of
+  ours near him would likely win the duel, any better place is enough. A strong dribbler goes through, a weak one passes.
+- Else, with such a man near, he runs to where he gains ground and meets nobody; with nobody near, the game's run goes on.
+
+Left to the game: the keeper, a move the story imposes, and what it decides itself before a frame of ours. Not ported from the
+DS games: the price of TP over the match and the habits of the player.
+
+| Function | Arguments |
+|---|---|
+| SetAction, `0x00DFF0F8` | match, player, action (`0x1A` a pass, `0x1B` a shot, `0x18` a dribble), -1, run target or 0, kick target or 0, 0. Targets: two 20.12 |
+| Shot target, `0x00D7AADC` | match, player, flags (`0x200`: no roll of his wish to shoot; 2: from anywhere), out. 0: no angle, too far |
+| Shot range, `0x00E0072C` | match, player: 20.12, from the goal line; 120 for a player of the game. A shot from further, or without the angle, never met the keeper in a duel: he just picked the ball up |
+| Pause after a pass, `0x00D77868` | match, frames |
+| The AI with the ball, by place | module offsets `28d0c8`, `292314`, `292740`, `294570`, `294a88`, `2978c0`, `29b454` |
+
+`NTR_MATCH_LOG=1` writes its passes and shots. Without `NTR_MATCH_HOLDER=1` the game's AI has the ball, as on *Expert*.
 
 Measured on 2026-12-31: four story matches of 11 (chapters 8 to 11), four starts each, played by `tools/ie3_play/match.py`,
 which never scored in them. Those of chapters 8 and 9 stop in the first half, at both levels.
@@ -229,6 +250,20 @@ which never scored in them. Those of chapters 8 and 9 stop in the first half, at
 
 A match against a match, +1.1 goal, with a standard error of 0.4. It says the level is harder for a weak side. It does not
 say how it is for a person: nobody has played it by hand.
+
+Measured on 2027-01-01, the match of chapter 11 against the Demons, four starts a line, goals and passes of the rivals. « Even »:
+our eleven played by the game's AI (bit 0x40 of the player's +0x8E, set in open play only), their stats raised to
+85 at least, about the rivals' at these levels.
+
+| | Against the bot | Even |
+|---|---|---|
+| Expert | 26 goals, 140 passes | 19, 112 |
+| Legend | 23, 160 | 20, 96 |
+| Legend, he passes as soon as a place is better | 22, 281 | 12, 326 |
+| Legend, he passes when it gains much (the code kept) | | 15, 169 |
+| Legend, he only chooses his shots | | 19, 124 |
+
+Passes cost time, and a rival of these levels goes through most duels: the game's AI, which runs straight on, scores as much or more.
 
 Trial accessibility option (`NTR_TRIALS=1`, default off) **Distinct match markers** applies
 to the existing button-play indicators, even when the native HUD is off. A white chevron

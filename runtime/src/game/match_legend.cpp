@@ -34,6 +34,61 @@ double lead(const Man &m, double ax, double az, double bx, double bz, double spe
 double tackle(const Man &m) { return 0.75 * m.stat[3] + 0.25 * m.stat[1]; }
 double shot(const Man &m) { return 0.8 * m.stat[0] + 0.2 * m.stat[6]; }
 
+double keep_ball(const Man &m) { return 0.75 * m.stat[1] + 0.25 * m.stat[2]; }
+
+// How much better than the rivals' mean he is at something, -1 to 1.
+template <class Skill> double better(const Field &f, const Man &m, Skill skill) {
+    double sum = 0;
+    int n = 0;
+    for (const Man &o : f.men)
+        if (o.rival && !o.keeper) sum += skill(o), n++;
+    const double mean = std::max(1.0, sum / std::max(1, n));
+    return std::clamp((skill(m) - mean) / (0.35 * mean), -1.0, 1.0);
+}
+
+// The worth, for the rivals, of the ball at (x, z): near our goal and in front of it.
+double ground(const Field &f, double x, double z) {
+    return 1 - std::fabs(f.our_goal - z) / std::max(1.0, std::fabs(f.our_goal - f.their_goal)) +
+           std::max(0.0, 1 - dist(x, z, f.goal_x, f.our_goal) / 230);
+}
+
+// What our men near (x, z) cost a rival with the ball there `after` frames from now: the sooner the duel and the likelier
+// he loses it, the more. 0: he is alone or beats them all; about 0.18 for an even duel at once.
+double danger(const Field &f, const Man &m, double x, double z, double after = 0) {
+    double worst = 0;
+    for (const Man &o : f.men) {
+        if (o.rival || o.keeper) continue;
+        const double frames = std::max(0.0, dist(o.x, o.z, x, z) - kDuel) / kRun - after;
+        const double mine = std::max(1.0, keep_ball(m)), loses = std::clamp(0.5 + (tackle(o) - mine) / mine, 0.05, 1.0);
+        worst = std::max(worst, 0.36 * loses * (1 - std::clamp(frames / 50, -0.4, 1.0)));
+    }
+    return worst;
+}
+
+// A pass to `to`: where it goes, and its worth; far below zero when it would be cut.
+double weigh_pass(const Field &f, const Man &from, const Man &to, double &x, double &z) {
+    // He goes on running a little while the ball comes.
+    const double run = dist(to.x, to.z, to.to_x, to.to_z), wait = dist(from.x, from.z, to.x, to.z) / kBall * kRun * 0.5;
+    const double part = run > 4 && run < 2000 ? std::min(1.0, wait / run) : 0;
+    x = std::clamp(to.x + (to.to_x - to.x) * part, f.left + 6, f.right - 6);
+    z = std::clamp(to.z + (to.to_z - to.z) * part, f.near + 20, f.far - 20);
+    const double d = dist(from.x, from.z, x, z);
+    if (d < 34 || d > 190) return -1e9;
+    double early = -1e9;
+    for (const Man &o : f.men)
+        if (!o.rival) early = std::max(early, lead(o, from.x, from.z, x, z, kBall));
+    if (early > -4) return -1e9;
+    return ground(f, x, z) - danger(f, to, x, z, d / kBall) +
+           (dist(x, z, f.goal_x, f.our_goal) < 230 ? 0.15 * better(f, to, shot) : 0) + 0.05 * better(f, to, keep_ball) +
+           0.05 * std::min(1.0, -early / 25);
+}
+
+const Man *man(const Field &f, int id) {
+    for (const Man &m : f.men)
+        if (m.id == id) return &m;
+    return nullptr;
+}
+
 class Team {
 public:
     explicit Team(const Field &field) : f(field), used(field.men.size()) {}
@@ -189,14 +244,47 @@ double push(int ahead, double played) {
     return played > 0.85 ? 0.4 : 0;
 }
 
+bool in_range(const Field &f, double range) {
+    const Man *h = man(f, f.holder);
+    return h && std::fabs(f.our_goal - h->z) <= range;
+}
+
+Move decide(const Field &f, double chance, double best_chance) {
+    const Man *h = man(f, f.holder);
+    if (!h || !h->rival || h->keeper) return {};
+    // A shot gives the ball away: worth it sooner when goals are needed, later when the lead is to be kept, and left to
+    // a team mate who has a far better one.
+    if (chance >= std::max(0.12, 0.6 * best_chance) * (f.push > 0 ? 1 - 0.6 * f.push : 1 - 2 * f.push)) return {Move::Shoot};
+    Move best;
+    double value = -1e8;
+    for (const Man &m : f.men) {
+        if (!m.rival || m.keeper || &m == h) continue;
+        double x = 0, z = 0;
+        const double v = weigh_pass(f, *h, m, x, z);
+        if (v > value) value = v, best = {Move::Pass, m.id, x, z};
+    }
+    // A duel is near: any safe pass; else one that gains ground.
+    // Nobody near who beats him: a pass has to gain much, else he runs on as the game has him do. Passes cost time.
+    const double here = danger(f, *h, h->x, h->z);
+    const bool hurry = here > 0.12;
+    if (best.kind == Move::Pass && value > ground(f, h->x, h->z) - here + (hurry ? 0 : 0.35)) return best;
+    if (!hurry) return {};
+    // He keeps it: where he gains ground and meets nobody.
+    best = {}, value = -1e9;
+    constexpr double kStep = 30;
+    for (int i = 0; i < 16; i++) {
+        const double a = i * 6.283185307179586 / 16, x = h->x + kStep * std::cos(a), z = h->z + kStep * std::sin(a);
+        if (x < f.left + 4 || x > f.right - 4 || z < f.near + 22 || z > f.far - 22) continue;
+        const double v = 3 * ground(f, x, z) - danger(f, *h, x, z, kStep / kDribble * 0.5);
+        if (v > value) value = v, best = {Move::Keep, -1, x, z};
+    }
+    return best;
+}
+
 std::vector<Send> frame(const Field &f) {
     Team team(f);
-    const Man *holder = nullptr;
-    bool theirs = false;
-    for (const Man &m : f.men) {
-        if (m.id == f.holder) holder = &m;
-        if (m.id == f.last) theirs = m.rival;
-    }
+    const Man *holder = man(f, f.holder), *touched = man(f, f.last);
+    const bool theirs = touched && touched->rival;
     if (!holder) team.chase(theirs);
     else if (holder->rival) team.support(*holder);
     else team.defend(*holder);
