@@ -41,6 +41,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -6214,8 +6215,8 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_equipment.h"
 #include "themed_techniques.h"
 #include "themed_formation.h"
-#include "themed_shop.h"
 #include "themed_items.h"
+#include "themed_shop.h"
 #include "themed_team.h"
 #include "themed_save.h"
 #include "themed_blog.h"

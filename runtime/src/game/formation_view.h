@@ -45,6 +45,7 @@ struct FormShape {
     int item = 0; // 0: no line
     std::string name;
     FormSpot at[kFormEleven];
+    int players = kFormEleven;
 };
 
 struct FormTactic { // of the whole team, used in a match with the team's own TP
@@ -57,6 +58,8 @@ struct FormationView {
     bool ready = false;
     float dark = 0;
     FormMode mode = FormMode::Team;
+    bool four = false;                  // the team of the battles: the first four places, no bench
+    std::string title;                  // the menu's word for it, for that team
     TeamPlayer players[kFormPlaces];    // uid 0: nobody
     int fp[kFormPlaces] = {}, fp_max[kFormPlaces] = {};
     bool refuses[kFormPlaces] = {};     // the carried player cannot go there

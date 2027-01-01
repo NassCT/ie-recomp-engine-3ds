@@ -63,22 +63,22 @@ void sheet_plate(const Sheet &b, SDL_Renderer *renderer, const FormationView &v,
     const bool gains = p.rated && !carried;
     if (gains) std::snprintf(number, sizeof number, p.gain ? "%+d" : "=", p.gain);
     else std::snprintf(number, sizeof number, "%d", p.level);
-    const float nw = b.wide(19, number, Say::Bold) + 1;
+    const float nw = b.wide(20, number, Say::Bold) + 1;
     float end = right - nw;
     if (gains && p.gain) {
         b.box(end - 6, low - 11, nw + 12, 22, p.gain > 0 ? rgba(20, 130, 60) : rgba(196, 40, 34), b.orange ? 0 : 5);
         b.say(end, low, 18, IM_COL32_WHITE, number, nw, 0.5f, Say::Bold), end -= 6;
     } else {
-        b.say(end, low, 19, ink, number, nw, 0, Say::Bold);
+        b.say(end, low, 20, ink, number, nw, 0, Say::Bold);
     }
-    b.say(left, up, 19, ink, p.name.c_str(), right - left, 0, Say::Bold);
+    b.say(left, up, 20, ink, p.name.c_str(), right - left, 0, Say::Bold);
     float at = left;
     if (const char *const sign = sheet_element(p.element)) {
         const ImU32 *const colour = kCard[p.element];
         if (b.orange) b.box(at, low - 9, 18, 18, colour[1]);
         b.mark(sign, at + 9, low, b.orange ? 15 : 17, b.orange ? IM_COL32_WHITE : colour[light ? 1 : 0], b.orange ? colour[1] : ground), at += 23;
     }
-    at += b.say(at, low, 16, soft, kit_position(p.position, false), end - at - 4, 0, b.orange ? Say::Bold : Say::Plain) + 4;
+    at += b.say(at, low, b.orange ? 16 : 17, soft, kit_position(p.position, false), end - at - 4, 0, Say::Bold) + 4;
     float corner = x + 1; // the captain's armband, the story's padlock, the key player's star: after the place, then on the face
     bool beside = !b.orange && end - at >= 17; // the console's letters are wide
     const auto badge = [&](const char *sign) {
@@ -134,7 +134,7 @@ void sheet_shape(const Sheet &b, const FormShape &shape, float x, float y, float
     const float ph = h - 24, pw = ph * 1.5f, px = x + 16, py = y + (b.orange ? 10 : 12);
     const ImU32 dot = chosen || b.orange ? IM_COL32_WHITE : taken ? b.look.accent : b.look.title;
     b.frame(px, py, pw, ph, 1.5f, faded(dot, 0.55f), 4);
-    for (const FormSpot &s : shape.at) b.dl->AddCircleFilled(b.at(px + pw * (0.1f + 0.8f * s.x), py + ph * (0.13f + 0.74f * s.y)), 3 * b.s, dot);
+    for (const FormSpot &s : std::span(shape.at).first(size_t(shape.players))) b.dl->AddCircleFilled(b.at(px + pw * (0.1f + 0.8f * s.x), py + ph * (0.13f + 0.74f * s.y)), 3 * b.s, dot);
     const float left = px + pw + 10;
     b.lines(left, y + h / 2 - (b.orange ? 2 : 0), 20, 23, b.row_ink(chosen, true), shape.name, x + w - (b.orange ? 6 : 12) - left, 2, 0, Say::Bold);
 }
@@ -176,7 +176,8 @@ void sheet_tactics(const Sheet &b, const FormationView &v) {
 
 int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const PageMouse &mouse) {
     Sheet b(mouse);
-    b.ground(ui::L("Formation"), "pitch");
+    const std::string title = v.title.empty() ? ui::L("Formation") : std::string(ui::L("Formation")) + " : " + v.title;
+    b.ground(title.c_str(), "pitch");
     static float mouse_x = 0, mouse_y = 0; // the mouse looks at a formation when it moves
     const bool moved = mouse.inside && (mouse.x != mouse_x || mouse.y != mouse_y);
     if (mouse.inside) mouse_x = mouse.x, mouse_y = mouse.y;
@@ -186,25 +187,28 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
     // After the title: the formation shown, the team's own TP.
     char text[64];
     const float title_x = orange ? 30 : b.glass ? 122 : 160, title_css = orange || !b.glass ? 34 : 38, line = orange ? 29 : 38;
-    float x = title_x + b.wide(title_css, ui::L("Formation"), orange ? Say::Plain : Say::Bold) + 44;
-    std::snprintf(text, sizeof text, "%s %d/%d", ui::L("Team TP"), v.team_tp, v.team_tp_max);
+    float x = title_x + b.wide(title_css, title.c_str(), orange ? Say::Plain : Say::Bold) + 44;
+    if (v.four) text[0] = 0; // their battles have no team TP
+    else std::snprintf(text, sizeof text, "%s %d/%d", ui::L("Team TP"), v.team_tp, v.team_tp_max);
     const float tp_w = std::min(b.wide(21, text, Say::Bold) + 1, 260.0f), tp_x = 1236 - tp_w;
     b.say(tp_x, line, 21, orange || b.glass ? b.look.tp : IM_COL32_WHITE, text, tp_w, 0, Say::Bold);
-    x += b.say(x, line, 25, orange || b.glass ? b.look.gold : IM_COL32_WHITE, v.name.c_str(), std::min(300.0f, tp_x - x - 20), 0, Say::Bold) + 20;
+    x += b.say(x, line, 26, orange || b.glass ? b.look.gold : IM_COL32_WHITE, v.name.c_str(), std::min(300.0f, tp_x - x - 20), 0, Say::Bold) + 20;
     std::string about = v.about; // on one line
     std::replace(about.begin(), about.end(), '\n', ' ');
     b.lines(x, line, 20, 23, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
 
     // The pitch, the way each player would go, the players, the bench.
-    constexpr float px = 44, py = 92, pw = 976, ph = 346, bench = 1040, bench_w = 196;
+    constexpr float px = 44, py = 92, ph = 346, bench = 1040, bench_w = 196;
+    const float pw = v.four ? 1192 : 976, plate_w = v.four ? 212 : kSheetPlateW, plate_h = v.four ? 60 : kSheetPlateH; // room for the four of a battle
     if (orange) b.box(px - 8, py - 8, pw + 16, ph + 16, kEmberDeep);
     sheet_pitch(b, px, py, pw, ph);
-    const team::PitchBox box = {px + 16 + kSheetPlateW / 2, px + pw - 16 - kSheetPlateW / 2, py + 12 + kSheetPlateH / 2, py + ph - 42 - kSheetPlateH / 2, kSheetPlateW + 10, kSheetPlateH + 8};
+    const team::PitchBox box = {px + 16 + plate_w / 2, px + pw - 16 - plate_w / 2, py + 12 + plate_h / 2, py + ph - (v.four ? 12 : 42) - plate_h / 2, plate_w + 10, plate_h + 8};
     const auto spots = team::lay_pitch(v.next, box);
-    sheet_strengths(b, v, spots, py + ph - 19);
+    const size_t players = v.four ? team::kFour : kFormEleven;
+    if (!v.four) sheet_strengths(b, v, spots, py + ph - 19);
     if (v.changes) {
         const auto before = team::lay_pitch(v.now, box);
-        for (size_t i = 0; i < spots.size(); i++) {
+        for (size_t i = 0; i < players; i++) {
             const float dx = spots[i].x - before[i].x, dy = spots[i].y - before[i].y, length = std::hypot(dx, dy);
             if (length < 6) continue;
             for (float d = 0; d < length; d += 11) {
@@ -217,10 +221,14 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
     std::array<int, kFormEleven> order; // the nearest last: they are in front
     for (int i = 0; i < kFormEleven; i++) order[size_t(i)] = i;
     std::sort(order.begin(), order.end(), [&](int a, int c) { return spots[size_t(a)].y < spots[size_t(c)].y; });
-    for (const int i : order) sheet_plate(b, renderer, v, i, spots[size_t(i)].x - kSheetPlateW / 2, spots[size_t(i)].y - kSheetPlateH / 2, kSheetPlateW, kSheetPlateH);
-    b.card(bench, py, bench_w, ph, 10);
-    b.say(bench + 16, py + 24, 23, orange || b.glass ? b.look.gold : b.look.accent, ui::L("Bench"), bench_w - 32, 0, Say::Bold);
-    for (int i = kFormEleven; i < kFormPlaces; i++) sheet_plate(b, renderer, v, i, bench + 14, py + 48 + 59 * float(i - kFormEleven), bench_w - 28, kSheetPlateH);
+    for (const int i : order)
+        if (size_t(i) < players) sheet_plate(b, renderer, v, i, spots[size_t(i)].x - plate_w / 2, spots[size_t(i)].y - plate_h / 2, plate_w, plate_h);
+    if (!v.four) {
+        b.card(bench, py, bench_w, ph, 10);
+        b.say(bench + 16, py + 24, 24, orange ? b.look.gold : b.look.accent, ui::L("Bench"), bench_w - 32, 0, Say::Bold);
+        for (int i = kFormEleven; i < kFormPlaces; i++)
+            sheet_plate(b, renderer, v, i, bench + 14, py + 48 + 59 * float(i - kFormEleven), bench_w - 28, kSheetPlateH);
+    }
 
     // The club's formations.
     constexpr float list = 454, gap = 10, each = (1172 + gap) / kFormColumns;
@@ -237,7 +245,7 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
 
     if (form_dragging(v)) { // a plate that follows the mouse
         const float at_x = (mouse.x - b.ox) / b.s, at_y = (mouse.y - b.oy) / b.s;
-        sheet_plate(b, renderer, v, v.carried, at_x - kSheetPlateW * 0.3f, at_y - kSheetPlateH * 0.6f, kSheetPlateW, kSheetPlateH, true);
+        sheet_plate(b, renderer, v, v.carried, at_x - plate_w * 0.3f, at_y - plate_h * 0.6f, plate_w, plate_h, true);
     }
 
     // The keys, and what opens over the page.

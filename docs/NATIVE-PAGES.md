@@ -225,7 +225,13 @@ The key player is a flag of the player's record (+0x5A, 0x2000). Who may go wher
 eleven, 0x100 not on the bench, 0x200 nowhere else, 1 not in goal. The game checks the team before it closes (`0x1A8690`):
 the page asks it and says so when it refuses. A place left free is filled on the pitch only, which is what that check asks.
 
-Still the game's own screen: the teams kept for Battle and Connect, four a side, and during a match.
+The battles' team (four a side) is the same class with the flag `kAsked + 286`, and our page only in a theme: without one it
+stays the game's screen. Its formation is at the team's +0x24, its four and their places at `kMatch + 0x4CC + 16 * side` (four
+uids, then a byte each at +10), its formations the items of kind 17, ids 101 to 114 (records 50 to 63 of `fmt.pkb`, drawn by
+`fmtsm.dat`), its key player the flag 0x4000. It has no bench and no special tactics. Seen in *Team Ogre Attacks!* (Linux) in
+the four themes, with the buttons, a simulated gamepad and the mouse, at 16:9 and 4:3: a swap, a formation, the key player, a trip to Equipment.
+
+Still the game's own screen: the teams kept for Battle and Connect, and during a match.
 
 ## Techniques
 
@@ -525,6 +531,14 @@ seen: a gamepad, Windows, the three editions, a table given by the story.
 
 All the pages in a row, in German and Japanese, at 1280x720, 960x720 and 640x480: words cut, and one step back to the menu. Each page of the
 field's menu was also opened, left and asked again 4, 12, 22 and 32 pictures after the button, during its fades: it always came back to the menu.
-The speedrun timer is small at the top of a page, beside the pictures per second. Training was seen up to its question only: opened by
-a changed program, the game stops in its own animation, with the themed menus off too (`guest 00dd5518`). Not seen: the capsule machines and
-the names in Japanese, a gamepad, Windows. Still the game's own screens: the four-a-side formations.
+The speedrun timer is small at the top of a page, beside the pictures per second. Training was seen to its end at a real spot
+(Mark's room, step 21600). Opened by a changed program in place of the FFI table, the game stops after the "yes" (`guest 00dd5518`), themed menus
+off too: the scene manager (`*0x08B48980`) keeps a pile for each screen, +0x0C the top one's height, +0x10 the bottom one's. A spot opens 0x6C above and
+0x5D below, (1, 1), and the "yes" takes one off both; the table is above alone, (1, 0), so the bottom one goes below zero. No
+button leads there: the game's scripts always open the two. A whole training was played with a simulated gamepad, back to the
+field and the story, and every page of the field's menu opened, used and left with it. Not seen: the capsule machines and
+the names in Japanese, a real gamepad, Windows.
+
+Items, the shops, Techniques, Formation, Save and the field's menu were put beside IE1's and IE2's in the four themes, at 1280 x 720: same sizes,
+margins, words, colours and sounds. What stays different has a reason: the game's own letters in Arcade, the team's TP and the special tactics, which
+only IE3 has.

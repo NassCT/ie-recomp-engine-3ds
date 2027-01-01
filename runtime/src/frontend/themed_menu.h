@@ -103,7 +103,7 @@ int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const Page
     b.ground(ui::L("Menu"), "player");
 
     // The four, or the team of the wireless games.
-    constexpr float x = 640, w = 604, gap = 14, card = (w - 3 * gap) / 4;
+    constexpr float x = 640, w = 604, gap = 12, card = (w - 3 * gap) / 4;
     const float top = b.orange ? 104 : 112, box_top = b.orange ? 94 : 104;
     if (v.team.shown) sheet_wireless(b, renderer, v.team, x, box_top, w);
     else
@@ -132,27 +132,28 @@ int themed_field_menu(SDL_Renderer *renderer, const FieldMenuView &v, const Page
     if (v.cursor.size() == 1 && last && last->lines.empty()) { // nothing opens beside it: what it is, large
         constexpr float side = 250;
         if (b.orange) sheet_box(b, left, top, side, side, b.look.row);
-        else b.card(left, top, side, side, 10);
-        b.mark(menu_icon(last->item), left + side / 2, top + 106, 132, b.orange ? IM_COL32_WHITE : b.look.accent, b.orange ? b.look.row : b.look.border);
-        b.say(left + 12, top + side - 36, 29, b.orange ? IM_COL32_WHITE : b.look.title, last->label.c_str(), side - 24, 0.5f, Say::Bold);
+        else if (b.glass) b.card(left, top, side, side, 10);
+        else b.box(left, top + 4, side, side, b.look.edge, 10), b.dl->AddRectFilledMultiColor(b.at(left, top), b.at(left + side, top + side), kBar[0], kBar[0], kBar[1], kBar[1]);
+        b.mark(menu_icon(last->item), left + side / 2, top + 106, 132, IM_COL32_WHITE, b.orange ? b.look.row : b.glass ? b.look.border : kBar[1]);
+        b.say(left + 12, top + side - 34, 30, IM_COL32_WHITE, last->label.c_str(), side - 24, 0.5f, Say::Bold);
     }
 
     // Below: the objective, the two points.
-    const float line_y = b.orange ? 556 : 562, line_h = b.orange ? 52 : 60, cy = line_y + line_h / 2;
+    const float line_y = b.orange ? 556 : 560, line_h = b.orange ? 52 : 60, cy = line_y + line_h / 2;
     b.card(44, line_y, 1200, line_h, 9);
     const ImU32 name_ink = b.orange ? b.look.title : b.look.soft, ink = b.orange ? IM_COL32_WHITE : b.look.ink;
     float end = 1222;
     const uint32_t points[2] = {v.prestige, v.friendship};
     for (int i = 1; i >= 0; i--) {
         const std::string number = std::to_string(points[i]);
-        const float nw = b.wide(24, number.c_str(), Say::Bold), lw = b.wide(22, v.points[i].c_str());
-        b.say(end - nw, cy, 24, b.orange ? IM_COL32_WHITE : b.look.title, number.c_str(), nw + 2, 0, Say::Bold);
-        b.say(end - nw - 10 - lw, cy, 22, name_ink, v.points[i].c_str(), lw + 2);
+        const float nw = b.wide(24, number.c_str(), Say::Bold), lw = b.wide(24, v.points[i].c_str());
+        b.say(end - nw, cy, 24, b.orange ? IM_COL32_WHITE : b.look.accent, number.c_str(), nw + 2, 0, Say::Bold);
+        b.say(end - nw - 10 - lw, cy, 24, name_ink, v.points[i].c_str(), lw + 2);
         end -= nw + lw + 38;
     }
     if (!v.objective.empty()) {
-        const float used = b.say(64, cy, 22, sheet_heading(b), ui::L("Objective"), 170, 0, Say::Bold) + 16;
-        b.say(64 + used, cy, 23, ink, on_one_line(v.objective).c_str(), end - 64 - used);
+        const float used = b.say(64, cy, 24, sheet_heading(b), ui::L("Objective"), 170, 0, Say::Bold) + 16;
+        b.say(64 + used, cy, 24, ink, on_one_line(v.objective).c_str(), end - 64 - used);
     }
     b.action(C_B, ui::L("Back"), menu_area({}));
     if (last && last->available && !v.team.shown) b.action(C_A, ui::L("Open"), menu_area(v.cursor));

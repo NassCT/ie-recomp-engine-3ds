@@ -20,7 +20,7 @@ using Memory = button_play::Memory;
 
 constexpr uint32_t kMatch = 0x08B3D6C0u; // the team and its library
 constexpr uint32_t kTeams = kMatch + 0x24u, kTeamSize = 0x4Cu;
-constexpr uint32_t kTeamName = 0, kTeamFormation = 0x22, kTeamEmblem = 0x2D, kTeamCaptain = 0x2E; // of one of the two teams, the first ours
+constexpr uint32_t kTeamName = 0, kTeamFormation = 0x22, kTeamFour = 0x24, kTeamEmblem = 0x2D, kTeamCaptain = 0x2E; // of one of the two teams, the first ours
 
 // A player as their sheet shows them.
 struct Person {
@@ -97,8 +97,9 @@ std::string item_words(uint32_t item); // what the game says of it
 uint32_t our_side(const Memory &m);
 // The team that plays: who has each of its 16 spots, the first eleven on the pitch; 0: nobody.
 uint32_t team_uid(const Memory &m, int spot);
+uint32_t four_uid(const Memory &m, int spot); // of the four who play the battles, in their formation
 
-std::optional<team::Formation> formation(uint32_t number); // from 1
+std::optional<team::Formation> formation(uint32_t number); // from 1, from 101 those of the battles
 
 // The shirt a team wears: its line in the game's list, and which of its looks.
 struct Shirt {

@@ -14,15 +14,15 @@ void sheet_save(const Sheet &b, SDL_Renderer *renderer, const SaveCard &c, const
     const ImU32 strong = b.orange ? IM_COL32_WHITE : b.look.title;
     b.card(x, y, w, h, 12);
     if (lit) b.frame(x - 3, y - 3, w + 6, h + 6, 4, b.look.chosen_edge, 14);
-    const float said = std::min(b.wide(20, note), room * 0.55f);
-    b.say(left, y + 33, 23, b.orange ? b.look.title : b.look.accent, title, room - said - 14, 0, Say::Bold);
-    b.say(right - said, y + 33, 20, b.look.soft, note, said + 1);
+    const float said = std::min(b.wide(20, note), room * 0.6f);
+    b.say(left, y + 32, 24, b.orange ? b.look.title : b.look.accent, title, room - said - 14, 0, Say::Bold);
+    b.say(right - said, y + 32, 20, b.look.soft, note, said + 1);
     char text[64];
     std::snprintf(text, sizeof text, ui::L("Chapter %d"), std::min(c.chapter, 10));
-    const float chapter = std::min(b.wide(24, text, Say::Bold) + 1, room * 0.45f);
-    b.say(right - chapter, y + 82, 24, strong, text, chapter, 0, Say::Bold);
-    b.say(left, y + 82, 30, strong, c.player.c_str(), room - chapter - 16, 0, Say::Bold);
-    b.say(left, y + 121, 21, b.look.soft, c.team.c_str(), room);
+    const float chapter = std::min(b.wide(26, text, Say::Bold) + 1, room * 0.45f);
+    b.say(right - chapter, y + 82, 26, strong, text, chapter, 0, Say::Bold);
+    b.say(left, y + 82, 36, strong, c.player.c_str(), room - chapter - 16, 0, Say::Bold);
+    b.say(left, y + 120, 24, b.look.soft, c.team.c_str(), room);
     for (int i = 0; i < kSaveFaces; i++) {
         const float fx = left + (room - side) / 3 * float(i), fy = y + 146;
         if (b.orange) b.box(fx, fy, side, side, kEmberLine), b.box(fx + 2, fy + 2, side - 4, side - 4, kEmberFace);
@@ -36,10 +36,10 @@ void sheet_save(const Sheet &b, SDL_Renderer *renderer, const SaveCard &c, const
     std::snprintf(members, sizeof members, "%d", c.members);
     const char *const lines[][2] = {{ui::L("Playing time"), time}, {ui::L("Team level"), level}, {ui::L("Players in the club"), members}};
     for (int i = 0; i < 3; i++) {
-        const float cy = y + 283 + 38 * float(i);
-        if (i) b.box(left, cy - 20, room, 1.5f, b.orange ? kEmberLine : b.look.line);
-        b.say(left, cy, 21, b.look.ink, lines[i][0], room * 0.68f);
-        b.say(left + room * 0.68f, cy, 23, strong, lines[i][1], room * 0.32f, 1, Say::Bold);
+        const float cy = y + 282 + 38 * float(i);
+        if (i) b.box(left, cy - 20, room, 2, b.orange ? kEmberLine : b.look.track);
+        b.say(left, cy, 22, b.look.ink, lines[i][0], room * 0.68f);
+        b.say(left + room * 0.68f, cy, 24, strong, lines[i][1], room * 0.32f, 1, Say::Bold);
     }
 }
 
@@ -78,7 +78,7 @@ int themed_save_page(SDL_Renderer *renderer, const SaveView &v, const PageMouse 
     if (open) b.zone(x, y, w, h, kSaveDo);
     if (b.orange) b.box(x - 8, y - 12, w + 16, h + 20, kDsBlack);
     b.row(x, y, w, h, open, open, false);
-    b.say(x + 20, y + h / 2 - (b.orange ? 3 : 0), 30, b.row_ink(open, open), label, w - 40, 0.5f, Say::Bold);
+    b.say(x + 20, y + h / 2 - (b.orange ? 3 : 0), 36, b.row_ink(open, open), label, w - 40, 0.5f, Say::Bold);
 
     b.action(C_B, asking ? ui::L("Cancel") : ui::L("Back"), kSaveBack, v.step != SaveStep::Writing);
     if (open) b.action(C_A, label, kSaveDo);

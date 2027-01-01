@@ -113,7 +113,7 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         std::lock_guard lk(lock_);
         areas_.clear();
     }
-    if (screen_ && !offered()) { // the game's own were asked for meanwhile: its screen is behind, and goes on from there
+    if (screen_ && !(offered() && stays(screen))) { // the game's own were asked for meanwhile: its screen is behind, and goes on from there
         hide();
         closed();
         screen_ = 0;

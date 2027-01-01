@@ -177,12 +177,21 @@ uint32_t our_side(const Memory &m) {
 
 uint32_t team_uid(const Memory &m, int spot) { return m.u16(kMatch + 0x40C + 32 * our_side(m) + 2 * uint32_t(spot)) & 0xFFF; }
 
+uint32_t four_uid(const Memory &m, int spot) {
+    const uint32_t four = kMatch + 0x4CC + 16 * our_side(m);
+    for (uint32_t i = 0; i < 4; i++)
+        if (m.u8(four + 10 + i) == spot + 1) return m.u16(four + 2 * i) & 0xFFF;
+    return 0;
+}
+
 std::optional<team::Formation> formation(uint32_t number) {
     using team::kFormationDrawing, team::kFormationRecord;
     const std::vector<uint8_t> &records = cartridge_file("logic/fmt.pkb"), &drawings = cartridge_file("logic/fmtsm.dat");
-    if (number < 1 || number * kFormationRecord > records.size() || (number + 1) * kFormationDrawing > drawings.size()) return std::nullopt;
-    return team::read_formation(&records[(number - 1) * kFormationRecord], kFormationRecord, &drawings[number * kFormationDrawing],
-                                kFormationDrawing);
+    const bool four = number >= team::kFirstOfFour;
+    const uint32_t line = four ? team::kOfEleven + number - team::kFirstOfFour : number - 1;
+    if (number < 1 || (line + 1) * kFormationRecord > records.size() || (number + 1) * kFormationDrawing > drawings.size()) return std::nullopt;
+    return team::read_formation(&records[line * kFormationRecord], kFormationRecord, &drawings[number * kFormationDrawing],
+                                kFormationDrawing, four ? team::kFour : team::kEleven);
 }
 
 Shirt shirt(const Memory &m, int team) {

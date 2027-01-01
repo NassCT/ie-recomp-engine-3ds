@@ -69,6 +69,29 @@ int main() {
         lay(g, shape);
         CHECK(all_reached(g) && g.role[0] == 1 && g.role[10] == 4 && beside(g, 9, 1, 0) >= kFormEleven);
     }
+    {  // the four of a battle, in each of the cartridge's drawings: no bench, no empty place to go to
+        const int drawn[][4][2] = {{{80, 160}, {80, 112}, {32, 72}, {128, 72}}, {{80, 160}, {80, 112}, {32, 112}, {128, 112}}, {{80, 160}, {80, 72}, {32, 96}, {128, 96}},
+                                   {{80, 160}, {80, 96}, {32, 72}, {128, 120}}, {{80, 160}, {128, 136}, {56, 104}, {128, 72}}, {{80, 160}, {80, 128}, {80, 96}, {80, 72}},
+                                   {{80, 160}, {80, 72}, {40, 128}, {120, 128}}};
+        for (const auto& four : drawn) {
+            team::Formation shape;
+            for (size_t i = 0; i < 4; i++) shape.role[i] = uint8_t(i + 1), shape.x[i] = uint8_t(four[i][0]), shape.y[i] = uint8_t(four[i][1]);
+            Facts g;
+            g.eleven = g.places = team::kFour, g.free = true;
+            for (int i = 0; i < 4; i++) g.players[i].uid = uint16_t(100 + i);
+            lay(g, shape);
+            for (int start = 0; start < 4; start++) {
+                bool seen[4] = {};
+                seen[start] = true;
+                for (int round = 0; round < 4; round++)
+                    for (int i = 0; i < 4; i++)
+                        for (const auto [across, down] : {std::pair(1, 0), std::pair(-1, 0), std::pair(0, 1), std::pair(0, -1)})
+                            if (seen[i]) seen[beside(g, i, across, down)] = true;
+                CHECK(seen[0] && seen[1] && seen[2] && seen[3]);
+            }
+            CHECK(can_swap(g, 0, 3) && !can_swap(g, 0, 4) && !can_swap(g, 0, 12) && !locked(g, 2));
+        }
+    }
     {  // what a change is worth: how good each one is, by role
         Facts g = f;
         for (int i = 0; i < kFormEleven; i++) g.role[i] = uint8_t(!i ? 1 : i < 5 ? 2 : i < 9 ? 3 : 4);
