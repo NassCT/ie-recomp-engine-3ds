@@ -26,7 +26,8 @@ The other screens stay the console's, and all of them with the second window. A 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
 
-The field's menu covers the game's picture and shows the four who walk with the hero (their uids: `kMatch + 0x4CC`, two bytes each); the
+The field's menu covers the game's picture: its lists, and the chosen line on a large card which opens it when clicked (the four who
+walk with the hero were there until 2027-01-01: players took them for buttons); the
 bag that opens it stays the game's. Under a themed page the small screen keeps its place (`covered_until`, `sdl.cpp`). Seen on 2026-12-31: the four looks, its lists by
 button and mouse, the third one with the story's bits put in memory, the openings and closings frame by frame, German in 4:3 and 21:9.
 

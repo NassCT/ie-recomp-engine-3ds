@@ -17,7 +17,6 @@
 #include "frontend/frontend.h"
 #include "hidden_sprites.h"
 #include "native_page.h"
-#include "portrait.h"
 #include "roster.h"
 
 namespace game::field_menu {
@@ -258,28 +257,6 @@ void read_team(const native::Game &game, MenuTeam &out) {
     if (out.emblem.id != kEmblemId + uint32_t(emblem)) out.emblem = team_emblem(emblem), out.emblem.id = kEmblemId + uint32_t(emblem);
 }
 
-constexpr uint32_t kWalkers = roster::kMatch + 0x4CC; // the uids of the four who walk with the hero, two bytes each
-
-void read_walkers(MenuWalker (&out)[4]) {
-    const roster::Shirt shirt = roster::shirt(memory);
-    const auto ours = roster::entries(memory);
-    int n = 0;
-    for (uint32_t i = 0; i < 4; i++) {
-        const uint16_t uid = memory.u16(kWalkers + 2 * i) & 0xFFF;
-        const auto at = std::find_if(ours.begin(), ours.end(), [&](const auto &one) { return one.first == uid; });
-        const std::optional<roster::Person> who = uid && at != ours.end() ? roster::person(memory, at->second) : std::nullopt;
-        if (!who) continue;
-        MenuWalker &w = out[n++];
-        if (w.player.uid != who->uid) w.player = {}, w.player.uid = who->uid, w.player.name = roster::nickname(memory, who->entry);
-        w.player.position = who->position, w.player.element = who->element, w.player.level = who->level;
-        w.fp = who->fp, w.fp_max = who->fp_max, w.tp = who->tp, w.tp_max = who->tp_max;
-        Portrait face;
-        portrait(memory, *who, shirt, true, face);
-        w.player.picture_id = face.id, w.player.picture = std::move(face.picture);
-    }
-    for (; n < 4; n++) out[n] = {};
-}
-
 void read(Ctx *ctx) {
     static FieldMenuView now;
     static bool was_open = false; // the words are read again each time it opens
@@ -291,14 +268,12 @@ void read(Ctx *ctx) {
             now.title = native::text(game, list_of(kMainList)->title);
             for (int i = 0; i < 2; i++) now.points[i] = native::text(game, kPointWords[i]);
             now.objective = objective();
-            for (MenuWalker &who : now.walkers) who = {};
         }
         now.cursor.clear();
         for (uint32_t level = 0; level < depth(); level++) now.cursor.push_back(chosen_at(level));
         now.prestige = memory.u32(kPoints), now.friendship = memory.u32(kPoints + 4);
         now.light = light();
         read_team(game, now.team);
-        read_walkers(now.walkers);
     }
     std::lock_guard lk(g_lock);
     if (open) g_view = now;
