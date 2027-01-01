@@ -297,6 +297,8 @@ struct Gsp : Service {
         const int cur_scale = pica::resolution_scale();
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
+            // (the picture that was in the middle is not to come out of the in-between ones either)
+            if (hold.on(screen)) pica::gpu::drop_waiting_pictures(screen);
             if (!hold.shows(screen, vaddr(lcd[screen].addr))) {
                 lcd_dirty[screen].store(true, std::memory_order_release);
                 continue;

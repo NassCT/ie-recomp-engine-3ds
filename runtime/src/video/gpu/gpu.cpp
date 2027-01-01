@@ -4222,6 +4222,14 @@ SDL_GPUTexture *screen_frame(int screen, int *width, int *height, bool *solid_bl
     return t;
 }
 
+void drop_waiting_pictures(int screen) {
+    if (!ok.load(std::memory_order_acquire)) return;
+    SDL_LockMutex(lcd_lock);
+    Queue &q = motion[screen & 1].queue;
+    q.reset(), q.shown = false;
+    SDL_UnlockMutex(lcd_lock);
+}
+
 SDL_GPUTexture *screen_frame_now(int screen, int *width, int *height, bool *solid_black) {
     if (!ok.load(std::memory_order_acquire) || !rate_shown.load(std::memory_order_acquire)) return nullptr;
     SDL_LockMutex(lcd_lock);

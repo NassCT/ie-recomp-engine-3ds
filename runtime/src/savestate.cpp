@@ -506,12 +506,13 @@ bool load_slot(int slot) {
         say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     }
-    if (!apply(payload, &before, error)) {
+    const bool applied = apply(payload, &before, error);
+    hle::gsp_hold_picture(); // (the state taken just before comes back in the middle of a picture too)
+    if (!applied) {
         LOG("state: slot %d cannot be loaded (%s)", slot, error.c_str());
         say(slot_message(L("Slot %d: damaged file"), slot));
         return true; // the game was brought back as it was: its threads are new all the same
     }
-    hle::gsp_hold_picture();
     LOG("state: slot %d loaded", slot);
     notify(Event::Loaded, slot);
     say(slot_message(L("Slot %d loaded"), slot));

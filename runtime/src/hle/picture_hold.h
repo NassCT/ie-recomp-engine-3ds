@@ -21,6 +21,7 @@ public:
         cleared_.clear(), passed_.clear(), whole_.clear();
     }
     bool on() const { return left_[0] || left_[1]; }
+    bool on(int screen) const { return left_[size_t(screen)] != 0; }
 
     // The game clears memory from `start` on: a picture begins there.
     void clears(uint32_t start) {
