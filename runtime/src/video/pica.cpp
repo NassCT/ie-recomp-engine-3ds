@@ -892,14 +892,16 @@ void draw_falling() {
     draw_fills_screen = filled, draw_anchor = anchor;
     std::memcpy(regs, kept, sizeof kept);
 }
-// The box of a 2D draw on the touch screen, for the columns its page draws on (page_columns.h). In widescreen only.
+// The box of a 2D draw on the touch screen, for the columns its page draws on (page_columns.h), in widescreen only, and for
+// a page of Inazuma Eleven GO over a match.
 class PageDraw {
 public:
     void start() {
         int margin = 0, scale = 1;
         requested_enhancement(&margin, &scale);
-        flat_ = margin > 0 && current_target_geometry().screen == ScreenKind::Bottom;
-        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f;
+        wide_ = margin > 0;
+        flat_ = (wide_ || !flat_pitch_supported()) && current_target_geometry().screen == ScreenKind::Bottom;
+        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f, alpha_ = 1.0f;
     }
     void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         if (!flat_) return;
@@ -910,13 +912,17 @@ public:
             }
             xlo_ = std::min(xlo_, v->a[POS]), xhi_ = std::max(xhi_, v->a[POS]);
             ylo_ = std::min(ylo_, v->a[POS + 1]), yhi_ = std::max(yhi_, v->a[POS + 1]);
+            alpha_ = std::min(alpha_, v->a[COLOR + 3]);
         }
     }
     void finish() {
         if (flat_ && xlo_ <= xhi_) {
-            page_columns.add(xlo_, xhi_, ylo_, yhi_);
+            if (wide_) page_columns.add(xlo_, xhi_, ylo_, yhi_);
             // (the first stage of the combiner reads the first texture: not a veil of one colour)
-            covered.add(xlo_, xhi_, ylo_, yhi_, (regs[0xC0] & 0xF) == 3 || ((regs[0xC0] >> 4) & 0xF) == 3);
+            const bool picture = (regs[0xC0] & 0xF) == 3 || ((regs[0xC0] >> 4) & 0xF) == 3;
+            const float alpha = alpha_ * float(1u << ((regs[0xC4] >> 16) & 3)); // (the stage's scale: GO's 0.5 is all of it)
+            covered.add(xlo_, xhi_, ylo_, yhi_, picture,
+                        picture && alpha > 0.99f && !flat_pitch_supported() && CoveredScene::whole(xlo_, xhi_, ylo_, yhi_) && solid());
         }
         flat_ = false;
     }
@@ -924,8 +930,14 @@ public:
     CoveredScene covered;
 
 private:
-    bool flat_ = false;
-    float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0;
+    static bool solid() {
+        const uint32_t size = regs[TEX0_DIM], width = (size >> 16) & 0x7FF, height = size & 0x7FF;
+        const uint32_t at = to_virtual(regs[TEX0_ADDR] << 3), bytes = width * height * 4;
+        const bool there = at && mem::is_committed(at) && mem::is_committed(at + bytes - 1);
+        return solid_picture(there ? mem::ptr(at) : nullptr, width, height, regs[TEX0_FORMAT] & 0xF);
+    }
+    bool flat_ = false, wide_ = false;
+    float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0, alpha_ = 1;
 } page_draw;
 
 // Rounder models (round_models.h): the command list is read once to know all its triangles, then again to draw them.

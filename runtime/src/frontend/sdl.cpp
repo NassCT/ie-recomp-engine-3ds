@@ -122,8 +122,17 @@ SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
-std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them
-void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3)), std::memory_order_relaxed); }
+// 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them, 16: to touch anywhere, 32: the
+// two screens are one picture
+std::atomic<uint8_t> go_bottom{0};
+uint8_t go_top[go_screens::kAcross * go_screens::kDown * 4]; // the top screen's places, on the game's thread
+void go_top_seen(const uint8_t *places) { std::memcpy(go_top, places, sizeof go_top); }
+void go_bottom_seen(const uint8_t *places) {
+    const go_screens::Look look = go_screens::look(places);
+    go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3) | (look.anywhere << 4) |
+                            ((!look.behind && go_screens::one_picture(go_top, places)) << 5)),
+                    std::memory_order_relaxed);
+}
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -1269,6 +1278,7 @@ struct Layout {
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
     bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
     bool film_words = false;           // ... one of its films, its words on the bottom screen
+    bool one_picture = false;          // ... one of its pages, over the two screens
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
@@ -1397,6 +1407,7 @@ struct Layout {
         in.top_3d_focus = top_3d_focus;
         in.action_first = action_first;
         in.film_words = film_words;
+        in.one_picture = one_picture;
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
@@ -2148,7 +2159,8 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
     }
     if (screen == 0) title_capture.frame(top_frames, rgba, width, height);
     const bool black = is_rgba_solid_black(rgba, width, height);
-    if (screen == 1 && go_watched.load(std::memory_order_relaxed)) go_bottom_seen(go_screens::look(rgba, width, height));
+    if (go_watched.load(std::memory_order_relaxed))
+        if (uint8_t places[sizeof go_top]; go_screens::read(rgba, width, height, places)) (screen ? go_bottom_seen : go_top_seen)(places);
     std::lock_guard lk(frame_lock);
     frames[screen].assign(rgba, rgba + size_t(width) * height * 4);
     frame_width[screen] = width, frame_height[screen] = height;
@@ -2747,8 +2759,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (known && std::strcmp(known->game, "iego") == 0) {
         layout.action_first = true;
         go_watched = true;
-        pica::gpu::watch_bottom_screen(go_screens::kAcross, go_screens::kDown,
-                                       [](const uint8_t *rgba) { go_bottom_seen(go_screens::look(rgba)); });
+        pica::gpu::watch_screen(0, go_screens::kAcross, go_screens::kDown, go_top_seen);
+        pica::gpu::watch_screen(1, go_screens::kAcross, go_screens::kDown, go_bottom_seen);
     }
     refresh_phone_window();
     layout.update();
@@ -3226,6 +3238,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
     // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    uint64_t go_one_picture_since = 0; // the two screens became one picture, or two again, but not yet in the window
     uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
@@ -5689,6 +5702,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else if (!dialogue_answers.empty()) {
                 in.touching = false;
             }
+            // GO: before a match, pages that only the stylus leaves. A does it as well, and a click anywhere.
+            if (layout.action_first && !in.touching) {
+                const bool anywhere = go_bottom.load(std::memory_order_relaxed) & 16;
+                if (anywhere && (mouse_down || (in.buttons & BTN_A))) in.touching = true, in.touch_x = 160, in.touch_y = 120, in.touch_beside = 0;
+                else if (layout.one_picture && (in.buttons & BTN_A)) in.touching = true, in.touch_x = 290, in.touch_y = 224, in.touch_beside = 0; // « Next »
+            }
             {
                 std::lock_guard lk(input_lock);
                 current_input = in;
@@ -5942,6 +5961,13 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
             const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
                                 (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+            if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
+                go_one_picture_since = 0;
+            } else if (!go_one_picture_since) {
+                go_one_picture_since = SDL_GetTicks();
+            } else if (SDL_GetTicks() - go_one_picture_since >= 50) { // (the two screens' pictures may be a frame apart)
+                layout.one_picture = one, go_one_picture_since = 0, need_layout = true;
+            }
             if (!narrow) go_narrow_since = 0;
             else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
         }
