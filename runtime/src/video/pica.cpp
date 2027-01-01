@@ -449,7 +449,7 @@ std::vector<AnchoredBox> centered;
 // picture drawn out at least four times. A panel over half the screen has a picture of its size.
 bool half_band(const std::vector<const Vertex *> &tris, float ylo, float yhi) {
     const TargetGeometry tg = current_target_geometry();
-    if (tg.screen != ScreenKind::Bottom || !(regs[TEX_CONFIG] & 1)) return false;
+    if (tg.screen != ScreenKind::Bottom || !(regs[TEX_CONFIG] & 1) || tris.size() != 6) return false; // one quad
     const bool left = std::fabs(ylo + 1.0f) < 0.01f && std::fabs(yhi) < 0.005f;
     const bool right = std::fabs(yhi - 1.0f) < 0.01f && std::fabs(ylo) < 0.005f;
     if (!left && !right) return false;
