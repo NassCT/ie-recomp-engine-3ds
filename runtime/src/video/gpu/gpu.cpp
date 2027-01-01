@@ -3515,12 +3515,14 @@ void end_draw() {
     }
 }
 
-// A black opaque rectangle over the whole small screen: IE3 hides the small screen with one during the 3D scenes of a match.
+// A black opaque rectangle over a whole screen: IE3 hides the small screen with one during the 3D scenes of a match, and
+// the map's screen before a film (the film and its words are on the touch screen), then draws nothing more there.
 bool black_veil(const DrawRec &d) {
-    if (!d.veil || d.count != 6 || d.color->screen != ScreenKind::Bottom) return false;
-    if (!top_has_3d()) return false; // a fade between two menus: the large screen must not change place for it
+    const bool top = d.color->screen == ScreenKind::Top;
+    if (!d.veil || d.count != 6 || (!top && d.color->screen != ScreenKind::Bottom)) return false;
+    if (top == top_has_3d()) return false; // a fade between two menus: the large screen must not change place for it
     // the part of the target the console shows: its memory can be larger
-    const float shown_w = float(240 * d.color->scale), shown_h = float(320 * d.color->scale);
+    const float shown_w = float(240 * d.color->scale), shown_h = float((top ? 400 : 320) * d.color->scale);
     const auto covers = [&](float x, float y, float w, float h) { return x <= 0 && y <= 0 && x + w >= shown_w && y + h >= shown_h; };
     if (!covers(d.viewport.x, d.viewport.y, d.viewport.w, d.viewport.h)) return false;
     if (!covers(float(d.scissor.x), float(d.scissor.y), float(d.scissor.w), float(d.scissor.h))) return false;
