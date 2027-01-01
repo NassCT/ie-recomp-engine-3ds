@@ -297,6 +297,7 @@ struct ScreenLayoutInput {
     // the first place in every layout, and the small screen stays at the top, off the dialogues and the task's line.
     bool action_first = false;
     bool film_words = false; // ... and the bottom screen has a film's words only: over the film's lower edge, as subtitles
+    bool one_picture = false; // ... and the two screens are one tall page: whole, in the middle of the window
     bool pip = true;
     bool small_left = true;      // hybrid: the small screen on the window's left (video.wide_side), as on DS
     bool hide_blank_pip = false; // auto-hide solid-black secondary PiP in Single layout only
@@ -386,6 +387,16 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         out.shown[secondary] = false;
         out.first = primary;
         out.framed = false;
+        return out;
+    }
+
+    if (in.one_picture) {
+        // in the window's shape, and not in the page's: nothing else of the game changes size around it
+        const float shape = shape_width(in.widescreen_shape);
+        out.h = 2.0f * H;
+        out.w = in.layout == "stacked" ? std::max(W[0], W[1]) : std::max(2.0f * (shape > 0.0f ? shape : 428.0f), W[0]);
+        for (int i = 0; i < 2; i++) out.rect[i] = {(out.w - W[i]) * 0.5f, H * float(i), W[i], H};
+        out.first = 1;
         return out;
     }
 

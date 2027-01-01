@@ -672,7 +672,7 @@ void submit(SDL_GPUCommandBuffer *cmd) {
                   wait_fence, release_fence);
 }
 
-// ---- the bottom screen's picture, read at a few places (watch_bottom_screen) ----
+// ---- the screens' pictures, read at a few places (watch_screen) ----
 
 struct Watch {
     uint32_t w = 0, h = 0;
@@ -680,9 +680,9 @@ struct Watch {
     SDL_GPUTexture *tex = nullptr;
     SDL_GPUTransferBuffer *tb = nullptr;
     SDL_GPUFence *fence = nullptr; // a reading under way
-} watch;
+} watches[2];
 
-void close_watch() {
+void close_watch(Watch &watch) {
     if (watch.fence) SDL_WaitForGPUFences(dev, true, &watch.fence, 1), SDL_ReleaseGPUFence(dev, watch.fence);
     if (watch.tb) SDL_ReleaseGPUTransferBuffer(dev, watch.tb);
     if (watch.tex) SDL_ReleaseGPUTexture(dev, watch.tex);
@@ -690,7 +690,7 @@ void close_watch() {
 }
 
 // Takes the last reading if it is there, then starts one of `shown`: one at a time.
-void watch_picture(SDL_GPUTexture *shown, int width, int height) {
+void watch_picture(Watch &watch, SDL_GPUTexture *shown, int width, int height) {
     if (!watch.seen) return;
     const uint32_t bytes = watch.w * watch.h * 4;
     if (watch.fence) {
@@ -2625,7 +2625,7 @@ void shutdown() {
     if (!dev) return;
 
     in_flight.drain(0, wait_fence, release_fence);
-    close_watch();
+    for (Watch &w : watches) close_watch(w);
     if (upload_tb) SDL_ReleaseGPUTransferBuffer(dev, upload_tb), upload_tb = nullptr;
     upload_tb_cap = 0;
     if (download_tb) SDL_ReleaseGPUTransferBuffer(dev, download_tb), download_tb = nullptr;
@@ -4044,7 +4044,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         if (q_mid_tex[m]) blit(src->twins[m], q_mid_tex[m]);
     if (queue && q_slot_tex) blit(shown, q_slot_tex);
     submit(cmd);
-    if (scr == ScreenKind::Bottom) watch_picture(lcd_target, w, h); // (still counted in lcd_blits_in_flight)
+    if (scr == ScreenKind::Bottom || (scr == ScreenKind::Top && !top_has_3d())) watch_picture(watches[scr == ScreenKind::Bottom], lcd_target, w, h); // (still counted in lcd_blits_in_flight)
     release_staging_busy(rows_tex); // (copied with cycling: its next use doesn't wait on this one)
 
     SDL_LockMutex(lcd_lock);
@@ -4090,8 +4090,8 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     return true;
 }
 
-void watch_bottom_screen(int width, int height, ScreenPlaces seen) {
-    watch.w = uint32_t(width), watch.h = uint32_t(height), watch.seen = seen;
+void watch_screen(int screen, int width, int height, ScreenPlaces seen) {
+    watches[screen].w = uint32_t(width), watches[screen].h = uint32_t(height), watches[screen].seen = seen;
 }
 
 void before_cpu_read(uint32_t addr, uint32_t size) {
