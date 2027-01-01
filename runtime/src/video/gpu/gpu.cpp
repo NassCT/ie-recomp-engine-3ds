@@ -2964,6 +2964,8 @@ void begin_draw() {
         return u.tev_op[0][part] == 1 && u.tev_op[0][part + 2] == 0 && (from == 0x30 || from == 0x03) && with == 0;
     };
     d.veil = over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_by_tex0(0) && vertex_by_tex0(1) ? tex0_cover : Cover::No;
+    const uint32_t source = (k.blend_cfg >> 16) & 15;
+    if (d.veil == Cover::White && k.blend && source != 1 && source != 6) d.veil = Cover::Opaque; // white times what is there is not white
     const auto vertex_alone = [&](int part) { return u.tev_op[0][part] == 0 && (u.tev_src[0][part] & 0xF) == 0; };
     d.fade = !flat_pitch_supported() && over && (k.color_mask & 7) == 7 && stages == 1 && !fog && vertex_alone(0) && vertex_alone(1) ? float(1 << (u.tev_op[0][3] & 3)) : 0.0f;
     k.frag_variant = static_cast<uint8_t>(frag_variant);
