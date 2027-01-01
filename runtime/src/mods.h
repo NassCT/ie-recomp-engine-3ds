@@ -58,7 +58,8 @@ Discovery discover(const std::filesystem::path &data_dir, const std::string &gam
                    const std::filesystem::path &ini_path = {},
                    const std::optional<std::string> &override_list = std::nullopt);
 
-void apply(Dump &dump, const std::string &game, uint64_t program_id);
+// `under`: a folder laid out as a mod, under all of them (game/other_versions.h); empty: none.
+void apply(Dump &dump, const std::string &game, uint64_t program_id, const std::filesystem::path &under = {});
 
 // What apply() put over the game: the folders in order, and their files' names, sizes and dates. Two starts
 // with the same text play the same game.

@@ -9,6 +9,7 @@
 #include "game/closed_services.h"
 #include "game/go_walk.h"
 #include "game/link_plus.h"
+#include "game/other_versions.h"
 #include "game/one_eye.h"
 #include "game/wide_field.h"
 #include "game/save_store.h"
@@ -101,7 +102,7 @@ void game_main(const char *dump_path) {
     if (auto id = peek_program_id(dump_path)) update = frontend::update_for(*id);
     open_dump(dump_path, update);
     const frontend::KnownDump *known = frontend::find_dump(dump().program_id());
-    mods::apply(dump(), known ? known->game : "", dump().program_id());
+    mods::apply(dump(), known ? known->game : "", dump().program_id(), game::other_versions::tables(dump(), dump().program_id()));
     mem::init();
     if (!game_code::linked()) { // the clockwork program: the game's code is its module
         std::string why;
@@ -117,6 +118,7 @@ void game_main(const char *dump_path) {
         game::one_eye::install();
         game::closed_services::install();
         game::link_plus::install();
+        game::other_versions::install();
         game::wide_field::install();
     }
     if (known && std::string(known->game) == "iego") {

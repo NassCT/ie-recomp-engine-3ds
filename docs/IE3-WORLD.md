@@ -51,6 +51,10 @@ u8 argument, u8 size (header included).
     from is not known. The player then waits in a place, and may ask for up to three short matches in a row.
   - **Capsule machines**: `CapsulePoint.dat`, 36 bytes a machine (name, then level). A player of machine 1 joined
     at its level, 8.
+  - **Teams of the transfers**: `HeadhuntList.dat` (not per language), 64 lines of 4 bytes, the team for version 0 then for
+    version 1, 0 after the last. The save opens a team at `0x08B40A60` + 0x4F0 (a bit a team; file: 0x508), set by the script opcode
+    `0x4068`; its neighbour `0x40C9` sets "met" (+0x4F8). In every version only Team D is opened by the story before its last
+    chapter's matches; the other lines are opened from variables (script 39010000, not read further).
   - Byte 0x2B is 0x12 for every player who waits somewhere through one of the two terminals; on those lines 0x26 is the
     price line. In Team Ogre Attacks! the 247 transfers all have line 10; the relations map's players have 201 or 251,
     which are not their price; 25 others have 252 or 254, not understood. The lines from 215 on of `HeadhuntData.dat` are all (5, 10): filler.
@@ -109,8 +113,24 @@ elsewhere (`inazuma3` tree, French names):
 | 7, 9 | second reward: Rayon X (249) | Mâchoires doubles (239) |
 | 8, 11 | second reward: Blizzard enflammé (751) | Blizzard enflammé (749) |
 
-The team index lists the opponent of 6, 4 in the same way (its line 67). No condition on the version was found in the
-story scripts; board 9 has no `B` file in this tree.
+The team index lists the opponent of 6, 4 in the same way (its line 67). The scripts ask for the version with the
+opcode `0x40D2` (0: Lightning Bolt, 1: Bomb Blast): the last chapter's match, for one, is against the Apostles from the Sky or the
+Devil Army Z; board 9 has no `B` file in this tree.
+
+**The archives are the same** (en/fr/de cartridges of Team Ogre Attacks!, Bomb Blast and Lightning Bolt, read 2027-01-01): each holds the
+`inazuma3` and the `inazuma3_ogre` trees, 19,489 files in common, and differs only by its videos (5 a language for Ogre, 4 for the
+two others). What a version lacks is not offered, rather than missing.
+
+**Team Ogre Attacks! plays both matches of the last chapter but never offers those 22 players** (3401 to 3411, 3421 to 3431): their way to
+join in `usearch.dat` is 0xFC where the `inazuma3` tree has 10, team 29 (the Ogres) has the line of `HeadhuntList.dat` that was theirs, and the
+scripts of the two matches lost their `0x4068`. `runtime/src/game/other_versions.h` puts the three back, on trial (`NTR_TRIALS=1`,
+`[game] other_versions = true`): the two tables from the player's cartridge, under the mods, and the teams met added to the screen's list,
+not to the save. Seen on 2027-01-01 (French, Linux, a save of chapter 11): both teams listed, an Apostle paid (points and score put in
+memory), met at the port, his match, joined, saved; the save then opened and saved again with the option off, the player still there.
+Known: what the terminal says once he is paid (where he waits) is in Japanese, as this tree's texts of these 22 scripts end
+untranslated; the `inazuma3` tree has them translated. Not seen: a Devil recruited, the other languages, Windows.
+
+Also theirs alone: 31 opponents of the friendly boards of `inazuma3` are not on those of Ogre, which has 38 of its own.
 
 The number of shops is 50. 42 have a counter (the script 350704NN); the 8 others are sold by a character: his script
 36MMMMNN (model, number) calls `0x307E` with 10, then the shop, and the map's script 3502xxxx places him. All 50 were

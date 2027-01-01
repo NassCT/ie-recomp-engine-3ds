@@ -119,6 +119,7 @@ add_library(runtime OBJECT
     runtime/src/game/game_settings.cpp
     runtime/src/game/closed_services.cpp
     runtime/src/game/link_plus.cpp
+    runtime/src/game/other_versions.cpp
     runtime/src/game/one_eye.cpp
     runtime/src/game/wide_field.cpp
     runtime/src/game/go_walk.cpp
@@ -1576,6 +1577,15 @@ else()
     target_compile_options(test_link_plus PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME test_link_plus COMMAND test_link_plus)
+
+add_executable(test_other_versions runtime/tests/test_other_versions.cpp)
+target_include_directories(test_other_versions PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_other_versions PRIVATE /W4)
+else()
+    target_compile_options(test_other_versions PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_other_versions COMMAND test_other_versions)
 
 add_executable(test_go runtime/tests/test_go.cpp)
 target_include_directories(test_go PRIVATE runtime/src)

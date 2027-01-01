@@ -348,7 +348,7 @@ std::string applied;
 }
 const std::string &applied_print() { return applied; }
 
-void apply(Dump &dump, const std::string &game, uint64_t program_id) {
+void apply(Dump &dump, const std::string &game, uint64_t program_id, const fs::path &under) {
     std::error_code ec;
     fs::create_directories(platform::data_dir() / "mods", ec); // so it's there to find
 
@@ -368,6 +368,7 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     for (const fs::path &m : disc.enabled_mods) g_in_use.push_back(read_mod(m));
     // each mod's files, then those of its chosen options (options/<id>/<choice>/), which win over them
     std::vector<fs::path> enabled = std::move(disc.layers);
+    if (!under.empty()) enabled.insert(enabled.begin(), under);
     for (const fs::path &layer : enabled)
         if (layer.parent_path().parent_path().filename() == "options")
             LOG("mods: option files from %s", layer.string().c_str());
