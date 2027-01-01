@@ -160,8 +160,9 @@ The code is `runtime/src/video/daylight.h` (places, hours), `weather.h` (what is
 **Where something is added.** The scene must be the field (`0x08B1E465` = 3) and the map in memory (`0x08B38008`)
 must be the one the minimap names (`0x08B37EC8`). The closing scenes never name theirs, so they stay whole, native snow
 included. Then the map must be in the table of `daylight::place_of`: every one of them was opened and looked at.
-Interiors, caves, towers, the Sea Turtle's path, Mount Magnitude and the maps not seen are left out, and an unknown map
-stays as it is. A place painted in the evening or at night keeps its hour, and the added weather takes its light.
+The six open stadiums are in it too, for the story scenes before and after a match (`daylight::stadium`, maps `mr..i..`),
+and their stands and benches (`mr88i04` to `06`), which the minimap never names: no snow lies there, as in the match. Interiors, caves, towers, the Sea Turtle's path
+and stadium, Mount Magnitude and the maps not seen are left out, and an unknown map stays as it is. A place painted in the evening or at night keeps its hour, and the added weather takes its light.
 Story scenes with dialogue, the bag and the menus are drawn over the weather, never under it.
 
 **In the matches** the scene is 2, and the record of the stadium played in (`0x08B44340`) starts with the name of its

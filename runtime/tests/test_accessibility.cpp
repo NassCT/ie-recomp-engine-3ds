@@ -100,6 +100,18 @@ void test_daltonization_helps() {
         if (!(after > before * 1.15)) std::printf("  %s: %.4f -> %.4f\n", c.what, before, after);
         expect(after > before * 1.15, c.what);
     }
+    // What was already told apart stays so: blue and yellow shirts, the red ring on the green
+    // pitch, the blue and the red teams.
+    const uint32_t kept[][2] = {{argb(30, 90, 200), argb(235, 200, 40)}, {argb(190, 25, 50), argb(45, 125, 40)},
+                                {argb(45, 80, 160), argb(165, 50, 50)}};
+    for (const auto& p : kept) {
+        ColorMatrixFilter fix;
+        fix.set(correction(ColorFilter::Tritanopia));
+        const double before = seen_distance(ColorFilter::Tritanopia, p[0], p[1]);
+        const double after = seen_distance(ColorFilter::Tritanopia, fix.apply(p[0]), fix.apply(p[1]));
+        if (!(after > before * 0.85)) std::printf("  kept: %.4f -> %.4f\n", before, after);
+        expect(after > before * 0.85, "tritanopia: what was told apart stays so");
+    }
 }
 
 void test_flash_limiter() {

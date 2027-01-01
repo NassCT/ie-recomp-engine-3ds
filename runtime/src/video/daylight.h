@@ -40,6 +40,12 @@ inline bool among(std::string_view list, std::string_view name) {
     return false;
 }
 
+// The seats and the benches of the open stadiums: a story scene goes there and back, the minimap stays on the pitch.
+inline bool stands(std::string_view map) { return among(" mr88i04 mr88i05 mr88i06 ", map); }
+// The open stadiums outside of a match: their story scenes. Left out, as in the matches: the Turtle's, the Ogres', the
+// last fields.
+inline bool stadium(std::string_view map) { return among(" mr20i04 mr21i03 mr29i01 mr30i01 mr31i01 mr32i01 ", map) || stands(map); }
+
 // Each map was opened in the game and looked at. Left out on purpose: the interiors, caves and towers; the Sea Turtle's
 // path (mr33b11 to b20), where the game draws its own mist; Mount Magnitude; the maps not seen. An unknown map stays
 // as it is.
@@ -54,7 +60,7 @@ inline Place place_of(std::string_view map) {
         " mr33b07 mr33b08 mr88b40 mr88b41 mr88b42 mr88b51 ";
     constexpr std::string_view evening = " mr02b91 mr14b01 mr14b02 mr28b01 mr28b02 mr88b02 mr88b03 ";
     constexpr std::string_view night = " mr10b03 mr16b01 mr16b02 mr16b03 mr20b02 mr88b01 ";
-    return among(day, map) ? Place::Day : among(evening, map) ? Place::Evening : among(night, map) ? Place::Night : Place::None;
+    return among(day, map) || stadium(map) ? Place::Day : among(evening, map) ? Place::Evening : among(night, map) ? Place::Night : Place::None;
 }
 // The snow country: the changing weather brings snow there rather than rain.
 inline bool cold(std::string_view map) { return map.substr(0, 5) == "mr10b" || among(" mf18g01 mf30g01 mf33g01 mf64g01 mf71g01 ", map); }
@@ -83,7 +89,7 @@ struct Where {
 
 // Where the world on the lower screen is. The closing scenes go through the maps without naming them on the minimap:
 // there the game directs everything, its own falling snow at the Alpine school and the Northern Ridge included, and
-// nothing is added.
+// nothing is added. The stands alone are known without their name.
 template <class Mem>
 Where where(const Mem &m) {
     if (!m.readable(kScene, 1)) return {};
@@ -95,11 +101,9 @@ Where where(const Mem &m) {
         return w;
     }
     if (m.u8(kScene) != kFieldScene || !m.readable(kMap, 8) || !m.readable(kMapLabel, 7) || m.u8(kMap + 7) != 0) return {};
-    Where w;
-    for (uint32_t i = 0; i < w.map.size(); i++) {
-        w.map[i] = char(m.u8(kMap + i));
-        if (w.map[i] != char(m.u8(kMapLabel + i))) return {};
-    }
+    Where w, label;
+    for (uint32_t i = 0; i < w.map.size(); i++) w.map[i] = char(m.u8(kMap + i)), label.map[i] = char(m.u8(kMapLabel + i));
+    if (w.map != label.map && !(stands(w.name()) && stadium(label.name()))) return {};
     w.place = place_of(w.name());
     return w;
 }

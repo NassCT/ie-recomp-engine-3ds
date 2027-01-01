@@ -73,9 +73,10 @@ inline Mat3 multiply(const Mat3& a, const Mat3& b) {
 }
 
 // Where the lost difference goes: for red-green losses, into green and blue; for blue-yellow
-// (tritanopia), into red and green.
+// (tritanopia), into the brightness: what loses blue turns darker and what loses yellow lighter,
+// so that a blue shirt and a yellow one stay as far apart as they were.
 inline Mat3 error_shift(ColorFilter f) {
-    if (f == ColorFilter::Tritanopia) return {1, 0, 0.7f, 0, 1, 0.7f, 0, 0, 0};
+    if (f == ColorFilter::Tritanopia) return {0, 0, 0.3f, 0, 0, -0.7f, 0, 0, 0};
     return {0, 0, 0, 0.7f, 1, 0, 0.7f, 0, 1};
 }
 
