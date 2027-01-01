@@ -428,6 +428,9 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
         Rect &inset = out.rect[small];
         inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, in.pip_size, out.w, out.h, W[small], H);
         if (page && in.pip && !in.hide_blank_pip) {
+            // GO's pages have the figures on the top screen: as large as the page leaves room for
+            if (automatic && in.action_first)
+                inset = pip_rect_from_params(in.pip_spot, in.pip_x, in.pip_y, std::max(in.pip_size, 45), out.w, out.h, W[small], H);
             if (const float most = out.w - W[big] * kSmallest - 8.0f; automatic && inset.w > most) {
                 const float h = inset.h * most / inset.w;
                 inset = {inset.x + inset.w - most, inset.y + inset.h - h, most, h};
@@ -435,13 +438,15 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
             out.rect[big] = beside_pip(out.rect[big], inset, out.w);
         } else if (automatic && in.film_words && small == 1) {
             // their lines are all between these rows of the bottom screen; what is left out is black
-            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f;
+            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f; // as go_screens::kWordsFrom, kWordsTo
             const float wide = W[1] * kTall / kRows;
             out.src[1].y = kFrom, out.src[1].h = kRows;
             inset = {(out.w - wide) / 2, H - kTall - 4.0f, wide, kTall};
             out.alpha[1] = 0.85f;
         } else if (automatic && in.action_first) {
             inset = raised_pip(inset, 1.0f);
+            // a match has its two buttons to touch in the upper right corner
+            if (big == 1) inset.x = out.w - inset.x - inset.w;
         } else if (big == 1 && automatic && in.pip_up > 0.0f) {
             inset = raised_pip(inset, in.pip_up);
         }

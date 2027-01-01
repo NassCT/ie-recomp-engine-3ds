@@ -122,8 +122,8 @@ SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
-std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words
-void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2)), std::memory_order_relaxed); }
+std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them
+void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3)), std::memory_order_relaxed); }
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -2323,6 +2323,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+        pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
         pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
         pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
@@ -2675,6 +2676,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_hud_scale(float(s.hud_size) / 100.0f);
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
+    pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
+    pause_menu::set_ie3_rows(!(known && std::strcmp(known->game, "iego") == 0));
     pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
     pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
@@ -3204,6 +3207,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
+    // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
@@ -5303,7 +5308,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (rewind_held()) speedrun::assist("rewind");
             if (ff_active) speedrun::assist("fast_forward");
         }
-        speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
+        speedrun::frame(s.speedrun_timer && pause_menu::ie3_rows(), s.match_stats && pause_menu::ie3_rows(), last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
                         paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
 
@@ -5885,7 +5890,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 last_focus_bot_serial = si.bottom_serial;
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
-                const bool top_3d = si.top_3d_draws > 0 && bot_frames_without_top < kStaleScreenFrames;
+                const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws,
+                                                                                   (go_bottom.load(std::memory_order_relaxed) & 1) && !screen_solid_black[1]); // a page that fades is still one
+                const bool top_3d = si.top_3d_draws > 0 && !go_page && bot_frames_without_top < kStaleScreenFrames;
                 // GO: a match being prepared behind its lessons draws its pitch under the background
                 // (for a moment already: a match that fades to black stays where it is)
                 constexpr int kBehindFrames = 10;
@@ -5912,6 +5919,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
+        if (layout.action_first) {
+            const pica::SceneInfo si = pica::scene_info();
+            const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
+            const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
+                                (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+            if (!narrow) go_narrow_since = 0;
+            else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
+        }
         if (need_layout) apply_layout();
         if (!paused) {
             const bool single_pip_eligible = !s.second_window && layout.framed && s.picture_in_picture;
@@ -5925,10 +5940,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pip_hovered = point_in_sdl_rect(layout.rect[small_idx], lx, ly);
             }
             const bool pip_interacting = pip_dragging || pip_hovered || (SDL_GetTicks() < pip_edit_hold_until);
+            // (GO's first film plays before its bottom screen has had any picture)
             const bool secondary_black =
-                screen_has_frame[small_idx] &&
-                (screen_solid_black[small_idx] ||
-                 (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2)));
+                screen_has_frame[small_idx]
+                    ? screen_solid_black[small_idx] ||
+                          (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & (layout.film_words && s.pip_spot == "bottom-right" ? 2 | 8 : 2)))
+                    : layout.action_first;
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;
             const int cur_gf = game_frames.load(std::memory_order_relaxed);
@@ -5945,7 +5962,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool frame_tick =
                 !between_scenes && (primary_adv || (primary_idle_frames >= 2 && (secondary_adv || gf_adv)));
             if (!single_pip_eligible || pip_interacting || !secondary_black ||
-                small_idx != blank_pip_tracker.tracked_screen || frame_tick) {
+                small_idx != blank_pip_tracker.tracked_screen || frame_tick || layout.film_words) {
+                // a film without words: their black strip goes at once, it is over the picture
+                blank_pip_tracker.hide_frames = layout.film_words ? 1 : 2;
                 if (blank_pip_tracker.update(secondary_black, single_pip_eligible, pip_interacting, small_idx) ||
                     layout.hide_blank_pip != blank_pip_tracker.hidden) {
                     layout.hide_blank_pip = blank_pip_tracker.hidden;
@@ -6035,6 +6054,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            if (go_narrow_since && SDL_GetTicks() - go_narrow_since < 120) continue;
+            // GO: between two scenes, no frame around nothing
+            if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
             if (pause_menu::is_open() && layout.framed && i != layout.first) continue; // it would stick out behind the pause menu
             SDL_Texture *t = shown_gpu[i] ? shown_gpu[i] : textures[i];

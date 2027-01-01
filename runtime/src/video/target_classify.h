@@ -6,6 +6,7 @@
 // 256x432 bottom -> 240x320 LCD) and render into the active viewport region at the top of memory.
 // Header-only and SDL-free so it can be unit-tested standalone (CLOCKWORK_TESTS_ONLY=ON).
 
+#include <array>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -207,6 +208,21 @@ inline bool screen_quarter(float xlo, float xhi, float ylo, float yhi) {
         return (std::fabs(lo) < kNear && std::fabs(hi - 1) < kNear) || (std::fabs(lo + 1) < kNear && std::fabs(hi) < kNear);
     };
     return half(xlo, xhi) && half(ylo, yhi);
+}
+
+// A triangle (x, y of its three points, in clip space) over the whole screen: its four corners are inside.
+inline bool covers_screen(const std::array<float, 6> &t) {
+    for (float x : {-1.0f, 1.0f})
+        for (float y : {-1.0f, 1.0f}) {
+            bool left = false, right = false;
+            for (int i = 0; i < 6; i += 2) {
+                const float ax = t[i], ay = t[i + 1], bx = t[(i + 2) % 6], by = t[(i + 3) % 6];
+                const float side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+                left |= side > 0.002f, right |= side < -0.002f;
+            }
+            if (left == right) return false; // outside, or a triangle with no inside
+        }
+    return true;
 }
 
 // Per-screen latched 3D state for widescreen target allocation (updated only at frame boundaries

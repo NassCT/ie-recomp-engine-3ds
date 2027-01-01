@@ -16,21 +16,25 @@ namespace frontend::go_screens {
 
 // The picture is read at this many places only.
 inline constexpr int kAcross = 64, kDown = 48;
+// A film's words are between these rows of the 240 (screen_layout.h shows only them); « START >> Skip » is lower.
+inline constexpr int kWordsFrom = 78, kWordsTo = 162;
 
 struct Look {
     bool behind = false; // nothing to touch there: black with a film's words, or the game's dark blue background
     bool words = false;  // black, a film's words on it or about to be
     bool empty = false;  // not even words: the background alone
+    bool silent = false; // black, with nothing where a film's words are
 };
 
 // `rgba`: kAcross x kDown places of the bottom screen.
 inline Look look(const uint8_t *rgba) {
     constexpr int kAll = kAcross * kDown;
-    int black = 0, navy = 0;
+    int black = 0, navy = 0, said = 0;
     for (int i = 0; i < kAll; i++, rgba += 4) {
         const int r = rgba[0], g = rgba[1], b = rgba[2];
         if (std::max({r, g, b}) < 20) black++;
         else if (b < 110 && r < 40 && g < 60 && b >= r + 8 && b >= g) navy++;
+        else if (const int row = (2 * (i / kAcross) + 1) * 240 / (2 * kDown); row >= kWordsFrom && row < kWordsTo) said++;
     }
     Look out;
     const int rest = kAll - black - navy;
@@ -38,6 +42,7 @@ inline Look look(const uint8_t *rgba) {
     // but on black only
     out.empty = navy * 100 >= kAll * 30 ? rest * 1000 <= kAll * 15 : rest == 0;
     out.words = black * 100 >= kAll * 85;
+    out.silent = out.words && !said;
     out.behind = out.words || out.empty;
     return out;
 }
@@ -52,6 +57,12 @@ inline Look look(const uint8_t *rgba, int width, int height) {
             std::copy_n(rgba + (size_t(py) * size_t(width) + size_t(px)) * 4, 4, places + (y * kAcross + x) * 4);
         }
     return look(places);
+}
+
+// A page of the game's menu (Status, Inventory, Save...): what the player touches is on the bottom screen, and the top one
+// has its figures over a background, which alone is 3D (two draws; a place has thirty or so).
+inline bool page(int top_3d_draws, int bottom_3d_draws, bool behind) {
+    return top_3d_draws > 0 && top_3d_draws <= 4 && bottom_3d_draws == 0 && !behind;
 }
 
 } // namespace frontend::go_screens

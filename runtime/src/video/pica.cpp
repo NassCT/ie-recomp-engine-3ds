@@ -37,6 +37,11 @@ std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
+namespace {
+std::atomic<bool> flat_pitch_game{true};
+}
+void set_flat_pitch_supported(bool supported) { flat_pitch_game.store(supported, std::memory_order_relaxed); }
+bool flat_pitch_supported() { return flat_pitch_game.load(std::memory_order_relaxed); }
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
@@ -599,7 +604,7 @@ private:
 class FlatWorld {
 public:
     void start() {
-        maybe_ = current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
+        maybe_ = flat_pitch_game.load(std::memory_order_relaxed) && current_target_geometry().screen == ScreenKind::Bottom && (regs[DEPTH_COLOR_MASK] & 0x1001) == 0x1001;
         draw_flat_world = false;
         lo_ = 1e9f, hi_ = -1e9f;
     }
@@ -908,10 +913,15 @@ public:
         }
     }
     void finish() {
-        if (flat_ && xlo_ <= xhi_) page_columns.add(xlo_, xhi_, ylo_, yhi_);
+        if (flat_ && xlo_ <= xhi_) {
+            page_columns.add(xlo_, xhi_, ylo_, yhi_);
+            // (the first stage of the combiner reads the first texture: not a veil of one colour)
+            covered.add(xlo_, xhi_, ylo_, yhi_, (regs[0xC0] & 0xF) == 3 || ((regs[0xC0] >> 4) & 0xF) == 3);
+        }
         flat_ = false;
     }
     PageColumns page_columns; // of the bottom frame being drawn
+    CoveredScene covered;
 
 private:
     bool flat_ = false;
@@ -1260,6 +1270,7 @@ void count_draw(bool is_3d) {
     } else if (scr == ScreenKind::Bottom) {
         scene_building.bottom_draws++;
         if (is_3d) {
+            page_draw.covered.world();
             scene_building.bottom_3d_draws++;
             building_bottom_3d_draws.store(scene_building.bottom_3d_draws, std::memory_order_relaxed);
         }
@@ -1662,6 +1673,8 @@ void scene_frame_done(ScreenKind screen, bool right_eye) {
     } else if (screen == ScreenKind::Bottom) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_3d_draws = scene_building.bottom_3d_draws;
+        // (not in Inazuma Eleven 3, whose pitch is flat)
+        if (page_draw.covered.finish() && !flat_pitch_supported()) scene_published.bottom_3d_draws = 0;
         page_draw.page_columns.finish(scene_published.bottom_left, scene_published.bottom_right);
         scene_published.bottom_pitch = scene_flat_world;
         flat_world.columns.finish(scene_published.bottom_left, scene_published.bottom_right);

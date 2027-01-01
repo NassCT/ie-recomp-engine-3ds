@@ -640,7 +640,15 @@ void test_screen_quarter() {
     CHECK(!screen_quarter(0.02f, 1, 0, 1) && !screen_quarter(0, 0.98f, 0, 1) && !screen_quarter(0, 1, -0.5f, 0.5f));
 }
 
+void test_covers_screen() {
+    using pica::covers_screen;
+    CHECK(covers_screen({1, -1, -3, -1, 1, 3}) && covers_screen({1, 3, -3, -1, 1, -1})); // Inazuma Eleven GO's fade, both ways round
+    CHECK(!covers_screen({1, -1, -1, -1, 1, 1}) && !covers_screen({1, -1, -2.9f, -1, 1, 3})); // half of it; a corner missing
+    CHECK(!covers_screen({-3, -1, 1, 3, 5, 7}) && !covers_screen({0, 0, 0, 0, 0, 0}));
+}
+
 int main() {
+    test_covers_screen();
     test_screen_quarter();
     test_pure_classification();
     test_transfer_row_offset();
