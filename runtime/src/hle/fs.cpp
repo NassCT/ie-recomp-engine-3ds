@@ -459,6 +459,17 @@ struct File : Service {
             r.push(uint32_t(got));
             r.push(desc);
             r.push(dest);
+            // the fixed clock has no host wait above: the same hold, in the game's own time. The answer is
+            // already written, so a savestate taken meanwhile resumes with nothing left to do here.
+            if (romfs && load_frames && kernel::fixed_clock() && req.lock && req.lock->owns_lock()) {
+                kernel::Thread *self = kernel::current_thread();
+                if (self && fs::load_waits(len, self->id)) {
+                    self->wait_id = kernel::k().next_wait_id++;
+                    kernel::arm_wait_timeout(self, fs::kHeldLoadFixedNs);
+                    kernel::block_current(*req.lock, kernel::WaitKind::Sleep);
+                    kernel::complete_wait(self);
+                }
+            }
             break;
         }
         case 0x0803: { // Write(offset, size, flush flags) from a mapped buffer -> bytes written

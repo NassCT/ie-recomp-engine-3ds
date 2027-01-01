@@ -58,6 +58,7 @@ void wait_for_frames(int (*frames)());
 constexpr uint32_t kHeldLoadBytes = 0x10000; // only loads this large
 constexpr int kHeldLoadFrames = 2;           // the picture under way, and a whole one
 constexpr uint64_t kHeldLoadNs = 200000000;  // at most, of the game's time: it may show nothing meanwhile
+constexpr int64_t kHeldLoadFixedNs = 70000000; // on the fixed clock, as long as two pictures at 30 a second
 constexpr bool load_waits(uint32_t bytes, uint32_t thread_id) { return bytes >= kHeldLoadBytes && thread_id != 1; }
 constexpr bool load_held(int frames_since, uint64_t ns_since) {
     return frames_since < kHeldLoadFrames && ns_since < kHeldLoadNs;
