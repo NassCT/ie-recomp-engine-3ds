@@ -438,7 +438,7 @@ inline ScreenLayoutResult compute_screen_layout(const ScreenLayoutInput &in) {
             out.rect[big] = beside_pip(out.rect[big], inset, out.w);
         } else if (automatic && in.film_words && small == 1) {
             // their lines are all between these rows of the bottom screen; what is left out is black
-            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f;
+            constexpr float kFrom = 78.0f, kRows = 84.0f, kTall = 72.0f; // as go_screens::kWordsFrom, kWordsTo
             const float wide = W[1] * kTall / kRows;
             out.src[1].y = kFrom, out.src[1].h = kRows;
             inset = {(out.w - wide) / 2, H - kTall - 4.0f, wide, kTall};

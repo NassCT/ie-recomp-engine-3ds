@@ -35,6 +35,9 @@ struct Picture {
 static void test_pictures() {
     Picture film(0, 0, 0); // black, with two lines of words
     CHECK(film.look().behind && film.look().words && film.look().empty); // between two sentences
+    film.box(210, 226, 40, 8, 60, 240, 230);   // « START >> Skip » alone is not a sentence
+    film.box(284, 226, 28, 8, 255, 255, 255);
+    CHECK(film.look().behind && film.look().words && film.look().empty);
     film.box(60, 110, 200, 3, 255, 255, 255);
     film.box(60, 130, 160, 3, 255, 255, 255);
     CHECK(film.look().words);

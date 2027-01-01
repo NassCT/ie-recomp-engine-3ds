@@ -16,6 +16,8 @@ namespace frontend::go_screens {
 
 // The picture is read at this many places only.
 inline constexpr int kAcross = 64, kDown = 48;
+// A film's words are between these rows of the 240 (screen_layout.h shows only them); « START >> Skip » is lower.
+inline constexpr int kWordsFrom = 78, kWordsTo = 162;
 
 struct Look {
     bool behind = false; // nothing to touch there: black with a film's words, or the game's dark blue background
@@ -26,11 +28,12 @@ struct Look {
 // `rgba`: kAcross x kDown places of the bottom screen.
 inline Look look(const uint8_t *rgba) {
     constexpr int kAll = kAcross * kDown;
-    int black = 0, navy = 0;
+    int black = 0, navy = 0, said = 0;
     for (int i = 0; i < kAll; i++, rgba += 4) {
         const int r = rgba[0], g = rgba[1], b = rgba[2];
         if (std::max({r, g, b}) < 20) black++;
         else if (b < 110 && r < 40 && g < 60 && b >= r + 8 && b >= g) navy++;
+        else if (const int row = (2 * (i / kAcross) + 1) * 240 / (2 * kDown); row >= kWordsFrom && row < kWordsTo) said++;
     }
     Look out;
     const int rest = kAll - black - navy;
@@ -38,6 +41,7 @@ inline Look look(const uint8_t *rgba) {
     // but on black only
     out.empty = navy * 100 >= kAll * 30 ? rest * 1000 <= kAll * 15 : rest == 0;
     out.words = black * 100 >= kAll * 85;
+    if (out.words && !said) out.empty = true;
     out.behind = out.words || out.empty;
     return out;
 }
