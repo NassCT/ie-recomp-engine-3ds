@@ -13,14 +13,14 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 `NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
-**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name**, the **map** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches, the entry of a name and the map have a page with a theme only.
+**players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name**, the **map**, the **new member** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches, the entry of a name, the map and the new member have a page with a theme only.
 The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|
 | `themes.h` | the sheet of 1280 x 720 a page is laid out on, its colours, letters, lines, keys, menus and questions |
 | `themed_parts.h` | the team on a line, the top of a player's card, the words on what is chosen, tabs, the search |
-| `themed_map.h`, `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
+| `themed_join.h`, `themed_map.h`, `themed_name.h`, `themed_friendly.h`, `themed_lineup.h`, `themed_transfer.h`, `themed_capsule.h`, `themed_tournament.h`, `themed_train.h`, `themed_equipment.h`, `themed_techniques.h`, `themed_formation.h`, `themed_shop.h`, `themed_items.h`, `themed_team.h`, `themed_save.h`, `themed_blog.h`, `themed_records.h`, `themed_help.h`, `themed_shirts.h`, `themed_binder.h`, `themed_index.h`, `themed_relations.h`, `themed_menu.h` | the pages, over the same views and click areas as the older ones |
 
 The themed Players page has the team in a list with the reserve beside it, not the pitch: `kTeamGrids` (`game/team_view.h`) says how
 each look lays them out, and the arrows (`team::beside`) follow it. A question opens where a second click on an answer does nothing.
@@ -39,12 +39,18 @@ sold for real, a real save; the openings and closings frame by frame; 4:3, 21:9;
 they also move it from a state to the next (`+0x1F6`: 2 choose, 4 coin in, 5 and 6 turning, 7 fallen, 9 "call them?", 10 "give up?", 11 an item), and the stylus one drives the coin.
 `Where::live` says so: the hook of the buttons puts there the one button the page asks for (`gives`), the arrows then A for a click. The draw, the coins spent, the player who joins
 stay the game's. Seen on 2026-12-31: the four looks by buttons, Inazuma by mouse alone, a player who joined the team, one refused, German in 4:3 and 21:9; the item and the empty
-machine were put in memory. After "Yes" with a full club, the game's own screen comes, without a theme.
+machine were put in memory. After "Yes" with a full club, the page of the new member comes.
 
 **The transfers** (the left terminal of the dormitory) are two such screens. The teams: `+0xFD8` its state (4 a menu opens, 5 it waits, 6 it leaves), `+0xFD9` 0 the list or 3 the question,
 `+8` the page of six and `+0xFA4` the line in it, 60 bytes a team from `+0x6C` (name, number at 52, open at 58). The players: `+0x14` its state (6, 7, 8 the same team again, 10 it leaves),
 `+0x15` 0 the list, 1 "invite them?", 2 another search, 3 the price; `+0xAC` how many, `+0xB4` 8 bytes each (uid, price line). What they say is the text of the game's box (`0x08B317C8`).
 A page of the game's list is a column of ours. After its last words the screen leaves on a press the game's box takes: `View::talks` gives it the click.
+
+**The new member** (class `0xF3FFE4`) comes when somebody joins: from a capsule machine with a full club, the transfers, the story. `+0x10` its state (5 it puts up a list or a question, 6 it waits, 7 and 8 it leaves),
+`+0x14` what it does (0 the list, 1 "replace?", 2 "refuse?", 5 its first words). `+0x84` the members, 56 bytes each (level `+0x20`, uid `+0x24`, flags `+0x30`: one of `0x14A0` cannot leave; `+0x35` is in the team), `+0x2E04` how many,
+`+0x2E08` the uid of the one who comes, `+0x2E3C` their level, `+0x2E10` cannot be refused, `+0x2E74` and `+0x2F48` the page of eight and the line. They are not in the roster yet: their sheet is reckoned from `unitstat.dat` and
+`status_up.dat` (`unit_at_level`, `game/units.h`), checked on the members of a club who were never trained, at levels 10, 50 and 99. The same screen serves the exchanges with another console (`0x08B40A60` + 116, 118, 119): it stays the game's there.
+Seen on 2027-01-01 with a full club, from a capsule machine: the four looks by buttons; by mouse in German and in 4:3, one replaced (the sheet is the one they then have in the club), one refused. Not seen: a club with room, the story and the transfers.
 
 **The line-ups** (Infos, `Composition`): one screen for Solo, one for the three Multi (which one: `0x08B41AE2`, 0 to 2). Both keep the 16 of the team and 104 lines of players, 88 bytes a line in Solo
 and 80 in Multi, and the cursor as a list, a line of 8, a scroll and a page (`Fields` in `lineup_page.cpp`). `+0x70` their state (5 a menu opens, 6 it waits), `+0x71` 0 choose, 1 one is held, 2 the swap shows,
@@ -124,6 +130,7 @@ there, or a savestate was taken there. A sort of the game's screen is undone fir
 | `game/tournament_page.cpp`, `tournament_rules.h` | the tournament's table; who won what in each |
 | `game/train_page.cpp`, `train_rules.h` | a training spot: who trains, then what it gave |
 | `game/capsule_page.cpp`, `capsule_view.h` | a capsule machine: the coin, the handle, the player or the item won |
+| `game/join_page.cpp`, `join_view.h` | the new member: where they go, or who leaves when the club is full |
 | `game/transfer_page.cpp`, `transfer_view.h` | the transfers: the teams, then the players of one of them |
 | `game/lineup_page.cpp`, `lineup_view.h` | the line-ups, Solo and Multi 1 to 3 |
 | `game/name_page.cpp`, `name_view.h`, `name_rules.h` | the entry of a name or a password |
@@ -277,8 +284,11 @@ together and start writing it, `0x15F13C` until it answers 0. The game writes fr
 the file of the computer could not be written; the page asks `save_on_disk()` (`game/save_store.h`; not with
 `NTR_SAVE_FORMAT=console`) and says so. What the game knows of its save is in its memory, so a savestate brings back that of
 its time: the page puts there the one of the disk whenever it opens, a state is loaded or a save ends. It is at `0x08B41C74`, as in the file from 0x40 ([`IE3-SAVE.md`](IE3-SAVE.md)), all
-zeros when there is none. The screen is also the title's, the story's and the exchanges'
-(`0x08B41D18` + 276 is not 0): there it stays the game's own.
+zeros when there is none.
+
+`0x08B41D18` + 276 says what the screen is for: 0 the field's menu, 1 the story, which offers to save (`0x307E` 1 of its scripts), others
+the title and the exchanges, where it stays the game's own. For the story the game opens it on its question (+13 is 12, and "No" is
+chosen) in place of its card; the page is the same and, leaving it with or without saving, the story goes on. It answers after half a second only, or a button that hurried the words would save. In the themes only.
 
 ## Shops
 

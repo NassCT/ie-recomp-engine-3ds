@@ -6260,6 +6260,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_capsule.h"
 #include "themed_transfer.h"
 #include "themed_lineup.h"
+#include "themed_join.h"
 #include "themed_friendly.h"
 #include "themed_name.h"
 #include "themed_map.h"
@@ -6307,6 +6308,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Capsule: area = themed_capsule_page(renderer, view.capsule, mouse); break; // in the themes only
         case Kind::Transfer: area = themed_transfer_page(renderer, view.transfer, mouse); break; // in the themes only
         case Kind::Lineup: area = themed_lineup_page(renderer, view.lineup, mouse); break; // in the themes only
+        case Kind::Join: area = themed_join_page(renderer, view.join, mouse); break; // in the themes only
         case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
         case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
         case Kind::Map: area = themed_map_page(renderer, view.map, mouse); break; // in the themes only

@@ -88,6 +88,7 @@ add_library(runtime OBJECT
     runtime/src/game/dialogue_view_hook.cpp
     runtime/src/game/capsule_page.cpp
     runtime/src/game/transfer_page.cpp
+    runtime/src/game/join_page.cpp
     runtime/src/game/lineup_page.cpp
     runtime/src/game/friendly_page.cpp
     runtime/src/game/map_page.cpp

@@ -16,6 +16,7 @@
 #include "friendly_page.h"
 #include "name_page.h"
 #include "items_page.h"
+#include "join_page.h"
 #include "lineup_page.h"
 #include "map_page.h"
 #include "native_page.h"
@@ -52,6 +53,7 @@ void install() {
     capsule_page::install();
     transfer_page::install();
     lineup_page::install();
+    join_page::install();
     friendly_page::install();
     name_page::install();
     map_page::install();
@@ -88,6 +90,7 @@ bool shown(View &out) {
                : capsule_page::shown(out.capsule)      ? Kind::Capsule
                : transfer_page::shown(out.transfer)    ? Kind::Transfer
                : lineup_page::shown(out.lineup)        ? Kind::Lineup
+               : join_page::shown(out.join)            ? Kind::Join
                : friendly_page::shown(out.friendly)    ? Kind::Friendly
                : name_page::shown(out.name)            ? Kind::Name
                : map_page::shown(out.map)              ? Kind::Map
@@ -118,6 +121,7 @@ void press(const View &view, int area) {
         case Kind::Capsule: return capsule_page::press(area);
         case Kind::Transfer: return transfer_page::press(area);
         case Kind::Lineup: return lineup_page::press(area);
+        case Kind::Join: return join_page::press(area);
         case Kind::Friendly: return friendly_page::press(area);
         case Kind::Name: return name_page::press(area);
         case Kind::Map: return map_page::press(area);
