@@ -1377,24 +1377,43 @@ void resume_loaded() {
 struct HookedCall {
     uint32_t address;
     CallHook hook;
+    int next; // the next hook of the same address, -1: none
 };
 static std::vector<HookedCall> hooked_calls;
-// One bit for every address hooked, by its low bits: every call through a pointer looks at it, and only those
-// that find their bit look at the list.
-static uint64_t hooked_bits = 0;
-static constexpr uint64_t hook_bit(uint32_t address) { return uint64_t(1) << ((address >> 2) & 63); }
+// Every call through a pointer asks whether its address is hooked, tens of thousands of times a picture: a table, at
+// most half full, which answers at the first place it looks nearly every time.
+struct HookSlot {
+    uint32_t address; // 0: free (no code there)
+    int first;
+};
+static constexpr int kHookSlotBits = 10;
+static HookSlot hook_slots[1 << kHookSlotBits] = {};
+
+static HookSlot &hook_slot(uint32_t address) {
+    uint32_t i = (address * 0x9E3779B1u) >> (32 - kHookSlotBits);
+    while (hook_slots[i].address && hook_slots[i].address != address) i = (i + 1) & ((1u << kHookSlotBits) - 1);
+    return hook_slots[i];
+}
 
 void add_call_hook(std::initializer_list<uint32_t> addresses, CallHook hook) {
     for (uint32_t address : addresses) {
-        hooked_calls.push_back({address, hook});
-        hooked_bits |= hook_bit(address);
+        const int at = int(hooked_calls.size());
+        if (at == 1 << (kHookSlotBits - 1)) fatal("too many calls hooked");
+        hooked_calls.push_back({address, hook, -1});
+        HookSlot &slot = hook_slot(address);
+        if (!slot.address) {
+            slot = {address, at};
+            continue;
+        }
+        int last = slot.first;
+        while (hooked_calls[last].next >= 0) last = hooked_calls[last].next;
+        hooked_calls[last].next = at;
     }
 }
 
-static bool run_call_hooks(Ctx *ctx, uint32_t target, RecompFn fn) {
+static bool run_call_hooks(Ctx *ctx, uint32_t target, RecompFn fn, int first) {
     bool ran = false;
-    for (size_t i = 0; i < hooked_calls.size() && !ran; i++) {
-        if (hooked_calls[i].address != target) continue;
+    for (int i = first; i >= 0 && !ran; i = hooked_calls[i].next) {
         GuestCpu *cpu = cpu_of(ctx);
         if (cpu) cpu->host_frames++;
         ran = hooked_calls[i].hook(ctx, target, fn);
@@ -1411,7 +1430,7 @@ void recomp_call_indirect(Ctx *ctx, uint32_t target) {
     if (!fn)
         fatal("jump to %08x, which was not recompiled (lr=%08x). Add it as a manual entry point.", target,
               ctx->r[14]);
-    if ((kernel::hooked_bits & kernel::hook_bit(target)) && kernel::run_call_hooks(ctx, target, fn)) return;
+    if (const kernel::HookSlot &slot = kernel::hook_slot(target); slot.address && kernel::run_call_hooks(ctx, target, fn, slot.first)) return;
     fn(ctx);
 }
 
