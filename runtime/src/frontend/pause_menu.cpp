@@ -3646,6 +3646,7 @@ void draw_game_page() {
     } else if (trials_shown()) {
         changed |= toggle_row("gen_soft_shadows", ui::L("Soft shadows"), s.soft_shadows,
                               ui::L("Less light under an arm, behind the ball, at the foot of a wall. In the 3D scenes and the towns."));
+        s.sunlight = s.sunlight && s.soft_shadows; // the sun goes with them
     }
 
     if (trials_shown() && g_ie3_rows) changed |= speedrun_section(); // Solo only: IE3 has no online play

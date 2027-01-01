@@ -34,8 +34,7 @@ vec3 square_at(ivec2 o) {
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float here = far_at(pixel);
-    color = vec4(0.5);
-    if (here <= 0.0 || here > kNothingBeyond) return;
+    if (here <= 0.0 || here > kNothingBeyond) discard;
     int square = int(to_far.w);
     ivec2 at = pixel / square, over = (pixel - at * square) * 2;
     ivec2 first = at + ivec2(over.x >= square ? -1 : -2, over.y >= square ? -1 : -2);
@@ -52,11 +51,13 @@ void main() {
             if (there.g > 0.0 && abs(there.g - here) <= near_enough) faces += there.b, m += 1.0;
         }
     }
-    if (n <= 0.0) return;
+    if (n <= 0.0) discard;
     if (m > 0.0) faces /= m;
     vec3 light = faces > 0.0 ? mix(vec3(1.0), vec3(1.50, 1.26, 0.92), min(1.0, faces * 2.0))
                              : mix(vec3(1.0), vec3(0.55, 0.62, 0.84), min(1.0, faces * -1.3));
-    color = vec4(light * (sum / n) * 0.5, 0.5);
+    light *= sum / n;
+    if (all(lessThan(abs(light - 1.0), vec3(0.005)))) discard; // as it was, to the bit: half of it twice may not be, on some cards
+    color = vec4(light * 0.5, 0.5);
 }
 #else
 ivec2 middle(ivec2 square) { return square * int(to_far.w) + int(to_far.w) / 2; }
