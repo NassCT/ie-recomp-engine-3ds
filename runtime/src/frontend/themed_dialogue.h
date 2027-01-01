@@ -39,17 +39,65 @@ void themed_talk_row(const Sheet &b, const std::vector<Letter> &row, float x, fl
     }
 }
 
+// Four corners, a little rounded: `round` for each, in the order of `p`.
+void themed_talk_path(const Sheet &b, const ImVec2 (&p)[4], const float (&round)[4]) {
+    for (int i = 0; i < 4; i++) {
+        const auto towards = [&](const ImVec2 &to) {
+            const float dx = to.x - p[i].x, dy = to.y - p[i].y, part = std::min(0.5f, round[i] * b.s / std::max(1.0f, std::hypot(dx, dy)));
+            return ImVec2(p[i].x + dx * part, p[i].y + dy * part);
+        };
+        b.dl->PathLineTo(towards(p[(i + 3) % 4]));
+        if (round[i] > 0) b.dl->PathBezierQuadraticCurveTo(p[i], towards(p[(i + 1) % 4]), 6);
+    }
+}
+void themed_talk_fill(const Sheet &b, const ImVec2 (&p)[4], const float (&round)[4], ImVec2 a, ImVec2 c, ImU32 from, ImU32 to) {
+    const int first = b.dl->VtxBuffer.Size;
+    themed_talk_path(b, p, round);
+    b.dl->PathFillConvex(from);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(b.dl, first, b.dl->VtxBuffer.Size, a, c, from, to);
+}
+
+// A leaning plate, as the lines of the pages with softer corners: an answer, the name.
+constexpr float kTalkSoft[4] = {5, 5, 5, 5};
+void themed_talk_plate(const Sheet &b, float x, float y, float w, float h, float lean, ImU32 from, ImU32 to, ImU32 line = 0) {
+    const ImVec2 p[4] = {b.at(x + lean, y), b.at(x + w, y), b.at(x + w - lean, y + h), b.at(x, y + h)};
+    themed_talk_fill(b, p, kTalkSoft, p[3], ImVec2(p[1].x, p[3].y), from, to);
+    if (line) themed_talk_path(b, p, kTalkSoft), b.dl->PathStroke(line, ImDrawFlags_Closed, std::max(1.0f, b.s));
+}
+
 // The bolt of the game's ball: dim while the letters come, lit and blinking in the game's own time once a button goes on.
 void themed_talk_badge(const Sheet &b, float cx, float cy, float side, bool lit, float beat) {
     constexpr float kBolt[][2] = {{10.4f, 1.5f}, {17.4f, 1.5f}, {13.6f, 9.4f}, {19.6f, 9.4f}, {7.6f, 22.5f}, {10.6f, 13.4f}, {5, 13.4f}};
     const float x = cx - side / 2, y = cy - side / 2, light = lit ? 0.35f + 0.65f * beat : 0;
     const ImU32 off = b.orange ? b.look.cell : b.look.tile, on = b.orange ? b.look.chosen : b.glass ? b.look.gold : kSun;
-    if (b.glass) b.leaning(x - 4, y, side + 8, side, 9, mix(off, on, light), mix(off, on, light));
+    if (b.glass) themed_talk_plate(b, x - 4, y, side + 8, side, 9, mix(off, on, light), mix(off, on, light));
     else b.box(x, y, side, side, mix(off, on, light), b.orange ? 0.0f : 10.0f);
     if (b.orange) b.frame(x, y, side, side, 4, lit ? b.look.chosen_edge : b.look.line);
     ImVec2 bolt[IM_ARRAYSIZE(kBolt)];
     for (int i = 0; i < IM_ARRAYSIZE(kBolt); i++) bolt[i] = b.at(cx + (kBolt[i][0] - 12) * side * 0.66f / 24, cy + (kBolt[i][1] - 12) * side * 0.66f / 24);
     b.dl->AddConcavePolyFilled(bolt, IM_ARRAYSIZE(kBolt), !lit ? b.look.off : b.orange ? IM_COL32_WHITE : rgba(23, 35, 58));
+}
+
+// Where the character ends in the picture of their face, from 0 to 1: the games leave empty rows under some of them.
+float themed_talk_bust(const game::dialogue_view::Picture &p) {
+    for (int y = p.h - 1; y > p.h * 3 / 4; y--) {
+        int drawn = 0;
+        for (int x = 0; x < p.w; x++) drawn += p.rgba[(size_t(y) * size_t(p.w) + size_t(x)) * 4 + 3] > 127;
+        if (drawn > p.w / 4) return float(y + 1) / float(p.h);
+    }
+    return 1;
+}
+
+void themed_talk_line(const Sheet &b, float x, float y, float w, float h, bool chosen) {
+    if (b.orange) return b.row(x, y, w, h, chosen, true, false);
+    if (b.glass) {
+        if (chosen) themed_talk_plate(b, x, y, w, h, 11, rgba(255, 211, 77), rgba(255, 211, 77)), themed_talk_plate(b, x + 5, y, w - 5, h, 11, rgba(31, 95, 232), rgba(42, 139, 255), rgba(110, 173, 251));
+        else themed_talk_plate(b, x, y, w, h, 11, rgba(10, 24, 62), rgba(8, 19, 52), rgba(120, 190, 255, 0.3f));
+    } else if (chosen) {
+        themed_talk_plate(b, x, y, w, h, 9, rgba(10, 108, 240), rgba(10, 79, 214));
+    } else {
+        themed_talk_plate(b, x, y, w, h, 9, b.look.panel, b.look.panel);
+    }
 }
 
 void themed_dialogue(SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area, std::vector<SDL_FRect> &answers) {
@@ -63,11 +111,19 @@ void themed_dialogue(SDL_Renderer *renderer, const game::dialogue_view::View &vi
 
     constexpr float x = kTalkX, y = kTalkY, w = kTalkW, h = kTalkH;
     if (b.orange) b.box(x - 8, y - 8, w + 16, h + 16, b.look.border), b.box(x - 4, y - 4, w + 8, h + 8, b.look.edge), b.box(x, y, w, h, b.look.panel);
-    else b.card(x, y, w, h, 14);
+    else if (b.glass) {
+        const ImVec2 p[4] = {b.at(x, y), b.at(x + w, y), b.at(x + w, y + h), b.at(x, y + h)};
+        constexpr float round[4] = {8, 8, 8, 8};
+        themed_talk_fill(b, p, round, p[0], p[3], rgba(14, 32, 82), rgba(7, 16, 46));
+        themed_talk_path(b, p, round), b.dl->PathStroke(rgba(120, 190, 255, 0.34f), ImDrawFlags_Closed, std::max(1.0f, b.s));
+        b.shade(x + 8, y - 0.5f, w * 0.55f, 2.5f, rgba(58, 208, 255), rgba(42, 107, 255), true);
+    } else {
+        b.card(x, y, w, h, 14);
+    }
 
     float left = x + 34;
-    if (SDL_Texture *const face = dialogue_face(renderer, view.face)) { // taller than the box, standing on its edge
-        const float high = 212, wide = high * float(view.face.w) / float(view.face.h), fx = x + 20, fy = y + h - high - 1, end = fx + wide + 26 - x;
+    if (SDL_Texture *const face = dialogue_face(renderer, view.face)) { // taller than the box, cut by its lower edge
+        const float bust = themed_talk_bust(view.face), high = 232, wide = high * float(view.face.w) / (float(view.face.h) * bust), fx = x + 14, fy = y + h - high, end = fx + wide + 22 - x;
         if (b.orange) {
             b.box(x, y, end - 8, h, kEmberFace), b.box(x + end - 12, y, 4, h, b.look.line);
         } else {
@@ -75,7 +131,8 @@ void themed_dialogue(SDL_Renderer *renderer, const game::dialogue_view::View &vi
             const ImVec2 quad[4] = {b.at(x + 1, y + 1), b.at(x + end + 14, y + 1), b.at(x + end - 14, y + h - 1), b.at(x + 1, y + h - 1)};
             const int start = b.dl->VtxBuffer.Size;
             if (b.glass) {
-                b.dl->AddConvexPolyFilled(quad, 4, from);
+                constexpr float round[4] = {8, 0, 0, 8};
+                themed_talk_path(b, quad, round), b.dl->PathFillConvex(from);
             } else {
                 b.dl->PathArcTo(b.at(x + 14, y + 14), 13 * b.s, IM_PI, 1.5f * IM_PI, 8), b.dl->PathLineTo(quad[1]), b.dl->PathLineTo(quad[2]);
                 b.dl->PathArcTo(b.at(x + 14, y + h - 14), 13 * b.s, 0.5f * IM_PI, IM_PI, 8), b.dl->PathFillConvex(from);
@@ -84,16 +141,18 @@ void themed_dialogue(SDL_Renderer *renderer, const game::dialogue_view::View &vi
         }
         const float slid = (1 - view.face_in) * (fx + wide - x);
         b.dl->PushClipRect(ImVec2(b.at(x + 1, 0).x, area.y), ImVec2(area.x + area.w, area.y + area.h), true);
-        b.dl->AddImage(as_texture_ref(face), b.at(fx - slid, fy), b.at(fx + wide - slid, fy + high));
+        b.dl->AddImage(as_texture_ref(face), b.at(fx - slid, fy), b.at(fx + wide - slid, fy + high), ImVec2(0, 0), ImVec2(1, bust));
         b.dl->PopClipRect();
         left = x + end + 20;
     }
 
+    float named = 0; // where the name ends
     if (!view.name.empty()) {
         const float tx = left - 10, ty = y - 21, tw = std::min(b.wide(24, view.name.c_str(), Say::Bold) + 44, w * 0.5f), th = 40;
+        named = tx + tw + 18;
         if (b.orange) b.box(tx, ty, tw, th, b.look.border), b.box(tx + 4, ty + 4, tw - 8, th - 8, b.look.chosen), b.frame(tx, ty, tw, th, 4, b.look.edge);
-        else if (b.glass) b.row(tx, ty, tw + 10, th, true, true, false);
-        else b.leaning(tx, ty, tw, th, 9, kBar[0], kBar[1]), b.leaning(tx, ty, 16, th, 9, kSun, kSun);
+        else if (b.glass) themed_talk_line(b, tx, ty, tw + 10, th, true);
+        else themed_talk_plate(b, tx, ty, tw, th, 9, kSun, kSun), themed_talk_plate(b, tx + 7, ty, tw - 7, th, 9, kBar[0], kBar[1]);
         b.say(tx + 24, ty + th / 2, 24, IM_COL32_WHITE, view.name.c_str(), tw - 40, 0, Say::Bold);
     }
 
@@ -114,16 +173,15 @@ void themed_dialogue(SDL_Renderer *renderer, const game::dialogue_view::View &vi
     if (lit) b.key(C_A, x + w - 46 - b.key(C_A, 0, 0, false) / 2, y + h - 100);
 
     if (!view.answers.empty()) {
-        const float item = 54, gap = 8, count = float(view.answers.size()), high = (item + gap) * count - gap;
+        const float item = 50, gap = b.orange ? 8 : 4, count = float(view.answers.size()), high = (item + gap) * count - gap;
         float wide = 280;
         for (const auto &a : view.answers) wide = std::max(wide, b.wide(28, a.text.c_str(), Say::Bold) + 110);
         wide = std::min(wide, 560.0f);
-        const float ax = x + w - wide - 14, ay = y - high - 38;
-        b.panel(ax - 14, ay - 14, wide + 28, high + 28);
+        const float ax = x + w - wide, ay = y - high - (ax < named ? 28 : b.orange ? 18 : 10);
         for (int i = 0; i < int(view.answers.size()); i++) {
             const bool chosen = i == view.chosen;
             const float ry = ay + (item + gap) * float(i);
-            b.row(ax, ry, wide, item, chosen, true, false, true);
+            themed_talk_line(b, ax, ry, wide, item, chosen);
             const float key = chosen ? b.key(C_A, ax + 26, ry + item / 2) : 0, from = key > 0 ? 26 + key + 14 : 34;
             b.say(ax + from, ry + item / 2 - (b.orange ? 2 : 0), b.orange ? 36.0f : 28.0f, b.row_ink(chosen, true), view.answers[size_t(i)].text.c_str(), wide - from - 16, 0,
                   b.orange ? Say::Plain : Say::Bold);
