@@ -63,22 +63,22 @@ void sheet_plate(const Sheet &b, SDL_Renderer *renderer, const FormationView &v,
     const bool gains = p.rated && !carried;
     if (gains) std::snprintf(number, sizeof number, p.gain ? "%+d" : "=", p.gain);
     else std::snprintf(number, sizeof number, "%d", p.level);
-    const float nw = b.wide(19, number, Say::Bold) + 1;
+    const float nw = b.wide(20, number, Say::Bold) + 1;
     float end = right - nw;
     if (gains && p.gain) {
         b.box(end - 6, low - 11, nw + 12, 22, p.gain > 0 ? rgba(20, 130, 60) : rgba(196, 40, 34), b.orange ? 0 : 5);
         b.say(end, low, 18, IM_COL32_WHITE, number, nw, 0.5f, Say::Bold), end -= 6;
     } else {
-        b.say(end, low, 19, ink, number, nw, 0, Say::Bold);
+        b.say(end, low, 20, ink, number, nw, 0, Say::Bold);
     }
-    b.say(left, up, 19, ink, p.name.c_str(), right - left, 0, Say::Bold);
+    b.say(left, up, 20, ink, p.name.c_str(), right - left, 0, Say::Bold);
     float at = left;
     if (const char *const sign = sheet_element(p.element)) {
         const ImU32 *const colour = kCard[p.element];
         if (b.orange) b.box(at, low - 9, 18, 18, colour[1]);
         b.mark(sign, at + 9, low, b.orange ? 15 : 17, b.orange ? IM_COL32_WHITE : colour[light ? 1 : 0], b.orange ? colour[1] : ground), at += 23;
     }
-    at += b.say(at, low, 16, soft, kit_position(p.position, false), end - at - 4, 0, b.orange ? Say::Bold : Say::Plain) + 4;
+    at += b.say(at, low, b.orange ? 16 : 17, soft, kit_position(p.position, false), end - at - 4, 0, Say::Bold) + 4;
     float corner = x + 1; // the captain's armband, the story's padlock, the key player's star: after the place, then on the face
     bool beside = !b.orange && end - at >= 17; // the console's letters are wide
     const auto badge = [&](const char *sign) {
@@ -192,7 +192,7 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
     else std::snprintf(text, sizeof text, "%s %d/%d", ui::L("Team TP"), v.team_tp, v.team_tp_max);
     const float tp_w = std::min(b.wide(21, text, Say::Bold) + 1, 260.0f), tp_x = 1236 - tp_w;
     b.say(tp_x, line, 21, orange || b.glass ? b.look.tp : IM_COL32_WHITE, text, tp_w, 0, Say::Bold);
-    x += b.say(x, line, 25, orange || b.glass ? b.look.gold : IM_COL32_WHITE, v.name.c_str(), std::min(300.0f, tp_x - x - 20), 0, Say::Bold) + 20;
+    x += b.say(x, line, 26, orange || b.glass ? b.look.gold : IM_COL32_WHITE, v.name.c_str(), std::min(300.0f, tp_x - x - 20), 0, Say::Bold) + 20;
     std::string about = v.about; // on one line
     std::replace(about.begin(), about.end(), '\n', ' ');
     b.lines(x, line, 20, 23, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
@@ -225,7 +225,7 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
         if (size_t(i) < players) sheet_plate(b, renderer, v, i, spots[size_t(i)].x - plate_w / 2, spots[size_t(i)].y - plate_h / 2, plate_w, plate_h);
     if (!v.four) {
         b.card(bench, py, bench_w, ph, 10);
-        b.say(bench + 16, py + 24, 23, orange || b.glass ? b.look.gold : b.look.accent, ui::L("Bench"), bench_w - 32, 0, Say::Bold);
+        b.say(bench + 16, py + 24, 24, orange ? b.look.gold : b.look.accent, ui::L("Bench"), bench_w - 32, 0, Say::Bold);
         for (int i = kFormEleven; i < kFormPlaces; i++)
             sheet_plate(b, renderer, v, i, bench + 14, py + 48 + 59 * float(i - kFormEleven), bench_w - 28, kSheetPlateH);
     }

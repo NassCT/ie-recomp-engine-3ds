@@ -538,3 +538,7 @@ off too: the scene manager (`*0x08B48980`) keeps a pile for each screen, +0x0C t
 button leads there: the game's scripts always open the two. A whole training was played with a simulated gamepad, back to the
 field and the story, and every page of the field's menu opened, used and left with it. Not seen: the capsule machines and
 the names in Japanese, a real gamepad, Windows.
+
+Items, the shops, Techniques, Formation, Save and the field's menu were put beside IE1's and IE2's in the four themes, at 1280 x 720: same sizes,
+margins, words, colours and sounds. What stays different has a reason: the game's own letters in Arcade, the team's TP and the special tactics, which
+only IE3 has.
