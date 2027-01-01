@@ -4,6 +4,7 @@
 // splashes there, and fills puddles; the mist is a fluid that the wind pushes along the ground, around the walls and the
 // people walking. The street lamps light them all as the day goes.
 // Only shapes and numbers here, without the game (test_weather_volume).
+#include "footprints.h"
 #include "lamps.h"
 #include "puddles.h"
 #include "weather.h"
@@ -174,6 +175,7 @@ struct Volume {
     MistField mist;
     Puddles puddles;
     Left snow; // on the ground (snow_cover.h)
+    Footprints prints;
     Lamplight lamps;
     std::array<Lamp, kMostLamps> near{}; // of a place with more than that
     std::string place;
@@ -206,7 +208,7 @@ struct Volume {
             for (size_t i = 0; i < 3; i++) s.at[i] = back.world(s.clip[i]);
             if (again) relief.triangle(s.at[0], s.at[1], s.at[2], uint32_t(n));
         }
-        if (map != place) ground.forget(), place = map;
+        if (map != place) ground.forget(), prints.clear(), place = map;
         if (again) ground.survey(relief, [&](int i, int k) { return lawn(i, k, paint); });
         follow(look, air, seconds);
         return true;
@@ -247,7 +249,8 @@ inline constexpr uint32_t kSplashFirst = uint32_t(kSheets * kSheetSide * kSheetS
 inline constexpr int kPuddleSide = 176; // the cells of the puddles drawn are fewer than that on a side
 inline constexpr int kPuddleTriangles = 10; // of a cell, at most: its two halves, each up to two of water and three of wet ground
 inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * kPuddleTriangles), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
-inline constexpr uint32_t kVolumeTriangles = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles;
+inline constexpr uint32_t kPrintFirst = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles, kPrintSides = 10, kPrintTriangles = kPrintSides * 3;
+inline constexpr uint32_t kVolumeTriangles = kPrintFirst + Footprints::kMost * kPrintTriangles;
 // The light on the ground, drawn apart: it multiplies what is there.
 inline constexpr int kPoolSide = 24;
 // What stands around the lamps is drawn again in their light, in pieces no longer than this.
