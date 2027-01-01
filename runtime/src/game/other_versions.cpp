@@ -158,7 +158,11 @@ fs::path tables(Dump &dump, uint64_t program_id) {
             languages++;
         }
         g_on = fine && languages;
-        if (g_on) texts(in, made); // without them a transfer still works, a few lines in Japanese
+        // Without the texts a transfer still works, a few lines in Japanese. Only a whole set of them, of this start, stays.
+        const std::string running = g_on && texts(in, made) ? language(in) : std::string();
+        std::error_code ec;
+        for (const char *at : kLanguages)
+            if (at != running) fs::remove_all(made / "include" / fs::path(at + kOgre + "script"), ec);
         break;
     }
     LOG("other versions: %s", g_on ? "their transfers are open" : "this cartridge isn't one this knows; left off");

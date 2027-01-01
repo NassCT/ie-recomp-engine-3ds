@@ -135,7 +135,8 @@ team is listed again up to 24, which the game never shows.
 Seen on 2027-01-01 (Linux, a save of chapter 11; the points and the scores put in memory): an Apostle and a Devil paid, met at the port,
 joined, saved. Then with the option off: the save opens, the Devil (put in the four by editing the save, as the story keeps the 16 at that
 point) plays a match of four and gains levels, saved and opened again; an Apostle paid before the option was turned off still waits, plays
-and joins. As with any mod, a savestate made with the option on isn't for a start with it off. Not seen: Windows, a phone, the English,
+and joins. As with any mod, a savestate made with the option on isn't for a start with it off. A mod that brings its own `evet` must bring
+`eve` with it, or those 22 scripts look for their texts at the wrong places. Not seen: Windows, a phone, the English,
 Spanish and Italian edition.
 
 Also theirs alone: 31 opponents of the friendly boards of `inazuma3` are not on those of Ogre, which has 38 of its own.
