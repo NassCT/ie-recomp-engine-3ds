@@ -204,16 +204,21 @@ give for each half unit around the camera the highest thing there and whether so
   `mr20b05`, `mr21b02`, `mr24b01`, `mr25b02`, `mr27b01`. Elsewhere no lamp comes on; `mr21b05` has some, to be written.
   The eight nearest are lit at once.
 - Puddles fill in about a minute of rain, in the hollows of the flat ground, and dry in two minutes and a half after it;
-  arriving in the rain finds them full. The look bounces off the water and is followed over the heights: sky, or the dark
+  arriving in the rain finds them full. Their edge is sharp, in a wet margin that dries outwards. The look bounces off the water and is followed over the heights: the grey clouds, or the dark
   of a wall, a car or a person, and the lamps as a streak. The drops shake it and draw wider rings there.
 - People, walls, cars and posts near a lamp are drawn again over themselves in its light, with their own texture for the
   holes to stay holes: a wall only on the side that faces the lamp, a person from any side.
 - Lawns are told by the colour of the ground's texture, and stay without water. So does the snow country.
+- Snow lies (`snow_cover.h`): whatever faces up is drawn again in white through the holes of its own texture, by patches
+  that join in a minute and a half; it goes in two and a half, in forty seconds in the rain. Ground, roofs, cars, half of
+  it on leaves; none on walls, on people or under a roof. People's shadows are drawn again over it. Not in the snow
+  country, white already. Places painted in the evening give it little of their orange, or it would look like sand.
 - Cost on the test machine, at night in the rain: about 5 ms of processor for a picture (12 before the heights were taken
   every fourth picture and the sums made plainer), and the drawing of the pixels, which the graphics card does where
   there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
   checked to give the same bytes on 8 million runs of pixels.
-- Not there yet: the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
+  Snow that lies: 22 ms of processor for a step of the game against 19 without, at the Liocott hospital, everything included.
+- Not there yet: footprints in the snow (IE1 and IE2 have them); the snow on the pitch of a match; the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
   colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
@@ -236,7 +241,7 @@ fade of 0.6 s (half a second later when the lower screen gets no picture at all)
 | 16:9 and in-between pictures | does not apply | yes, both |
 
 **Not done or not tried:** a real graphics card, Windows, Android, matches in 16:9 or 21:9, every place
-of the table with every weather, snow lying on the ground, the sound on a phone or by ear against every music.
+of the table with every weather, the sound on a phone or by ear against every music.
 
 Seen on the way: in photo mode, turning the camera in a scene of a match puts large brown shapes around the players
 (their outlines). Mended on the branch of the marks and shadows (c6cccbf), to come with its merge.

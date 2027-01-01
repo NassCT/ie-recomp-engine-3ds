@@ -9,7 +9,7 @@
 #include "round_models.h"
 #include "soft_shadows.h"
 #include "state_io.h"
-#include "weather_volume.h"
+#include "snow_cover.h"
 #include "gpu/gpu.h"
 #include "audio/weather_heard.h"
 
@@ -691,7 +691,7 @@ void look_at_atmosphere() {
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
     if (!daylight_supported() || console_look()) return;
     a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
-    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0) return a.sky.rest(a.seconds);
+    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0 && a.volume.snow.much() <= 0) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
     if (w.place == daylight::Place::None) return;
     a.sky.step(w, weather_now, hour, a.seconds);
@@ -702,15 +702,21 @@ void look_at_atmosphere() {
     if (a.match) a.camera.look = weather::kSceneLook;
     static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
     const bool known = volume_trial && !a.match && weather::volume_place(w.name());
-    if (known && !daylight::cold(w.name())) a.volume.puddles.pass(w.name(), a.sky.air.rain, a.seconds >= a.sky.since + weather::kChange, a.seconds);
-    else a.volume.puddles.clear();
+    if (known && !daylight::cold(w.name())) { // the snow country is white as the game made it
+        const bool settled = a.seconds >= a.sky.since + weather::kChange;
+        a.volume.puddles.pass(w.name(), a.sky.air.rain, settled, a.seconds);
+        a.volume.snow.pass(w.name(), a.sky.air.snow > 0 ? .7f + .3f * a.sky.air.snow : 0, settled, a.seconds, 90, a.sky.air.rain > 0 ? 40 : 150);
+    } else {
+        a.volume.puddles.clear(), a.volume.snow.clear();
+    }
     a.volume.lamps = {weather::nearest(weather::lamps_of(w.name()), a.looks.at[0], a.looks.at[2], a.volume.near), weather::Lamplight::needed(weather::over_world(a.sky))};
     a.map = w.map;
-    // the water stays a while after the rain
-    a.here = (a.sky.active() || a.volume.puddles.wet() > 0) && (aimed || a.match);
+    // the water stays a while after the rain, and the snow
+    const bool lies = a.volume.puddles.wet() > 0 || a.volume.snow.much() > 0;
+    a.here = (a.sky.active() || lies) && (aimed || a.match);
     a.aimed = aimed, a.exact = false;
-    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || a.volume.puddles.wet() > 0 || a.volume.lamps.lit());
-    a.volume.seen.clear(), a.cloths.clear();
+    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || lies || a.volume.lamps.lit());
+    a.volume.seen.clear(), a.volume.marks.clear(), a.cloths.clear();
 }
 
 void start_mist() {
@@ -775,15 +781,16 @@ void draw_with_atmosphere(const Vertex &a, const Vertex &b, const Vertex &c) {
         if (world)
             for (const Vertex *v : {&a, &b, &c}) atmosphere.guard.vertex(&v->a[POS]);
     }
-    if (atmosphere.deep && atmosphere.world && !atmosphere.done && !draw_fills_screen && atmosphere.volume.seen.size() < weather::Volume::kMost &&
-        (regs[DEPTH_COLOR_MASK] & 0x1000u) && current_target_geometry().screen == atmosphere.screen &&
-        weather::world_triangle(a.a[POS + 3], b.a[POS + 3], c.a[POS + 3])) {
+    const bool hides = (regs[DEPTH_COLOR_MASK] & 0x1000u) != 0;
+    auto &list = hides ? atmosphere.volume.seen : atmosphere.volume.marks;
+    if (atmosphere.deep && atmosphere.world && !atmosphere.done && !draw_fills_screen && current_target_geometry().screen == atmosphere.screen &&
+        weather::world_triangle(a.a[POS + 3], b.a[POS + 3], c.a[POS + 3]) && (hides ? list.size() < weather::Volume::kMost : list.size() < weather::Volume::kMostMarks && atmosphere.volume.snow.much() > 0)) {
         if (!atmosphere.cloth) {
             atmosphere.cloth = true;
             auto &kept = atmosphere.cloths.emplace_back();
             for (size_t i = 0; i < kCloth.size(); i++) kept[i] = regs[kCloth[i]];
         }
-        weather::Volume::Shape &shape = atmosphere.volume.seen.emplace_back();
+        weather::Volume::Shape &shape = list.emplace_back();
         shape.cloth = uint32_t(atmosphere.cloths.size() - 1);
         const Vertex *v[3] = {&a, &b, &c};
         for (int i = 0; i < 3; i++) std::memcpy(shape.clip[i], &v[i]->a[POS], 16), std::memcpy(shape.paint[i], &v[i]->a[TEX0], 8);
@@ -855,27 +862,41 @@ void draw_falling() {
         draw_triangle(v[0], v[1], v[2]);
         triangles++;
     };
+    // What stands there, a draw for each of the game's: the texture gives its holes, the corners their colour.
+    uint32_t cloth = UINT32_MAX;
+    const auto again = [&](const weather::Volume::Shape &shape, const weather::Corner (&k)[3], const float (&on)[3][2]) {
+        if (shape.cloth != cloth) {
+            if (cloth != UINT32_MAX) end_draw();
+            cloth = shape.cloth, dress(cloth);
+            if (regs[BLEND_FUNC] == over) regs[ALPHA_TEST] = 0; // thin snow is drawn too
+            begin_draw();
+        }
+        Vertex v[3]{};
+        for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], k[i].clip, 16), std::memcpy(&v[i].a[COLOR], k[i].rgba, 16), std::memcpy(&v[i].a[TEX0], on[i], 8);
+        draw_triangle(v[0], v[1], v[2]);
+        triangles++;
+    };
+    const auto all_again = [&] {
+        if (cloth != UINT32_MAX) end_draw();
+        cloth = UINT32_MAX, undress();
+    };
+    if (deep && a.volume.snow.much() > 0) {
+        regs[BLEND_FUNC] = over, regs[0x0C0] = 3u << 16, regs[0x0C2] = 1u << 16; // alpha: the corners' times the texture's
+        static_assert(kCloth[7] == ALPHA_TEST);
+        const auto holes = [&](const weather::Volume::Shape &shape) { return (a.cloths[shape.cloth][7] & 1u) != 0; };
+        // where the game painted the evening, the snow would look like sand: only some of that colour
+        weather::snow_cover(a.volume, camera, a.sky.air, left * daylight::mix(a.painted, {.72f, .74f, .80f}, a.painted.r > a.painted.b ? .85f : 0), holes, again);
+        all_again(), regs[0x0C0] = 0, regs[0x0C2] = 0;
+    }
     if (deep && a.volume.lamps.lit()) {
         regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 1u << 20 | 4u << 16; // what is there, and ours times it; alpha: kept
         begin_draw();
         weather::lamplight(a.volume, camera, out);
         if (gpu::active()) gpu::drifting(weather::kPoolTriangles);
         end_draw();
-        // what stands there, a draw for each of the game's: the texture gives its holes, the corners the light
         regs[0x0C0] = 3u << 16;
-        uint32_t cloth = UINT32_MAX;
-        weather::lamplit(a.volume, camera, [&](const weather::Volume::Shape &shape, const weather::Corner (&k)[3], const float (&on)[3][2]) {
-            if (shape.cloth != cloth) {
-                if (cloth != UINT32_MAX) end_draw();
-                cloth = shape.cloth, dress(cloth), begin_draw();
-            }
-            Vertex v[3]{};
-            for (int i = 0; i < 3; i++) std::memcpy(&v[i].a[POS], k[i].clip, 16), std::memcpy(&v[i].a[COLOR], k[i].rgba, 16), std::memcpy(&v[i].a[TEX0], on[i], 8);
-            draw_triangle(v[0], v[1], v[2]);
-            triangles++;
-        });
-        if (cloth != UINT32_MAX) end_draw();
-        undress(), regs[0x0C0] = 0;
+        weather::lamplit(a.volume, camera, again);
+        all_again(), regs[0x0C0] = 0;
     }
     regs[BLEND_FUNC] = over;
     if (a.sky.air.active() || deep) {

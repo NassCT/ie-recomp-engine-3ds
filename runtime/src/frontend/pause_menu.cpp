@@ -5609,13 +5609,23 @@ void draw_match_card(ImDrawList *dl, ImVec2 screen, const speedrun::MatchView &v
 double g_fps_counter = -1; // set_fps_counter
 bool g_fps_page = false;
 
+// Over a page with a theme, whose corners have its title and its keys: the time alone, small, at the top, in the
+// middle or left of it for the counter beside it (the DS engine's).
+void draw_page_timer(ImDrawList *dl, ImVec2 screen, const speedrun::Timer &timer) {
+    const std::string time = speedrun::format(timer.frames());
+    const float pad = U(6);
+    const ImVec2 t = text_size(g_st.fonts.heavy, 12, time.c_str()), hi(g_fps_counter >= 0 ? screen.x / 2 - U(2) : (screen.x + t.x) / 2 + pad, U(2) + t.y + pad), lo(hi.x - t.x - pad * 2, U(2));
+    dl->AddRectFilled(lo, hi, rgba(6, 14, 40, 0.72f), U(3));
+    text_at(dl, g_st.fonts.heavy, 12, ImVec2(lo.x + pad, lo.y + pad / 2), live_ink(timer), time.c_str());
+}
+
 // The pictures per second, under the speedrun timer when it has the same corner (the DS engine's fps_counter).
-void draw_fps_counter(ImDrawList *dl, float top, float width) {
+void draw_fps_counter(ImDrawList *dl, float top, float width, bool beside) {
     char text[16];
     std::snprintf(text, sizeof text, "%.0f FPS", g_fps_counter);
     const float pad = U(6);
     const ImVec2 t = text_size(g_st.fonts.heavy, 12, text);
-    const ImVec2 lo = g_fps_page ? ImVec2((width - t.x) / 2 - pad, U(2)) : ImVec2(U(10), top); // above a page's title and words
+    const ImVec2 lo = g_fps_page ? ImVec2(beside ? width / 2 + U(2) : (width - t.x) / 2 - pad, U(2)) : ImVec2(U(10), top); // above a page's title and words
     dl->AddRectFilled(lo, ImVec2(lo.x + t.x + pad * 2, lo.y + t.y + pad), rgba(6, 14, 40, 0.72f), U(3));
     text_at(dl, g_st.fonts.heavy, 12, ImVec2(lo.x + pad, lo.y + pad / 2), IM_COL32_WHITE, text);
 }
@@ -5809,8 +5819,11 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     for (const TouchWord &t : g_st.touch_words) draw_touch_word(dl, t);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     const int corner = corner_index(settings().speedrun_corner);
-    const float timer_foot = show_timer ? draw_speedrun_overlay(dl, screen, speedrun::timer(), corner) : 0;
-    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10), screen.x);
+    const bool on_page = show_timer && g_fps_page && themed_menus();
+    float timer_foot = 0;
+    if (on_page) draw_page_timer(dl, screen, speedrun::timer());
+    else if (show_timer) timer_foot = draw_speedrun_overlay(dl, screen, speedrun::timer(), corner);
+    if (g_fps_counter >= 0) draw_fps_counter(dl, show_timer && corner == 0 ? timer_foot + U(4) : U(10), screen.x, on_page);
     if (card > 0) {
         speedrun::MatchView v;
         if (speedrun::match_view(v)) draw_match_card(dl, screen, v, card);
