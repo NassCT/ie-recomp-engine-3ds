@@ -71,6 +71,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Tournoi à élimination d'IE3 dans les thèmes** : gauche et droite passent aussi de « Nouveau tournoi » à « Tournois sauvegardés », posés côte à côte (haut et bas marchaient déjà).
 - **Formation d'IE3 dans les thèmes** : la flèche droite, depuis un défenseur de côté, va au milieu devant lui et non plus au défenseur voisin.
 - **Inazuma Eleven GO : le menu des Esprits guerriers en écran large.** Ses cadres étaient étirés sans leurs textes, et rien n'était plus en face : seuls ses bandeaux vont maintenant jusqu'aux bords, le reste garde sa place et sa taille. La barre des duels ne change pas.
 - **Inazuma Eleven GO : Objets, Équipement et Formation ouverts pendant un match** sont entiers, avec la fiche à côté : ils étaient étirés, et le petit écran couvrait leur coin. À l'engagement, le score ne prend plus toute la fenêtre un instant et le petit écran ne saute plus. La liste des techniques a la même correction que le menu des Esprits guerriers.
