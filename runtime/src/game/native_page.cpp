@@ -141,7 +141,13 @@ bool Screen::run(Ctx *ctx, uint32_t screen, bool opening) {
         hide();
         return false;
     }
-    if (!is_ready(now_in)) open_ = false;
+    if (!is_ready(now_in)) {
+        open_ = false;
+        if (where_.live) { // a click between two of its states is not for the next one
+            std::lock_guard lk(lock_);
+            areas_.clear();
+        }
+    }
     if (is_ready(now_in)) {
         const uint16_t pressed = uint16_t(std::exchange(pressed_, 0));
         frame({ctx}, screen, !open_ ? News::Opened : reload ? News::Loaded : News::None, {pressed, memory.u16(kRepeated), where_.live ? -1 : next_area()});

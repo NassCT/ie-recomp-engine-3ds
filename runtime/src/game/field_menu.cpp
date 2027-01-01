@@ -290,9 +290,7 @@ void read(Ctx *ctx) {
             now.lines = read_lines(game, kMainList);
             now.title = native::text(game, list_of(kMainList)->title);
             for (int i = 0; i < 2; i++) now.points[i] = native::text(game, kPointWords[i]);
-            std::vector<uint8_t> letters(kObjectiveSize);
-            for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
-            now.objective = file_text(letters, 0, letters.size());
+            now.objective = objective();
             for (MenuWalker &who : now.walkers) who = {};
         }
         now.cursor.clear();
@@ -354,6 +352,12 @@ void press(int area) {
 }
 
 bool dark() { return memory.readable(kFading, 16) && light() <= 0 && light(kFading) <= 0; }
+
+std::string objective() {
+    std::vector<uint8_t> letters(kObjectiveSize);
+    for (uint32_t i = 0; i < kObjectiveSize; i++) letters[i] = memory.u8(kObjective + i);
+    return file_text(letters, 0, letters.size());
+}
 
 bool settings_asked() { return g_settings.exchange(false); }
 

@@ -90,6 +90,7 @@ add_library(runtime OBJECT
     runtime/src/game/transfer_page.cpp
     runtime/src/game/lineup_page.cpp
     runtime/src/game/friendly_page.cpp
+    runtime/src/game/map_page.cpp
     runtime/src/game/name_page.cpp
     runtime/src/game/cartridge_files.cpp
     runtime/src/game/packed_files.cpp
