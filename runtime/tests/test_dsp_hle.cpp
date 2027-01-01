@@ -1056,6 +1056,53 @@ void test_dsp_service_poll_wakeup_and_commands() {
     CHECK(g_fade_out_calls == 1);
 }
 
+// ---- A buffer's start is said until the game has read it: late, it misses a frame's status ----
+
+void test_buffer_update_waits_for_the_game() {
+    constexpr uint32_t PADDR = 0x200D0000u;
+    mem::commit(mem::LINEAR_BASE + 0xD0000u, 4 * mem::PAGE);
+    reset_dsp_ram();
+    int16_t out[audio::SAMPLES_PER_FRAME * 2]{};
+    uint32_t r = begin_next_region();
+    set_mixer(r, 1.0f, 0.0f, 0.0f);
+    uint32_t c0 = r + SOURCE_CONFIG;
+    put32(c0 + 0, D_RESET | D_ENABLE | D_RATE | D_GAIN0 | D_QUEUE | D_FORMAT | D_MONO_STEREO);
+    putf32(c0 + 52, 1.0f);
+    mem::ptr(c0 + 160)[0] = 1;
+    put16(c0 + 180, (1u << 2) | 1u); // PCM16 mono
+    put16(c0 + 74, 0x3u);            // two buffers, of four frames and of many
+    for (int i = 0; i < 2; i++) {
+        uint32_t b = c0 + 76u + uint32_t(i) * 20u;
+        put32dsp(b + 0, PADDR);
+        put32dsp(b + 4, i ? 4096u : 640u);
+        put16(b + 16, uint16_t(i + 1));
+    }
+    const auto update = [] { return mem::ptr(write_region() + SOURCE_STATUS)[1]; };
+    const auto playing = [] { return get16(write_region() + SOURCE_STATUS + 8u); };
+
+    run_frame(out); // the first buffer starts
+    CHECK(update() == 1 && playing() == 1);
+    begin_next_region(); // the game answers at once: said once, as on the console
+    run_frame(out);
+    CHECK(update() == 0);
+
+    for (int f = 0; f < 8 && playing() == 1; f++) run_frame(out); // the game is late while the second one starts
+    CHECK(playing() == 2 && update() == 1);
+    for (int f = 0; f < 4; f++) {
+        run_frame(out);
+        CHECK(update() == 1); // still said: nobody has read it
+    }
+    // answers that may have been under way since before, or come from a signal kept since, are not enough
+    for (int f = 0; f < 2; f++) {
+        begin_next_region();
+        run_frame(out);
+        CHECK(update() == 1);
+    }
+    begin_next_region();
+    run_frame(out);
+    CHECK(update() == 0 && playing() == 2);
+}
+
 } // namespace
 
 int main() {
@@ -1070,6 +1117,7 @@ int main() {
     test_zero_gain_aux_skip_and_ramp();
     test_aux_return_little_endian();
     test_voice_reset_preserves_capacity();
+    test_buffer_update_waits_for_the_game();
     test_dsp_service_poll_wakeup_and_commands();
 
     std::printf("test_dsp_hle: all checks passed\n");
