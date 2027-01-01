@@ -123,14 +123,16 @@ bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
 // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them, 16: to touch anywhere, 32: the
-// two screens are one picture
+// two screens are one picture, 64: « Next » to touch
 std::atomic<uint8_t> go_bottom{0};
 uint8_t go_top[go_screens::kAcross * go_screens::kDown * 4]; // the top screen's places, on the game's thread
 void go_top_seen(const uint8_t *places) { std::memcpy(go_top, places, sizeof go_top); }
 void go_bottom_seen(const uint8_t *places) {
     const go_screens::Look look = go_screens::look(places);
+    const bool was = go_bottom.load(std::memory_order_relaxed) & 32;
+    const bool one = !look.behind && (go_screens::one_picture(go_top, places) || (was && go_screens::still_one_picture(places)));
     go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3) | (look.anywhere << 4) |
-                            ((!look.behind && go_screens::one_picture(go_top, places)) << 5)),
+                            (one << 5) | (look.next << 6)),
                     std::memory_order_relaxed);
 }
 bool frame_dirty[2] = {false, false};
@@ -3238,6 +3240,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
     // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    int go_to_touch = 0;        // the page that waits for the stylus (1: anywhere, 2: « Next »), 0 none
+    uint64_t go_touch_from = 0; // 0: A was down when it came, 1: up since, else when it was pressed, plus one
     uint64_t go_one_picture_since = 0; // the two screens became one picture, or two again, but not yet in the window
     uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
@@ -5702,11 +5706,19 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else if (!dialogue_answers.empty()) {
                 in.touching = false;
             }
-            // GO: before a match, pages that only the stylus leaves. A does it as well, and a click anywhere.
-            if (layout.action_first && !in.touching) {
-                const bool anywhere = go_bottom.load(std::memory_order_relaxed) & 16;
-                if (anywhere && (mouse_down || (in.buttons & BTN_A))) in.touching = true, in.touch_x = 160, in.touch_y = 120, in.touch_beside = 0;
-                else if (layout.one_picture && (in.buttons & BTN_A)) in.touching = true, in.touch_x = 290, in.touch_y = 224, in.touch_beside = 0; // « Next »
+            // GO: before a match, pages that only the stylus leaves. A does it as well, and a click anywhere. Each page
+            // wants its own press, not one that goes on from the page before or from a dialogue.
+            if (layout.action_first) {
+                const int seen = go_bottom.load(std::memory_order_relaxed);
+                const int to_touch = top_frames_without_bot >= 3 ? 0 : seen & 16 ? 1 : layout.one_picture && (seen & 64) ? 2 : 0;
+                const bool down = (in.buttons & BTN_A) || (to_touch == 1 && mouse_down);
+                if (to_touch != go_to_touch) go_to_touch = to_touch, go_touch_from = 0;
+                if (!down) go_touch_from = 1; // up, on this page: the next press counts
+                else if (to_touch && go_touch_from == 1) go_touch_from = SDL_GetTicks() + 1;
+                if (down && go_touch_from > 1 && SDL_GetTicks() + 1 - go_touch_from < 150 && !in.touching) {
+                    in.touching = true, in.touch_beside = 0;
+                    in.touch_x = to_touch == 1 ? 160 : go_screens::kNextX, in.touch_y = to_touch == 1 ? 120 : go_screens::kNextY;
+                }
             }
             {
                 std::lock_guard lk(input_lock);
@@ -5961,7 +5973,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
             const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
                                 (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
-            if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
+            if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && top_frames_without_bot < 3 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
                 go_one_picture_since = 0;
             } else if (!go_one_picture_since) {
                 go_one_picture_since = SDL_GetTicks();

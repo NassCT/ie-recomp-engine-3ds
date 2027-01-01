@@ -930,7 +930,13 @@ public:
     CoveredScene covered;
 
 private:
+    // Nothing of what is there stays: the picture is not added nor mixed, and its alpha is its own to the last stage.
     static bool solid() {
+        const uint32_t blend = regs[BLEND_FUNC], under = (blend >> 20) & 15; // as in gpu.cpp (`over`)
+        if (((regs[COLOR_OP] >> 8) & 1) && ((blend & 7) != 0 || (under != 0 && under != 7))) return false;
+        if (((regs[DEPTH_COLOR_MASK] >> 8) & 7) != 7) return false;
+        for (const uint32_t stage : {0x0C8u, 0x0D0u, 0x0D8u, 0x0F0u, 0x0F8u})
+            if (((regs[stage] >> 16) & 15) != 15 || ((regs[stage + 2] >> 16) & 15) != 0) return false;
         const uint32_t size = regs[TEX0_DIM], width = (size >> 16) & 0x7FF, height = size & 0x7FF;
         const uint32_t at = to_virtual(regs[TEX0_ADDR] << 3), bytes = width * height * 4;
         const bool there = at && mem::is_committed(at) && mem::is_committed(at + bytes - 1);

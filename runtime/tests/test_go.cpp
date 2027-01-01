@@ -59,11 +59,14 @@ static void test_pictures() {
     CHECK(!go_screens::look(nullptr, 320, 240).behind);
 
     Picture teams(2, 50, 102); // the blue bands under the two teams' names: touch it anywhere, there is nothing else
-    for (int y = 0; y < 240; y += 60) teams.box(0, y, 320, 14, 8, 92, 164);
+    for (int y = 0; y < 240; y += 40) teams.box(0, y, 320, 14, 8, 92, 164);
     CHECK(teams.look().behind && teams.look().empty && teams.look().anywhere && !teams.look().words);
     teams.box(100, 100, 60, 20, 230, 230, 230); // a button
     CHECK(!teams.look().behind && !teams.look().anywhere);
     CHECK(!film.look().anywhere && !lesson.look().anywhere && !Picture(2, 50, 102).look().anywhere);
+    Picture gradient(2, 50, 102);
+    for (int y = 0; y < 240; y++) gradient.box(0, y, 320, 1, 2, 50, uint8_t(90 + y / 3));
+    CHECK(!gradient.look().anywhere && !gradient.look().empty);
 }
 
 // The players of a match, before it: one pitch over the two screens.
@@ -73,18 +76,29 @@ static void test_one_picture() {
     const auto pitch = [&](std::vector<uint8_t> &to, bool is_top) {
         for (int i = 0; i < kW * kH; i++) {
             const int x = is_top ? (2 * (i % kW) + 1) * 400 / (2 * kW) - 40 : (2 * (i % kW) + 1) * 320 / (2 * kW);
-            const bool line = (x >= 5 && x < 12) || (x >= 308 && x < 315), out = x < 5 || x >= 315;
+            const bool shadow = (x >= 5 && x < 10) || (x >= 310 && x < 315), out = x < 5 || x >= 315;
             uint8_t *px = &to[size_t(i) * 4];
-            px[0] = line ? 255 : 0, px[1] = line ? 255 : out ? 30 : 110, px[2] = line ? 255 : 150, px[3] = 255;
+            px[0] = 0, px[1] = shadow ? 8 : out ? 36 : 110, px[2] = shadow ? 30 : out ? 130 : 150, px[3] = 255;
         }
     };
     pitch(top, true), pitch(bottom, false);
     CHECK(go_screens::one_picture(top.data(), bottom.data()));
     for (int i = 20; i < 30; i++) bottom[size_t(i) * 4] = 240; // a head over the edge
     CHECK(go_screens::one_picture(top.data(), bottom.data()));
+    CHECK(!go_screens::still_one_picture(bottom.data())); // one row of it is not the page
+    for (int y = 0; y < kH; y++)
+        for (const int x : {3, kW - 4}) {
+            uint8_t *px = &bottom[size_t(y * kW + x) * 4];
+            px[0] = 0, px[1] = 88, px[2] = y < 24 ? 150 : 20; // a player flies past the lower half
+        }
+    CHECK(go_screens::still_one_picture(bottom.data()));
+    std::vector<uint8_t> plain(bottom.size(), uint8_t(10)); // two plain backgrounds, and a title on the lower one
+    std::fill(plain.begin() + 20 * 4, plain.begin() + 30 * 4, uint8_t(220));
+    CHECK(!go_screens::one_picture(std::vector<uint8_t>(plain.size(), uint8_t(10)).data(), plain.data()));
     std::fill(top.begin(), top.end(), uint8_t(200));
     CHECK(!go_screens::one_picture(top.data(), bottom.data()));
     std::fill(bottom.begin(), bottom.end(), uint8_t(200)); // a flash of light, or a plain background
+    CHECK(!go_screens::still_one_picture(bottom.data()));
     CHECK(!go_screens::one_picture(top.data(), bottom.data()));
 
     ScreenLayoutInput in;
