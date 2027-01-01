@@ -3,7 +3,9 @@
 The plan is the minimap picture of the player's cartridge, whole even where the game shows it in the dark: dark
 blue-grey lines are walls. A step that is blocked although the plan shows none is remembered until the end of the run.
 `maze.py <cartridge> mr32b12` walks to the door that leads to that map (see doors.py). The other doors are avoided.
-Usage (with IE3_PLAY_SESSION set): maze.py ie3.3ds -3 -17.6 400. Random battles are fled, which costs Prestige Points."""
+With `-` for the cartridge the plan is empty, and Mark learns the walls by being stopped: for the outdoor maps, whose
+plans have other scales. Usage (with IE3_PLAY_SESSION set): maze.py ie3.3ds -3 -17.6 400. Random battles are fled,
+which costs Prestige Points."""
 import heapq
 import math
 import sys
@@ -97,6 +99,8 @@ def disc(centre, radius):
 
 def picture(cartridge, name):
     """The walls of a map, from its minimap picture."""
+    if cartridge == "-":
+        return set()
     f, arc = ie3_data._open(cartridge)
     with f:
         path = max((p for p in arc.files if "/minimap/data/" in p and p.endswith(f"_minimap_{name}.arc")),
@@ -114,7 +118,7 @@ def go(cartridge, goal_xz, seconds):
     here, goal, t0 = m.get_state()["map"], to_pixel(*goal_xz), time.monotonic()
     cost = costs(picture(cartridge, here) - disc(goal, 3))  # a door is not a wall, dark or not
     others = [to_pixel(x, z) for _, x, z in doors() if (x or z) and math.dist((x, z), goal_xz) > 4]
-    shut = set().union(*(disc(p, 1.5 * SCALE) for p in others))
+    shut = set().union(*(disc(p, (2.6 if cartridge == "-" else 1.5) * SCALE) for p in others))
     met, seen = set(), {}  # blocked although the plan shows no wall; pixels where a walk stopped
     while time.monotonic() - t0 < seconds:
         at = to_pixel(*position())
@@ -153,6 +157,9 @@ def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     cartridge, args = sys.argv[1], sys.argv[2:]
+    if cartridge == "-":  # room for the largest maps
+        global SIZE, SCALE, MID_X, MID_Z
+        SIZE, SCALE, MID_X, MID_Z = 320, 4, 160, 160
     if args[0].startswith("mr"):
         points = [(x, z) for name, x, z in doors() if name == args[0] and (x or z)]
         if not points:
