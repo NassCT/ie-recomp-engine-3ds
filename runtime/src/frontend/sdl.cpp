@@ -8,6 +8,7 @@
 #include "match_marker_geometry.h"
 #include "achievements.h"
 #include "audio/audio_pacer.h"
+#include "audio/sound_stretch.h"
 #include "audio/audio_telemetry.h"
 #include "auto_res_feeder.h"
 #include "benchmark.h"
@@ -59,6 +60,7 @@
 #include "android_haptic.h"
 #include "session.h"
 #include "settings.h"
+#include "pad_holds.h"
 #include "stylus_cursor.h"
 #include "video/gpu/card_loss.h"
 #include "video/gpu/empty_picture.h"
@@ -1013,11 +1015,12 @@ constexpr int AUDIO_RATE = 32728;
 audio::AudioPacer audio_pacer{audio::AudioPacer::target_for_latency(1, AUDIO_RATE), 1.0, AUDIO_RATE};
 audio::telemetry::Window audio_diagnostic{AUDIO_RATE}; // protected by audio_lock, opt-in
 audio::AudioHistory audio_history; // protected by SDL_LockAudioStream(audio_stream)
+sound_stretch::Stretch audio_stretch;  // under the stream's lock
 std::atomic<int> audio_underrun_samples{0};
 bool audio_tail_played = true;         // protected by SDL_LockAudioStream(audio_stream)
 bool audio_silenced = true;            // protected by SDL_LockAudioStream(audio_stream)
 bool audio_gap = true;                 // protected by audio_lock
-bool audio_mono = false;               // protected by audio_lock
+std::atomic<bool> audio_mono{false}; // read by the device's thread too
 bool audio_paused = false;             // protected by audio_lock
 bool audio_fast_forward = false;       // protected by audio_lock
 bool audio_rewinding = false;          // protected by audio_lock: silent while rewind is held (as on DS)
@@ -1025,6 +1028,7 @@ bool audio_device_resumed = false;     // protected by audio_lock
 int audio_latency_setting = 1;         // protected by audio_lock
 uint32_t audio_device_events = 0;      // the output device changed format (audio_lock)
 std::atomic<uint32_t> audio_starves{0}; // times the sound ran out, for the slowdown warning
+std::atomic<uint32_t> audio_longer{0};  // times it was made longer not to run out (sound_stretch.h), for the same
 int audio_period_min_queued = 1 << 30; // protected by audio_lock
 uint64_t audio_last_log_ms = 0;        // protected by audio_lock
 std::vector<int16_t> audio_work_buf;   // protected by audio_lock (persistent chunk scratch)
@@ -1090,8 +1094,23 @@ struct WavDump {
     }
 } wav_dump;
 
-// Called with SDL_LockAudioStream held (either in SDL's get callback on underrun or in
-// play_audio() on queue-overflow frame drop): appends a short mirrored fade-to-zero tail so the
+// The game's sound is late and the device has nothing left to play: what it played goes on and fades out.
+// Called with the stream's lock held, from SDL's get callback.
+void play_on(SDL_AudioStream *stream, int count) {
+    if (audio_tail_played) return;
+    int made = 0;
+    const int16_t *more = audio_stretch.conceal(std::min(count, 4096), made);
+    if (made <= 0) {
+        audio_tail_played = true;
+        return;
+    }
+    audio::for_each_audio_chunk(more, made, audio_mono, false, false, audio_work_buf, [&](const int16_t *chunk, int n) {
+        SDL_PutAudioStreamData(stream, chunk, n * 4);
+        audio_history.push(chunk, n);
+    });
+}
+
+// Called with SDL_LockAudioStream held (in play_audio(), on a queue-overflow frame drop): appends a short mirrored fade-to-zero tail so the
 // stream never hard-cuts to zero.
 void play_audio_tail(SDL_AudioStream *stream) {
     if (audio_tail_played) return;
@@ -1200,7 +1219,7 @@ void open_audio_output_locked() {
             if (additional < 256) return;
             if (audio_underrun_samples.load(std::memory_order_relaxed) < (1 << 28))
                 audio_underrun_samples.fetch_add(additional / 4, std::memory_order_relaxed);
-            play_audio_tail(stream);
+            play_on(stream, additional / 4);
         },
         nullptr);
     fit_audio_device_locked();
@@ -1498,6 +1517,46 @@ uint32_t keyboard_buttons(const bool *k, int16_t &cx, int16_t &cy) {
     return b;
 }
 
+// What the gamepads hold (pad_holds.h), kept from SDL's events as they come in. The press that makes View + Menu becomes
+// kMenuTogether, one more button of the pause menu's: the lists of events (the game, the menu, photo mode) all read it.
+constexpr Uint8 kMenuTogether = 0xF0;  // no button of SDL's
+std::mutex g_pad_holds_lock;  // SDL may read the gamepads on a thread of its own
+PadHolds g_pad_holds;
+bool SDLCALL pad_holds_filter(void *, SDL_Event *ev) {
+    if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        const std::lock_guard lock(g_pad_holds_lock);
+        if (g_pad_holds.button(ev->gbutton.which, ev->gbutton.button, ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GetTicks()))
+            ev->gbutton.button = kMenuTogether;
+    } else if (ev->type == SDL_EVENT_GAMEPAD_REMOVED) {
+        const std::lock_guard lock(g_pad_holds_lock);
+        g_pad_holds.unplugged(ev->gdevice.which);
+    }
+    return true;
+}
+void pad_opened(SDL_Gamepad *pad) {
+    const SDL_JoystickID id = SDL_GetGamepadID(pad);
+    {
+        const std::lock_guard lock(g_pad_holds_lock);
+        g_pad_holds.opened(id, SDL_GetTicks());
+    }
+    SDL_UpdateGamepads(); // what it holds already
+    // SDL sends no press for a button it already knew to be down. Its lock: no release comes in between.
+    SDL_LockJoysticks();
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+        if (SDL_GetGamepadButton(pad, SDL_GamepadButton(b))) {
+            const std::lock_guard lock(g_pad_holds_lock);
+            g_pad_holds.button(id, b, true, SDL_GetTicks());
+        }
+    SDL_UnlockJoysticks();
+}
+bool pad_button_shown(SDL_Gamepad *pad, int button) {
+    // SDL first: it takes its own lock on the gamepads, and may call the filter above with it.
+    const bool down = SDL_GetGamepadButton(pad, SDL_GamepadButton(button));
+    const SDL_JoystickID id = SDL_GetGamepadID(pad);
+    const std::lock_guard lock(g_pad_holds_lock);
+    return g_pad_holds.shown(id, button, down, SDL_GetTicks());
+}
+
 bool pad_pressed(SDL_Gamepad *g, int code) {
     if (code == PAD_LEFT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_THRESHOLD;
     if (code == PAD_RIGHT_TRIGGER) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_THRESHOLD;
@@ -1509,7 +1568,7 @@ bool pad_pressed(SDL_Gamepad *g, int code) {
     if (code == PAD_RIGHTX_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) > TRIGGER_THRESHOLD;
     if (code == PAD_RIGHTY_NEG) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) < -TRIGGER_THRESHOLD;
     if (code == PAD_RIGHTY_POS) return SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) > TRIGGER_THRESHOLD;
-    return code >= 0 && SDL_GetGamepadButton(g, SDL_GamepadButton(code));
+    return code >= 0 && pad_button_shown(g, code);
 }
 
 bool matches_shortcut_key(const Settings &s, Shortcut sc, int scancode) {
@@ -1517,6 +1576,7 @@ bool matches_shortcut_key(const Settings &s, Shortcut sc, int scancode) {
 }
 
 bool matches_shortcut_pad(const Settings &s, Shortcut sc, int code) {
+    if (code == kMenuTogether) return sc == SC_MENU;
     return std::find(s.shortcut_pad[sc].begin(), s.shortcut_pad[sc].end(), code) != s.shortcut_pad[sc].end();
 }
 
@@ -2122,9 +2182,11 @@ void play_audio(const int16_t *samples, int frames) {
     if (audio_pacer.stats().underruns > prev_underruns) {
         audio_starves.fetch_add(1, std::memory_order_relaxed);
     }
+    if (d.stretch) audio_longer.fetch_add(1, std::memory_order_relaxed);
     SDL_SetAudioStreamFrequencyRatio(audio_stream, float(d.ratio));
     if (d.push) {
         if (d.silence > 0) {
+            play_audio_tail(audio_stream); // what play_on() was playing does not stop short
             static constexpr int kZeroChunk = 512;
             static constexpr int16_t kZeros[kZeroChunk * 2] = {};
             int rem = d.silence;
@@ -2135,12 +2197,15 @@ void play_audio(const int16_t *samples, int frames) {
                 rem -= chunk;
             }
         }
-        audio::for_each_audio_chunk(samples, frames, audio_mono, d.fade_in, d.fade_out, audio_work_buf,
+        if (d.fade_in) audio_stretch.reset();
+        int made = 0;
+        const int16_t *sound = audio_stretch.push(samples, frames, d.stretch, made);
+        audio::for_each_audio_chunk(sound, made, audio_mono, d.fade_in, d.fade_out, audio_work_buf,
                                     [&](const int16_t *chunk, int n) {
                                         SDL_PutAudioStreamData(audio_stream, chunk, n * 4);
                                         audio_history.push(chunk, n);
                                     });
-        audio_tail_played = false;
+        audio_tail_played = d.fade_out; // nothing for play_on() to go on from
         audio_silenced = false;
     } else if (d.fade_tail) {
         play_audio_tail(audio_stream);
@@ -2190,9 +2255,9 @@ void end_session(const char *reason) {
         std::lock_guard lk(audio_lock);
         if (audio_stream) {
             const audio::AudioPacer::Stats &st = audio_pacer.stats();
-            LOG("[audio] %u underruns (%.0f ms of silence), %u frames dropped, %u device events; queue target %.0f ms",
+            LOG("[audio] %u underruns (%.0f ms of silence), %u frames dropped, %u device events; queue target %.0f ms, %u frames made longer",
                 st.underruns, double(st.silence_samples) * 1e3 / double(AUDIO_RATE), st.dropped,
-                audio_device_events, double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE));
+                audio_device_events, double(audio_pacer.target()) * 1e3 / double(AUDIO_RATE), st.longer);
         }
     }
     session::end(reason);
@@ -2533,6 +2598,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 #ifdef __ANDROID__
     phone_lifecycle::install();
 #endif
+    SDL_SetEventFilter(pad_holds_filter, nullptr);
     main_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
     // no settings yet: the PC's language, as the launcher does (owner, 2026-12-24)
     if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
@@ -3536,7 +3602,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t slow_next_second = 0;
     uint64_t slow_last_serial = 0;
     int slow_late = 0;               // frames over a frame's time in this second
-    uint32_t slow_prev_starves = 0;
+    uint32_t slow_prev_starves = 0, slow_prev_longer = 0;
     uint64_t slow_test_frame = 0;    // NTR_SLOW_NOTICE=<frame>: the notice at that game frame (tests)
     if (const char *e = std::getenv("NTR_SLOW_NOTICE"); e && *e) slow_test_frame = std::strtoull(e, nullptr, 10);
     auto end_slow_offer = [&] {
@@ -3925,6 +3991,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (paused == p) return;
         paused = p;
+        if (!p) {
+            const std::lock_guard lock(g_pad_holds_lock);
+            g_pad_holds.hide_held();
+        }
         if (!p && s.ie_ini_active && !s.ie_ini_path.empty()) safe_file::keep_copy(s.ie_ini_path, safe_file::whole_ini);
         session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
         pip_dragging = false;
@@ -4665,6 +4735,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             case SDL_GAMEPAD_BUTTON_NORTH: photo_reset(); break;
             case SDL_GAMEPAD_BUTTON_WEST: photo_st.panel.visible = !photo_st.panel.visible; break;
             case SDL_GAMEPAD_BUTTON_BACK: photo_st.panel.show_bottom = !photo_st.panel.show_bottom; break;
+            case kMenuTogether:
             case SDL_GAMEPAD_BUTTON_GUIDE: close_photo(); break;
             default: break;
             }
@@ -4761,6 +4832,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int j = 0; j < count; j++)
             if (SDL_Gamepad *g = SDL_OpenGamepad(ids[j])) {
+                pad_opened(g);
                 pads.push_back(g);
                 pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                 follow_letters(g);
@@ -4861,6 +4933,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
              (s.shortcut_pad[SC_GOAL_REPLAY].empty() && code == SDL_GAMEPAD_BUTTON_BACK)))
             start_replay();
     };
+
+    // View or Menu alone: a shortcut of its own (View: the last goal again) waits to know that the other does not follow.
+    int pad_shortcut_waits = PAD_NONE;
+    uint64_t pad_shortcut_at = 0;
 
     std::vector<SDL_FRect> dialogue_answers; // a dialogue's answers as drawn, in the window
     // Mouse right-drag, scroll-wheel resize, and double-click reset for the PiP small screen.
@@ -5026,10 +5102,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool dialogue_touching = false; // the stylus is down, on the answer dialogue_pressed (-1: on none)
     int dialogue_pressed = -1;
     SDL_Point dialogue_press{};
+    // The box in the look of the pages: not in a match, whose display is the game's, nor on a phone.
+    auto themed_talk = [&] { return themed_menus() && !phone_mode && !s.second_window && !game::button_play::in_match(); };
     auto draw_dialogue = [&](const SDL_FRect &at, bool live) {
         draw_over(dialogue_over, at, live, [&] { return game::dialogue_view::shown(dialogue_shown); }, [&](const SDL_FRect &area) {
             std::vector<SDL_FRect> none;
-            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none);
+            pause_menu::render_dialogue(window, renderer, dialogue_shown, area, live ? dialogue_answers : none, themed_talk());
         });
     };
     // In place of the field's bag (game/field_menu.h): a press on it is the game's X.
@@ -5317,6 +5395,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (std::none_of(pads.begin(), pads.end(),
                                  [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
+                        pad_opened(g);
                         pads.push_back(g);
                         LOG("gamepad: %s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?");
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
@@ -5723,7 +5802,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-                handle_unpaused_pad_shortcut(int(e.gbutton.button));
+                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
+                    pad_shortcut_waits = int(e.gbutton.button);
+                    pad_shortcut_at = SDL_GetTicks() + PadHolds::kWaitMs;
+                } else {
+                    handle_unpaused_pad_shortcut(int(e.gbutton.button));
+                }
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (axis_shortcut != PAD_NONE) handle_unpaused_pad_shortcut(axis_shortcut);
@@ -5731,6 +5815,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             default: break;
             }
         }
+
+        if (paused || preview_st.asked) pad_shortcut_waits = PAD_NONE; // View + Menu: the pause menu opens
+        if (pad_shortcut_waits != PAD_NONE && SDL_GetTicks() >= pad_shortcut_at) handle_unpaused_pad_shortcut(std::exchange(pad_shortcut_waits, int(PAD_NONE)));
 
         if (phone_background) {
             if (audio_stream) SDL_PauseAudioStreamDevice(audio_stream); // not even silence: the battery
@@ -5942,6 +6029,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 const bool *keys = SDL_GetKeyboardState(&count);
                 page.keys_out = page.typing || std::find(keys, keys + count, true) != keys + count;
                 in = {};
+            }
+            {
+                const auto &menu = s.shortcut_pad[SC_MENU];
+                const bool alone = std::any_of(menu.begin(), menu.end(), [](int b) { return b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_START; });
+                const std::lock_guard lock(g_pad_holds_lock);
+                g_pad_holds.together = !alone;
             }
             for (SDL_Gamepad *g : pads) in.buttons |= gamepad_buttons(g, in.circle_x, in.circle_y);
             // Auto-A (as on DS): A down for 3 of the game's frames, up for 3, while the shortcut is
@@ -6547,9 +6640,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
         }
-        // the port's dialogue box, of its own interface; a photo and a replay have the game's picture alone
+        // the port's dialogue box, of its own interface or in a theme; a photo and a replay have the game's picture alone
         const bool live = !paused && !pause_menu::is_open();
-        if (live) game::dialogue_view::set_on(game::button_play::native_match.load(std::memory_order_relaxed) && layout.shown[1] && !photo_st.active && !goal_replay::active());
+        if (live) game::dialogue_view::set_on((game::button_play::native_match.load(std::memory_order_relaxed) || themed_talk()) && layout.shown[1] && !photo_st.active && !goal_replay::active());
         dialogue_answers.clear();
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
@@ -7161,12 +7254,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 slow_started = true;
                 slow_next_second = now + SlowWarning::kSecond;
                 slow_prev_starves = audio_starves.load(std::memory_order_relaxed);
+                slow_prev_longer = audio_longer.load(std::memory_order_relaxed);
             }
             if (now >= slow_next_second) {
                 slow_next_second = now + SlowWarning::kSecond;
                 const uint32_t starves_now = audio_starves.load(std::memory_order_relaxed);
                 const int starves = int(starves_now - slow_prev_starves);
                 slow_prev_starves = starves_now;
+                const uint32_t longer_now = audio_longer.load(std::memory_order_relaxed);
+                const int longer = int(longer_now - std::exchange(slow_prev_longer, longer_now));
                 const int late = slow_late;
                 slow_late = 0;
                 if (perf_late) {
@@ -7210,7 +7306,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         if (n >= SlowWarning::kLowestOffer && n < from) to = n;
                     slow.stop();
                     if (to) LOG("[perf] NTR_SLOW_NOTICE: the notice is shown for the tests");
-                } else if (slow.second(now, judged ? configured : 0, late, starves,
+                } else if (slow.second(now, judged ? configured : 0, late, starves + longer / 10,
                                        (s.fps_cap == 30) ? 33'333'333ull : 16'666'667ull)) {
                     from = slow.from();
                     to = slow.to();

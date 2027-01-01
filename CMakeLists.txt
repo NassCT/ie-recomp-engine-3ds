@@ -88,6 +88,7 @@ add_library(runtime OBJECT
     runtime/src/game/dialogue_view_hook.cpp
     runtime/src/game/capsule_page.cpp
     runtime/src/game/transfer_page.cpp
+    runtime/src/game/join_page.cpp
     runtime/src/game/lineup_page.cpp
     runtime/src/game/friendly_page.cpp
     runtime/src/game/map_page.cpp
@@ -442,6 +443,18 @@ else()
 endif()
 add_test(NAME test_audio_pacer COMMAND test_audio_pacer)
 
+add_executable(test_sound_stretch
+    runtime/tests/test_sound_stretch.cpp
+)
+target_include_directories(test_sound_stretch PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_sound_stretch PRIVATE /W4)
+else()
+    target_compile_options(test_sound_stretch PRIVATE -Wall -Wextra)
+    target_link_libraries(test_sound_stretch PRIVATE m)
+endif()
+add_test(NAME test_sound_stretch COMMAND test_sound_stretch)
+
 add_executable(test_linear_alloc
     runtime/tests/test_linear_alloc.cpp
 )
@@ -638,6 +651,18 @@ else()
     target_link_libraries(test_stylus_cursor PRIVATE m)
 endif()
 add_test(NAME test_stylus_cursor COMMAND test_stylus_cursor)
+
+add_executable(test_pad_holds
+    runtime/tests/test_pad_holds.cpp
+)
+target_include_directories(test_pad_holds PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_pad_holds PRIVATE /W4)
+else()
+    target_compile_options(test_pad_holds PRIVATE -Wall -Wextra)
+    target_link_libraries(test_pad_holds PRIVATE m)
+endif()
+add_test(NAME test_pad_holds COMMAND test_pad_holds)
 
 add_executable(test_perf_warning
     runtime/tests/test_perf_warning.cpp

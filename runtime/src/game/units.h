@@ -25,6 +25,17 @@ Unit unit_at(uint16_t line);
 // A player or not. False: nobody.
 bool find_unit(uint16_t uid, Unit &out);
 
+// What a player has at a level, before any training and with nothing worn.
+struct UnitLevel {
+    uint16_t fp = 0, tp = 0;
+    uint8_t stats[7] = {}; // in the sheet's order
+    struct Known {
+        uint16_t technique = 0;
+        uint8_t stage = 0; // it starts at: 0 the first, 2 or 3 for V2 and V3, 2 to 5 for L2 to L5
+    } techniques[4]; // those learnt by then, in the sheet's order; 0: none
+};
+UnitLevel unit_at_level(uint16_t line, int level);
+
 // Their name and their face in this shirt. Returns true when the face had to be made; with `unpack` off it waits.
 bool show_unit(const roster::Memory &m, const Unit &unit, const roster::Shirt &worn, bool unpack, TeamPlayer &out);
 

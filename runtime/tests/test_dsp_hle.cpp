@@ -700,6 +700,31 @@ void test_bus_summing_no_premature_clipping() {
         CHECK(out[i * 2] == 32767);
         CHECK(out[i * 2 + 1] == -32768);
     }
+
+    // The game's soft clipping (mode 1): the same peak is bent below the limit, a sound that fits is left alone
+    int16_t last = 0;
+    for (int level : {5000, 12288, 12300, 13000, 16000, 20000, 30000}) { // twice this, from two buses
+        for (int i = 0; i < 640; i++) {
+            buf_a[i * 2] = buf_b[i * 2] = int16_t(level);
+            buf_a[i * 2 + 1] = buf_b[i * 2 + 1] = int16_t(-level);
+        }
+        reset_dsp_ram();
+        r = begin_next_region();
+        set_mixer(r, 1.0f, 1.0f, 0.0f, 1, false, false);
+        uint32_t dirty;
+        std::memcpy(&dirty, mem::ptr(r + DSP_CONFIG), 4);
+        put32(r + DSP_CONFIG, dirty | (1u << 27));
+        put16(r + DSP_CONFIG + 24, 1);
+        setup_voice(0, PADDR_A, 0);
+        setup_voice(1, PADDR_B, 1);
+        run_frame(out);
+        begin_next_region();
+        run_frame(out);
+        if (level <= 12288) CHECK(out[0] == 2 * level);
+        CHECK(out[0] > last && out[0] <= 2 * level && out[0] < 32767); // louder stays louder, never flat
+        CHECK(out[1] == -out[0]);
+        last = out[0];
+    }
 }
 
 // ---- Test 5: Zero-gain aux skip & smooth ramp to/from zero ----

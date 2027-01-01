@@ -107,6 +107,11 @@ std::string technique_words(const Technique &t) { // what it is on a line, what 
     return out;
 }
 
+std::string technique_stage(const Technique &t, int stage) {
+    if (stage < 2) return {};
+    return t.growth > 200 ? "V" + std::to_string(stage) : t.growth > 100 ? "+" + std::to_string(stage - 1) : "L" + std::to_string(stage);
+}
+
 std::string technique_grown(const Technique &t, int uses) {
     constexpr size_t kRecord = 41;
     const std::vector<uint8_t> &f = cartridge_file("logic/lvup_command.dat"); // the group, then for each stage the uses and the power
@@ -116,8 +121,7 @@ std::string technique_grown(const Technique &t, int uses) {
         for (size_t i = 1; i + 1 < kRecord && f[at + i] != 255 && f[at + i] && uses >= f[at + i]; i += 2) level++;
         break;
     }
-    if (level < 2) return {};
-    return t.growth > 200 ? "V" + std::to_string(level) : t.growth > 100 ? "+" + std::to_string(level - 1) : "L" + std::to_string(level);
+    return technique_stage(t, level);
 }
 
 std::optional<Item> item(const Memory &m, uint32_t id) {

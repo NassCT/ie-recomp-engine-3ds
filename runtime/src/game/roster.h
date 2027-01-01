@@ -67,6 +67,7 @@ std::optional<Technique> technique(const Memory &m, uint32_t id);
 uint32_t technique_at(const Memory &m, uint32_t id); // where the game has it
 std::string technique_name(const Technique &t);
 std::string technique_words(const Technique &t); // what the game says of it
+std::string technique_stage(const Technique &t, int stage); // "L2", "+1", "V3"; nothing at the first
 std::string technique_grown(const Technique &t, int uses); // as the game shows it: "L2", "+1", "V3"; nothing at first
 
 // An item of the game's table, by its number.

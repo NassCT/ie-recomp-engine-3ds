@@ -505,7 +505,7 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
 // The manager of the events (dialogues), always there once the game's module is; the manager of the screen
 // shown, and in the towns the class of its second scene while the field's menu is open.
 constexpr uint32_t kEvents = 0x08B2BC0Cu, kEventsClass = 0x00F3CE30u, kDialogueOpen = 0x02u;
-constexpr uint32_t kManager = 0x08B48980u, kTownClass = 0x00F3E8A8u, kFieldMenuClass = 0x00F40434u;
+constexpr uint32_t kManager = 0x08B48980u, kPlayClass = 0x00F3CCA4u, kTownClass = 0x00F3E8A8u, kFieldMenuClass = 0x00F40434u;
 std::atomic<bool> installed{false};
 
 } // namespace
@@ -524,6 +524,12 @@ bool reading() { // from the window's thread: a value read in the middle of a ch
     if (!manager || !memory.readable(manager, 0x34) || memory.u32(manager) != kTownClass) return false;
     const uint32_t scene = memory.u32(manager + 0x30);
     return scene && memory.readable(scene, 4) && memory.u32(scene) == kFieldMenuClass;
+}
+
+bool in_match() {
+    if (!installed.load(std::memory_order_acquire) || !memory.readable(kManager, 4)) return false;
+    const uint32_t manager = memory.u32(kManager);
+    return manager && memory.readable(manager, 4) && memory.u32(manager) == kPlayClass;
 }
 
 void install() {

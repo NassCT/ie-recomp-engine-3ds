@@ -664,7 +664,7 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
     using namespace simd;
     if (&s != &vs || g_decoded_version != s.code_version) return false;
     Sources x(s, in, first, groups);
-    const uint32_t all = (1u << (4 * groups)) - 1u; // a bit a vertex
+    const uint32_t all = ~0u >> (32 - 4 * groups); // a bit a vertex
     uint32_t cond[2] = {0, 0};
     Frame stack[16];
     int sp = 0;

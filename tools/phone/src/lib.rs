@@ -11,6 +11,7 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
+mod kept;
 mod pending_ready;
 
 const MIB: u64 = 1024 * 1024;
@@ -46,8 +47,7 @@ type Result<T> = std::result::Result<T, Error>;
 type Progress<'a> = dyn FnMut(c_int, u32) -> bool + 'a;
 
 /// Actual compile-stage inventory, not elapsed time or whole-game progress.
-/// Reused is an object accepted by the current IE3 structural/cache checks;
-/// unlike the DS SHA-bound object records it is not fully digest-verified.
+/// Reused is an object whose bytes and inputs were both verified (see kept.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CompileMeasurement {
     completed: u64,
@@ -55,10 +55,12 @@ struct CompileMeasurement {
     reused: u64,
     source_bytes_done: u64,
     source_bytes_total: u64,
+    /// 2 when everything is compiled again, the objects kept from before not fitting together.
+    attempt: u8,
 }
 impl CompileMeasurement {
     fn new(total: u64, source_bytes_total: u64) -> Self {
-        Self { completed: 0, total, reused: 0, source_bytes_done: 0, source_bytes_total }
+        Self { attempt: 1, completed: 0, total, reused: 0, source_bytes_done: 0, source_bytes_total }
     }
     fn complete(&mut self, source_bytes: u64, reused: bool) -> Result<()> {
         if self.completed >= self.total || self.source_bytes_done > self.source_bytes_total
@@ -240,12 +242,14 @@ fn used(path: &Path) -> u64 {
 }
 
 trait Compiler: Sync {
+    /// Two compilers that say the same make the same object from the same C.
+    fn id(&self) -> Result<String>;
     fn compile(&self, args: &[String]) -> Result<()>;
     fn link(&self, args: &[String]) -> Result<()>;
 }
 
 type CCall = unsafe extern "C" fn(*const *const c_char, c_int, *mut c_char, usize) -> c_int;
-struct PhoneCompiler { compile: CCall, link: CCall }
+struct PhoneCompiler { compile: CCall, link: CCall, id: String }
 impl PhoneCompiler {
     fn open(path: &Path) -> Result<Self> {
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| Error::Failed(e.to_string()))?;
@@ -258,7 +262,15 @@ impl PhoneCompiler {
             // SAFETY: these names have the published compiler.h ABI.
             Ok(unsafe { std::mem::transmute::<*mut c_void, CCall>(ptr) })
         };
-        Ok(Self { compile: symbol(c"ie_cc_compile")?, link: symbol(c"ie_cc_link")? })
+        // compiler.h: what it says of itself. A library that says nothing is known by its bytes.
+        let named = unsafe { libc::dlsym(lib, c"ie_cc_id".as_ptr()) };
+        let said = if named.is_null() { String::new() } else {
+            // SAFETY: the published ABI, a constant string or null.
+            let text = unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *const c_char>(named)() };
+            if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
+        };
+        let id = if said.is_empty() { format!("library {}", sha_file(path)?) } else { said };
+        Ok(Self { compile: symbol(c"ie_cc_compile")?, link: symbol(c"ie_cc_link")?, id })
     }
     fn call(f: CCall, args: &[String]) -> Result<()> {
         let strings = args.iter().map(|s| CString::new(s.as_bytes()).map_err(|e| Error::Failed(e.to_string()))).collect::<Result<Vec<_>>>()?;
@@ -273,6 +285,7 @@ impl PhoneCompiler {
     }
 }
 impl Compiler for PhoneCompiler {
+    fn id(&self) -> Result<String> { Ok(self.id.clone()) }
     fn compile(&self, args: &[String]) -> Result<()> { Self::call(self.compile, args) }
     fn link(&self, args: &[String]) -> Result<()> { Self::call(self.link, args) }
 }
@@ -306,9 +319,11 @@ fn source_files(pack: &Path, work: &Path) -> Result<Vec<PathBuf>> {
     Ok(sources)
 }
 
-fn object_path(work: &Path, source: &Path) -> Result<PathBuf> {
+/// Each edition has its own objects: preparing one leaves the others'.
+fn objects_of(work: &Path, edition: &Edition) -> PathBuf { work.join("obj").join(&edition.id) }
+fn object_path(folder: &Path, source: &Path) -> Result<PathBuf> {
     let stem = source.file_stem().ok_or_else(|| Error::Failed("source has no filename".into()))?;
-    Ok(work.join("obj").join(stem).with_extension("o"))
+    Ok(folder.join(stem).with_extension("o"))
 }
 fn elf_object(path: &Path) -> bool {
     let mut header = [0u8; 20];
@@ -317,23 +332,28 @@ fn elf_object(path: &Path) -> bool {
         u16::from_le_bytes([header[18],header[19]]) == 183
 }
 
-fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
-                 progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<Vec<PathBuf>> {
+#[allow(clippy::too_many_arguments)]
+fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path, jobs: usize, attempt: u8,
+                 progress: &mut Progress<'_>, measured: &mut CompileProgress<'_>) -> Result<(Vec<PathBuf>, u64)> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
     let sources = source_files(pack, work)?;
-    let objects = sources.iter().map(|p| object_path(work,p)).collect::<Result<Vec<_>>>()?;
+    let objects = sources.iter().map(|p| object_path(folder,p)).collect::<Result<Vec<_>>>()?;
     if objects.iter().collect::<std::collections::HashSet<_>>().len() != objects.len() {
         return Err(Error::Failed("duplicate generated object names".into()));
     }
     let sizes = sources.iter().map(|p| p.metadata().map(|m| m.len())).collect::<io::Result<Vec<_>>>()?;
     let all = sizes.iter().try_fold(0u64, |sum, &size| sum.checked_add(size))
         .ok_or_else(|| Error::Failed("generated source inventory too large".into()))?;
-    let mut measurement = CompileMeasurement::new(sources.len() as u64, all);
+    let mut measurement = CompileMeasurement { attempt, ..CompileMeasurement::new(sources.len() as u64, all) };
     // Exact denominator before the first worker, including the two wrappers.
     tell_compile(progress, measured, measurement)?;
-    fs::create_dir_all(work.join("obj"))?;
+    fs::create_dir_all(folder)?;
+    for p in [work.join("obj").as_path(), folder] {
+        if !fs::symlink_metadata(p)?.is_dir() { return Err(Error::Failed("invalid object directory".into())); }
+    }
+    let inputs = kept::Inputs::read(&compiler.id()?, pack, work)?;
     let flags = args_from(pack, work, "compile.txt")?;
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -342,7 +362,7 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
     std::thread::scope(|scope| {
         for _ in 0..jobs.clamp(1,2) {
             let tx = tx.clone();
-            let sources = &sources; let objects = &objects; let sizes = &sizes; let flags = &flags;
+            let sources = &sources; let objects = &objects; let sizes = &sizes; let flags = &flags; let inputs = &inputs;
             let next = &next; let stop = &stop;
             scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
@@ -352,13 +372,14 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
                         if sources[n].metadata()?.len() != sizes[n] {
                             return Err(Error::Failed("generated source inventory changed".into()));
                         }
-                        let reused = elf_object(&objects[n]);
+                        let id = inputs.of(&sources[n])?;
+                        let reused = elf_object(&objects[n]) && kept::valid(&objects[n], &id);
                         if !reused {
                             // Android can kill the compiler process in the middle of
                             // a write. Never treat a partial ELF header as a cached object.
                             room(work, COMPILE_ROOM)?;
                             let part = objects[n].with_extension("o.part");
-                            clear_file(&objects[n])?;
+                            kept::forget(&objects[n])?;
                             clear_file(&part)?;
                             let mut args = flags.clone();
                             args.extend(["-c".into(), path_string(&sources[n])?, "-o".into(), path_string(&part)?]);
@@ -366,7 +387,11 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
                             if !elf_object(&part) { return Err(Error::Failed("compiler did not produce an ARM64 object".into())); }
                             File::open(&part)?.sync_all()?;
                             fs::rename(&part, &objects[n])?;
-                            sync_directory(&work.join("obj"))?;
+                            if inputs.of(&sources[n])? != id {
+                                return Err(Error::Failed("generated source changed during compilation".into()));
+                            }
+                            kept::remember(&objects[n], &id)?;
+                            sync_directory(folder)?;
                         }
                         if sources[n].metadata()?.len() != sizes[n] {
                             return Err(Error::Failed("generated source inventory changed".into()));
@@ -401,10 +426,10 @@ fn compile_files(compiler: &dyn Compiler, pack: &Path, work: &Path, jobs: usize,
         return Err(Error::Failed("incomplete compile inventory".into()));
     }
     tell_compile(progress, measured, measurement)?;
-    Ok(objects)
+    Ok((objects, measurement.reused))
 }
 
-fn link_objects(compiler: &dyn Compiler, pack: &Path, work: &Path, mut objects: Vec<PathBuf>, progress: &mut Progress<'_>) -> Result<()> {
+fn link_objects(compiler: &dyn Compiler, pack: &Path, work: &Path, folder: &Path, mut objects: Vec<PathBuf>, progress: &mut Progress<'_>) -> Result<()> {
     tell(progress, STEP_LINK, 0)?;
     objects.sort();
     let mut list = String::new();
@@ -419,12 +444,13 @@ fn link_objects(compiler: &dyn Compiler, pack: &Path, work: &Path, mut objects: 
     clear_file(&work.join("objects.rsp"))?;
     sync_write(&work.join("objects.rsp"), list.as_bytes())?;
     clear_file(&work.join("linked.so"))?;
-    if let Err(e) = compiler.link(&args_from(pack,work,"link.txt")?) {
+    let linked = args_from(pack,work,"link.txt").and_then(|args| compiler.link(&args))
+        .and_then(|()| validate_module(&work.join("linked.so")));
+    if let Err(e) = linked {
         // Discard the compiler's own objects after a failed link, not any user files.
-        clear_dir(&work.join("obj"))?;
+        clear_dir(folder)?;
         return Err(e);
     }
-    validate_module(&work.join("linked.so"))?;
     tell(progress, STEP_LINK, 1000)
 }
 
@@ -499,8 +525,9 @@ fn module_descriptor(pack: &Path, edition: &Edition) -> Result<serde_json::Value
 
 /// Only private, regenerable preparation files. The ready module and the
 /// player's cartridge, settings and saves are outside this cleanup set.
+/// The objects stay, for the next kit: most of them will do again.
 fn clean_finished_work(work: &Path) {
-    for name in ["extracted", "gen", "obj", "module.part"] { let _ = clear_dir(&work.join(name)); }
+    for name in ["extracted", "gen", "module.part"] { let _ = clear_dir(&work.join(name)); }
     for name in ["stamp", "translation.done", "objects.rsp", "linked.so"] { let _ = clear_file(&work.join(name)); }
 }
 
@@ -592,12 +619,12 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
     }
     let same = fs::read_to_string(work.join("stamp")).is_ok_and(|s| s == marker);
     if !same {
-        for name in ["extracted", "gen", "obj"] { clear_dir(&work.join(name))?; }
+        for name in ["extracted", "gen"] { clear_dir(&work.join(name))?; }
         for name in ["stamp", "translation.done", "objects.rsp", "linked.so"] { clear_file(&work.join(name))?; }
         sync_write(&work.join("stamp"), marker.as_bytes())?;
     }
     clear_dir(&work.join("module.part"))?;
-    let used = used(&work.join("gen")).saturating_add(used(&work.join("obj")));
+    let used = used(&work.join("gen")).saturating_add(used(&objects_of(work, &edition)));
     room(work, WORK_ROOM.saturating_sub(used.min(WORK_ROOM)))?;
     let generated = fs::read_to_string(work.join("translation.done")).ok();
     let cache_ok = generated.is_some_and(|saved| generated_manifest(work, &marker, false).is_ok_and(|actual| actual == saved));
@@ -605,7 +632,8 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
         clear_file(&work.join("translation.done"))?;
         // A cancelled or interrupted generation is not a cache hit. The old
         // generated code must never be reused with a different cartridge/kit.
-        for name in ["extracted", "gen", "obj"] { clear_dir(&work.join(name))?; }
+        // An object says itself what it was made from (kept.rs).
+        for name in ["extracted", "gen"] { clear_dir(&work.join(name))?; }
         tell(progress, STEP_TRANSLATE, 0)?;
         {
             let map = map_cartridge(&file, size)?;
@@ -622,8 +650,18 @@ fn prepare_measured(compiler: &dyn Compiler, pack: &Path, fd: RawFd, work: &Path
         sync_directory(work)?;
         clear_dir(&work.join("extracted"))?;
     } else { tell(progress, STEP_TRANSLATE,1000)?; }
-    let objects = compile_files(compiler,pack,work,jobs,progress,measured)?;
-    link_objects(compiler,pack,work,objects,progress)?;
+    let folder = objects_of(work, &edition);
+    let (objects, reused) = compile_files(compiler,pack,work,&folder,jobs,1,progress,measured)?;
+    match link_objects(compiler,pack,work,&folder,objects.clone(),progress) {
+        // The doubt is on the objects kept from before: once, everything is compiled again.
+        Err(Error::Failed(_)) if reused > 0 => {
+            clear_dir(&folder)?;
+            compile_files(compiler,pack,work,&folder,jobs,2,progress,measured)?;
+            link_objects(compiler,pack,work,&folder,objects.clone(),progress)?;
+        }
+        linked => linked?,
+    }
+    kept::keep_only(&folder, &objects);
     ready_module(pack,work,&edition,&cart_hash,progress)
 }
 
@@ -673,9 +711,8 @@ pub unsafe extern "C" fn ie3_prepare_local(req: *const PrepareRequest, message: 
 }
 
 /// Optional exact compile measurements. Same caller/thread safety and request
-/// layout as ie3_prepare_local. The callback reports attempt=1, unit counts and
-/// completed/total source lengths; accepted IE3 cache reuse is structural,
-/// not a full object digest check, so cache_verified=0.
+/// layout as ie3_prepare_local. The callback reports attempt (1, or 2), unit counts and
+/// completed/total source lengths; a reused object is fully verified, so cache_verified=1.
 pub type MeasuredCallback = unsafe extern "C" fn(*mut c_void, c_int, u64, u64, u64, u64, u64, c_int) -> c_int;
 
 /// # Safety
@@ -693,7 +730,7 @@ pub unsafe extern "C" fn ie3_prepare_local_measured(req: *const PrepareRequest, 
         let compiler = PhoneCompiler::open(Path::new(string(req.compiler)?))?;
         let mut progress = |step, done| req.progress.is_none_or(|f| unsafe { f(req.user,step,done as c_int) == 0 });
         let mut compile = |m: CompileMeasurement| measured.is_none_or(|f| unsafe {
-            f(req.user,1,m.completed,m.total,m.reused,m.source_bytes_done,m.source_bytes_total,0) == 0
+            f(req.user,m.attempt.into(),m.completed,m.total,m.reused,m.source_bytes_done,m.source_bytes_total,1) == 0
         });
         Ok::<_, Error>(finish_result(prepare_measured(&compiler,Path::new(string(req.pack)?),req.fd,work,string(req.kit_sha)?,req.jobs.clamp(1,2) as usize,&mut progress,&mut compile), work))
     }));

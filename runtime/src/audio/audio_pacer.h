@@ -6,11 +6,13 @@
 // to the last part per million. AudioPacer keeps the stream queue near an adaptive target:
 //   - smoothly bends playback ratio by at most +-0.5 % (inaudible, ~9 cents) using a sample-rate-
 //     invariant PI controller so clock drift never piles up latency or drains the queue;
+//   - when the queue gets low (under two fifths of the target), makes the frames longer at the same
+//     pitch until it is back at the target (Decision::stretch, sound_stretch.h);
 //   - on a genuine underrun after audio has started, raises the target gently (bounded by
-//     max_target_) and applies a 4-5 ms linear fade-in on resumption; while the queue was running
-//     dry, audio_tail() plays a short mirrored fade-out instead of a hard click; pure digital
-//     silence before the first audible frame after boot/restart refills cleanly without growing
-//     the target or logging false underruns;
+//     max_target_); the sound has gone on from itself meanwhile (sound_stretch.h) and the next frame
+//     is blended into it, without silence (but after a fifth of a second: nothing was heard any more);
+//     pure digital silence before the first audible frame after boot/restart refills cleanly without
+//     growing the target or logging false underruns;
 //   - on queue overflow (> 3x target), requests a mirrored fade-to-zero tail on the first dropped
 //     frame so the stream ramps smoothly to 0 before the gap and fades cleanly back in on resume;
 //   - after sustained clean playback with spare headroom, gently shrinks the target back toward
@@ -53,11 +55,13 @@ public:
         uint32_t underruns = 0;        // genuine device underruns (not intentional pause/restart)
         uint32_t refills = 0;          // intentional queue refills after pause/restart
         uint32_t dropped = 0;          // frames dropped because the queue grew far above target
+        uint32_t longer = 0; //        frames made longer, which would have run out without it
         uint64_t silence_samples = 0;  // stereo samples the device lacked during genuine underruns
     };
 
     struct Decision {
         bool push = true;       // push this frame to the audio stream
+        int stretch = 0;        // stereo samples more to make of this frame, or about (sound_stretch.h)
         int silence = 0;        // stereo samples of silence to queue before this frame
         bool fade_in = false;   // apply a linear fade-in at the start of this frame
         bool fade_out = false;  // apply a linear fade-out at the end of this frame
@@ -127,9 +131,18 @@ public:
             calm_samples_ = 0;
             calm_min_ = 1 << 30;
             restart_ = false;
-            d.silence = (on_purpose || silent_gap) ? std::max(0, target_ - count - queued)
-                                                   : std::max(0, min_target_ / 2 - count - queued - coming);
-            d.fade_in = true;
+            // A gap made on purpose (or silence while something loads) is refilled up to the target. After a real
+            // hiccup the sound has gone on from itself (sound_stretch.h): silence now would be a second cut.
+            if (on_purpose || silent_gap) {
+                d.silence = std::max(0, target_ - count - queued);
+                d.fade_in = true;
+            } else {
+                slow_ = kSlowFrames;
+                if (underrun_samples > kGoneFrames) {  // it had faded out: a little more silence, for what comes to last
+                    d.silence = std::max(0, min_target_ / 2 - count - queued - coming);
+                    d.fade_in = true;
+                }
+            }
             smoothed_ = -1.0;
             integral_ = std::min(integral_, 0.0);
         } else {
@@ -143,12 +156,28 @@ public:
             }
         }
 
-        const double after = double(queued + d.silence + count);
+        // Too slow for the device, or about to run out: longer sound (sound_stretch.h), up to the target, until
+        // a second has passed without needing any. The frames about to be caught up count, but not for more than
+        // a quarter of a second: a machine that is always late never catches up.
+        const int level = queued + d.silence + count;
+        const int soon = slow_for_ < kSlowFrames / 4 ? level + coming : level;
+        if (level + coming < target_ * 2 / 5 || level < step * 5 / 4) slow_ = kSlowFrames;
+        slow_for_ = slow_ > 0 ? std::min(slow_for_ + count, kSlowFrames) : 0;
+        if (slow_ > 0 && !silent_frame) {
+            slow_ -= count;
+            if (target_ - soon > step / 2) {
+                d.stretch = target_ - soon + step / 2; // half a frame over: far enough back to find the same note
+                stats_.longer++;
+                slow_ = kSlowFrames;
+            }
+        }
+        const double after = double(level + d.stretch);
         const double dt = double(count) / double(sample_rate_);
         const double alpha = std::min(1.0, dt / kSmoothTauSec);
         smoothed_ = smoothed_ < 0.0 ? after : smoothed_ + (after - smoothed_) * alpha;
         const double err = (smoothed_ - target_) / target_;
-        integral_ = std::clamp(integral_ + err * kIntegralPerSec * dt, -kMaxAdjust, kMaxAdjust);
+        if (slow_ <= 0)
+            integral_ = std::clamp(integral_ + err * kIntegralPerSec * dt, -kMaxAdjust, kMaxAdjust);
         d.ratio = base * (1.0 + std::clamp(err * kGain + integral_, -kMaxAdjust, kMaxAdjust));
         if (silent_frame) {
             silent_samples_ = std::min(std::max(max_target_, target_), silent_samples_ + count);
@@ -219,6 +248,8 @@ public:
     const Stats &stats() const { return stats_; }
 
     static constexpr double kMaxAdjust = 0.005;      // +-0.5 % (~9 cents)
+    static constexpr int kSlowFrames = 32728;    // a second
+    static constexpr int kGoneFrames = 6500;     // as long as the sound goes on by itself (sound_stretch.h)
     static constexpr double kGain = 0.005;           // proportional gain
     static constexpr double kSmoothTauSec = 0.85;    // ~0.85 s queue level averaging
     static constexpr double kIntegralPerSec = 6e-4;  // settles steady clock drift smoothly
@@ -264,6 +295,8 @@ private:
     bool started_ = false;
     bool awaiting_audio_ = false;
     bool restart_ = false;
+    int slow_ = 0;  // samples left before the sound is no longer made longer
+    int slow_for_ = 0; // since when it is
     Stats stats_;
 };
 
