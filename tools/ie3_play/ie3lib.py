@@ -201,6 +201,9 @@ def feed_command(match, name):
     return "+".join(ways)
 
 
+RIVAL_GOAL = (307.5, 44.0)  # the field's x, z between its posts
+
+
 def set_score(home, away):
     """Writes the live score (both sides). For tests of the port, and for force_home_plus1."""
     pid, base = proc()
