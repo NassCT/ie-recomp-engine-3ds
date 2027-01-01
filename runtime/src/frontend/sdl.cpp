@@ -1339,7 +1339,8 @@ struct Layout {
     float top_width = TOP_WIDTH;       // the top screen's current width (400 native, wider during Top-3D widescreen)
     float bottom_width = BOTTOM_WIDTH; // the bottom screen's current width (320 native, wider during Bottom-3D widescreen)
     bool top_3d_focus = false;         // dynamic Top promotion during Top-3D Hissatsu / 3D shots / 3D cutscenes
-    bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
+    bool go = false;                   // Inazuma Eleven GO, which uses its two screens its own way
+    bool action_first = false;         // ... the screen that has the action goes large (ScreenLayoutInput::action_first)
     bool film_words = false;           // ... one of its films, its words on the bottom screen
     bool one_picture = false;          // ... one of its pages, over the two screens
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
@@ -1469,8 +1470,9 @@ struct Layout {
         in.swap_screens = s.swap_screens;
         in.top_3d_focus = top_3d_focus;
         in.action_first = action_first;
+        in.fixed_places = go && !action_first;
         in.film_words = film_words;
-        in.one_picture = one_picture;
+        in.one_picture = one_picture && action_first; // (with fixed places, it is where its two halves are)
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
         in.hide_blank_pip = hide_blank_pip;
@@ -2857,6 +2859,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     float disp_aspect = 16.0f / 9.0f, disp_hz = 60.0f;
     display_metrics(window, disp_aspect, disp_hz);
     ie_set_cartridge(program_id);
+    // NTR_GO_FOLLOW=1 (trial): the screen that has the action goes large instead, by itself
+    s.both_screens = known && std::strcmp(known->game, "iego") == 0 && !std::getenv("NTR_GO_FOLLOW");
     const std::filesystem::path ie_cfg_path =
         resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
     if (!ie_cfg_path.empty()) {
@@ -2965,7 +2969,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     update_audio_focus_gain();
     layout.game = game_id;
     if (known && std::strcmp(known->game, "iego") == 0) {
-        layout.action_first = true;
+        layout.go = true;
+        layout.action_first = !s.both_screens;
         go_watched = true;
         pica::gpu::watch_screen(0, go_screens::kAcross, go_screens::kDown, go_top_seen);
         pica::gpu::watch_screen(1, go_screens::kAcross, go_screens::kDown, go_bottom_seen);
@@ -3097,7 +3102,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     bool turbo_latched = false; // Auto-A switched on (the shortcut's toggle)
     FastForwardState ff_state;
     bool rewind_muted = false; // the sound is cut for a held rewind (audio_rewinding)
-    ff_state.set_speed(s.fast_forward_speed);
+    ff_state.set_speed(s.fast_forward_in_use());
     // Quick saves: the slot the shortcuts use (1 to savestate::SLOTS), and rewind's settings
     int state_slot = 1;
     savestate::rewind_configure(s.rewind, s.rewind_seconds, savestate::REWIND_EVERY);
@@ -3458,15 +3463,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     float go_width[2] = {}; // of the last picture of each screen that counts, which the layout may not have yet
     const auto take_width = [&](int i, float logical, bool &need_layout) {
         float &width = i ? layout.bottom_width : layout.top_width;
-        if (layout.action_first) {
+        if (layout.go) {
             if (screen_solid_black[i] && logical < width) return; // black between two places: nothing moves for it
             go_width[i] = logical;
             if (logical < width) return; // decided below: the first picture of a scene is narrow for a moment
         }
         if (logical != width) width = logical, need_layout = true;
     };
-    uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
-    bool go_waits_wide = false;   // that moment, asked once a frame
+    uint64_t go_narrow_since[2] = {}; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
+    bool go_waits_wide[2] = {};       // that moment, asked once a frame
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
@@ -3788,6 +3793,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // The game's memory is put back before anything else than the menu runs.
     struct DisplayPreview {
         uint64_t asked = 0;      // the menu waits for a frame since then (0: it does not)
+        bool hurry = false;      // asked for again meanwhile: it opens without the frame
         uint64_t tried = 0;      // the page waits for the game to have stopped since then
         pica::gx_capture::Tape tape;
         pica::gx_capture::Scene scene;
@@ -4096,6 +4102,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         set_console_look(!pica::console_look());
     };
     auto open_menu = [&] {
+        if (preview_st.asked) preview_st.hurry = true; // pressed again: no longer waits for the picture
         if (paused || preview_st.asked) return;
         set_console_look(false);
         if (goal_replay::active()) {
@@ -4104,6 +4111,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         pica::gx_capture::request();
         preview_st.asked = std::max<uint64_t>(SDL_GetTicks(), 1);
+        preview_st.hurry = false;
         hush();
     };
 
@@ -5898,7 +5906,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 pica::gx_capture::Tape tape;
                 const uint64_t waited = SDL_GetTicks() - preview_st.asked;
                 // a slow PC takes its time over a frame; a game that shows none is not waited for
-                if (pica::gx_capture::take(tape) || waited > (pica::gx_capture::coming() ? 2000 : 250)) {
+                if (pica::gx_capture::take(tape) || preview_st.hurry ||
+                    waited > (pica::gx_capture::coming() ? 1000 : 250)) {
                     LOG("[menu] waited %d ms for a frame%s", int(waited), tape.commands.empty() ? ": none came" : "");
                     if (!tape.commands.empty()) preview_st.scene.hold(); // no thread in the middle of a command
                     set_game_paused(true);
@@ -6188,7 +6197,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             // GO: before a match, pages that only the stylus leaves. A does it as well, and a click anywhere. Each page
             // wants its own press, not one that goes on from the page before or from a dialogue.
-            if (layout.action_first) {
+            if (layout.go) {
                 const int seen = go_bottom.load(std::memory_order_relaxed);
                 const int to_touch = top_frames_without_bot >= 3 ? 0 : seen & 16 ? 1 : layout.one_picture && (seen & 64) ? 2 : 0;
                 const bool down = (in.buttons & BTN_A) || (to_touch == 1 && mouse_down);
@@ -6217,7 +6226,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         set_screens(s.screens);
         set_pictures(s);
         const int control_ff = control.fast_forward.load(); // "ff" from YW2_CONTROL (scripts, tests)
-        const int ff_speed = control_ff ? control_ff : clamp_fast_forward_speed(s.fast_forward_speed);
+        const int ff_speed = control_ff ? control_ff : s.fast_forward_in_use();
         auto is_ff_held = [&]() -> bool {
             if (control_ff) return true;
             if (!focus.any() || s.hold_toggles) return false; // [accessibility] hold_toggles: presses switch it
@@ -6237,7 +6246,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         };
         ff_state.set_speed(ff_speed);
         ff_state.set_focused(focus.any() || control_ff);
-        ff_state.set_paused(paused || goal_replay::active());
+        ff_state.set_paused(paused || preview_st.asked || goal_replay::active()); // the menu asked for: at once
         ff_state.set_benchmark_running(bench.running());
         ff_state.set_held(is_ff_held());
         // Rewind (hold R / L2): the game's VBlank steps back while it is held (savestate.cpp)
@@ -6469,11 +6478,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
-        if (layout.action_first) {
+        if (layout.go) {
             const pica::SceneInfo si = pica::scene_info();
             const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
-            const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
-                                (layout.first ? si.bottom_3d_draws > 0 && go_width[1] > 0 && go_width[1] < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && go_width[0] > 0 && go_width[0] < TOP_WIDTH + 1);
             if (const bool one = si.top_3d_draws == 0 && si.bottom_3d_draws == 0 && top_frames_without_bot < 3 && (go_bottom.load(std::memory_order_relaxed) & 32); one == layout.one_picture) {
                 go_one_picture_since = 0;
             } else if (!go_one_picture_since) {
@@ -6481,12 +6488,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             } else if (SDL_GetTicks() - go_one_picture_since >= 50) { // (the two screens' pictures may be a frame apart)
                 layout.one_picture = one, go_one_picture_since = 0, need_layout = true;
             }
-            if (!narrow) go_narrow_since = 0;
-            else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
-            go_waits_wide = go_narrow_since && SDL_GetTicks() - go_narrow_since < 120;
             for (int i = 0; i < 2; i++) {
+                const bool narrow = (i == layout.first || !layout.action_first) && shape_width(s.widescreen_shape) > float(WIDTHS[i]) + 1 &&
+                                    (i ? si.bottom_3d_draws > 0 : si.top_3d_draws > 0 && !page) && go_width[i] > 0 && go_width[i] < float(WIDTHS[i]) + 1;
+                if (!narrow) go_narrow_since[i] = 0;
+                else if (!go_narrow_since[i]) go_narrow_since[i] = SDL_GetTicks();
+                go_waits_wide[i] = go_narrow_since[i] && SDL_GetTicks() - go_narrow_since[i] < 120;
                 float &width = i ? layout.bottom_width : layout.top_width;
-                if (go_width[i] > 0 && go_width[i] < width && !(i == layout.first && go_waits_wide)) width = go_width[i], need_layout = true;
+                if (go_width[i] > 0 && go_width[i] < width && !go_waits_wide[i]) width = go_width[i], need_layout = true;
             }
         }
         if (need_layout) apply_layout();
@@ -6618,7 +6627,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
             // (the small screen stays where it is, if the layout is wide already: a score over a pitch that fades in would blink)
-            if (go_waits_wide && (i == layout.first || !layout.framed || (layout.first ? layout.bottom_width : layout.top_width) < float(WIDTHS[layout.first]) + 1)) continue;
+            if (go_waits_wide[i] || (layout.action_first && go_waits_wide[layout.first] && (!layout.framed || (layout.first ? layout.bottom_width : layout.top_width) < float(WIDTHS[layout.first]) + 1))) continue;
             // GO: between two scenes, no frame around nothing
             if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil

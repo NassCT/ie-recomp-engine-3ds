@@ -772,7 +772,31 @@ static void test_small_screen_leaves_the_text() {
     CHECK(loaded.update(dt, true) && loaded.up() == 1.0f);
 }
 
+// Inazuma Eleven GO: a screen that widens for its 3D, or not, moves neither the other nor itself
+static void test_fixed_places() {
+    for (const char *lay : {"stacked", "side-by-side", "second_window"})
+        for (const char *shape : {"off", "16:10", "16:9", "21:9"}) {
+            ScreenLayoutInput in;
+            in.layout = lay, in.widescreen_shape = shape, in.fixed_places = true;
+            const float wide[2] = {std::max(400.0f, shape_width(shape)), std::max(320.0f, shape_width(shape))};
+            in.top_width = 400, in.bottom_width = 320;
+            const ScreenLayoutResult a = compute_screen_layout(in);
+            for (int which = 1; which < 4; which++) {
+                in.top_width = which & 1 ? wide[0] : 400, in.bottom_width = which & 2 ? wide[1] : 320;
+                const ScreenLayoutResult b = compute_screen_layout(in);
+                CHECK(b.w == a.w && b.h == a.h && b.first == a.first);
+                for (int i = 0; i < 2; i++) {
+                    if (!a.shown[i]) continue;
+                    CHECK(b.shown[i] && b.rect[i].y == a.rect[i].y && b.rect[i].h == a.rect[i].h);
+                    CHECK(b.rect[i].x + b.rect[i].w / 2 == a.rect[i].x + a.rect[i].w / 2);
+                    CHECK(b.rect[i].x >= 0 && b.rect[i].x + b.rect[i].w <= b.w);
+                }
+            }
+        }
+}
+
 int main() {
+    test_fixed_places();
     test_hybrid_geometry_across_widescreen_shapes();
     test_effective_layout_follows_widescreen();
     test_hybrid_touch_mapping_exactness();

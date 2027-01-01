@@ -1515,7 +1515,7 @@ bool screens_rows() {
                  : (s.widescreen_mode == "off") ? 4
                                                 : 0;
     const bool wide = s.widescreen_shape != "off";
-    std::string ws_hint = g_phone_mode ? ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.")
+    std::string ws_hint = g_phone_mode || s.both_screens ? ui::L("Widens the 3D without hiding the touch screen. Auto follows your screen's shape.")
                                       : ui::L("One screen large with the other small over it and the 3D widened to the screen's shape; Auto picks 16:10, 16:9, 21:9 or Off from your screen's shape.");
     if (s.widescreen_mode == "auto") ws_hint += std::string(" ") + ui::L("In use: ") + (wide ? s.widescreen_shape : std::string(ui::L("Off")));
     if (choice_row("disp_ws", ui::L("Widescreen"), ws_idx, {ui::L("Auto"), "16:10", "16:9", "21:9", ui::L("Off")},
@@ -1563,13 +1563,19 @@ bool screens_rows() {
     } else {
         // The small screen has no setting: the player puts it where they want with the mouse in the game (sdl.cpp,
         // remembered in pip_spot, pip_x, pip_y and pip_size). The owner's reference text.
-        if (wide && !s.second_window) tip_box(ui::L(kSmallScreenHint));
+        if (wide && !s.second_window && !s.both_screens) tip_box(ui::L(kSmallScreenHint));
 
         changed |= toggle_row("disp_secwin", ui::L("Second window"), s.second_window,
                               ui::L("Opens the top screen in a separate window you can move to another monitor; closing it goes back to one window."));
 
         // With Widescreen on, one screen is large with the other small over it, whatever the layout (Settings::layout_in_use).
-        if (!s.second_window && !wide) {
+        if (!s.second_window && s.both_screens) {
+            int lay_idx = s.screen_layout == "side-by-side";
+            if (choice_row("disp_lay", ui::L("Screen layout"), lay_idx, {ui::L("Stacked (3DS)"), ui::L("Side by side")})) {
+                s.screen_layout = lay_idx ? "side-by-side" : "stacked";
+                changed = true;
+            }
+        } else if (!s.second_window && !wide) {
             int lay_idx = (s.screen_layout == "side-by-side") ? 1
                           : (s.screen_layout == "single") ? 2
                           : (s.screen_layout == "hybrid") ? 3
@@ -3583,7 +3589,7 @@ void draw_game_page() {
             ff_idx = i;
         }
     }
-    if (choice_row("gen_ff_speed", ui::L("Fast-forward speed"), ff_idx,
+    if (!s.both_screens && choice_row("gen_ff_speed", ui::L("Fast-forward speed"), ff_idx,
                    {"×2", "×3", "×4", "×6", "×8", "×10"},
                    ui::L("How many times faster the game runs while fast-forward is held or switched on."))) {
         s.fast_forward_speed = kFfSpeeds[ff_idx];
