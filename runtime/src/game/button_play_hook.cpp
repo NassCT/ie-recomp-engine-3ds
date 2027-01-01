@@ -17,11 +17,14 @@
 #include <cstring>
 #include <initializer_list>
 #include <mutex>
+#include <utility>
 
 #include "call_game.h"
 #include "cartridge_names.h"
 #include "control_words.h"
 #include "frontend/frontend.h"
+#include "frontend/goal_replay.h"
+#include "frontend/ie3_match_memory.h"
 #include "game_memory.h"
 #include "goal_hold.h"
 #include "ground_marks_hook.h"
@@ -112,6 +115,33 @@ goal_hold::Hold score_known; // the score without a goal whose film has not show
 uint32_t score_loads = 0;    // savestate::loads(), for it
 constexpr uint32_t kGoals = 0x08B40AE8u; // the live score, a byte for each team
 int clicked_before = 0; // Input::command, the last frame
+frontend::MatchRumble rumble{frontend::ie3_match::kShotRange};
+uint32_t rumble_loads = 0;      // savestate::loads(), for it
+goal_hold::Hold rumble_score;   // the score the player knows, with or without the buttons
+frontend::RumblePulse rumbling; // under view_lock: for the window to take
+
+// The vibrations of this frame of a match, whoever plays it with what.
+void feel_match(uint32_t manager) {
+    if (frontend::goal_replay::active()) return;
+    if (!rumble_wanted.load(std::memory_order_relaxed) || !memory.readable(manager, 0x38) || memory.u32(manager) != kPlayManager) {
+        rumble.reset(), rumble_score.reset();
+        return;
+    }
+    const uint32_t loads = savestate::loads();
+    const bool jumped = loads != rumble_loads;
+    if (jumped) rumble.reset(), rumble_loads = loads;
+    frontend::MatchSample s;
+    if (!memory.readable(kGoals, 2) || !frontend::ie3_match::read_sample(memory, s)) return;
+    s.goals[0] = memory.u8(kGoals), s.goals[1] = memory.u8(kGoals + 1);
+    const match_view::FilmSprites film = match_view::film_sprites(memory, manager);
+    rumble_score.frame(s.goals, film.running, film.goal(), jumped);
+    uint32_t main_vt = 0, sub_vt = 0;
+    frontend::ie3_match::play_scenes(memory, main_vt, sub_vt);
+    const frontend::RumblePulse pulse = rumble.frame(s, sub_vt == frontend::ie3_match::kVtSubPlayDuel, rumble_score.shown);
+    if (!pulse) return;
+    std::lock_guard lk(view_lock);
+    if (pulse.rank >= rumbling.rank) rumbling = pulse;
+}
 
 bool faces_made = false; // for this match; let go after it
 
@@ -491,6 +521,7 @@ bool on_call(Ctx *ctx, uint32_t target, RecompFn fn) {
         return false;
     }
     static bool was_playing = false;
+    if (target == kPadDispatch) feel_match(ctx->r[0]);
     if (!playing()) {
         if (was_playing) let_go();
         was_playing = false;
@@ -535,6 +566,11 @@ bool in_match() {
 void install() {
     installed.store(true, std::memory_order_release);
     kernel::add_call_hook({kPadDispatch, kTouchDispatch, kEventPad, kSceneWaits, music_volume::kSetVolume}, on_call);
+}
+
+frontend::RumblePulse take_rumble() {
+    std::lock_guard lk(view_lock);
+    return std::exchange(rumbling, {});
 }
 
 match_view::Match match_shown(int &line) {

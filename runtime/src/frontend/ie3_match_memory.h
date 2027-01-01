@@ -69,6 +69,7 @@ inline constexpr uint32_t kVtSubPlayActionMini = 0x00F3F4F0u;
 // menu when the rival shoots at ours (second: Catch / Punch).
 inline constexpr uint32_t kVtMainPlayShot = 0x00F3D6D4u;
 inline constexpr uint32_t kVtSubPlayShootGK = 0x00F3D24Cu;
+inline constexpr uint32_t kVtSubPlayDuel = 0x00F3E21Cu; // a duel: the commands, then what comes of them
 
 // 20.12 fixed point to world units.
 inline float fixed_to_units(int32_t v) { return float(v) / 4096.0f; }

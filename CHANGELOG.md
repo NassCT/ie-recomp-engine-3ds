@@ -5,6 +5,7 @@ Ce fichier liste les modifications notables du moteur 3DS. Il est tenu au format
 Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) (licence MIT), commit `422e07e`. La feuille de route, les décisions et les règles de travail sont dans le dépôt chapeau, [NassCT/ie-recomp-projet](https://github.com/NassCT/ie-recomp-projet) (point 7.1).
 
 ## [Non publié]
+- **Vibrations de la manette dans les matchs, à l'essai** (caché aux joueurs, `NTR_TRIALS=1` ; feuille de route 2.4) : tir, tir après une technique, technique, arrêt, duel gagné ou perdu, but quand il s'affiche. Éteintes au départ ; Pause › Commandes propose légère, moyenne ou forte. Une secousse à la fois, d'une demi-seconde au plus, sur la manette tenue ; rien en Pause, en accéléré, pendant un retour en arrière ni quand la fenêtre n'est pas devant. `NTR_RUMBLE_LOG=1` les écrit dans le journal.
 - **Le menu Pause à la manette, même sous Steam** (feuille de route 2.4) : Steam garde le bouton Xbox / PS / Home pour lui. View + Menu pressés ensemble (Share + Options, − et +) ouvrent et ferment aussi le menu ; la page Commandes le dit. Le bouton qui ferme le menu ne passe plus au jeu tant qu’il n’est pas relâché. View ou Menu pressé juste avant l’autre n’arrive plus au jeu (après un but, View lançait le ralenti), et un bouton déjà tenu quand le jeu s’ouvre attend d’être relâché.
 - Android : navigation tactile par glissement du menu, accès au retour en arrière et à Auto-A, et commandes tactiles pendant le replay.
 

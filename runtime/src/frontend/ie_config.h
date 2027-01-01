@@ -193,6 +193,7 @@ struct IeConfigValues {
     std::string cursor_stick = "right";   // right, left, off
     int cursor_speed = 4;                 // 1..10
     bool cursor_acceleration = true;
+    std::string rumble = "off";           // off, light, medium, strong: vibrations in the matches (a trial)
     std::map<std::string, std::vector<std::string>> keyboard;
     std::map<std::string, std::vector<std::string>> gamepad;
 };

@@ -531,6 +531,7 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; cursor_speed: 1 to 10; cursor_acceleration: slower near the middle of the stick, faster when\n"
       << "; it stays pushed all the way.\n"
       << "; by_label: A, B, X and Y take the places of these letters on the gamepad plugged in, until they are moved.\n"
+      << "; rumble: off, light, medium or strong: short vibrations in the matches (a trial, NTR_TRIALS=1).\n"
       << "[gamepad]\n";
     for (const DefaultBinding &b : kDefaultBindings) {
         s << b.name << (b.gamepad[0] ? std::string(" = ") + b.gamepad : " =") << "\n";
@@ -538,7 +539,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
     s << "by_label = true\n"
       << "cursor_stick = right\n"
       << "cursor_speed = 4\n"
-      << "cursor_acceleration = true\n";
+      << "cursor_acceleration = true\n"
+      << "rumble = off\n";
     return s.str();
 }
 
@@ -731,6 +733,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.cursor_stick = (stick == "left" || stick == "off") ? stick : "right";
     v.cursor_speed = ini.get_int("gamepad", "cursor_speed", 1, 10, 4);
     v.cursor_acceleration = ini.get_bool("gamepad", "cursor_acceleration", true);
+    const std::string rumble = to_lower_ascii(trim_ascii(ini.get("gamepad", "rumble", "off")));
+    v.rumble = trials_shown() && (rumble == "light" || rumble == "medium" || rumble == "strong") ? rumble : "off";
 
     // Files written before the stylus cursor had the right stick's click on swap_screens: it is
     // touch_tap's now (as on the DS games), so that old default goes when touch_tap is not set yet.
@@ -889,6 +893,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("gamepad", "cursor_stick", v.cursor_stick);
     ini.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
     ini.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");
+    ini.set("gamepad", "rumble", v.rumble);
 }
 
 void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeConfigValues &v) {
@@ -924,6 +929,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         other.set("gamepad", "cursor_stick", v.cursor_stick);
         other.set("gamepad", "cursor_speed", std::to_string(std::clamp(v.cursor_speed, 1, 10)));
         other.set("gamepad", "cursor_acceleration", v.cursor_acceleration ? "true" : "false");
+        other.set("gamepad", "rumble", v.rumble);
         other.save(sibling);
     }
 }

@@ -2,6 +2,7 @@
 #include "pause_menu_kit.h"
 #include "phone_controls.h"
 #include "android_haptic.h"
+#include "rumble.h"
 
 #include "achievements.h"
 #include "controls_diagram.h"
@@ -2964,6 +2965,20 @@ void draw_controls_page() {
     }
 
     const bool is_pad = g_st.controls_tab == 1;
+    if (trials_shown() && is_pad && !g_ie3_rows) missing_row(ui::L("Vibrations (trial)"), ui::L("Off"));
+    else if (trials_shown() && is_pad) {
+        static const char *const kStrengths[] = {"off", "light", "medium", "strong"};
+        int strength = int(std::find(std::begin(kStrengths), std::end(kStrengths), s.rumble) - std::begin(kStrengths)) % 4;
+        if (choice_row("ctrl_rumble", ui::L("Vibrations (trial)"), strength, {ui::L("Off"), ui::L("Light"), ui::L("Medium"), ui::L("Strong")},
+                       ui::L("Short vibrations of the controller in the matches: shots, techniques, saves, duels and goals."))) {
+            s.rumble = kStrengths[strength];
+            s.save();
+            // felt at once, at the strength chosen
+            RumbleMotors::Order order;
+            if (RumbleMotors().play(MatchRumble::kShot, rumble_strength(s.rumble), 0, order))
+                if (SDL_Gamepad *pad = SDL_GetGamepadFromID(held_gamepad())) SDL_RumbleGamepad(pad, order.low, order.high, order.ms);
+        }
+    }
     section_header(ui::L("3DS BUTTONS"));
     draw_3ds_diagram(is_pad);
 
@@ -4264,6 +4279,7 @@ void restore_page() {
         s.cursor_stick = d.cursor_stick;
         s.cursor_speed = d.cursor_speed;
         s.cursor_acceleration = d.cursor_acceleration;
+        s.rumble = d.rumble;
         s.button_play = d.button_play;
         s.pad_by_label = d.pad_by_label;
         s.button_style = d.button_style;
@@ -4699,6 +4715,8 @@ int chosen_state_slot() { return g_st.chosen_slot; }
 void refresh_state_slots() { g_st.slots_stale = true; }
 
 bool is_open() { return g_st.open; }
+
+SDL_JoystickID held_gamepad() { return g_st.last_was_gamepad ? g_st.last_pad : 0; }
 
 bool gamepad_gone(SDL_JoystickID pad) {
     if (!g_st.last_was_gamepad || g_st.last_pad != pad) return false;

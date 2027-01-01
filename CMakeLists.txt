@@ -664,6 +664,18 @@ else()
 endif()
 add_test(NAME test_pad_holds COMMAND test_pad_holds)
 
+add_executable(test_rumble
+    runtime/tests/test_rumble.cpp
+)
+target_include_directories(test_rumble PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_rumble PRIVATE /W4)
+else()
+    target_compile_options(test_rumble PRIVATE -Wall -Wextra)
+    target_link_libraries(test_rumble PRIVATE m)
+endif()
+add_test(NAME test_rumble COMMAND test_rumble)
+
 add_executable(test_perf_warning
     runtime/tests/test_perf_warning.cpp
 )
