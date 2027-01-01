@@ -121,6 +121,7 @@ struct ActiveScreenTracker {
     int picture_frames = 2; // the same without 3D, when the bottom screen is black and the top one is not
     bool top_3d_focus = false;
     int streak = 0;
+    bool picture = false; // what the streak counts: pictures without 3D
 
     void reset() {
         top_3d_focus = false;
@@ -142,6 +143,9 @@ struct ActiveScreenTracker {
             streak = 0;
             return false;
         }
+        // (two different waits: one does not count for the other)
+        if (picture_frames != promote_frames && only_top_shows != picture) streak = 0;
+        picture = only_top_shows;
         ++streak;
         const int needed = want_top ? std::max(1, only_top_shows ? picture_frames : promote_frames) : std::max(1, revert_frames);
         if (streak >= needed) {
