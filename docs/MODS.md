@@ -251,7 +251,7 @@ At startup, the engine resolves the enabled mod list in the following priority o
 3. **`[mods] enabled = ...`** inside the active `ie3*.ini` file (an explicit empty `enabled =` disables all mods).
 4. **Legacy folder scan** of `<data>/mods/ie3/` in alphabetical order (skipping subfolders containing a `disabled` file), used only when none of the above filters is defined.
 
-When a filter list is active, each valid mod ID (no leading `.`, no path separators, no `..`) is looked up in `<data>/mods/ie3/<id>` first, then in `<data>/mods/<id>`, preserving the **exact listed order**. **Later mods win** when two mods replace the same texture hash or file.
+When a filter list is active, each valid mod ID (no leading `.`, no path separators, no `..`) is looked up in `<data>/mods/ie3/<id>` first, then in `<data>/mods/<id>`, preserving the **exact listed order**. **Later mods win** when two mods replace the same texture hash or file. The tables of `…/data_iz/logic/` whose rows are known (`unitbase.dat`, `unitstat.dat`, `command.dat`, `command.STR`, `team.pkb`, `item.dat`, `shop.dat`, `games.dat`, `gamerule.dat`, `fmt.pkb`, `usearch.dat`) add up when their size is the game's: each mod brings the rows it changes, and the later one wins on the same row only.
 
 ## GPU renderer & texture filtering notes
 

@@ -343,9 +343,45 @@ int fit_technique_stages(std::vector<uint8_t> &stats, const std::vector<uint8_t>
     return mended;
 }
 
+size_t table_row(const std::string &path) {
+    static const std::map<std::string, size_t> kRows = { // docs/IE3-DATA.md
+        {"unitbase.dat", 104}, {"unitstat.dat", 72}, {"command.dat", 36}, {"command.STR", 32}, {"team.pkb", 352}, {"item.dat", 44},
+        {"shop.dat", 70},      {"games.dat", 48},    {"gamerule.dat", 72}, {"fmt.pkb", 1568},   {"usearch.dat", 44}};
+    const size_t slash = path.rfind('/');
+    constexpr std::string_view kLogic = "/data_iz/logic";
+    if (slash == std::string::npos || slash < kLogic.size() || path.compare(slash - kLogic.size(), kLogic.size(), kLogic) != 0) return 0;
+    const auto it = kRows.find(path.substr(slash + 1));
+    return it == kRows.end() ? 0 : it->second;
+}
+
+bool add_rows(std::vector<uint8_t> &table, const std::vector<uint8_t> &game, const std::vector<uint8_t> &later, size_t row) {
+    if (!row || game.empty() || table.size() != game.size() || later.size() != game.size()) return false;
+    for (size_t at = 0; at < game.size(); at += row) {
+        const auto from = std::ptrdiff_t(at), end = std::ptrdiff_t(std::min(at + row, game.size()));
+        if (!std::equal(game.begin() + from, game.begin() + end, later.begin() + from))
+            std::copy(later.begin() + from, later.begin() + end, table.begin() + from);
+    }
+    return true;
+}
+
 namespace {
 std::string applied;
 std::vector<fs::path> applied_layers;
+
+// A table made from the mods' files, kept in the cache under the name of what it holds; empty when it cannot be written.
+fs::path cached_table(const std::vector<uint8_t> &bytes) {
+    std::error_code ec;
+    char name[40];
+    std::snprintf(name, sizeof name, "%016llx.dat", (unsigned long long)fnv1a(0xcbf29ce484222325ull, bytes.data(), bytes.size()));
+    const fs::path made = platform::data_dir() / "cache" / "mods" / name;
+    if (file_bytes(made) == bytes) return made;
+    fs::create_directories(made.parent_path(), ec);
+    std::ofstream out(made, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    if (out.flush()) return made;
+    LOG("mods: can't write %s", made.string().c_str());
+    return {};
+}
 }
 const std::string &applied_print() {
     if (!applied.empty()) return applied;
@@ -417,8 +453,10 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     // include/, loose/ and those: files inside archives, later mods winning
     std::map<std::string, std::pair<std::string, uint64_t>> inner; // archive path -> (host file, size)
     std::map<std::string, std::string> from;                       // archive path -> mod, for conflicts
+    std::map<std::string, std::vector<fs::path>> tables;           // the game's tables several mods change, each one's file
     auto take = [&](const std::string &path, const fs::path &file, const fs::path &mod) {
-        if (auto prev = from.find(path); prev != from.end() && prev->second != mod.filename().string())
+        if (table_row(path)) tables[path].push_back(file);
+        else if (auto prev = from.find(path); prev != from.end() && prev->second != mod.filename().string())
             LOG("mods: %s and %s both change %s; using %s", prev->second.c_str(), mod.filename().string().c_str(),
                 path.c_str(), mod.filename().string().c_str());
         inner[path] = {file.string(), uint64_t(fs::file_size(file, ec))};
@@ -484,6 +522,35 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
         for (const fs::path &mod : with_romfs)
             for (auto &[path, file] : inside_archives(mod)) take(path, file, mod);
 
+        // a file as the cartridge has it
+        auto game_file = [&](const std::string &path) {
+            std::vector<uint8_t> bytes;
+            for (const Archive &a : archives) {
+                auto it = a.arc.files.find(path);
+                if (!bytes.empty() || it == a.arc.files.end()) continue;
+                bytes.resize(size_t(it->second.size));
+                if (dump.read_romfs(a.file.offset + it->second.offset, bytes.data(), bytes.size()) != bytes.size()) bytes.clear();
+            }
+            return bytes;
+        };
+
+        // a table that several mods change (a randomizer and the editor): the rows of each, the later mod's where both
+        // change the same one
+        for (auto &[path, files] : tables) {
+            if (files.size() < 2) continue;
+            const std::vector<uint8_t> game = game_file(path);
+            std::vector<uint8_t> table = file_bytes(files.front());
+            bool whole = true;
+            for (size_t i = 1; i < files.size() && whole; i++) whole = add_rows(table, game, file_bytes(files[i]), table_row(path));
+            const fs::path made = whole ? cached_table(table) : fs::path();
+            if (made.empty()) {
+                LOG("mods: %zu mods change %s and can't be put together; using %s", files.size(), path.c_str(), from[path].c_str());
+                continue;
+            }
+            inner[path] = {made.string(), uint64_t(table.size())};
+            LOG("mods: %s: the changes of %zu mods put together", path.c_str(), files.size());
+        }
+
         // a mod's players whose techniques start at a stage they do not have (fit_technique_stages): a mended copy
         for (auto &[path, src] : inner) {
             constexpr std::string_view kStats = "/logic/unitstat.dat";
@@ -491,29 +558,12 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
             const std::string beside = path.substr(0, path.rfind('/') + 1) + "command.dat";
             std::vector<uint8_t> commands;
             if (auto it = inner.find(beside); it != inner.end()) commands = file_bytes(it->second.first);
-            for (const Archive &a : archives) {
-                auto it = a.arc.files.find(beside);
-                if (!commands.empty() || it == a.arc.files.end()) continue;
-                commands.resize(size_t(it->second.size));
-                if (dump.read_romfs(a.file.offset + it->second.offset, commands.data(), commands.size()) != commands.size())
-                    commands.clear();
-            }
+            if (commands.empty()) commands = game_file(beside);
             std::vector<uint8_t> stats = file_bytes(src.first);
             const int mended = fit_technique_stages(stats, commands);
             if (!mended) continue;
-            char name[40];
-            std::snprintf(name, sizeof name, "%016llx.dat",
-                          (unsigned long long)fnv1a(0xcbf29ce484222325ull, stats.data(), stats.size()));
-            const fs::path made = platform::data_dir() / "cache" / "mods" / name;
-            if (file_bytes(made) != stats) {
-                fs::create_directories(made.parent_path(), ec);
-                std::ofstream out(made, std::ios::binary | std::ios::trunc);
-                out.write(reinterpret_cast<const char *>(stats.data()), std::streamsize(stats.size()));
-                if (!out.flush()) {
-                    LOG("mods: can't write %s; %s left as it is", made.string().c_str(), path.c_str());
-                    continue;
-                }
-            }
+            const fs::path made = cached_table(stats);
+            if (made.empty()) continue;
             LOG("mods: %s: %d techniques put back to a stage they have", path.c_str(), mended);
             src.first = made.string();
         }

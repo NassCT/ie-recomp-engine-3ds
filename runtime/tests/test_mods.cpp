@@ -305,6 +305,17 @@ void test_technique_stages() {
     CHECK(mods::fit_technique_stages(stats, {}) == 0);
 }
 
+void test_tables_of_two_mods() {
+    CHECK(mods::table_row("fr/inazuma3_ogre/data_iz/logic/unitstat.dat") == 72 && mods::table_row("inazuma3_ogre/data_iz/logic/games.dat") == 48);
+    CHECK(mods::table_row("fr/inazuma3_ogre/data_iz/logic/other.dat") == 0 && mods::table_row("unitstat.dat") == 0);
+    const std::vector<uint8_t> game = {1, 1, 2, 2, 3, 3, 4};
+    std::vector<uint8_t> table = {9, 1, 2, 9, 3, 3, 4}; // the first mod: rows 0 and 1
+    CHECK(mods::add_rows(table, game, {1, 1, 8, 2, 3, 3, 8}, 2)); // the second: row 1, and the end that is no whole row
+    CHECK((table == std::vector<uint8_t>{9, 1, 8, 2, 3, 3, 8}));
+    const auto before = table;
+    CHECK(!mods::add_rows(table, game, {1, 1}, 2) && !mods::add_rows(table, {}, table, 2) && table == before);
+}
+
 int main() {
     test_legacy_scan_discovers_textures_and_hd_textures();
     test_ini_enabled_filtering_order_and_launcher_layout();
@@ -313,6 +324,7 @@ int main() {
     test_option_choices_and_layers();
     test_music_sad_codec();
     test_technique_stages();
+    test_tables_of_two_mods();
     std::printf("test_mods: all checks passed\n");
     return 0;
 }
