@@ -5660,10 +5660,15 @@ void draw_touch_word(ImDrawList *dl, const TouchWord &t) {
         }
         const float h = float(lines.size()) * kLine * px;
         if (px > 7 && (widest > t.w || lines.size() > 3 || h > t.h)) continue;
+        if (t.tag) {
+            const ImVec2 half(std::max(widest / 2 + 0.3f * px, t.cover_w / 2), std::max(h / 2 + 0.02f * px, t.cover_h / 2)), lo(t.x - half.x, t.y - half.y), hi(t.x + half.x, t.y + half.y);
+            dl->AddRectFilled(lo, hi, faded(rgba(6, 14, 34, 0.86f), t.alpha), half.y);
+            dl->AddRect(lo, hi, faded(t.contrast ? IM_COL32_WHITE : rgba(120, 190, 255, 0.4f), t.alpha), half.y);
+        }
         float y = t.y - h / 2 - (1 - kLine) * px / 2;
         for (const std::string &s : lines) {
             const ImVec2 at(std::floor(t.x - width(s.data(), s.data() + s.size()) / 2 + 0.5f), std::floor(y + 0.5f));
-            if (t.shadow) dl->AddText(font, px, ImVec2(at.x, at.y + std::max(1.0f, px * 0.06f)), faded(rgba(0, 0, 0, 0.6f), t.alpha), s.c_str());
+            if (!t.contrast) dl->AddText(font, px, ImVec2(at.x, at.y + std::max(1.0f, px * 0.06f)), faded(rgba(0, 0, 0, 0.6f), t.alpha), s.c_str());
             dl->AddText(font, px, at, faded(IM_COL32_WHITE, t.alpha), s.c_str());
             y += kLine * px;
         }

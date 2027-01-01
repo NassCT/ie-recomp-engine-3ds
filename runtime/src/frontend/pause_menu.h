@@ -88,7 +88,9 @@ void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, 
 struct TouchWord {
     const char *text;
     float x, y, w, h, alpha;
-    bool shadow; // not in high contrast
+    bool contrast; // high contrast: no shadow, a white edge
+    bool tag;      // on a plate of its own, which may be wider than the button
+    float cover_w, cover_h; // the least size of the plate: what it takes the place of
 };
 void set_touch_words(std::vector<TouchWord> words);
 // Our own display of the match (match_hud.h), under the notices. Not shown(): nothing drawn.

@@ -1805,10 +1805,10 @@ void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geome
         if (*b.label) {
             // With a word (phone_words.h), the letter is smaller and leaves it the room; the word takes the place of SELECT.
             const float word=words?(*words)[b.control].alpha:0;
-            const float size=shape==Shape::Round?1-.42f*word:b.control==phone::Control::Select?1.0f:1-.2f*word;
+            const float size=shape==Shape::Round?1-.2f*word:b.control==phone::Control::Select?1.0f:1-.2f*word;
             const float shown=b.control==phone::Control::Select?opacity*(1-word):opacity;
             const float at_x=b.control==phone::Control::L||b.control==phone::Control::R?b.x-b.rx*.66f*word:b.x;
-            const float at_y=shape==Shape::Round?b.y-b.ry*.5f*word:b.y;
+            const float at_y=shape==Shape::Round?b.y-b.ry*.3f*word:b.y;
             const float n=float(std::strlen(b.label));
             if (SDL_Texture *tex=art.label(renderer,b.label)) {
                 const auto rgb=phone_skin::colour(tone);
@@ -4838,8 +4838,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_RenderCoordinatesToWindow(renderer, b.x, b.y, &x, &y);
                 SDL_RenderCoordinatesToWindow(renderer, b.x + b.rx, b.y + b.ry, &edge_x, &edge_y);
                 const float rx = edge_x - x, ry = edge_y - y;
-                out.push_back({word.text, round || alone ? x : x + rx * .2f, round ? y + ry * .24f : y,
-                               rx * (round ? 1.5f : alone ? 1.7f : 1.3f), ry * (round ? .95f : 1.5f), word.alpha * alpha, !s.high_contrast});
+                // The round buttons are small: the word is on a plate over the foot of its own, wider than it, where nothing
+                // else is. So is the one in the place of SELECT.
+                out.push_back({word.text, round || alone ? x : x + rx * .2f, round ? y + ry * .66f : y,
+                               rx * (round ? 2.8f : alone ? 2.4f : 1.3f), ry * (round ? .84f : 1.5f), word.alpha * alpha, s.high_contrast, round || alone,
+                               alone ? 2 * rx : 0, alone ? 2 * ry : 0});
             }
         }
         phone_words_drawn = !out.empty();
