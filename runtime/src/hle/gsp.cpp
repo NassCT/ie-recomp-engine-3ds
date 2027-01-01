@@ -5,6 +5,7 @@
 // swaps, and dispatching GX commands to the PICA200 implementation (video/). Each VBlank the
 // framebuffers the LCDs would scan out are handed to the frontend window.
 #include "service.h"
+#include "picture_hold.h"
 
 #include "frontend/frontend.h"
 #include "savestate.h"
@@ -52,6 +53,7 @@ struct Gsp : Service {
         uint32_t addr = 0, stride = 0, format = 0;
     } lcd[2];
     std::atomic<bool> lcd_dirty[2] = {false, false};
+    PictureHold hold; // after a quick save is loaded
     // diagnostic mode: what each screen shows and how, logged once per change (why a screen is black)
     struct ShownInfo {
         uint32_t addr = 0, format = 0, stride = 0;
@@ -295,6 +297,10 @@ struct Gsp : Service {
         const int cur_scale = pica::resolution_scale();
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
+            if (!hold.shows(screen, vaddr(lcd[screen].addr))) {
+                lcd_dirty[screen].store(true, std::memory_order_release);
+                continue;
+            }
             int gw, gh;
             bool gpu_black = false;
             SDL_GPUTexture *frame = pica::gpu::screen_frame(screen, &gw, &gh, &gpu_black);
@@ -521,6 +527,7 @@ struct Gsp : Service {
             };
             if (len0 + len1 >= HEAVY_OP_BYTES || (pica::gpu::active() && (len0 || len1))) run_unlocked(lk, do_fill);
             else do_fill();
+            hold.clears(vaddr(s0)), hold.clears(vaddr(s1));
             if (len0) mark_lcd_dirty_overlap(s0, len0);
             if (len1) mark_lcd_dirty_overlap(s1, len1);
             if (s0) raise(PSC0);
@@ -543,6 +550,7 @@ struct Gsp : Service {
             const uint32_t out_fmt = (flags >> 12) & 7u;
             const uint32_t obpp = lcd_bpp(out_fmt);
             const uint64_t out_bytes = uint64_t(w) * uint64_t(h) * obpp;
+            hold.transfers(vaddr(in_addr), vaddr(out_addr));
             mark_lcd_dirty_overlap(out_addr, out_bytes ? out_bytes : 1ull);
             raise(PPF);
             break;
@@ -704,6 +712,15 @@ void gsp_mark_lcd_dirty(uint32_t addr, uint32_t size) {
         g = active_gsp.lock();
     }
     if (g) g->mark_lcd_dirty_overlap(addr, size);
+}
+
+void gsp_hold_picture() {
+    std::shared_ptr<Gsp> g;
+    {
+        std::lock_guard lk(active_gsp_lock);
+        g = active_gsp.lock();
+    }
+    if (g) g->hold.start();
 }
 
 void register_gsp() {

@@ -74,6 +74,10 @@
 #include <malloc.h>
 #endif
 
+namespace hle {
+void gsp_hold_picture(); // the window keeps its picture until the game has drawn a whole one (picture_hold.h)
+}
+
 namespace savestate {
 namespace {
 std::atomic<void (*)(Event, int)> g_event_hook{nullptr};
@@ -507,6 +511,7 @@ bool load_slot(int slot) {
         say(slot_message(L("Slot %d: damaged file"), slot));
         return true; // the game was brought back as it was: its threads are new all the same
     }
+    hle::gsp_hold_picture();
     LOG("state: slot %d loaded", slot);
     notify(Event::Loaded, slot);
     say(slot_message(L("Slot %d loaded"), slot));
