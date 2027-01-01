@@ -35,6 +35,8 @@ namespace {
 std::atomic<bool> daylight_game{false};
 std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
+std::atomic<float> sky_ease{0}; // how much lighter the weather is made (sky_effort.h)
+std::atomic<bool> sky_drawn{false};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
 namespace {
@@ -45,6 +47,8 @@ bool flat_pitch_supported() { return flat_pitch_game.load(std::memory_order_rela
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
+void set_sky_ease(float ease) { sky_ease.store(ease, std::memory_order_relaxed); }
+bool sky_shown() { return sky_drawn.load(std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
 bool draw_holds_panels = false;
@@ -694,6 +698,7 @@ constexpr int kModelView = 3; // where the programs of the game keep a model tur
 constexpr int kModelPlace = 26; // and its place in the world: this row ends with its height
 
 void next_atmosphere() {
+    sky_drawn.store(atmosphere.here && atmosphere.world, std::memory_order_relaxed);
     audio::weather_air.show(atmosphere.here && atmosphere.world ? atmosphere.sky.air : weather::Air{});
     if (!atmosphere.world || atmosphere.flat || !atmosphere.match) atmosphere.stadium.leave(); // the next scene starts in it
     atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = atmosphere.flat = false;
@@ -835,6 +840,7 @@ void draw_falling() {
     const int anchor = draw_anchor;
     draw_anchor = 0;
 
+    a.air.ease = sky_ease.load(std::memory_order_relaxed);
     a.misty = false; // a world with nothing flat over it still had it: ours is not to be veiled twice
     const daylight::Tint left = a.match && a.stadium.away() ? a.sky.light : weather::over_world(a.sky);
     // one colour over the whole picture, the margins of a wide screen too
@@ -905,7 +911,7 @@ void draw_falling() {
         static_assert(kCloth[7] == ALPHA_TEST);
         const auto holes = [&](const weather::Volume::Shape &shape) { return (a.cloths[shape.cloth][7] & 1u) != 0; };
         weather::find_shadows(a.volume, camera), weather::tread(a.volume, a.air.snow, a.seconds);
-        weather::snow_cover(a.volume, camera, a.air, snowy, holes, again);
+        weather::snow_cover(a.volume, camera, a.air, snowy, gpu::active(), holes, again);
         all_again(), regs[0x0C0] = 0, regs[0x0C2] = 0;
         begin_draw();
         weather::footprints(a.volume, camera, a.air, snowy, out);
@@ -919,7 +925,7 @@ void draw_falling() {
         if (gpu::active()) gpu::drifting(weather::kPoolTriangles);
         end_draw();
         regs[0x0C0] = 3u << 16;
-        weather::lamplit(a.volume, camera, again);
+        weather::lamplit(a.volume, camera, gpu::active(), again);
         all_again(), regs[0x0C0] = 0;
     }
     regs[BLEND_FUNC] = over;
@@ -1790,6 +1796,7 @@ namespace {
 std::atomic<uint64_t> auto_cmd_ns{0};
 std::atomic<uint64_t> auto_raster_ns{0};
 FrameTiming published_timing;
+uint64_t all_work_ns = 0;
 // Default true for standalone/headless hardware-accurate tests; the windowed frontend sets this
 // from [video] smooth_textures (default false) so 2D sprites and 3D textures stay crisp at 2x-4x.
 bool smooth_by_env(bool on) {
@@ -1828,11 +1835,17 @@ void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d) {
     constexpr uint64_t kCapNs = 2'000'000'000ull;
     std::lock_guard lk(scene_lock);
     published_timing.serial++;
+    all_work_ns += cmd + raster + xfer;
     published_timing.cmd_ns = std::min(kCapNs, published_timing.cmd_ns + cmd);
     published_timing.scaled_ns = std::min(kCapNs, published_timing.scaled_ns + raster + xfer);
     published_timing.work_ns = std::min(kCapNs, published_timing.work_ns + cmd + raster + xfer);
     published_timing.scale = std::clamp(scale, 1, kMaxResolutionScale);
     published_timing.drew_3d = drew_3d;
+}
+
+std::pair<uint64_t, uint64_t> drawn_so_far() {
+    std::lock_guard lk(scene_lock);
+    return {published_timing.serial, all_work_ns};
 }
 
 FrameTiming take_frame_timing() {

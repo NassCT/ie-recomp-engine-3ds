@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace state {
@@ -69,6 +70,8 @@ struct FrameTiming {
 };
 // Returns accumulated render timing since the last call and resets the nanosecond accumulators.
 FrameTiming take_frame_timing();
+// Every picture since the start, and the work of them all: nothing is reset.
+std::pair<uint64_t, uint64_t> drawn_so_far();
 
 // Enhanced screen rendering (see widescreen.cpp): 16:10 / 16:9 / 21:9 on the bottom gameplay
 // screen (from 320x240) and internal resolution of 1-4x on both screens
@@ -107,6 +110,8 @@ bool flat_pitch_supported();
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
 void set_weather_mode(const std::string &name);
+bool sky_shown(); // the last picture had some of it
+void set_sky_ease(float ease); // how much lighter the weather is made, 0 to 1 (sky_effort.h)
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60
 void set_frame_interpolation(bool on);
 // how many pictures a second it then makes, on a screen faster than 60 Hz: one for each refresh (below

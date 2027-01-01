@@ -66,6 +66,7 @@
 #include "video/post/post.h"
 #include "video/gx_capture.h"
 #include "video/pica.h"
+#include "video/sky_effort.h"
 #include "video/res_auto.h"
 #include "video/soft_shadows.h"
 #include "video/target_classify.h"
@@ -3518,6 +3519,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::AutoResolution auto_res;
     AutoResolutionFeeder auto_res_feeder;
     bool auto_res_configured = false;
+    pica::SkyEffort sky_effort;
+    uint64_t sky_serial = 0, sky_work_ns = 0; // the pictures drawn so far, and their work
     int auto_res_start = 0; // where it started: another interface can start elsewhere
     uint64_t auto_prev_present_ns = 0;
     // The PC does not keep up with the 3D resolution chosen by hand (perf_warning.h, as on the DS
@@ -7118,6 +7121,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (std::max(work_ns, present_elapsed_ns) > budget_ns + budget_ns / 4) slow_late++;
                 perf_frame(work_ns, present_elapsed_ns, budget_ns);
             }
+        }
+        // The weather that the processor draws: lighter when it does not keep up (video/sky_effort.h).
+        if (const auto [serial, all_ns] = pica::drawn_so_far(); serial != sky_serial) {
+            if (pica::sky_shown() && !pica::gpu::active() && !kernel::fixed_clock() && !bench.running() && !paused && !ff_active &&
+                sky_effort.drawn(last_present_ns, all_ns - sky_work_ns, serial - sky_serial))
+                LOG("video: weather %s (a picture takes %.1f ms to draw)", sky_effort.light() ? "made lighter" : "whole again", double(sky_effort.mean_ns()) / 1e6);
+            pica::set_sky_ease(sky_effort.ease());
+            sky_serial = serial, sky_work_ns = all_ns;
         }
         // Not judged now (another window in front, the menu, fast forward): the work of these frames goes, or
         // the next one judged would count it all (« 2000 ms » in the log, a warning for nothing).

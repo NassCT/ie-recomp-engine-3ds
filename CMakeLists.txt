@@ -566,6 +566,17 @@ else()
 endif()
 add_test(NAME test_res_auto COMMAND test_res_auto)
 
+add_executable(test_sky_effort
+    runtime/tests/test_sky_effort.cpp
+)
+target_include_directories(test_sky_effort PRIVATE runtime/src)
+if(MSVC)
+    target_compile_options(test_sky_effort PRIVATE /W4)
+else()
+    target_compile_options(test_sky_effort PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME test_sky_effort COMMAND test_sky_effort)
+
 add_executable(test_proc_exec
     runtime/tests/test_proc_exec.cpp
     runtime/src/frontend/proc_exec.cpp

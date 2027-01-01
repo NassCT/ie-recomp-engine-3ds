@@ -176,7 +176,7 @@ int main() {
         around.seen = {s};
         float most = 0;
         int pieces = 0;
-        w::lamplit(around, c, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
+        w::lamplit(around, c, true, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
             for (const w::Corner &x : k) most = std::max(most, x.rgba[0]), assert(x.rgba[0] >= 0 && x.rgba[0] <= 1 && std::isfinite(x.clip[3]));
             pieces++;
         });
@@ -250,7 +250,7 @@ int main() {
         one.at = {p, q, o}, one.ahead = true;
         white.seen = {one};
         float share = 0;
-        w::snow_cover(white, c, {.snow = 1}, {}, [&](const w::Volume::Shape &) { return leaves; }, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
+        w::snow_cover(white, c, {.snow = 1}, {}, true, [&](const w::Volume::Shape &) { return leaves; }, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
             for (const w::Corner &x : k) {
                 for (float v2 : x.rgba) assert(v2 >= 0 && v2 <= 1);
                 share = std::max(share, x.rgba[3]);
@@ -260,6 +260,21 @@ int main() {
     };
     const float full = covered({90, 0, -10}, {110, 0, -10}, {100, 0, 10});
     assert(full > .7f && covered({94, 0, -6}, {104, 0, -6}, {94, 8, -6}) == 0 && covered({97.5f, 0, -1}, {98.5f, 0, -1}, {98, 1.2f, -1.9f}) == 0);
+    { // drawn by the processor, the pieces out of the picture are left out, and only those
+        w::Volume::Shape one{};
+        one.at = {P{60, 0, -20}, {140, 0, -20}, {100, 0, 20}}, one.ahead = true;
+        white.seen = {one};
+        const auto pieces = [&](bool all, bool inside) {
+            int n = 0;
+            w::snow_cover(white, c, {.snow = 1}, {}, all, [](const w::Volume::Shape &) { return false; }, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
+                bool seen = false;
+                for (const w::Corner &x : k) seen |= x.clip[3] > 0 && std::fabs(x.clip[0]) <= x.clip[3] && std::fabs(x.clip[1]) <= x.clip[3];
+                n += !inside || seen;
+            });
+            return n;
+        };
+        assert(pieces(true, true) > 10 && pieces(false, true) == pieces(true, true) && pieces(false, false) < pieces(true, false));
+    }
     const float leafy = covered({90, 4, -10}, {110, 4, -10}, {100, 4, 10}, true);
     assert(leafy > .3f && leafy < .6f * full);
     quad(white.relief, {80, 6, -20}, {120, 6, -20}, {120, 6, 20}, {80, 6, 20});
