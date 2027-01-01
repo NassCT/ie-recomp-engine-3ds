@@ -143,29 +143,51 @@ inline DecodedInsn decode_insn(uint32_t ins, const uint32_t swizzle_table[128]) 
     return d;
 }
 
-DecodedInsn g_decoded[4096];
+// The programs decoded lately. A game sets another one before many of its draws and comes back to the same few: each keeps
+// what it was made from, and only one not seen lately is decoded, its instructions whose word changed.
+struct Program {
+    DecodedInsn insns[4096];
+    uint32_t code[4096];
+    uint32_t swizzle[128];
+    bool any = false;
+    uint64_t used = 0;
+};
+Program g_programs[8];
+Program *g_program = g_programs; // the one of g_decoded_version
 uint32_t g_decoded_version = 0;
-// what g_decoded was made from: only the instructions whose word changed are decoded again (a game
-// uploads a new program over part of the code memory, often a few dozen words, before many draws)
-uint32_t g_decoded_code[4096];
-uint32_t g_decoded_swizzle[128];
-bool g_decoded_any = false;
+uint64_t g_uses = 0;
+
+bool same_program(const Program &p, const ShaderSetup &s) {
+    return p.any && std::memcmp(p.swizzle, s.swizzle, sizeof p.swizzle) == 0 && std::memcmp(p.code, s.code, sizeof p.code) == 0;
+}
 
 } // namespace
 
 void prepare_shader(const ShaderSetup &s) {
     if (&s != &vs) return;
     if (g_decoded_version == s.code_version) return;
-    // a changed operand descriptor can change any instruction: then everything is decoded again
-    const bool all = !g_decoded_any || std::memcmp(g_decoded_swizzle, s.swizzle, sizeof g_decoded_swizzle) != 0;
-    for (uint32_t pc = 0; pc < 4096; ++pc) {
-        if (!all && g_decoded_code[pc] == s.code[pc]) continue;
-        g_decoded[pc] = decode_insn(s.code[pc], s.swizzle);
-        g_decoded_code[pc] = s.code[pc];
-    }
-    if (all) std::memcpy(g_decoded_swizzle, s.swizzle, sizeof g_decoded_swizzle);
-    g_decoded_any = true;
     g_decoded_version = s.code_version;
+    Program *oldest = g_programs;
+    for (Program &p : g_programs) {
+        if (same_program(p, s)) {
+            p.used = ++g_uses;
+            g_program = &p;
+            return;
+        }
+        if (p.used < oldest->used) oldest = &p;
+    }
+    Program &p = *oldest;
+    // a changed operand descriptor can change any instruction: then everything is decoded again
+    const bool all = !p.any || std::memcmp(p.swizzle, s.swizzle, sizeof p.swizzle) != 0;
+    for (uint32_t pc = 0; pc < 4096; ++pc) {
+        if (!all && p.code[pc] == s.code[pc]) continue;
+        p.insns[pc] = decode_insn(s.code[pc], s.swizzle);
+        p.code[pc] = s.code[pc];
+    }
+    std::memcpy(p.swizzle, s.swizzle, sizeof p.swizzle);
+    p.any = true;
+    p.used = ++g_uses;
+    g_program = &p;
 }
 
 void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 out[16]) {
@@ -218,7 +240,7 @@ void run_shader(const ShaderSetup &s, uint32_t entry, const Vec4 in[16], Vec4 ou
             }
         }
         DecodedInsn local_insn;
-        const DecodedInsn &di = use_cache ? g_decoded[pc & 4095] : (local_insn = decode_insn(s.code[pc & 4095], s.swizzle));
+        const DecodedInsn &di = use_cache ? g_program->insns[pc & 4095] : (local_insn = decode_insn(s.code[pc & 4095], s.swizzle));
 
         if (di.flags & F_ARITH) {
             const uint32_t mask = di.mask;
@@ -671,7 +693,7 @@ bool run_shader_block(const ShaderSetup &s, uint32_t entry, const ShaderRegister
                 sp--;
             }
         }
-        const DecodedInsn &di = g_decoded[pc & 4095];
+        const DecodedInsn &di = g_program->insns[pc & 4095];
         if (di.flags & F_ARITH) {
             const uint32_t mask = di.mask;
             float *d[4];

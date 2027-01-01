@@ -285,7 +285,7 @@ struct GuestCpu {
     fiber::Fiber *main = nullptr;    // the thread's own fiber
     fiber::Fiber *running = nullptr; // the fiber running its code now: main, or one of its tasks'
     fiber::Fiber host;               // the host thread's own stack while the guest code runs
-    enum Request : uint32_t { None, Svc, Preempt, Return } request = None;
+    enum Request : uint32_t { None, Svc, Preempt, Idle, Return } request = None;
     uint32_t svc = 0, svc_addr = 0;
     bool on_fiber = false; // its host thread runs it on its fiber (tests call SVCs directly)
     bool used = false;
@@ -293,6 +293,7 @@ struct GuestCpu {
     // back: pointers to host memory, the compiler's stack guard. No state is saved or loaded, and none
     // is kept for the rewind, until they return (busy_threads).
     int host_frames = 0;
+    uint32_t idle_loop = 0; // the loop expect_idle_loop told of, 0 once the thread is past it
 };
 GuestCpu *cpu_of(const Ctx *ctx);
 int cpu_index(const GuestCpu *cpu);
@@ -416,6 +417,12 @@ RecompFn lookup(uint32_t addr);
 // and one that returns true ends the call. Added before the game starts, never while it runs.
 using CallHook = bool (*)(Ctx *ctx, uint32_t target, RecompFn fn);
 void add_call_hook(std::initializer_list<uint32_t> addresses, CallHook hook);
+
+// The running thread is about to turn round a loop that does nothing until a thread of higher priority has run (the game
+// waits for the screen so). `lr`: r14 at its branch back, which goes round while r0 is r1. The host sleeps then, where
+// the console's processor turned: the thread keeps the CPU, and those of lower priority don't run, as on the console.
+// Nothing with the fixed clock, which counts the turns.
+void expect_idle_loop(Ctx *ctx, uint32_t lr);
 
 void set_paused(bool paused);
 bool is_paused();

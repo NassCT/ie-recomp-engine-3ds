@@ -10,6 +10,7 @@
 #include "game/go_walk.h"
 #include "game/link_plus.h"
 #include "game/one_eye.h"
+#include "game/screen_wait.h"
 #include "game/wide_field.h"
 #include "game/save_store.h"
 #include "game_code.h"
@@ -115,6 +116,7 @@ void game_main(const char *dump_path) {
     kernel::init(game);
     if (!known || std::string(known->game) == "ie3") { // on that game's own code addresses
         game::one_eye::install();
+        game::screen_wait::install();
         game::closed_services::install();
         game::link_plus::install();
         game::wide_field::install();

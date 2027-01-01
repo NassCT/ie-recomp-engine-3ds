@@ -45,6 +45,8 @@ std::string thumbnail_path(int slot);
 
 // Rewind: keeps up to `seconds` of states in memory, one every `every` game frames.
 void rewind_configure(bool enabled, int seconds, int every);
+// How much memory the states kept take at most, past the newest: a phone with little of it keeps less.
+void rewind_set_budget(size_t bytes);
 bool rewind_enabled();
 // Once per game frame (the frontend's frame clock): captures a state every `every` frames, or
 // while `held` goes one state back each frame. Returns false while held when nothing is left.

@@ -7,6 +7,10 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 ## [Non publié]
 - Android : navigation tactile par glissement du menu, accès au retour en arrière et à Auto-A, et commandes tactiles pendant le replay.
 
+### Plus léger
+- **IE3 chauffe moins et prend moins de mémoire** (utile surtout pour Android ; feuille de route 2.7.e). Le jeu attendait chaque image en tournant à vide : il dort maintenant. Calcul du jeu sur le PC de test, sans carte graphique : moitié moins à l'écran titre, un tiers de moins en ville, un cinquième de moins dans le menu. Mémoire en ville : 571 Mo avant, 413 maintenant, 155 sans le retour en arrière ; les téléphones de 2 et 3 Go en gardent un peu moins. Sur un écran de téléphone à 120 images par seconde, la même image n'est plus montrée deux fois. Pas encore mesuré sur un vrai téléphone.
+- **Corrigé : le retour en arrière coupé dans les réglages restait actif** jusqu'à l'ouverture du menu pause.
+
 ### Ajouté
 - **Essai : l’image de la 3DS et la nôtre, d’une touche** (caché, `NTR_TRIALS=1` ; feuille de route 3.6), comme IE1/IE2 : F10 montre le jeu comme sur la console (3D à sa taille, ses lettres, sans filtre ni effet ajouté), F10 encore revient à l’image des réglages, en fondu et sans arrêter la partie. Aucun réglage ne change. Vu en ville et dans un match de quatre, sans carte graphique ; à essayer sur un PC avec carte graphique.
 - **Essai : les boutons tactiles disent ce qu’ils font** (caché, `NTR_TRIALS=1` ; feuille de route 2.7.e), comme IE1/IE2 : Parler, Courir et Menu en ville, Choisir et Retour dans le menu, Suite dans un dialogue, Passe, Tir ou Temps mort en match. Le mot est sur une petite plaque au pied du bouton, lisible sur un téléphone. Les boutons ne bougent pas ; un mot ne change jamais sous un doigt. Vu sur PC en disposition téléphone ; à essayer sur un vrai téléphone.
