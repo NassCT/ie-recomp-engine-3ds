@@ -216,7 +216,11 @@ uint32_t to_physical(uint32_t addr) {
     return addr;
 }
 
+void wait_for_textures();
+void made_texture();
+
 SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage) {
+    wait_for_textures();
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
@@ -225,7 +229,8 @@ SDL_GPUTexture *try_make_texture(uint32_t w, uint32_t h, SDL_GPUTextureFormat fo
     info.layer_count_or_depth = 1, info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture *t = SDL_CreateGPUTexture(dev, &info);
-    if (!t) note_failure();
+    if (t) made_texture();
+    else note_failure();
     return t;
 }
 
@@ -684,6 +689,19 @@ void submit(SDL_GPUCommandBuffer *cmd) {
     if (!fence) note_failure();
     in_flight.add(fence, [](SDL_GPUFence *f) { return SDL_QueryGPUFence(dev, f); },
                   wait_fence, release_fence);
+}
+
+bool textures_are_submitted = false; // by SDL, each in a command buffer of its own: Vulkan only
+
+void made_texture() {
+    if (textures_are_submitted) in_flight.made_texture();
+}
+
+// Too many textures not ready yet (in_flight.h): an empty command buffer after them tells when they are.
+void wait_for_textures() {
+    if (card_lost || in_flight.textures() < textures_limit(in_flight.limit)) return;
+    if (SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev)) submit(cmd);
+    in_flight.drain(0, wait_fence, release_fence);
 }
 
 // ---- the screens' pictures, read at a few places (watch_screen) ----
@@ -2630,6 +2648,8 @@ bool init(SDL_GPUDevice *device) {
     std::memset(fog_done, 0xFF, sizeof fog_done);
     in_flight.limit = in_flight_limit(
         SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr));
+    in_flight.finished_limit = textures_limit(in_flight.limit);
+    textures_are_submitted = sel.backend != ShaderBackend::Msl;
     std::vector<PipelineKey> foreseen(std::begin(kForeseenPipelines), std::end(kForeseenPipelines));
     std::erase_if(foreseen, [](const PipelineKey &k) { return pipelines.contains(k); }); // the drawing test's
     pipelines_ahead.start(foreseen, make_pipeline);
