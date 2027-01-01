@@ -80,7 +80,7 @@ void sheet_plate(const Sheet &b, SDL_Renderer *renderer, const FormationView &v,
     }
     at += b.say(at, low, b.orange ? 16 : 17, soft, kit_position(p.position, false), end - at - 4, 0, Say::Bold) + 4;
     float corner = x + 1; // the captain's armband, the story's padlock, the key player's star: after the place, then on the face
-    bool beside = !b.orange && end - at >= 17; // the console's letters are wide
+    bool beside = !b.orange && end - at >= 24; // the console's letters are wide
     const auto badge = [&](const char *sign) {
         const float bx = beside ? at : corner, by = beside ? low - 9 : y + 1;
         if (!beside) corner = x + h - 19;
@@ -195,7 +195,9 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
     x += b.say(x, line, 26, orange || b.glass ? b.look.gold : IM_COL32_WHITE, v.name.c_str(), std::min(300.0f, tp_x - x - 20), 0, Say::Bold) + 20;
     std::string about = v.about; // on one line
     std::replace(about.begin(), about.end(), '\n', ' ');
-    b.lines(x, line, 20, 23, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
+    for (size_t i; (i = about.find(" - ")) != std::string::npos && i && std::isdigit(uint8_t(about[i - 1]));) about.replace(i, 3, "-"); // "4 - 4 - 2" stays whole
+    const bool two = b.wide(20, about.c_str()) > tp_x - 24 - x; // under the clock and the pictures per second, at the top
+    b.lines(x, two ? (orange ? 39 : 45) : line, !two ? 20 : orange ? 15 : 18, !two ? 23 : orange ? 16 : 19, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
 
     // The pitch, the way each player would go, the players, the bench.
     constexpr float px = 44, py = 92, ph = 346, bench = 1040, bench_w = 196;
