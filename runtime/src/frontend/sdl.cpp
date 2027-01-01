@@ -3204,6 +3204,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     uint64_t small_lift_at = 0;
     bool screen_has_frame[2] = {false, false};
     bool screen_solid_black[2] = {false, false};
+    // GO: the first picture of a place or a match comes at the console's width, the next ones at the window's: it is not shown
+    uint64_t go_narrow_since = 0; // 0: not so; for a moment at most, all stays narrow with the wide 3D off
     int go_behind_frames = 0; // pictures in a row with nothing to touch on GO's bottom screen
     int last_blank_game_frames = 0;
     int primary_idle_frames = 0;
@@ -5914,6 +5916,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
+        if (layout.action_first) {
+            const pica::SceneInfo si = pica::scene_info();
+            const bool page = go_screens::page(si.top_3d_draws, si.bottom_3d_draws, false);
+            const bool narrow = shape_width(s.widescreen_shape) > float(WIDTHS[layout.first]) + 1 &&
+                                (layout.first ? si.bottom_3d_draws > 0 && layout.bottom_width < BOTTOM_WIDTH + 1 : si.top_3d_draws > 0 && !page && layout.top_width < TOP_WIDTH + 1);
+            if (!narrow) go_narrow_since = 0;
+            else if (!go_narrow_since) go_narrow_since = SDL_GetTicks();
+        }
         if (need_layout) apply_layout();
         if (!paused) {
             const bool single_pip_eligible = !s.second_window && layout.framed && s.picture_in_picture;
@@ -6041,6 +6051,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         menu_button = {};
         for (int i : {layout.first, 1 - layout.first}) {
             if (!layout.shown[i] || photo_st.active) continue;
+            if (go_narrow_since && SDL_GetTicks() - go_narrow_since < 120) continue;
             // GO: between two scenes, no frame around nothing
             if (layout.action_first && layout.framed && i != layout.first && screen_solid_black[0] && screen_solid_black[1]) continue;
             if (page.shown && page.view.kind == game::pages::Kind::Menu && layout.framed && i != layout.first) continue; // the inset would show through its veil
