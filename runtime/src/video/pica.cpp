@@ -840,7 +840,7 @@ void draw_falling() {
     const int anchor = draw_anchor;
     draw_anchor = 0;
 
-    a.air.ease = sky_ease.load(std::memory_order_relaxed);
+    a.air.ease = photo::camera ? 0 : sky_ease.load(std::memory_order_relaxed); // a photo has the time
     a.misty = false; // a world with nothing flat over it still had it: ours is not to be veiled twice
     const daylight::Tint left = a.match && a.stadium.away() ? a.sky.light : weather::over_world(a.sky);
     // one colour over the whole picture, the margins of a wide screen too
