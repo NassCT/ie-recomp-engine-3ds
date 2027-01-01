@@ -71,6 +71,10 @@ Whole recordings (24 commands, 12 for the duel), ×1, one thread, best of 21, al
 
 The whole game, a match played by the bot from the same savestate, three runs of 40 s each, with its window: 30.3 ms of processor for a picture of the game before, 27.2 after (the fade only).
 
+IE GO lights its players for every dot: a quarter of the drawing of a match. `fragment_lighting_span` works it out four dots at a time (`simd4.h`), same bytes (`test_pica_perf_equiv`, and 3654 pictures of a match). Match and technique, as above, both eyes: 48.7 ms of processor for a picture before, 43.7 after; the lighting goes from 24 % of the work to 6 %.
+
+Every call through a pointer asks whether the port answers for the game (`kernel::add_call_hook`). The list has grown with the port's own pages, and was read from one end to the other for one call in several; it is now a table. IE3's final match, replayed, fixed clock, two cores: 26.5 → 16.1 ms and 33.6 → 23.0 ms of processor for a picture, same 3304 pictures. The fixed clock makes the game call much more while it waits: in real time the list was about 5 % of the work.
+
 ## The whole game, for the phones (2027-01-01)
 
 Measured with the real clock (`YW2_FIXED_CLOCK` hides the first point: with it each turn of a loop costs time), drawn by the processor at x1, in an offscreen window, four cores.
@@ -113,6 +117,8 @@ A match played with random buttons from the same savestate, no window, two cores
 | Duels and techniques (120 and 70) | 894 ms | 474 ms |
 
 The runs are not the same match, so the shares are rough. In the town and in 13 screens of the menu, drawn by Vulkan, the pictures are the same both ways, but for what moves (the emblem on the ground, the player, an achievement's banner). The recordings of `bench_gx` made before hold both eyes.
+
+IE GO does the same (2027-01-01): its loop goes through the pictures of a frame by number, 2 for the left eye and 3 for the right, and one function starts them all. It now says that there is no picture 3, as it does on a console without one. A match with a technique, no window, fixed clock, two cores, the same 4544 pictures: 40.6 ms of processor for each before, 33.0 after; 27 and 35 pictures a second. Of 18268 screens compared, two differ (one picture, shown twice): 7 dots, by 1 out of 255, the same ones at every run. From the title to the first match the pictures are the same, but some come two refreshes earlier or later.
 
 ## Automatic resolution without a graphics card
 
