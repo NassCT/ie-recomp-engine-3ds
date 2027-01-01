@@ -194,10 +194,16 @@ struct Settings {
     // A gamepad is plugged in, whose A is on the right (Nintendo) or not: true when A, B, X and Y were moved to its letters
     bool follow_pad_letters(bool nintendo);
     void sync_effective_display(float display_aspect, float display_refresh_hz);
+    // Inazuma Eleven GO, set by the frontend and not saved: its action goes from one screen to the other, so both are
+    // whole and keep their places, as on the console (stacked, or side by side if the player wants).
+    bool both_screens = false;
     // the layout in use: Single screen with its small screen while Widescreen is on (as on DS)
     std::string layout_in_use() const {
+        if (both_screens) return screen_layout == "side-by-side" ? "side-by-side" : "stacked";
         return effective_screen_layout(screen_layout, widescreen_shape, second_window);
     }
+    // GO asks much more of the PC than IE3: twice as fast, no more, or its main thread starves
+    int fast_forward_in_use() const { return both_screens ? 2 : clamp_fast_forward_speed(fast_forward_speed); }
     void load();
     void load_ie_config(const std::filesystem::path &path, const std::string &game_title,
                         float display_aspect, float display_refresh_hz);

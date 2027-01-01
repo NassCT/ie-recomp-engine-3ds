@@ -237,7 +237,11 @@ struct Voice {
     uint8_t cur_format = PCM16;
     bool cur_stereo = false, cur_looping = false;
     uint16_t cur_id = 0, last_id = 0;
+    // « another buffer plays » (or none is left), said to the game until it has read it: see settle_update()
     bool buffer_update = false;
+    bool update_new = false;   // not in a status yet
+    bool update_told = false;  // in a status written, and maybe not read
+    uint32_t update_until = 0; // the answer of the game (`answers`) by which it has read that status
 
     // interpolation history (xn3 -> xn2 -> xn1 -> samples[pos])
     uint64_t fpos = 0;
@@ -297,6 +301,15 @@ struct Voice {
     }
 
     bool empty() const { return pos >= samples.size(); }
+
+    void note_update() { buffer_update = update_new = true; }
+
+    // A status lasts one frame, and the game may miss it: its sound thread is late while the PC is, all the more in
+    // fast forward. Inazuma Eleven GO then kept the buffers of its music as still playing, queued one a second time,
+    // and turned for ever in a list that had become a ring: no picture came any more.
+    void settle_update(uint32_t answer) {
+        if (update_told && int32_t(answer - update_until) >= 0) buffer_update = update_told = false;
+    }
 
     bool is_streaming_pcm16() const { return cur_looping && cur_format == PCM16 && cur_addr != 0; }
 
@@ -456,7 +469,8 @@ struct Voice {
             sample_number = start_pos;
             cur_addr = b.addr, cur_length = b.length, cur_stereo = b.stereo, cur_format = b.format;
             cur_looping = b.looping, cur_id = b.id, last_id = 0;
-            buffer_update = b.from_queue && !b.has_played;
+            if (b.from_queue && !b.has_played) note_update();
+            else if (!update_told) buffer_update = false;
             b.has_played = true;
             enqueue(b);
             return true;
@@ -472,7 +486,8 @@ struct Voice {
         sample_number = start_pos;
         cur_addr = b.addr, cur_length = b.length, cur_stereo = b.stereo, cur_format = b.format;
         cur_looping = b.looping, cur_id = b.id, last_id = 0;
-        buffer_update = b.from_queue && !b.has_played;
+        if (b.from_queue && !b.has_played) note_update();
+        else if (!update_told) buffer_update = false;
         if (b.looping) {
             b.has_played = true;
             enqueue(b);
@@ -558,7 +573,7 @@ struct Voice {
             } else {
                 if (!dequeue()) {
                     enabled = false;
-                    buffer_update = true;
+                    note_update();
                     last_id = cur_id;
                     cur_id = 0;
                     return;
@@ -627,10 +642,11 @@ struct Voice {
         ramp_active[m] = false;
     }
 
-    void status(const Region &w, uint32_t off) {
+    // `answer`: the game's answer that comes after it has read this status
+    void status(const Region &w, uint32_t off, uint32_t answer) {
         w.at(off)[0] = enabled;
         w.at(off)[1] = buffer_update;
-        buffer_update = false;
+        if (update_new) update_new = false, update_told = true, update_until = answer;
         w.put16(off + 2, sync_count);
         w.put32dsp(off + 4, sample_number);
         w.put16(off + 8, cur_id);
@@ -684,6 +700,8 @@ uint16_t current_counter() {
 uint16_t consumed_counter = 0; // the frame counter of the region the last frame read
 constexpr int LATE_FRAMES = 20; // ~100 ms
 int unanswered = 0;             // frames in a row played without the game's answer
+bool was_late = false;          // the frame before this one was
+uint32_t answers = 0;           // the game's answers, counted
 
 } // namespace
 
@@ -743,7 +761,10 @@ void state(state::Io &io) {
     io.value(consumed_counter);
     if (!io.saving()) {
         unanswered = 0;
-        for (Voice &v : voices) v.forget_lap();
+        for (Voice &v : voices) {
+            v.forget_lap();
+            v.update_new = false, v.update_told = v.buffer_update, v.update_until = answers + 3; // (the game may have been late)
+        }
     }
 }
 
@@ -763,7 +784,12 @@ VoiceDebugStats voice_debug_stats(int index) {
 }
 
 void begin_frame() {
+    was_late = unanswered > 0;
     unanswered = game_answered() ? 0 : std::min(unanswered + 1, 1 << 20);
+    if (!unanswered) {
+        answers++;
+        for (Voice &v : voices) v.settle_update(answers);
+    }
     frame_region_one = region1_is_current();
     Region read{mem::ptr(frame_region_one ? REGION1 : REGION0)};
     consumed_counter = read.u16(FRAME_COUNTER);
@@ -825,8 +851,11 @@ void mix_frame(int16_t *out_stereo) {
 
 void end_frame(const int16_t *out_stereo) {
     Region write{mem::ptr(frame_region_one ? REGION0 : REGION1)};
+    // By which answer the game has read this status: the next one, when it follows. Late, it may be at work on a status
+    // from before, and then, woken by a signal that waited for it, on another: these answers say nothing of this one.
+    const uint32_t read_by = answers + (unanswered ? 3 : was_late ? 2 : 1);
     for (int i = 0; i < SOURCES; i++) {
-        voices[i].status(write, SOURCE_STATUS + i * SOURCE_STATUS_SIZE);
+        voices[i].status(write, SOURCE_STATUS + i * SOURCE_STATUS_SIZE, read_by);
     }
     for (int a = 0; a < 2; a++) {
         if (!frame_aux_enabled[a]) continue;
