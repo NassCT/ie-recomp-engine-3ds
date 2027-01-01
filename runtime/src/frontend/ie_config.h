@@ -135,6 +135,7 @@ struct IeConfigValues {
     std::string theme = "inazuma";    // the look of the pause menu: inazuma, arcade, victory_dark, victory_light (themes_offered)
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
+    bool processor_3d = false; // [video] renderer = software: the processor draws the 3D, whatever the api
     bool gpu_renderer = true;
     int camera_zoom = 100;                     // 60..120
     std::string sky_time = "default";           // hidden IE3 trial: a name of pica::daylight::kModes

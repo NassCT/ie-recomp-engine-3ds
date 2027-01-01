@@ -240,6 +240,18 @@ static void test_fps_cap_filter_icons_and_pip() {
         CHECK(load_ie_values(ic, 16.0f / 9.0f, 60.0f).button_icons == choice);
     }
 
+    // « 3D drawn by »: the processor, whatever the api; the choice stays with an api that cannot use the card.
+    {
+        IniFile doc;
+        doc.parse("[video]\napi = vulkan\nrenderer = software\n");
+        IeConfigValues by = load_ie_values(doc, 16.0f / 9.0f, 60.0f);
+        CHECK(by.processor_3d && !by.gpu_renderer);
+        by.api = "opengl", by.processor_3d = false;
+        store_ie_values(doc, by);
+        CHECK(doc.get("video", "renderer", "") == "gpu");
+        CHECK(!load_ie_values(doc, 16.0f / 9.0f, 60.0f).gpu_renderer);
+    }
+
     // Metal GPU backend API choice accepted and enables gpu_renderer
     IniFile metal_ini;
     metal_ini.parse("[video]\napi = metal\n");

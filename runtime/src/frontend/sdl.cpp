@@ -4298,7 +4298,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // Under the menu's title: the cartridge's own title ("Team Ogre Attacks!"), as on the DS menu.
     pause_menu::init(window, renderer, (known && known->version && *known->version) ? std::string(known->version) : title,
                      menu_cb);
-    pause_menu::set_active_renderer(active_renderer_label());
+    pause_menu::set_active_renderer(active_renderer_label(), created_gpu && !device);
     apply_resolution_setting(true);
     if (benchmark_requested_from_cli_or_env()) {
         start_benchmark(BenchmarkConfig::from_env(), true, false);

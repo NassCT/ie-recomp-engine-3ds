@@ -208,7 +208,7 @@ void Settings::sync_effective_display(float display_aspect, float display_refres
     else if (filter_mode == "lcd") filter = FILTER_LCD;
     else filter = FILTER_SHARP;
 
-    gpu_renderer = (video_api != "opengl" && video_api != "d3d11");
+    gpu_renderer = video_api != "opengl" && video_api != "d3d11" && !processor_3d;
 
     language = ie_language_to_ctr(game_language, ui_language);
 }
@@ -550,6 +550,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     hd_textures = v.hd_textures;
     frame_interpolation = v.interpolate_3d;
     video_api = v.api;
+    processor_3d = v.processor_3d;
     gpu_renderer = v.gpu_renderer;
     hud_size = 100;
     camera_zoom = v.camera_zoom;
@@ -670,6 +671,7 @@ void Settings::save() const {
         v.hd_textures = hd_textures;
         v.interpolate_3d = frame_interpolation;
         v.api = video_api;
+        v.processor_3d = processor_3d;
         v.gpu_renderer = gpu_renderer;
         v.camera_zoom = camera_zoom;
         v.sky_time = sky_time;

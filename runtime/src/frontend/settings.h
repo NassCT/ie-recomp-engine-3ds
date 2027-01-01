@@ -98,6 +98,7 @@ struct Settings {
     int camera_zoom = 100; // percent, in widescreen: the 3D scene's size (less shows more of it)
     std::string sky_time = "default"; // hidden IE3 trial: a name of pica::daylight::kModes
     std::string sky_weather = "default"; // hidden IE3 trial: a name of pica::weather::kModes
+    bool processor_3d = false; // the player has the processor draw the 3D ([video] renderer = software)
     bool gpu_renderer = true; // draw on the GPU (SDL_GPU); off: the software renderer
     bool frame_interpolation = false; // GPU renderer: 30 fps games shown at 60 (in-between frames)
     bool ai_upscale = false;          // GPU renderer: textures upscaled by Real-ESRGAN (video/upscale.h)

@@ -1817,6 +1817,8 @@ inline constexpr UiText kUiPl[] = {
      "Twoja gra w rzeczywistych rozmiarach. Przeciągnij obrazek, aby obejrzeć inną część."},
     {"Your game, at its real size. The right stick shows another part.",
      "Twoja gra w rzeczywistym rozmiarze. Prawy drążek pozwala wyświetlić inną część."},
+    {"Your graphics card or its driver could not do it: the processor draws the 3D. The game's log says why.",
+     "Twoja karta graficzna lub jej sterownik nie są w stanie tego wykonać: to procesor generuje grafikę 3D. Przyczynę wskazuje log."},
     {"Your line-ups",
      "Wasze składy"},
     {"Your name",

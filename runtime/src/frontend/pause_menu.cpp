@@ -134,6 +134,7 @@ struct State {
     int diagram_selected = C_A;
     std::string game_title;
     std::string active_renderer;
+    bool card_refused = false; // it was to draw the 3D and could not
     int auto_res_scale = 0;
     bool last_was_gamepad = false;
     SDL_JoystickID last_pad = 0;
@@ -1428,10 +1429,12 @@ bool quality_rows() {
 
     // A shader pass on the finished picture: it needs the renderer to run on SDL_GPU this session.
     const bool on_gpu = g_st.active_renderer.rfind("SDL_GPU", 0) == 0;
+    const char *needs_card = s.processor_3d ? ui::L("Needs the graphics card: choose it in 3D drawn by, then start the game again.")
+                                            : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.");
     int smoothing = on_gpu && s.post_aa == "smaa" ? 1 : 0;
     if (choice_row("disp_aa", ui::L("Edge smoothing"), smoothing, {ui::L("Off"), "SMAA"},
                    on_gpu ? ui::L("Softens the jagged edges of the 3D.")
-                          : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu)) {
+                          : needs_card, !on_gpu)) {
         s.post_aa = smoothing == 1 ? "smaa" : "off";
         changed = true;
     }
@@ -1441,7 +1444,7 @@ bool quality_rows() {
 
     changed |= toggle_row("disp_hd_textures", ui::L("HD textures"), s.hd_textures,
                           on_gpu ? ui::L("Draws the game's 2D pictures again, larger and with smooth outlines. Off keeps their own pixels.")
-                                 : ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again."), !on_gpu);
+                                 : needs_card, !on_gpu);
     return changed;
 }
 
@@ -1604,8 +1607,7 @@ bool screens_rows() {
     return changed;
 }
 
-// The benchmark of the 3D resolutions: the DS games' menu no longer has it (Auto does it while playing); here an
-// achievement asks for it.
+// The benchmark of the 3D resolutions, as on the DS games; an achievement asks for it.
 bool benchmark_row() {
     Settings &s = settings();
     bool changed = false;
@@ -1709,17 +1711,29 @@ bool advanced_rows() {
     if (!g_st.active_renderer.empty()) api_hint += std::string(" ") + ui::L("In use: ") + g_st.active_renderer;
     if (choice_row("disp_api", ui::L("Renderer"), api_idx, api_labels, api_hint.c_str())) {
         s.video_api = apis[size_t(api_idx)].value;
-        s.gpu_renderer = (s.video_api != "opengl" && s.video_api != "d3d11");
         changed = true;
     }
-    missing_row(ui::L("3D drawn by"), ui::L("Processor"));
+    // What draws the 3D. The other backends leave it to the processor.
+    const bool can = s.video_api != "opengl" && s.video_api != "d3d11";
+    int drawn = can && !s.processor_3d ? 1 : 0;
+    const bool refused = drawn && g_st.card_refused;
+    if (choice_row("disp_3d_by", ui::L("3D drawn by"), drawn, {ui::L("Processor"), ui::L("Graphics card")},
+                   !can      ? ui::L("Needs Vulkan or Metal: choose one in Renderer, then start the game again.")
+                   : refused ? ui::L("Your graphics card or its driver could not do it: the processor draws the 3D. The game's log says why.")
+                             : ui::L("The graphics card keeps the large sizes smooth; the processor works on every PC. Used when the game starts."),
+                   !can)) {
+        s.processor_3d = drawn == 0;
+        changed = true;
+    }
+    s.gpu_renderer = can && !s.processor_3d;
     changed |= benchmark_row();
     return changed;
 }
 
 // [video] theme: the look of the launcher and of this menu. The others than Inazuma are hidden for now (themes_offered).
 bool theme_row() {
-    if (!themes_offered()) return missing_row(ui::L("Theme"), "Inazuma"), false;
+    int only = 0;
+    if (!themes_offered()) return choice_row("disp_theme", ui::L("Theme"), only, {"Inazuma"}, ui::L("The look of the launcher and of this menu.")), false;
     static const char *const kThemes[] = {"inazuma", "arcade", "victory_dark", "victory_light"}; // the launcher's names, in its order
     Settings &s = settings();
     int theme = 0;
@@ -1739,7 +1753,8 @@ void draw_display_page() {
     changed |= smoothness_rows();
     section_header(ui::L("APPEARANCE"));
     changed |= theme_row();
-    missing_row(ui::L("Game menus"), ui::L("Original 3DS"));
+    int menus = 0;
+    choice_row("disp_menus", ui::L("Game menus"), menus, {ui::L("Original 3DS")}, ui::L("The menu of the game itself."));
     changed |= advanced_rows();
     if (!changed) return;
     if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -4241,6 +4256,7 @@ void restore_page() {
         s.hd_textures = d.hd_textures;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;
+        s.processor_3d = d.processor_3d;
         s.gpu_renderer = d.gpu_renderer;
         s.camera_zoom = d.camera_zoom;
         s.post_aa = d.post_aa;
@@ -4551,7 +4567,10 @@ void shutdown() {
     g_st = State{};
 }
 
-void set_active_renderer(const std::string &name) { g_st.active_renderer = name; }
+void set_active_renderer(const std::string &name, bool card_refused) {
+    g_st.active_renderer = name;
+    g_st.card_refused = card_refused;
+}
 
 namespace {
 std::mutex g_place_lock;

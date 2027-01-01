@@ -68,10 +68,10 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | **SMOOTHNESS** Frame rate limit | Original, 60 FPS, Unlimited | Original 3DS (30 FPS) [default], 60 FPS, Unlimited | same | `Smooth` option removed; `fps_cap` stores `60` (default), `30`, or `0` (`unlimited`); `interpolate_3d` defaults to `false`; 60 FPS and Unlimited require `gpu_renderer` |
 | VSync | Auto, On, Off | Auto, On, Off | same | |
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
-| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` stays a `missing_row`; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
+| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (one choice each, as on DS) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row has Inazuma alone. High contrast and the phone mode keep the menu's own look. `Game menus` has the console's alone; with `NTR_THEME=<name>`, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
-| 3D drawn by | Processor / GPU | Processor (greyed out) | 3DS | shown as `missing_row`; IE3's 3D is drawn on the GPU renderer or selected API |
-| Performance benchmark | removed from menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it |
+| 3D drawn by | Processor [default] / Graphics card | Processor / Graphics card [default] | same | `[video] renderer = software` or `gpu`, used when the game starts; greyed with OpenGL or Direct3D 11, where the processor draws |
+| Performance benchmark | ADVANCED, back since 2027-01-01 | last row of ADVANCED | same | the « benchmarker » achievement is IE3's |
 | HUD size | none | removed | fixed | erased from older INI files on save (`ie_config.cpp`); see below |
 | Upscaling (FSR 1) | removed | removed | fixed | `upscaler` erased from older INI files on save |
 | Game interface choice (`[video] interface`) | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | erased from older INI files on save; console's own screens are the only interface offered |
@@ -356,7 +356,7 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
   `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
   pages/dialogue box (`NTR_INTERFACE=native`).
-- **Not applicable to 3DS**: sound smoothing (`Sound quality` greyed out), `3D drawn by`
+- **Not applicable to 3DS**: sound smoothing (`Sound quality` greyed out)
   (greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
 
 ## DS side: departures from the glossary
