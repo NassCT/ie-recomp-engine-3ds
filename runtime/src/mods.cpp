@@ -453,9 +453,15 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
     // include/, loose/ and those: files inside archives, later mods winning
     std::map<std::string, std::pair<std::string, uint64_t>> inner; // archive path -> (host file, size)
     std::map<std::string, std::string> from;                       // archive path -> mod, for conflicts
-    std::map<std::string, std::vector<fs::path>> tables;           // the game's tables several mods change, each one's file
+    std::map<std::string, std::vector<std::pair<std::string, fs::path>>> tables; // the game's tables: each mod's file
     auto take = [&](const std::string &path, const fs::path &file, const fs::path &mod) {
-        if (table_row(path)) tables[path].push_back(file);
+        if (table_row(path)) { // within a mod, the file of a chosen option takes the place of the mod's own
+            const fs::path options = mod.parent_path().parent_path();
+            const std::string whose = (options.filename() == "options" ? options.parent_path() : mod).filename().string();
+            auto &files = tables[path];
+            if (files.empty() || files.back().first != whose) files.push_back({whose, file});
+            else files.back().second = file;
+        }
         else if (auto prev = from.find(path); prev != from.end() && prev->second != mod.filename().string())
             LOG("mods: %s and %s both change %s; using %s", prev->second.c_str(), mod.filename().string().c_str(),
                 path.c_str(), mod.filename().string().c_str());
@@ -539,9 +545,9 @@ void apply(Dump &dump, const std::string &game, uint64_t program_id) {
         for (auto &[path, files] : tables) {
             if (files.size() < 2) continue;
             const std::vector<uint8_t> game = game_file(path);
-            std::vector<uint8_t> table = file_bytes(files.front());
+            std::vector<uint8_t> table = file_bytes(files.front().second);
             bool whole = true;
-            for (size_t i = 1; i < files.size() && whole; i++) whole = add_rows(table, game, file_bytes(files[i]), table_row(path));
+            for (size_t i = 1; i < files.size() && whole; i++) whole = add_rows(table, game, file_bytes(files[i].second), table_row(path));
             const fs::path made = whole ? cached_table(table) : fs::path();
             if (made.empty()) {
                 LOG("mods: %zu mods change %s and can't be put together; using %s", files.size(), path.c_str(), from[path].c_str());
