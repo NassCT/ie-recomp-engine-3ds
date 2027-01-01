@@ -422,6 +422,8 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "text_font = game_hd\n"
       << "; Graphics API: auto, vulkan, metal, d3d12, d3d11 or opengl.\n"
       << "api = auto\n"
+      << "; What draws the 3D: gpu (the graphics card, with vulkan or metal) or software (the processor).\n"
+      << "renderer = gpu\n"
       << "; VSync: auto, on or off.\n"
       << "vsync = auto\n"
       << "; Pictures a second: 60 (default: the game's own 30, or 60 with interpolate_3d), 30 (for external\n"
@@ -453,6 +455,9 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "left_handed = false\n\n"
       << "[audio]\n"
       << "volume = 35\n"
+      << "; The music and the sound effects beside each other, from 0 to 100, under the volume above (100: as the game plays them).\n"
+      << "music_volume = 100\n"
+      << "effects_volume = 100\n"
       << "mute = false\n"
       << "mute_unfocused = false\n"
       << "mono = false\n"
@@ -670,7 +675,8 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     } else {
         v.api = "auto";
     }
-    v.gpu_renderer = (v.api != "opengl" && v.api != "d3d11");
+    v.processor_3d = to_lower_ascii(trim_ascii(ini.get("video", "renderer", "gpu"))) == "software"; // the DS games' words
+    v.gpu_renderer = v.api != "opengl" && v.api != "d3d11" && !v.processor_3d;
 
     v.camera_zoom = ini.get_int("video", "camera_zoom", 60, 120, 100);
     // Every file had 90 before the zoom started at the game's own view (owner, 2026-12-25): that old default goes,
@@ -684,6 +690,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     v.window_scale = ini.get_int("video", "window_scale", 1, 4, 2);
 
     v.volume = ini.get_int("audio", "volume", 0, 100, 35);
+    v.music_volume = ini.get_int("audio", "music_volume", 0, 100, 100);
+    v.effects_volume = ini.get_int("audio", "effects_volume", 0, 100, 100);
+    v.game_levels_read = ini.get_bool("audio", "game_levels_read", false);
     v.mute = ini.get_bool("audio", "mute", false);
     v.mute_unfocused = ini.get_bool("audio", "mute_unfocused", false);
     v.mono = ini.get_bool("audio", "mono", false);
@@ -852,6 +861,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "hd_textures", v.hd_textures ? "true" : "false");
     ini.set("video", "interpolate_3d", v.interpolate_3d ? "true" : "false");
     ini.set("video", "api", v.api);
+    ini.set("video", "renderer", v.processor_3d ? "software" : "gpu");
     ini.set("video", "camera_zoom", std::to_string(std::clamp(v.camera_zoom, 60, 120)));
     ini.set("video", "zoom_starts_at", "100");
     ini.set("video", "sky_time", trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(v.sky_time)) : "default");
@@ -865,6 +875,9 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "window_scale", std::to_string(std::clamp(v.window_scale, 1, 4)));
 
     ini.set("audio", "volume", std::to_string(std::clamp(v.volume, 0, 100)));
+    ini.set("audio", "music_volume", std::to_string(std::clamp(v.music_volume, 0, 100)));
+    ini.set("audio", "effects_volume", std::to_string(std::clamp(v.effects_volume, 0, 100)));
+    if (v.game_levels_read) ini.set("audio", "game_levels_read", "true");
     ini.set("audio", "mute", v.mute ? "true" : "false");
     ini.set("audio", "mute_unfocused", v.mute_unfocused ? "true" : "false");
     ini.set("audio", "mono", v.mono ? "true" : "false");

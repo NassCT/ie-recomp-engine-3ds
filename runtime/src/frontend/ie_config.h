@@ -138,6 +138,7 @@ struct IeConfigValues {
     std::string theme = "inazuma";    // the look of the pause menu: inazuma, arcade, victory_dark, victory_light (themes_offered)
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines
     std::string api = "auto";                  // auto, vulkan, metal, d3d12, d3d11, opengl
+    bool processor_3d = false; // [video] renderer = software: the processor draws the 3D, whatever the api
     bool gpu_renderer = true;
     int camera_zoom = 100;                     // 60..120
     std::string sky_time = "default";           // hidden IE3 trial: a name of pica::daylight::kModes
@@ -149,6 +150,8 @@ struct IeConfigValues {
     // [audio]
     int volume = 35;                      // 0..100
     bool mute = false;
+    int music_volume = 100, effects_volume = 100;
+    bool game_levels_read = false;
     bool mute_unfocused = false;
     bool mono = false;
     int audio_latency = 1;                // 0..2

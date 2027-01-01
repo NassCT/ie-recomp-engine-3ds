@@ -1586,6 +1586,23 @@ bool matches_shortcut_pad(const Settings &s, Shortcut sc, int code) {
     return std::find(s.shortcut_pad[sc].begin(), s.shortcut_pad[sc].end(), code) != s.shortcut_pad[sc].end();
 }
 
+// The music's and the effects' own levels: the game is told of them (game/game_settings.h)...
+void send_sound_levels() {
+    const Settings &s = settings();
+    game::game_settings::set_levels({s.music_volume, s.effects_volume}, !s.game_levels_read);
+}
+
+// ...and may change them, on its own screen of them.
+void keep_sound_levels() {
+    game::game_settings::Levels levels;
+    if (!game::game_settings::levels_changed(levels)) return;
+    Settings &s = settings();
+    s.music_volume = levels.music;
+    s.effects_volume = levels.effects;
+    s.game_levels_read = true;
+    s.save();
+}
+
 float audio_effective_gain(const Settings &s, bool focused) {
     if (s.mute || (s.mute_in_background && !focused)) return 0.0f;
     return float(std::clamp(s.volume, 0, 100)) / 100.0f;
@@ -2630,6 +2647,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             resolve_ie3_config_path(program_id, platform::config_path(), platform::data_dir(), platform::ie_recomp_mode());
         if (!ie_cfg_path.empty()) {
             s.load_ie_config(ie_cfg_path, window_title(known), 16.0f / 9.0f, 60.0f);
+            send_sound_levels();
             ui::set_language_code(s.ui_language);
         }
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
@@ -2887,6 +2905,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 std::getline(std::ifstream(empty_picture_file()) >> std::ws, empty);
                 if (!empty.empty() && empty == empty_picture_now(gpu_description, created_api)) {
                     LOG("gpu: no picture came with this card and driver; drawing on the CPU");
+                    gpu_description.clear(); // the menu names the card only when it draws
                     SDL_DestroyGPUDevice(device);
                     device = nullptr;
                     no_card = true;
@@ -2895,6 +2914,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
             if (device && !(renderer = SDL_CreateGPURenderer(device, window))) {
+                gpu_description.clear();
                 SDL_DestroyGPUDevice(device);
                 device = nullptr;
             }
@@ -2979,6 +2999,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         static const char *const CODES[] = {"en", "fr", "de", "it", "es"};
         s.language = ie_language_to_ctr(CODES[std::clamp(s.language, 1, 5) - 1], s.ui_language);
     }
+    send_sound_levels();
     ui::set_language_code(s.ui_language);
     start_session(program_id, false);
     init_achievements_runtime(program_id, known);
@@ -2994,6 +3015,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     }
     if (device && !pica::gpu::init(device)) {
         LOG("gpu: renderer unavailable; drawing on the CPU");
+        gpu_description.clear();
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         SDL_DestroyGPUDevice(device);
@@ -4357,6 +4379,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         s.save();
     };
     menu_cb.on_audio_changed = [&] {
+        send_sound_levels();
         std::lock_guard lk(audio_lock);
         audio_mono = s.mono;
         const int new_lat = std::clamp(s.audio_latency, 0, 2);
@@ -4408,7 +4431,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     // Under the menu's title: the cartridge's own title ("Team Ogre Attacks!"), as on the DS menu.
     pause_menu::init(window, renderer, (known && known->version && *known->version) ? std::string(known->version) : title,
                      menu_cb);
-    pause_menu::set_active_renderer(active_renderer_label());
+    pause_menu::set_active_renderer(active_renderer_label(), created_gpu && !device);
     apply_resolution_setting(true);
     if (benchmark_requested_from_cli_or_env()) {
         start_benchmark(BenchmarkConfig::from_env(), true, false);
@@ -5957,6 +5980,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // Keep Discord Rich Presence aligned with the real loaded IE3 CRO modules (ina_menu / ina_main*).
         sync_discord_place(false);
 
+        keep_sound_levels();
         // The speedrun timer (Solo: IE3 has no online play) and the match statistics, as on DS. Rewind and
         // fast forward make the run assisted; a goal replay's time is not counted.
         if (!paused) {

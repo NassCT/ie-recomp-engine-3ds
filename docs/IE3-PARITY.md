@@ -70,8 +70,8 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
 | **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` is greyed out; with `NTR_THEME=<name>` it is `[video] game_menus` (`original`, `modern`: what `NTR_THEME` starts with, `NTR_THEME=original` starting with the console's), changed at any time, a dialogue or a menu open included. In `modern`, the dialogues, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
-| 3D drawn by | Processor / GPU | Processor (greyed out) | 3DS | shown as `missing_row`; IE3's 3D is drawn on the GPU renderer or selected API |
-| Performance benchmark | removed from menu | last row of ADVANCED | IE3 only | the « benchmarker » achievement asks for it |
+| 3D drawn by | Processor [default] / Graphics card | Processor / Graphics card [default] | same | `[video] renderer = software` or `gpu`, used when the game starts; greyed with OpenGL or Direct3D 11, where the processor draws |
+| Performance benchmark | ADVANCED, back since 2027-01-01 | last row of ADVANCED | same | the « benchmarker » achievement is IE3's |
 | HUD size | none | removed | fixed | erased from older INI files on save (`ie_config.cpp`); see below |
 | Upscaling (FSR 1) | removed | removed | fixed | `upscaler` erased from older INI files on save |
 | Game interface choice (`[video] interface`) | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | erased from older INI files on save; console's own screens are the only interface offered |
@@ -102,7 +102,8 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | Main volume, Mute, Mute in the background | yes | yes | same | volume `35` by default; mute button sits next to the volume slider |
-| Game's own Music, Sound effects, Audio output | — | shown when save settings are known (`game_sound_rows()`) | IE3 | reads/updates the game's own settings (`0..4` for Music/Effects, `Speakers` / `Headphones`) unless a goal replay is active |
+| Music volume, Sound effects | yes | yes | same | `[audio] music_volume`, `effects_volume`, 0 to 100, one setting for the three games; IE3 passes them to the game's own two levels (`game/game_settings.cpp`) |
+| Audio output | yes | yes | same | the game's own setting, in its save: shown once a save is loaded |
 | Sound quality / smoothing | Off (DS), Linear, Cubic | Original 3DS (greyed out) | 3DS | shown as `missing_row`; the 3DS DSP chooses interpolation per voice |
 | Native sound (test), Music reverb | yes | no | 3DS | belong to the DS sound engine |
 | Mono audio, Audio buffering | no | hidden | fixed | `[audio] mono` has no row (INI key still works); `Audio buffering` (`[audio] latency`) is only shown when `NTR_TRIALS=1` |
@@ -353,14 +354,14 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; `missing_row` items (`Game menus`: twenty-three pages wear the themes, hidden);
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; themes of `Game menus` (twenty-three pages wear them, hidden);
   still the console's in the themes: everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
   `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
   pages/dialogue box (`NTR_INTERFACE=native`).
-- **Not applicable to 3DS**: sound smoothing (`Sound quality` greyed out), `3D drawn by`
-  (greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
+- **Not applicable to 3DS**: sound smoothing (`Sound quality`
+  greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).
 
 ## DS side: departures from the glossary
 
