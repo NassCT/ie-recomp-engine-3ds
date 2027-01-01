@@ -55,6 +55,7 @@ recompiler is) with the kit's `sdk/module.c` and `sdk/arm_ops.c` into `ie3_eur.s
 | `xref.py <lo> [<hi>] [--gen <dir>]` | Lists the code of `ina_main3ogre` that uses a global: the literal-pool words pointing into the range and the instructions that load them, from the recompiled C (`build/generated-ie3_eur`) |
 | `story.py <cartridge> <chapter> [from step]` | The way through the story, read from the player's own cartridge: step, map, who to talk to and where (world X, Z), the event and its first words. Start here when a step does not say what to do. Needs no running game |
 | `visit.py X Z [seconds]` | Walks to a person at a world point (from `story.py`), going round what is in the way, talks and pages through the scene until the step or the map changes. `visit.py - - 60`: only pages |
+| `tour.py <cartridge> [--to STEP]` | Plays the story on alone from the session's place, step after step: puts Mark next to each person (an exit written in the map's list), talks, pages, plays the matches with `match.py --game2 --stylus`. Stops where the game wants given players on the formation or team screen. The walks between two places are not made |
 | `training.py [seconds]` | Plays a course of a training centre: opens the chest or plays the match of each room, then takes the next door |
 | `walkxy.py [X Z [tol]]` | Walks Mark to a world point of the map, fleeing random battles; with no point, prints Mark's position. Known points (Rai Rai Noodles door, Raimon gate exits) are in its docstring |
 
