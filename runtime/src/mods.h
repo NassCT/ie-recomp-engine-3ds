@@ -123,4 +123,11 @@ const std::vector<ModInfo> &in_use();
 // December 2026). How many were.
 int fit_technique_stages(std::vector<uint8_t> &stats, const std::vector<uint8_t> &commands);
 
+// The size of a row in one of the game's tables that two mods can share (players, techniques, teams, items...), by its
+// path in the archives; 0: not one of them, and the later mod's file is the one used.
+size_t table_row(const std::string &path);
+// Puts the rows that `later` changes (from the cartridge's `game`) over `table`, what the mods before it made. False when
+// they are not the same size: nothing is done.
+bool add_rows(std::vector<uint8_t> &table, const std::vector<uint8_t> &game, const std::vector<uint8_t> &later, size_t row);
+
 } // namespace mods
