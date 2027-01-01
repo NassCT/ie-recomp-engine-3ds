@@ -39,7 +39,16 @@ GOALS = {  # step: [(map, [(x, z), ...])], seen in play on 2026-12-31 (Bomb and 
     21000: [("mr02b03", [(-2.6, 9.8)])],
     21500: [("mr19i05", [(-3.3, 6.5)])],
     21600: [("mr19i05", [(-3.6, 5.6)])],  # beside the bolt on the wall: the exercise, for Mark
+    30400: [("mr02b09", [(13.0, -4.0)])],  # Builder waits for his lunch
+    30500: [("mr02b12", [(3.0, 13.5)])],  # the old man south of the field
     30700: [("mr20b03", [(-11.9, 1.6)])],  # once Direm is chosen on the relations machine
+    30750: [("mr19i03", [(-2.0, 3.0)])],  # Camellia, under the stairs
+    30800: [("mr07b03", [(0.5, 4.0)])],  # Silvia, in the centre circle
+    30900: [("mr19b01", [(-15.0, 17.6)])],  # Xavier and Jordan, on the car park
+    31100: [("mr20i03", [(-15.5, -5.3)])],  # Percival, before the match against Qatar
+    31200: [("mr20i04", [(-4.5, -7.4)])],  # Silvia, by the bench
+    41000: [("mr02i05", [(-3.0, 1.5)])],  # Hillman, at the counter
+    41500: [("mr20b04", [(0.0, -13.0)])],  # the doors of the stadium
     30750: [("mr19i03", [(-1.8, 3.0)])],
     50750: [("mr99i03", [(2.3, 2.9)])],
     51200: [("mr23i02", [(-4.0, -0.5)]), ("mr23b02", [(-21.0, -0.5)]), ("mr23b01", [(-7.6, -0.5)])],
@@ -50,8 +59,12 @@ GOALS = {  # step: [(map, [(x, z), ...])], seen in play on 2026-12-31 (Bomb and 
     101600: [("mr21i03", [(-2.0, -8.7)])],
     110200: [("mr21b04", [(12.3, 2.1)])],
     110300: [("mr33b12", [(5.5, 9.5)])],
+    # Mount Magnitude, once the key of legends is found: the angels, the demons (both matches), then the dark angels
+    110400: [("mr88i10", [(1.6, 0.0)])],
+    110500: [("mr88i10", [(1.6, 0.0)]), ("mr88i11", [(1.6, 0.0)])],
+    110600: [("mr34i01", [(1.6, 0.5)])],
 }
-TAPS = {21850: [(230, 195), (230, 195), (95, 108), (95, 108)]}  # a map the story opens: where the coach must go
+TAPS = dict.fromkeys((21850, 41500), [(230, 195), (230, 195), (95, 108), (95, 108)])  # a map the story opens: where the coach must go
 
 
 def map_places(recs, strings):
