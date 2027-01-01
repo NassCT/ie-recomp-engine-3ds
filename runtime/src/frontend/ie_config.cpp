@@ -164,9 +164,9 @@ bool IniFile::load(const std::filesystem::path &path) {
     return true;
 }
 
-safe_file::State IniFile::load_kept(const std::filesystem::path &path) {
+safe_file::State IniFile::load_kept(const std::filesystem::path &path, bool keep) {
     std::string text;
-    const safe_file::State state = safe_file::load(path, text, safe_file::whole_ini);
+    const safe_file::State state = safe_file::load(path, text, safe_file::whole_ini, keep);
     if (state != safe_file::State::Missing) parse(state == safe_file::State::Lost ? std::string() : text);
     return state;
 }
@@ -909,7 +909,7 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         std::filesystem::path sibling = dir / name;
         if (!std::filesystem::is_regular_file(sibling, ec)) continue;
         IniFile other;
-        const safe_file::State found = other.load_kept(sibling);
+        const safe_file::State found = other.load_kept(sibling, false); // a slider's every step comes here
         if (found == safe_file::State::Missing || found == safe_file::State::Lost) continue;
         other.set("ui", "button_icons", v.button_icons);
         store_accessibility(other, v);

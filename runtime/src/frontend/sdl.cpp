@@ -1223,8 +1223,7 @@ void open_audio() {
     audio_last_log_ms = SDL_GetTicks();
     if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
         audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) open_audio_output_locked(); // no sound is no reason for no game
-    else LOG("audio: no sound on this computer (%s)", SDL_GetError());
+    if (SDL_WasInit(SDL_INIT_AUDIO)) open_audio_output_locked();
 }
 
 // Something was plugged in or out. SDL moves the sound to the new default device by itself, except when the game
@@ -2528,6 +2527,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         std::fflush(nullptr);
         std::_Exit(0);
     }
+    // apart: no sound is no reason for no game
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) LOG("audio: no sound on this computer (%s)", SDL_GetError());
 #ifdef __ANDROID__
     phone_lifecycle::install();
 #endif
@@ -2922,6 +2923,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto show_message = [&](std::string text, uint64_t ms = 2800) {
         message = std::move(text), message_until = SDL_GetTicks() + ms;
     };
+    std::deque<std::pair<std::string, uint64_t>> start_messages; // what the start found, one after the other
     // The disk refused the game's save (full, unplugged...), which the game may not say: the player is told, again every
     // 30 seconds while it lasts, and once when the save is written at last. It is tried again every 5 seconds, away from
     // the picture: a disk can take its time to refuse.
@@ -3899,6 +3901,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         if (paused == p) return;
         paused = p;
+        if (!p && s.ie_ini_active && !s.ie_ini_path.empty()) safe_file::keep_copy(s.ie_ini_path, safe_file::whole_ini);
         session::event("%s", !p ? "game resumed" : menu ? "pause menu opened" : "game paused");
         pip_dragging = false;
         pip_edit_hold_until = 0;
@@ -5814,17 +5817,21 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         refused_save_tick(paused);
         if (!paused) {
             if (const auto found = std::exchange(s.ie_ini_state, safe_file::State::Good); found == safe_file::State::Repaired)
-                show_message(ui::L("Your settings file was damaged: the last good copy was taken back."), 8000);
+                start_messages.emplace_back(ui::L("Your settings file was damaged: the last good copy was taken back."), 8000);
             else if (found == safe_file::State::Lost)
-                show_message(ui::L("Your settings file was damaged: the default settings are back."), 8000);
+                start_messages.emplace_back(ui::L("Your settings file was damaged: the default settings are back."), 8000);
             if (static bool looked = false; !std::exchange(looked, true) && !safe_file::room_in(platform::state_dir())) {
                 LOG("[save] nothing can be written in the game's folder");
-                show_message(ui::L("The game cannot save: its folder is read-only, or the disk is full."), 12000);
+                start_messages.emplace_back(ui::L("The game cannot save: its folder is read-only, or the disk is full."), 12000);
             }
             if (const game::SaveNews news = game::take_save_news(); news == game::SaveNews::Repaired)
-                show_message(ui::L("Your save was damaged: the last good copy was taken back."), 10000);
+                start_messages.emplace_back(ui::L("Your save was damaged: the last good copy was taken back."), 10000);
             else if (news == game::SaveNews::Lost)
-                show_message(ui::L("Your save is damaged and there is no good copy of it. The file was put aside in the save's history folder."), 15000);
+                start_messages.emplace_back(ui::L("Your save is damaged and there is no good copy of it. The file was put aside in the save's history folder."), 15000);
+            if (!start_messages.empty() && SDL_GetTicks() >= message_until) {
+                show_message(std::move(start_messages.front().first), start_messages.front().second);
+                start_messages.pop_front();
+            }
         }
 
         // smart layout: follow what the game shows, once it has shown it for a few frames (standalone Clockwork only)

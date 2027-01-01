@@ -981,6 +981,7 @@ static void test_damaged_file() {
     using safe_file::State;
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("ie_config_damaged_" + std::to_string(std::rand()));
+    fs::remove_all(dir); // a failed run's
     fs::create_directories(dir);
     const fs::path file = dir / "ie3ogre.ini", copy = dir / "ie3ogre.ini.bak", aside = dir / "ie3ogre.ini.damaged";
     const auto put = [](const fs::path &to, const std::string &text) { std::ofstream(to, std::ios::binary) << text; };
@@ -998,6 +999,11 @@ static void test_damaged_file() {
         CHECK(safe_file::read(aside, kept) && kept == damaged);
         CHECK(ini.load_kept(file) == State::Good && ini.get("ui", "language") == "fr");
     }
+    put(file, "[ui]\nlanguage = it\n"), safe_file::keep_copy(file, safe_file::whole_ini);
+    put(file, ""), safe_file::keep_copy(file, safe_file::whole_ini); // never the copy of a damaged one
+    CHECK(ini.load_kept(file) == State::Repaired && ini.get("ui", "language") == "it");
+    fs::remove(file), fs::create_directory(file); // there, but it cannot be read
+    CHECK(ini.load_kept(file) == State::Good && ini.get("ui", "language") == "it");
     fs::remove(file); // by the player, to start afresh
     CHECK(ini.load_kept(file) == State::Missing);
     put(file, std::string(64, '\0')), put(copy, std::string(64, '\0'));

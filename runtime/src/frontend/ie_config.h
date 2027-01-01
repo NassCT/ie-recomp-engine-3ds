@@ -28,7 +28,7 @@ struct IniFile {
     void parse(const std::string &text);
     bool load(const std::filesystem::path &path);
     // The same for a file the program writes: a good copy is kept beside it. Damaged, with no good copy: no line at all.
-    safe_file::State load_kept(const std::filesystem::path &path);
+    safe_file::State load_kept(const std::filesystem::path &path, bool keep = true); // keep: a good one is copied
     std::string serialize() const;
     bool save(const std::filesystem::path &path) const;
 

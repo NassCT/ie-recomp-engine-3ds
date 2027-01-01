@@ -8,8 +8,6 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #ifdef _WIN32
@@ -26,6 +24,14 @@ inline std::filesystem::path beside(const std::filesystem::path &file, const cha
     return out;
 }
 
+inline std::FILE *open(const std::filesystem::path &file, const char *mode) {
+#ifdef _WIN32
+    return _wfopen(file.c_str(), mode[0] == 'r' ? L"rb" : L"wb");
+#else
+    return std::fopen(file.c_str(), mode);
+#endif
+}
+
 // Flush: wait until the disk has it, which a slow one can take a tenth of a second for.
 enum class Flush { No, Yes };
 
@@ -33,11 +39,7 @@ inline bool write(const std::filesystem::path &file, const std::string &text, Fl
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
     const std::filesystem::path fresh = beside(file, ".tmp");
-#ifdef _WIN32
-    std::FILE *out = _wfopen(fresh.c_str(), L"wb");
-#else
-    std::FILE *out = std::fopen(fresh.c_str(), "wb");
-#endif
+    std::FILE *out = open(fresh, "wb");
     bool ok = out != nullptr;
     if (out) {
         ok = std::fwrite(text.data(), 1, text.size(), out) == text.size();
@@ -72,10 +74,14 @@ inline bool write_both(const std::filesystem::path &file, const std::string &tex
 }
 
 inline bool read(const std::filesystem::path &file, std::string &text) {
-    std::ifstream in(file, std::ios::binary);
+    std::FILE *in = open(file, "rb");
     if (!in) return false;
-    text.assign(std::istreambuf_iterator<char>(in), {});
-    return !in.bad();
+    text.clear();
+    char part[65536];
+    for (size_t n; (n = std::fread(part, 1, sizeof part, in)) != 0;) text.append(part, n);
+    const bool ok = !std::ferror(in);
+    std::fclose(in);
+    return ok;
 }
 
 enum class State {
@@ -90,10 +96,15 @@ enum class State {
 // A missing file stays missing: the player may have removed it to start afresh.
 template <class Good>
 State load(const std::filesystem::path &file, std::string &text, Good good, bool keep = true) {
-    if (!read(file, text)) return State::Missing;
     const std::filesystem::path copy = beside(file, ".bak");
     std::string kept;
     const bool have = read(copy, kept) && good(kept);
+    if (!read(file, text)) {
+        std::error_code ec;
+        if (!have || !std::filesystem::exists(file, ec)) return State::Missing;
+        text = std::move(kept); // it is there, but another program holds it: what it last held
+        return State::Good;
+    }
     if (good(text)) {
         if (keep && (!have || kept != text)) write(copy, text);
         return State::Good;
@@ -105,6 +116,14 @@ State load(const std::filesystem::path &file, std::string &text, Good good, bool
     text = std::move(kept);
     write(file, text);
     return State::Repaired;
+}
+
+// Once the writes without a flush are over: the good copy is the file as it is now, and the disk has it.
+template <class Good>
+void keep_copy(const std::filesystem::path &file, Good good) {
+    std::string text, kept;
+    const std::filesystem::path copy = beside(file, ".bak");
+    if (read(file, text) && good(text) && !(read(copy, kept) && kept == text)) write(copy, text);
 }
 
 // A settings file: text, with at least one "key = value".

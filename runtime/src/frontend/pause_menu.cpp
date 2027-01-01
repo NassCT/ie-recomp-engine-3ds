@@ -4621,8 +4621,8 @@ static void track_nav_ring(const SDL_Event &e) {
 
 void track_input_device(const SDL_Event &e) {
     track_nav_ring(e);
-    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_ADDED ||
-        e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) g_st.pad_gone = false;
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN ||
+        e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) g_st.pad_gone = false;
     // The stylus of the game: a click or a finger on it. The right button only moves the small screen.
     if (!g_st.open && ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) || e.type == SDL_EVENT_FINGER_DOWN))
         g_st.last_was_stylus = true;
@@ -4631,6 +4631,8 @@ void track_input_device(const SDL_Event &e) {
         g_st.last_was_stylus = false;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         g_st.last_was_gamepad = false;
+    } else if (e.type == SDL_EVENT_FINGER_DOWN) {
+        g_st.last_pad = 0; // put down: it may go
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         g_st.last_was_gamepad = true;
         g_st.last_pad = e.gbutton.which;
