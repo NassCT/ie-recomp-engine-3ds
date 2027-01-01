@@ -29,6 +29,14 @@ constexpr uint32_t kPower = 0x00D7CF14u;           // (match, player, command, f
 constexpr uint32_t kNoDice = 3, kFlags = 0x90u, kLucky = 0x4000u | 0x10000u | 0x20000u;
 constexpr uint32_t kMatchFlags = 0x08B3D9B2u, kMini = 0x4000u; // a u16: a 4v4 battle
 
+constexpr uint32_t kSetAction = 0x00DFF0F8u;       // (match, player, action, -1, u32 *run, u32 *kick, 0)
+constexpr uint32_t kShotTarget = 0x00D7AADCu;      // (match, player, flags, u32 *out): where he aims, 0 when he can't
+constexpr uint32_t kSureShot = 0x200u;             // of those flags: without the roll of his wish to shoot
+constexpr uint32_t kShotRange = 0x00E0072Cu;       // (match, player): how far from the goal line he may shoot, 20.12
+constexpr uint32_t kPassPause = 0x00D77868u;       // (match, frames)
+constexpr uint32_t kPass = 0x1A, kShoot = 0x1B;    // actions
+constexpr uint32_t kOrderCode = 0x1Cu;
+
 constexpr uint32_t kClassManager = 0x00F3CCA4u, kClassAction = 0x00F3DEF8u;
 constexpr int kPlayers = 32;
 constexpr double kGoalNear = 30, kGoalFar = 738, kGoalX = 307, kAreaHalf = 110, kAreaDeep = 105;
@@ -184,6 +192,41 @@ uint32_t record_in_use(const Memory &m, uint32_t match, uint32_t index_at, uint3
     return table + kRecordSize * uint32_t(index);
 }
 
+// The chance that a shot of `shooter` beats `keeper`, each with his best command.
+float goal_chance(const Memory &m, Calls &game, const Match &g, uint32_t shooter, uint32_t keeper) {
+    const Side us{shooter, Role::Shoot}, them{keeper, Role::Save};
+    uint32_t ids[2], list[4];
+    plain(m, game, g, them, false, ids);
+    Power save = power(m, game, g, them, shooter, ids[0]), special;
+    float weight = 0; // of his techniques
+    for (int i = 0, n = techniques(m, game, g, them, shooter, list); i < n; i++) {
+        const Power p = power(m, game, g, them, shooter, list[i]);
+        if (weight == 0 || p.low + p.range / 2 > special.low + special.range / 2) special = p;
+        weight = 0.7f;
+    }
+    float best = 0;
+    const auto consider = [&](uint32_t id) {
+        const Power p = power(m, game, g, us, keeper, id);
+        best = std::max(best, (1 - weight) * beats(p, save) + (weight > 0 ? weight * beats(p, special) : 0));
+    };
+    plain(m, game, g, us, false, ids);
+    consider(ids[0]), consider(ids[1]);
+    for (int i = 0, n = techniques(m, game, g, us, keeper, list); i < n; i++) consider(list[i]);
+    return best;
+}
+
+// The dice as they are, put back after the questions: the game's next rolls are as if nothing had been asked.
+struct Dice {
+    Dice(const Memory &memory, Calls &calls) : m(memory), game(calls), was{m.u32(kDice), m.u32(kDice + 4)} {}
+    void restore() {
+        for (uint32_t i = 0; i < 2; i++)
+            if (m.u32(kDice + 4 * i) != was[i]) game.write32(kDice + 4 * i, was[i]);
+    }
+    const Memory &m;
+    Calls &game;
+    uint32_t was[2];
+};
+
 } // namespace
 
 float beats(const Power &a, const Power &b) {
@@ -262,15 +305,69 @@ Change frame(const Memory &m, Calls &game, uint32_t manager, int level) {
     if (!picked || picked >= kCommandCount) return out;
 
     const Role role = shot ? (attacks ? Role::Shoot : Role::Save) : (attacks ? Role::Attack : Role::Defend);
-    const uint32_t dice[2] = {m.u32(kDice), m.u32(kDice + 4)};
+    Dice dice(m, game);
     const uint32_t to = best(m, game, g, level, {player, role}, opponent, picked, high, role == Role::Defend && in_own_area(m, g, me));
-    for (uint32_t i = 0; i < 2; i++) // the game's next rolls are as if nothing had been asked
-        if (m.u32(kDice + 4 * i) != dice[i])
-            game.write16(kDice + 4 * i, uint16_t(dice[i])), game.write16(kDice + 4 * i + 2, uint16_t(dice[i] >> 16));
+    dice.restore();
     if (to == picked) return out;
     game.write16(kChosen + 2, uint16_t(to));
     out = {true, role, me, them, picked, to};
     return out;
+}
+
+match_legend::Move holder(const Memory &m, Calls &game, const match_legend::Field &field, float &chance) {
+    using match_legend::Move;
+    chance = 0;
+    if (field.holder < kPlayers / 2 || field.holder >= kPlayers || !m.readable(kMatch, 4) || !m.readable(kRoster, 4) ||
+        !m.readable(kRules, kPowers + 4) || !m.readable(kDice, 8))
+        return {};
+    Match g;
+    g.match = m.u32(kMatch), g.commands = m.u32(kRules + kCommands), g.powers = m.u32(kRules + kPowers);
+    const uint32_t roster = m.u32(kRoster);
+    if (!heap(m, g.match, 0x384) || !heap(m, roster, 0x24) || !heap(m, g.commands, kCommandSize * kCommandCount) ||
+        !heap(m, g.powers, kPowerSize * 28))
+        return {};
+    g.list = m.u32(roster + 8);
+    if (!heap(m, g.list, kPlayers * 4)) return {};
+    const uint32_t player = player_at(m, g, field.holder);
+    if (!player) return {};
+    // Only while he dribbles, and not when the story wants something of him.
+    const uint32_t order = m.u32(player + 0x88);
+    const uint8_t code = m.u8(order + kOrderCode);
+    if ((code != 0x18 && code != 0x19) || m.u16(order + kOrderCommand) || m.u8(g.match + kStoryShot + 1)) return {};
+
+    Dice dice(m, game);
+    const double range = units(game.call(kShotRange, {g.match, player})); // from further the ball is only kicked at the keeper
+    float best = 0; // of his team
+    if (match_legend::in_range(field, range))
+        for (const match_legend::Man &man : field.men) {
+            const uint32_t keeper = man.keeper && !man.rival ? player_at(m, g, man.id) : 0;
+            if (!keeper) continue;
+            for (const match_legend::Man &mate : field.men) {
+                const uint32_t p = mate.rival && !mate.keeper ? player_at(m, g, mate.id) : 0;
+                if (!p) continue;
+                const float c = goal_chance(m, game, g, p, keeper);
+                best = std::max(best, c);
+                if (p == player) chance = c;
+            }
+        }
+    dice.restore();
+    Move move = match_legend::decide(field, chance, best);
+    const uint32_t at = game.scratch();
+    if (move.kind == Move::Shoot) {
+        if (game.call(kShotTarget, {g.match, player, kSureShot, at})) {
+            game.call(kSetAction, {g.match, player, kShoot, ~0u, 0, at, 0});
+            return move;
+        }
+        move = match_legend::decide(field, 0, 1); // no line to the goal
+    }
+    if (move.kind == Move::Pass) {
+        game.write32(at, uint32_t(int32_t(move.x * 4096))), game.write32(at + 4, uint32_t(int32_t(move.z * 4096)));
+        game.call(kSetAction, {g.match, player, kPass, ~0u, 0, at, 0});
+        game.call(kPassPause, {g.match, 3});
+    } else if (move.kind == Move::Keep) {
+        game.write32(order, uint32_t(int32_t(move.x * 4096))), game.write32(order + 4, uint32_t(int32_t(move.z * 4096)));
+    }
+    return move;
 }
 
 } // namespace game::match_duel

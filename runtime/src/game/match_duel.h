@@ -11,6 +11,7 @@
 #pragma once
 
 #include "button_play.h"
+#include "match_legend.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -41,6 +42,7 @@ struct Calls {
     virtual uint32_t call(uint32_t address, std::initializer_list<uint32_t> args) = 0; // up to 8
     virtual uint32_t scratch() = 0; // 64 bytes of the game's memory, free until the next call of scratch()
     virtual void write16(uint32_t address, uint16_t v) = 0;
+    void write32(uint32_t address, uint32_t v) { write16(address, uint16_t(v)), write16(address + 2, uint16_t(v >> 16)); }
 };
 
 struct Change {
@@ -51,5 +53,9 @@ struct Change {
 };
 // Once a frame of a match, before the game reads its buttons. `manager`: the play manager.
 Change frame(const button_play::Memory &m, Calls &game, uint32_t manager, int level);
+
+// The level legend, once a frame of open play: the rival who dribbles shoots, passes or runs on as match_legend says, with
+// the game's own functions. `field`: match_ai::frame's. `chance`: of his shot, for the log.
+match_legend::Move holder(const button_play::Memory &m, Calls &game, const match_legend::Field &field, float &chance);
 
 } // namespace game::match_duel

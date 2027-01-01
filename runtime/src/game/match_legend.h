@@ -1,8 +1,6 @@
 // The "legend" level of the match difficulty, a trial that is not in the menu: where the rivals run, thought out for
 // the whole team (the DS engine's match_brain.cpp; docs/IE3-MATCH.md, "Legend, a trial"). Expert's stats and duels.
 //
-// What it does not do yet, unlike on the DS: choose between a pass, a run and a shot. The game's AI still does.
-//
 // Everything is worked out again from what is on the field at each frame: nothing is kept.
 //
 // Copyright (c) 2026 NassCT
@@ -38,6 +36,16 @@ struct Send {
     double x = 0, z = 0;
 };
 std::vector<Send> frame(const Field &f);
+
+// What the rival with the ball does now. `range`: how far from the goal line he may shoot; `chance`: what the game's
+// formulas give his shot against the keeper, 0 to 1.
+struct Move {
+    enum Kind { Leave, Keep, Pass, Shoot } kind = Leave; // Leave: to the game's AI
+    int to = -1;                                         // who the pass is for
+    double x = 0, z = 0;                                 // where it goes, or where he runs
+};
+bool in_range(const Field &f, double range);
+Move decide(const Field &f, double chance, double best); // `best`: the chance of the best of his team
 
 // How much a team has to attack. `ahead`: its goals less the other's; `played`: the part of the match gone, 0 to 1.
 double push(int ahead, double played);

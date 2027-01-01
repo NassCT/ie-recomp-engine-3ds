@@ -18,6 +18,7 @@
 #pragma once
 
 #include "button_play.h"
+#include "match_legend.h"
 
 #include <array>
 #include <atomic>
@@ -64,7 +65,8 @@ struct Given {
     } rival[16];
 };
 
-// What changes on this frame. `manager`: the play manager; `given`: the same from a frame to the next.
-std::vector<Write> frame(const button_play::Memory &m, uint32_t manager, int level, Given &given);
+// What changes on this frame. `manager`: the play manager; `given`: the same from a frame to the next. `field`, filled in
+// open play at the level legend: what match_duel::holder needs.
+std::vector<Write> frame(const button_play::Memory &m, uint32_t manager, int level, Given &given, match_legend::Field *field = nullptr);
 
 } // namespace game::match_ai

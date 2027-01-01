@@ -1152,6 +1152,7 @@ add_test(NAME test_button_play COMMAND test_button_play)
 add_executable(test_match_duel
     runtime/tests/test_match_duel.cpp
     runtime/src/game/match_duel.cpp
+    runtime/src/game/match_legend.cpp
 )
 target_include_directories(test_match_duel PRIVATE runtime/src)
 if(WIN32)
