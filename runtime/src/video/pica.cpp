@@ -686,6 +686,7 @@ struct GuestMem {
 };
 struct Atmosphere {
     bool looked = false, here = false; // this picture: the place was read; something is added to it
+    float sun = 0;                     // how much of the sun is on it (lighting = full)
     bool world = false, done = false;  // its world has begun; what falls in it has been drawn
     bool match = false, flat = false;  // a match; its pitch seen from above, on this picture
     ScreenKind screen = ScreenKind::Bottom; // where that world is
@@ -736,12 +737,15 @@ void look_at_atmosphere() {
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
     if (!daylight_supported() || console_look()) return;
     a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
-    if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0 && a.volume.snow.much() <= 0) return a.sky.rest(a.seconds);
+    a.sun = 0;
+    const bool sunny = soft_shadows::sunny.load(std::memory_order_relaxed);
+    if (!sunny && hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0 && a.volume.snow.much() <= 0) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
     if (w.place == daylight::Place::None) return;
     a.sky.step(w, weather_now, hour, a.seconds);
     a.painted = daylight::painted(w.place);
     a.match = w.match, a.air = a.match && a.stadium.away() ? weather::Air{} : a.sky.air;
+    a.sun = sunny ? weather::sunlight(a.sky, w) : 0;
     a.looks = daylight::look_of(GuestMem{});
     const bool aimed = a.camera.aim(a.looks);
     if (a.match) a.camera.look = weather::kSceneLook;
@@ -788,16 +792,33 @@ void start_mist() {
     a.misty = true;
 }
 
+// The sun as the picture's camera has it: the world's, then turned with the free camera of the photo mode.
+void shine_sun() {
+    const Atmosphere &a = atmosphere;
+    const bool large = a.screen == ScreenKind::Top;
+    if (a.match && a.stadium.away()) return soft_shadows::shine(large, {});
+    float way[3] = {};
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; i < 3; i++) way[r] += a.camera.view[r][i] * soft_shadows::kSunWay[i];
+    if (photo::camera && photo::camera->view.moved()) {
+        double m[4][4];
+        photo::scene_transform(photo::camera->view, photo::camera->pivot[large ? 0 : 1], m);
+        const float still[3] = {way[0], way[1], way[2]};
+        for (int r = 0; r < 3; r++) way[r] = float(m[r][0] * still[0] + m[r][1] * still[1] + m[r][2] * still[2]);
+    }
+    soft_shadows::shine(large, {way[0], way[1], way[2], a.sun});
+}
+
 // Before each draw: does it belong to the world, and is this the moment for what falls in it?
 void draw_falling();
 void start_atmosphere() {
     Atmosphere &a = atmosphere;
     a.misty = false, a.fog = {}, a.guard = {}, a.cloth = false;
     const ScreenKind screen = current_target_geometry().screen;
-    if ((a.looked && !a.here) || (screen != ScreenKind::Bottom && screen != ScreenKind::Top)) return;
+    if ((a.looked && !a.here && a.sun <= 0) || (screen != ScreenKind::Bottom && screen != ScreenKind::Top)) return;
     if (!a.looked) look_at_atmosphere();
     // the towns are on the lower screen; a match has its pitch there and its scenes on the upper one
-    if (!a.here || a.done || screen != (a.world ? a.screen : a.match ? screen : ScreenKind::Bottom)) return;
+    if ((!a.here && a.sun <= 0) || a.done || screen != (a.world ? a.screen : a.match ? screen : ScreenKind::Bottom)) return;
     float projection[4][4];
     std::memcpy(projection, vs.f[photo::kProjection].v, sizeof projection);
     float rows[3][4];
@@ -809,17 +830,19 @@ void start_atmosphere() {
             for (size_t i = 0; i < kFrame.size(); i++) a.frame[i] = regs[kFrame[i]];
         }
     } else if (a.flat) {
-        if (weather::panel_rows(rows)) a.done = true, draw_falling();
+        if (weather::panel_rows(rows)) a.done = true, a.here ? draw_falling() : void();
     } else if (photo::is_perspective(projection)) {
         if (!(regs[DEPTH_COLOR_MASK] & 1u) || !a.aimed) return; // a sky drawn first, behind everything
         if (!a.world) std::memcpy(a.camera.projection, projection, sizeof projection), a.world = true, a.screen = screen;
         if (!a.exact) a.exact = a.match ? a.camera.take_scene(rows) : a.camera.take(rows);
         for (size_t i = 0; i < kFrame.size(); i++) a.frame[i] = regs[kFrame[i]];
         if (a.match && a.stadium.pass(vs.f[kModelPlace].v[3], regs[TEX0_ADDR])) a.air = a.stadium.away() ? weather::Air{} : a.sky.air;
+        if (a.sun > 0) shine_sun();
+        if (!a.here) return;
         start_mist();
     } else if (a.world) {
         a.done = true;
-        draw_falling();
+        if (a.here) draw_falling();
     }
 }
 

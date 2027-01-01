@@ -3636,9 +3636,17 @@ void draw_game_page() {
     if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
                               ui::L("The special techniques burn, freeze or tear the pitch for half a minute. The match does not change."));
-    if (trials_shown())
+    if (trials_shown() && pica::daylight_supported()) {
+        int light = s.sunlight ? 2 : s.soft_shadows ? 1 : 0;
+        if (choice_row("game_lighting", ui::L("Lighting"), light, {ui::L("As in the game"), ui::L("Soft shadows"), ui::L("Shadows and sun")},
+                       ui::L("Soft shadows where things touch, and the sun on the walls outdoors and in the matches."))) {
+            s.soft_shadows = light > 0, s.sunlight = light > 1;
+            changed = true;
+        }
+    } else if (trials_shown()) {
         changed |= toggle_row("gen_soft_shadows", ui::L("Soft shadows"), s.soft_shadows,
                               ui::L("Less light under an arm, behind the ball, at the foot of a wall. In the 3D scenes and the towns."));
+    }
 
     if (trials_shown() && g_ie3_rows) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
@@ -4287,7 +4295,7 @@ void restore_page() {
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.ground_marks = d.ground_marks;
-        s.soft_shadows = d.soft_shadows;
+        s.soft_shadows = d.soft_shadows, s.sunlight = d.sunlight;
         s.fast_forward_speed = d.fast_forward_speed;
         s.rewind = d.rewind;
         s.rewind_seconds = d.rewind_seconds;

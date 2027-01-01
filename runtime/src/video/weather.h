@@ -106,6 +106,15 @@ struct Sky {
 // What the light of the hour and the clouds leave of the world's colours.
 inline Tint over_world(const Sky &sky) { return sky.light * daylight::mix({}, {.72f, .78f, .88f}, sky.air.gloom); }
 
+// The sun on what stands there: none at night nor where the game painted the evening into the place, little of it
+// through clouds, mist or rain. In a match the players are in no painted light.
+inline float sunlight(const Sky &sky, const daylight::Where &w) {
+    if (w.place == daylight::Place::None || w.place == daylight::Place::Night || (w.place == daylight::Place::Evening && !w.match)) return 0;
+    const float night = std::clamp((1 - sky.light.r) / .48f, 0.0f, 1.0f); // the night alone takes the red away
+    const float veiled = std::max({sky.air.rain, sky.air.fog * .8f, sky.air.snow * .6f, sky.air.gloom * .9f});
+    return (1 - night) * (1 - .75f * std::min(veiled, 1.0f));
+}
+
 // ---- the mist, by the PICA's fog stage ----
 // Entry i of its table is the share of the pixel's own colour kept at depth i / 128: an 11-bit base and a signed
 // 13-bit step to the next, over 2047.

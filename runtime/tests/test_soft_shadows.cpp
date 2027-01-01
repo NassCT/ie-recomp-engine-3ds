@@ -83,6 +83,7 @@ struct Scene {
         uint8_t *p = &depth[size_t(tiled_index(x, y, W)) * 3];
         p[0] = uint8_t(d), p[1] = uint8_t(d >> 8), p[2] = uint8_t(d >> 16);
     }
+    Rgba colour(uint32_t x, uint32_t y) const { return fb_decode(0, &color[size_t(tiled_index(x, y, W)) * 4]); }
     int seen(uint32_t x, uint32_t y) const { return fb_decode(0, &color[size_t(tiled_index(x, y, W)) * 4]).g; }
     void darken() {
         for (uint32_t i = 0; i < W * H; i++) fb_encode(0, {200, 200, 200, 255}, &color[size_t(i) * 4]);
@@ -111,10 +112,35 @@ void corner(bool w_buffer) {
     CHECK(s.seen(120, 197) == 200);
 }
 
+// A wall turned half away to one side, then to the other, with the sun on one side: warm, or in the shade.
+void wall_in_the_sun() {
+    camera(true);
+    const auto paint = [](float slope, float much) {
+        soft_shadows::shine(current_target_geometry().screen == ScreenKind::Top, {-.8f, 0, .6f, much});
+        Scene s;
+        CHECK(soft_shadows::view_of(0, W / 2.0f, H, -(H / 2.0f), 1, s.view));
+        for (uint32_t y = 0; y < H; y++)
+            for (uint32_t x = 0; x < W; x++) s.put(x, y, 20.0f + slope * float(int(y) - 200) * .06f);
+        s.darken();
+        return s.colour(120, 200);
+    };
+    const Rgba one = paint(1, 1), other = paint(-1, 1);
+    CHECK(one.r == paint(1, 1).r);
+    const Rgba &warm = one.r > other.r ? one : other, &shade = one.r > other.r ? other : one;
+    CHECK(warm.r > 220 && warm.r > warm.b + 20);
+    CHECK(shade.r < 190 && shade.b > shade.r);
+    CHECK(paint(1, 0).r == 200); // no sun
+    soft_shadows::sunny = false;
+    CHECK(paint(1, 1).r == 200);
+    soft_shadows::sunny = true;
+}
+
 } // namespace
 
 int main() {
     corner(true), corner(false);
+    soft_shadows::sunny = true;
+    wall_in_the_sun();
     vs.f[photo::kProjection + 3][2] = 0, vs.f[photo::kProjection + 3][3] = 1; // the flat pictures: no camera
     soft_shadows::View v;
     CHECK(!soft_shadows::view_of(0, 120, 400, -200, 1, v));

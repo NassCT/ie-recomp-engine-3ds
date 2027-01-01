@@ -267,7 +267,14 @@ static void test_soft_shadows_is_a_trial() {
     v.soft_shadows = true;
     store_ie_values(ini, v);
     CHECK(ini.serialize().find("lighting = soft\n") != std::string::npos);
-    v.soft_shadows = false;
+    CHECK(!v.sunlight);
+    ini.parse("[video]\nlighting = full\n");
+    v = load_ie_values(ini, 16.0f / 9.0f, 60.0f);
+    CHECK(v.soft_shadows == trials_shown() && v.sunlight == trials_shown());
+    v.soft_shadows = v.sunlight = true;
+    store_ie_values(ini, v);
+    CHECK(ini.serialize().find("lighting = full\n") != std::string::npos);
+    v.soft_shadows = v.sunlight = false;
     store_ie_values(ini, v);
     CHECK(ini.serialize().find("lighting = game\n") != std::string::npos);
 }

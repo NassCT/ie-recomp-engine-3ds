@@ -62,6 +62,22 @@ int main() {
     assert(from(5) > .85f && from(21) > from(29) + .08f && from(29) > from(36) + .08f && from(200) < .25f);
     for (float x : {.1f, .9f, .97f, 1.0f}) assert(kept_at(w::make_lut(depth, c.look, 0), x) == 1);
 
+    // the sun on the walls: full by day, a little through the rain, none at night, indoors or under a painted evening
+    const auto sun = [&](d::Where where, w::Mode mode, d::Mode hour) {
+        w::Sky one;
+        one.step(where, mode, hour, 100);
+        return w::sunlight(one, where);
+    };
+    d::Where noon = at("mr02b05"), dusk = noon, inside = noon;
+    dusk.place = d::Place::Evening, inside.place = d::Place::None;
+    assert(sun(noon, w::Mode::Default, d::Mode::Default) == 1);
+    const float wet = sun(noon, w::Mode::Rain, d::Mode::Default);
+    assert(wet > .2f && wet < .6f && sun(noon, w::Mode::Fog, d::Mode::Default) < .7f);
+    assert(sun(noon, w::Mode::Default, d::Mode::Night) < .05f && sun(noon, w::Mode::Default, d::Mode::Sunset) > .5f);
+    assert(sun(inside, w::Mode::Default, d::Mode::Default) == 0 && sun(dusk, w::Mode::Default, d::Mode::Default) == 0);
+    dusk.match = true; // the players are in no painted light
+    assert(sun(dusk, w::Mode::Default, d::Mode::Default) > 0);
+
     // ten seconds from one weather to the next, whatever the change; at once elsewhere or at another moment
     w::Sky sky;
     sky.step(at("mr02b05"), w::Mode::Snow, d::Mode::Default, 100);

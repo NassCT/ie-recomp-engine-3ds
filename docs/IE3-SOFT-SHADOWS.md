@@ -1,8 +1,8 @@
-# The soft shadows
+# The soft shadows and the sun
 
 `[video] lighting = soft` (off, shown with `NTR_TRIALS=1`): less light gets where two surfaces are close, under an arm, behind
-the ball, at the foot of a wall. The idea and the constants are the DS engine's (`scene_light.h`). The sun of the DS engine is
-not there: the light of IE3 follows the time of day.
+the ball, at the foot of a wall. The idea and the constants are the DS engine's (`scene_light.h`). `lighting =
+full` adds the sun (below).
 
 `video/soft_shadows.h` decides when and reads the camera; the processor's version is in `soft_shadows.cpp`, the graphics
 card's in `gpu/shaders/soft_shadows.frag`. Both do the same:
@@ -29,6 +29,20 @@ their side; w is -z.
 | Towns and stadium, small screen | `0 7.116 0 0`, `-5.337 0 0 0`, `0 0 1.00195 1.00195`, `0 0 -1 0` | z / w |
 
 Any other shape is no camera, and nothing is darkened: the pitch of a match is drawn flat, and has none.
+
+## The sun
+
+`lighting = full`. What faces the sun is warmer, what turns away from it is in a blue shade, the ground keeps its colours. The
+way a surface faces is found from the distances around it, as for the shadows. The sun is that of the DS engine, low on the
+left (`kSunWay`), turned with the camera of the place and of the photo mode.
+
+- Only where the time of day and the weather are (`daylight::where`): outdoors, in the matches and in the open stadiums. None
+  indoors, in the videos, nor when a technique has left the stadium for a place of its own.
+- `weather::sunlight` says how much: none at night nor where the game painted the evening into the place, little through rain,
+  mist, snow or dark clouds. It comes and goes with them, in ten seconds.
+- In the scenes of the matches (a W-buffer), the 16 squares of step 2 stand further apart for the sun on what is near
+  (`kRound`): the few faces of a body would show otherwise. The walls of the towns keep their edges.
+- The colour can go up as well as down: the graphics card blends with twice the product, the pass gives half of it.
 
 ## On the graphics card
 

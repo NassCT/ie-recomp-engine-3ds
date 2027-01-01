@@ -11,7 +11,7 @@
 
 namespace pica::soft_shadows {
 
-std::atomic<bool> on{false};
+std::atomic<bool> on{false}, sunny{false};
 
 namespace {
 
@@ -20,6 +20,7 @@ struct Picture {
     int solids = 0;
     bool done = false;
     uint64_t depth_from = 0; // where the last solid draw left its depth, and how
+    Sun sun;
 } pictures[2]; // the large screen's, the small one's
 
 // The camera of the 3D scenes: clip x from y, clip y from x (the screens are on their side), w = -z. The free camera of
@@ -60,6 +61,7 @@ bool due(bool has_depth) {
 }
 
 void frame_done(bool large) { pictures[large ? 0 : 1] = {}; }
+void shine(bool large, const Sun &sun) { pictures[large ? 0 : 1].sun = sun; }
 
 bool view_of(float left, float half_w, float top, float half_h, float zoom, View &out) {
     const Vec4 *p = &vs.f[photo::kProjection];
@@ -77,6 +79,8 @@ bool view_of(float left, float half_w, float top, float half_h, float zoom, View
     } else {
         out.a = scale * d, out.b = scale * c - offset;
     }
+    const Sun sun = sunny.load(std::memory_order_relaxed) ? pictures[current_target_geometry().screen == ScreenKind::Top ? 0 : 1].sun : Sun{};
+    out.sun = {sun.y, sun.x, sun.z, sun.much};
     return std::isfinite(out.a) && std::isfinite(out.b) && std::isfinite(out.ax) && std::isfinite(out.ay);
 }
 
@@ -97,7 +101,7 @@ struct Work {
     View view;
     int step = 1, w = 0, h = 0; // the squares of pixels they are worked out for
     float zoom = 1;             // how many squares something 1 unit high takes at a distance of 1
-    std::vector<float> far, light; // the distance (0: nothing there), and the light left
+    std::vector<float> far, light, faces; // the distance (0: nothing there), the light left, how much it faces the sun
 } work;
 
 float near_enough(float distance) { return 0.4f + distance * 0.02f; }
@@ -128,11 +132,24 @@ const std::array<std::array<float, 2 * kTaps>, 16> kAround = [] { // a spiral tu
     return out;
 }();
 
-float light_at(int x, int y) {
+// The sun's colour on a surface and the shade's, from how much it faces the sun: 0 for the ground, which keeps its own.
+struct Light {
+    float r = 1, g = 1, b = 1;
+};
+Light sunlit(float faces, float light) {
+    const bool warm = faces > 0;
+    const float much = std::min(1.0f, warm ? faces * 2 : faces * -1.3f);
+    const Light to = warm ? Light{1.50f, 1.26f, 0.92f} : Light{0.55f, 0.62f, 0.84f};
+    return {light * (1 + (to.r - 1) * much), light * (1 + (to.g - 1) * much), light * (1 + (to.b - 1) * much)};
+}
+
+float light_at(int x, int y, float &faces) {
+    faces = 0;
     const float here = work.far[cell(x, y)];
     if (here <= 0 || here > kNothingBeyond) return 1;
     const float reach = std::min(kReach * work.zoom / here, 48.0f);
-    if (reach < 1.5f) return 1;
+    const Sun &sun = work.view.sun;
+    if (reach < 1.5f && sun.much <= 0) return 1;
     const V3 p = place(x, y, here);
     // The way the surface faces: from the neighbours on the side where the distance changes least.
     const auto side = [&](int dx, int dy, V3 &way) {
@@ -152,6 +169,9 @@ float light_at(int x, int y) {
     const float length = std::sqrt(dot(n, n));
     if (length <= 0) return 1;
     n = n * ((dot(n, p) > 0 ? -1.0f : 1.0f) / length); // to the viewer
+    const float fade = std::clamp((kNothingBeyond - here) / (kNothingBeyond * 0.3f), 0.0f, 1.0f);
+    faces = (dot(n, {sun.x, sun.y, sun.z}) - kSunWay[1]) * sun.much * fade;
+    if (reach < 1.5f) return 1;
     const auto &around = kAround[size_t((x & 3) * 4 + (y & 3))];
     const float bias = 0.12f + here * 0.0006f, reach2 = kReach * kReach;
     float taken = 0;
@@ -165,26 +185,32 @@ float light_at(int x, int y) {
         if (above <= 0 || d2 >= reach2) continue;
         taken += above / std::sqrt(d2 + 0.01f) * (1 - d2 / reach2);
     }
-    const float fade = std::clamp((kNothingBeyond - here) / (kNothingBeyond * 0.3f), 0.0f, 1.0f);
     return 1 - fade * std::min(0.75f, taken / float(kTaps) * 2 * kDark);
 }
 
-// The mean of the 4 x 4 squares around a pixel that are as far: the spiral turns once over them.
-float softened(uint32_t px, uint32_t py) {
+// The mean of the 4 x 4 squares around a pixel that are as far: the spiral turns once over them. For the sun, they stand
+// further apart on what is near in a scene of a match, or the few faces of a body would show; a town's walls have edges.
+Light softened(uint32_t px, uint32_t py) {
     const float here = far_at(px, py);
-    if (here <= 0 || here > kNothingBeyond) return 1;
+    if (here <= 0 || here > kNothingBeyond) return {};
     const int x = int(px) / work.step, y = int(py) / work.step;
     const int left = int(px) % work.step * 2 >= work.step ? -1 : -2, top = int(py) % work.step * 2 >= work.step ? -1 : -2;
-    float sum = 0, n = 0;
+    const float apart = work.view.w_buffer ? std::clamp(kRound * work.zoom / here, 1.0f, 6.0f) : 1;
+    float sum = 0, faces = 0, n = 0, m = 0;
     for (int j = top; j < top + 4; j++)
         for (int i = left; i < left + 4; i++) {
-            const int xx = x + i, yy = y + j;
-            if (xx < 0 || yy < 0 || xx >= work.w || yy >= work.h) continue;
-            const size_t o = cell(xx, yy);
-            if (work.far[o] <= 0 || std::fabs(work.far[o] - here) > near_enough(here)) continue;
-            sum += work.light[o], n++;
+            const auto as_far = [&](int xx, int yy) {
+                if (xx < 0 || yy < 0 || xx >= work.w || yy >= work.h) return false;
+                const float there = work.far[cell(xx, yy)];
+                return there > 0 && std::fabs(there - here) <= near_enough(here);
+            };
+            if (as_far(x + i, y + j)) sum += work.light[cell(x + i, y + j)], n++;
+            if (work.view.sun.much <= 0) continue;
+            const int xx = x + left + 2 + int(std::floor((float(i - left) - 1.5f) * apart));
+            const int yy = y + top + 2 + int(std::floor((float(j - top) - 1.5f) * apart));
+            if (as_far(xx, yy)) faces += work.faces[cell(xx, yy)], m++;
         }
-    return n > 0 ? sum / n : 1;
+    return n > 0 ? sunlit(m > 0 ? faces / m : 0, sum / n) : Light{};
 }
 
 } // namespace
@@ -195,7 +221,7 @@ void darken(const Target &target, const View &view, Lanes lanes) {
     work.step = std::max(1, target.scale / 2);
     work.w = int(target.width) / work.step, work.h = int(target.height) / work.step;
     work.zoom = 1 / (std::fabs(view.ax) * float(work.step));
-    work.far.resize(size_t(work.w) * size_t(work.h)), work.light.resize(work.far.size());
+    work.far.resize(size_t(work.w) * size_t(work.h)), work.light.resize(work.far.size()), work.faces.resize(work.far.size());
     lanes([](int lane, int count) {
         for (int y = lane; y < work.h; y += count)
             for (int x = 0; x < work.w; x++)
@@ -203,7 +229,7 @@ void darken(const Target &target, const View &view, Lanes lanes) {
     });
     lanes([](int lane, int count) {
         for (int y = lane; y < work.h; y += count)
-            for (int x = 0; x < work.w; x++) work.light[cell(x, y)] = light_at(x, y);
+            for (int x = 0; x < work.w; x++) work.light[cell(x, y)] = light_at(x, y, work.faces[cell(x, y)]);
     });
     lanes([](int lane, int count) {
         const Target &t = work.target;
@@ -211,11 +237,13 @@ void darken(const Target &target, const View &view, Lanes lanes) {
         for (uint32_t row = uint32_t(lane) * 8; row < t.height; row += uint32_t(count) * 8) // whole tiles
             for (uint32_t y = row; y < std::min(row + 8, t.height); y++)
                 for (uint32_t x = 0; x < t.width; x++) {
-                    const float light = softened(x, y);
-                    if (light >= 0.995f) continue;
+                    const Light light = softened(x, y);
+                    const auto none = [](float v) { return v >= 0.995f && v <= 1.005f; };
+                    if (none(light.r) && none(light.g) && none(light.b)) continue;
                     uint8_t *p = t.color + size_t(tiled_index(x, y, t.width)) * bytes;
                     Rgba c = fb_decode(t.color_format, p);
-                    c.r = uint8_t(float(c.r) * light + 0.5f), c.g = uint8_t(float(c.g) * light + 0.5f), c.b = uint8_t(float(c.b) * light + 0.5f);
+                    const auto times = [](uint8_t v, float by) { return uint8_t(std::min(255.0f, float(v) * by + 0.5f)); };
+                    c.r = times(c.r, light.r), c.g = times(c.g, light.g), c.b = times(c.b, light.b);
                     fb_encode(t.color_format, c, p);
                 }
     });

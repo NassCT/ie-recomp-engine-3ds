@@ -157,7 +157,8 @@ struct IeConfigValues {
     bool button_play = false;        // the matches with the buttons (game/button_play.h); hidden for now
     std::string button_style = "first"; // first, or second (on trial)
     std::string match_difficulty = "normal"; // normal, hard, expert (game/match_ai.h)
-    bool soft_shadows = false;            // lighting = soft; trial: less light where surfaces are close (video/soft_shadows.h)
+    bool soft_shadows = false;            // lighting = soft or full; trial: less light where surfaces are close (video/soft_shadows.h)
+    bool sunlight = false;                // full: and the sun on the walls, outdoors and in the matches of IE3
     bool ground_marks = false;            // trial: what the techniques leave on the pitch (game/ground_marks.h)
     int fast_forward_speed = kFastForwardDefault; // 2..10
     bool rewind = true;

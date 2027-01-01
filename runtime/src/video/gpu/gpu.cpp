@@ -1645,9 +1645,10 @@ SDL_GPUShader *make_shader(const ShaderSelection &sel, const ShaderCode &code, S
 struct ShadowUniforms { // shaders/soft_shadows.frag
     float to_place[4], to_far[4];
     int32_t size[4];
+    float sun[4];
 };
 SDL_GPUGraphicsPipeline *shadow_find = nullptr, *shadow_soften = nullptr;
-SDL_GPUTexture *shadow_squares = nullptr; // the light left and the distance; as large as the largest target needs
+SDL_GPUTexture *shadow_squares = nullptr; // the light left, the distance, the sun; as large as the largest target needs
 uint32_t shadow_w = 0, shadow_h = 0;
 bool shadow_failed = false; // this card can't: the game goes on without them
 
@@ -1663,11 +1664,11 @@ SDL_GPUGraphicsPipeline *shadow_pipeline(const ShaderCode &code, uint32_t textur
     if (!fs) return nullptr;
     SDL_GPUColorTargetDescription color{};
     color.format = format;
-    if (darkens) { // what is there times the light; its alpha stays
+    if (darkens) { // what is there times twice what the shader gives; its alpha stays
         auto &b = color.blend_state;
         b.enable_blend = true;
         b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
         b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     }
     SDL_GPUGraphicsPipelineCreateInfo pi{};
@@ -1689,9 +1690,9 @@ bool soft_shadows_here() {
                             sizeof MSL_soft_shadows_soften_frag};
     if (SDL_GPUTextureSupportsFormat(dev, depth_format, SDL_GPU_TEXTURETYPE_2D,
                                      SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
-        SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+        SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                      SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
-        shadow_find = shadow_pipeline(find, 1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
+        shadow_find = shadow_pipeline(find, 1, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false);
         shadow_soften = shadow_pipeline(soften, 2, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
     }
     if (shadow_find && shadow_soften) return true;
@@ -1709,13 +1710,14 @@ void draw_soft_shadows(SDL_GPUCommandBuffer *cmd, const DrawRec &d, SDL_GPUTextu
     if (w > shadow_w || h > shadow_h) {
         if (shadow_squares) SDL_ReleaseGPUTexture(dev, shadow_squares); // (SDL keeps it until the card is done with it)
         shadow_w = std::max(w, shadow_w), shadow_h = std::max(h, shadow_h);
-        shadow_squares = try_make_texture(shadow_w, shadow_h, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
+        shadow_squares = try_make_texture(shadow_w, shadow_h, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
                                           SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
         if (!shadow_squares) shadow_w = shadow_h = 0;
     }
     if (!shadow_squares) return; // no memory: this picture goes without
     const soft_shadows::View &v = d.view;
-    const ShadowUniforms u{{v.ax, v.cx, v.ay, v.cy}, {v.a, v.b, v.w_buffer ? 1.0f : 0.0f, float(step)}, {int32_t(w), int32_t(h), 0, 0}};
+    const ShadowUniforms u{{v.ax, v.cx, v.ay, v.cy}, {v.a, v.b, v.w_buffer ? 1.0f : 0.0f, float(step)}, {int32_t(w), int32_t(h), 0, 0},
+                           {v.sun.x, v.sun.y, v.sun.z, v.sun.much}};
     const auto pass_over = [&](SDL_GPUTexture *into, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *with, uint32_t wide, uint32_t high,
                                uint32_t textures_n) {
         SDL_GPUColorTargetInfo ct{};
