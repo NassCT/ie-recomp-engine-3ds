@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <string_view>
 
 namespace game::sound_levels {
 
@@ -26,6 +27,17 @@ constexpr uint16_t kept(int percent) { return kSteps[(std::clamp(percent, 0, 100
 // What the save data says, in percent.
 constexpr int percent(uint16_t kept) {
     return int(std::min(std::ranges::lower_bound(kSteps, kept), std::end(kSteps) - 1) - std::begin(kSteps)) * kStep;
+}
+
+// The recorded voices, among the streams the game plays (V0501a01.SAD); the others are music, jingles and the videos' sound.
+constexpr bool voice(std::string_view stream) {
+    return stream.size() > 1 && (stream[0] == 'V' || stream[0] == 'v') && stream[1] >= '0' && stream[1] <= '9';
+}
+
+// What the game asks for one of its streams, by its own arithmetic: `level` and `master` are at most 127, `fade` 1000; `over` how long it takes.
+constexpr uint32_t asked(uint32_t level, uint32_t master, uint32_t fade, uint32_t over) {
+    const uint32_t loud = (level * master * fade >> 7) / 1000;
+    return loud | (loud ? over << 16 : 0);
 }
 
 } // namespace game::sound_levels

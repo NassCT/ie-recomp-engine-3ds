@@ -25,6 +25,10 @@ constexpr uint32_t kSoundFor = 0x00152408u; // (2 the speakers, 7 headphones)
 constexpr uint32_t kSoundPlayer = 0x08B269CCu, kSetMusic = kModule + 0x17F464u, kSetEffects = kModule + 0x177EDCu; // (it, how loud)
 // The sound player's own levels, as it was last told.
 constexpr uint32_t kPlayerMusic = kSoundPlayer + 0x3BA, kPlayerEffects = kSoundPlayer + 0x3BC;
+// Its one stream: the name of its file, whether it plays, its number, how long its start takes, and what is asked of it.
+constexpr uint32_t kPlayerMaster = kSoundPlayer + 0x3B8, kPlayerFade = kSoundPlayer + 0x3BE, kTellAll = kModule + 0x17F474u; // (it, the fade)
+constexpr uint32_t kStreamName = kSoundPlayer + 0x108, kStreamPlays = kSoundPlayer + 0x16E, kStream = kSoundPlayer + 0x170, kStreamStart = kStream + 4;
+constexpr uint32_t kAsks = kSoundPlayer + 0x54, kAsksLoud = kAsks + 0xC, kAskStream = 0x001532F8u, kStartStream = 0x0014E624u; // (number, kAsks)
 // The screen shown, by its manager; the game's own of these settings has a copy of them, and writes it as it closes.
 constexpr uint32_t kScreens = 0x08B48980u, kShown = 0x2C, kItsClass = 0x00F3FE04u;
 
@@ -57,6 +61,18 @@ void apply(const native::Game &game, int percent, bool saved, uint32_t save, uin
     if (now != loud && (saved || now == sound_levels::kSteps[4])) game(set, {kSoundPlayer, loud});
 }
 
+bool is_voice() {
+    return sound_levels::voice({reinterpret_cast<const char *>(mem::ptr(kStreamName)), 2});
+}
+
+// The game plays its voices at the music's level; the two DS games' are with the effects, and so are these.
+bool stream_asked(Ctx *ctx, uint32_t at, RecompFn) {
+    if (ctx->r[1] == kAsks && is_voice())
+        mem::write32(kAsksLoud, sound_levels::asked(memory.u16(kPlayerEffects), memory.u16(kPlayerMaster), memory.u16(kPlayerFade),
+                                                    at == kStartStream ? memory.u16(kStreamStart) : 1000));
+    return false;
+}
+
 void levels_frame(const native::Game &game) {
     if (!memory.readable(kPlayerMusic, 4)) return;
     const bool saved = in_game(), trying = its_screen(); // it tries them by itself
@@ -84,8 +100,11 @@ void levels_frame(const native::Game &game) {
         if (saved && g_from_save && !waits && (g_levels.music != 100 || g_levels.effects != 100)) g_from_save = false, g_changed = true;
         levels = g_levels;
     }
-    if (!waits)
-        for (const Kind &k : kKinds) apply(game, levels.*k.level, saved, k.save, k.player, k.set);
+    if (waits) return;
+    const uint16_t effects = memory.u16(kPlayerEffects);
+    for (const Kind &k : kKinds) apply(game, levels.*k.level, saved, k.save, k.player, k.set);
+    // The game tells its sequences and its stream of the music's level alone: a voice being said follows too.
+    if (memory.u16(kPlayerEffects) != effects && (memory.u16(kStreamPlays) & 2) && is_voice()) game(kTellAll, {kSoundPlayer, memory.u16(kPlayerFade)});
 }
 
 bool opening(Ctx *, uint32_t, RecompFn) {
@@ -107,6 +126,7 @@ bool frame(Ctx *ctx, uint32_t, RecompFn) {
 void install() {
     kernel::add_call_hook({kFrame}, frame);
     kernel::add_call_hook({kItsOpening}, opening);
+    kernel::add_call_hook({kStartStream, kAskStream}, stream_asked);
 }
 
 GameSettings now() {

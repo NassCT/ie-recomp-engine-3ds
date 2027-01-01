@@ -457,6 +457,9 @@ player gets the exact value, its save the nearest of its five steps. The game ca
 loaded; its screen of the settings, while it is open and as it closes. So each frame outside that screen they are put back to ours, and what it wrote
 as it closed becomes ours. The first save ever loaded gives its own levels, if the player never chose ours (`game_levels_read`).
 While the game's screen is open, the two rows of the pause menu are greyed: it holds a copy, and would write it over ours.
+The game's sound player has one stream, for the tracks, the jingles, the videos' sound and the recorded voices (`V0501a01.SAD`), and plays it at the music's
+level. The two DS games' voices are with the effects, so `game_settings.cpp` changes that level alone, while the stream's name (+0x108 of the player) is a voice's,
+in the two calls where the module tells it: as the stream starts (`0x0014E624`, from 0x23128 and 0x23184 of the module) and when a level changes (`0x001532F8`, from 0x17F474). Checked in chapter 5 with a tone in place of each voice.
 Its screen only knows its five steps, and shows an empty gauge for any other value: as it opens (0x1E46B8 of the module) the player is given the nearest step,
 and leaving with B gives our exact value back.
 
