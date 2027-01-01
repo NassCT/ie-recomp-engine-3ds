@@ -124,8 +124,9 @@ public:
         // keeps only some of the colour of the hour, or the water would look like the earth under it.
         const float cloud = smooth((soft_noise(double(dx / dy) * 2.6 + seconds_ * .02, double(dz / dy) * 2.6, 97) - .28f) * 2.3f);
         const Tint above = daylight::mix({.27f, .33f, .42f}, {.62f, .71f, .82f}, cloud);
-        const float grey = (light.r + light.g + light.b) / 3;
-        return daylight::mix({.13f, .16f, .21f}, above, open) * daylight::mix(light, {grey, grey, grey}, .6f);
+        // And the clouds of the night are darker than what the night leaves of the ground.
+        const float grey = (light.r + light.g + light.b) / 3, dark = .35f + .65f * std::min(1.0f, grey);
+        return daylight::mix({.13f, .16f, .21f}, above, open) * daylight::mix(light, {grey, grey, grey}, .6f) * Tint{dark, dark, dark};
     }
 
 private:

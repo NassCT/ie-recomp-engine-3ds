@@ -146,6 +146,11 @@ struct Fog { // for one draw; the table is shared, so queued draws keep theirs
     std::array<uint8_t, 3> color{};
 };
 inline constexpr Tint kMist{.74f, .78f, .84f};
+// In a match it hides the sky itself: it is darker than the light of the hour makes it, or the night would be bright blue.
+inline Tint mist_of_match(Tint hour) {
+    const float dim = std::clamp(1 - 1.4f * (1 - (hour.r + hour.g + hour.b) / 3), .3f, 1.0f);
+    return kMist * Tint{dim, dim, dim};
+}
 
 // A draw takes the mist once all its triangles are known to be the world's. A plane facing the camera over the whole
 // screen is a layer, not something standing in the mist.
@@ -248,6 +253,25 @@ struct Corner {
 // view to a close one.
 inline constexpr float kSceneLook = 12;
 inline float cover_of(const Air &air) { return .85f * std::clamp(std::max(air.gloom, air.snow), 0.0f, 1.0f); }
+
+// Some techniques leave the stadium for a place of their own (space, stripes that go by), where nothing falls: the game
+// then draws it all 2000 units up. Its draws come after the players', so the last picture tells for those.
+class Stadium {
+public:
+    // A draw of a scene: how high its model is, and its texture. True when the stadium goes or is back.
+    bool pass(float height, uint32_t texture) {
+        const bool up = std::fabs(height - 2000) < 1;
+        if (up == away_ || (!up && texture != texture_)) return false;
+        away_ = up, texture_ = texture;
+        return true;
+    }
+    void leave() { away_ = false; }
+    bool away() const { return away_; }
+
+private:
+    bool away_ = false;
+    uint32_t texture_ = 0;
+};
 
 // Between them a match is seen from above, flat, the players standing on the pitch: 96 pixels of the lower screen for
 // one unit of its scroll. Its rows are the scroll; those of the panels over it have no size.

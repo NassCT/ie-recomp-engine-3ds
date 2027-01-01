@@ -51,6 +51,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Diagnostic audio** : `NTR_PACING_LOG=1` (comme IE1/IE2 et le launcher) ou `YW2_AUDIO_LOG=1` ajoute les mesures par fenêtre réelle de la file source SDL, cadence des soumissions, écarts et incréments des ruptures/rechargements/abandons. Pas de valeur inventée quand aucune observation n’a lieu, ni mesure de latence physique. Anciens logs, réglages et son inchangés. Tests de mesures synthétiques.
 
 ### Corrigé
+- **Météo cachée d'IE3 : les matchs** : plus de pluie ni de brume dans les fonds imaginaires des techniques, plus d'éclair de plein jour après une sauvegarde rapide chargée pendant une technique, brume et flaques plus sombres la nuit.
 - **Inazuma Eleven GO : les deux boutons du match étaient cachés** sous le petit écran (pause et techniques, en haut à droite). Pendant un match, le petit écran passe à gauche. Son cadre ne reste plus vide entre deux scènes.
 - **Inazuma Eleven GO : les pages ouvertes pendant un match** (Objets, dans le temps mort) ne sont plus étirées ni couvertes par le petit écran.
 - **Inazuma Eleven GO : pendant un film sans paroles**, plus de bande noire sur l'image.
