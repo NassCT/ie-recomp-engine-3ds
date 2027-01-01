@@ -146,7 +146,7 @@ private:
             if (page_.step != SaveStep::Saved || !game(code::kAfterSaving, {screen})) game(code::kBack, {screen});
         } else if (page_.step == SaveStep::Writing) {
             write(game, screen);
-        } else if (frames_ >= kFadeFrames) {
+        } else if (frames_ >= (by_story() ? save::kReadFrames : kFadeFrames)) { // a button that hurried the words does not answer
             const save::Result r = in.area >= 0 ? save::click(page_, in.area, further()) : save::press(page_, in.pressed, further());
             sound(game, uint32_t(r.sound));
             if (r.leave) leaving_ = kFadeFrames;

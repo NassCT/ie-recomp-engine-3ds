@@ -21,5 +21,7 @@ bool shown(TeamView &out);
 void press(int area);
 // Everything of a player's sheet but the stats, for the other pages that show one.
 void read_sheet(uint32_t entry, TeamView &v);
+// The same of somebody who is not in the club, as they would come at this level.
+void read_sheet(uint16_t uid, int level, TeamView &v);
 
 } // namespace game::team_page
