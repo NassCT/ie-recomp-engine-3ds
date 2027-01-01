@@ -31,11 +31,13 @@ inline const char *name(Mode mode) { return kModes[size_t(mode)].data(); }
 // How much of each thing is in the air, 0 to 1.
 struct Air {
     float fog = 0, rain = 0, snow = 0, leaves = 0, wind = 0, gloom = 0;
+    float ease = 0; // not of the sky: how much is left out on a machine that does not keep up (effort.h)
     static constexpr int kParts = 6;
     float *parts() { return &fog; }
     const float *parts() const { return &fog; }
     bool active() const { return fog > 0 || rain > 0 || snow > 0 || leaves > 0 || gloom > 0; }
 };
+inline float fewer(const Air &air) { return 1 - .4f * air.ease; } // of the drops and the flakes
 inline Air air_of(Mode mode) {
     switch (mode) {
     case Mode::Fog: return {.fog = 1, .wind = .15f, .gloom = .10f};
@@ -328,7 +330,7 @@ public:
     }
 
     void draw() {
-        const uint32_t mist = relief_ ? 0 : count(kPuffs, air_.fog), rain = count(kDrops, air_.rain), snow = count(kFlakes, air_.snow),
+        const uint32_t mist = relief_ ? 0 : count(kPuffs, air_.fog), rain = count(kDrops, air_.rain * fewer(air_)), snow = count(kFlakes, air_.snow * fewer(air_)),
                        leaves = count(kLeaves, air_.leaves);
         id_ = 0;
         for (uint32_t i = 0; i < mist; i++) id_ = i * kPuffSides, puff(i);

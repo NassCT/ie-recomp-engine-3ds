@@ -53,4 +53,7 @@ match_view::Match match_shown(int &line);
 // totals, the commands of a match. For the small screen of the widescreen layout, which leaves it free.
 bool reading();
 
+// The play manager runs: a match, its scenes and what is said in it. From the window's thread.
+bool in_match();
+
 } // namespace game::button_play

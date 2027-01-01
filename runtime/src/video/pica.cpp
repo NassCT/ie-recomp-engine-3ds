@@ -35,6 +35,8 @@ namespace {
 std::atomic<bool> daylight_game{false};
 std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
+std::atomic<float> sky_ease{0}; // how much lighter the weather is made (sky_effort.h)
+std::atomic<bool> sky_drawn{false};
 }
 void set_daylight_supported(bool supported) { daylight_game.store(supported, std::memory_order_relaxed); }
 namespace {
@@ -45,6 +47,8 @@ bool flat_pitch_supported() { return flat_pitch_game.load(std::memory_order_rela
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
+void set_sky_ease(float ease) { sky_ease.store(ease, std::memory_order_relaxed); }
+bool sky_shown() { return sky_drawn.load(std::memory_order_relaxed); }
 
 bool draw_fills_screen = false;
 bool draw_holds_panels = false;
@@ -455,6 +459,31 @@ std::vector<AnchoredBox> anchored; // this frame's, cleared when the top screen'
 // them is part of a centered whole (a talk sprite's body after its face) and stays with it
 std::vector<AnchoredBox> centered;
 
+// One half of a band across the touch screen, drawn in two pieces that meet in the middle (Inazuma
+// Eleven 3's red "Entrée en frénésie !"): from one edge to the exact middle, with a strip of a
+// picture drawn out at least four times. A panel over half the screen has a picture of its size.
+bool half_band(const std::vector<const Vertex *> &tris, float ylo, float yhi) {
+    const TargetGeometry tg = current_target_geometry();
+    if (tg.screen != ScreenKind::Bottom || !(regs[TEX_CONFIG] & 1) || tris.size() != 6) return false; // one quad
+    const bool left = std::fabs(ylo + 1.0f) < 0.01f && std::fabs(yhi) < 0.005f;
+    const bool right = std::fabs(yhi - 1.0f) < 0.01f && std::fabs(ylo) < 0.005f;
+    if (!left && !right) return false;
+    // how much of the picture goes from one end of the piece to the other, by two corners at one
+    // height; past its border a picture held there (wrap modes 0 and 1) only draws that border out
+    const auto across = [](float from, float to, uint32_t size, uint32_t wrap) {
+        if ((wrap & 3) < 2) from = std::clamp(from, 0.0f, 1.0f), to = std::clamp(to, 0.0f, 1.0f);
+        return (to - from) * float(size);
+    };
+    for (const Vertex *a : tris)
+        for (const Vertex *b : tris)
+            if (std::fabs(a->a[POS + 1] - ylo) < 1e-4f && std::fabs(b->a[POS + 1] - yhi) < 1e-4f && std::fabs(a->a[POS] - b->a[POS]) < 1e-4f) {
+                const float texels = std::hypot(across(a->a[TEX0], b->a[TEX0], (regs[TEX0_DIM] >> 16) & 0x7FF, (regs[TEX0_PARAM] >> 12) & 7),
+                                                across(a->a[TEX0 + 1], b->a[TEX0 + 1], regs[TEX0_DIM] & 0x7FF, (regs[TEX0_PARAM] >> 8) & 7));
+                return texels * 4.0f <= (yhi - ylo) / 2.0f * float(tg.visible_h);
+            }
+    return false;
+}
+
 int side_of(const std::vector<const Vertex *> &tris) {
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
     for (const Vertex *t : tris) {
@@ -467,7 +496,7 @@ int side_of(const std::vector<const Vertex *> &tris) {
     bool at_side = ylo <= -0.97f || yhi >= 0.97f, at_top_or_bottom = xlo <= -0.97f || xhi >= 0.97f;
     // across the whole width (a banner along the bottom, a menu's title bar): it stretches to the
     // new edges, so it takes no side, and what's on it keeps to its own (an icon at the banner's end)
-    if (ylo <= -0.95f && yhi >= 0.95f) {
+    if ((ylo <= -0.95f && yhi >= 0.95f) || half_band(tris, ylo, yhi)) {
         stats.anchor = 0;
         draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, true, true};
         return 0;
@@ -694,6 +723,7 @@ constexpr int kModelView = 3; // where the programs of the game keep a model tur
 constexpr int kModelPlace = 26; // and its place in the world: this row ends with its height
 
 void next_atmosphere() {
+    sky_drawn.store(atmosphere.here && atmosphere.world, std::memory_order_relaxed);
     audio::weather_air.show(atmosphere.here && atmosphere.world ? atmosphere.sky.air : weather::Air{});
     if (!atmosphere.world || atmosphere.flat || !atmosphere.match) atmosphere.stadium.leave(); // the next scene starts in it
     atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = atmosphere.flat = false;
@@ -835,6 +865,7 @@ void draw_falling() {
     const int anchor = draw_anchor;
     draw_anchor = 0;
 
+    a.air.ease = photo::camera ? 0 : sky_ease.load(std::memory_order_relaxed); // a photo has the time
     a.misty = false; // a world with nothing flat over it still had it: ours is not to be veiled twice
     const daylight::Tint left = a.match && a.stadium.away() ? a.sky.light : weather::over_world(a.sky);
     // one colour over the whole picture, the margins of a wide screen too
@@ -905,7 +936,7 @@ void draw_falling() {
         static_assert(kCloth[7] == ALPHA_TEST);
         const auto holes = [&](const weather::Volume::Shape &shape) { return (a.cloths[shape.cloth][7] & 1u) != 0; };
         weather::find_shadows(a.volume, camera), weather::tread(a.volume, a.air.snow, a.seconds);
-        weather::snow_cover(a.volume, camera, a.air, snowy, holes, again);
+        weather::snow_cover(a.volume, camera, a.air, snowy, gpu::active(), holes, again);
         all_again(), regs[0x0C0] = 0, regs[0x0C2] = 0;
         begin_draw();
         weather::footprints(a.volume, camera, a.air, snowy, out);
@@ -919,7 +950,7 @@ void draw_falling() {
         if (gpu::active()) gpu::drifting(weather::kPoolTriangles);
         end_draw();
         regs[0x0C0] = 3u << 16;
-        weather::lamplit(a.volume, camera, again);
+        weather::lamplit(a.volume, camera, gpu::active(), again);
         all_again(), regs[0x0C0] = 0;
     }
     regs[BLEND_FUNC] = over;
@@ -1790,6 +1821,7 @@ namespace {
 std::atomic<uint64_t> auto_cmd_ns{0};
 std::atomic<uint64_t> auto_raster_ns{0};
 FrameTiming published_timing;
+uint64_t all_work_ns = 0;
 // Default true for standalone/headless hardware-accurate tests; the windowed frontend sets this
 // from [video] smooth_textures (default false) so 2D sprites and 3D textures stay crisp at 2x-4x.
 bool smooth_by_env(bool on) {
@@ -1828,11 +1860,17 @@ void finish_top_frame_timing(int64_t transfer_ns, int scale, bool drew_3d) {
     constexpr uint64_t kCapNs = 2'000'000'000ull;
     std::lock_guard lk(scene_lock);
     published_timing.serial++;
+    all_work_ns += cmd + raster + xfer;
     published_timing.cmd_ns = std::min(kCapNs, published_timing.cmd_ns + cmd);
     published_timing.scaled_ns = std::min(kCapNs, published_timing.scaled_ns + raster + xfer);
     published_timing.work_ns = std::min(kCapNs, published_timing.work_ns + cmd + raster + xfer);
     published_timing.scale = std::clamp(scale, 1, kMaxResolutionScale);
     published_timing.drew_3d = drew_3d;
+}
+
+std::pair<uint64_t, uint64_t> drawn_so_far() {
+    std::lock_guard lk(scene_lock);
+    return {published_timing.serial, all_work_ns};
 }
 
 FrameTiming take_frame_timing() {

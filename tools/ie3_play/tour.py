@@ -28,7 +28,9 @@ import story  # noqa: E402
 # leads to at +0x22, 0xFF at +0x43, the place of arrival x, y, z at +0x44. What follows them is the map's own name.
 EXIT_COUNT, EXITS, EXIT_SIZE = 0x08B383A4, 0x08B3BF80, 0x78
 GOALS = {  # step: [(map, [(x, z), ...])], seen in play on 2026-12-31 (Bomb and Spark, in French)
-    10070: [("mr24b01", [(-11.7, -11.9), (12.2, -12.4), (7.0, -13.0), (5.7, -13.0)])],
+    # the prologue: wild dogs at the end of a path in Bomb (seen on 2027-01-01), the town in Spark
+    10070: [("mr88b03", [(0.0, -7.1)]),
+            ("mr24b01", [(-11.7, -11.9), (12.2, -12.4), (7.0, -13.0), (5.7, -13.0)])],
     10500: [("mr07b03", [(-5.3, -6.7), (6.4, -6.0), (-5.3, -0.9), (-9.3, -0.9), (9.3, 4.1), (-4.0, 6.9), (8.4, 13.1),
                          (4.5, -0.5), (-8.0, 4.0), (0.0, 20.0), (9.3, 4.1)])],
     20550: [("mr20i06", [(-4.0, -5.0)])],

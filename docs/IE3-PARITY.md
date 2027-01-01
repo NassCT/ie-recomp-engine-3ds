@@ -218,6 +218,16 @@ give for each half unit around the camera the highest thing there and whether so
   there is one. No shader. The PICA's fog stage and two blends of the processor renderer went to four pixels at a time,
   checked to give the same bytes on 8 million runs of pixels.
   Snow that lies: 22 ms of processor for a step of the game against 19 without, at the Liocott hospital, everything included.
+- Without a graphics card, at x1 (where the 3D starts then), on two cores, in the town of the last chapter (`mr23b01`, the
+  heaviest of the sixteen tried), processor time for a step of the game, everything included: 11 ms in clear weather or at
+  night, 16 in the mist, 17 in the rain, in a storm and in the snow (23 before the pieces of it out of the picture were
+  left out; with a card they are kept, which pairs them from one picture to the next). The game keeps its 30 pictures a
+  second in all of them; at x2 it does not, even in clear weather (21).
+- When the processor draws and does not keep up (`sky_effort.h`), the weather is made lighter by itself, in two seconds:
+  two drops, flakes and splashes of five are left out, the mist has fewer sheets, thicker, and what a puddle shows is
+  looked for at one point of four. 14 % less work in the mist, 8 % in the rain, almost nothing in the snow. It comes back
+  whole after ten seconds with time to spare. Seen on one core, where the rain takes it and the game still misses
+  pictures; the two looks side by side are hard to tell apart. Never with a graphics card.
 - Some techniques leave the stadium for a place of their own: the hour stays there, nothing falls, no mist. The game keeps
   sending the stadium then, 2000 units higher (`Stadium` in `weather.h`). A quick save loaded from there starts outside of it.
 - Footprints (`footprints.h`): whoever walks leaves them in the snow that lies, one foot after the other, the followers
