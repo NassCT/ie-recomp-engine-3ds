@@ -3537,6 +3537,12 @@ bool black_veil(const DrawRec &d) {
     return corners == 15;
 }
 
+// Black over a screen that is black already, however thin: IE3 lays its veil over the empty top screen before a match.
+bool black_on_black(const DrawRec &d) {
+    if (!d.color->solid_black || !d.veil) return false;
+    return std::all_of(&vertices[d.first], &vertices[d.first] + d.count, [](const GpuVertex &v) { return v.color[0] <= 0 && v.color[1] <= 0 && v.color[2] <= 0; });
+}
+
 // Inazuma Eleven GO fades each screen with one black triangle larger than it, drawn last. Once opaque, that screen is black.
 bool black_fade(const DrawRec &d) {
     if (d.fade <= 0 || d.count != 3 || (d.color->screen != ScreenKind::Top && d.color->screen != ScreenKind::Bottom)) return false;
@@ -3738,7 +3744,7 @@ void flush() {
         if (!d.count) continue; // for the in-between frames alone
         begin_render_pass(cmd, pass, pass_state, bc, bd, d.color, d.depth);
         d.color->drawn = true;
-        d.color->solid_black = black_veil(d) || black_fade(d);
+        d.color->solid_black = black_on_black(d) || black_veil(d) || black_fade(d);
         const SDL_GPUTextureSamplerBinding tex[4] = {
             {d.tex[0], d.samp[0]}, {d.tex[1], d.samp[1]}, {d.tex[2], d.samp[2]}, {lut_tex, nearest_clamp}};
         bind_draw_state(cmd, pass, pass_state, vbuf, d, tex);
