@@ -84,6 +84,13 @@ void set_slow_notice(int from, int to, float shown);
 // What the buttons do on the screen of the match shown now (game/button_play.h): each a control
 // (settings.h) and its English text, in a free place of the window (pixels). None: nothing drawn.
 void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, float y, float w, float h);
+// What the touch controls do now (phone_words.h): each an English word around (x, y), as large as w x h can have it (pixels).
+struct TouchWord {
+    const char *text;
+    float x, y, w, h, alpha;
+    bool shadow; // not in high contrast
+};
+void set_touch_words(std::vector<TouchWord> words);
 // Our own display of the match (match_hud.h), under the notices. Not shown(): nothing drawn.
 void set_match(match_hud::Scene scene);
 float interface_scale(); // [accessibility] ui_scale, 1 by default

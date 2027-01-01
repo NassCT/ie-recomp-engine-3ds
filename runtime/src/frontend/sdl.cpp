@@ -17,6 +17,8 @@
 #include "frontend.h"
 #include "game/button_play_hook.h"
 #include "game/dialogue_view_hook.h"
+#include "game/field_menu.h"
+#include "game/game_settings.h"
 #include "game/ground_marks_hook.h"
 #include "game/match_ai.h"
 #include "game/match_hide.h"
@@ -45,8 +47,10 @@
 #include "memory.h"
 #include "saves.h"
 #include "page_surround.h"
+#include "picture_fade.h"
 #include "screen_layout.h"
 #include "phone_controls.h"
+#include "phone_words.h"
 #include "phone_lifecycle.h"
 #include "phone_pad_skin.h"
 #include "video/letters.h"
@@ -514,9 +518,11 @@ void start_session(uint64_t program_id, bool is_headless) {
 // "poke <hex address> <hex byte>" writes a byte of the game's memory (a speedrun is assisted from then on).
 // "draw 0" stops drawing the game's pictures (a script plays several times faster), "draw 1" draws again: wait
 // a few game frames before a "shot".
+// "console": the picture of the 3DS, or ours again, as F10 does (NTR_TRIALS=1, with a window).
 // "ff <frames> [speed]" holds fast forward (speed 2 to 10, 4 by default; with no window only the
 // game's clock runs faster) and "rewind <frames>" holds rewind.
 // <dir>/status says how many lines are done, the VBlank and the game frame.
+std::atomic<bool> console_look_asked{false}; // the console's picture, or the settings' again: for the next picture of the window
 std::atomic<bool> headless{false};
 struct Control {
     std::filesystem::path dir;
@@ -741,6 +747,8 @@ struct Control {
             } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
                 // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
                 if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+            } else if (w == "console") {
+                console_look_asked.store(true, std::memory_order_relaxed);
             } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
                 pica::request_draw_log((dir / (std::string(arg) + "_draws.txt")).string());
             }
@@ -1512,17 +1520,62 @@ uint32_t gamepad_buttons(SDL_Gamepad *g, int16_t &cx, int16_t &cy) {
     return b;
 }
 
+// The filter and the smoothed edges on the finished screens; neither with the console's picture (pica::console_look).
+int shown_filter(const Settings &s) { return pica::console_look() ? int(FILTER_SHARP) : s.filter; }
+std::string shown_edges(const Settings &s) { return pica::console_look() ? "off" : s.post_aa; }
+
 SDL_ScaleMode scale_mode() {
     if (pica::redrawn_textures() && pica::gpu::active()) return SDL_SCALEMODE_LINEAR; // its outlines have no squares to keep
     // squares stay square, and an outline keeps its smooth edge
-    if (pica::text_look() != pica::TextLook::Console && settings().filter == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
-    switch (settings().filter) {
+    if (pica::text_look() != pica::TextLook::Console && shown_filter(settings()) == FILTER_NEAREST) return SDL_SCALEMODE_PIXELART;
+    switch (shown_filter(settings())) {
     case FILTER_SMOOTH: return SDL_SCALEMODE_LINEAR;
     case FILTER_NEAREST: return SDL_SCALEMODE_NEAREST;
     case FILTER_LCD:
     default: return SDL_SCALEMODE_PIXELART;
     }
 }
+
+// The window's last picture, kept to fade over the ones that follow.
+class PictureFade {
+public:
+    // Keeps what is drawn so far of the window's picture.
+    void keep(SDL_Renderer *r, uint64_t serial) {
+        forget();
+        whole_window(r, [&] {
+            if (SDL_Surface *shown = SDL_RenderReadPixels(r, nullptr)) {
+                before_ = SDL_CreateTextureFromSurface(r, shown);
+                SDL_DestroySurface(shown);
+            }
+        });
+        if (!before_) return;
+        SDL_SetTextureBlendMode(before_, SDL_BLENDMODE_BLEND);
+        clock_.start(SDL_GetTicksNS(), serial);
+    }
+    void draw(SDL_Renderer *r, uint64_t serial) {
+        if (!before_) return;
+        const float left = clock_.left(SDL_GetTicksNS(), serial);
+        if (left <= 0.0f) return forget();
+        SDL_SetTextureAlphaModFloat(before_, left);
+        whole_window(r, [&] { SDL_RenderTexture(r, before_, nullptr, nullptr); });
+    }
+    void forget() {
+        if (before_) SDL_DestroyTexture(std::exchange(before_, nullptr));
+    }
+
+private:
+    template <typename F> static void whole_window(SDL_Renderer *r, F &&f) {
+        int w = 0, h = 0;
+        SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+        SDL_GetRenderLogicalPresentation(r, &w, &h, &mode);
+        SDL_SetRenderLogicalPresentation(r, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        f();
+        SDL_SetRenderLogicalPresentation(r, w, h, mode);
+    }
+
+    SDL_Texture *before_ = nullptr;
+    FadeClock clock_;
+};
 
 // A picture of its window's shape, or nearly, fills it (fills_window); bars around the others.
 SDL_RendererLogicalPresentation whole_or_bars(SDL_Renderer *r, float w, float h) {
@@ -1700,7 +1753,8 @@ struct PhonePadArt {
     }
 };
 
-void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true, bool contrast = false) {
+void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geometry &geometry, const phone::Pad &pad, bool ff_active, float opacity, bool turbo_active = false, bool rewind_enabled = true, bool contrast = false,
+                    const phone::ShownWords *words = nullptr) {
     using phone_skin::Tone; using phone_skin::Shape;
     SDL_BlendMode blend;
     SDL_GetRenderDrawBlendMode(renderer, &blend);
@@ -1749,24 +1803,30 @@ void draw_phone_pad(SDL_Renderer *renderer, PhonePadArt &art, const phone::Geome
             body(Shape::Round,Tone::Sky,true,b.x+dx*b.rx*.58f,b.y+dy*b.ry*.58f,b.rx*.13f,b.ry*.13f);
         }
         if (*b.label) {
+            // With a word (phone_words.h), the letter is smaller and leaves it the room; the word takes the place of SELECT.
+            const float word=words?(*words)[b.control].alpha:0;
+            const float size=shape==Shape::Round?1-.42f*word:b.control==phone::Control::Select?1.0f:1-.2f*word;
+            const float shown=b.control==phone::Control::Select?opacity*(1-word):opacity;
+            const float at_x=b.control==phone::Control::L||b.control==phone::Control::R?b.x-b.rx*.66f*word:b.x;
+            const float at_y=shape==Shape::Round?b.y-b.ry*.5f*word:b.y;
             const float n=float(std::strlen(b.label));
             if (SDL_Texture *tex=art.label(renderer,b.label)) {
                 const auto rgb=phone_skin::colour(tone);
                 const bool face=b.control==phone::Control::A||b.control==phone::Control::B||b.control==phone::Control::X||b.control==phone::Control::Y;
                 if (contrast) SDL_SetTextureColorMod(tex,255,255,255);
                 else SDL_SetTextureColorMod(tex,held||!face?236:uint8_t(rgb[0]),held||!face?245:uint8_t(rgb[1]),held||!face?255:uint8_t(rgb[2]));
-                SDL_SetTextureAlphaModFloat(tex,opacity);
-                const float scale=std::min(b.rx*1.36f/tex->w,b.ry*.90f/tex->h);
+                SDL_SetTextureAlphaModFloat(tex,shown);
+                const float scale=size*std::min(b.rx*1.36f/tex->w,b.ry*.90f/tex->h);
                 const float w=tex->w*scale,h=tex->h*scale;
-                const SDL_FRect dst{b.x-w*.5f,b.y-h*.5f,w,h};
+                const SDL_FRect dst{at_x-w*.5f,at_y-h*.5f,w,h};
                 SDL_RenderTexture(renderer,tex,nullptr,&dst);
             } else {
                 // Older/failed font path remains readable.
-                const float scale=std::max(.5f,std::min(b.ry*1.08f/8,b.rx*1.62f/(8*n)));
+                const float scale=size*std::max(.5f,std::min(b.ry*1.08f/8,b.rx*1.62f/(8*n)));
                 float sx=1,sy=1; SDL_GetRenderScale(renderer,&sx,&sy);
                 SDL_SetRenderScale(renderer,sx*scale,sy*scale);
-                SDL_SetRenderDrawColorFloat(renderer,contrast?1.0f:.92f,contrast?1.0f:.97f,1,opacity);
-                SDL_RenderDebugText(renderer,b.x/scale-n*4,b.y/scale-4,b.label);
+                SDL_SetRenderDrawColorFloat(renderer,contrast?1.0f:.92f,contrast?1.0f:.97f,1,shown);
+                SDL_RenderDebugText(renderer,at_x/scale-n*4,at_y/scale-4,b.label);
                 SDL_SetRenderScale(renderer,sx,sy);
             }
         }
@@ -2420,6 +2480,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     layout.phone_enabled = phone_mode;
     phone::Pad phone_pad;
     PhonePadArt phone_art;
+    phone::ShownWords phone_words;
     bool phone_manual_hidden = false, phone_gamepad = false;
     uint64_t phone_last_touch = SDL_GetTicks();
     auto phone_fade = [&] {
@@ -3164,7 +3225,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 SDL_SetTextureScaleMode(draw_tex, mode);
                 SDL_RenderTexture(sub.renderer, draw_tex, nullptr, &dst);
             }
-            if (s.filter == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
+            if (shown_filter(s) == FILTER_LCD && !sub_post.fsr()) overlay_lcd_mask(sub.renderer, sub.lcd_mask, dst);
             if (sec == 1 && !mouse_touching) draw_button_play(sub.renderer, button_view, dst, 0.0f, sub.logical_w);
             if (sec == 1) draw_stylus_cursor(sub.renderer, stylus, mouse_touching, dst, 0.0f, sub.logical_w);
         }
@@ -3761,8 +3822,33 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     };
 
     // The pause menu, over the next frame of the game; at once when none comes soon, or during a goal replay.
+    // The game as on the 3DS and back, while it goes on (a trial: NTR_TRIALS=1, F10). Only the picture changes, no setting:
+    // pica::console_look. The last picture fades over the new ones; in a second window, the change is at once.
+    PictureFade look_fade;
+    auto set_console_look = [&](bool on) {
+        if (pica::console_look() == on) return;
+        pica::set_console_look(on);
+        post_passes.configure(post::aa_from_name(shown_edges(s)), false);
+        sub_post.configure(post::aa_from_name(shown_edges(s)), false);
+        restart_auto_res();
+        LOG("video: the picture %s", on ? "as on the 3DS" : "as in the settings");
+    };
+    auto console_look_tick = [&](bool live) { // the window's picture is drawn, without the notices
+        const uint64_t serial = screen_serial[layout.first];
+        const bool asked = console_look_asked.exchange(false, std::memory_order_relaxed);
+        if (!live || preview_st.asked) {
+            look_fade.forget();
+            if (pause_menu::is_open()) set_console_look(false); // the menu shows what its settings do
+            return;
+        }
+        look_fade.draw(renderer, serial);
+        if (!asked || !trials_shown() || phone_mode || goal_replay::active() || bench.running()) return;
+        look_fade.keep(renderer, serial);
+        set_console_look(!pica::console_look());
+    };
     auto open_menu = [&] {
         if (paused || preview_st.asked) return;
+        set_console_look(false);
         if (goal_replay::active()) {
             set_game_paused(true);
             return;
@@ -3854,8 +3940,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_hud_scale(float(s.hud_size) / 100.0f);
         pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
         pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
-        post_passes.configure(post::aa_from_name(s.post_aa), false);
-        sub_post.configure(post::aa_from_name(s.post_aa), false);
+        post_passes.configure(post::aa_from_name(shown_edges(s)), false);
+        sub_post.configure(post::aa_from_name(shown_edges(s)), false);
         SDL_ScaleMode sm = scale_mode();
         for (int i = 0; i < 2; i++)
             if (textures[i]) SDL_SetTextureScaleMode(textures[i], sm);
@@ -4727,6 +4813,38 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (live) menu_button = drawn;
         });
     };
+    // What each touch button does on the screen shown now: a trial (NTR_TRIALS=1). The pad makes them room, then they are
+    // drawn with the interface's letters, over it.
+    const bool phone_words_on = phone_mode && trials_shown();
+    bool phone_words_drawn = false; // on this picture: the window then needs no hints
+    auto update_phone_words = [&](bool pad_shown, float alpha) {
+        std::vector<pause_menu::TouchWord> out;
+        if (pad_shown) {
+            phone::WordScene scene;
+            const auto talk = game::dialogue_view::talk();
+            const auto place = game::field_menu::place();
+            scene.talking = talk != game::dialogue_view::Talk::None, scene.choosing = talk == game::dialogue_view::Talk::Choosing;
+            scene.menu = place == game::field_menu::Place::Lists, scene.field = place == game::field_menu::Place::Town;
+            scene.b_walks = scene.field && game::game_settings::now().b_walks;
+            phone::Words match{};
+            for (const auto &h : button_view.hints)
+                if (const auto c = phone::control_named(h.button); c != phone::Control::Count) match[size_t(c)] = h.text;
+            phone_words.update(double(SDL_GetTicksNS()) / 1e9, phone::words_of(scene, match), phone_pad);
+            for (const phone::Button &b : layout.phone_geometry.buttons) {
+                const auto &word = phone_words[b.control];
+                if (!word.text || word.alpha <= 0) continue;
+                const bool round = b.shape == phone::Shape::Round, alone = b.control == phone::Control::Select;
+                float x = 0, y = 0, edge_x = 0, edge_y = 0;
+                SDL_RenderCoordinatesToWindow(renderer, b.x, b.y, &x, &y);
+                SDL_RenderCoordinatesToWindow(renderer, b.x + b.rx, b.y + b.ry, &edge_x, &edge_y);
+                const float rx = edge_x - x, ry = edge_y - y;
+                out.push_back({word.text, round || alone ? x : x + rx * .2f, round ? y + ry * .24f : y,
+                               rx * (round ? 1.5f : alone ? 1.7f : 1.3f), ry * (round ? .95f : 1.5f), word.alpha * alpha, !s.high_contrast});
+            }
+        }
+        phone_words_drawn = !out.empty();
+        pause_menu::set_touch_words(std::move(out));
+    };
     // A page of the port in the place of one of the game's screens (game/pages.h), over the whole window: it has the
     // mouse, and the keyboard while a name is typed in its search. A picture of it stands while the game is stopped, as
     // for the dialogue box.
@@ -5256,6 +5374,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     report_problem();
                 if (!clockwork_debug_keys && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                     if (matches_shortcut_key(s, SC_PHOTO_MODE, int(e.key.scancode))) open_photo();
+                    if (e.key.scancode == SDL_SCANCODE_F10 && !goal_replay::switched_on()) console_look_asked.store(true, std::memory_order_relaxed);
                     // the goal replay's shortcut, while the notice offers it (or the menu's Photo page)
                     if (matches_shortcut_key(s, SC_GOAL_REPLAY, int(e.key.scancode)) && SDL_GetTicks() < replay_offer_until)
                         start_replay();
@@ -5699,8 +5818,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         // while skipping intermediate presents and cleanly fading/muting audio via AudioPacer.
         game::text_speed::set(s.text_speed);
         set_match_difficulty(s.match_difficulty);
-        game::ground::on.store(s.ground_marks, std::memory_order_relaxed);
-        pica::soft_shadows::on.store(s.soft_shadows, std::memory_order_relaxed);
+        game::ground::on.store(s.ground_marks && !pica::console_look(), std::memory_order_relaxed);
+        pica::soft_shadows::on.store(s.soft_shadows && !pica::console_look(), std::memory_order_relaxed);
         game::button_play::wanted.store(s.button_play, std::memory_order_relaxed);
         game::button_play::second_way.store(s.button_style != "first", std::memory_order_relaxed);
         set_screens(s.screens);
@@ -6104,7 +6223,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                     draw_page_surround(renderer, t, {src.x + left * k, src.y, (right - left) * k, src.h},
                                        {layout.rect[1].x + left * unit, layout.rect[1].y, (right - left) * unit, layout.rect[1].h}, layout.w, layout.h);
             }
-            if (s.filter == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
+            if (shown_filter(s) == FILTER_LCD && !post_passes.fsr()) overlay_lcd_mask(renderer, lcd_mask, layout.rect[i]);
             if (i == 1 && !page.shown) draw_menu_button(layout.rect[1], live);
             if (i == 1 && !mouse_touching) draw_button_play(renderer, button_view, layout.rect[1], layout.src[1].x, layout.src[1].w);
             const bool nothing = game_frames.load(std::memory_order_relaxed) < page.covered_until && game::pages::dark(); // black between two pages
@@ -6166,9 +6285,15 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             draw_second_window(paused, want_sub_capture ? &captured_sub_surf : nullptr);
         }
         if (live) note_picture();
+        console_look_tick(live);
+        pause_menu::set_touch_words({});
+        phone_words_drawn = false;
         if (phone_mode && live && !photo_st.active && !goal_replay::active() && !(page.shown && !page.view.behind))
-            if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f)
-                draw_phone_pad(renderer, phone_art, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind, s.high_contrast);
+            if (const float alpha = layout.phone_handle ? 1.0f : phone_fade() * s.touch_opacity / 100.0f; alpha > 0.0f) {
+                if (phone_words_on) update_phone_words(layout.phone_visible, phone_fade());
+                draw_phone_pad(renderer, phone_art, layout.phone_geometry, phone_pad, ff_active, alpha, turbo_latched, s.rewind, s.high_contrast,
+                               phone_words_on ? &phone_words : nullptr);
+            }
         if (phone_mode && goal_replay::active() && !photo_st.active) {
             phone::Geometry playback;
             for (const auto &b : phone::replay_buttons(layout.phone_geometry)) playback.buttons.push_back(b.button);
@@ -6371,7 +6496,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             // what the buttons do in a match, where the window shows nothing of the game
             std::vector<std::pair<int, const char *>> button_hints;
             Rect hints_area{};
-            if (!button_view.hints.empty()) {
+            if (!button_view.hints.empty() && !phone_words_drawn) { // else the touch buttons say it
                 const auto to_window = [&](float lx, float ly, float &wx, float &wy) {
                     SDL_RenderCoordinatesToWindow(renderer, lx, ly, &wx, &wy);
                 };
@@ -6394,7 +6519,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool hints_shown = !button_hints.empty();
             pause_menu::set_button_hints(std::move(button_hints), hints_area.x, hints_area.y, hints_area.w, hints_area.h);
             if (!active_toast.empty() || !hud_badge.empty() || ach_toast_ptr != nullptr || notice_shown > 0.0f ||
-                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn || fps_shown) {
+                goal_replay::active() || SDL_GetTicks() < replay_offer_until || speedrun_hud || hints_shown || match_drawn || fps_shown || phone_words_drawn) {
                 SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
                 pause_menu::render_hud_overlay(window, renderer, active_toast, hud_badge, ach_toast_ptr);
                 SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), main_presentation());
@@ -6715,7 +6840,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                         end_slow_offer();
                     }
                 }
-                const bool judged = !slow_skip && !s.resolution_auto && !env_scale_override && !bench.running() &&
+                const bool judged = !slow_skip && !pica::console_look() && !s.resolution_auto && !env_scale_override && !bench.running() &&
                                     !kernel::fixed_clock() && !paused && focus.any();
                 slow_skip = false;
                 int from = 0, to = 0;
@@ -6752,7 +6877,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
             }
         }
-        if (!bench.running() && s.resolution_auto && auto_res_configured && !env_scale_override &&
+        if (!bench.running() && !pica::console_look() && s.resolution_auto && auto_res_configured && !env_scale_override &&
             !kernel::fixed_clock() && !paused && !ff_active && focus.any()) {
             const pica::FrameTiming ft = pica::take_frame_timing();
             const int cur_top = top_frames.load(std::memory_order_relaxed);

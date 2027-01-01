@@ -170,6 +170,7 @@ struct State {
     // what the buttons do in a match (render_hud_overlay)
     std::vector<std::pair<int, const char *>> button_hints;
     ImVec2 hints_at{}, hints_size{};
+    std::vector<TouchWord> touch_words;
     match_hud::Scene match; // our own display of a match (render_hud_overlay)
     Action pending_action = Action::None;
 
@@ -4551,6 +4552,8 @@ void set_button_hints(std::vector<std::pair<int, const char *>> hints, float x, 
     g_st.hints_size = ImVec2(w, h);
 }
 
+void set_touch_words(std::vector<TouchWord> words) { g_st.touch_words = std::move(words); }
+
 float interface_scale() { return std::clamp(float(settings().ui_scale) / 100.0f, 0.75f, 2.0f); }
 
 void set_match(match_hud::Scene scene) { g_st.match = std::move(scene); }
@@ -5634,6 +5637,40 @@ bool hud_speedrun_wanted() {
 }
 
 namespace {
+// On three lines at most, and no word cut, except in a language that has no spaces.
+void draw_touch_word(ImDrawList *dl, const TouchWord &t) {
+    constexpr float kLine = 0.78f; // of the font's line, which has room above and below the letters
+    ImFont *const font = g_st.fonts.label;
+    const char *const word = ui::L(t.text);
+    const bool spaces = uint8_t(*word) < 0xE0;
+    for (float px = std::floor(t.h / kLine);; px -= 1) {
+        const auto width = [&](const char *a, const char *b) { return font->CalcTextSizeA(px, FLT_MAX, 0.0f, a, b).x; };
+        std::vector<std::string> lines(1);
+        for (const char c : text_lines::wrapped(word, t.w, width)) {
+            if (c == '\n') lines.emplace_back();
+            else lines.back() += c;
+        }
+        float widest = 0;
+        const auto measure = [&](const std::string &s) { widest = std::max(widest, width(s.data(), s.data() + s.size())); };
+        std::ranges::for_each(lines, measure);
+        for (const char *a = word; spaces && *a;) {
+            const size_t n = std::strcspn(a, " ");
+            measure(std::string(a, n));
+            a += n + (a[n] != 0);
+        }
+        const float h = float(lines.size()) * kLine * px;
+        if (px > 7 && (widest > t.w || lines.size() > 3 || h > t.h)) continue;
+        float y = t.y - h / 2 - (1 - kLine) * px / 2;
+        for (const std::string &s : lines) {
+            const ImVec2 at(std::floor(t.x - width(s.data(), s.data() + s.size()) / 2 + 0.5f), std::floor(y + 0.5f));
+            if (t.shadow) dl->AddText(font, px, ImVec2(at.x, at.y + std::max(1.0f, px * 0.06f)), faded(rgba(0, 0, 0, 0.6f), t.alpha), s.c_str());
+            dl->AddText(font, px, at, faded(IM_COL32_WHITE, t.alpha), s.c_str());
+            y += kLine * px;
+        }
+        return;
+    }
+}
+
 // What the buttons do in a match, as on the DS games: each with the key or the gamepad button bound to it, as
 // the device used last shows it; in a row when it fits, else one under the other, smaller if need be.
 void draw_button_hints(ImDrawList *dl) {
@@ -5740,7 +5777,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     const float card = card_shown();
     if (!g_st.initialized || g_st.open ||
         (toast.empty() && badge.empty() && !show_ach && !show_notice && !show_replay && !show_timer && card <= 0 && g_fps_counter < 0 &&
-         g_st.button_hints.empty() && !g_st.match.shown()))
+         g_st.button_hints.empty() && g_st.touch_words.empty() && !g_st.match.shown()))
         return;
 
     int win_w = 1280, win_h = 720;
@@ -5764,6 +5801,7 @@ void render_hud_overlay(SDL_Window *window, SDL_Renderer *renderer, const std::s
     ImDrawList *dl = ImGui::GetWindowDrawList();
     if (g_st.match.shown()) draw_match(dl, renderer, screen);
     if (!g_st.button_hints.empty()) draw_button_hints(dl);
+    for (const TouchWord &t : g_st.touch_words) draw_touch_word(dl, t);
     // the speedrun timer (Solo) and the last match's statistics card (12 s, sliding), as on DS
     const int corner = corner_index(settings().speedrun_corner);
     const float timer_foot = show_timer ? draw_speedrun_overlay(dl, screen, speedrun::timer(), corner) : 0;

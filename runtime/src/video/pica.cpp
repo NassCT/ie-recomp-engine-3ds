@@ -689,7 +689,7 @@ void look_at_atmosphere() {
     a.looked = true, a.deep = false;
     const auto hour = daylight_mode.load(std::memory_order_relaxed);
     const auto weather_now = weather_mode.load(std::memory_order_relaxed);
-    if (!daylight_supported()) return;
+    if (!daylight_supported() || console_look()) return;
     a.seconds = double(kernel::ticks()) / 268111856.0; // the game's clock: pauses hold it, fast-forward carries it
     if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
@@ -1737,11 +1737,11 @@ std::atomic<bool> redrawn_enabled{redrawn_by_env(false)};
 void set_smooth_textures(bool on) { smooth_textures_enabled.store(smooth_by_env(on), std::memory_order_relaxed); }
 
 void set_text_look(TextLook look) { text_look_now.store(look, std::memory_order_relaxed); }
-TextLook text_look() { return text_look_now.load(std::memory_order_relaxed); }
+TextLook text_look() { return console_look() ? TextLook::Console : text_look_now.load(std::memory_order_relaxed); }
 void set_redrawn_textures(bool on) { redrawn_enabled.store(redrawn_by_env(on), std::memory_order_relaxed); }
-bool redrawn_textures() { return redrawn_enabled.load(std::memory_order_relaxed); }
+bool redrawn_textures() { return !console_look() && redrawn_enabled.load(std::memory_order_relaxed); }
 
-bool smooth_textures() { return smooth_textures_enabled.load(std::memory_order_relaxed); }
+bool smooth_textures() { return console_look() || smooth_textures_enabled.load(std::memory_order_relaxed); }
 
 void record_command_timing(int64_t cmd_ns, int64_t raster_ns) {
     if (cmd_ns > 0) auto_cmd_ns.fetch_add(uint64_t(cmd_ns), std::memory_order_relaxed);
@@ -1776,7 +1776,7 @@ void run_command_list(uint32_t addr, uint32_t size) {
     clean_pictures::next_list();
     if (gpu::active()) gpu::begin_list();
     else tex_cache_begin_list();
-    if (rounding::enabled && !draws_off.load(std::memory_order_relaxed)) look_at_command_list(addr, size);
+    if (rounding::enabled && !console_look() && !draws_off.load(std::memory_order_relaxed)) look_at_command_list(addr, size);
     process_command_list(addr, size);
     rounding::known = rounding::cut = false;
     auto t1 = std::chrono::steady_clock::now();

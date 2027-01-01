@@ -77,6 +77,7 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | Game interface choice (`[video] interface`) | off, code kept (`NTR_INTERFACE`) | off, code kept (`NTR_INTERFACE=native`) | same | erased from older INI files on save; console's own screens are the only interface offered |
 | Live preview of the picture | yes | yes | fixed | replays the captured frame (`video/gx_capture.cpp`, `frontend/display_preview.h`). Since `0f06240` / `f34c3c5`: skips full VRAM readback for photo/preview captures (kept for file captures on `kind == 1`), refreshes `Pages::learn()` in place after commands including `kind == 1` (skipping `kind == 5`), uses 1 MiB slabs and single-resize copies, tightens linear-heap checks, and stops early when one screen repeats 3 times. Seen in game on Linux; not yet verified on Windows |
 | Phone layout, touch controls | Android | none | 3DS | no IE3 Android build yet |
+| Words on the touch controls (trial, `NTR_TRIALS=1`) | Android | none | same | `phone_words.h`: town, menu, dialogue, match; on a PC, `NTR_PHONE_CONTROLS=1` and `NTR_PHONE_SIZE=430x930` |
 
 **HUD size did nothing** (checked in game, 2026-12-23, at 60, 100 and 120 %). IE3 has no 2D edge
 panels matching the other game it came from. The option is gone from the pause menu and `hud_size`
@@ -116,7 +117,7 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | « Report a problem » (F8) | yes | yes | fixed | `[dump]` lines in the session log and a screenshot |
 | Shortcut help lines | only fast-forward, Auto-A, rewind, quick save / load, pause, report | same | fixed | extra lines removed |
 | ONLINE shortcuts | IE1 online | none | 3DS | multiplayer is IE1 first |
-| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 and G do nothing while photo mode and replays are off |
+| Default keys and buttons | Esc, Tab, F2, F, F3, R, F5, F9, F6, F7, F12, F11, P, F4, F8; R2 fast-forward, L2 rewind, sticks Touch / Tap | same | same | F10 and G do nothing while photo mode and replays are off; with `NTR_TRIALS=1`, F10 then shows the console's picture and back |
 | ZL / ZR on the triggers | none | none (keys 1 and 3 only) | fixed | IE3 never reads ZL / ZR (`ir:rst` is unused; `code.bin` opens only `hid:USER` and `hid:SPVR`) |
 
 ## Game

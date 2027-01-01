@@ -21,4 +21,7 @@ void state_loaded();
 // What the box shows now; false when it is closed, or the game's own is there. From the window's thread.
 bool shown(View &out);
 
+// The box, ours or the game's own. From the window's thread, as button_play::reading().
+Talk talk();
+
 } // namespace game::dialogue_view

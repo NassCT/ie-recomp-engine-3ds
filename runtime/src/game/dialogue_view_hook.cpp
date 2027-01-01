@@ -83,9 +83,14 @@ void update() {
     if (draw == Turn::Draw::Now) std::swap(view, now);
 }
 
+std::atomic<bool> installed{false};
+
 } // namespace
 
+Talk talk() { return installed.load(std::memory_order_acquire) ? talk(memory) : Talk::None; }
+
 void install() {
+    installed.store(true, std::memory_order_release);
     const char *off = std::getenv("NTR_DIALOGUE_BOX");
     if (off && std::strcmp(off, "0") == 0) return;
     hidden_sprites::add_source([](std::vector<int> &out) {

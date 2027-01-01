@@ -176,6 +176,7 @@ bool rewind_held() { return false; }
 
 namespace pica {
 int resolution_scale() { return 1; }
+bool console_look() { return false; }
 void requested_enhancement(int *margin, int *scale) {
     *margin = 0;
     *scale = 1;
