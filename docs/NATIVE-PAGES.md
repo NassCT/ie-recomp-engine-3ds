@@ -447,6 +447,30 @@ The result of a match comes back by `0x08B1E066` (1 won), with the round at `0x0
 put up for the StreetPass uses (+0x08, byte 8 is 27 or 29). "Play" answers the game's "Match n°1!" by itself. On the prizes the game takes A only after a new tournament (`0x08B1E06A`) or with experience won
 (+0x52C), and B only when neither: the page sends the one that works.
 
+## Extras of the title screen
+
+`game/bonus_page.cpp` reads three of the game's screens, `frontend/themed_bonus.h` draws them: the menu, the videos, the collection with its
+soundtrack. In the themes only. The videos themselves, the illustrations and "Surprise" (a scene, the prologue of the next game) stay the game's. The page moves the game's own choice in its
+memory, in its own order, then gives it A or B; the game's picture behind is not redrawn. Its offsets, in a screen:
+
+| Screen | At | What |
+|---|---|---|
+| menu, class `0xF3E628` | +0x60 | 5 waits, 6 and 7 leave |
+| | +0x64 | the line, which is the screen it opens: 2 videos, 7 collection, 8 surprise (*Ogre* alone) |
+| | +0x6A, 6B | 0: the collection, the surprise does not open |
+| videos, `0xF3F13C` | +0x0C | 9 waits, 10 starts one, 11 and 12 the video, 13 and 14 leave, below 9 it loads |
+| | +0x44, 48 | how many there are, then the same made even |
+| | +0xBC, CC | -> 116 bytes each (picture's number, file at +2, label at +12, title at +27); -> a byte each, 1 once seen |
+| | +0xC0, C4, C8 | the place in its 4 x 2, the first column, the video: place + 2 x column |
+| | +0xD0, D4 | the picture's number and "changed", for the other screen |
+| collection, `0xF403BC` | +0x78 | 18 its menu, 20 the illustrations' menu, 21 an illustration, 22 the soundtrack, 23 while it plays, 9 to 17 on the way, 27 to 30 fades around 21, 31 and 32 leave |
+| | +0x7C, 84 | the menu's line from 3, the illustrations' from 8 |
+| | +0x88, 8C, 84, 90 | the song: column and row in 5 x 4, 20 + its place, which of the three lists |
+| | +0xD8, DC | -> 144 bytes a song (title at +16); how many |
+| | +0xE0, E4 | what plays (100 x list + place, or -1); not 0: B does not stop it yet |
+
+The pictures are `menu_movview_cg_t/data/ie03o_mvup_eNN.arc`, cut to what is not empty. The collection of *Bomb* and *Lightning* has other lines and stays the game's.
+
 ## Training spots
 
 Two screens of the story, one page here: who trains the spot's stat, with its price and how far each can still go, then what
@@ -578,6 +602,9 @@ seen: a gamepad, Windows, the three editions, a table given by the story.
 Knock-out tournament, a save of chapter 2 beside its assistant, *Ogre*: the menu, a new one, match 1 started from the page, a win and a defeat, the prizes,
 giving up, saved in an empty place, opened again, overwritten, a savestate loaded on the page; the four themes, buttons and mouse, French and German. The
 results were put in memory: no match was played to its end. Not seen: a prize other than an item, a gamepad, Windows, *Bomb* and *Lightning*.
+
+The title's extras, *Ogre*: the four themes, buttons and mouse, a video played and back to it, songs played, changed and stopped, illustrations, savestates loaded
+on the videos and the soundtrack; French, German, Japanese. The game's own screens without a theme. Not seen: the credits from the list, *Bomb* and *Lightning*, a gamepad, a finger.
 
 All the pages in a row, in German and Japanese, at 1280x720, 960x720 and 640x480: words cut, and one step back to the menu. Each page of the
 field's menu was also opened, left and asked again 4, 12, 22 and 32 pictures after the button, during its fades: it always came back to the menu.

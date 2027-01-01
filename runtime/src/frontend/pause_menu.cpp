@@ -6278,6 +6278,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_friendly.h"
 #include "themed_name.h"
 #include "themed_map.h"
+#include "themed_bonus.h"
 #include "themed_dialogue.h"
 
 namespace frontend::pause_menu {
@@ -6328,6 +6329,7 @@ int render_page(SDL_Window *window, SDL_Renderer *renderer, const game::pages::V
         case Kind::Friendly: area = themed_friendly_page(renderer, view.friendly, mouse); break; // in the themes only
         case Kind::Name: area = themed_name_page(view.name, mouse); break; // in the themes only
         case Kind::Map: area = themed_map_page(renderer, view.map, mouse); break; // in the themes only
+        case Kind::Bonus: area = themed_bonus_page(renderer, view.bonus, mouse); break; // in the themes only
         case Kind::Menu: area = themed_menus() ? themed_field_menu(renderer, view.menu, mouse) : draw_field_menu(renderer, view.menu, mouse, float(w), float(h)); break;
         case Kind::None: break;
     }

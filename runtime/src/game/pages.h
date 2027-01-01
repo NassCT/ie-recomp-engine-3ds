@@ -7,6 +7,7 @@
 
 #include "binder_view.h"
 #include "blog_view.h"
+#include "bonus_view.h"
 #include "capsule_view.h"
 #include "cup_view.h"
 #include "equipment_view.h"
@@ -33,7 +34,7 @@
 
 namespace game::pages {
 
-enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Cup, Train, Capsule, Transfer, Lineup, Join, Friendly, Name, Map, Menu };
+enum class Kind { None, Team, Items, Equipment, Formation, Techniques, Save, Shop, Binder, Index, Blog, Records, Help, Shirts, Relations, Tournament, Cup, Train, Capsule, Transfer, Lineup, Join, Friendly, Name, Map, Bonus, Menu };
 
 struct View {
     Kind kind = Kind::None;
@@ -61,9 +62,10 @@ struct View {
     FriendlyView friendly;
     NameView name;
     MapView map;
+    BonusView bonus;
     FieldMenuView menu;
     bool behind = false; // the game says something in front of it: the mouse and the keys are not the page's
-    bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Cup || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Join || kind == Kind::Map || kind == Kind::Menu; } // which still looks at the stylus
+    bool over_a_menu() const { return kind == Kind::Capsule || kind == Kind::Cup || kind == Kind::Transfer || kind == Kind::Lineup || kind == Kind::Join || kind == Kind::Map || kind == Kind::Bonus || kind == Kind::Menu; } // which still looks at the stylus
     bool talks() const { return kind == Kind::Transfer && transfer.step == TransferStep::Said; } // a click anywhere goes on, for the game
     bool typing() const { return (kind == Kind::Name && name.ready) || (kind == Kind::Team && team.mode == TeamMode::Typing) || (kind == Kind::Index && index.mode == IndexMode::Typing); }
 };
