@@ -555,9 +555,26 @@ void test_text_speed() {
     CHECK(speed == kInstant);
     set("game");
     CHECK(speed == kGame);
-    CHECK(count(kGame, 40) == 40);
-    CHECK(count(kFast, 40) == 240 && count(kFast, 240) == 240 && count(kFast, -1) == -1);
-    CHECK(count(kInstant, 0) + 1000 < 0);
+    CHECK(count(kGame, 40, 20) == 40);
+    CHECK(count(kFast, 40, 20) == 240 && count(kFast, 240, 20) == 240 && count(kFast, -1, 20) == -1);
+    CHECK(count(kInstant, 0, 20) + 1000 < 0);
+    // the game's printer (ina_main3ogre + 0x3DE6C, step 3): every page ends, one of a single letter too
+    for (int s : {int(kGame), int(kFast), int(kInstant)}) {
+        for (int letters : {0, 1, 2, 3, 60}) {
+            int16_t n = 0;
+            int shown = 0, frames = 0;
+            for (bool full = false; !full && frames < 200; frames++) {
+                n = int16_t(count(s, n, letters) + 50);
+                if (n < 0) n = int16_t(letters * 100);
+                if (n > 100) {
+                    do shown++, n = int16_t(n - 100);
+                    while (shown < letters && n > 100);
+                }
+                full = shown >= letters;
+            }
+            CHECK(shown >= letters && (s != kInstant || frames <= 3));
+        }
+    }
     CHECK(writing(0x02, 3) && !writing(0x02, 4) && !writing(0x12, 3) && !writing(0x42, 3) && !writing(0, 3));
 }
 
