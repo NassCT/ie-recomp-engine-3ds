@@ -455,6 +455,31 @@ std::vector<AnchoredBox> anchored; // this frame's, cleared when the top screen'
 // them is part of a centered whole (a talk sprite's body after its face) and stays with it
 std::vector<AnchoredBox> centered;
 
+// One half of a band across the touch screen, drawn in two pieces that meet in the middle (Inazuma
+// Eleven 3's red "Entrée en frénésie !"): from one edge to the exact middle, with a strip of a
+// picture drawn out at least four times. A panel over half the screen has a picture of its size.
+bool half_band(const std::vector<const Vertex *> &tris, float ylo, float yhi) {
+    const TargetGeometry tg = current_target_geometry();
+    if (tg.screen != ScreenKind::Bottom || !(regs[TEX_CONFIG] & 1) || tris.size() != 6) return false; // one quad
+    const bool left = std::fabs(ylo + 1.0f) < 0.01f && std::fabs(yhi) < 0.005f;
+    const bool right = std::fabs(yhi - 1.0f) < 0.01f && std::fabs(ylo) < 0.005f;
+    if (!left && !right) return false;
+    // how much of the picture goes from one end of the piece to the other, by two corners at one
+    // height; past its border a picture held there (wrap modes 0 and 1) only draws that border out
+    const auto across = [](float from, float to, uint32_t size, uint32_t wrap) {
+        if ((wrap & 3) < 2) from = std::clamp(from, 0.0f, 1.0f), to = std::clamp(to, 0.0f, 1.0f);
+        return (to - from) * float(size);
+    };
+    for (const Vertex *a : tris)
+        for (const Vertex *b : tris)
+            if (std::fabs(a->a[POS + 1] - ylo) < 1e-4f && std::fabs(b->a[POS + 1] - yhi) < 1e-4f && std::fabs(a->a[POS] - b->a[POS]) < 1e-4f) {
+                const float texels = std::hypot(across(a->a[TEX0], b->a[TEX0], (regs[TEX0_DIM] >> 16) & 0x7FF, (regs[TEX0_PARAM] >> 12) & 7),
+                                                across(a->a[TEX0 + 1], b->a[TEX0 + 1], regs[TEX0_DIM] & 0x7FF, (regs[TEX0_PARAM] >> 8) & 7));
+                return texels * 4.0f <= (yhi - ylo) / 2.0f * float(tg.visible_h);
+            }
+    return false;
+}
+
 int side_of(const std::vector<const Vertex *> &tris) {
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
     for (const Vertex *t : tris) {
@@ -467,7 +492,7 @@ int side_of(const std::vector<const Vertex *> &tris) {
     bool at_side = ylo <= -0.97f || yhi >= 0.97f, at_top_or_bottom = xlo <= -0.97f || xhi >= 0.97f;
     // across the whole width (a banner along the bottom, a menu's title bar): it stretches to the
     // new edges, so it takes no side, and what's on it keeps to its own (an icon at the banner's end)
-    if (ylo <= -0.95f && yhi >= 0.95f) {
+    if ((ylo <= -0.95f && yhi >= 0.95f) || half_band(tris, ylo, yhi)) {
         stats.anchor = 0;
         draw_geom = {true, xlo, xhi, ylo, yhi, 0, 0, false, true, true};
         return 0;
