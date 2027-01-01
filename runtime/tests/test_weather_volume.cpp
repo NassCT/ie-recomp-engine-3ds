@@ -1,7 +1,7 @@
 // The trial of the weather that knows the scenery: the map of heights, the way back from the picture to the world, the
 // mist that goes around a wall and a walker, the rain that stops at a roof, the numbers of the triangles.
 #undef NDEBUG
-#include "video/weather_volume.h"
+#include "video/snow_cover.h"
 
 #include <cassert>
 #include <cstdio>
@@ -234,5 +234,36 @@ int main() {
     assert(wetness(1, at += 30) > .3f && pond.wet() < .5f); // the time spent in a menu counts
     pond.pass("mr20b05", .6f, true, at += 1);
     assert(pond.wet() == .8f && pond.depth(land, 100, 100) == -1); // elsewhere, where it was raining already
+
+    // the snow that lies: on what faces up, not on a wall nor on a person, nor under a roof, half on leaves; it thaws faster in the rain
+    w::Left snow;
+    assert(snow.pass("mr02b07", 1, false, 10, 90, 150) && snow.much() == 0);
+    assert(!snow.pass("mr02b07", 1, false, 55, 90, 150) && std::fabs(snow.much() - .5f) < .01f);
+    w::Left thaws = snow;
+    snow.pass("mr02b07", 0, false, 65, 90, 150), thaws.pass("mr02b07", 0, false, 65, 90, 40);
+    assert(snow.much() > thaws.much() && thaws.much() > 0);
+    w::Volume white;
+    white.snow.pass("mr02b07", 1, true, 10, 90, 150);
+    white.relief.begin(w::Plot::around(100, 0), 0);
+    const auto covered = [&](P p, P q, P o, bool leaves = false) {
+        w::Volume::Shape one{};
+        one.at = {p, q, o}, one.ahead = true;
+        white.seen = {one};
+        float share = 0;
+        w::snow_cover(white, c, {.snow = 1}, {}, [&](const w::Volume::Shape &) { return leaves; }, [&](const w::Volume::Shape &, const w::Corner (&k)[3], const float (&)[3][2]) {
+            for (const w::Corner &x : k) {
+                for (float v2 : x.rgba) assert(v2 >= 0 && v2 <= 1);
+                share = std::max(share, x.rgba[3]);
+            }
+        });
+        return share;
+    };
+    const float full = covered({90, 0, -10}, {110, 0, -10}, {100, 0, 10});
+    assert(full > .7f && covered({94, 0, -6}, {104, 0, -6}, {94, 8, -6}) == 0 && covered({97.5f, 0, -1}, {98.5f, 0, -1}, {98, 1.2f, -1.9f}) == 0);
+    const float leafy = covered({90, 4, -10}, {110, 4, -10}, {100, 4, 10}, true);
+    assert(leafy > .3f && leafy < .6f * full);
+    quad(white.relief, {80, 6, -20}, {120, 6, -20}, {120, 6, 20}, {80, 6, 20});
+    assert(covered({96, 0, -4}, {104, 0, -4}, {100, 0, 4}) == 0);
+    white.snow.clear();
     std::puts("weather volume: ok");
 }
