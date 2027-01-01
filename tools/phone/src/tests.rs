@@ -55,6 +55,7 @@ fn synthetic_elf() -> Vec<u8> {
 
 struct FakeCompiler { calls: AtomicUsize }
 impl Compiler for FakeCompiler {
+    fn id(&self)->Result<String> { Ok("fake 1".into()) }
     fn compile(&self,args:&[String])->Result<()> {
         self.calls.fetch_add(1,Ordering::Relaxed);
         let mut b = synthetic_elf(); put16(&mut b,16,1);
@@ -98,6 +99,7 @@ fn preparation_cancels_then_resumes_without_copying_cart() {
     assert_eq!(m["library_sha256"],sha_file(&module.join(LIBRARY)).unwrap());
     assert!(!work.join("extracted").exists());
     assert!(!work.join("gen").exists());
+    assert!(work.join("obj/ie3ogre").is_dir());
     assert!(cc.calls.load(Ordering::Relaxed)>=previous);
     let count=cc.calls.load(Ordering::Relaxed);
     // Simulate process death after the ready directory was atomically committed
@@ -141,7 +143,7 @@ fn corrupt_generated_ready_is_retained_and_explicit_retry_prepares_new_result() 
     fs::write(installed.join("module"),b"old installed module").unwrap();
     fs::write(saves.join("save"),b"old save").unwrap();
     prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
-    assert!(cc.calls.load(Ordering::Relaxed)>before);
+    assert_eq!(cc.calls.load(Ordering::Relaxed),before,"its objects are good: linked again");
     let entries=fs::read_dir(work.join("rejected-ready/ie3ogre")).unwrap().collect::<io::Result<Vec<_>>>().unwrap();
     assert_eq!(entries.len(),1);
     let rejected=entries[0].path();
@@ -167,6 +169,7 @@ fn nonseekable_document_is_rejected() {
 fn interrupted_object_never_becomes_a_cache_hit() {
     struct Interrupted;
     impl Compiler for Interrupted {
+        fn id(&self)->Result<String> { Ok("fake 1".into()) }
         fn compile(&self,args:&[String])->Result<()> {
             let mut b=synthetic_elf(); put16(&mut b,16,1);
             fs::write(args.last().unwrap(),&b[..20])?; // valid ELF header, otherwise incomplete
@@ -178,7 +181,7 @@ fn interrupted_object_never_becomes_a_cache_hit() {
     let cart=root.join("synthetic.cxi"); fs::write(&cart,synthetic_cart()).unwrap();
     let file=File::open(&cart).unwrap(); let work=root.join("work"); let hash="a".repeat(64);
     assert!(matches!(prepare(&Interrupted,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true),Err(Error::Stopped)));
-    let names:Vec<_>=fs::read_dir(work.join("obj")).unwrap().map(|e|e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let names:Vec<_>=fs::read_dir(work.join("obj/ie3ogre")).unwrap().map(|e|e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(!names.is_empty()); assert!(names.iter().all(|n|n.ends_with(".o.part")));
     let cc=FakeCompiler{calls:AtomicUsize::new(0)};
     prepare(&cc,&pack_path,file.as_raw_fd(),&work,&hash,1,&mut |_,_|true).unwrap();
@@ -187,7 +190,7 @@ fn interrupted_object_never_becomes_a_cache_hit() {
 }
 
 #[test]
-fn measured_compile_units_bytes_and_structurally_accepted_cache() {
+fn measured_compile_units_bytes_and_verified_cache() {
     let root=temp("measured");
     let pack_path=root.join("pack"); pack(&pack_path);
     let work=root.join("work");
@@ -198,7 +201,7 @@ fn measured_compile_units_bytes_and_structurally_accepted_cache() {
     let bytes = source_files(&pack_path,&work).unwrap().iter().map(|p| p.metadata().unwrap().len()).sum();
     let cc=FakeCompiler{calls:AtomicUsize::new(0)};
     let mut measurements=Vec::new();
-    compile_files(&cc,&pack_path,&work,2,&mut |_,_|true,&mut |m| { measurements.push(m); true }).unwrap();
+    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),2,&mut |_,_|true,&mut |m| { measurements.push(m); true }).unwrap();
     assert_eq!(measurements[0], CompileMeasurement::new(expected,bytes));
     assert_eq!(measurements.last().unwrap().completed,expected);
     assert_eq!(measurements.last().unwrap().source_bytes_done,bytes);
@@ -206,7 +209,7 @@ fn measured_compile_units_bytes_and_structurally_accepted_cache() {
     assert!(measurements.windows(2).all(|p| p[0].completed<=p[1].completed && p[0].source_bytes_done<=p[1].source_bytes_done));
     assert_eq!(cc.calls.load(Ordering::Relaxed),expected as usize);
     let mut reuse=Vec::new();
-    compile_files(&cc,&pack_path,&work,1,&mut |_,_|true,&mut |m| { reuse.push(m); true }).unwrap();
+    compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { reuse.push(m); true }).unwrap();
     assert_eq!(reuse.last().unwrap().completed,expected);
     assert_eq!(reuse.last().unwrap().reused,expected);
     assert_eq!(reuse.last().unwrap().source_bytes_done,bytes);
@@ -223,19 +226,56 @@ fn measured_cancellation_before_workers_and_failure_never_count_done() {
     fs::write(work.join("gen/start.c"), b"void start(void) {}").unwrap();
     let cc=FakeCompiler{calls:AtomicUsize::new(0)};
     let mut observed=Vec::new();
-    let result=compile_files(&cc,&pack_path,&work,1,&mut |_,_|true,&mut |m| { observed.push(m); false });
+    let result=compile_files(&cc,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { observed.push(m); false });
     assert!(matches!(result,Err(Error::Stopped)));
     assert_eq!(observed.len(),1);
     assert_eq!(observed[0].completed,0);
     assert_eq!(cc.calls.load(Ordering::Relaxed),0);
     struct FailingCompiler;
     impl Compiler for FailingCompiler {
+        fn id(&self)->Result<String> { Ok("fake 1".into()) }
         fn compile(&self,_:&[String])->Result<()> { Err(Error::Failed("synthetic compile failure".into())) }
         fn link(&self,_:&[String])->Result<()> { panic!("failed compile must not link") }
     }
     let mut failed=Vec::new();
-    let result=compile_files(&FailingCompiler,&pack_path,&work,1,&mut |_,_|true,&mut |m| { failed.push(m); true });
+    let result=compile_files(&FailingCompiler,&pack_path,&work,&work.join("obj/ie3ogre"),1,&mut |_,_|true,&mut |m| { failed.push(m); true });
     assert!(matches!(result,Err(Error::Failed(_))));
     assert!(failed.iter().all(|m| m.completed==0 && m.source_bytes_done==0));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The app is updated: another kit, the same compiler. Only what changed is compiled.
+#[test]
+fn a_new_kit_takes_the_objects_of_the_one_before() {
+    struct Named<'a>(&'a FakeCompiler, &'a str);
+    impl Compiler for Named<'_> {
+        fn id(&self)->Result<String> { Ok(self.1.into()) }
+        fn compile(&self,args:&[String])->Result<()> { self.0.compile(args) }
+        fn link(&self,args:&[String])->Result<()> { self.0.link(args) }
+    }
+    let root=temp("new-kit"); let pack_path=root.join("pack"); pack(&pack_path);
+    let cart=root.join("synthetic.cxi"); fs::write(&cart,synthetic_cart()).unwrap();
+    let file=File::open(&cart).unwrap(); let work=root.join("work");
+    let cc=FakeCompiler{calls:AtomicUsize::new(0)};
+    let compiled=|compiler:&str,kit:&str| {
+        let before=cc.calls.load(Ordering::Relaxed);
+        prepare(&Named(&cc,compiler),&pack_path,file.as_raw_fd(),&work,&kit.repeat(64),1,&mut |_,_|true).unwrap();
+        fs::remove_dir_all(work.join("module-ie3ogre")).unwrap(); // the app took it
+        cc.calls.load(Ordering::Relaxed)-before
+    };
+    let whole=compiled("cc 1","a");
+    assert!(whole>2);
+    fs::write(work.join("obj/ie3ogre/gone.o"),b"of C that is no longer made").unwrap();
+    assert_eq!(compiled("cc 1","b"),0);
+    assert!(!work.join("obj/ie3ogre/gone.o").exists());
+    fs::write(pack_path.join("arm_ops.c"),"void sample3(void) {}\n").unwrap();
+    assert_eq!(compiled("cc 1","c"),1);
+    // A bit turned over on the disk, in a file that still looks like an object.
+    let object=work.join("obj/ie3ogre/module.o");
+    let mut bytes=fs::read(&object).unwrap(); *bytes.last_mut().unwrap()^=1; fs::write(&object,bytes).unwrap();
+    assert_eq!(compiled("cc 1","c"),1);
+    assert_eq!(compiled("cc 2","c"),whole);
+    fs::write(pack_path.join("compile.txt"),"-I{gen}\n-O1\n").unwrap();
+    assert_eq!(compiled("cc 2","c"),whole);
     fs::remove_dir_all(root).unwrap();
 }

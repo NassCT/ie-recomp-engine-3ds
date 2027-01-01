@@ -13,6 +13,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Le retour en arrière d'IE3 coûte moins** : il notait l'état du jeu quinze fois par seconde en interrompant le jeu à chaque page de mémoire touchée ; trois fois moins d'interruptions, et moins de mémoire relue pour rien. En match, sur le PC de test : environ un dixième de calcul du jeu en moins. Rien ne change pour le joueur. Pas mesuré sur téléphone.
 - **Corrigé : le retour en arrière coupé dans les réglages restait actif** jusqu'à l'ouverture du menu pause.
 - **Techniques d'IE3 sans carte graphique** : les personnages et les effets en 3D se préparent environ 10 % plus vite, soit 3 à 5 % sur tout le dessin ; l'image est la même au bit près. Pas mesuré sur téléphone.
+- **Android : après une mise à jour, seul ce qui a changé est recompilé** (feuille de route 2.7.e). Les morceaux du jeu déjà compilés sont gardés (35 Mo) et repris seulement si le compilateur, les réglages et le code sont les mêmes ; au moindre doute, ils sont refaits. Mesuré sur un PC avec les mêmes étapes : 13 s au lieu de 168, jeu identique à l’octet près. Pas encore mesuré sur un téléphone.
 
 ### Ajouté
 - **Le son ne coupe plus lors d’un à-coup** (feuille de route 7.6), comme IE1/IE2 : il continue sur sa lancée, sans changer de hauteur, au lieu de s’arrêter. Le son d’IE3 était déjà séparé de l’image : mesuré sans coupure jusqu’à 7 images par seconde, avant comme après. Rien ne change, au bit près, quand tout va bien (`runtime/src/audio/sound_stretch.h`).
