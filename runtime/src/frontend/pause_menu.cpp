@@ -136,6 +136,8 @@ struct State {
     std::string active_renderer;
     int auto_res_scale = 0;
     bool last_was_gamepad = false;
+    SDL_JoystickID last_pad = 0;
+    bool pad_gone = false; // said by the menu until something is pressed
     bool last_was_stylus = false; // the mouse or a finger, on the game
     SDL_GamepadType detected_pad_type = SDL_GAMEPAD_TYPE_STANDARD;
     Callbacks cb;
@@ -4397,11 +4399,13 @@ void footer(ImDrawList *dl, ImVec2 lo, ImVec2 hi, float side) {
     }
     // as on the DS games: a failed write of the settings file is said in red instead
     const bool write_failed = settings().write_failed;
-    const char *status = write_failed ? ui::L("Could not write the settings file") : ui::L("Saved automatically");
+    const char *status = write_failed    ? ui::L("Could not write the settings file")
+                         : g_st.pad_gone ? ui::L("Gamepad unplugged")
+                                         : ui::L("Saved automatically");
     const ImVec2 ss = text_size(g_st.fonts.text, 12, status);
     if (x + ss.x < hi.x - side)
         text_at(dl, g_st.fonts.text, 12, ImVec2(hi.x - side - ss.x, cy - ss.y / 2),
-                write_failed ? g_look && !orange_look() ? g_look->red : rgba(255, 120, 120) : ink, status);
+                write_failed || g_st.pad_gone ? g_look && !orange_look() ? g_look->red : rgba(255, 120, 120) : ink, status);
 }
 
 // A confirmation (Restart, Quit, Restore this page): the launcher's panel, its title, the
@@ -4630,6 +4634,8 @@ static void track_nav_ring(const SDL_Event &e) {
 
 void track_input_device(const SDL_Event &e) {
     track_nav_ring(e);
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN ||
+        e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) g_st.pad_gone = false;
     // The stylus of the game: a click or a finger on it. The right button only moves the small screen.
     if (!g_st.open && ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) || e.type == SDL_EVENT_FINGER_DOWN))
         g_st.last_was_stylus = true;
@@ -4638,12 +4644,16 @@ void track_input_device(const SDL_Event &e) {
         g_st.last_was_stylus = false;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         g_st.last_was_gamepad = false;
+    } else if (e.type == SDL_EVENT_FINGER_DOWN) {
+        g_st.last_pad = 0; // put down: it may go
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         g_st.last_was_gamepad = true;
+        g_st.last_pad = e.gbutton.which;
         SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gbutton.which);
         if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
     } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000) {
         g_st.last_was_gamepad = true;
+        g_st.last_pad = e.gaxis.which;
         SDL_GamepadType t = SDL_GetGamepadTypeForID(e.gaxis.which);
         if (t != SDL_GAMEPAD_TYPE_UNKNOWN) g_st.detected_pad_type = t;
     }
@@ -4683,6 +4693,12 @@ int chosen_state_slot() { return g_st.chosen_slot; }
 void refresh_state_slots() { g_st.slots_stale = true; }
 
 bool is_open() { return g_st.open; }
+
+bool gamepad_gone(SDL_JoystickID pad) {
+    if (!g_st.last_was_gamepad || g_st.last_pad != pad) return false;
+    g_st.last_was_gamepad = false;
+    return g_st.pad_gone = true;
+}
 
 void set_open(bool open) {
     const bool opening = open && !g_st.open;

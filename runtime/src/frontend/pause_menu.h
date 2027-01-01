@@ -123,6 +123,8 @@ void ask_quit(); // the question of Quit: at once in the open menu, else as soon
 void open_game_page();
 
 bool is_open();
+// A gamepad is unplugged: true when the player was holding it (used last, no key nor click since), which the menu then says.
+bool gamepad_gone(SDL_JoystickID pad);
 void set_open(bool open);
 bool is_capturing_binding();
 

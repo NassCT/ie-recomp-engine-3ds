@@ -1042,10 +1042,11 @@ endif()
 
 add_executable(test_achievements
     runtime/tests/test_achievements.cpp
+    runtime/src/log.cpp
     runtime/src/frontend/achievements.cpp
     runtime/src/frontend/ie3_save.cpp
 )
-target_include_directories(test_achievements PRIVATE runtime/src)
+target_include_directories(test_achievements PRIVATE runtime/src runtime/include)
 target_compile_definitions(test_achievements PRIVATE CLOCKWORK_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(test_achievements PRIVATE Threads::Threads)
 if(WIN32)

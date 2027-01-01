@@ -183,6 +183,7 @@ struct Settings {
     bool ie_ini_active = false;
     std::filesystem::path ie_ini_path;
     mutable IniFile ie_ini;
+    safe_file::State ie_ini_state = safe_file::State::Missing; // as it was found at the start
     bool ie_ini_unread = false; // it exists but could not be read: never written over with the defaults
 
     Settings() { reset_controls(); }

@@ -158,12 +158,17 @@ void IniFile::parse(const std::string &text) {
 }
 
 bool IniFile::load(const std::filesystem::path &path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    parse(ss.str());
+    std::string text;
+    if (!safe_file::read(path, text)) return false;
+    parse(text);
     return true;
+}
+
+safe_file::State IniFile::load_kept(const std::filesystem::path &path, bool keep) {
+    std::string text;
+    const safe_file::State state = safe_file::load(path, text, safe_file::whole_ini, keep);
+    if (state != safe_file::State::Missing) parse(state == safe_file::State::Lost ? std::string() : text);
+    return state;
 }
 
 std::string IniFile::serialize() const {
@@ -181,35 +186,7 @@ std::string IniFile::serialize() const {
 }
 
 bool IniFile::save(const std::filesystem::path &path) const {
-    std::error_code ec;
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    std::filesystem::path tmp = path;
-    tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        std::string data = serialize();
-        f.write(data.data(), std::streamsize(data.size()));
-        f.flush();
-        if (!f.good()) {
-            f.close();
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-    }
-#ifdef _WIN32
-    if (!MoveFileExW(tmp.wstring().c_str(), path.wstring().c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-#else
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-#endif
-    return true;
+    return safe_file::write(path, serialize(), safe_file::Flush::No); // one a step of a slider; there is a good copy
 }
 
 bool IniFile::has(const std::string &section, const std::string &key) const {
@@ -932,7 +909,8 @@ void propagate_ie3_controls(const std::filesystem::path &saved_path, const IeCon
         std::filesystem::path sibling = dir / name;
         if (!std::filesystem::is_regular_file(sibling, ec)) continue;
         IniFile other;
-        if (!other.load(sibling)) continue;
+        const safe_file::State found = other.load_kept(sibling, false); // a slider's every step comes here
+        if (found == safe_file::State::Missing || found == safe_file::State::Lost) continue;
         other.set("ui", "button_icons", v.button_icons);
         store_accessibility(other, v);
         other.set("keyboard", "by_position", v.keys_by_position ? "true" : "false");
