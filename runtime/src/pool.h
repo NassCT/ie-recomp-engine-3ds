@@ -25,7 +25,7 @@ public:
         lanes_ = 1;
         for (int i = 1; i < target; i++) {
             try {
-                workers_.emplace_back([this, i] { work(i); });
+                workers_.emplace_back([this] { work(); });
                 lanes_++;
             } catch (const std::system_error &) {
                 break;
@@ -58,25 +58,21 @@ public:
         }
     }
 
-    // Runs `fn(lane, total_lanes)` across [0, total_lanes) and waits for all lanes to finish.
-    // Falls back to synchronous execution on the caller if single-lane or already shut down.
+    // Runs `fn(lane, total_lanes)` for each lane in [0, total_lanes) and waits for all of them. Each lane is taken by
+    // whoever is free, the caller included: a worker whose core another program holds does not keep the rest waiting,
+    // unless it had already begun. Falls back to the caller alone with a single lane or once shut down.
     void run_lanes(const std::function<void(int, int)> &fn) {
         std::lock_guard dlk(dispatch_lock_);
-        int active_lanes = 1;
         {
             std::lock_guard lk(lock_);
-            if (stop_ || lanes_ <= 1 || workers_.empty()) {
-                active_lanes = 1;
-            } else {
-                active_lanes = lanes_;
+            if (!stop_ && lanes_ > 1 && !workers_.empty()) {
                 job_ = &fn;
-                job_lanes_ = active_lanes;
-                pending_ = active_lanes - 1;
-                generation_++;
+                job_lanes_ = pending_ = lanes_;
+                next_lane_ = 0;
                 wake_.notify_all();
             }
         }
-        if (active_lanes == 1) {
+        if (!job_) { // only this function writes it, one call at a time
             fn(0, 1);
             return;
         }
@@ -84,11 +80,14 @@ public:
             Pool &pool;
             ~WaitGuard() {
                 std::unique_lock lk(pool.lock_);
+                pool.pending_ -= pool.job_lanes_ - pool.next_lane_; // those nobody took: `fn` threw
+                pool.next_lane_ = pool.job_lanes_;
                 pool.done_.wait(lk, [&] { return pool.pending_ == 0; });
                 pool.job_ = nullptr;
             }
         } guard{*this};
-        fn(0, active_lanes);
+        std::unique_lock lk(lock_);
+        while (next_lane_ < job_lanes_) run_next(lk);
     }
 
     // Splits [0, count) evenly across lanes and invokes `fn(begin, end)` for non-empty slices.
@@ -107,29 +106,36 @@ public:
     }
 
 private:
-    void work(int lane) {
-        uint64_t seen = 0;
-        for (;;) {
-            const std::function<void(int, int)> *fn = nullptr;
-            int total_lanes = 1;
-            {
-                std::unique_lock lk(lock_);
-                wake_.wait(lk, [&] { return stop_ || generation_ != seen; });
-                if (generation_ == seen) return; // stop_ is set and no unconsumed batch remains
-                seen = generation_;
-                fn = job_;
-                total_lanes = job_lanes_;
+    // Takes the next lane of the job and runs it; `lk` holds `lock_`, given back meanwhile.
+    void run_next(std::unique_lock<std::mutex> &lk) {
+        struct Done {
+            Pool &pool;
+            std::unique_lock<std::mutex> &lk;
+            ~Done() {
+                lk.lock();
+                if (--pool.pending_ == 0) pool.done_.notify_all();
             }
-            if (fn) (*fn)(lane, total_lanes);
-            std::lock_guard lk(lock_);
-            if (--pending_ == 0) done_.notify_all();
+        };
+        const int lane = next_lane_++, total_lanes = job_lanes_;
+        const auto &fn = *job_;
+        lk.unlock();
+        Done done{*this, lk};
+        fn(lane, total_lanes);
+    }
+
+    void work() {
+        std::unique_lock lk(lock_);
+        for (;;) {
+            wake_.wait(lk, [&] { return stop_ || next_lane_ < job_lanes_; });
+            if (next_lane_ >= job_lanes_) return; // stop_ is set and nothing is left to take
+            run_next(lk);
         }
     }
 
     int lanes_ = 1;
-    int job_lanes_ = 1;
-    int pending_ = 0;
-    uint64_t generation_ = 0;
+    int job_lanes_ = 0;
+    int next_lane_ = 0; // of the job: the lanes from here on are not taken yet
+    int pending_ = 0;   // lanes not finished, taken or not
     bool stop_ = false;
     std::atomic<bool> stopped_{false};
     const std::function<void(int, int)> *job_ = nullptr;
