@@ -1,6 +1,7 @@
 """training.py [seconds] [match.py options]: plays a course of a training centre (rooms with a chest or a match,
 doors that open once the room is done), from any of its rooms, until the course is over. Prints each room.
 Usage (with IE3_PLAY_SESSION set, inside the course): training.py 90"""
+import os
 import random
 import subprocess
 import sys
@@ -77,7 +78,10 @@ def page(n=30):
         if m.get_state()["mgr"] == "Play":
             print("match", flush=True)
             m.send(["draw 0"])  # many times faster without a graphics card
-            subprocess.run([sys.executable, str(HERE / "match.py"), "900"] + again, check=False)
+            small = not m.get_state()["vt30"].endswith("11v11")
+            striker = small and os.environ.get("IE3_PLAY_STRIKER")  # as walkxy.py: mini.py at the buttons
+            how = ["mini.py", striker, "400"] if striker else ["match.py", "900", *again]
+            subprocess.run([sys.executable, str(HERE / how[0]), *how[1:]], check=False)
             m.send(["draw 1", "wait 60g"])
         im = picture()
         if im.getpixel((20, 60))[0] > 90 or im.getpixel((20, 60))[1] < 40:  # a flash, a black screen: not the plan
