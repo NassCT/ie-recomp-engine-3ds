@@ -450,8 +450,9 @@ put up for the StreetPass uses (+0x08, byte 8 is 27 or 29). "Play" answers the g
 ## Extras of the title screen
 
 `game/bonus_page.cpp` reads three of the game's screens, `frontend/themed_bonus.h` draws them: the menu, the videos, the collection with its
-soundtrack. In the themes only. The videos themselves, the illustrations and "Surprise" (a scene, the prologue of the next game) stay the game's. The page moves the game's own choice in its
-memory, in its own order, then gives it A or B; the game's picture behind is not redrawn. Its offsets, in a screen:
+soundtrack. In the themes only. The videos themselves, the illustrations and "Surprise" (a scene, the prologue of the next game) stay the game's. The page moves the
+game's own lines; the chosen video or song, in an order of its own, it writes in the game's memory, then gives A or B. The videos' pictures behind are not redrawn then: a
+theme taken off there makes the game load them again (state 12). Its offsets, in a screen:
 
 | Screen | At | What |
 |---|---|---|

@@ -90,24 +90,26 @@ protected:
         from_ = screen;
         ask_cartridge(game);
         if (std::exchange(beep_, false) && news == News::None) sound(game, kMoved);
+        if (news != News::None) want_ = -1;
         look(game, news);
     }
 
-    // One of a short list: where the keys and the mouse take it. A click opens it too.
-    uint32_t menu(const Input &in, int line, int lines, int &to) {
-        to = line;
-        if (in.area >= kBonusLine && in.area < kBonusLine + lines) return to = in.area - kBonusLine, uint32_t(team::kA);
-        if (in.area == kBonusOk || in.pressed & team::kA) return team::kA;
+    // One of a short list, which the game moves itself: its lines are one under the other, the cards side by side. A click
+    // opens it too, once it is there.
+    uint32_t menu(const Input &in, int line, int lines) {
+        if (in.area >= kBonusLine && in.area < kBonusLine + lines) want_ = in.area - kBonusLine;
+        else if (in.area >= 0 || in.pressed) want_ = -1;
+        if (want_ >= 0 && want_ != line) return want_ > line ? team::kDown : team::kUp;
+        if (std::exchange(want_, -1) >= 0 || in.area == kBonusOk || in.pressed & team::kA) return team::kA;
         if (in.area == kBonusBack || in.pressed & team::kB) return team::kB;
-        // The cards are side by side; the game's own lines are one under the other.
         const bool next = in.area == kBonusNext || in.repeated & (team::kRight | team::kDown), previous = in.area == kBonusPrevious || in.repeated & (team::kLeft | team::kUp);
-        if (next != previous) to = (line + (next ? 1 : lines - 1)) % lines, moved();
-        return 0;
+        return next == previous ? 0 : next ? team::kDown : team::kUp;
     }
 
     uint32_t from_ = 0;
 
 private:
+    int want_ = -1; // the line clicked, on its way
     bool beep_ = false;
 };
 
@@ -123,12 +125,7 @@ private:
     bool waits() const { return byte(kMenu.state) == kMenu.ready && !moving(); }
 
     uint32_t gives(uint32_t, const Input &in) override {
-        if (!waits()) return 0;
-        const int line = this->line();
-        int to = line;
-        const uint32_t key = menu(in, line, lines(), to);
-        if (to != line) put(kLine, uint32_t(kGoes[to]));
-        return key;
+        return waits() ? menu(in, line(), lines()) : 0;
     }
     int line() const {
         const int goes = int(at(kLine));
@@ -245,7 +242,12 @@ private:
         return made_emblem(kId + uint32_t(number), std::move(seen), right - left, bottom - top);
     }
 
-    void closed() override { pictures_.clear(); }
+    void closed() override {
+        pictures_.clear();
+        // The theme was taken off: the game puts its own pictures again, as after a video.
+        constexpr uint8_t kAfter = 12;
+        if (!native::look() && from_ && memory.readable(from_, kVideos.size) && memory.u32(from_) == kVideos.cls && byte(kVideos.state) == kVideos.ready) write8(from_ + kVideos.state, kAfter);
+    }
 
     struct Drawn {
         bool read = false;
@@ -282,12 +284,7 @@ private:
         if (!waits()) return 0;
         if (state() == kSilent || state() == kPlays) return music(in);
         leave_ = stop_ = false;
-        const uint32_t field = state() == kWhich ? kLine : kDrawings, first = state() == kWhich ? 3 : 8;
-        const int line = line_of(field, first);
-        int to = line;
-        const uint32_t key = menu(in, line, kBonusLines, to);
-        if (to != line) put(field, first + uint32_t(to));
-        return key;
+        return menu(in, state() == kWhich ? line_of(kLine, 3) : line_of(kDrawings, 8), kBonusLines);
     }
     int line_of(uint32_t field, uint32_t first) const { return int(std::clamp(at(field), first, first + kBonusLines - 1) - first); }
 
