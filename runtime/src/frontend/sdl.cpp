@@ -2674,6 +2674,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_camera_zoom(float(s.camera_zoom) / 100.0f);
     pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
     pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
+    pause_menu::set_ie3_rows(!(known && std::strcmp(known->game, "iego") == 0));
     pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
     pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);

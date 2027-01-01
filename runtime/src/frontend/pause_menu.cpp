@@ -1327,6 +1327,9 @@ void missing_row(const char *name, const char *value) {
     choice_row(name, name, only, {value}, ui::L("Not in this game yet."), true);
 }
 
+// Inazuma Eleven GO has none of what sits on IE3's own code: the matches' levels, the text's speed, the buttons' matches.
+bool g_ie3_rows = true;
+
 // A slider row; `unit` follows the value after a space ("35 %").
 bool slider_row(const char *id, const char *label, int &value, int min_v, int max_v, int step, const char *unit,
                 const char *hint = nullptr, bool disabled = false) {
@@ -2941,10 +2944,11 @@ void draw_controls_page() {
         g_st.capturing = false;
     }
 
-    if (trials_shown() && toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
+    if (trials_shown() && !g_ie3_rows) missing_row(ui::L("Play with the buttons"), ui::L("Off"));
+    else if (trials_shown() && toggle_row("ctrl_button_play", ui::L("Play with the buttons"), s.button_play,
                    ui::L("On: the buttons do what the stylus does, matches included (move, pass, shoot). Off: as on the 3DS, a match is played with the stylus or the mouse.")))
         s.save();
-    if (trials_shown() && s.button_play) {
+    if (trials_shown() && g_ie3_rows && s.button_play) {
         int way = s.button_style == "first" ? 1 : 0;
         if (choice_row("ctrl_button_style", ui::L("Match with the buttons"), way, {ui::L("New (trial)"), ui::L("Before")},
                        ui::L("New: our player is picked and stops by himself, a white arrow shows who gets the pass, and L stops the match to draw the runs. Before: the older way."))) {
@@ -3218,7 +3222,7 @@ void draw_accessibility_page() {
     }
     changed |= toggle_row("a11y_contrast", ui::L("High contrast"), s.high_contrast,
                           ui::L("This menu on a plain black frame, with brighter text and a thicker outline. On phones, touch controls use white symbols and stronger outlines."));
-    if (trials_shown())
+    if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("a11y_match_markers",ui::L("Distinct match markers"),s.match_markers,
                               ui::L("A white chevron marks the controlled player; a hollow diamond marks the pass target. Only for the existing button-play indicators."));
     section_header(ui::L("COLOURS AND FLASHES"));
@@ -3536,20 +3540,22 @@ void draw_game_page() {
     section_header(ui::L("MATCH"), true);
     static const char *const kDifficulties[] = {"normal", "hard", "expert"};
     int difficulty = s.match_difficulty == "hard" ? 1 : s.match_difficulty == "expert" || s.match_difficulty == "legend" ? 2 : 0;
-    if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
+    if (!g_ie3_rows) missing_row(ui::L("Match difficulty"), ui::L("Normal"));
+    else if (choice_row("gen_match_difficulty", ui::L("Match difficulty"), difficulty,
                    {ui::L("Normal"), ui::L("Hard"), ui::L("Expert")},
                    ui::L("Normal is the original game. Hard and Expert: the rival team presses, marks and makes runs, and its players are stronger."))) {
         s.match_difficulty = kDifficulties[difficulty];
         changed = true;
     }
 
-    if (trials_shown()) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
+    if (trials_shown() && g_ie3_rows) changed |= toggle_row("gen_match_stats", ui::L("Match statistics"), s.match_stats,
                           ui::L("A card with the match's statistics after the final whistle; they are also in this menu during a match."));
 
     section_header(ui::L("COMFORT"));
     static const char *const kTextSpeeds[] = {"game", "fast", "instant"};
     int text_speed = s.text_speed == "fast" ? 1 : s.text_speed == "instant" ? 2 : 0;
-    if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
+    if (!g_ie3_rows) missing_row(ui::L("Text speed"), ui::L("As in the game"));
+    else if (choice_row("gen_text_speed", ui::L("Text speed"), text_speed,
                    {ui::L("As in the game"), ui::L("Fast"), ui::L("Instant")},
                    ui::L("How fast the letters of a dialogue appear. Instant shows each page at once."))) {
         s.text_speed = kTextSpeeds[text_speed];
@@ -3615,14 +3621,14 @@ void draw_game_page() {
         missing_row(ui::L("Time of day"), ui::L("Default"));
         missing_row(ui::L("Weather"), ui::L("Default"));
     }
-    if (trials_shown())
+    if (trials_shown() && g_ie3_rows)
         changed |= toggle_row("gen_ground_marks", ui::L("Marks on the pitch"), s.ground_marks,
                               ui::L("The special techniques burn, freeze or tear the pitch for half a minute. The match does not change."));
     if (trials_shown())
         changed |= toggle_row("gen_soft_shadows", ui::L("Soft shadows"), s.soft_shadows,
                               ui::L("Less light under an arm, behind the ball, at the foot of a wall. In the 3D scenes and the towns."));
 
-    if (trials_shown()) changed |= speedrun_section(); // Solo only: IE3 has no online play
+    if (trials_shown() && g_ie3_rows) changed |= speedrun_section(); // Solo only: IE3 has no online play
 
     // Discord Rich Presence is always on with no option to disable it.
     section_header(ui::L("LANGUAGE"));
@@ -4118,7 +4124,7 @@ constexpr NavEntry kNavEntries[kPageCount] = {
 };
 // The title over a page, the first of its group; null inside one. The first page of each group is always shown.
 const char *group_title(int page) {
-    return page == kPageStates ? ui::L("GAME") : page == kPageGame ? ui::L("SETTINGS") : page == kPageAchievements ? ui::L("EXTRAS") : nullptr;
+    return page == kPageStates ? ui::L("GAME") : page == kPageGame ? ui::L("SETTINGS") : page == (g_ie3_rows ? kPageAchievements : kPageMods) ? ui::L("EXTRAS") : nullptr;
 }
 
 // Match: once a match was played since the game started; Speedrun: with the timer on (Solo only).
@@ -4129,6 +4135,7 @@ bool page_shown(int page) {
     }
     if (page == kPageSpeedrun) return settings().speedrun_timer;
     if (page == kPagePhoto) return goal_replay::switched_on();
+    if (page == kPageAchievements) return g_ie3_rows; // GO has no list of them yet
     return true;
 }
 int pages_shown() {
@@ -4643,6 +4650,8 @@ void set_replay_notice(const std::string &title, const std::string &body, float 
 bool replay_notice_hit(float x,float y) {
     return g_st.replay_rect.hit(x,y);
 }
+void set_ie3_rows(bool shown) { g_ie3_rows = shown; }
+
 void open_photo_page() { g_st.page = kPagePhoto; }
 void ask_quit() {
     g_st.confirm_modal = ConfirmModal::Quit;
