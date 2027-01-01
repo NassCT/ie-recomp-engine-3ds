@@ -367,12 +367,20 @@ void sheet_wear(const Sheet &b, SDL_Renderer *renderer, const TeamView &v, float
 // How strong each line is, by our own reckoning.
 void sheet_line_strengths(const Sheet &b, const TeamView &v, float x, float cy, float w) {
     const char *const lines[3] = {ui::L("Defense"), ui::L("Midfield"), ui::L("Attack")};
-    for (int k = 0; k < 3; k++) {
-        const float at = x + w / 3 * float(k), used = b.say(at, cy, 19, b.look.soft, lines[k], w / 3 - 78, 0, Say::Bold) + 7;
+    constexpr float beside = 78; // the number, and what it gains
+    float names[3], all = 0, widest = 0;
+    for (int k = 0; k < 3; k++) names[k] = b.wide(19, lines[k], Say::Bold) + 1, all += names[k], widest = std::max(widest, names[k]);
+    // In thirds, or one after the other when a name needs more than its own; the three in the same size.
+    const bool thirds = widest <= w / 3 - beside;
+    const float small = std::min(1.0f, (w - 3 * beside) / all), gap = (w - 3 * beside - all * small) / 3;
+    for (float next = x; const int k : {0, 1, 2}) {
+        const float at = thirds ? x + w / 3 * float(k) : next, room = thirds ? w / 3 - beside : names[k] * small;
+        next += room + beside + gap;
+        const float used = b.say(at, cy, 19 * (thirds ? 1 : small), b.look.soft, lines[k], room, 0, Say::Bold) + 7;
         char text[16];
         std::snprintf(text, sizeof text, "%d", v.strength_after[k]);
         const float number = used + b.say(at + used, cy, 21, b.orange ? IM_COL32_WHITE : b.look.title, text, 34, 0, Say::Bold) + 5;
-        if (const int more = v.strength_after[k] - v.strength[k]) sheet_change(b, more, at + number, cy, 19, w / 3 - number - 4);
+        if (const int more = v.strength_after[k] - v.strength[k]) sheet_change(b, more, at + number, cy, 19, room + beside - number - 4);
     }
 }
 
@@ -469,7 +477,10 @@ int themed_team_page(SDL_Renderer *renderer, const TeamView &v, const PageMouse 
         b.box(x, under - 17, w, 34, orange ? sorted || hover ? kAshCell : kAshDeep : sorted || hover ? rgba(110, 84, 196) : b.look.border, orange ? 0 : 6);
         const ImU32 ink = orange || sorted || hover ? IM_COL32_WHITE : purple;
         const float key = b.key(C_X, x + 7, under) + 13;
-        b.say(x + key, under, orange ? 20 : 18, ink, v.sort ? team_sort(v.sort) : ui::L("Sort and filter"), w - key - (v.sort ? 22 : 6), 0, Say::Bold);
+        const char *const words = v.sort ? team_sort(v.sort) : ui::L("Sort and filter");
+        const float css = orange ? 20 : 18, room = w - key - (v.sort ? 22 : 6);
+        if (b.wide(css, words, Say::Bold) <= room * 1.1f) b.say(x + key, under, css, ink, words, room, 0, Say::Bold);
+        else b.lines(x + key, under, 16, 15, ink, words, room, 2, 0, Say::Bold);
         if (v.sort) team_arrow(b.dl, b.at(x + w - 12, 0).x, b.at(0, under).y, team_up(v), ink);
     }
 
