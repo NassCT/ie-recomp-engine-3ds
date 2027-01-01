@@ -124,13 +124,19 @@ rather than missing.
 
 **Team Ogre Attacks! plays both matches of the last chapter but never offers those 22 players** (3401 to 3411, 3421 to 3431): their way to
 join in `usearch.dat` is 0xFC where the `inazuma3` tree has 10, team 29 (the Ogres) has the line of `HeadhuntList.dat` that was theirs, and the
-scripts of the two matches lost their `0x4068`. `runtime/src/game/other_versions.h` puts the three back, on trial (`NTR_TRIALS=1`,
-`[game] other_versions = true`): the two tables from the player's cartridge, under the mods, and the teams met added to the screen's two lists,
-not to the save. Seen on 2027-01-01 (French, Linux, a save of chapter 11): both teams listed, an Apostle paid (points and score put in
-memory), met at the port, his match, joined, saved; the save then opened and saved again with the option off, the player still there.
-Known: what the terminal says once he is paid (where he waits) is in Japanese, as this tree's texts of these 22 scripts end
-untranslated; the `inazuma3` tree has them translated. As with any mod, a
-savestate made with the option on isn't for a start with it off. Not seen: a Devil recruited, the other languages, Windows.
+scripts of the two matches lost their `0x4068`. The last lines of the 22 recruits' scripts (`script/eve`, `evet`, 33003401 to 33003431), what
+the terminal says once one is paid, are in Japanese there; the `inazuma3` tree has the same texts, in the same order, translated.
+
+`runtime/src/game/other_versions.h` puts all of it back, on trial (`NTR_TRIALS=1`, `[game] other_versions = true`): the two tables and the
+scripts of the running language from the player's cartridge, under the mods, and the teams met added to the screen's two lists, not to the
+save. `HeadhuntList.dat` must keep a multiple of six lines: the screen's cursor stops at what is left over on its last page, so the last
+team is listed again up to 24, which the game never shows.
+
+Seen on 2027-01-01 (Linux, a save of chapter 11; the points and the scores put in memory): an Apostle and a Devil paid, met at the port,
+joined, saved. Then with the option off: the save opens, the Devil (put in the four by editing the save, as the story keeps the 16 at that
+point) plays a match of four and gains levels, saved and opened again; an Apostle paid before the option was turned off still waits, plays
+and joins. As with any mod, a savestate made with the option on isn't for a start with it off. Not seen: Windows, a phone, the English,
+Spanish and Italian edition.
 
 Also theirs alone: 31 opponents of the friendly boards of `inazuma3` are not on those of Ogre, which has 38 of its own.
 

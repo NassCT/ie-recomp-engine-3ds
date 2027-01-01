@@ -56,7 +56,7 @@ constexpr Screen::Where kResult = { // which of its players
 // Of the first screen. Its state: 4 as a menu opens, 5 while it waits, then it leaves.
 constexpr uint32_t kSearchWaits = 5, kPage = 8, kTeams = 0x6C, kTeamStep = 60, kTeamNumber = 52, kTeamOpen = 58; // the name first
 constexpr uint32_t kTeamCount = 0xFA0, kRow = 0xFA4, kSliding = 0xFC0, kSearchDoes = 0xFD9, kSearchNo = 0x129C;
-constexpr int kMostTeams = 20; // 18, and the two of other_versions.h
+constexpr int kMostTeams = 24; // 18, six more with other_versions.h
 
 // Of the second. Its state: 6 as a menu opens, 7 while it waits; 8 and 9 it looks again in the same team, 10 it leaves.
 constexpr uint32_t kResultWaits = 7, kResultDoes = 0x15, kCount = 0xAC, kList = 0xB4, kListStep = 8, kListPrice = 4;
@@ -162,6 +162,9 @@ private:
         const int count = std::clamp(int(memory.u32(screen + kTeamCount)), 0, kMostTeams);
         for (int i = 0; i < count; i++) {
             const uint32_t at = screen + kTeams + uint32_t(i) * kTeamStep;
+            bool again = false; // the last lines of other_versions.h's list
+            for (int before = 0; before < i; before++) again |= memory.u8(screen + kTeams + uint32_t(before) * kTeamStep + kTeamNumber) == memory.u8(at + kTeamNumber);
+            if (again) break;
             teams_.push_back({letters(memory, at, kTeamNumber), team_emblem(int(memory.u8(at + kTeamNumber))), memory.u8(at + kTeamOpen) == 1});
         }
     }
