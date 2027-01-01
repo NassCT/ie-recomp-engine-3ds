@@ -25,6 +25,13 @@ public:
         if (error_.empty()) error_ = why;
     }
 
+    // A part of the state starts here. The rewind compares each with the same one of the state before, so one that
+    // changes size does not make all that follows look different. `parts` gets where they start, when saving.
+    std::vector<size_t> *parts = nullptr;
+    void part() {
+        if (parts && !loading_ && ok()) parts->push_back(data_.size());
+    }
+
     void bytes(void *p, size_t n) {
         if (!ok() || n == 0) return;
         if (!loading_) {

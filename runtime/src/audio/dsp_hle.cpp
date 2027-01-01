@@ -737,6 +737,7 @@ void state(state::Io &io) {
 void state_buffers(state::Io &io) {
     io.section("DSPB");
     for (Voice &v : voices) {
+        io.part();
         io.vector(v.queue);
         io.vector(v.samples);
     }
