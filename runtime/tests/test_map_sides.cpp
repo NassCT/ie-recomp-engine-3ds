@@ -61,6 +61,9 @@ int main() {
     bool less = true;
     for (int x = kOver; x > -43; x--) less = less && contrast(x - 1) <= contrast(x) + 20;
     check(less, "no line where it begins nor where the map ends");
+    const MapCanvas tall = map_canvas(town, false, 0, 40);
+    const auto across = [&](int y) { return apart(at(tall, W / 2, y), at(tall, W / 2 + 4, y)); };
+    check(across(0) > 180 && across(-1) > 120 && across(-4) < across(-1) && across(-30) < 12, "no line over the map in a tall window");
     check(map_canvas({}, true, 43, 0).pixels.empty(), "no picture");
 
     // How the game shows it.

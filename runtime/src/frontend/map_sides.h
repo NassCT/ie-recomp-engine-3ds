@@ -116,8 +116,10 @@ inline MapCanvas map_canvas(const std::vector<uint32_t> &picture, bool sea, int 
         for (int x = 0; x < all.w; x++) {
             int away = -W; // from the last column of the map, on a side that has something beside it
             if (out.side) away = std::max(out.side - 1 - x, x - out.side - W);
-            if (out.above) away = std::max({away, out.above - 1 - y, y - out.above - H});
-            const float soft = std::min(softness(float(away + 1)), kSoft.back() - 0.001f);
+            // Over or under the map: from sharp, as the map itself does not change there.
+            const int apart = out.above ? std::max(out.above - y, y - out.above - H + 1) : 0;
+            const float around = apart > 0 ? std::min(0.5f * float(apart), softness(float(apart))) : 0;
+            const float soft = std::min(std::max(softness(float(away + 1)), around), kSoft.back() - 0.001f);
             size_t i = 0;
             while (soft >= kSoft[i + 1]) i++;
             const float t = (soft - kSoft[i]) / (kSoft[i + 1] - kSoft[i]);

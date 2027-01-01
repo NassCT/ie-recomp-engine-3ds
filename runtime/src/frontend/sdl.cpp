@@ -1761,7 +1761,7 @@ public:
     bool draw(SDL_Renderer *renderer, SDL_Texture *tex, uint64_t serial, const SDL_FRect &at, float width, float height) {
         const game::map_page::OwnMap now = game::map_page::own();
         if (!now.picture || now.picture->size() != size_t(MapCanvas::kW * MapCanvas::kH)) {
-            map_ = {};
+            map_ = {}, shown_ = {}, seen_region_ = -1;
             return false;
         }
         const float k = at.h / MapCanvas::kH;
@@ -1793,11 +1793,6 @@ public:
         const SDL_FRect from = {float(canvas_.side) - at.x / k, float(canvas_.above) - at.y / k, width / k, height / k}, all = {0, 0, width, height};
         SDL_RenderTexture(renderer, sides_, &from, &all);
         return true;
-    }
-    void drop() {
-        for (SDL_Texture **one : {&sides_, &edges_})
-            if (*one) SDL_DestroyTexture(std::exchange(*one, nullptr));
-        seen_ = 0;
     }
 
 private:
@@ -4299,7 +4294,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (wr.tex) SDL_SetTextureScaleMode(wr.tex, sm);
         if (s.filter != FILTER_LCD) {
             if (lcd_mask) SDL_DestroyTexture(lcd_mask), lcd_mask = nullptr;
-            map_beside.drop();
             if (sub.lcd_mask) SDL_DestroyTexture(sub.lcd_mask), sub.lcd_mask = nullptr;
         }
         blank_pip_tracker.reset();
