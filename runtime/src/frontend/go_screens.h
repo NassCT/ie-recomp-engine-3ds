@@ -23,6 +23,7 @@ struct Look {
     bool behind = false; // nothing to touch there: black with a film's words, or the game's dark blue background
     bool words = false;  // black, a film's words on it or about to be
     bool empty = false;  // not even words: the background alone
+    bool silent = false; // black, with nothing where a film's words are
 };
 
 // `rgba`: kAcross x kDown places of the bottom screen.
@@ -41,7 +42,7 @@ inline Look look(const uint8_t *rgba) {
     // but on black only
     out.empty = navy * 100 >= kAll * 30 ? rest * 1000 <= kAll * 15 : rest == 0;
     out.words = black * 100 >= kAll * 85;
-    if (out.words && !said) out.empty = true;
+    out.silent = out.words && !said;
     out.behind = out.words || out.empty;
     return out;
 }
@@ -63,9 +64,5 @@ inline Look look(const uint8_t *rgba, int width, int height) {
 inline bool page(int top_3d_draws, int bottom_3d_draws, bool behind) {
     return top_3d_draws > 0 && top_3d_draws <= 4 && bottom_3d_draws == 0 && !behind;
 }
-
-// How many frames the top screen has to show something alone to become the large one. A film and a scene are so at once. A
-// score or a player's sheet (several flat draws) also stays alone for the time of a fade, when a page opens over a match.
-inline int alone_for(int top_3d_draws, int top_draws) { return top_3d_draws == 0 && top_draws > 3 ? 20 : 2; }
 
 } // namespace frontend::go_screens

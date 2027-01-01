@@ -122,8 +122,8 @@ SDL_GPUTexture *gpu_frame[2] = {nullptr, nullptr};
 bool frame_solid_black[2] = {false, false};
 // Inazuma Eleven GO: what its bottom screen holds (go_screens.h), read from the pictures only when asked for
 std::atomic<bool> go_watched{false};
-std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words
-void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2)), std::memory_order_relaxed); }
+std::atomic<uint8_t> go_bottom{0}; // 1: nothing to touch, 2: nothing at all, 4: a film's words, 8: no sentence among them
+void go_bottom_seen(go_screens::Look look) { go_bottom.store(uint8_t(look.behind | (look.empty << 1) | (look.words << 2) | (look.silent << 3)), std::memory_order_relaxed); }
 bool frame_dirty[2] = {false, false};
 
 std::mutex input_lock;
@@ -5305,7 +5305,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             if (rewind_held()) speedrun::assist("rewind");
             if (ff_active) speedrun::assist("fast_forward");
         }
-        speedrun::frame(s.speedrun_timer, s.match_stats, last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
+        speedrun::frame(s.speedrun_timer && pause_menu::ie3_rows(), s.match_stats && pause_menu::ie3_rows(), last_ie3_mem, ie3_mem_reads != ie3_mem_reads_seen,
                         paused ? 0u : input().buttons, paused, goal_replay::active());
         ie3_mem_reads_seen = ie3_mem_reads;
 
@@ -5887,7 +5887,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 last_focus_bot_serial = si.bottom_serial;
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
-                const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws, go_bottom.load(std::memory_order_relaxed) & 1);
+                const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws,
+                                                                                   (go_bottom.load(std::memory_order_relaxed) & 1) && !screen_solid_black[1]); // a page that fades is still one
                 const bool top_3d = si.top_3d_draws > 0 && !go_page && bot_frames_without_top < kStaleScreenFrames;
                 // GO: a match being prepared behind its lessons draws its pitch under the background
                 // (for a moment already: a match that fades to black stays where it is)
@@ -5901,7 +5902,6 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (top_adv || !top_3d) {
                     const bool top_black = !screen_has_frame[0] || screen_solid_black[0];
                     const bool bot_black = !screen_has_frame[1] || screen_solid_black[1] || go_behind;
-                    if (layout.action_first) active_screen_tracker.promote_frames = go_screens::alone_for(top_3d ? 1 : 0, si.top_draws);
                     if (active_screen_tracker.update(top_3d, bot_3d, top_black, bot_black)) {
                         layout.top_3d_focus = active_screen_tracker.top_3d_focus;
                         need_layout = true;
@@ -5941,7 +5941,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             const bool secondary_black =
                 screen_has_frame[small_idx]
                     ? screen_solid_black[small_idx] ||
-                          (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & 2))
+                          (small_idx == 1 && layout.action_first && (go_bottom.load(std::memory_order_relaxed) & (layout.film_words && s.pip_spot == "bottom-right" ? 2 | 8 : 2)))
                     : layout.action_first;
             const bool primary_adv = (layout.first == 0) ? top_adv : bot_adv;
             const bool secondary_adv = (small_idx == 0) ? top_adv : bot_adv;

@@ -4131,9 +4131,9 @@ const char *group_title(int page) {
 bool page_shown(int page) {
     if (page == kPageMatch) {
         speedrun::MatchView v;
-        return settings().match_stats && speedrun::match_view(v);
+        return g_ie3_rows && settings().match_stats && speedrun::match_view(v);
     }
-    if (page == kPageSpeedrun) return settings().speedrun_timer;
+    if (page == kPageSpeedrun) return g_ie3_rows && settings().speedrun_timer;
     if (page == kPagePhoto) return goal_replay::switched_on();
     if (page == kPageAchievements) return g_ie3_rows; // GO has no list of them yet
     return true;
@@ -4651,6 +4651,7 @@ bool replay_notice_hit(float x,float y) {
     return g_st.replay_rect.hit(x,y);
 }
 void set_ie3_rows(bool shown) { g_ie3_rows = shown; }
+bool ie3_rows() { return g_ie3_rows; }
 
 void open_photo_page() { g_st.page = kPagePhoto; }
 void ask_quit() {

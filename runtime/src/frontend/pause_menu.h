@@ -107,6 +107,7 @@ void refresh_state_slots();
 
 // The Photo page: why the goal replay cannot start now ("" when it can), and the page shown next
 void set_replay_unavailable(const std::string &why);
+bool ie3_rows();
 void set_ie3_rows(bool shown); // what only Inazuma Eleven 3 has; true at first
 void open_photo_page();
 void ask_quit(); // the question of Quit: at once in the open menu, else as soon as it opens

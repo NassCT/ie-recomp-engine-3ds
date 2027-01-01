@@ -38,11 +38,11 @@ static void test_pictures() {
     CHECK(film.look().behind && film.look().words && film.look().empty); // between two sentences
     film.box(210, 226, 40, 8, 60, 240, 230);   // « START >> Skip » alone is not a sentence
     film.box(284, 226, 28, 8, 255, 255, 255);
-    CHECK(film.look().behind && film.look().words && film.look().empty);
+    CHECK(film.look().behind && film.look().words && film.look().silent && !film.look().empty);
     film.box(60, 110, 200, 3, 255, 255, 255);
     film.box(60, 130, 160, 3, 255, 255, 255);
     CHECK(film.look().words);
-    CHECK(film.look().behind && !film.look().empty);
+    CHECK(film.look().behind && !film.look().empty && !film.look().silent);
     film.box(32, 60, 256, 120, 16, 60, 130); // the question "Skip this movie?"
     CHECK(!film.look().behind && !film.look().words);
 
@@ -124,7 +124,6 @@ static void test_small_screen_stays_up() {
 static void test_pages() {
     CHECK(go_screens::page(2, 0, false));
     CHECK(!go_screens::page(29, 0, false) && !go_screens::page(0, 0, false)); // a place; a film
-    CHECK(go_screens::alone_for(0, 2) == 2 && go_screens::alone_for(12, 40) == 2 && go_screens::alone_for(0, 6) > 15);
     CHECK(!go_screens::page(2, 9, false) && !go_screens::page(2, 0, true));   // a match; nothing to touch
     ScreenLayoutInput in;
     in.layout = "single";
@@ -138,7 +137,7 @@ static void test_pages() {
         CHECK(!rects_overlap(page.rect[0], page.rect[1]));
         CHECK(page.rect[0].x + page.rect[0].w <= page.w && page.rect[0].y + page.rect[0].h <= page.h);
         in.action_first = false;
-        CHECK(page.rect[0].w >= compute_screen_layout(in).rect[0].w);
+        CHECK(page.rect[0].w > compute_screen_layout(in).rect[0].w || std::strcmp(shape, "16:10") == 0);
         in.action_first = true;
     }
 }
