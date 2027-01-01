@@ -6264,6 +6264,7 @@ PhotoAction render_photo_panel(SDL_Window *window, SDL_Renderer *renderer, Photo
 #include "themed_friendly.h"
 #include "themed_name.h"
 #include "themed_map.h"
+#include "themed_dialogue.h"
 
 namespace frontend::pause_menu {
 

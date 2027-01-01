@@ -158,6 +158,9 @@ bool replay_notice_hit(float x, float y); // last drawn card in window coordinat
 // coordinates; adds where each answer is. Takes a frame of the interface: never while the menu is open.
 void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
                      std::vector<SDL_FRect> &answers);
+// The same, `themed`: in the look of the pages when one is chosen (themed_dialogue.h).
+void render_dialogue(SDL_Window *window, SDL_Renderer *renderer, const game::dialogue_view::View &view, const SDL_FRect &area,
+                     std::vector<SDL_FRect> &answers, bool themed);
 
 // The button that opens the field's menu, on the top right corner of the touch screen's picture in `area`. Returns where.
 SDL_FRect render_menu_button(SDL_Renderer *renderer, const SDL_FRect &area, float light);
