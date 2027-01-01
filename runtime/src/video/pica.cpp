@@ -721,8 +721,9 @@ void look_at_atmosphere() {
         const bool settled = a.seconds >= a.sky.since + weather::kChange;
         a.volume.puddles.pass(w.name(), a.sky.air.rain, settled, a.seconds);
         a.volume.snow.pass(w.name(), a.sky.air.snow > 0 ? .7f + .3f * a.sky.air.snow : 0, settled, a.seconds, 90, a.sky.air.rain > 0 ? 40 : 150);
+        if (a.volume.snow.much() <= 0) a.volume.prints.clear();
     } else {
-        a.volume.puddles.clear(), a.volume.snow.clear();
+        a.volume.puddles.clear(), a.volume.snow.clear(), a.volume.prints.clear();
     }
     a.volume.lamps = {weather::nearest(weather::lamps_of(w.name()), a.looks.at[0], a.looks.at[2], a.volume.near), weather::Lamplight::needed(weather::over_world(a.sky))};
     a.map = w.map;
@@ -897,13 +898,19 @@ void draw_falling() {
         if (cloth != UINT32_MAX) end_draw();
         cloth = UINT32_MAX, undress();
     };
+    // where the game painted the evening, the snow would look like sand: only some of that colour
+    const daylight::Tint snowy = left * daylight::mix(a.painted, {.72f, .74f, .80f}, a.painted.r > a.painted.b ? .85f : 0);
     if (deep && a.volume.snow.much() > 0) {
         regs[BLEND_FUNC] = over, regs[0x0C0] = 3u << 16, regs[0x0C2] = 1u << 16; // alpha: the corners' times the texture's
         static_assert(kCloth[7] == ALPHA_TEST);
         const auto holes = [&](const weather::Volume::Shape &shape) { return (a.cloths[shape.cloth][7] & 1u) != 0; };
-        // where the game painted the evening, the snow would look like sand: only some of that colour
-        weather::snow_cover(a.volume, camera, a.air, left * daylight::mix(a.painted, {.72f, .74f, .80f}, a.painted.r > a.painted.b ? .85f : 0), holes, again);
+        weather::find_shadows(a.volume, camera), weather::tread(a.volume, a.air.snow, a.seconds);
+        weather::snow_cover(a.volume, camera, a.air, snowy, holes, again);
         all_again(), regs[0x0C0] = 0, regs[0x0C2] = 0;
+        begin_draw();
+        weather::footprints(a.volume, camera, a.air, snowy, out);
+        if (gpu::active()) gpu::drifting(weather::Footprints::kMost * weather::kPrintTriangles);
+        end_draw();
     }
     if (deep && a.volume.lamps.lit()) {
         regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 1u << 20 | 4u << 16; // what is there, and ours times it; alpha: kept

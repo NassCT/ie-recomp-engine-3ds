@@ -265,5 +265,43 @@ int main() {
     quad(white.relief, {80, 6, -20}, {120, 6, -20}, {120, 6, 20}, {80, 6, 20});
     assert(covered({96, 0, -4}, {104, 0, -4}, {100, 0, 4}) == 0);
     white.snow.clear();
+
+    // footprints: a step to the left, one to the right, behind who walks; none where nobody moves, and new snow fills them
+    w::Footprints steps;
+    const auto made = [&] {
+        int n = 0;
+        for (const auto &p : steps.prints()) n += steps.deep(p) > 0;
+        return n;
+    };
+    double clock = 100;
+    for (int i = 0; i <= 60; i++) steps.walk({{float(i) * .1f, 0, 0}, {3, 0, 4}}, 0, clock += 1.0 / 30);
+    assert(made() >= 9 && made() <= 10);
+    assert(steps.prints()[0].at[2] * steps.prints()[1].at[2] < 0 && steps.prints()[0].ux > .99f);
+    const int earlier = made();
+    steps.walk({{40, 0, 0}}, 0, clock += 1.0 / 30); // by a door, not on foot
+    steps.walk({{40, 0, 0}}, 0, clock += 300);
+    assert(made() == earlier);
+    steps.walk({{41, 0, 0}}, 1, clock += 25); // a menu was open
+    assert(made() == earlier && std::fabs(steps.deep(steps.prints()[0]) - .5f) < .01f);
+    steps.walk({}, 1, clock += 30);
+    assert(made() == 0);
+
+    // whoever stands there is found by the two halves of their shadow, once; the prints are drawn where snow lies
+    white.snow.pass("mr02b07", 1, true, 10, 90, 150);
+    white.relief.begin(w::Plot::around(100, 0), 0);
+    const auto stands = [&](float x, double when) {
+        w::Volume::Shape one{}, two{};
+        one.at = {P{x - .5f, 0, -.5f}, P{x + .5f, 0, -.5f}, P{x - .5f, 0, .5f}}, two.at = {P{x + .5f, 0, -.5f}, P{x + .5f, 0, .5f}, P{x - .5f, 0, .5f}};
+        one.ahead = two.ahead = true;
+        white.marks = {one, two};
+        w::tread(white, 0, when);
+    };
+    for (int i = 0; i <= 40; i++) stands(98 + float(i) * .1f, 200 + i / 30.0);
+    int trodden = 0, pieces = 0;
+    for (const auto &p : white.prints.prints()) trodden += white.prints.deep(p) > 0;
+    assert(trodden == 6);
+    w::footprints(white, c, {.snow = 1}, {}, [&](uint32_t id, const w::Corner &, const w::Corner &, const w::Corner &) { assert(id < w::Footprints::kMost * w::kPrintTriangles), pieces++; });
+    assert(pieces > 0 && pieces <= trodden * int(w::kPrintTriangles));
+    white.snow.clear();
     std::puts("weather volume: ok");
 }

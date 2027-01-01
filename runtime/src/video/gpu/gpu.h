@@ -50,6 +50,8 @@ void vblank(uint64_t idle_ns); // the time the game spent waiting (kernel::idle_
 // a screen's frame for this VBlank while interpolating (whichever LCD framebuffer the game shows);
 // null otherwise. 0: the top screen, 1: the bottom one
 SDL_GPUTexture *screen_frame(int screen, int *width, int *height, bool *solid_black = nullptr);
+// forgets the pictures of a screen that wait for their moment: screen_frame gives the ones drawn from now on
+void drop_waiting_pictures(int screen);
 // its picture for the refresh being drawn, on a screen faster than 60 Hz (set_picture_rate), while the
 // game shows its 3D; null otherwise. Asked for once for each picture of the window
 SDL_GPUTexture *screen_frame_now(int screen, int *width, int *height, bool *solid_black);

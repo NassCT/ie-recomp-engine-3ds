@@ -74,6 +74,10 @@
 #include <malloc.h>
 #endif
 
+namespace hle {
+void gsp_hold_picture(); // the window keeps its picture until the game has drawn a whole one (picture_hold.h)
+}
+
 namespace savestate {
 namespace {
 std::atomic<void (*)(Event, int)> g_event_hook{nullptr};
@@ -506,7 +510,9 @@ bool load_slot(int slot) {
         say(slot_message(L("Slot %d: damaged file"), slot));
         return false;
     }
-    if (!apply(payload, &before, error)) {
+    const bool applied = apply(payload, &before, error);
+    hle::gsp_hold_picture(); // (the state taken just before comes back in the middle of a picture too)
+    if (!applied) {
         LOG("state: slot %d cannot be loaded (%s)", slot, error.c_str());
         say(slot_message(L("Slot %d: damaged file"), slot));
         return true; // the game was brought back as it was: its threads are new all the same

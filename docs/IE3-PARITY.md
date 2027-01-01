@@ -220,7 +220,11 @@ give for each half unit around the camera the highest thing there and whether so
   Snow that lies: 22 ms of processor for a step of the game against 19 without, at the Liocott hospital, everything included.
 - Some techniques leave the stadium for a place of their own: the hour stays there, nothing falls, no mist. The game keeps
   sending the stadium then, 2000 units higher (`Stadium` in `weather.h`). A quick save loaded from there starts outside of it.
-- Not there yet: footprints in the snow (IE1 and IE2 have them); the snow on the pitch of a match; the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
+- Footprints (`footprints.h`): whoever walks leaves them in the snow that lies, one foot after the other, the followers
+  and the people of the place too. They are found by the shadow the game draws under them, on flat ground only. New snow
+  fills them in fifty seconds at its hardest; once it has stopped they stay until the snow is gone, the last 480 of them.
+  They are not in the quick saves: after one is loaded, those made before stay until they are filled.
+- Not there yet: the snow on the pitch of a match; the scenery outside the picture is unknown; no puddle on slopes and stairs; the water does not show the
   colours of the scenery, only its shape; a lamp's light goes through walls; nothing measured on a phone.
 
 **The sound.** Rain, storm, snow, blizzard and leaves are heard (`runtime/src/audio/weather_sound.h`): made sample by
