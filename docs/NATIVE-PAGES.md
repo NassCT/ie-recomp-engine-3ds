@@ -459,7 +459,8 @@ as it closed becomes ours. The first save ever loaded gives its own levels, if t
 While the game's screen is open, the two rows of the pause menu are greyed: it holds a copy, and would write it over ours.
 The game's sound player has one stream, for the tracks, the jingles, the videos' sound and the recorded voices (`V0501a01.SAD`), and plays it at the music's
 level. The two DS games' voices are with the effects, so `game_settings.cpp` changes that level alone, while the stream's name (+0x108 of the player) is a voice's,
-in the two calls where the module tells it: as the stream starts (`0x0014E624`, from 0x23128 and 0x23184 of the module) and when a level changes (`0x001532F8`, from 0x17F474). Checked in chapter 5 with a tone in place of each voice.
+in the two calls where the module tells it: as the stream starts (`0x0014E624`, from 0x23128 and 0x23184 of the module) and when a level changes (`0x001532F8`, from 0x17F474). Those two addresses are the English, French and German cartridges'; the module's own table
+(+0xF7C, +0x1A34) gives them in the others, which were not tried. Checked in chapter 5 of *Team Ogre Attacks!* with a tone in place of each voice.
 Its screen only knows its five steps, and shows an empty gauge for any other value: as it opens (0x1E46B8 of the module) the player is given the nearest step,
 and leaving with B gives our exact value back.
 

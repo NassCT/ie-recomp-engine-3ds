@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <utility>
 
 #include "native_page.h"
 #include "roster.h"
@@ -29,6 +30,7 @@ constexpr uint32_t kPlayerMusic = kSoundPlayer + 0x3BA, kPlayerEffects = kSoundP
 constexpr uint32_t kPlayerMaster = kSoundPlayer + 0x3B8, kPlayerFade = kSoundPlayer + 0x3BE, kTellAll = kModule + 0x17F474u; // (it, the fade)
 constexpr uint32_t kStreamName = kSoundPlayer + 0x108, kStreamPlays = kSoundPlayer + 0x16E, kStream = kSoundPlayer + 0x170, kStreamStart = kStream + 4;
 constexpr uint32_t kAsks = kSoundPlayer + 0x54, kAsksLoud = kAsks + 0xC, kAskStream = 0x001532F8u, kStartStream = 0x0014E624u; // (number, kAsks)
+constexpr uint32_t kAskStreamAt = kModule + 0x1A34, kStartStreamAt = kModule + 0xF7C; // where the module has the two
 // The screen shown, by its manager; the game's own of these settings has a copy of them, and writes it as it closes.
 constexpr uint32_t kScreens = 0x08B48980u, kShown = 0x2C, kItsClass = 0x00F3FE04u;
 
@@ -69,7 +71,7 @@ bool is_voice() {
 bool stream_asked(Ctx *ctx, uint32_t at, RecompFn) {
     if (ctx->r[1] == kAsks && is_voice())
         mem::write32(kAsksLoud, sound_levels::asked(memory.u16(kPlayerEffects), memory.u16(kPlayerMaster), memory.u16(kPlayerFade),
-                                                    at == kStartStream ? memory.u16(kStreamStart) : 1000));
+                                                    at == memory.u32(kStartStreamAt) ? memory.u16(kStreamStart) : 1000));
     return false;
 }
 
@@ -115,6 +117,13 @@ bool opening(Ctx *, uint32_t, RecompFn) {
 }
 
 bool frame(Ctx *ctx, uint32_t, RecompFn) {
+    // The two are in one place in the English, French and German cartridges; the others may have them elsewhere.
+    static const bool found = [] {
+        for (auto [at, known] : {std::pair{kStartStreamAt, kStartStream}, {kAskStreamAt, kAskStream}})
+            if (const uint32_t here = memory.u32(at); here != known) kernel::add_call_hook({here}, stream_asked);
+        return true;
+    }();
+    (void)found;
     const native::Game game{ctx};
     if (g_stereo.exchange(false)) game(kSoundFor, {memory.u8(kHeadphones) & 1 ? 7u : 2u});
     levels_frame(game);
