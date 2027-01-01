@@ -1,6 +1,8 @@
 // The "legend" level of the match difficulty, a trial that is not in the menu: where the rivals run, thought out for
 // the whole team (the DS engine's match_brain.cpp; docs/IE3-MATCH.md, "Legend, a trial"). Expert's stats and duels.
 //
+// What the rival with the ball does (decide) is asked for with NTR_MATCH_HOLDER=1 only: it was no better.
+//
 // Everything is worked out again from what is on the field at each frame: nothing is kept.
 //
 // Copyright (c) 2026 NassCT

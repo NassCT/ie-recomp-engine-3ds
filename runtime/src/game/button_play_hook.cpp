@@ -450,9 +450,9 @@ void play_harder(Ctx *ctx) {
     const match_duel::Change c = duels ? match_duel::frame(memory, game, manager, level) : match_duel::Change{};
     static const bool logged = std::getenv("NTR_MATCH_LOG") != nullptr;
     float chance = 0;
-    static const bool holder = [] { // 0: the game's own choice, to compare
+    static const bool holder = [] { // 1: the rival with the ball too; measured no better than the game's own choice
         const char *v = std::getenv("NTR_MATCH_HOLDER");
-        return !(v && v[0] == '0');
+        return v && v[0] == '1';
     }();
     const match_legend::Move move = holder ? match_duel::holder(memory, game, field, chance) : match_legend::Move{};
     if (logged && move.kind >= match_legend::Move::Pass)

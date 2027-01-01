@@ -248,10 +248,13 @@ static void test_holder() {
     CHECK(g.kick_x == 400 && g.kick_z == 460 && chance == 0);
     CHECK(g.u32(kDice) == 0xAABBCCDDu); // the game's next rolls are untouched
 
-    f.men[4].x = 100, f.men[3].z = 200; // nobody near, his team mate is behind him: he runs on
+    f.men[4].x = 100; // nobody near: the pass does not gain enough, the game's run goes on
     g.action = 0;
+    CHECK(holder(g, g, f, chance).kind == Move::Leave && !g.action);
+    f.men[4].x = 300, f.men[3].z = 200; // one of ours before him, his team mate is behind him: he goes round
     m = holder(g, g, f, chance);
-    CHECK(m.kind == Move::Keep && !g.action && m.z > 400 && g.u32(Fake::player(20) + 0x304) > 400u * 4096u);
+    CHECK(m.kind == Move::Keep && !g.action && g.u32(Fake::player(20) + 0x304) == uint32_t(int32_t(m.z * 4096)));
+    f.men[4].x = 100;
 
     f.men[2].z = 640; // in range: 110 and 20 % against a save of 100 or 120
     m = holder(g, g, f, chance);

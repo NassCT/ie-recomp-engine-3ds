@@ -264,8 +264,11 @@ Move decide(const Field &f, double chance, double best_chance) {
         if (v > value) value = v, best = {Move::Pass, m.id, x, z};
     }
     // A duel is near: any safe pass; else one that gains ground.
+    // Nobody near who beats him: a pass has to gain much, else he runs on as the game has him do. Passes cost time.
     const double here = danger(f, *h, h->x, h->z);
-    if (best.kind == Move::Pass && value > ground(f, h->x, h->z) - here + (here > 0.08 ? -0.05 : 0.05)) return best;
+    const bool hurry = here > 0.12;
+    if (best.kind == Move::Pass && value > ground(f, h->x, h->z) - here + (hurry ? 0 : 0.35)) return best;
+    if (!hurry) return {};
     // He keeps it: where he gains ground and meets nobody.
     best = {}, value = -1e9;
     constexpr double kStep = 30;
