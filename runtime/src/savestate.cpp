@@ -1260,6 +1260,12 @@ bool resume_keep(int wait_ms) {
     if (g_resume != Resume::Idle) return false;
     g_resume = Resume::Asked;
     kernel::savestate_pending.store(true, std::memory_order_release);
+    // Behind the pause menu the game stands still: it goes on to its next safe point, a few milliseconds away.
+    struct Going {
+        const bool was = kernel::is_paused();
+        Going() { if (was) kernel::set_paused(false); }
+        ~Going() { if (was) kernel::set_paused(true); }
+    } going;
     const auto done = [] { return g_resume == Resume::Done; };
     if (!g_resume_cv.wait_for(lk, std::chrono::milliseconds(wait_ms), done)) {
         if (g_resume == Resume::Asked) { // no safe point came: nothing is kept

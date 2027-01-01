@@ -5011,7 +5011,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 // Release every held finger and suspend the game/audio before
                 // Android sends the activity to the background.
                 if (!phone_background) resume_phone_on_foreground = !paused;
-                if (!phone_background && !paused) savestate::resume_keep(1500);
+                if (!phone_background) savestate::resume_keep(1500);
                 phone_background = true;
                 cancel_phone_touch();
                 if (!paused) set_game_paused(true, false);
@@ -5025,6 +5025,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 resume_phone_on_foreground = false;
                 apply_layout();
                 continue;
+            }
+            // The phone took the graphics context away while the app was behind: every picture of the window is gone and
+            // the screen would stay black. The game is kept and the app closes; it opens again where it was.
+            if (phone_mode && !device && e.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+                savestate::resume_keep(3000);
+                clean_shutdown(0, "the graphics context was lost");
             }
             if (e.type == SDL_EVENT_LOW_MEMORY) { // for the rest of the session
                 LOG("memory: the system is short of it; a shorter rewind");
@@ -5964,9 +5970,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 continue;
             }
         }
-        // A phone's screen of 120 pictures a second: one in two, as the game has nothing new for the others and each costs
-        // battery (but with more in-between pictures than 60 a second).
-        const bool half_rate = phone_mode && hw_vsync && disp_hz > 110.0f && !(pica::pictures_move() && pica::picture_rate() > 60.5);
+        // A phone's screen of 120 pictures a second or more: one in two (one in four at 240), as the game has nothing new
+        // for the others and each costs battery (but with more in-between pictures than 60 a second).
+        const bool half_rate = phone_mode && hw_vsync && disp_hz > 117.0f && !(pica::pictures_move() && pica::picture_rate() > 60.5);
         const bool cap_30 = !paused && s.fps_cap == 30;
         if (!ff_active && !bench.running() && (cap_30 || half_rate) && !capture_requested && burst_left == 0) {
             const uint64_t cap_ns = cap_30 ? kCap30Ns : kCap60Ns;
@@ -5975,7 +5981,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             uint64_t rem_ns = 0;
             if (hw_vsync) {
                 const uint64_t vblank_ns = 1'000'000'000ull / uint64_t(std::clamp(disp_hz, 30.0f, 240.0f));
-                const uint64_t wait_ns = (cap_ns > vblank_ns / 2) ? (cap_ns - vblank_ns / 2) : (cap_ns / 2);
+                // At 144 a second, 16.7 ms is over two refreshes: waiting for it would show one in three, 48 a second.
+                const uint64_t refreshes = uint64_t(disp_hz / 60.0f + 0.05f);
+                const uint64_t wait_ns = !cap_30                  ? (refreshes - 1) * vblank_ns + vblank_ns / 4
+                                         : cap_ns > vblank_ns / 2 ? cap_ns - vblank_ns / 2
+                                                                  : cap_ns / 2;
                 if (last_present_ns != 0 && now_ns - last_present_ns < wait_ns) {
                     present_due = false;
                     rem_ns = wait_ns - (now_ns - last_present_ns);
