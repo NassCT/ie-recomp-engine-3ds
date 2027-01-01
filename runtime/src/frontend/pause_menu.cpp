@@ -1781,9 +1781,12 @@ bool game_setting_row(const char *id, const char *name, const char *hint, bool g
     return true;
 }
 
-// A level of its own under the main volume (the DS engine's level_row, same texts). Changed in the game's own screen too.
+// A level of its own under the main volume (the DS engine's level_row, same texts). The game's own screen changes it too,
+// and writes what it holds as it closes: not both at once.
 bool level_row(const char *id, const char *name, const char *desc, int &level) {
-    return slider_row(id, name, level, 0, 100, 5, "%", desc, settings().mute);
+    if (!slider_row(id, name, level, 0, 100, 5, "%", desc, settings().mute || game::game_settings::own_screen())) return false;
+    settings().game_levels_read = true; // chosen: no save's own takes its place
+    return true;
 }
 
 void hold_b_row() {
@@ -4248,8 +4251,11 @@ void restore_page() {
         break;
     case kPageSound:
         s.volume = d.volume;
-        s.music_volume = d.music_volume;
-        s.effects_volume = d.effects_volume;
+        if (!game::game_settings::own_screen()) {
+            s.music_volume = d.music_volume;
+            s.effects_volume = d.effects_volume;
+            s.game_levels_read = true;
+        }
         s.mute = d.mute;
         s.mute_in_background = d.mute_unfocused;
         s.mono = d.mono;

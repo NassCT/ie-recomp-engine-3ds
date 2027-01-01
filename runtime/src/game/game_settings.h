@@ -22,6 +22,7 @@ void install(); // before the game starts
 // From the window's thread, the pause menu open: the game is stopped. Its sound follows on its next frame.
 GameSettings now(); // not known while the game's own screen of these settings is open: it would undo a change
 void change(const GameSettings &wanted);
+bool own_screen(); // it is open, with its own copy of these settings
 void state_loaded();
 
 // How loud the music and the effects are, in percent.

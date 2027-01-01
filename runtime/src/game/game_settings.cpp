@@ -80,7 +80,8 @@ void levels_frame(const native::Game &game) {
             if ((g_screen_left > 0 || (first && loaded)) && sound_levels::kept(ours) != theirs) ours = sound_levels::percent(theirs), g_changed = true;
         }
         if (g_screen_left > 0) g_screen_left--;
-        if (saved && g_from_save && !waits) g_from_save = false, g_changed = true; // said even if nothing moved: it is done once
+        // Done once, for levels that are not the usual ones: a new game or a save at its most says nothing of them.
+        if (saved && g_from_save && !waits && (g_levels.music != 100 || g_levels.effects != 100)) g_from_save = false, g_changed = true;
         levels = g_levels;
     }
     if (!waits)
@@ -112,6 +113,8 @@ GameSettings now() {
     if (!in_game() || its_screen()) return {};
     return {true, (memory.u8(kHeadphones) & 1) != 0, (memory.u8(kWalk) & 1) != 0};
 }
+
+bool own_screen() { return its_screen(); }
 
 void change(const GameSettings &wanted) {
     const GameSettings was = now();
