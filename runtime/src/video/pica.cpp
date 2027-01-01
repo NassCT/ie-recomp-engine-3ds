@@ -912,7 +912,7 @@ public:
         requested_enhancement(&margin, &scale);
         wide_ = margin > 0;
         flat_ = (wide_ || !flat_pitch_supported()) && current_target_geometry().screen == ScreenKind::Bottom;
-        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f, alpha_ = 1.0f;
+        xlo_ = ylo_ = 1e9f, xhi_ = yhi_ = -1e9f, alpha_ = 1.0f, bands_.clear();
     }
     void add(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
         if (!flat_) return;
@@ -925,6 +925,10 @@ public:
             ylo_ = std::min(ylo_, v->a[POS + 1]), yhi_ = std::max(yhi_, v->a[POS + 1]);
             alpha_ = std::min(alpha_, v->a[COLOR + 3]);
         }
+        if (flat_pitch_supported()) return;
+        const auto [xlo, xhi] = std::minmax({v0.a[POS], v1.a[POS], v2.a[POS]});
+        const auto [ylo, yhi] = std::minmax({v0.a[POS + 1], v1.a[POS + 1], v2.a[POS + 1]});
+        bands_.add(xlo, xhi, ylo, yhi, {v0.a[TEX0], v1.a[TEX0], v2.a[TEX0]}, {v0.a[TEX0 + 1], v1.a[TEX0 + 1], v2.a[TEX0 + 1]});
     }
     void finish() {
         if (flat_ && xlo_ <= xhi_) {
@@ -942,19 +946,24 @@ public:
 
 private:
     // Nothing of what is there stays: the picture is not added nor mixed, and its alpha is its own to the last stage.
-    static bool solid() {
+    bool solid() const {
         const uint32_t blend = regs[BLEND_FUNC], under = (blend >> 20) & 15; // as in gpu.cpp (`over`)
         if (((regs[COLOR_OP] >> 8) & 1) && ((blend & 7) != 0 || (under != 0 && under != 7))) return false;
         if (((regs[DEPTH_COLOR_MASK] >> 8) & 7) != 7) return false;
         for (const uint32_t stage : {0x0C8u, 0x0D0u, 0x0D8u, 0x0F0u, 0x0F8u})
             if (((regs[stage] >> 16) & 15) != 15 || ((regs[stage + 2] >> 16) & 15) != 0) return false;
         const uint32_t size = regs[TEX0_DIM], width = (size >> 16) & 0x7FF, height = size & 0x7FF;
+        if (width <= 256 && height <= 256 && bands_.whole()) {
+            const Texture sheet = load_texture(0);
+            return sheet.data && bands_.all([&](float u, float v) { return sample_texture(sheet, u, v).a == 255; });
+        }
         const uint32_t at = to_virtual(regs[TEX0_ADDR] << 3), bytes = width * height * 4;
         const bool there = at && mem::is_committed(at) && mem::is_committed(at + bytes - 1);
         return solid_picture(there ? mem::ptr(at) : nullptr, width, height, regs[TEX0_FORMAT] & 0xF);
     }
     bool flat_ = false, wide_ = false;
     float xlo_ = 0, xhi_ = 0, ylo_ = 0, yhi_ = 0, alpha_ = 1;
+    Bands bands_;
 } page_draw;
 
 // Rounder models (round_models.h): the command list is read once to know all its triangles, then again to draw them.

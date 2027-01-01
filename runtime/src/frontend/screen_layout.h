@@ -118,6 +118,7 @@ inline Rect pip_rect_from_params(const std::string &pip_spot, float pip_x, float
 struct ActiveScreenTracker {
     int promote_frames = 2; // consecutive (top_3d && !bottom_3d) frames to promote Top
     int revert_frames = 3;  // consecutive (!top_3d || bottom_3d) frames to revert to Bottom
+    int picture_frames = 2; // the same without 3D, when the bottom screen is black and the top one is not
     bool top_3d_focus = false;
     int streak = 0;
 
@@ -142,7 +143,7 @@ struct ActiveScreenTracker {
             return false;
         }
         ++streak;
-        const int needed = want_top ? std::max(1, promote_frames) : std::max(1, revert_frames);
+        const int needed = want_top ? std::max(1, only_top_shows ? picture_frames : promote_frames) : std::max(1, revert_frames);
         if (streak >= needed) {
             top_3d_focus = want_top;
             streak = 0;
