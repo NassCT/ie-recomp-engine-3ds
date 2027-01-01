@@ -29,6 +29,7 @@ struct SceneInfo {
     uint64_t top_serial = 0, bottom_serial = 0;
     float bottom_left = 0, bottom_right = 320; // the columns a 2D page or a match's pitch draws on, in widescreen (page_columns.h)
     bool bottom_pitch = false; // they are a pitch's
+    bool bottom_card = false;  // the touch screen shows a card of help over the town (page_columns.h)
 };
 SceneInfo scene_info();
 // How many pictures of a movie the game has had converted (hle/y2r.cpp).

@@ -32249,7 +32249,7 @@ constexpr Word kWords[] = {
     {107, 149, "amical"},
     {154, 173, "via"},
     {180, 194, "M."},
-    {202, 249, "Hirewill"},
+    {202, 249, "Firewill"},
     {257, 259, "!"},
     {46, 114, "Otaku"},
     {11, 63, "Chupaban."},

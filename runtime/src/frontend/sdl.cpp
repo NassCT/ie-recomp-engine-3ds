@@ -1270,6 +1270,7 @@ struct Layout {
     bool action_first = false;         // Inazuma Eleven GO (ScreenLayoutInput::action_first)
     bool film_words = false;           // ... one of its films, its words on the bottom screen
     bool hide_blank_pip = false;       // auto-hide solid-black secondary PiP in Single layout only
+    bool help_card = false;            // the touch screen shows a card of help: the map would hide its words
     float pip_up = 0.0f;               // the small screen raised over what the player reads (SmallScreenLift)
     bool field_alone = false;          // our own display of a match says what the small screen does (match_hud.h)
     Context context = CTX_OTHER;
@@ -1399,7 +1400,7 @@ struct Layout {
         in.film_words = film_words;
         in.pip = s.picture_in_picture;
         in.small_left = s.wide_side != "right";
-        in.hide_blank_pip = hide_blank_pip;
+        in.hide_blank_pip = hide_blank_pip || (help_card && !top_3d_focus && !s.swap_screens);
         in.pip_spot = s.pip_spot;
         in.pip_x = s.pip_x;
         in.pip_y = s.pip_y;
@@ -5906,6 +5907,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 else top_frames_without_bot = bot_frames_without_top = 0;
                 last_focus_top_serial = si.top_serial;
                 last_focus_bot_serial = si.bottom_serial;
+                if (layout.help_card != si.bottom_card) layout.help_card = si.bottom_card, need_layout = true;
                 // Guard against a frozen/black screen retaining stale 3D counts if it stops transferring.
                 constexpr int kStaleScreenFrames = 3;
                 const bool go_page = layout.action_first && go_screens::page(si.top_3d_draws, si.bottom_3d_draws,
