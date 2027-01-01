@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ie3_data as data  # noqa: E402
 
 BEGIN, END, TRIGGER, MAP, EQUAL, PLACE = 0x26001, 0x26002, 0x23001, 0x27011, 0x27003, 0x5305A
-EVENTS = (0x12016, 0x12018)
+EVENTS = (0x12016, 0x12018, 0x12010, 0x1200E)  # the last two: chapter 1
 STEP, TALKED = 65541, 20  # the condition's variable: the story step; the kind "person talked to"
 
 

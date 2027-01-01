@@ -91,9 +91,10 @@ def main():
             half_tries += 1
             if half_tries == 1:
                 m.send(["wait 30g", "shot match_half0"])
-                if args.swap:
+                if args.swap:  # it looks at the screen
+                    m.send(["draw 1", "wait 10g"])
                     m.formation_swap(args.swap)
-                m.send(["shot match_half1"])
+                m.send(["shot match_half1"] + fast)
             elif half_tries > 6:
                 m.send(["shot match_half_stuck"])
                 m.log_state("HALFTIME_STUCK")
@@ -129,8 +130,10 @@ def main():
         elif vt2c == "MainPlayEvent3D":
             m.send(["tap 160 162 3g", "hold a 2g", "wait 12g"])
         elif stall >= 12:  # the clock stands still in open play: a window the bot doesn't know
-            m.send(["shot match_unstall", "tap 160 160 4g", "wait 8g", "hold a 3g", "wait 6g", "tap 160 160 4g",
-                    "wait 8g", "hold left 4g", "wait 8g", "hold a 3g", "wait 8g"])  # left, A: a penalty of ours
+            # first a third of the goal: a free kick or a penalty, « the area to protect » when it is the rival's
+            m.send(["shot match_unstall", "tap 100 29 4g", "wait 8g", "tap 160 160 4g", "wait 8g",
+                    "hold a 3g", "wait 6g", "tap 160 160 4g", "wait 8g",
+                    "hold left 4g", "wait 8g", "hold a 3g", "wait 8g"])  # left, A: a penalty of ours
             m.log_state("UNSTALL", st)
             moved = time.monotonic()
         elif args.feed and (way := m.feed_command(live := m.read_match() or {"players": {}, "holder": -1},

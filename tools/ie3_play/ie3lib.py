@@ -286,7 +286,7 @@ def placement_strokes():
                 out += go
                 break
     # who stands too near is under the buttons or off the screen: bring the ball to its middle first
-    return out or [f"hold {'down' if touch(bx, bz)[1] > 110 else 'up'} 30g", "wait 10g"]
+    return out or [f"hold {'down' if touch(bx, bz)[1] > 110 else 'up'} 8g", "wait 10g"]
 
 
 def force_home_plus1():
