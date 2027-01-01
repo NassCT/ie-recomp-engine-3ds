@@ -389,6 +389,9 @@ std::shared_ptr<const LightingState> latch_lighting();
 // interpolated normal quaternion and view vector; `tex` holds texture units 0-3
 void fragment_lighting(const LightingState &ls, const float quat[4], const float view[3], const Rgba tex[4],
                        Rgba &primary, Rgba &secondary);
+// the same for `n` pixels in a row, rounded up to a multiple of four; a unit without a picture is null
+void fragment_lighting_span(const LightingState &ls, const float *const quat[4], const float *const view[3],
+                            const Rgba *const tex[4], int n, Rgba *primary, Rgba *secondary);
 extern uint32_t lighting_lut_version; // bumped by every LUT write
 
 // clips, rasterizes and shades one triangle (clip-space vertices) into the current render target
