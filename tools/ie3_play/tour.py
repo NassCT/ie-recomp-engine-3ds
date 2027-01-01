@@ -33,8 +33,12 @@ GOALS = {  # step: [(map, [(x, z), ...])], seen in play on 2026-12-31 (Bomb and 
             ("mr24b01", [(-11.7, -11.9), (12.2, -12.4), (7.0, -13.0), (5.7, -13.0)])],
     10500: [("mr07b03", [(-5.3, -6.7), (6.4, -6.0), (-5.3, -0.9), (-9.3, -0.9), (9.3, 4.1), (-4.0, 6.9), (8.4, 13.1),
                          (4.5, -0.5), (-8.0, 4.0), (0.0, 20.0), (9.3, 4.1)])],
+    20150: [("mr19i03", [(3.5, 2.5)])],  # Mark stands past the line that starts the scene: back first
     20550: [("mr20i06", [(-4.0, -5.0)])],
+    20900: [("mr02b03", [(-3.5, 9.8)])],
+    21000: [("mr02b03", [(-2.6, 9.8)])],
     21500: [("mr19i05", [(-3.3, 6.5)])],
+    21600: [("mr19i05", [(-3.6, 5.6)])],  # beside the bolt on the wall: the exercise, for Mark
     30700: [("mr20b03", [(-11.9, 1.6)])],  # once Direm is chosen on the relations machine
     30750: [("mr19i03", [(-1.8, 3.0)])],
     50750: [("mr99i03", [(2.3, 2.9)])],
@@ -47,6 +51,7 @@ GOALS = {  # step: [(map, [(x, z), ...])], seen in play on 2026-12-31 (Bomb and 
     110200: [("mr21b04", [(12.3, 2.1)])],
     110300: [("mr33b12", [(5.5, 9.5)])],
 }
+TAPS = {21850: [(230, 195), (230, 195), (95, 108), (95, 108)]}  # a map the story opens: where the coach must go
 
 
 def map_places(recs, strings):
@@ -184,6 +189,9 @@ class Player:
                 return "FREE"
             elif self.page(still) == "STILL":
                 still += 1
+                if still == 2 and st["step"] in TAPS:
+                    for x, y in TAPS[st["step"]]:
+                        self.m.send([f"tap {x} {y} 4g", "wait 60g"])
                 if still >= 6:
                     raise RuntimeError("a screen that A and B do not leave")
         raise RuntimeError("no end to the scene")
