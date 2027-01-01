@@ -2,7 +2,7 @@
 """Plays the match being played with the bot until it is over (back in Adventure, or the title screen after a
 lost story match).
 
-Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
+Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--hold] [--second-half]
 
   --swap X,Y:MOVES  at the half-time formation screen, where the game may ask for given players on the pitch:
                     the field player at X,Y (touch, then A picks him up), carried with the d-pad MOVES onto the
@@ -14,6 +14,7 @@ Usage: match.py [seconds] [--swap X,Y:MOVES] [--game2] [--second-half]
   --feed NAME       passes to that player, who shoots (matches where the story waits for his shot)
   --watch           draws the match (without it the pictures are not drawn until the end)
   --stylus          plays with the stylus alone, as this bot did at first
+  --hold            stops on the half-time formation screen, to change players by hand; then B and --second-half
   --second-half     the match is already in its second half (a session that resumes after half-time)
 """
 import argparse
@@ -34,6 +35,7 @@ def main():
     ap.add_argument("--feed")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--stylus", action="store_true")
+    ap.add_argument("--hold", action="store_true")
     ap.add_argument("--second-half", action="store_true")
     args = ap.parse_args()
     if args.swap:
@@ -91,6 +93,8 @@ def main():
             half_tries += 1
             if half_tries == 1:
                 m.send(["wait 30g", "shot match_half0"])
+                if args.hold:
+                    break
                 if args.swap:  # it looks at the screen
                     m.send(["draw 1", "wait 10g"])
                     m.formation_swap(args.swap)
@@ -110,6 +114,8 @@ def main():
             m.send(["draw 1", "wait 14g", "shot match_mini"])  # random: Run away / Start / Menu; story: Start / Menu
             x, y = m.mini_start_touch(m.CTL / "match_mini.png")
             m.send([f"tap {x} {y} 4g", "wait 12g"] + fast)
+            if stall >= 6 and stall % 3 == 0:  # as below: the kick-off after a goal is placed too
+                m.send(m.placement_strokes() + ["tap 95 215 4g", "wait 12g"])
         elif vt2c == "MainPlayFormation":
             m.send(["tap 95 215 4g", "wait 12g", "hold a 2g", "wait 8g"])
             if stall >= 6 and stall % 3 == 0:  # a tap of ours moved a player: too far from the ball, or too near

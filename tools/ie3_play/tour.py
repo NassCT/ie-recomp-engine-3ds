@@ -187,7 +187,7 @@ class Player:
     def page(self, still, seconds=25):
         key, end, k = self.v.key(), time.monotonic() + seconds, 0
         while time.monotonic() < end:
-            self.m.send(["hold a 2g", "wait 12g"] if k % 2 or not still else ["hold b 2g", "wait 14g"])
+            self.m.send(["hold a 2g", "wait 12g"] if k % 6 or not still else ["hold b 2g", "wait 14g"])
             k += 1
             if self.v.key() != key:
                 return "CHANGED"
