@@ -4587,10 +4587,11 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     auto step_state_slot = [&](int delta) {
         state_slot = (state_slot - 1 + delta + savestate::SLOTS) % savestate::SLOTS + 1;
         pause_menu::set_state_slot(state_slot);
-        std::string text = "Slot " + std::to_string(state_slot);
         const std::string what = savestate::describe(state_slot).text;
-        if (what.empty()) text += ui::L(" (empty)");
-        else if (std::isdigit(uint8_t(what[0]))) text += ": " + what;
+        char text[240];
+        if (what.empty()) std::snprintf(text, sizeof text, ui::L("Slot %d is empty"), state_slot);
+        else std::snprintf(text, sizeof text, ui::L("Slot %d"), state_slot);
+        if (!what.empty() && std::isdigit(uint8_t(what[0]))) std::snprintf(text + std::strlen(text), sizeof text - std::strlen(text), ": %s", what.c_str());
         show_message(text);
     };
     // F8 "Report a problem", as on the DS games (their debug_dump): the game's state as [dump] lines
