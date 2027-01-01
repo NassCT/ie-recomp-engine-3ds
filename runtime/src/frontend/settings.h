@@ -89,6 +89,7 @@ struct Settings {
     int filter = FILTER_SHARP;
     bool smooth_textures = false;          // bilinear texture filtering (false = crisp pixel textures)
     std::string screens = "original"; // [video] interface: original (the game's screens) or native (ours)
+    bool modern_menus = false; // the game's own menus and dialogues in that look too; false: the console's (themed_menus)
     std::string theme = "inazuma"; // the pause menu's look: inazuma, arcade, victory_dark, victory_light (themes_offered)
     std::string text_font = "game_hd"; // the game's letters: ds (the console's pixels), game_hd (the same, clean outlines), sharp (the menus')
     bool hd_textures = false;          // the 2D pictures drawn again larger, with smooth outlines

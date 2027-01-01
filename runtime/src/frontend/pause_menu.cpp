@@ -1726,9 +1726,22 @@ bool theme_row() {
     for (int i = 0; i < 4; i++)
         if (s.theme == kThemes[i]) theme = i;
     if (!choice_row("disp_theme", ui::L("Theme"), theme, {"Inazuma", "Arcade", "Victory Dark", "Victory Light"},
-                    ui::L("The look of the launcher and of this menu.")))
+                    std::getenv("NTR_THEME") ? ui::L("The look of the launcher, of this menu and of the modern menus.") : ui::L("The look of the launcher and of this menu.")))
         return false;
     s.theme = kThemes[theme];
+    return true;
+}
+
+// [video] game_menus: the console's screens, or the menus and the dialogues in the theme.
+bool game_menus_row() {
+    if (!std::getenv("NTR_THEME")) return missing_row(ui::L("Game menus"), ui::L("Original 3DS")), false;
+    Settings &s = settings();
+    int modern = s.modern_menus;
+    if (!choice_row("disp_game_menus", ui::L("Game menus"), modern, {ui::L("Original 3DS"), ui::L("Modern menus")},
+                    ui::L("Original 3DS: the console's own screens. Modern: the menus, their pages and the dialogues, in your theme.")))
+        return false;
+    s.modern_menus = modern;
+    use_themed_menus(s.modern_menus);
     return true;
 }
 
@@ -1739,7 +1752,7 @@ void draw_display_page() {
     changed |= smoothness_rows();
     section_header(ui::L("APPEARANCE"));
     changed |= theme_row();
-    missing_row(ui::L("Game menus"), ui::L("Original 3DS"));
+    changed |= game_menus_row();
     changed |= advanced_rows();
     if (!changed) return;
     if (g_st.cb.on_display_changed) g_st.cb.on_display_changed();
@@ -4230,7 +4243,7 @@ void restore_page() {
         s.smooth_textures = d.smooth_textures;
         s.screens = d.screens;
         s.text_font = d.text_font;
-        if (themes_offered()) s.theme = d.theme;
+        if (themes_offered()) s.theme = d.theme, s.modern_menus = d.modern_menus, use_themed_menus(s.modern_menus);
         s.hd_textures = d.hd_textures;
         s.frame_interpolation = d.interpolate_3d;
         s.video_api = d.api;

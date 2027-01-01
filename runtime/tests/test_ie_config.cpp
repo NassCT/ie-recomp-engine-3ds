@@ -975,6 +975,15 @@ static void test_theme() {
         {"white", "victory_light"}, {"snow", "victory_light"}, {"night", "inazuma"}, {"other", "inazuma"},
         {" Victory_Dark ", "victory_dark"}, {"", "inazuma"}};
     for (const auto &[written, read] : older) CHECK(normalize_theme(written) == read);
+    // The console's menus unless asked for, and no line for who never chose.
+    CHECK(!load_ie_values(untouched, 16.f / 9.f, 60.f).modern_menus && !untouched.has("video", "game_menus"));
+    for (const char *menus : {"modern", "original"}) {
+        ini.set("video", "game_menus", menus);
+        const auto v = load_ie_values(ini, 16.f / 9.f, 60.f);
+        CHECK(v.modern_menus == (std::string(menus) == "modern"));
+        store_ie_values(ini, v);
+        CHECK(ini.get("video", "game_menus", "") == menus);
+    }
 }
 
 static void test_damaged_file() {
