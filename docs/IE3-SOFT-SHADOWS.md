@@ -18,6 +18,13 @@ draws the solid parts first, so the flames, the round shadows under the players,
 the texts come after, and are not darkened. A flat picture that comes earlier ends the search: that picture goes without them. So
 that the distances are the solid parts', the draw must have their target, viewport and depth scale.
 
+## The processor's version
+
+Lighter than the graphics card's: squares of the whole 3D resolution (a pixel of the console), only every other one worked
+out, step 2 done once a square, and a pixel between its square's four corners; its own distance is read only where theirs
+differ. Federation square, 3D x 2, 1280 x 720, two cores, processor time of a step of the game: 30 to 37 ms without, 45 ms
+with the shadows or the shadows and the sun (105 ms before this). The pictures differ by 0.4 of 255 on average.
+
 ## The camera
 
 Read from the vertex shader's constants 86 to 89 (`photo_camera.h`). Clip x comes from y and clip y from x, the screens being on
