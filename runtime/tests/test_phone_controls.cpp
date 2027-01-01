@@ -49,6 +49,23 @@ static void geometry() {
         }
     }
 }
+static void page_finger() {
+    using Does = PageFinger::Does;
+    PageFinger f;
+    CHECK(f.drawn(false)); // none: nothing is lit
+    f.down(100, 100);
+    CHECK(!f.drawn(false) && f.move(104, 97, 10, 30) == 0 && f.does == Does::Tap); // still a click
+    CHECK(f.move(104, 60, 10, 30) == 0 && f.does == Does::Ask && f.along);
+    CHECK(f.move(104, 40, 10, 30) == 0); // waits for the page's answer
+    CHECK(f.drawn(false) && f.does == Does::Scroll);
+    CHECK(f.move(104, 40, 10, 30) == -2 && f.move(104, 41, 10, 30) == 0 && f.move(104, 9, 10, 30) == -1); // all the way, from where it was put down
+    CHECK(f.move(104, 130, 10, 30) == 4); // and back, past it
+    f.up();
+    CHECK(f.does == Does::Away && f.move(0, 0, 10, 30) == 0 && f.does == Does::Away); // a late move of a finger that is gone
+    f.down(100, 100);
+    CHECK(f.move(130, 104, 10, 30) == 0 && f.does == Does::Ask && !f.along);
+    CHECK(!f.drawn(true) && f.does == Does::Drag && f.move(130, 300, 10, 30) == 0); // what is carried does not move the list
+}
 static void size_and_visibility() {
     MenuGesture g;
     g.begin(50,50);
@@ -326,6 +343,7 @@ int main() {
 
     left_handed_controls();
     skin_art();
+    page_finger();
     size_and_visibility();
     geometry(); simultaneous_inputs(); tap_actions();
     std::puts("phone layout, safe areas, orientation, multi-touch and actions OK");

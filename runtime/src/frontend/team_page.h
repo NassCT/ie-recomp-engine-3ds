@@ -387,7 +387,7 @@ void team_bar(ImDrawList *dl, const TeamView &v, ImVec2 lo, ImVec2 hi, bool free
     const PageMouse &m = g_kit.mouse;
     const float all = hi.y - lo.y, size = std::max(U(28), all * float(v.grid.rows) / float(v.rows)), room = all - size;
     const bool hover = free && kit_hovered(ImVec2(lo.x - U(4), lo.y), ImVec2(hi.x + U(4), hi.y));
-    if (hover && m.clicked) g_team_drag.bar = true;
+    if (hover && (m.clicked || m.grab)) g_team_drag.bar = true;
     if (g_team_drag.bar && m.held) {
         const int row = std::clamp(int(std::lround((m.y - lo.y - size / 2) / std::max(1.0f, room) * float(hidden))), 0, hidden);
         static int asked = -1; // once for each row: the game takes one a frame, there may be more pictures
@@ -414,8 +414,9 @@ void team_drag(const TeamView &v, bool free, ImVec2 list_lo, ImVec2 list_hi, Hel
         return;
     }
     static int before = -1;
-    if (m.clicked) {
-        d.place = free && over >= 0 && v.mode != TeamMode::Carry ? over : -1;
+    if (m.clicked || m.grab) { // along the reserve, a finger moves the list
+        const bool list = m.grab && m.along && v.rows > v.grid.rows && m.x >= list_lo.x && m.x < list_hi.x && m.y >= list_lo.y && m.y < list_hi.y;
+        d.place = free && over >= 0 && v.mode != TeamMode::Carry && !list ? over : -1;
         d.moving = false;
         d.from = ImVec2(m.x, m.y);
     }

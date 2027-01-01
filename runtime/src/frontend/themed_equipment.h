@@ -10,19 +10,25 @@ namespace {
 
 // What a thing changes, from the right: "+6" beside the picture of the stat. The width taken.
 float sheet_changes(const Sheet &b, const int (&change)[kEquipStats], float right, float cy, float room, bool on) {
-    float x = right;
+    float x = right, all = 0;
+    for (int i = 0; i < kEquipStats; i++) {
+        char text[16];
+        std::snprintf(text, sizeof text, "%+d", change[i]);
+        if (change[i]) all += b.wide(20, text, Say::Bold) + 1 + (i < 7 ? 28 : 34) + 14;
+    }
+    const float k = all - 14 > room ? std::max(0.6f, room / (all - 14)) : 1; // smaller rather than one left out
     const ImU32 ink = b.orange || on ? IM_COL32_WHITE : b.look.soft;
     for (int i = kEquipStats - 1; i >= 0; i--) {
         if (!change[i]) continue;
         char text[16];
         std::snprintf(text, sizeof text, "%+d", change[i]);
-        const float number = b.wide(20, text, Say::Bold) + 1, each = number + (i < 7 ? 28 : 34);
-        if (right - x + each > room) break;
+        const float number = b.wide(20 * k, text, Say::Bold) + 1, each = number + (i < 7 ? 28 : 34) * k;
+        if (right - x + each > room + 2) break;
         const ImU32 more = b.orange ? rgba(214, 255, 160) : on ? rgba(150, 255, 184) : b.look.more, less = b.orange ? rgba(255, 224, 210) : on ? rgba(255, 196, 188) : b.look.less;
-        b.say(x - number, cy, 20, change[i] > 0 ? more : less, text, number, 0, Say::Bold);
-        if (const char *const sign = equip_stat_icon(i)) b.mark(sign, x - each + 12, cy, 21, ink, b.row_cut(on));
-        else b.say(x - each, cy, 17, ink, i == 7 ? ui::L("FP") : ui::L("TP"), 30, 0.5f, Say::Bold);
-        x -= each + 14;
+        b.say(x - number, cy, 20 * k, change[i] > 0 ? more : less, text, number, 0, Say::Bold);
+        if (const char *const sign = equip_stat_icon(i)) b.mark(sign, x - each + 12 * k, cy, 21 * k, ink, b.row_cut(on));
+        else b.say(x - each, cy, 17 * k, ink, i == 7 ? ui::L("FP") : ui::L("TP"), 30 * k, 0.5f, Say::Bold);
+        x -= each + 14 * k;
     }
     return right - x;
 }

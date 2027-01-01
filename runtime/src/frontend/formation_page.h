@@ -79,8 +79,8 @@ bool form_dragging(const FormationView &v) {
     const PageMouse &m = g_kit.mouse;
     if (!m.inside) return false;
     const int over = std::exchange(d.over, -1);
-    if (m.clicked && !m.lost) { // before the button's end: a quick click can hold both
-        if (v.mode == FormMode::Carry && over >= 0) g_kit.clicked = kFormPick + over;
+    if ((m.clicked || m.grab) && !m.lost) { // before the button's end: a quick click can hold both
+        if (v.mode == FormMode::Carry && over >= 0 && !m.grab) g_kit.clicked = kFormPick + over;
         d.place = v.mode == FormMode::Team || v.mode == FormMode::Shapes ? over : -1;
         d.moving = false;
         d.from = ImVec2(m.x, m.y);

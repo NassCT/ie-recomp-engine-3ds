@@ -14,6 +14,7 @@ using namespace game; // the pages' numbers and what they show (game/team_view.h
 struct KitState {
     std::map<uint32_t, SDL_Texture *> pictures;
     PageMouse mouse;
+    PageTouch touch;
     int clicked = -1;
 } g_kit;
 

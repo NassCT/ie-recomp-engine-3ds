@@ -89,6 +89,34 @@ struct MenuGesture {
     }
 };
 
+// A finger on one of the game's pages. It clicks when it is lifted where it was put down; when it moves, the page is asked
+// whether something there can be dragged (its next picture answers), else the list under it goes along.
+struct PageFinger {
+    enum class Does { Away, Tap, Ask, Drag, Scroll };
+    Does does = Does::Away;
+    bool along = false; // up or down rather than sideways
+    float start_x = 0, start_y = 0, rest = 0;
+    void down(float x, float y) { *this = {Does::Tap, false, x, y, y}; }
+    // The lines the list goes by, above 0 towards its top.
+    int move(float x, float y, float threshold, float line) {
+        if (does == Does::Tap) {
+            const float dx = std::abs(x - start_x), dy = std::abs(y - start_y);
+            if (std::max(dx, dy) < threshold) return 0;
+            does = Does::Ask, along = dy > dx;
+        }
+        if (does != Does::Scroll) return 0;
+        const int lines = int((y - rest) / std::max(1.0f, line));
+        rest += float(lines) * line;
+        return lines;
+    }
+    // After a picture of the page. True: nothing is under the finger any more.
+    bool drawn(bool dragging) {
+        if (does == Does::Ask) does = dragging ? Does::Drag : Does::Scroll;
+        return does == Does::Away || does == Does::Scroll;
+    }
+    void up() { does = Does::Away; }
+};
+
 inline float fade_alpha(int delay_seconds, float elapsed, bool held) {
     if (delay_seconds <= 0 || held) return 1.0f;
     return std::clamp(1.0f - (elapsed - delay_seconds) / .3f, 0.0f, 1.0f);

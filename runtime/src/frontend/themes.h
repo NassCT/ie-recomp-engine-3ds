@@ -69,7 +69,9 @@ struct Sheet {
     const bool orange = theme == MenuTheme::Arcade, glass = theme == MenuTheme::Inazuma;
     const SheetLook &look = orange ? kArcadeSheet : glass ? kInazumaSheet : theme == MenuTheme::VictoryDark ? kDarkSheet : kLightSheet;
     const Dressed dressed{sheet_dress(theme)};
-    const float s = std::min(size.x / 1280, size.y / 720), ox = std::floor((size.x - 1280 * s) / 2), oy = std::floor((size.y - 720 * s) / 2);
+    const bool finger = g_kit.touch.finger, part = g_kit.touch.w > 0 && g_kit.touch.h > 0; // `part`: a phone covers some of the window
+    const ImVec2 room = part ? ImVec2(g_kit.touch.w, g_kit.touch.h) : size;
+    const float s = std::min(room.x / 1280, room.y / 720), ox = std::floor((part ? g_kit.touch.x : 0) + (room.x - 1280 * s) / 2), oy = std::floor((part ? g_kit.touch.y : 0) + (room.y - 720 * s) / 2);
     const float saved_u = g_u;
     float right = 1246; // where the next key of the last line ends
 
@@ -207,8 +209,9 @@ struct Sheet {
         const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0, k.key.c_str()), mid = at(x + w / 2, cy - 1);
         dl->AddText(font, px, ImVec2(mid.x - ts.x / 2, mid.y - ts.y / 2), IM_COL32_WHITE, k.key.c_str());
     }
-    // The player's own key for a control; its width.
+    // The player's own key for a control; its width. A finger has none.
     float key(int control, float x, float cy, bool draw = true, int named = 0) const {
+        if (finger) return 0;
         g_u = s * 0.8f;
         const ControlKey k = control_key(control, named);
         if (k && draw && k.pad) draw_control_key(dl, ox + x * s, oy + cy * s, k);
@@ -218,19 +221,23 @@ struct Sheet {
     }
     // What a key does now, clickable: from the right of the last line. `named`: of control_key().
     void action(int control, const char *label, int area, bool on = true, int named = 0) {
-        const float css = 22, kw = key(control, 0, 0, false, named), lw = wide(css, label, Say::Bold), w = 14 + (kw ? kw + 8 : 0) + lw + 16, h = 50, y = orange ? 641 : 650;
+        const float css = 22, kw = key(control, 0, 0, false, named), lw = wide(css, label, Say::Bold), w = (finger ? 22 : 14) + (kw ? kw + 8 : 0) + lw + (finger ? 24 : 16), h = finger ? 62 : 50, y = orange ? 641 : finger ? 645 : 650;
         const float x = right - w;
-        const bool hover = on && zone(x, y, w, h, area);
+        // For a finger, down to the edge of the sheet and as wide as the next one lets it.
+        const bool hover = on && (finger ? zone(x - (orange ? 8 : 5), y - 8, w + (orange ? 16 : 10), 728 - y, area) : zone(x, y, w, h, area));
         if (orange) {
             box(x - 4, y - 4, w + 8, h + 8, kDsBlack, 17);
             box(x, y, w, h, hover ? rgba(88, 88, 88) : rgba(57, 57, 57), 14);
             frame(x, y, w, h, 4, on ? kDsEdge : rgba(120, 120, 120), 14);
+        } else if (finger) { // no key says it is one: a button
+            box(x, y, w, h, hover ? look.card_lit : look.border, 8);
+            frame(x, y, w, h, 2, on ? look.accent : look.line, 8);
         } else if (hover) {
             box(x, y + 3, w, h - 6, look.border, 8);
         }
         key(control, x + 14, y + h / 2, true, named);
-        say(x + 14 + (kw ? kw + 8 : 0), y + h / 2, css, orange ? on ? IM_COL32_WHITE : rgba(130, 130, 130) : on ? look.ink : look.off, label, lw + 1, 0, Say::Bold);
-        right = x - (orange ? 16 : 6);
+        say(x + (finger ? 22 : 14) + (kw ? kw + 8 : 0), y + h / 2, css, orange ? on ? IM_COL32_WHITE : rgba(130, 130, 130) : on ? look.ink : look.off, label, lw + 1, 0, Say::Bold);
+        right = x - (orange ? 16 : finger ? 10 : 6);
     }
 
     // The ground and the title's bar. `sign`: the icon beside the title.
