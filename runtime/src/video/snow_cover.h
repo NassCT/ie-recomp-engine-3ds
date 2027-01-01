@@ -83,12 +83,12 @@ void footprints(const Volume &v, const Camera &c, const Air &air, Tint light, Ou
 }
 
 // `out(shape, corners, paint)`: each piece, its colour at its corners and its place on what it is painted with.
-// `holes(shape)`: whether what it is painted with has some, as leaves do.
+// `holes(shape)`: whether what it is painted with has some, as leaves do. `all`: as for the light of the lamps.
 template <class Holes, class Out>
 class SnowCover {
 public:
-    SnowCover(const Volume &v, const Camera &c, const Air &air, Tint light, Holes &holes, Out &out)
-        : v_(v), c_(c), fog_(air.fog), light_(light), holes_(holes), out_(out) {}
+    SnowCover(const Volume &v, const Camera &c, const Air &air, Tint light, bool all, Holes &holes, Out &out)
+        : v_(v), c_(c), fog_(air.fog), light_(light), all_(all), holes_(holes), out_(out) {}
     void draw() {
         for (const Volume::Shape &s : v_.seen)
             if (s.ahead) shape(s);
@@ -126,6 +126,7 @@ private:
         piece(point(0), point(1), point(2), 0);
     }
     void piece(const Point &a, const Point &b, const Point &c, int depth) {
+        if (!all_ && off_picture(c_, a.at, b.at, c.at)) return;
         const float ab = far(a.at, b.at), bc = far(b.at, c.at), ca = far(c.at, a.at), most = std::max({ab, bc, ca});
         if (most > kPatch && depth < 16) {
             const auto half = [](const Point &p, const Point &q) {
@@ -161,6 +162,7 @@ private:
     const Camera &c_;
     const float fog_;
     const Tint light_;
+    const bool all_;
     Holes &holes_;
     Out &out_;
     float faces_ = 0;
@@ -168,8 +170,8 @@ private:
     const Volume::Shape *shape_ = nullptr;
 };
 template <class Holes, class Out>
-void snow_cover(const Volume &v, const Camera &c, const Air &air, Tint light, Holes &&holes, Out &&out) {
-    SnowCover<std::remove_reference_t<Holes>, std::remove_reference_t<Out>>(v, c, air, light, holes, out).draw();
+void snow_cover(const Volume &v, const Camera &c, const Air &air, Tint light, bool all, Holes &&holes, Out &&out) {
+    SnowCover<std::remove_reference_t<Holes>, std::remove_reference_t<Out>>(v, c, air, light, all, holes, out).draw();
 }
 
 } // namespace pica::weather

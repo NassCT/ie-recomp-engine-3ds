@@ -271,7 +271,7 @@ public:
         if (v_.lamps.lit())
             for (size_t l = 0; l < v_.lamps.lamps.size(); l++) halo(uint32_t(l), v_.lamps.lamps[l]);
         if (air_.rain > 0)
-            for (uint32_t i = 0; i < uint32_t(std::lround(float(kSplashes) * air_.rain)); i++) splash(i);
+            for (uint32_t i = 0; i < uint32_t(std::lround(float(kSplashes) * air_.rain * fewer(air_))); i++) splash(i);
         if (air_.fog > 0)
             for (int s = 0; s < kSheets; s++) sheet(s);
     }
@@ -360,6 +360,31 @@ private:
             float depth = -1;
         };
         static thread_local std::array<Point, size_t(side + 1)> before, now;
+        // On a machine that does not keep up, what the water shows is looked for at one point of four, and is between them
+        // at the others.
+        struct Seen {
+            Tint colour{};
+            float lamp = 0;
+        };
+        const auto mix = [](const Seen &a, const Seen &b, float t) { return Seen{daylight::mix(a.colour, b.colour, t), between(a.lamp, b.lamp, t)}; };
+        constexpr int some = Puddles::kSide / 2 + 2;
+        static thread_local std::vector<Seen> found;
+        static thread_local std::vector<bool> known;
+        if (air_.ease > 0) found.resize(size_t(some * some)), known.assign(size_t(some * some), false);
+        const auto at = [&](int i, int k) {
+            const size_t n = size_t(k * some + i);
+            if (!known[n]) {
+                const float x = float(water.plot().x + i) * 2 * Puddles::kCell, z = float(water.plot().z + k) * 2 * Puddles::kCell;
+                known[n] = true, found[n].colour = mirror.colour(x, v_.ground.under(x, z, v_.relief.floor) + .03f, z, light_, found[n].lamp);
+            }
+            return found[n];
+        };
+        const auto half = [&](int i, int k) {
+            const int di = i % 2, dk = k % 2;
+            i /= 2, k /= 2;
+            const auto row = [&](int z) { return di ? mix(at(i, z), at(i + 1, z), .5f) : at(i, z); };
+            return dk ? mix(row(k), row(k + 1), .5f) : row(k);
+        };
         const auto point = [&](int i, int k) {
             Point p;
             p.depth = water.depth(v_.ground, i, k);
@@ -368,8 +393,11 @@ private:
             p.wet = corner(x, y, z, {.10f, .09f, .10f}, .36f * smooth((p.depth + Puddles::kMargin) / Puddles::kMargin));
             if (!shown(p.wet)) return Point{};
             if (p.depth <= -kNear) return p; // no water in the cells around
-            float lamp = 0;
-            Tint colour = mirror.colour(x, y, z, light_, lamp);
+            Seen seen{};
+            if (air_.ease < 1) seen.colour = mirror.colour(x, y, z, light_, seen.lamp);
+            if (air_.ease > 0) seen = mix(seen, half(i, k), air_.ease);
+            const float lamp = seen.lamp;
+            Tint colour = seen.colour;
             colour = daylight::mix(colour, {1, .86f, .58f}, .85f * lamp);
             const float deep = smooth(p.depth / .12f);
             p.water = corner(x, y, z, colour, .60f + .12f * deep + .20f * lamp);
@@ -435,8 +463,9 @@ private:
     void sheet(int s) {
         constexpr int side = kSheetSide;
         const Plot &plot = v_.mist.plot();
-        // a thin mist makes do with every other sheet, a little thicker
-        const float full = smooth((air_.fog - .45f) / .3f), share = s % 2 ? full : 1.6f - .6f * full;
+        // a thin mist makes do with every other sheet, a little thicker; and with two on a machine that does not keep up
+        const float full = smooth((air_.fog - .45f) / .3f), every = 1.6f - .6f * full * (1 - air_.ease), two = (1 - full) * air_.ease;
+        const float share = s % 2 ? full * (1 - air_.ease) : every * (s % 4 ? 1 - two : 1 + two);
         if (share <= 0) return;
         const float up = float(s) / float(kSheets - 1), y = v_.relief.floor + .20f + 2.9f * up;
         // the light comes from above and one side: a mound of mist has a bright flank and a dim one
@@ -514,13 +543,25 @@ template <class Triangle>
 void surroundings(const Volume &v, const Camera &c, const Air &air, Tint light, double seconds, Triangle &&out) {
     Surroundings<std::remove_reference_t<Triangle>>(v, c, air, light, seconds, out).draw();
 }
+// Whether a piece of what stands there is all on one side of the picture, out of it (the margins of near_picture).
+inline bool off_picture(const Camera &c, const std::array<float, 3> &p, const std::array<float, 3> &q, const std::array<float, 3> &r) {
+    unsigned out = 15;
+    for (const auto *at : {&p, &q, &r}) {
+        float v[3];
+        for (int i = 0; i < 3; i++) v[i] = c.view[i][0] * (*at)[0] + c.view[i][1] * (*at)[1] + c.view[i][2] * (*at)[2] + c.view[i][3];
+        const auto row = [&](int i) { return c.projection[i][0] * v[0] + c.projection[i][1] * v[1] + c.projection[i][2] * v[2] + c.projection[i][3]; };
+        const float x = row(0), y = row(1), ahead = row(3);
+        out &= unsigned(x > 1.6f * ahead) | unsigned(x < -1.6f * ahead) << 1 | unsigned(y > 2.8f * ahead) << 2 | unsigned(y < -2.8f * ahead) << 3;
+    }
+    return out != 0;
+}
 // The light of the lamps on what stands around them, people and walls: each piece drawn again over itself, to be multiplied
 // with what is there like the pools. `out(shape, corners, paint)`: with its place on what it is painted with, for the
-// holes of it to stay holes.
+// holes of it to stay holes. `all`: with what is out of the picture, for the pieces to be the same ones at the next one.
 template <class Out>
 class Lit {
 public:
-    Lit(const Volume &v, const Camera &c, Out &out) : v_(v), c_(c), eye_(c.eye()), out_(out) {}
+    Lit(const Volume &v, const Camera &c, bool all, Out &out) : v_(v), c_(c), eye_(c.eye()), all_(all), out_(out) {}
     void draw() {
         for (const Volume::Shape &s : v_.seen)
             if (s.ahead) shape(s);
@@ -562,7 +603,7 @@ private:
     void piece(const Point &a, const Point &b, const Point &c, int depth) {
         const float ab = far(a.at, b.at), bc = far(b.at, c.at), ca = far(c.at, a.at), most = std::max({ab, bc, ca});
         const P middle{(a.at[0] + b.at[0] + c.at[0]) / 3, (a.at[1] + b.at[1] + c.at[1]) / 3, (a.at[2] + b.at[2] + c.at[2]) / 3};
-        if (!near(middle, most)) return;
+        if (!near(middle, most) || (!all_ && off_picture(c_, a.at, b.at, c.at))) return;
         if (most > kPiece && depth < 16 && base_ == 0) {
             const auto half = [](const Point &p, const Point &q) {
                 return Point{{(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2, (p.at[2] + q.at[2]) / 2}, (p.u + q.u) / 2, (p.v + q.v) / 2};
@@ -610,14 +651,15 @@ private:
     const Volume &v_;
     const Camera &c_;
     const P eye_;
+    const bool all_;
     Out &out_;
     P normal_{};
     float base_ = 0;
     const Volume::Shape *shape_ = nullptr;
 };
 template <class Out>
-void lamplit(const Volume &v, const Camera &c, Out &&out) {
-    Lit<std::remove_reference_t<Out>>(v, c, out).draw();
+void lamplit(const Volume &v, const Camera &c, bool all, Out &&out) {
+    Lit<std::remove_reference_t<Out>>(v, c, all, out).draw();
 }
 template <class Triangle>
 void lamplight(const Volume &v, const Camera &c, Triangle &&out) {
