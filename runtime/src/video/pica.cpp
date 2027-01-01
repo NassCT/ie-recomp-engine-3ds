@@ -710,6 +710,7 @@ void look_at_atmosphere() {
         const bool settled = a.seconds >= a.sky.since + weather::kChange;
         a.volume.puddles.pass(w.name(), a.sky.air.rain, settled, a.seconds);
         a.volume.snow.pass(w.name(), a.sky.air.snow > 0 ? .7f + .3f * a.sky.air.snow : 0, settled, a.seconds, 90, a.sky.air.rain > 0 ? 40 : 150);
+        if (a.volume.snow.much() <= 0) a.volume.prints.clear();
     } else {
         a.volume.puddles.clear(), a.volume.snow.clear(), a.volume.prints.clear();
     }
@@ -895,6 +896,10 @@ void draw_falling() {
         weather::find_shadows(a.volume, camera), weather::tread(a.volume, a.air.snow, a.seconds);
         weather::snow_cover(a.volume, camera, a.air, snowy, holes, again);
         all_again(), regs[0x0C0] = 0, regs[0x0C2] = 0;
+        begin_draw();
+        weather::footprints(a.volume, camera, a.air, snowy, out);
+        if (gpu::active()) gpu::drifting(weather::Footprints::kMost * weather::kPrintTriangles);
+        end_draw();
     }
     if (deep && a.volume.lamps.lit()) {
         regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 1u << 20 | 4u << 16; // what is there, and ours times it; alpha: kept
@@ -910,8 +915,6 @@ void draw_falling() {
     if (a.air.active() || deep) {
         begin_draw();
         const daylight::Tint lit = left * a.painted;
-        if (deep && a.volume.snow.much() > 0)
-            weather::footprints(a.volume, camera, a.air, snowy, [&](uint32_t id, const auto &...k) { out(weather::kFallingTriangles + weather::kPrintFirst + id, k...); });
         if (deep) weather::surroundings(a.volume, camera, a.air, lit, a.seconds, [&](uint32_t id, const auto &...k) { out(weather::kFallingTriangles + id, k...); });
         weather::falling(camera, a.air, lit, a.sky.travel, out, deep ? &a.volume.relief : nullptr, deep ? a.volume.lamps : weather::Lamplight{});
         if (gpu::active()) gpu::drifting(weather::kFallingTriangles + (deep ? weather::kVolumeTriangles : 0));

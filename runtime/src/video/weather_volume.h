@@ -249,8 +249,8 @@ inline constexpr uint32_t kSplashFirst = uint32_t(kSheets * kSheetSide * kSheetS
 inline constexpr int kPuddleSide = 176; // the cells of the puddles drawn are fewer than that on a side
 inline constexpr int kPuddleTriangles = 10; // of a cell, at most: its two halves, each up to two of water and three of wet ground
 inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * kPuddleTriangles), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
-inline constexpr uint32_t kPrintFirst = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles, kPrintSides = 10, kPrintTriangles = kPrintSides * 3;
-inline constexpr uint32_t kVolumeTriangles = kPrintFirst + Footprints::kMost * kPrintTriangles;
+inline constexpr uint32_t kVolumeTriangles = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles;
+inline constexpr uint32_t kPrintSides = 10, kPrintTriangles = kPrintSides * 3; // drawn apart, before the light of the lamps
 // The light on the ground, drawn apart: it multiplies what is there.
 inline constexpr int kPoolSide = 24;
 // What stands around the lamps is drawn again in their light, in pieces no longer than this.

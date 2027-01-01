@@ -722,7 +722,9 @@ void gsp_hold_picture() {
         std::lock_guard lk(active_gsp_lock);
         g = active_gsp.lock();
     }
-    if (g) g->hold.start();
+    if (!g) return;
+    g->hold.start();
+    for (int screen = 0; screen < 2; screen++) pica::gpu::drop_waiting_pictures(screen);
 }
 
 void register_gsp() {
