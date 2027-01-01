@@ -14,6 +14,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace session {
 namespace {
@@ -165,13 +166,20 @@ struct Watchdog {
     void run(uint64_t stall_ms) {
         bool stalled_before = false;
         const auto tick = std::chrono::milliseconds(std::clamp<uint64_t>(stall_ms / 5, 20, 1000));
+        uint64_t looked = steady_ms(), awake = 0;
         std::unique_lock lk(m);
         while (!stop) {
             if (cv.wait_for(lk, tick, [this] { return stop; })) break;
             lk.unlock();
+            // This thread did not run either: the computer slept. The frames have a full delay to come back.
+            const uint64_t now = steady_ms(), away = now - std::exchange(looked, now);
+            if (away > 5000) {
+                awake = now;
+                LOG("[session] the computer slept, or the program was stopped, for %llu s", (unsigned long long)(away / 1000));
+            }
             const uint64_t last = g_last_ms.load(std::memory_order_acquire);
             if (last != 0) {
-                const bool stalled = steady_ms() - last > stall_ms;
+                const bool stalled = now > std::max(last, awake) + stall_ms;
                 if (stalled && !stalled_before) {
                     LOG("[watchdog] no frame for %llu s after frame %llu: the game may be stuck",
                         (unsigned long long)(stall_ms / 1000), (unsigned long long)g_frame.load());

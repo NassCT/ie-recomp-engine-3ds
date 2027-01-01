@@ -485,23 +485,28 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
                               float display_aspect, float display_refresh_hz) {
     ie_ini_path = path;
     ie_ini_active = true;
-    bool loaded = ie_ini.load(path);
+    using safe_file::State;
+    ie_ini_state = ie_ini.load_kept(path);
+    bool loaded = ie_ini_state != State::Missing;
     std::error_code ec;
     ie_ini_unread = !loaded && (std::filesystem::exists(path, ec) || ec);
     for (int n = 0; ie_ini_unread && n < 10; n++) { // held for an instant by another program (an antivirus)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        loaded = ie_ini.load(path);
+        ie_ini_state = ie_ini.load_kept(path);
+        loaded = ie_ini_state != State::Missing;
         ie_ini_unread = !loaded;
     }
     if (ie_ini_unread) {
         ie_ini.parse(default_ie3_ini(game_title, first_language));
         LOG("config: can't read %s: default settings this time, the file stays as it is", path.string().c_str());
-    } else if (!loaded) {
+    } else if (!loaded || ie_ini_state == State::Lost) {
+        if (loaded) LOG("config: %s is damaged and has no good copy; kept beside it as .damaged", path.string().c_str());
         ie_ini.parse(default_ie3_ini(game_title, first_language));
         ie_ini.save(path);
         LOG("config: wrote default settings to %s", path.string().c_str());
     } else {
-        LOG("config: loaded settings from %s", path.string().c_str());
+        LOG("config: loaded settings from %s%s", path.string().c_str(),
+            ie_ini_state == State::Repaired ? ".bak: the file was damaged" : "");
     }
 
     IeConfigValues v = load_ie_values(ie_ini, display_aspect, display_refresh_hz);

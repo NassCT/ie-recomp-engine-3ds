@@ -1161,34 +1161,28 @@ void restart_audio_locked() {
     audio_gap = true;
 }
 
-void open_audio() {
-    const Settings &s = settings();
-    std::lock_guard lk(audio_lock);
-    audio_latency_setting = std::clamp(s.audio_latency, 0, 2);
-    audio_pacer.reset_target(audio::AudioPacer::target_for_latency(audio_latency_setting, AUDIO_RATE));
-    audio_mono = s.mono;
-    audio_paused = false;
-    audio_fast_forward = false;
-    audio_rewinding = false;
-    audio_device_resumed = false;
-    if (audio_diagnostics_enabled()) audio_diagnostic.begin(SDL_GetTicksNS(), audio_diagnostic_counters());
-    audio_period_min_queued = 1 << 30;
-    audio_last_log_ms = SDL_GetTicks();
-    if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
-        audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
-    // the chosen device, by name, if it's there
+SDL_AudioDeviceID audio_opened = 0; // what the stream was asked to play on (audio_lock)
+
+// The chosen device, by name, if it's there; else the default one.
+SDL_AudioDeviceID audio_output() {
+    const std::string &chosen = settings().audio_device;
     SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-    if (!s.audio_device.empty()) {
-        int n = 0;
-        if (SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n)) {
-            for (int i = 0; i < n; i++)
-                if (const char *name = SDL_GetAudioDeviceName(ids[i]); name && s.audio_device == name) device = ids[i];
-            SDL_free(ids);
-        }
-        if (device == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) LOG("audio: %s isn't there; using the default", s.audio_device.c_str());
+    if (chosen.empty()) return device;
+    int n = 0;
+    if (SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n)) {
+        for (int i = 0; i < n; i++)
+            if (const char *name = SDL_GetAudioDeviceName(ids[i]); name && chosen == name) device = ids[i];
+        SDL_free(ids);
     }
+    return device;
+}
+
+void open_audio_output_locked() {
+    audio_opened = audio_output();
+    if (audio_opened == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK && !settings().audio_device.empty())
+        LOG("audio: %s isn't there; using the default", settings().audio_device.c_str());
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, AUDIO_RATE};
-    audio_stream = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
+    audio_stream = SDL_OpenAudioDeviceStream(audio_opened, &spec, nullptr, nullptr);
     if (!audio_stream) {
         if (log_cfg::diagnostic) LOG("audio: output unavailable (%s)", SDL_GetError());
         else LOG("audio: output unavailable; continuing silently");
@@ -1212,6 +1206,37 @@ void open_audio() {
     restart_audio_locked();
     // Leave the audio device paused until the first play_audio() call pre-fills the stream,
     // avoiding pre-DSP startup underruns while the dump and module are loading.
+}
+
+void open_audio() {
+    const Settings &s = settings();
+    std::lock_guard lk(audio_lock);
+    audio_latency_setting = std::clamp(s.audio_latency, 0, 2);
+    audio_pacer.reset_target(audio::AudioPacer::target_for_latency(audio_latency_setting, AUDIO_RATE));
+    audio_mono = s.mono;
+    audio_paused = false;
+    audio_fast_forward = false;
+    audio_rewinding = false;
+    audio_device_resumed = false;
+    if (audio_diagnostics_enabled()) audio_diagnostic.begin(SDL_GetTicksNS(), audio_diagnostic_counters());
+    audio_period_min_queued = 1 << 30;
+    audio_last_log_ms = SDL_GetTicks();
+    if (audio_work_buf.size() < size_t(audio::kAudioChunkFrames) * 2)
+        audio_work_buf.resize(size_t(audio::kAudioChunkFrames) * 2);
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) open_audio_output_locked(); // no sound is no reason for no game
+    else LOG("audio: no sound on this computer (%s)", SDL_GetError());
+}
+
+// Something was plugged in or out. SDL moves the sound to the new default device by itself, except when the game
+// plays on a chosen one (or on none: there was no device at the start).
+void audio_outputs_changed(float gain) {
+    std::lock_guard lk(audio_lock);
+    if (audio_stream && audio_output() == audio_opened) return;
+    if (audio_stream) SDL_DestroyAudioStream(audio_stream);
+    audio_stream = nullptr;
+    audio_device_resumed = false;
+    open_audio_output_locked();
+    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, gain);
 }
 
 // Screen layout from the settings: both screens stacked like the console, or one large
@@ -2489,7 +2514,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
 #endif
     fatal_title = "IE Recomp: game stopped";
     SDL_SetAppMetadata("IE Recomp", nullptr, "io.github.nassct.ierecomp");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         headless.store(true, std::memory_order_release);
         LOG("no window available; running headless");
         if (!cli_dump) fatal("no window and no dump path given");
@@ -5200,9 +5225,12 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 continue;
             }
-            if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
-                if (e.window.windowID == main_win_id) {
+            // another display, or another refresh rate on this one
+            if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ||
+                e.type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED) {
+                if (e.type != SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.window.windowID == main_win_id) {
                     display_metrics(window, disp_aspect, disp_hz);
+                    LOG("window: %g Hz display", double(disp_hz));
                     s.sync_effective_display(disp_aspect, disp_hz);
                     pica::set_widescreen_margin(s.widescreen_margin);
                     apply_vsync();
@@ -5219,6 +5247,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                                  [&](SDL_Gamepad *g) { return SDL_GetGamepadID(g) == e.gdevice.which; }))
                     if (SDL_Gamepad *g = SDL_OpenGamepad(e.gdevice.which)) {
                         pads.push_back(g);
+                        LOG("gamepad: %s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?");
                         pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(g));
                         follow_letters(g);
                     }
@@ -5229,6 +5258,8 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
             }
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
                 axis_shortcut_down.erase(e.gdevice.which);
+                const bool played_with = pause_menu::gamepad_gone(e.gdevice.which);
+                LOG("gamepad: unplugged%s", played_with ? ", the one in use" : "");
                 std::erase_if(pads, [&](SDL_Gamepad *g) {
                     if (SDL_GetGamepadID(g) != e.gdevice.which) return false;
                     SDL_CloseGamepad(g);
@@ -5237,6 +5268,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 if (!pads.empty()) pause_menu::set_connected_gamepad_type(SDL_GetGamepadType(pads.front()));
                 if (phone_mode && phone_gamepad != !pads.empty()) { phone_gamepad = !pads.empty(); apply_layout(); }
                 pause_menu::gamepads_changed();
+                if (played_with && !paused && !bench.running()) open_menu(); // nobody holds the game any more
                 if (paused && !freeze_view) pause_menu::handle_event(e);
                 continue;
             }
@@ -5252,6 +5284,10 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
                 }
                 update_audio_focus_gain();
                 if (paused && !freeze_view && !is_second_window_event(e)) pause_menu::handle_event(e);
+                continue;
+            }
+            if ((e.type == SDL_EVENT_AUDIO_DEVICE_ADDED || e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) && !e.adevice.recording) {
+                audio_outputs_changed(audio_effective_gain(s, focus.any()));
                 continue;
             }
             if (e.type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED && !e.adevice.recording) {
@@ -5777,6 +5813,14 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         }
         refused_save_tick(paused);
         if (!paused) {
+            if (const auto found = std::exchange(s.ie_ini_state, safe_file::State::Good); found == safe_file::State::Repaired)
+                show_message(ui::L("Your settings file was damaged: the last good copy was taken back."), 8000);
+            else if (found == safe_file::State::Lost)
+                show_message(ui::L("Your settings file was damaged: the default settings are back."), 8000);
+            if (static bool looked = false; !std::exchange(looked, true) && !safe_file::room_in(platform::state_dir())) {
+                LOG("[save] nothing can be written in the game's folder");
+                show_message(ui::L("The game cannot save: its folder is read-only, or the disk is full."), 12000);
+            }
             if (const game::SaveNews news = game::take_save_news(); news == game::SaveNews::Repaired)
                 show_message(ui::L("Your save was damaged: the last good copy was taken back."), 10000);
             else if (news == game::SaveNews::Lost)
