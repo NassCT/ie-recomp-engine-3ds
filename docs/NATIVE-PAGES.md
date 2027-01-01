@@ -62,7 +62,7 @@ to go anywhere in a button or two, the page writes the list's page, or its line,
 by buttons and by mouse, German in 4:3 and 21:9, the openings and closings frame by frame. Not seen: the times the story asks for a player there, an empty place of the team.
 
 **The friendly matches** are two screens on one page: the board, then who plays. The ten boards are `logic/PracticeGameN<language>.dat`, 94 bytes a square: its kind (start, match, chest, played in town), the half of
-the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps.
+the board and its place there, the team or the prize, four links, the condition (a line of `ClearCondition.dat`). `friendly::place` makes one board of the two halves, its columns at even steps. The titles are `logic/BattleRouteTitle<language>.dat`, 64 bytes a line: the board's number, then the words.
 The save keeps 88 bytes a board from `0x08B41718`: a word a square (wins from bit 5, best rank in bits 2 to 4; for a chest, taken in bits 11 and 12, to take from bit 13), then the squares known (`+0x48`) and open (`+0x50`).
 A chest reached is not one to open: only its word says so. Board: state `+0x2A` (5 ready, 4 between two questions: `Where::passing` keeps the page lit), `+0x2B` 0 choose, 1 leave?, 2 play?, 3 a prize; square `+0x3D3`.
 Who plays: state `+0x0C`, `+0x0D` 0 choose, 1 start?, 2 refused (`+0x248` why), 3 "it will save", 4 which team for two consoles (`+0x23C`), 5 the words on the link, answered by the page; `+0x234` who (0 ours, 1 to 3 Multi, 4 two consoles).
@@ -465,7 +465,8 @@ story has not given yet, the screen a line opens and the list it comes back to. 
 - **Left out of the picture**: the bag, the windows and the box of points, sprites of the game's list (`game/hidden_sprites.cpp`).
 - **Read**, as the game draws its sprites: the lists open and the line chosen in each. The words come from the game's own
   function, in its language; what each line opens and the bit of progress that gives it are in its code, and in the
-  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. A list that is not in the tables leaves
+  tables of `field_menu.cpp`. A line not given yet is grey and named "????", as in the game. Infos has six lines instead of eight where `0x182C18` (+ module)
+  says the cartridge is not *Team Ogre Attacks!*: seen with that answer changed, not on the two others. A list that is not in the tables leaves
   the menu to the game (its first page of a player, 2 and 3).
 - **A click** on a line, even of a list that is not open, is played on the game's menu: the lists on the way are opened or
   closed, the line is chosen, then A is pressed. A click beside the lines is B. The stylus is not given to the game meanwhile: its own lines are elsewhere.
