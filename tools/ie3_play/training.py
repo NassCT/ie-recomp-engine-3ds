@@ -78,7 +78,8 @@ def page(n=30):
         if m.get_state()["mgr"] == "Play":
             print("match", flush=True)
             m.send(["draw 0"])  # many times faster without a graphics card
-            small = not m.get_state()["vt30"].endswith("11v11")
+            m.send(["wait 60g"])  # the kind of match is not known on its first frames
+            small = m.is_4v4(m.get_state())
             striker = small and os.environ.get("IE3_PLAY_STRIKER")  # as walkxy.py: mini.py at the buttons
             how = ["mini.py", striker, "400"] if striker else ["match.py", "900", *again]
             subprocess.run([sys.executable, str(HERE / how[0]), *how[1:]], check=False)
@@ -217,6 +218,10 @@ def main():
                 note(("back", now[0], BACK[d]))
         else:
             print("SHUT", d, position(), flush=True)
+            if ("open", at) in done and ("shut", at, d) not in done:  # once a door: the room is not done after all: its chest or player once more
+                done.remove(("open", at))
+                done.append(("shut", at, d))
+                memory.write_text("".join(repr(t) + "\n" for t in done), encoding="utf-8")
     m.log_state("TRAINING")
 
 
