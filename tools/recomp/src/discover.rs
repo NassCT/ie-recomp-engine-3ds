@@ -250,7 +250,7 @@ fn preserves_nzcv(insn: &Insn) -> bool {
             Op::DataProc { op, s: false, .. } => !op.is_test(),
             Op::Mem { .. } | Op::Mul { s: false, .. } | Op::MulLong { s: false, .. }
             | Op::Multi { psr: false, .. } | Op::Clz { .. } | Op::Extend { .. } | Op::Rev { .. }
-            | Op::Pkh { .. } => true,
+            | Op::Pkh { .. } | Op::VMem { .. } | Op::VMulti { .. } => true,
             _ => false,
         }
 }
@@ -267,7 +267,12 @@ fn opposite(a: Cond, b: Cond) -> bool {
 /// is preserved all the way to the opposite branch, that second branch cannot fall through.
 /// Restrict this retry to undecodable words independently identified as literals; never turn an
 /// arbitrary unknown extent of speculative code into a function.
-fn complementary_fallthroughs(e: &Exploration) -> BTreeSet<u32> {
+///
+/// The first of the two branches may also be a conditional call to a function known not to return
+/// (`bleq abort; popne {.., lr}; bne next`): past it, its condition is false just the same. And the
+/// first words of the literal pool may happen to decode, so the undecodable one can come later: every
+/// word from the branch to it must then be a literal too.
+fn complementary_fallthroughs(e: &Exploration, noreturn: &HashSet<u32>) -> BTreeSet<u32> {
     let mut blocked = BTreeSet::new();
     if e.f.thumb || e.issues.iter().any(|i| i.kind == IssueKind::IndirectJump)
         || !e.issues.iter().any(|i| i.kind == IssueKind::Undecodable && e.data_words.contains(&i.addr)) {
@@ -287,13 +292,23 @@ fn complementary_fallthroughs(e: &Exploration) -> BTreeSet<u32> {
     for (_, table) in &e.f.jump_tables { targets.extend(table.iter().copied()); }
     for issue in &e.issues {
         if issue.kind != IssueKind::Undecodable || !e.data_words.contains(&issue.addr) { continue; }
-        let Some(site) = issue.addr.checked_sub(4) else { continue; };
+        let Some(mut site) = issue.addr.checked_sub(4) else { continue; };
+        while e.data_words.contains(&site) && e.f.insns.contains_key(&site) {
+            let Some(before) = site.checked_sub(4) else { break; };
+            site = before;
+        }
         let Some(last) = e.f.insns.get(&site) else { continue; };
-        if !matches!(flow(last), Flow::Jump { also_next: true, .. }) || targets.contains(&issue.addr) { continue; }
+        if !matches!(flow(last), Flow::Jump { also_next: true, .. })
+            || targets.range(site + 4..=issue.addr).next().is_some() { continue; }
         let mut at = site;
         while let Some(prev) = at.checked_sub(4) {
             let Some(first) = e.f.insns.get(&prev) else { break; };
-            if matches!(flow(first), Flow::Jump { also_next: true, .. }) {
+            let leaves = match flow(first) {
+                Flow::Jump { also_next, .. } => also_next,
+                Flow::Call { target, .. } => first.cond != Cond::Al && noreturn.contains(&target),
+                _ => false,
+            };
+            if leaves {
                 // Any independent edge into this block would invalidate the condition proof.
                 if opposite(first.cond, last.cond) && targets.range(at..=site).next().is_none() {
                     blocked.insert(site);
@@ -406,7 +421,7 @@ impl<'a> Discoverer<'a> {
                 // A compiler can end an ARM routine with complementary branches, separated by
                 // predicated instructions which preserve NZCV. The impossible fall-through may
                 // enter its literal pool. Retry only when the first walk proves this pattern.
-                let blocked = complementary_fallthroughs(&e);
+                let blocked = complementary_fallthroughs(&e, self.noreturn);
                 if !blocked.is_empty() {
                     let retry = self.explore_pruned(entry, thumb, &blocked);
                     if retry.issues.iter().all(|i| i.kind == IssueKind::IndirectJump) {
@@ -1445,7 +1460,7 @@ mod tests {
         let mut d = Discoverer::new(&image, &none);
         let first = d.explore(BASE, false);
         assert!(first.issues.iter().any(|i| i.kind == IssueKind::Undecodable && i.addr == BASE + 0x18));
-        assert_eq!(complementary_fallthroughs(&first), BTreeSet::from([BASE + 0x14]));
+        assert_eq!(complementary_fallthroughs(&first, &none), BTreeSet::from([BASE + 0x14]));
         d.untrusted.push((BASE, false));
         d.run();
         let f = &d.analysis.functions[&BASE];
@@ -1456,20 +1471,87 @@ mod tests {
         changed_flags[3] = 0x33B0_2000; // movslo r2, #0: flags may change, no proof
         let image = image_of(&changed_flags);
         let d = Discoverer::new(&image, &none);
-        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &none).is_empty());
 
         let mut not_a_literal = words;
         not_a_literal[0] = 0xE1A0_0000; // nop, no independent reference to the data
         let image = image_of(&not_a_literal);
         let d = Discoverer::new(&image, &none);
-        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &none).is_empty());
 
         // A separate branch enters between BHS and BLO, bypassing the first condition.
         let mut alternate = vec![0x1A00_0002]; // 00 bne 10
         alternate.extend(words);
         let image = image_of(&alternate);
         let d = Discoverer::new(&image, &none);
-        assert!(complementary_fallthroughs(&d.explore(BASE, false)).is_empty());
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &none).is_empty());
+    }
+
+    #[test]
+    fn a_call_that_never_returns_ends_a_routine_before_its_literals() {
+        const BASE: u32 = 0x0010_0000;
+        let image_of = |words: &[u32]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let size = bytes.len() as u32;
+            Image {
+                base: BASE, entry: None, seeds: Vec::new(), dynamic: BTreeSet::new(), bytes,
+                text: crate::image::Segment { addr: BASE, size },
+                rodata: crate::image::Segment { addr: 0, size: 0 },
+                data: crate::image::Segment { addr: 0, size: 0 },
+            }
+        };
+        // Synthetic: a null check whose failure never returns, then a tail call on the other
+        // condition. The first literal decodes as an instruction, the second does not.
+        let words = [
+            0xE59F_2014, // 00 ldr r2, [pc, #20] (1c)
+            0xE59F_3014, // 04 ldr r3, [pc, #20] (20)
+            0xE350_0000, // 08 cmp r0, #0
+            0x0B00_0005, // 0c bleq 28
+            0x1D90_0A00, // 10 vldrne s0, [r0]
+            0x13A0_1002, // 14 movne r1, #2
+            0x1A00_0001, // 18 bne 24
+            0x0000_0000, // 1c literal, reads as andeq r0, r0, r0
+            0xFFFF_FFFF, // 20 literal
+            0xE12F_FF1E, // 24 bx lr
+            0xEAFF_FFFE, // 28 b 28
+        ];
+        let abort = HashSet::from([BASE + 0x28]);
+        let image = image_of(&words);
+        let mut d = Discoverer::new(&image, &abort);
+        let first = d.explore(BASE, false);
+        assert!(first.issues.iter().any(|i| i.kind == IssueKind::Undecodable && i.addr == BASE + 0x20));
+        assert_eq!(complementary_fallthroughs(&first, &abort), BTreeSet::from([BASE + 0x18]));
+        d.untrusted.push((BASE, false));
+        d.run();
+        let f = &d.analysis.functions[&BASE];
+        assert!(f.insns.contains_key(&(BASE + 0x18)) && !f.insns.contains_key(&(BASE + 0x1C)));
+        assert!(d.analysis.issues.is_empty());
+
+        // a call that may return leaves the flags unknown
+        let none = HashSet::new();
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &none).is_empty());
+
+        // the same condition twice proves nothing
+        let mut other_condition = words;
+        other_condition[3] = 0x1B00_0005; // blne 28
+        let image = image_of(&other_condition);
+        let d = Discoverer::new(&image, &abort);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &abort).is_empty());
+
+        // nothing says the first word after the branch is data
+        let mut not_a_literal = words;
+        not_a_literal[0] = 0xE1A0_0000; // nop
+        let image = image_of(&not_a_literal);
+        let d = Discoverer::new(&image, &abort);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &abort).is_empty());
+
+        // a jump into the literals is another way there
+        let mut into_literals = vec![0x3A00_0006]; // 00 blo 20
+        into_literals.extend(words);
+        let abort = HashSet::from([BASE + 0x2C]);
+        let image = image_of(&into_literals);
+        let d = Discoverer::new(&image, &abort);
+        assert!(complementary_fallthroughs(&d.explore(BASE, false), &abort).is_empty());
     }
 
     #[test]
