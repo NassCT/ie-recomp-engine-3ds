@@ -435,10 +435,12 @@ std::string default_ie3_ini(const std::string &game_title, const std::string &la
       << "; game's own view. zoom_starts_at: written by the game (the zoom started at 90 in older files).\n"
       << "camera_zoom = 100\n"
       << "zoom_starts_at = 100\n"
-      << "; Hidden trial, the hour outdoors in IE3: default, dynamic, dawn, sunset, night.\n"
-      << "sky_time = default\n"
-      << "; Hidden trial, the weather outdoors in IE3: default, dynamic, fog, rain, storm, snow, blizzard, leaves.\n"
-      << "sky_weather = default\n"
+      << "; The hour outdoors in IE3: game, cycle, dawn, evening, night, clock (the PC's).\n"
+      << "sky_time = game\n"
+      << "; The weather outdoors in IE3: game, changing, petals, leaves, clouds, snow, blizzard, rain, storm, fog.\n"
+      << "sky_weather = game\n"
+      << "; The changing weather has only what the month has (snow in winter, cherry blossom in spring): true or false.\n"
+      << "sky_seasons = false\n"
       << "; Anti-aliasing of the finished picture: off or smaa (GPU renderer only).\n"
       << "post_aa = off\n"
       << "; Scale only by whole multiples, with black bands around (stacked, side-by-side or second window).\n"
@@ -682,8 +684,9 @@ IeConfigValues load_ie_values(const IniFile &ini, float display_aspect, float di
     // Every file had 90 before the zoom started at the game's own view (owner, 2026-12-25): that old default goes,
     // another value stays, and so does a 90 chosen since.
     if (v.camera_zoom == 90 && !ini.has("video", "zoom_starts_at")) v.camera_zoom = 100;
-    v.sky_time = pica::daylight::name(pica::daylight::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_time", "default")))));
-    v.sky_weather = pica::weather::name(pica::weather::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_weather", "default")))));
+    v.sky_time = pica::daylight::name(pica::daylight::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_time", "game")))));
+    v.sky_weather = pica::weather::name(pica::weather::mode_from_name(to_lower_ascii(trim_ascii(ini.get("video", "sky_weather", "game")))));
+    v.sky_seasons = ini.get_bool("video", "sky_seasons", false);
     const std::string aa = to_lower_ascii(trim_ascii(ini.get("video", "post_aa", "off")));
     v.post_aa = (aa == "fxaa" || aa == "smaa") ? "smaa" : "off"; // one kind of smoothing, as on the DS games
     v.integer_scale = ini.get_bool("video", "integer_scale", false);
@@ -863,6 +866,7 @@ void store_ie_values(IniFile &ini, const IeConfigValues &v) {
     ini.set("video", "zoom_starts_at", "100");
     ini.set("video", "sky_time", pica::daylight::name(pica::daylight::mode_from_name(v.sky_time)));
     ini.set("video", "sky_weather", pica::weather::name(pica::weather::mode_from_name(v.sky_weather)));
+    ini.set("video", "sky_seasons", v.sky_seasons ? "true" : "false");
     ini.set("video", "defaults_from", "2");
     ini.set("video", "post_aa", v.post_aa);
     // choices taken away (docs/IE3-PARITY.md): they leave an older file at its first save

@@ -111,6 +111,7 @@ bool flat_pitch_supported();
 bool daylight_supported();
 void set_daylight_mode(const std::string &name);
 void set_weather_mode(const std::string &name);
+void set_sky_seasons(bool on); // the changing weather: only what the month has
 bool sky_shown(); // the last picture had some of it
 void set_sky_ease(float ease); // how much lighter the weather is made, 0 to 1 (sky_effort.h)
 // GPU renderer: draws an in-between frame for games running at 30 fps, so they're shown at 60

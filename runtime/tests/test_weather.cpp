@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <set>
 #include <vector>
 
 namespace w = pica::weather;
@@ -105,18 +106,35 @@ int main() {
         assert(followed > 10000 && jumped < followed / 50); // (those that left by a side of the box and came back)
     }
 
-    // the changing weather never brings rain to the snow country, and starts clear
-    assert(w::current(w::Mode::Dynamic, false, 0) == w::Mode::Default && w::current(w::Mode::Dynamic, true, 0) == w::Mode::Default);
-    bool rains = false;
-    for (int s = 0; s < 4 * 4800; s += 60) {
-        const auto cold = w::air_of(w::current(w::Mode::Dynamic, true, s)), mild = w::air_of(w::current(w::Mode::Dynamic, false, s));
-        assert(cold.rain == 0 && cold.leaves == 0 && mild.snow == 0);
-        rains |= mild.rain > 0;
+    // the changing weather: without the seasons, each round has every weather once, and never the same twice in a row
+    const auto turn = [](const char *map, int n, int month, bool seasons) { return w::current(w::Mode::Dynamic, map, {.month = month, .date = n * 600. + 5, .seasons = seasons}); };
+    w::Mode before = w::Mode::Dynamic;
+    for (int round = 3000000; round < 3000200; round++) {
+        std::set<w::Mode> had;
+        for (int k = 0; k < 9; k++) {
+            const w::Mode now = turn("mr02b05", round * 9 + k, 1, false);
+            assert(now != before && now != w::Mode::Dynamic && had.insert(now).second);
+            before = now;
+        }
     }
-    assert(rains);
+    // with them, only what the month has; never rain or petals in the snow country, never snow in the south
+    for (int month = 1; month <= 12; month++) {
+        std::set<w::Mode> had, cold, south;
+        for (int n = 2950000; n < 2951000; n++) had.insert(turn("mr02b05", n, month, true)), cold.insert(turn("mr10b05", n, month, true)), south.insert(turn("mr15b01", n, month, true));
+        const bool winter = month == 12 || month <= 2, spring = month >= 3 && month <= 5, autumn = month >= 9 && month <= 11;
+        assert(had.count(w::Mode::Snow) == winter && had.count(w::Mode::Blizzard) == winter && had.count(w::Mode::Petals) == spring && had.count(w::Mode::Leaves) == autumn);
+        assert(had.count(w::Mode::Default) && had.count(w::Mode::Clouds) && had.count(w::Mode::Rain) && had.count(w::Mode::Fog));
+        for (const auto m : cold) assert(m != w::Mode::Rain && m != w::Mode::Storm && m != w::Mode::Petals && m != w::Mode::Leaves);
+        assert(!south.count(w::Mode::Snow) && !south.count(w::Mode::Blizzard));
+    }
+    // what is chosen by hand comes everywhere
+    assert(w::current(w::Mode::Rain, "mr10b05", {}) == w::Mode::Rain && w::current(w::Mode::Snow, "mr15b01", {}) == w::Mode::Snow);
+    // the words of the settings, and the former ones
+    for (const char *word : {"game", "changing", "petals", "leaves", "clouds", "snow", "blizzard", "rain", "storm", "fog"}) assert(w::name(w::mode_from_name(word)) == word);
+    assert(w::mode_from_name("default") == w::Mode::Default && w::mode_from_name("dynamic") == w::Mode::Dynamic && w::mode_from_name("") == w::Mode::Default);
 
     // what falls stays in front of the camera, finite, within the cost it is given
-    for (const auto mode : {w::Mode::Fog, w::Mode::Rain, w::Mode::Storm, w::Mode::Snow, w::Mode::Blizzard, w::Mode::Leaves})
+    for (const auto mode : {w::Mode::Fog, w::Mode::Rain, w::Mode::Storm, w::Mode::Snow, w::Mode::Blizzard, w::Mode::Leaves, w::Mode::Petals})
         for (double s : {0.0, 12.3, 86400.0 * 30}) {
             int n = 0, seen = 0;
             uint32_t last = 0;
@@ -131,7 +149,7 @@ int main() {
                 assert(p.clip[3] > 1);
                 seen += std::fabs(p.clip[0]) < p.clip[3] && std::fabs(p.clip[1]) < p.clip[3];
             });
-            assert(n < 12000 && seen > (mode == w::Mode::Fog || mode == w::Mode::Leaves ? 5 : 50));
+            assert(n < 12000 && seen > (mode == w::Mode::Fog || mode == w::Mode::Leaves || mode == w::Mode::Petals ? 5 : 50));
         }
     // a particle keeps its place in the world when the camera moves
     const auto places = [](const w::Camera &camera) {

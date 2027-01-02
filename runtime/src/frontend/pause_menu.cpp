@@ -3659,12 +3659,12 @@ void draw_game_page() {
         namespace day = pica::daylight;
         namespace air = pica::weather;
         // In the lists' order; the names are the file's.
-        static constexpr day::Mode kHours[] = {day::Mode::Default, day::Mode::Dynamic, day::Mode::Dawn, day::Mode::Sunset, day::Mode::Night};
-        static constexpr air::Mode kWeathers[] = {air::Mode::Default, air::Mode::Dynamic, air::Mode::Leaves, air::Mode::Snow,
-                                                  air::Mode::Blizzard, air::Mode::Rain, air::Mode::Storm, air::Mode::Fog};
+        static constexpr day::Mode kHours[] = {day::Mode::Default, day::Mode::Dynamic, day::Mode::Dawn, day::Mode::Sunset, day::Mode::Night, day::Mode::Clock};
+        static constexpr air::Mode kWeathers[] = {air::Mode::Default, air::Mode::Dynamic, air::Mode::Petals, air::Mode::Leaves, air::Mode::Clouds,
+                                                  air::Mode::Snow, air::Mode::Blizzard, air::Mode::Rain, air::Mode::Storm, air::Mode::Fog};
         int hour = int(std::find(std::begin(kHours), std::end(kHours), day::mode_from_name(s.sky_time)) - std::begin(kHours));
         if (choice_row("game_sky_time", ui::L("Time of day"), hour,
-                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Dawn"), ui::L("Sunset"), ui::L("Night")},
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Dawn"), ui::L("Sunset"), ui::L("Night"), ui::L("Your PC's clock")},
                        ui::L("In the outdoor places whose light is known. Default: the game's own hour, nothing changes. Dynamic: a whole day goes by in 24 minutes."))) {
             s.sky_time = day::name(kHours[hour]);
             pica::set_daylight_mode(s.sky_time);
@@ -3672,10 +3672,16 @@ void draw_game_page() {
         }
         int weather = int(std::find(std::begin(kWeathers), std::end(kWeathers), air::mode_from_name(s.sky_weather)) - std::begin(kWeathers));
         if (choice_row("game_sky_weather", ui::L("Weather"), weather,
-                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Autumn leaves"), ui::L("Snow"), ui::L("Blizzard"), ui::L("Rain"), ui::L("Storm"), ui::L("Fog")},
+                       {ui::L("Default"), ui::L("Dynamic"), ui::L("Cherry blossom"), ui::L("Autumn leaves"), ui::L("Passing clouds"), ui::L("Snow"), ui::L("Blizzard"), ui::L("Rain"), ui::L("Storm"), ui::L("Fog")},
                        ui::L("In the same outdoor places. Those with a weather of their own keep it. Default: the game's own weather, nothing changes. Dynamic: another one every ten minutes."))) {
             s.sky_weather = air::name(kWeathers[weather]);
             pica::set_weather_mode(s.sky_weather);
+            changed = true;
+        }
+        if (toggle_row("game_sky_seasons", ui::L("Follow the season"), s.sky_seasons,
+                       ui::L("For the dynamic weather: snow in winter only, cherry blossom in spring only, falling leaves in autumn only. Off: all of them, all year."),
+                       air::mode_from_name(s.sky_weather) != air::Mode::Dynamic)) {
+            pica::set_sky_seasons(s.sky_seasons);
             changed = true;
         }
     } else {
@@ -4341,6 +4347,8 @@ void restore_page() {
         pica::set_daylight_mode(s.sky_time);
         s.sky_weather = d.sky_weather;
         pica::set_weather_mode(s.sky_weather);
+        s.sky_seasons = d.sky_seasons;
+        pica::set_sky_seasons(s.sky_seasons);
         s.text_speed = d.text_speed;
         s.match_difficulty = d.match_difficulty;
         s.ground_marks = d.ground_marks;

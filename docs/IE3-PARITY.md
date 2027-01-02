@@ -137,8 +137,9 @@ Formerly listed as *General*; renamed to **Game** and ordered right under `SETTI
 | **COMFORT** Text speed (`As in the game`, `Fast`, `Instant`) | yes | yes | fixed | `[game] text_speed` |
 | Fast-forward speed (`×2, ×3, ×4, ×6, ×8, ×10`) | ×3 default | ×3 default | fixed | `kFastForwardDefault = 3`; `defaults_from = 2` migrates older `4` to `3` once |
 | Rewind (`Off, 10 s, 30 s, 60 s, 120 s`) | on, 30 s | on, 30 s | same | combined list over `[game] rewind` and `rewind_seconds` |
-| **ATMOSPHERE** Time of day | Default, Dynamic, Sunset | Default, Dynamic, Dawn, Sunset, Night, in the outdoor places the engine knows | shown since 2027-01-02 | `[video] sky_time`, `default` at the start; see below |
-| Weather | Default and dynamic weather | Default, Dynamic, Mist, Rain, Storm, Snow, Blizzard, Autumn leaves | shown since 2027-01-02 | `[video] sky_weather`, `default` at the start; the game's own mist and falling snow kept; see below |
+| **ATMOSPHERE** Time of day | Default, Dynamic, Dawn, Sunset, Night, Your PC's clock | same, in the outdoor places the engine knows | same | `[video] sky_time`, `game` at the start; see below |
+| Weather | Default, Dynamic, Cherry blossom, Autumn leaves, Passing clouds, Snow, Blizzard, Rain, Storm, Fog | same | same | `[video] sky_weather`, `game` at the start; the game's own mist and falling snow kept; see below |
+| Follow the season | off | off | same | `[video] sky_seasons`; only with the dynamic weather |
 | Marks on the pitch (`[video] ground_marks`) | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `false`**; `docs/IE3-MATCH.md`, "The marks on the pitch" |
 | Soft shadows (`[video] lighting = soft`) | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `game`**; `docs/IE3-SOFT-SHADOWS.md`; without the sun of IE1/IE2 |
 | **SPEEDRUN** Speedrun timer (`[ui] speedrun_timer`), Timer corner | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `false`**; forced off when `NTR_TRIALS != 1`; Solo only |
@@ -148,8 +149,10 @@ Formerly listed as *General*; renamed to **Game** and ordered right under `SETTI
 
 ### Outdoor light and weather (IE3)
 
-In Pause › Game since 2027-01-02, off at the start. `[video] sky_time` = `default`, `dynamic`, `dawn`, `sunset`, `night`;
-`[video] sky_weather` = `default`, `dynamic`, `fog`, `rain`, `storm`, `snow`, `blizzard`, `leaves`.
+In Pause › Game since 2027-01-02, off at the start. `[video] sky_time` = `game`, `cycle`, `dawn`, `evening`, `night`, `clock`;
+`[video] sky_weather` = `game`, `changing`, `petals`, `leaves`, `clouds`, `snow`, `blizzard`, `rain`, `storm`, `fog`;
+`[video] sky_seasons` = `true` or `false`. The same words as in IE1/IE2; the first ones of IE3 (`default`, `dynamic`,
+`sunset`) are still read.
 The code is `runtime/src/video/daylight.h` (places, hours), `weather.h` (what is in the air) and `pica.cpp`
 (when it is drawn). Both renderers draw the same thing.
 
@@ -193,8 +196,19 @@ The films stay as they are.
 
 **Changes.** Going from one weather or hour to another takes 10 s. A new map starts with its weather already there.
 A rising wind bends the way of what falls without moving it elsewhere: the distance travelled is summed over time.
-Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
-The clock is the game's own: a pause holds it.
+Dynamic changes the hour over 24 min of play, and the weather every 10 min, drawn as in IE1/IE2 from the date and the time
+played (`weather_of`): each round has every weather once, or with "Follow the season" only what the month has (snow in
+winter, cherry blossom in spring, leaves in autumn). In the snow country it snows instead of raining, with neither petals nor
+leaves; in Okinawa and Liocott it rains instead of snowing. What is chosen by hand comes everywhere.
+
+**The PC's clock**: the evening comes from 17:30 to 18:30, the night from 19:00 to 20:00, the dawn from 6:00 to 8:00. A place
+the game painted in the evening or at night keeps its hour. `NTR_SKY_AT=<seconds since 1970>` gives another date, for tests.
+
+**Cherry blossom**: petals in the air, and some lying by drifts on the flat ground of the towns (not on a pitch).
+**Passing clouds** (`cloud_shadows.h`): shadows that go over the ground with the wind, by day only, and a little less light.
+On a scene of a match the players stand in front of them; seen from above they pass over everybody. Neither has a sound.
+
+All of this moves with the game's own time: a pause holds it.
 
 **The weather that knows the scenery** (`NTR_WEATHER_VOLUME=0` leaves it out; in every place outdoors
 that `daylight.h` knows, not in matches; `relief.h`, `lamps.h`, `puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and

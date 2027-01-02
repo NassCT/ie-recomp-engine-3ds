@@ -312,7 +312,7 @@ def reference_capture(root, stamp, label):
     if f"state: slot {slot} loaded" not in log:
         raise RuntimeError("Reference did not confirm the real quick-state load")
     ini = (folder / "data/ie3ogre.ini").read_text()
-    if "sky_time = default" not in ini or "sky_weather = default" not in ini:
+    if "sky_time = game" not in ini or "sky_weather = game" not in ini:
         raise RuntimeError("Reference is not the default atmosphere")
     value = json.loads((root / "comparison.json").read_text())[label]["default"]
     image = folder / "ctl/sample.png"

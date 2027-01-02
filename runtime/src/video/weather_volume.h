@@ -249,7 +249,8 @@ inline constexpr uint32_t kSplashFirst = uint32_t(kSheets * kSheetSide * kSheetS
 inline constexpr int kPuddleSide = 176; // the cells of the puddles drawn are fewer than that on a side
 inline constexpr int kPuddleTriangles = 10; // of a cell, at most: its two halves, each up to two of water and three of wet ground
 inline constexpr uint32_t kHaloFirst = kPuddleFirst + uint32_t(kPuddleSide * kPuddleSide * kPuddleTriangles), kHaloSides = 16, kHaloTriangles = kHaloSides * 3 * uint32_t(kMostHeads);
-inline constexpr uint32_t kVolumeTriangles = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles;
+inline constexpr uint32_t kStrewnFirst = kHaloFirst + uint32_t(kMostLamps) * kHaloTriangles; // the petals on the ground, one to a cell at most
+inline constexpr uint32_t kVolumeTriangles = kStrewnFirst + uint32_t(Plot::kSide * Plot::kSide) * 2;
 inline constexpr uint32_t kPrintSides = 10, kPrintTriangles = kPrintSides * 3; // drawn apart, before the light of the lamps
 // The light on the ground, drawn apart: it multiplies what is there.
 inline constexpr int kPoolSide = 24;
@@ -268,6 +269,7 @@ public:
     }
     void draw() {
         if (v_.puddles.wet() > 0) puddles();
+        if (air_.petals > 0) strewn();
         if (v_.lamps.lit())
             for (size_t l = 0; l < v_.lamps.lamps.size(); l++) halo(uint32_t(l), v_.lamps.lamps[l]);
         if (air_.rain > 0)
@@ -497,6 +499,28 @@ private:
             }
             before = now;
         }
+    }
+    // The petals that lie, by drifts, on the flat ground.
+    void strewn() {
+        const Plot &plot = v_.ground.plot();
+        for (int k = 0; k < Plot::kSide; k++)
+            for (int i = 0; i < Plot::kSide; i++) {
+                const float level = v_.ground.level(i, k);
+                if (level == kNoGround) continue;
+                const int wx = plot.x + i, wz = plot.z + k;
+                const uint32_t one = uint32_t(wx) * 7919u + uint32_t(wz);
+                const float drift = smooth((soft_noise(wx * .11, wz * .11, 71) - .35f) / .45f);
+                if (noise(one, 72) >= air_.petals * (.05f + .55f * drift)) continue;
+                const float x = (float(wx) + noise(one, 73) - .5f) * Plot::kCell, z = (float(wz) + noise(one, 74) - .5f) * Plot::kCell, y = level + .03f;
+                const Tint colour = petal_colour(one) * Tint{.93f, .92f, .94f};
+                if (!shown(corner(x, y, z, colour, 0))) continue;
+                const float turned = 6.2831853f * noise(one, 75), size = .08f + .05f * noise(one, 76), ux = std::cos(turned) * size, uz = std::sin(turned) * size;
+                const Corner a = corner(x + ux, y, z + uz, colour, .95f), b = corner(x - .7f * uz, y, z + .7f * ux, colour, .95f);
+                const Corner d = corner(x - ux, y, z - uz, colour, .95f), e = corner(x + .7f * uz, y, z - .7f * ux, colour, .95f);
+                // numbered by their place in the world, to be the same ones when the plot moves
+                const uint32_t id = kStrewnFirst + (uint32_t(wz) % uint32_t(Plot::kSide) * uint32_t(Plot::kSide) + uint32_t(wx) % uint32_t(Plot::kSide)) * 2;
+                out_(id, a, b, d), out_(id + 1, a, d, e);
+            }
     }
     // Where a drop lands: a ring that widens and three beads that jump, on whatever is highest there.
     void splash(uint32_t i) {

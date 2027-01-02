@@ -26,6 +26,7 @@ Le point de départ est [Clockwork](https://github.com/watchmakerers/clockwork) 
 - **Android : après une mise à jour, seul ce qui a changé est recompilé** (feuille de route 2.7.e). Les morceaux du jeu déjà compilés sont gardés (35 Mo) et repris seulement si le compilateur, les réglages et le code sont les mêmes ; au moindre doute, ils sont refaits. Mesuré sur un PC avec les mêmes étapes : 13 s au lieu de 168, jeu identique à l’octet près. Pas encore mesuré sur un téléphone.
 
 ### Ajouté
+- **La météo d'IE3 a les mêmes choix qu'IE1 et IE2** (feuille de route 7.8) : l'heure du PC, les fleurs de cerisier, les nuages de passage (leurs ombres avancent sur le sol, de jour) et « Suivre la saison » pour la météo dynamique. Le fichier de réglages écrit les mêmes mots que dans IE1/IE2 ; les anciens sont toujours compris.
 - **Les thèmes et la météo sont là pour tout le monde** (IE3 ; feuille de route 4.9, 7.8), éteints au départ, comme dans IE1 et IE2. Pause › Affichage : Thème (Inazuma, Arcade, Victory Dark, Victory Light) et Menus du jeu (3DS d'origine ou Modernes). Pause › Jeu : Heure et Météo, dehors et dans les matchs. Dans GO, ces lignes restent grisées.
 - **GO n'est que dans les kits d'essai** : le kit d'une sortie publique (construit depuis un tag) ne le propose pas.
 - **« Menus du jeu » dans Pause › Affichage** (IE3, même essai caché) : 3DS d'origine ou Modernes, comme dans IE1 et IE2. Le choix, comme le thème, s'applique tout de suite, même en plein dialogue ou dans un menu, et rien ne reste de l'autre.

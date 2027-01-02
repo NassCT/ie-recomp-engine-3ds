@@ -9,6 +9,7 @@
 #include "round_models.h"
 #include "soft_shadows.h"
 #include "state_io.h"
+#include "cloud_shadows.h"
 #include "snow_cover.h"
 #include "gpu/gpu.h"
 #include "audio/weather_heard.h"
@@ -35,6 +36,7 @@ namespace {
 std::atomic<bool> daylight_game{false};
 std::atomic<daylight::Mode> daylight_mode{daylight::Mode::Default};
 std::atomic<weather::Mode> weather_mode{weather::Mode::Default};
+std::atomic<bool> sky_seasons{false}; // the changing weather: only what the month has
 std::atomic<float> sky_ease{0}; // how much lighter the weather is made (sky_effort.h)
 std::atomic<bool> sky_drawn{false};
 }
@@ -47,6 +49,7 @@ bool flat_pitch_supported() { return flat_pitch_game.load(std::memory_order_rela
 bool daylight_supported() { return daylight_game.load(std::memory_order_relaxed); }
 void set_daylight_mode(const std::string &name) { daylight_mode.store(daylight::mode_from_name(name), std::memory_order_relaxed); }
 void set_weather_mode(const std::string &name) { weather_mode.store(weather::mode_from_name(name), std::memory_order_relaxed); }
+void set_sky_seasons(bool on) { sky_seasons.store(on, std::memory_order_relaxed); }
 void set_sky_ease(float ease) { sky_ease.store(ease, std::memory_order_relaxed); }
 bool sky_shown() { return sky_drawn.load(std::memory_order_relaxed); }
 
@@ -718,6 +721,22 @@ void next_atmosphere() {
     atmosphere.looked = atmosphere.here = atmosphere.world = atmosphere.done = atmosphere.flat = false;
 }
 
+// The player's clock and date. NTR_SKY_AT: seconds since 1970, for tests; the game's own time then goes on from there.
+weather::When when_it_is(double seconds) {
+    static const char *const asked = std::getenv("NTR_SKY_AT");
+    static const double from = (asked ? std::atof(asked) : double(std::time(nullptr))) - seconds;
+    static weather::When when;
+    static std::time_t read = -1;
+    when.date = from + seconds;
+    const std::time_t now = asked ? std::time_t(when.date) : std::time(nullptr);
+    if (now != read) {
+        read = now;
+        if (const std::tm *local = std::localtime(&now)) when.minutes = local->tm_hour * 60 + local->tm_min, when.month = local->tm_mon + 1;
+    }
+    when.seasons = sky_seasons.load(std::memory_order_relaxed);
+    return when;
+}
+
 void look_at_atmosphere() {
     Atmosphere &a = atmosphere;
     a.looked = true, a.deep = false;
@@ -728,7 +747,7 @@ void look_at_atmosphere() {
     if (hour == daylight::Mode::Default && weather_now == weather::Mode::Default && !a.sky.active() && a.volume.puddles.wet() <= 0 && a.volume.snow.much() <= 0) return a.sky.rest(a.seconds);
     const daylight::Where w = daylight::where(GuestMem{});
     if (w.place == daylight::Place::None) return;
-    a.sky.step(w, weather_now, hour, a.seconds);
+    a.sky.step(w, weather_now, hour, a.seconds, when_it_is(a.seconds));
     a.painted = daylight::painted(w.place);
     a.match = w.match, a.air = a.match && a.stadium.away() ? weather::Air{} : a.sky.air;
     a.looks = daylight::look_of(GuestMem{});
@@ -751,7 +770,7 @@ void look_at_atmosphere() {
     const bool lies = a.volume.puddles.wet() > 0 || a.volume.snow.much() > 0;
     a.here = (a.sky.active() || lies) && (aimed || a.match);
     a.aimed = aimed, a.exact = false;
-    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || lies || a.volume.lamps.lit());
+    a.deep = known && a.here && (a.sky.air.fog > 0 || a.sky.air.rain > 0 || a.sky.air.petals > 0 || lies || a.volume.lamps.lit());
     a.volume.seen.clear(), a.volume.marks.clear(), a.cloths.clear();
 }
 
@@ -919,6 +938,16 @@ void draw_falling() {
         if (cloth != UINT32_MAX) end_draw();
         cloth = UINT32_MAX, undress();
     };
+    // On a scene of a match only the ground takes them, the players stand in front of it; seen from above, all of it does.
+    if (const float shade = weather::cloud_shade(a.air, a.sky.light * a.painted); shade > 0) {
+        const uint32_t mask = regs[DEPTH_COLOR_MASK];
+        regs[BLEND_FUNC] = 1u << 28 | 0u << 24 | 2u << 20 | 0u << 16, regs[DEPTH_COLOR_MASK] = 0x700u | (a.match && !a.flat ? depth_test : 0);
+        begin_draw();
+        weather::cloud_shadows(camera, a.match ? 0 : a.looks.at[1], a.match ? 15.0f : 7.5f, shade, a.sky.travel, out);
+        if (gpu::active()) gpu::drifting(weather::kCloudTriangles);
+        end_draw();
+        regs[DEPTH_COLOR_MASK] = mask;
+    }
     // where the game painted the evening, the snow would look like sand: only some of that colour
     const daylight::Tint snowy = left * daylight::mix(a.painted, {.72f, .74f, .80f}, a.painted.r > a.painted.b ? .85f : 0);
     if (deep && a.volume.snow.much() > 0) {
@@ -952,9 +981,9 @@ void draw_falling() {
         if (gpu::active()) gpu::drifting(weather::kFallingTriangles + (deep ? weather::kVolumeTriangles : 0));
         end_draw();
     }
-    LOG_GPU("added sky: light %.2f/%.2f/%.2f fog %.2f rain %.2f snow %.2f leaves %.2f wind %.2f, %d triangles", double(left.r),
+    LOG_GPU("added sky: light %.2f/%.2f/%.2f fog %.2f rain %.2f snow %.2f leaves %.2f petals %.2f clouds %.2f wind %.2f, %d triangles", double(left.r),
             double(left.g), double(left.b), double(a.air.fog), double(a.air.rain), double(a.air.snow),
-            double(a.air.leaves), double(a.air.wind), triangles);
+            double(a.air.leaves), double(a.air.petals), double(a.air.clouds), double(a.air.wind), triangles);
     draw_fills_screen = filled, draw_anchor = anchor;
     std::memcpy(regs, kept, sizeof kept);
 }

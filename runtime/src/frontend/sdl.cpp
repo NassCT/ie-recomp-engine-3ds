@@ -2655,6 +2655,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
         pica::set_daylight_mode(s.sky_time);
         pica::set_weather_mode(s.sky_weather);
+        pica::set_sky_seasons(s.sky_seasons);
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -3049,6 +3050,7 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pause_menu::set_ie3_rows(!(known && std::strcmp(known->game, "iego") == 0));
     pica::set_daylight_mode(s.sky_time);
     pica::set_weather_mode(s.sky_weather);
+    pica::set_sky_seasons(s.sky_seasons);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
     // smoothed edges on the finished screens ([video] post_aa)
     post::Passes post_passes;
