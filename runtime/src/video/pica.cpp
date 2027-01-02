@@ -734,8 +734,8 @@ void look_at_atmosphere() {
     a.looks = daylight::look_of(GuestMem{});
     const bool aimed = a.camera.aim(a.looks);
     if (a.match) a.camera.look = weather::kSceneLook;
-    static const bool volume_trial = std::getenv("NTR_WEATHER_VOLUME") && std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0;
-    const bool known = volume_trial && !a.match && weather::volume_place(w.name());
+    static const bool volume = !std::getenv("NTR_WEATHER_VOLUME") || std::strcmp(std::getenv("NTR_WEATHER_VOLUME"), "0") != 0; // 0: without it, to compare
+    const bool known = volume && !a.match && weather::volume_place(w.name());
     if (known && !daylight::cold(w.name())) { // the snow country is white as the game made it
         const bool settled = a.seconds >= a.sky.since + weather::kChange;
         a.volume.puddles.pass(w.name(), a.sky.air.rain, settled, a.seconds);

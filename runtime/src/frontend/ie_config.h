@@ -71,10 +71,10 @@ int normalize_replay_seconds(int seconds);
 // [game] text_speed: "fast" or "instant" (any case), else "game"
 // NTR_TRIALS=1: what is hidden for now (the buttons in the matches, the statistics, the timer) is shown and follows the file.
 bool trials_shown();
-// The looks of [video] theme other than Inazuma are hidden with them. NTR_THEME=<name> asks for one, as in the DS games' engine.
+// The looks of [video] theme other than Inazuma: offered since 2027-01-02, as in the DS games' engine and the launcher.
 bool themes_offered();
-// The game's own menus and dialogues in the theme too, or the console's: [video] game_menus, a trial with NTR_THEME alone,
-// which asks for them to start with.
+// The game's own menus and dialogues in the theme too, or the console's (at the start): [video] game_menus. NTR_THEME=<name>
+// starts with them, for a test.
 bool themed_menus();
 void use_themed_menus(bool on);
 // [video] theme, the same names as in the launcher and the DS games: "arcade", "victory_dark", "victory_light" (any case, and

@@ -11,10 +11,10 @@ They are **off since 2026-12-24** (owner: the console's own screens are the only
 
 ## In the menu themes
 
-`NTR_THEME=<inazuma|arcade|victory_light|victory_dark>` shows these pages without `NTR_INTERFACE`, in the looks of the
+Pause › Display › Game menus › Modern (`[video] game_menus`, off at the start; `NTR_THEME=<name>` starts with them, for a test) shows these pages, in the looks of the
 pause menu: **Players**, **Items**, **Save**, **Equipment**, **Techniques**, **Formation**, the **shops**, the **blog**, the **records**, the **help**, the **shirts**, the **techniques index**, the
 **players index**, the **relations**, the **tournament**, the **training spots**, the **capsule machines**, the **transfers**, the **line-ups**, the **friendly matches**, the **entry of a name**, the **map**, the **new member** (`.themed` of `Screen::Where`) and the **field's menu** that opens them. The relations, the capsule machines, the transfers, the line-ups, the friendly matches, the entry of a name, the map and the new member have a page with a theme only.
-The other screens stay the console's, and all of them with the second window. A hidden trial, as in the DS games' engine, whose layout they follow.
+The other screens stay the console's, and all of them with the second window. They follow the layout of the DS games' engine.
 
 | File (`runtime/src/frontend`) | What |
 |---|---|

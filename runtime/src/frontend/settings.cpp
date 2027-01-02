@@ -481,7 +481,6 @@ void Settings::load() {
     }
     if (!trials_shown()) {
         button_play = ground_marks = soft_shadows = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
-        sky_time = sky_weather = "default";
         rumble = "off";
     }
 }
@@ -826,8 +825,8 @@ void Settings::save() const {
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
           << "camera_zoom=" << std::clamp(camera_zoom, 60, 120) << "\n"
-          << "sky_time=" << (trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(sky_time)) : "default") << "\n"
-          << "sky_weather=" << (trials_shown() ? pica::weather::name(pica::weather::mode_from_name(sky_weather)) : "default") << "\n"
+          << "sky_time=" << pica::daylight::name(pica::daylight::mode_from_name(sky_time)) << "\n"
+          << "sky_weather=" << pica::weather::name(pica::weather::mode_from_name(sky_weather)) << "\n"
           << "gpu_renderer=" << gpu_renderer << "\n"
           << "frame_interpolation=" << frame_interpolation << "\n"
           << "ai_upscale=" << ai_upscale << "\n"

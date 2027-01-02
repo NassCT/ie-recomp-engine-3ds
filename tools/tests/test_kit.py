@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,10 @@ class KitTest(unittest.TestCase):
                 "versions=AXGP:ie3ogre,AXGZ:ie3ogre-esit,AXBP:ie3bomb,AXBZ:ie3bomb-esit,AXSP:ie3spark,AXSZ:ie3spark-esit",
                 game_txt,
             )
+            for tagged in (False, True):  # Inazuma Eleven GO: in the test kits, never in a public release
+                with mock.patch.dict(os.environ, {"GITHUB_REF_TYPE": "tag" if tagged else "branch"}):
+                    kit.build_kit_dir(stage, cw, ctrx, recomp, libs=[sdl], version="0.1.0-test")
+                self.assertEqual("iego" in (stage / "game.txt").read_text(encoding="utf-8"), not tagged)
             for name in ("recomp.h", "recomp_module.h", "module.c", "arm_ops.c"):
                 self.assertTrue((stage / "sdk" / name).is_file(), f"sdk/{name}")
             self.assertTrue((stage / "lib" / "libSDL3.so.0").is_file())

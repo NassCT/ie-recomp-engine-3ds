@@ -863,8 +863,10 @@ static void test_defaults_move_once() {
 static void test_daylight_config() {
     IniFile ini;
     ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n[gamepad]\nrumble = Strong\n");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(IniFile{}, 16.0f / 9.0f, 60).sky_time == "default"); // off at the start
+    CHECK(load_ie_values(IniFile{}, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "sunset");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "fog");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off"); // hidden without the trials
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "1");

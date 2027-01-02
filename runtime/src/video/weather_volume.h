@@ -1,5 +1,5 @@
 #pragma once
-// A trial within the weather trial (NTR_WEATHER_VOLUME=1): weather that knows the shape of the scenery.
+// Weather that knows the shape of the scenery (NTR_WEATHER_VOLUME=0 leaves it out, to compare).
 // Each picture's world is laid down as a map of heights around the camera. The rain stops at the first roof below it and
 // splashes there, and fills puddles; the mist is a fluid that the wind pushes along the ground, around the walls and the
 // people walking. The street lamps light them all as the day goes.

@@ -1740,17 +1740,15 @@ bool advanced_rows() {
     return changed;
 }
 
-// [video] theme: the look of the launcher and of this menu. The others than Inazuma are hidden for now (themes_offered).
+// [video] theme: the look of the launcher and of this menu. Inazuma at the start.
 bool theme_row() {
-    int only = 0;
-    if (!themes_offered()) return choice_row("disp_theme", ui::L("Theme"), only, {"Inazuma"}, ui::L("The look of the launcher and of this menu.")), false;
     static const char *const kThemes[] = {"inazuma", "arcade", "victory_dark", "victory_light"}; // the launcher's names, in its order
     Settings &s = settings();
     int theme = 0;
     for (int i = 0; i < 4; i++)
         if (s.theme == kThemes[i]) theme = i;
     if (!choice_row("disp_theme", ui::L("Theme"), theme, {"Inazuma", "Arcade", "Victory Dark", "Victory Light"},
-                    std::getenv("NTR_THEME") ? ui::L("The look of the launcher, of this menu and of the modern menus.") : ui::L("The look of the launcher and of this menu.")))
+                    ui::L("The look of the launcher, of this menu and of the modern menus.")))
         return false;
     s.theme = kThemes[theme];
     return true;
@@ -1758,7 +1756,7 @@ bool theme_row() {
 
 // [video] game_menus: the console's screens, or the menus and the dialogues in the theme.
 bool game_menus_row() {
-    if (!std::getenv("NTR_THEME")) return missing_row(ui::L("Game menus"), ui::L("Original 3DS")), false;
+    if (!g_ie3_rows) return missing_row(ui::L("Game menus"), ui::L("Original 3DS")), false; // Inazuma Eleven GO has none
     Settings &s = settings();
     int modern = s.modern_menus;
     if (!choice_row("disp_game_menus", ui::L("Game menus"), modern, {ui::L("Original 3DS"), ui::L("Modern menus")},
@@ -3657,7 +3655,7 @@ void draw_game_page() {
     }
 
     section_header(ui::L("ATMOSPHERE"));
-    if (trials_shown() && pica::daylight_supported()) {
+    if (pica::daylight_supported()) {
         namespace day = pica::daylight;
         namespace air = pica::weather;
         // In the lists' order; the names are the file's.
@@ -3667,7 +3665,7 @@ void draw_game_page() {
         int hour = int(std::find(std::begin(kHours), std::end(kHours), day::mode_from_name(s.sky_time)) - std::begin(kHours));
         if (choice_row("game_sky_time", ui::L("Time of day"), hour,
                        {ui::L("Default"), ui::L("Dynamic"), ui::L("Dawn"), ui::L("Sunset"), ui::L("Night")},
-                       ui::L("Trial: in the outdoor places whose light is known. Default: the game's own hour, nothing changes. Dynamic: a whole day goes by in 24 minutes."))) {
+                       ui::L("In the outdoor places whose light is known. Default: the game's own hour, nothing changes. Dynamic: a whole day goes by in 24 minutes."))) {
             s.sky_time = day::name(kHours[hour]);
             pica::set_daylight_mode(s.sky_time);
             changed = true;
@@ -3675,7 +3673,7 @@ void draw_game_page() {
         int weather = int(std::find(std::begin(kWeathers), std::end(kWeathers), air::mode_from_name(s.sky_weather)) - std::begin(kWeathers));
         if (choice_row("game_sky_weather", ui::L("Weather"), weather,
                        {ui::L("Default"), ui::L("Dynamic"), ui::L("Autumn leaves"), ui::L("Snow"), ui::L("Blizzard"), ui::L("Rain"), ui::L("Storm"), ui::L("Fog")},
-                       ui::L("Trial: in the same outdoor places. Those with a weather of their own keep it. Default: the game's own weather, nothing changes. Dynamic: another one every ten minutes."))) {
+                       ui::L("In the same outdoor places. Those with a weather of their own keep it. Default: the game's own weather, nothing changes. Dynamic: another one every ten minutes."))) {
             s.sky_weather = air::name(kWeathers[weather]);
             pica::set_weather_mode(s.sky_weather);
             changed = true;
