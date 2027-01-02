@@ -695,7 +695,7 @@ struct Atmosphere {
     bool misty = false;
     weather::Fog fog;
     weather::DrawGuard guard;
-    bool deep = false; // the scenery is being measured for the trial of the weather that knows it
+    bool deep = false; // the scenery is being measured for the weather that knows it
     weather::Volume volume;
     daylight::Look looks;
     std::array<char, 7> map{};

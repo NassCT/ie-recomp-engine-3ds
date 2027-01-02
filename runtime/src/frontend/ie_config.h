@@ -141,8 +141,8 @@ struct IeConfigValues {
     bool processor_3d = false; // [video] renderer = software: the processor draws the 3D, whatever the api
     bool gpu_renderer = true;
     int camera_zoom = 100;                     // 60..120
-    std::string sky_time = "default";           // hidden IE3 trial: a name of pica::daylight::kModes
-    std::string sky_weather = "default";        // hidden IE3 trial: a name of pica::weather::kModes
+    std::string sky_time = "default";           // IE3: a name of pica::daylight::kModes
+    std::string sky_weather = "default";        // IE3: a name of pica::weather::kModes
     std::string post_aa = "off";               // off, smaa (GPU renderer)
     bool integer_scale = false;                // whole multiples only (stacked, side-by-side, second window)
     int window_scale = 2;                      // 1..4: window size in stacked and side-by-side

@@ -1,5 +1,5 @@
 #pragma once
-// Inazuma Eleven 3's places and the light of the hour over them (hidden trial). The place comes from the map the game
+// Inazuma Eleven 3's places and the light of the hour over them ([video] sky_time). The place comes from the map the game
 // has loaded; the light covers the world of the lower screen, under everything the game draws flat.
 #include <array>
 #include <cmath>
