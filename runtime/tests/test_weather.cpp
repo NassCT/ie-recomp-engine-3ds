@@ -127,6 +127,28 @@ int main() {
         for (const auto m : cold) assert(m != w::Mode::Rain && m != w::Mode::Storm && m != w::Mode::Petals && m != w::Mode::Leaves);
         assert(!south.count(w::Mode::Snow) && !south.count(w::Mode::Blizzard));
     }
+    // the same weathers at the same moment as in the DS games (the numbers: their sky_look.h, weather_of)
+    constexpr const char *kDs[] = {"game", "changing", "snow", "rain", "storm", "fog", "petals", "blizzard", "leaves", "clouds"};
+    constexpr int kAll[] = {8, 5, 6, 4, 0, 3, 9, 7, 9, 7, 2, 4, 0, 6, 3, 8, 5, 7}, kWinter[] = {5, 0, 3, 9, 2, 0, 2, 0, 2, 9, 0, 5, 0, 0, 2, 5, 9, 2};
+    constexpr int kSpring[] = {5, 0, 6, 9, 6, 0, 6, 0, 3, 9, 0, 5, 0, 0, 3, 5, 9, 3};
+    for (int k = 0; k < 18; k++) {
+        assert(w::name(w::weather_of(2998000 + k, 1, false)) == kDs[kAll[k]]);
+        assert(w::name(w::weather_of(2998000 + k, 1, true)) == kDs[kWinter[k]] && w::name(w::weather_of(2998000 + k, 4, true)) == kDs[kSpring[k]]);
+    }
+    assert(std::fabs(w::strength(2998000) - .9361f) < .0001f);
+    // the next one comes in the last ten seconds, little by little, as strong as its turn says
+    assert(w::turn_of({.date = 1189}) == 1 && w::turn_of({.date = 1190}) == 2);
+    {
+        w::Sky changing;
+        const double turn_5 = (2998000. + 5) * 600 - 10; // rain, after a clear sky
+        for (int i = 0; i < 400; i++) {
+            const double s = 500 + i * .1;
+            changing.step(at("mr02b05"), w::Mode::Dynamic, d::Mode::Default, s, {.date = turn_5 - 20 + i * .1});
+            if (i < 199) assert(!changing.air.active());
+            if (i == 250) assert(changing.air.rain > 0 && changing.air.rain < .5f);
+        }
+        assert(std::fabs(changing.air.rain - .60f * w::strength(2998005)) < .001f);
+    }
     // what is chosen by hand comes everywhere
     assert(w::current(w::Mode::Rain, "mr10b05", {}) == w::Mode::Rain && w::current(w::Mode::Snow, "mr15b01", {}) == w::Mode::Snow);
     // the words of the settings, and the former ones

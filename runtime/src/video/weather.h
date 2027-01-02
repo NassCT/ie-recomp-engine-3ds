@@ -57,8 +57,8 @@ inline Air air_of(Mode mode) {
 }
 // The same number between 0 and 1 for the same turn, as the DS games draw it.
 inline float chance(uint32_t v) {
-    v = (v ^ (v >> 15)) * 0x2C1B3C6Du, v = (v ^ (v >> 12)) * 0x297A2D39u;
-    return float((v ^ (v >> 15)) >> 8) / float(1 << 24);
+    v ^= v >> 16, v *= 0x7FEB352Du, v ^= v >> 15, v *= 0x846CA68Bu, v ^= v >> 16;
+    return float(v >> 8) / float(1 << 24);
 }
 // When it is for the player: what the PC's clock says, and the seconds since 1970 that go on with the game's own time.
 struct When {
@@ -91,11 +91,15 @@ inline Mode weather_of(int64_t turn, int month, bool seasons) {
     if (round > 0 && now[0] == order(round - 1).back()) std::swap(now[0], now[1]); // [1], not the last: the next round looks at that one
     return now[size_t(turn % count)];
 }
+// The next one comes in the last ten seconds of a turn.
+inline int64_t turn_of(const When &when) { return int64_t((std::max(0.0, when.date) + 10) / 600); }
+// How strong the rain, the snow or the mist of a turn is.
+inline float strength(int64_t turn) { return .55f + .45f * chance(uint32_t(turn) * 13u + 3u); }
 // What becomes of it where it is: snow instead of rain in the snow country, rain instead of snow in the south. A weather
 // chosen by hand comes everywhere.
 inline Mode current(Mode mode, std::string_view map, const When &when) {
     if (mode != Mode::Dynamic) return mode;
-    const Mode now = weather_of(int64_t(std::max(0.0, when.date) / 600), when.month, when.seasons);
+    const Mode now = weather_of(turn_of(when), when.month, when.seasons);
     if (daylight::cold(map)) return now == Mode::Rain || now == Mode::Storm ? Mode::Snow : now == Mode::Petals || now == Mode::Leaves ? Mode::Default : now;
     if (daylight::south(map)) return now == Mode::Snow || now == Mode::Blizzard ? Mode::Rain : now;
     return now;
@@ -114,19 +118,24 @@ struct Sky {
     double last = 0, since = -kChange;
     Travel travel;
     Mode weather = Mode::Default;
+    float much = 1; // how strong it is asked for
     daylight::Mode hour = daylight::Mode::Default;
     std::array<char, 7> map{};
     bool known = false, resting = false;
 
     void step(const daylight::Where &w, Mode asked, daylight::Mode asked_hour, double seconds, const When &when = {}) {
         const Mode now = current(asked, w.name(), when);
+        const float strong = asked == Mode::Dynamic ? strength(turn_of(when)) : 1;
         if (!known || (!resting && map != w.map) || seconds < last || seconds > last + 2) {
             since = seconds - kChange; // nothing to come from: elsewhere, another moment, or not looked at for a while
-        } else if (now != weather || asked_hour != hour) {
+        } else if (now != weather || strong != much || asked_hour != hour) {
             from_air = air, from_light = light, since = seconds;
         }
         const float done = float(std::clamp((seconds - since) / kChange, 0.0, 1.0));
-        const Air to = air_of(now);
+        Air to = air_of(now);
+        if (now == Mode::Rain || now == Mode::Storm) to.rain *= strong;
+        if (now == Mode::Snow) to.snow *= strong;
+        if (now == Mode::Fog) to.fog *= strong;
         for (int i = 0; i < Air::kParts; i++) air.parts()[i] = from_air.parts()[i] + (to.parts()[i] - from_air.parts()[i]) * done;
         if (done >= 1) air = to;
         const Tint lit = daylight::tint(asked_hour, w.place, seconds, when.minutes);
@@ -136,7 +145,7 @@ struct Sky {
             travel.wind += passed * air.wind, travel.gust += passed * air.wind * air.wind;
         }
         travel.seconds = seconds;
-        last = seconds, weather = now, hour = asked_hour, map = w.map, known = true, resting = false;
+        last = seconds, weather = now, much = strong, hour = asked_hour, map = w.map, known = true, resting = false;
     }
     // Nothing asked and nothing left in the air: only the moment is kept, for the first change to start from a clear sky.
     void rest(double seconds) { *this = {}, last = seconds, known = resting = true; }
