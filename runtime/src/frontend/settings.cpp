@@ -419,6 +419,7 @@ void Settings::load() {
         else if (k == "camera_zoom") camera_zoom = std::clamp(std::atoi(v.c_str()), 60, 120);
         else if (k == "sky_time") sky_time = pica::daylight::name(pica::daylight::mode_from_name(v));
         else if (k == "sky_weather") sky_weather = pica::weather::name(pica::weather::mode_from_name(v));
+        else if (k == "sky_seasons") sky_seasons = b;
         else if (k == "gpu_renderer") gpu_renderer = b;
         else if (k == "frame_interpolation") frame_interpolation = b;
         else if (k == "ai_upscale") ai_upscale = b;
@@ -481,7 +482,6 @@ void Settings::load() {
     }
     if (!trials_shown()) {
         button_play = ground_marks = soft_shadows = sunlight = match_stats = speedrun_timer = touch_haptic = touch_left_handed = false;
-        sky_time = sky_weather = "default";
         rumble = "off";
     }
 }
@@ -561,6 +561,7 @@ void Settings::load_ie_config(const std::filesystem::path &path, const std::stri
     camera_zoom = v.camera_zoom;
     sky_time = v.sky_time;
     sky_weather = v.sky_weather;
+    sky_seasons = v.sky_seasons;
     post_aa = v.post_aa;
     integer_scale = v.integer_scale;
     window_scale = v.window_scale;
@@ -683,6 +684,7 @@ void Settings::save() const {
         v.camera_zoom = camera_zoom;
         v.sky_time = sky_time;
         v.sky_weather = sky_weather;
+        v.sky_seasons = sky_seasons;
         v.post_aa = post_aa;
         v.integer_scale = integer_scale;
         v.window_scale = window_scale;
@@ -826,8 +828,9 @@ void Settings::save() const {
           << "resolution=" << resolution << "\n"
           << "hud_size=" << hud_size << "\n"
           << "camera_zoom=" << std::clamp(camera_zoom, 60, 120) << "\n"
-          << "sky_time=" << (trials_shown() ? pica::daylight::name(pica::daylight::mode_from_name(sky_time)) : "default") << "\n"
-          << "sky_weather=" << (trials_shown() ? pica::weather::name(pica::weather::mode_from_name(sky_weather)) : "default") << "\n"
+          << "sky_time=" << pica::daylight::name(pica::daylight::mode_from_name(sky_time)) << "\n"
+          << "sky_weather=" << pica::weather::name(pica::weather::mode_from_name(sky_weather)) << "\n"
+          << "sky_seasons=" << sky_seasons << "\n"
           << "gpu_renderer=" << gpu_renderer << "\n"
           << "frame_interpolation=" << frame_interpolation << "\n"
           << "ai_upscale=" << ai_upscale << "\n"

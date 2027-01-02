@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 #include "binder_page.h"
 #include "blog_page.h"
+#include "bonus_page.h"
 #include "capsule_page.h"
 #include "cup_page.h"
 #include "pages.h"
@@ -59,6 +60,7 @@ void install() {
     friendly_page::install();
     name_page::install();
     map_page::install();
+    bonus_page::install();
     field_menu::install();
     game_settings::install();
 }
@@ -97,6 +99,7 @@ bool shown(View &out) {
                : friendly_page::shown(out.friendly)    ? Kind::Friendly
                : name_page::shown(out.name)            ? Kind::Name
                : map_page::shown(out.map)              ? Kind::Map
+               : bonus_page::shown(out.bonus)          ? Kind::Bonus
                : field_menu::shown(out.menu)          ? Kind::Menu
                                                       : Kind::None;
     out.behind = out.kind == Kind::Items && items_page::behind();
@@ -129,6 +132,7 @@ void press(const View &view, int area) {
         case Kind::Friendly: return friendly_page::press(area);
         case Kind::Name: return name_page::press(area);
         case Kind::Map: return map_page::press(area);
+        case Kind::Bonus: return bonus_page::press(area);
         case Kind::Menu: return field_menu::press(area);
         case Kind::None: return;
     }

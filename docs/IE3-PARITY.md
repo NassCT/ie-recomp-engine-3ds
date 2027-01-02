@@ -68,7 +68,7 @@ Actual sections in `draw_display_page()`: `WINDOW`, `QUALITY`, `PICTURE`, `SMOOT
 | **SMOOTHNESS** Frame rate limit | Original, 60 FPS, Unlimited | Original 3DS (30 FPS) [default], 60 FPS, Unlimited | same | `Smooth` option removed; `fps_cap` stores `60` (default), `30`, or `0` (`unlimited`); `interpolate_3d` defaults to `false`; 60 FPS and Unlimited require `gpu_renderer` |
 | VSync | Auto, On, Off | Auto, On, Off | same | |
 | Show the FPS | on by default | on by default | fixed | `show_fps = true` in both `IeConfigValues` and `Settings`; `defaults_from = 2` turns it on once for older files |
-| **APPEARANCE** Theme, Game menus | Inazuma / Original | Inazuma / Original 3DS (greyed out) | theme hidden, twenty-three game menus hidden | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`); offered and used only when `NTR_TRIALS=1` or `NTR_THEME=<name>` is set, else the row stays greyed out. High contrast and the phone mode keep the menu's own look. `Game menus` is greyed out; with `NTR_THEME=<name>` it is `[video] game_menus` (`original`, `modern`: what `NTR_THEME` starts with, `NTR_THEME=original` starting with the console's), changed at any time, a dialogue or a menu open included. In `modern`, the dialogues, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
+| **APPEARANCE** Theme, Game menus | Inazuma / Original | same (off at the start) | same since 2027-01-02 | `[video] theme` (`inazuma`, `arcade`, `victory_dark`, `victory_light`, the launcher's names) dresses the whole pause menu as on DS (`frontend/pause_look.h`). High contrast and the phone mode keep the menu's own look. `Game menus` is `[video] game_menus` (`original` at the start, `modern`: what `NTR_THEME=<name>` starts with, `NTR_THEME=original` starting with the console's), changed at any time, a dialogue or a menu open included. In `modern`, the dialogues, Players, Items, Save, Equipment, Techniques, Formation, the shops, the blog, the records, the help, the shirts, the two indexes, the relations, the capsule machines, the transfers and the line-ups (`Composition`), friendly matches, the entry of a name and the map wear the theme (NATIVE-PAGES.md) |
 | **ADVANCED** Renderer | Auto, APIs | Auto, Direct3D 11 (Windows), Metal (macOS), Vulkan, OpenGL | left | no Direct3D 12 choice on IE3 yet |
 | 3D drawn by | Processor [default] / Graphics card | Processor / Graphics card [default] | same | `[video] renderer = software` or `gpu`, used when the game starts; greyed with OpenGL or Direct3D 11, where the processor draws |
 | Performance benchmark | ADVANCED, back since 2027-01-01 | last row of ADVANCED | same | the « benchmarker » achievement is IE3's |
@@ -102,7 +102,7 @@ nothing changes there. Speech bubbles stay where the game placed them.
 | Option | DS | IE3 | Status | Note |
 |---|---|---|---|---|
 | Main volume, Mute, Mute in the background | yes | yes | same | volume `35` by default; mute button sits next to the volume slider |
-| Music volume, Sound effects | yes | yes | same | `[audio] music_volume`, `effects_volume`, 0 to 100, one setting for the three games; IE3 passes them to the game's own two levels (`game/game_settings.cpp`) |
+| Music volume, Sound effects | yes | yes | same | `[audio] music_volume`, `effects_volume`, 0 to 100, one setting for the three games; IE3 passes them to the game's own two levels (`game/game_settings.cpp`). The game plays its recorded voices at the music's level; the port puts them with the effects, as on DS |
 | Audio output | yes | yes | same | the game's own setting, in its save: shown once a save is loaded |
 | Sound quality / smoothing | Off (DS), Linear, Cubic | Original 3DS (greyed out) | 3DS | shown as `missing_row`; the 3DS DSP chooses interpolation per voice |
 | Native sound (test), Music reverb | yes | no | 3DS | belong to the DS sound engine |
@@ -137,8 +137,9 @@ Formerly listed as *General*; renamed to **Game** and ordered right under `SETTI
 | **COMFORT** Text speed (`As in the game`, `Fast`, `Instant`) | yes | yes | fixed | `[game] text_speed` |
 | Fast-forward speed (`×2, ×3, ×4, ×6, ×8, ×10`) | ×3 default | ×3 default | fixed | `kFastForwardDefault = 3`; `defaults_from = 2` migrates older `4` to `3` once |
 | Rewind (`Off, 10 s, 30 s, 60 s, 120 s`) | on, 30 s | on, 30 s | same | combined list over `[game] rewind` and `rewind_seconds` |
-| **ATMOSPHERE** Time of day | Default, Dynamic, Sunset | Default, Dynamic, Dawn, Sunset, Night, only under `NTR_TRIALS=1`, in the outdoor places the engine knows | hidden (partial) | `[video] sky_time`, default and forced default outside the trial; see below |
-| Weather | Default and dynamic weather | Default, Dynamic, Mist, Rain, Storm, Snow, Blizzard, Autumn leaves under `NTR_TRIALS=1` | hidden (partial) | `[video] sky_weather` default/forced off; the game's own mist and falling snow kept; see below |
+| **ATMOSPHERE** Time of day | Default, Dynamic, Dawn, Sunset, Night, Your PC's clock | same, in the outdoor places the engine knows | same | `[video] sky_time`, `game` at the start; see below |
+| Weather | Default, Dynamic, Cherry blossom, Autumn leaves, Passing clouds, Snow, Blizzard, Rain, Storm, Fog | same | same | `[video] sky_weather`, `game` at the start; the game's own mist and falling snow kept; see below |
+| Follow the season | off | off | same | `[video] sky_seasons`; only with the dynamic weather |
 | Marks on the pitch (`[video] ground_marks`) | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `false`**; `docs/IE3-MATCH.md`, "The marks on the pitch" |
 | Soft shadows and sun (`[video] lighting = soft`, `full`) | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `game`**; `docs/IE3-SOFT-SHADOWS.md`; the sun is that of IE1/IE2, in the places of the time of day |
 | **SPEEDRUN** Speedrun timer (`[ui] speedrun_timer`), Timer corner | hidden unless `NTR_TRIALS=1` | hidden unless `NTR_TRIALS=1` | hidden | **default `false`**; forced off when `NTR_TRIALS != 1`; Solo only |
@@ -146,10 +147,12 @@ Formerly listed as *General*; renamed to **Game** and ordered right under `SETTI
 | Game language (`Auto`, EN, FR, IT, ES, DE) | none (DS cartridges have one language) | yes | fixed | Auto follows the menu language when the cartridge has it, else English |
 | Discord Rich Presence | always on, no option | same | same | |
 
-### Outdoor light and weather trial (IE3)
+### Outdoor light and weather (IE3)
 
-Hidden behind `NTR_TRIALS=1`. `[video] sky_time` = `default`, `dynamic`, `dawn`, `sunset`, `night`;
-`[video] sky_weather` = `default`, `dynamic`, `fog`, `rain`, `storm`, `snow`, `blizzard`, `leaves`.
+In Pause › Game since 2027-01-02, off at the start. `[video] sky_time` = `game`, `cycle`, `dawn`, `evening`, `night`, `clock`;
+`[video] sky_weather` = `game`, `changing`, `petals`, `leaves`, `clouds`, `snow`, `blizzard`, `rain`, `storm`, `fog`;
+`[video] sky_seasons` = `true` or `false`. The same words as in IE1/IE2; the first ones of IE3 (`default`, `dynamic`,
+`sunset`) are still read.
 The code is `runtime/src/video/daylight.h` (places, hours), `weather.h` (what is in the air) and `pica.cpp`
 (when it is drawn). Both renderers draw the same thing.
 
@@ -193,10 +196,21 @@ The films stay as they are.
 
 **Changes.** Going from one weather or hour to another takes 10 s. A new map starts with its weather already there.
 A rising wind bends the way of what falls without moving it elsewhere: the distance travelled is summed over time.
-Dynamic changes weather every 10 min and hour over 24 min of play; in the Alpine places it snows and never rains.
-The clock is the game's own: a pause holds it.
+Dynamic changes the hour over 24 min of play, and the weather every 10 min, drawn as in IE1/IE2 from the date and the time
+played (`weather_of`): each round has every weather once, or with "Follow the season" only what the month has (snow in
+winter, cherry blossom in spring, leaves in autumn). In the snow country it snows instead of raining, with neither petals nor
+leaves; in Okinawa and Liocott it rains instead of snowing. What is chosen by hand comes everywhere.
 
-**The weather that knows the scenery** (a trial inside the trial: `NTR_WEATHER_VOLUME=1`, in every place outdoors
+**The PC's clock**: the evening comes from 17:30 to 18:30, the night from 19:00 to 20:00, the dawn from 6:00 to 8:00. A place
+the game painted in the evening or at night keeps its hour. `NTR_SKY_AT=<seconds since 1970>` gives another date, for tests.
+
+**Cherry blossom**: petals in the air, and some lying by drifts on the flat ground of the towns (not on a pitch).
+**Passing clouds** (`cloud_shadows.h`): shadows that go over the ground with the wind, by day only, and a little less light.
+On a scene of a match the players stand in front of them; seen from above they pass over everybody. Neither has a sound.
+
+All of this moves with the game's own time: a pause holds it.
+
+**The weather that knows the scenery** (`NTR_WEATHER_VOLUME=0` leaves it out; in every place outdoors
 that `daylight.h` knows, not in matches; `relief.h`, `lamps.h`, `puddles.h`, `weather_volume.h`). The triangles of the world are taken back from the picture to the world, and
 give for each half unit around the camera the highest thing there and whether something stands on the ground.
 
@@ -358,11 +372,11 @@ Both features live on **Game** (no `Misc` page exists) and are **hidden and forc
 
 ## Remaining gaps
 
-- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; themes of `Game menus` (twenty-three pages wear them, hidden);
+- **Left**: Direct3D 12 choice in Renderer; redrawn 2D; themes of `Game menus` (twenty-three pages wear them);
   still the console's in the themes: everything of the multiplayer and of the matches;
   a try of Time of day and Weather on a real graphics card.
 - **Hidden behind env flags**: `Play with the buttons`, `Match statistics`, `Speedrun timer`,
-  `Audio buffering` and the limited outdoor Time of day and Weather trials (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
+  `Audio buffering` (`NTR_TRIALS=1`); Photo mode & goal replay (`NTR_PHOTO_REPLAY=1`); native
   pages/dialogue box (`NTR_INTERFACE=native`).
 - **Not applicable to 3DS**: sound smoothing (`Sound quality`
   greyed out), Android touch controls and phone layout, online shortcuts and menu (IE1 first).

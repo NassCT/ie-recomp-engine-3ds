@@ -130,7 +130,11 @@ private:
         const uint8_t does = byte(kDoes);
         if (does != kAsking && does != kTable) play_ = false;
         switch (does) {
-            case kMenu: return line_keys(in, int(at(kMenuLine) != 0), 2, true);
+            case kMenu: { // two cards side by side on the page, two lines for the game
+                const int card = int(at(kMenuLine) != 0);
+                if (const uint32_t key = line_keys(in, card, 2, true)) return key;
+                return !card && in.repeated & team::kRight ? team::kDown : card && in.repeated & team::kLeft ? team::kUp : 0;
+            }
             case kTable: // its question only asks again
                 if (ok) play_ = true;
                 return ok ? team::kA : back ? team::kB : 0;

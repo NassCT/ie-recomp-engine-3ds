@@ -870,8 +870,11 @@ static void test_defaults_move_once() {
 static void test_daylight_config() {
     IniFile ini;
     ini.parse("[video]\nsky_time = Sunset\nsky_weather = FOG\n[gamepad]\nrumble = Strong\n");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(IniFile{}, 16.0f / 9.0f, 60).sky_time == "game"); // off at the start
+    CHECK(!load_ie_values(IniFile{}, 16.0f / 9.0f, 60).sky_seasons);
+    CHECK(load_ie_values(IniFile{}, 16.0f / 9.0f, 60).sky_weather == "game");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "evening");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "fog");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off"); // hidden without the trials
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "1");
@@ -879,20 +882,21 @@ static void test_daylight_config() {
     setenv("NTR_TRIALS", "1", 1);
 #endif
     auto v = load_ie_values(ini, 16.0f / 9.0f, 60);
-    CHECK(v.sky_time == "sunset" && v.sky_weather == "fog" && v.rumble == "strong");
+    CHECK(v.sky_time == "evening" && v.sky_weather == "fog" && v.rumble == "strong");
     v.rumble = "light";
     store_ie_values(ini, v);
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "light");
     ini.set("gamepad", "rumble", "earthquake");
     CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).rumble == "off");
-    v.sky_time = v.sky_weather = "dynamic";
+    v.sky_time = v.sky_weather = "dynamic", v.sky_seasons = true; // the words of the first versions
     store_ie_values(ini, v);
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "dynamic");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "dynamic");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "cycle");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "changing" && load_ie_values(ini, 16.0f / 9.0f, 60).sky_seasons);
+    CHECK(ini.get("video", "sky_time", "") == "cycle" && ini.get("video", "sky_weather", "") == "changing" && ini.get("video", "sky_seasons", "") == "true");
     v.sky_time = "bogus"; v.sky_weather = "hail";
     store_ie_values(ini, v);
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "default");
-    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "default");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_time == "game");
+    CHECK(load_ie_values(ini, 16.0f / 9.0f, 60).sky_weather == "game");
 #ifdef _WIN32
     _putenv_s("NTR_TRIALS", "");
 #else

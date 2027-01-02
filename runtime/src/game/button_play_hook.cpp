@@ -409,7 +409,7 @@ void write_text(uint32_t manager) {
     if (speed == text_speed::kGame || !memory.readable(manager + text_speed::kWindow, 0x3720)) return;
     if (!text_speed::writing(memory.u32(manager + text_speed::kFlags), memory.u8(manager + text_speed::kStep))) return;
     const uint32_t at = manager + text_speed::kCount;
-    write16(at, uint16_t(text_speed::count(speed, int16_t(memory.u16(at)))));
+    write16(at, uint16_t(text_speed::count(speed, int16_t(memory.u16(at)), int16_t(memory.u16(manager + text_speed::kLetters)))));
 }
 
 // The player's controls in the dialogues (control_words.h). The game copies a whole line into the talk

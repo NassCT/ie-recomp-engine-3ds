@@ -81,6 +81,17 @@ int main() {
         assert(!d::tint(mode, d::Place::Evening, 500).active() && !d::tint(mode, d::Place::Night, 500).active());
         assert(d::mode_from_name(d::name(mode)) == mode);
     }
+    for (const char *word : {"game", "cycle", "dawn", "evening", "night", "clock"}) assert(d::name(d::mode_from_name(word)) == word);
+    assert(d::mode_from_name("default") == d::Mode::Default && d::mode_from_name("dynamic") == d::Mode::Dynamic && d::mode_from_name("sunset") == d::Mode::Sunset);
+    // the PC's clock: a plain day, then the evening, the night, the dawn, without a jump from one minute to the next
+    const auto at_clock = [](int minutes) { return d::tint(d::Mode::Clock, d::Place::Day, 0, minutes); };
+    const auto same = [](d::Tint a, d::Tint b) { return std::fabs(a.r - b.r) < .001f && std::fabs(a.g - b.g) < .001f && std::fabs(a.b - b.b) < .001f; };
+    assert(!at_clock(8 * 60).active() && !at_clock(12 * 60).active() && !at_clock(17 * 60 + 30).active());
+    assert(same(at_clock(18 * 60 + 45), d::tint(d::Mode::Sunset, d::Place::Day, 0)) && same(at_clock(7 * 60), d::tint(d::Mode::Dawn, d::Place::Day, 0)));
+    for (int m : {20 * 60, 23 * 60 + 59, 0, 3 * 60, 6 * 60}) assert(same(at_clock(m), d::tint(d::Mode::Night, d::Place::Day, 0)));
+    for (int m = 1; m < 24 * 60; m++) assert(std::fabs(at_clock(m).r - at_clock(m - 1).r) < .03f && std::fabs(at_clock(m).b - at_clock(m - 1).b) < .03f);
+    assert(!d::tint(d::Mode::Clock, d::Place::Night, 0, 0).active());
+    assert(d::south("mr15b01") && d::south("mr21b01") && !d::south("mr02b05") && !d::south("mr10b05") && !d::south("") && !d::south("mf17g01"));
     assert(d::mode_from_name("bogus") == d::Mode::Default && !d::tint(d::Mode::Default, d::Place::Day, 700).active());
     assert(d::painted(d::Place::Night).active() && !d::painted(d::Place::Day).active());
     std::puts("daylight: ok");

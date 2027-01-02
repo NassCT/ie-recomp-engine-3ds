@@ -196,8 +196,10 @@ def build_kit_dir(
     version_spec = ",".join(f"{code}:{stem}" for code, stem in versions)
 
     (out_dir / "version.txt").write_text(f"{ver}\n", encoding="utf-8")
+    # Inazuma Eleven GO is in the test kits only: the kit of a public release (built from a tag) leaves it out.
+    experimental = "" if os.environ.get("GITHUB_REF_TYPE") == "tag" else "experimental=iego_eur\n"
     (out_dir / "game.txt").write_text(
-        f"engine=3ds\ngame=ie3_eur\nstem=ie3\nversions={version_spec}\nexperimental=iego_eur\n",
+        f"engine=3ds\ngame=ie3_eur\nstem=ie3\nversions={version_spec}\n{experimental}",
         encoding="utf-8",
     )
     if clockwork.suffix.lower() == ".exe":

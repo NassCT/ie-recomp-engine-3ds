@@ -1,5 +1,5 @@
 #pragma once
-// Inazuma Eleven 3's added weather (hidden trial): what falls and drifts in the world of the lower screen, and a mist
+// Inazuma Eleven 3's added weather ([video] sky_weather): what falls and drifts in the world of the lower screen, and a mist
 // that thickens with the distance through the PICA's own fog stage. Only shapes and tables here, without the game
 // (test_weather); pica.cpp draws them after the world and before the flat layers.
 #include "daylight.h"
@@ -19,23 +19,25 @@ namespace pica::weather {
 
 using daylight::Tint;
 
-enum class Mode { Default, Dynamic, Fog, Rain, Storm, Snow, Blizzard, Leaves };
-inline constexpr std::array<std::string_view, 8> kModes = {"default", "dynamic", "fog", "rain", "storm", "snow", "blizzard", "leaves"};
+enum class Mode { Default, Dynamic, Fog, Rain, Storm, Snow, Blizzard, Leaves, Petals, Clouds };
+// The words of the settings, the same as the DS games'; and those this game wrote before.
+inline constexpr std::array<std::string_view, 10> kModes = {"game", "changing", "fog", "rain", "storm", "snow", "blizzard", "leaves", "petals", "clouds"},
+                                                   kFormer = {"default", "dynamic"};
 inline Mode mode_from_name(std::string_view name) {
     for (size_t i = 0; i < kModes.size(); i++)
-        if (kModes[i] == name) return Mode(i);
+        if (kModes[i] == name || (!kFormer[i].empty() && kFormer[i] == name)) return Mode(i);
     return Mode::Default;
 }
 inline const char *name(Mode mode) { return kModes[size_t(mode)].data(); }
 
 // How much of each thing is in the air, 0 to 1.
 struct Air {
-    float fog = 0, rain = 0, snow = 0, leaves = 0, wind = 0, gloom = 0;
+    float fog = 0, rain = 0, snow = 0, leaves = 0, petals = 0, clouds = 0, wind = 0, gloom = 0;
     float ease = 0; // not of the sky: how much is left out on a machine that does not keep up (effort.h)
-    static constexpr int kParts = 6;
+    static constexpr int kParts = 8;
     float *parts() { return &fog; }
     const float *parts() const { return &fog; }
-    bool active() const { return fog > 0 || rain > 0 || snow > 0 || leaves > 0 || gloom > 0; }
+    bool active() const { return fog > 0 || rain > 0 || snow > 0 || leaves > 0 || petals > 0 || clouds > 0 || gloom > 0; }
 };
 inline float fewer(const Air &air) { return 1 - .4f * air.ease; } // of the drops and the flakes
 inline Air air_of(Mode mode) {
@@ -46,20 +48,61 @@ inline Air air_of(Mode mode) {
     case Mode::Snow: return {.fog = .35f, .snow = .60f, .wind = .15f, .gloom = .15f};
     case Mode::Blizzard: return {.fog = 1, .snow = 1, .wind = 1, .gloom = .25f};
     case Mode::Leaves: return {.leaves = 1, .wind = .35f};
+    case Mode::Petals: return {.petals = 1, .wind = .20f};
+    case Mode::Clouds: return {.clouds = 1, .wind = .25f, .gloom = .15f};
     case Mode::Default:
     case Mode::Dynamic: break;
     }
     return {};
 }
-// The changing weather: ten minutes of play each, mostly clear; snow instead of rain where the ground is white.
-inline Mode current(Mode mode, bool cold, double seconds) {
+// The same number between 0 and 1 for the same turn, as the DS games draw it.
+inline float chance(uint32_t v) {
+    v ^= v >> 16, v *= 0x7FEB352Du, v ^= v >> 15, v *= 0x846CA68Bu, v ^= v >> 16;
+    return float(v >> 8) / float(1 << 24);
+}
+// When it is for the player: what the PC's clock says, and the seconds since 1970 that go on with the game's own time.
+struct When {
+    int minutes = 12 * 60, month = 1;
+    double date = 0;
+    bool seasons = false; // the changing weather: only what the month has
+};
+// The changing weather of a turn of ten minutes. By the season: drawn, clear a quarter of the time. Else each round of turns
+// has all of them once, a clear sky included, in an order drawn again each time, and never the same one twice in a row.
+inline Mode weather_of(int64_t turn, int month, bool seasons) {
+    if (seasons) {
+        const float drawn = chance(uint32_t(turn) * 31u + 5u);
+        const bool winter = month == 12 || month <= 2, spring = month >= 3 && month <= 5, autumn = month >= 9 && month <= 11;
+        if (drawn < .16f) return Mode::Clouds;
+        if (winter && drawn >= .82f && drawn < .9f) return Mode::Blizzard;
+        if (autumn && drawn >= .75f) return Mode::Leaves;
+        if (drawn < .4f) return Mode::Default;
+        if (drawn < .52f) return Mode::Fog;
+        if (drawn < .75f) return winter ? Mode::Snow : Mode::Rain;
+        return winter ? (drawn < .9f ? Mode::Snow : Mode::Rain) : spring ? Mode::Petals : Mode::Storm;
+    }
+    constexpr std::array<Mode, 9> every = {Mode::Default, Mode::Petals, Mode::Snow, Mode::Rain, Mode::Storm, Mode::Fog, Mode::Blizzard, Mode::Leaves, Mode::Clouds};
+    const auto order = [&](int64_t round) {
+        std::array<Mode, 9> all = every;
+        for (size_t k = all.size() - 1; k > 0; k--) std::swap(all[k], all[std::min(k, size_t(chance(uint32_t(round) * 97u + uint32_t(k)) * float(k + 1)))]);
+        return all;
+    };
+    const int64_t count = int64_t(every.size()), round = turn / count;
+    auto now = order(round);
+    if (round > 0 && now[0] == order(round - 1).back()) std::swap(now[0], now[1]); // [1], not the last: the next round looks at that one
+    return now[size_t(turn % count)];
+}
+// The next one comes in the last ten seconds of a turn.
+inline int64_t turn_of(const When &when) { return int64_t((std::max(0.0, when.date) + 10) / 600); }
+// How strong the rain, the snow or the mist of a turn is.
+inline float strength(int64_t turn) { return .55f + .45f * chance(uint32_t(turn) * 13u + 3u); }
+// What becomes of it where it is: snow instead of rain in the snow country, rain instead of snow in the south. A weather
+// chosen by hand comes everywhere.
+inline Mode current(Mode mode, std::string_view map, const When &when) {
     if (mode != Mode::Dynamic) return mode;
-    constexpr std::array<Mode, 8> mild = {Mode::Default, Mode::Leaves, Mode::Default, Mode::Rain,
-                                          Mode::Default, Mode::Fog,    Mode::Default, Mode::Storm};
-    constexpr std::array<Mode, 8> white = {Mode::Default, Mode::Snow, Mode::Default, Mode::Blizzard,
-                                           Mode::Default, Mode::Fog,  Mode::Default, Mode::Snow};
-    const size_t turn = size_t(uint64_t(std::max(0.0, seconds) / 600) % mild.size());
-    return cold ? white[turn] : mild[turn];
+    const Mode now = weather_of(turn_of(when), when.month, when.seasons);
+    if (daylight::cold(map)) return now == Mode::Rain || now == Mode::Storm ? Mode::Snow : now == Mode::Petals || now == Mode::Leaves ? Mode::Default : now;
+    if (daylight::south(map)) return now == Mode::Snow || now == Mode::Blizzard ? Mode::Rain : now;
+    return now;
 }
 
 // From one weather to the next in ten seconds of play. Arriving somewhere finds its weather already there.
@@ -75,29 +118,34 @@ struct Sky {
     double last = 0, since = -kChange;
     Travel travel;
     Mode weather = Mode::Default;
+    float much = 1; // how strong it is asked for
     daylight::Mode hour = daylight::Mode::Default;
     std::array<char, 7> map{};
     bool known = false, resting = false;
 
-    void step(const daylight::Where &w, Mode asked, daylight::Mode asked_hour, double seconds) {
-        const Mode now = current(asked, daylight::cold(w.name()), seconds);
+    void step(const daylight::Where &w, Mode asked, daylight::Mode asked_hour, double seconds, const When &when = {}) {
+        const Mode now = current(asked, w.name(), when);
+        const float strong = asked == Mode::Dynamic ? strength(turn_of(when)) : 1;
         if (!known || (!resting && map != w.map) || seconds < last || seconds > last + 2) {
             since = seconds - kChange; // nothing to come from: elsewhere, another moment, or not looked at for a while
-        } else if (now != weather || asked_hour != hour) {
+        } else if (now != weather || strong != much || asked_hour != hour) {
             from_air = air, from_light = light, since = seconds;
         }
         const float done = float(std::clamp((seconds - since) / kChange, 0.0, 1.0));
-        const Air to = air_of(now);
+        Air to = air_of(now);
+        if (now == Mode::Rain || now == Mode::Storm) to.rain *= strong;
+        if (now == Mode::Snow) to.snow *= strong;
+        if (now == Mode::Fog) to.fog *= strong;
         for (int i = 0; i < Air::kParts; i++) air.parts()[i] = from_air.parts()[i] + (to.parts()[i] - from_air.parts()[i]) * done;
         if (done >= 1) air = to;
-        const Tint lit = daylight::tint(asked_hour, w.place, seconds);
+        const Tint lit = daylight::tint(asked_hour, w.place, seconds, when.minutes);
         light = done >= 1 ? lit : daylight::mix(from_light, lit, done);
         if (known && seconds > last && seconds <= last + 2) {
             const double passed = seconds - last;
             travel.wind += passed * air.wind, travel.gust += passed * air.wind * air.wind;
         }
         travel.seconds = seconds;
-        last = seconds, weather = now, hour = asked_hour, map = w.map, known = true, resting = false;
+        last = seconds, weather = now, much = strong, hour = asked_hour, map = w.map, known = true, resting = false;
     }
     // Nothing asked and nothing left in the air: only the moment is kept, for the first change to start from a clear sky.
     void rest(double seconds) { *this = {}, last = seconds, known = resting = true; }
@@ -326,6 +374,8 @@ inline float soft_noise(double x, double z, uint32_t salt) {
     return between(between(n(0, 0), n(1, 0), tx), between(n(0, 1), n(1, 1), tx), tz);
 }
 
+inline Tint petal_colour(uint32_t i) { return daylight::mix({1, .66f, .78f}, {1, .88f, .93f}, noise(i, 69)); }
+
 // Particles live in a box of the world that repeats along each axis; the copy drawn is the one in front of the camera,
 // so they stay in the world when it moves. The box follows the camera's distance by steps, not to slide with a zoom.
 template <class Triangle>
@@ -340,16 +390,17 @@ public:
 
     void draw() {
         const uint32_t mist = relief_ ? 0 : count(kPuffs, air_.fog), rain = count(kDrops, air_.rain * fewer(air_)), snow = count(kFlakes, air_.snow * fewer(air_)),
-                       leaves = count(kLeaves, air_.leaves);
+                       leaves = count(kLeaves, air_.leaves), petals = count(kPetals, air_.petals);
         id_ = 0;
         for (uint32_t i = 0; i < mist; i++) id_ = i * kPuffSides, puff(i);
         for (uint32_t i = 0; i < rain; i++) id_ = kPuffs * kPuffSides + i, drop(i);
         for (uint32_t i = 0; i < snow; i++) id_ = kPuffs * kPuffSides + kDrops + i * kFlakeSides, flake(i);
         for (uint32_t i = 0; i < leaves; i++) id_ = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + i * 2, leaf(i);
+        for (uint32_t i = 0; i < petals; i++) id_ = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + (kLeaves + i) * 2, petal(i);
     }
 
-    static constexpr uint32_t kPuffs = 18, kDrops = 1500, kFlakes = 2200, kLeaves = 260, kPuffSides = 16, kFlakeSides = 6;
-    static constexpr uint32_t kTriangles = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + kLeaves * 2;
+    static constexpr uint32_t kPuffs = 18, kDrops = 1500, kFlakes = 2200, kLeaves = 260, kPetals = 560, kPuffSides = 16, kFlakeSides = 6;
+    static constexpr uint32_t kTriangles = kPuffs * kPuffSides + kDrops + kFlakes * kFlakeSides + (kLeaves + kPetals) * 2;
 
 private:
     using P = std::array<float, 3>;
@@ -472,6 +523,22 @@ private:
         Tint colour = colours[size_t(noise(i, 39) * 3.999f)];
         const float shade = .72f + .28f * flat;
         colour = colour * Tint{shade, shade, shade};
+        const Corner a = corner(v[0] + ux, v[1] + uy, v[2], colour, 1), b = corner(v[0] + wx, v[1] + wy, v[2], colour, 1);
+        const Corner d = corner(v[0] - ux, v[1] - uy, v[2], colour, 1), e = corner(v[0] - wx, v[1] - wy, v[2], colour, 1);
+        out_(id_, a, b, d), out_(id_ + 1, a, d, e);
+    }
+    // Of a cherry tree: small, light, turning over as it comes down.
+    void petal(uint32_t i) {
+        const Pace pace = {{.55f, -(.55f + .4f * noise(i, 65)), .2f}, {2.6f, 0, .6f}, {}};
+        P p = place(i, 61, pace);
+        const float phase = 6.2832f * noise(i, 66), spin = float(std::fmod(travel_.seconds * (1.1 + 1.6 * noise(i, 67)), 6.283185307)) + phase;
+        p[0] += .45f * unit_ * std::sin(spin + phase), p[2] += .25f * unit_ * std::cos(spin);
+        const P v = to_view(p);
+        if (!near_picture(v, 1)) return;
+        const float size = (.065f + .04f * noise(i, 68)) * unit_, flat = .35f + .65f * std::fabs(std::cos(spin));
+        const float ux = std::cos(phase + spin * .5f) * size, uy = std::sin(phase + spin * .5f) * size;
+        const float wx = -uy * .72f * flat, wy = ux * .72f * flat;
+        const Tint colour = petal_colour(i) * daylight::mix({.86f, .84f, .88f}, {}, flat);
         const Corner a = corner(v[0] + ux, v[1] + uy, v[2], colour, 1), b = corner(v[0] + wx, v[1] + wy, v[2], colour, 1);
         const Corner d = corner(v[0] - ux, v[1] - uy, v[2], colour, 1), e = corner(v[0] - wx, v[1] - wy, v[2], colour, 1);
         out_(id_, a, b, d), out_(id_ + 1, a, d, e);

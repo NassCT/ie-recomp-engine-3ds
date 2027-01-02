@@ -29,7 +29,7 @@ cartridge's. Only the drawing changes.
 
 ## In a theme
 
-With `NTR_THEME`, `frontend/themed_dialogue.h` draws the same box in the colours and letters of the theme's pages (`NATIVE-PAGES.md`), as in
+With the modern menus, `frontend/themed_dialogue.h` draws the same box in the colours and letters of the theme's pages (`NATIVE-PAGES.md`), as in
 the DS games' engine, also when our own interface is off. During a match (`button_play::in_match`), on a phone and in the second window
 the theme changes nothing. On the light theme the game's coloured words are darkened to be read (`themed_talk_ink`).
 

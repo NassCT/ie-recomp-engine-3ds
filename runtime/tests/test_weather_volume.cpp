@@ -1,6 +1,7 @@
 // The trial of the weather that knows the scenery: the map of heights, the way back from the picture to the world, the
 // mist that goes around a wall and a walker, the rain that stops at a roof, the numbers of the triangles.
 #undef NDEBUG
+#include "video/cloud_shadows.h"
 #include "video/snow_cover.h"
 
 #include <cassert>
@@ -318,5 +319,31 @@ int main() {
     w::footprints(white, c, {.snow = 1}, {}, [&](uint32_t id, const w::Corner &, const w::Corner &, const w::Corner &) { assert(id < w::Footprints::kMost * w::kPrintTriangles), pieces++; });
     assert(pieces > 0 && pieces <= trodden * int(w::kPrintTriangles));
     white.snow.clear();
+    // the shadows of the clouds: on the ground the picture shows, moving, none at night nor in the rain
+    int cells = 0, dark = 0, other = 0;
+    std::vector<float> first(w::kCloudTriangles, 1);
+    w::cloud_shadows(c, 0, 7.5f, 1, {100, 30, 30}, [&](uint32_t id, const w::Corner &a, const w::Corner &b, const w::Corner &d) {
+        assert(id < w::kCloudTriangles);
+        cells++, first[id] = a.rgba[0];
+        for (const w::Corner *k : {&a, &b, &d}) {
+            for (float v : k->clip) assert(std::isfinite(v));
+            assert(k->clip[3] > 0 && k->rgba[0] >= .6f && k->rgba[0] <= 1 && k->rgba[3] == 1);
+            dark += k->rgba[0] < .8f;
+        }
+    });
+    w::cloud_shadows(c, 0, 7.5f, 1, {130, 50, 40}, [&](uint32_t id, const w::Corner &a, const w::Corner &, const w::Corner &) { other += std::fabs(a.rgba[0] - first[id]) > .02f; });
+    assert(cells > 100 && dark > 50 && other > 50);
+    // from an eye close to the ground, looking along it: the squares at its feet are cut, nothing comes from behind it
+    w::Camera low = c;
+    assert(low.aim({{100, 1.2f, 16}, {100, 1, 0}}));
+    int cut_cells = 0;
+    std::set<uint32_t> ids;
+    w::cloud_shadows(low, 0, 15, 1, {100, 30, 30}, [&](uint32_t id, const w::Corner &a, const w::Corner &b, const w::Corner &d) {
+        assert(id < w::kCloudTriangles && ids.insert(id).second);
+        for (const w::Corner *k : {&a, &b, &d}) assert(k->clip[3] >= .029f * low.look && k->rgba[0] >= .59f && k->rgba[0] <= 1);
+        cut_cells++;
+    });
+    assert(cut_cells > 50);
+    assert(w::cloud_shade({.clouds = 1}, {}) == 1 && w::cloud_shade({.clouds = 1}, pica::daylight::tint(pica::daylight::Mode::Night, pica::daylight::Place::Day, 0)) == 0 && w::cloud_shade({.rain = 1, .clouds = 1}, {}) == 0);
     std::puts("weather volume: ok");
 }

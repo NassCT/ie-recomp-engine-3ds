@@ -771,8 +771,8 @@ struct Control {
             } else if (w == "smooth" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
                 pica::set_smooth_textures(a != 0);
             } else if (char kind[32] = {}; w == "sky" && std::sscanf(line.c_str(), "%*s %63s %31s", arg, kind) == 2) {
-                // "sky <hour> <weather>": the hidden trial's choices during play, as the settings name them
-                if (trials_shown()) pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
+                // "sky <hour> <weather>": other choices during play, as the settings name them
+                pica::set_daylight_mode(arg), pica::set_weather_mode(kind);
             } else if (w == "console") {
                 console_look_asked.store(true, std::memory_order_relaxed);
             } else if (w == "drawlog" && std::sscanf(line.c_str(), "%*s %63s", arg) == 1) {
@@ -2654,8 +2654,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
         s.screens = "original", s.text_font = "ds"; // a scripted run reads the game's own screens
         pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
         pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
-        pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
-        pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
+        pica::set_daylight_mode(s.sky_time);
+        pica::set_weather_mode(s.sky_weather);
+        pica::set_sky_seasons(s.sky_seasons);
         speedrun::init(window_title(known), s.ie_ini_path.empty() ? std::string("ie3") : s.ie_ini_path.stem().string());
         init_achievements_runtime(program_id, known);
     };
@@ -3048,8 +3049,9 @@ void run(void (*start)(const char *dump), const char *cli_dump, bool force_launc
     pica::set_daylight_supported(known && std::strcmp(known->game, "ie3") == 0);
     pica::set_flat_pitch_supported(!(known && std::strcmp(known->game, "iego") == 0));
     pause_menu::set_ie3_rows(!(known && std::strcmp(known->game, "iego") == 0));
-    pica::set_daylight_mode(trials_shown() ? s.sky_time : "default");
-    pica::set_weather_mode(trials_shown() ? s.sky_weather : "default");
+    pica::set_daylight_mode(s.sky_time);
+    pica::set_weather_mode(s.sky_weather);
+    pica::set_sky_seasons(s.sky_seasons);
     pica::set_frame_interpolation(s.frame_interpolation && s.fps_cap != 30);
     // smoothed edges on the finished screens ([video] post_aa)
     post::Passes post_passes;

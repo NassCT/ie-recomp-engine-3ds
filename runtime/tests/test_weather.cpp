@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <set>
 #include <vector>
 
 namespace w = pica::weather;
@@ -121,18 +122,57 @@ int main() {
         assert(followed > 10000 && jumped < followed / 50); // (those that left by a side of the box and came back)
     }
 
-    // the changing weather never brings rain to the snow country, and starts clear
-    assert(w::current(w::Mode::Dynamic, false, 0) == w::Mode::Default && w::current(w::Mode::Dynamic, true, 0) == w::Mode::Default);
-    bool rains = false;
-    for (int s = 0; s < 4 * 4800; s += 60) {
-        const auto cold = w::air_of(w::current(w::Mode::Dynamic, true, s)), mild = w::air_of(w::current(w::Mode::Dynamic, false, s));
-        assert(cold.rain == 0 && cold.leaves == 0 && mild.snow == 0);
-        rains |= mild.rain > 0;
+    // the changing weather: without the seasons, each round has every weather once, and never the same twice in a row
+    const auto turn = [](const char *map, int n, int month, bool seasons) { return w::current(w::Mode::Dynamic, map, {.month = month, .date = n * 600. + 5, .seasons = seasons}); };
+    w::Mode before = w::Mode::Dynamic;
+    for (int round = 3000000; round < 3000200; round++) {
+        std::set<w::Mode> had;
+        for (int k = 0; k < 9; k++) {
+            const w::Mode now = turn("mr02b05", round * 9 + k, 1, false);
+            assert(now != before && now != w::Mode::Dynamic && had.insert(now).second);
+            before = now;
+        }
     }
-    assert(rains);
+    // with them, only what the month has; never rain or petals in the snow country, never snow in the south
+    for (int month = 1; month <= 12; month++) {
+        std::set<w::Mode> had, cold, south;
+        for (int n = 2950000; n < 2951000; n++) had.insert(turn("mr02b05", n, month, true)), cold.insert(turn("mr10b05", n, month, true)), south.insert(turn("mr15b01", n, month, true));
+        const bool winter = month == 12 || month <= 2, spring = month >= 3 && month <= 5, autumn = month >= 9 && month <= 11;
+        assert(had.count(w::Mode::Snow) == winter && had.count(w::Mode::Blizzard) == winter && had.count(w::Mode::Petals) == spring && had.count(w::Mode::Leaves) == autumn);
+        assert(had.count(w::Mode::Default) && had.count(w::Mode::Clouds) && had.count(w::Mode::Rain) && had.count(w::Mode::Fog));
+        for (const auto m : cold) assert(m != w::Mode::Rain && m != w::Mode::Storm && m != w::Mode::Petals && m != w::Mode::Leaves);
+        assert(!south.count(w::Mode::Snow) && !south.count(w::Mode::Blizzard));
+    }
+    // the same weathers at the same moment as in the DS games (the numbers: their sky_look.h, weather_of)
+    constexpr const char *kDs[] = {"game", "changing", "snow", "rain", "storm", "fog", "petals", "blizzard", "leaves", "clouds"};
+    constexpr int kAll[] = {8, 5, 6, 4, 0, 3, 9, 7, 9, 7, 2, 4, 0, 6, 3, 8, 5, 7}, kWinter[] = {5, 0, 3, 9, 2, 0, 2, 0, 2, 9, 0, 5, 0, 0, 2, 5, 9, 2};
+    constexpr int kSpring[] = {5, 0, 6, 9, 6, 0, 6, 0, 3, 9, 0, 5, 0, 0, 3, 5, 9, 3};
+    for (int k = 0; k < 18; k++) {
+        assert(w::name(w::weather_of(2998000 + k, 1, false)) == kDs[kAll[k]]);
+        assert(w::name(w::weather_of(2998000 + k, 1, true)) == kDs[kWinter[k]] && w::name(w::weather_of(2998000 + k, 4, true)) == kDs[kSpring[k]]);
+    }
+    assert(std::fabs(w::strength(2998000) - .9361f) < .0001f);
+    // the next one comes in the last ten seconds, little by little, as strong as its turn says
+    assert(w::turn_of({.date = 1189}) == 1 && w::turn_of({.date = 1190}) == 2);
+    {
+        w::Sky changing;
+        const double turn_5 = (2998000. + 5) * 600 - 10; // rain, after a clear sky
+        for (int i = 0; i < 400; i++) {
+            const double s = 500 + i * .1;
+            changing.step(at("mr02b05"), w::Mode::Dynamic, d::Mode::Default, s, {.date = turn_5 - 20 + i * .1});
+            if (i < 199) assert(!changing.air.active());
+            if (i == 250) assert(changing.air.rain > 0 && changing.air.rain < .5f);
+        }
+        assert(std::fabs(changing.air.rain - .60f * w::strength(2998005)) < .001f);
+    }
+    // what is chosen by hand comes everywhere
+    assert(w::current(w::Mode::Rain, "mr10b05", {}) == w::Mode::Rain && w::current(w::Mode::Snow, "mr15b01", {}) == w::Mode::Snow);
+    // the words of the settings, and the former ones
+    for (const char *word : {"game", "changing", "petals", "leaves", "clouds", "snow", "blizzard", "rain", "storm", "fog"}) assert(w::name(w::mode_from_name(word)) == word);
+    assert(w::mode_from_name("default") == w::Mode::Default && w::mode_from_name("dynamic") == w::Mode::Dynamic && w::mode_from_name("") == w::Mode::Default);
 
     // what falls stays in front of the camera, finite, within the cost it is given
-    for (const auto mode : {w::Mode::Fog, w::Mode::Rain, w::Mode::Storm, w::Mode::Snow, w::Mode::Blizzard, w::Mode::Leaves})
+    for (const auto mode : {w::Mode::Fog, w::Mode::Rain, w::Mode::Storm, w::Mode::Snow, w::Mode::Blizzard, w::Mode::Leaves, w::Mode::Petals})
         for (double s : {0.0, 12.3, 86400.0 * 30}) {
             int n = 0, seen = 0;
             uint32_t last = 0;
@@ -147,7 +187,7 @@ int main() {
                 assert(p.clip[3] > 1);
                 seen += std::fabs(p.clip[0]) < p.clip[3] && std::fabs(p.clip[1]) < p.clip[3];
             });
-            assert(n < 12000 && seen > (mode == w::Mode::Fog || mode == w::Mode::Leaves ? 5 : 50));
+            assert(n < 12000 && seen > (mode == w::Mode::Fog || mode == w::Mode::Leaves || mode == w::Mode::Petals ? 5 : 50));
         }
     // a particle keeps its place in the world when the camera moves
     const auto places = [](const w::Camera &camera) {

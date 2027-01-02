@@ -197,7 +197,7 @@ int themed_formation_page(SDL_Renderer *renderer, const FormationView &v, const 
     std::replace(about.begin(), about.end(), '\n', ' ');
     for (size_t i; (i = about.find(" - ")) != std::string::npos && i && std::isdigit(uint8_t(about[i - 1]));) about.replace(i, 3, "-"); // "4 - 4 - 2" stays whole
     const bool two = b.wide(20, about.c_str()) > tp_x - 24 - x; // under the clock and the pictures per second, at the top
-    b.lines(x, two ? (orange ? 39 : 45) : line, !two ? 20 : orange ? 15 : 18, !two ? 23 : orange ? 16 : 19, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
+    b.lines(x, orange ? 39 : two ? 45 : line, orange ? (two ? 15 : 18) : two ? 18 : 20, !two ? 23 : orange ? 16 : 19, IM_COL32_WHITE, about, tp_x - 24 - x, 2);
 
     // The pitch, the way each player would go, the players, the bench.
     constexpr float px = 44, py = 92, ph = 346, bench = 1040, bench_w = 196;

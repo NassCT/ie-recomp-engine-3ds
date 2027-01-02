@@ -1,5 +1,5 @@
 #pragma once
-// Inazuma Eleven 3's places and the light of the hour over them (hidden trial). The place comes from the map the game
+// Inazuma Eleven 3's places and the light of the hour over them ([video] sky_time). The place comes from the map the game
 // has loaded; the light covers the world of the lower screen, under everything the game draws flat.
 #include <array>
 #include <cmath>
@@ -15,11 +15,12 @@ struct Tint {
 inline Tint mix(Tint a, Tint b, float v) { return {a.r + (b.r - a.r) * v, a.g + (b.g - a.g) * v, a.b + (b.b - a.b) * v}; }
 inline Tint operator*(Tint a, Tint b) { return {a.r * b.r, a.g * b.g, a.b * b.b}; }
 
-enum class Mode { Default, Dynamic, Sunset, Dawn, Night };
-inline constexpr std::array<std::string_view, 5> kModes = {"default", "dynamic", "sunset", "dawn", "night"};
+enum class Mode { Default, Dynamic, Sunset, Dawn, Night, Clock };
+// The words of the settings, the same as the DS games'; and those this game wrote before.
+inline constexpr std::array<std::string_view, 6> kModes = {"game", "cycle", "evening", "dawn", "night", "clock"}, kFormer = {"default", "dynamic", "sunset"};
 inline Mode mode_from_name(std::string_view name) {
     for (size_t i = 0; i < kModes.size(); i++)
-        if (kModes[i] == name) return Mode(i);
+        if (kModes[i] == name || (!kFormer[i].empty() && kFormer[i] == name)) return Mode(i);
     return Mode::Default;
 }
 inline const char *name(Mode mode) { return kModes[size_t(mode)].data(); }
@@ -64,6 +65,11 @@ inline Place place_of(std::string_view map) {
 }
 // The snow country: the changing weather brings snow there rather than rain.
 inline bool cold(std::string_view map) { return map.substr(0, 5) == "mr10b" || among(" mf18g01 mf30g01 mf33g01 mf64g01 mf71g01 ", map); }
+
+// Where it never snows by itself: Okinawa, and Liocott with its islands.
+inline bool south(std::string_view map) {
+    return among(" mr15b01 mr15b03 mr15b04 ", map) || (map.substr(0, 2) == "mr" && map.size() == 7 && map.substr(2, 2) >= "21" && map.substr(2, 2) <= "33" && map.substr(2, 2) != "28");
+}
 
 // The matches: the scene, then the record of the stadium played in, which starts with the name of its pitch.
 inline constexpr uint32_t kMatchScene = 2, kPitch = 0x08B44340u;
@@ -131,8 +137,17 @@ inline Tint painted(Place place) {
     return place == Place::Evening ? Tint{.95f, .78f, .62f} : place == Place::Night ? Tint{.55f, .62f, .78f} : Tint{};
 }
 
+// The PC's own day, by the minutes since midnight: the evening comes from 17:30 on, the night from 20:00 to 6:00, then the
+// dawn until 8:00. The same hours as in the DS games.
+inline Tint clock_light(int minutes, Tint sunset, Tint night, Tint dawn) {
+    const auto since = [&](int from, int to) { return std::fmin(std::fmax(float(minutes - from) / float(to - from), 0.0f), 1.0f); };
+    if (minutes >= 12 * 60) return mix(mix({}, sunset, since(17 * 60 + 30, 18 * 60 + 30)), night, since(19 * 60, 20 * 60));
+    return mix(night, mix(dawn, {}, since(7 * 60, 8 * 60)), since(6 * 60, 7 * 60));
+}
+
 // A day in 24 minutes of play, from noon. A place painted in the evening or at night keeps its own hour.
-inline Tint tint(Mode mode, Place place, double seconds) {
+// `minutes`: of the PC's day, for Mode::Clock.
+inline Tint tint(Mode mode, Place place, double seconds, int minutes = 12 * 60) {
     constexpr Tint day{}, sunset{1.0f, .80f, .64f}, night{.52f, .60f, .86f}, dawn{.98f, .84f, .86f};
     if (place != Place::Day) return day;
     switch (mode) {
@@ -140,6 +155,7 @@ inline Tint tint(Mode mode, Place place, double seconds) {
     case Mode::Sunset: return sunset;
     case Mode::Dawn: return dawn;
     case Mode::Night: return night;
+    case Mode::Clock: return clock_light(minutes, sunset, night, dawn);
     case Mode::Dynamic: break;
     }
     const float h = float(std::fmod(seconds / 60 + 12, 24));
