@@ -139,6 +139,8 @@ inline constexpr UiText kUiJapanese[] = {
      "3D解像度"},
     {"3D resolution too high",
      "3D 解像度が高すぎます"},
+    {"3D test",
+     "3Dテスト"},
     {"3DS BUTTONS",
      "3DS のボタン"},
     {"3DS grid",

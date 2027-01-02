@@ -1737,11 +1737,13 @@ bool advanced_rows() {
     }
     s.gpu_renderer = can && !s.processor_3d;
     changed |= benchmark_row();
+    missing_row(ui::L("3D test"), ui::L("Run benchmark")); // the DS games compare their two ways of drawing the 3D
     return changed;
 }
 
 // [video] theme: the look of the launcher and of this menu. Inazuma at the start.
 bool theme_row() {
+    if (!g_ie3_rows) return missing_row(ui::L("Theme"), "Inazuma"), false; // Inazuma Eleven GO has none
     static const char *const kThemes[] = {"inazuma", "arcade", "victory_dark", "victory_light"}; // the launcher's names, in its order
     Settings &s = settings();
     int theme = 0;
@@ -1872,6 +1874,39 @@ void apply_captured_binding(std::vector<int> &list, int code, int slot) {
     if (std::find(list.begin(), list.end(), code) == list.end()) list.push_back(code);
 }
 
+// An input of a controller in its chip, as on the DS menu: the button or the direction drawn, else its name in a pill,
+// with what the stick does in words (a click, a direction).
+struct PadView {
+    bool drawn = false;
+    std::string pill, caption;
+};
+PadView pad_view(int code, PadFamily fam) {
+    PadView v;
+    switch (code) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_WEST: case SDL_GAMEPAD_BUTTON_NORTH:
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        v.drawn = true;
+        return v;
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: case SDL_GAMEPAD_BUTTON_RIGHT_STICK: v.caption = ui::L("click"); break;
+    case PAD_LEFTX_NEG: v.pill = "LS", v.caption = "\xE2\x86\x90"; return v;
+    case PAD_LEFTX_POS: v.pill = "LS", v.caption = "\xE2\x86\x92"; return v;
+    case PAD_LEFTY_NEG: v.pill = "LS", v.caption = "\xE2\x86\x91"; return v;
+    case PAD_LEFTY_POS: v.pill = "LS", v.caption = "\xE2\x86\x93"; return v;
+    case PAD_RIGHTX_NEG: v.pill = "RS", v.caption = "\xE2\x86\x90"; return v;
+    case PAD_RIGHTX_POS: v.pill = "RS", v.caption = "\xE2\x86\x92"; return v;
+    case PAD_RIGHTY_NEG: v.pill = "RS", v.caption = "\xE2\x86\x91"; return v;
+    case PAD_RIGHTY_POS: v.pill = "RS", v.caption = "\xE2\x86\x93"; return v;
+    default: break;
+    }
+    v.pill = pad_label_for_family(code, fam);
+    return v;
+}
+float pad_view_width(const PadView &v) {
+    if (v.drawn) return U(22);
+    return pill_width(v.pill.c_str()) + (v.caption.empty() ? 0 : U(6) + text_size(g_st.fonts.label, 12.5f, v.caption.c_str()).x);
+}
+void draw_pad_glyph_scaled(ImDrawList *dl, float anchor_x, float cy, float max_w, float sz, float scale, int code, PadFamily fam, bool right_align);
+
 // The chips of one binding (as on the DS menu): each input (pressing it waits for a new one in
 // its place; Delete, the gamepad's X/Square or a right click removes it), then "+" to add one.
 // With `draw` false it only measures; returns the width.
@@ -1931,9 +1966,17 @@ float binding_chips(const char *id, bool is_shortcut, int index, bool is_pad, bo
         const bool this_one = waiting && g_st.capture_slot == int(i);
         const std::string name = is_pad ? pad_label_for_family(list[i], fam) : key_label(list[i]);
         const char *shown = this_one ? wait_text : name.c_str();
-        const float cw = text_size(g_st.fonts.label, 12.5f, shown).x;
+        const bool as_pad = is_pad && !this_one;
+        const PadView view = as_pad ? pad_view(list[i], fam) : PadView();
+        const float cw = as_pad ? pad_view_width(view) : text_size(g_st.fonts.label, 12.5f, shown).x;
         ImGui::PushID(int(i));
         const int r = chip("##chip", cw, false, this_one, [&](float cx) {
+            if (as_pad && view.drawn) return draw_pad_glyph_scaled(dl, cx, cy, U(22), U(22), U(1), list[i], fam, false);
+            if (as_pad) {
+                cx += draw_pill(dl, cx, cy, view.pill.c_str()) + U(6);
+                const ImVec2 ts = text_size(g_st.fonts.label, 12.5f, view.caption.c_str());
+                return text_at(dl, g_st.fonts.label, 12.5f, ImVec2(cx, cy - ts.y / 2), kSkInk, view.caption.c_str());
+            }
             const ImVec2 ts = text_size(g_st.fonts.label, 12.5f, shown);
             text_at(dl, g_st.fonts.label, 12.5f, ImVec2(cx, cy - ts.y / 2), this_one ? title_ink() : kSkInk, shown);
         });
@@ -4948,7 +4991,7 @@ struct Dressed {
 
 // [video] theme. Inazuma is this menu's own look; high contrast keeps its own colours.
 const ThemeLook *pause_look() {
-    if (!themes_offered() || g_high_contrast) return nullptr;
+    if (!themes_offered() || !g_ie3_rows || g_high_contrast) return nullptr;
     for (const ThemeLook &look : kLooks)
         if (settings().theme == look.name) return &look;
     return nullptr;

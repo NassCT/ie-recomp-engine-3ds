@@ -1,5 +1,5 @@
 #pragma once
-// Inazuma Eleven 3's added weather (hidden trial): what falls and drifts in the world of the lower screen, and a mist
+// Inazuma Eleven 3's added weather ([video] sky_weather): what falls and drifts in the world of the lower screen, and a mist
 // that thickens with the distance through the PICA's own fog stage. Only shapes and tables here, without the game
 // (test_weather); pica.cpp draws them after the world and before the flat layers.
 #include "daylight.h"

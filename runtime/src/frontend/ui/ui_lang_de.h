@@ -139,6 +139,8 @@ inline constexpr UiText kUiGerman[] = {
      "3D-Auflösung"},
     {"3D resolution too high",
      "3D-Auflösung zu hoch"},
+    {"3D test",
+     "3D-Test"},
     {"3DS BUTTONS",
      "3DS-TASTEN"},
     {"3DS grid",
